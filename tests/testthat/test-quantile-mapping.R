@@ -119,7 +119,7 @@ qm_test__settings <- function(variable) {
 }
 
 test_that("empirical CDF conventions make ties and tails explicit", {
-    anchors <- qm__cdf_anchors(c(1, 1, 2, 4))
+    anchors <- quantile__cdf_anchors(c(1, 1, 2, 4))
 
     expect_equal(anchors$value, c(1, 2, 4))
     expect_equal(anchors$probability, c(1 / 6, 2 / 3, 1))
