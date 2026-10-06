@@ -27,3 +27,4 @@
 ^uvr\.toml$
 ^uvr\.lock$
 ^\.vscode$
+^transport-results$
