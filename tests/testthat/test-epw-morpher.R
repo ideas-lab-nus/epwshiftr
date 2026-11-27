@@ -1385,4 +1385,95 @@ test_that("calibrated recipes invalidate earlier shared-store execution plans", 
     }
 })
 
+test_that("EpwMorpher$print() summarizes open, closed, and empty morphers cleanly", {
+    skip_on_cran()
+    root <- withr::local_tempdir()
+    store <- EsgStore$new(file.path(root, "store"))
+    withr::defer(store$close())
+    morpher <- epw_morpher(
+        store,
+        get_cache_epw(),
+        site_id = "SIN",
+        label = "demo"
+    )
+
+    open_lines <- capture.output(
+        ret <- expect_invisible(morpher$print()),
+        type = "message"
+    )
+    expect_identical(ret, morpher)
+    open_text <- paste(open_lines, collapse = "\n")
+    expect_match(open_text, "<EpwMorpher>", fixed = TRUE)
+    expect_match(open_text, "open", fixed = TRUE)
+    expect_match(open_text, "SIN", fixed = TRUE)
+    expect_match(open_text, "demo", fixed = TRUE)
+    expect_match(
+        open_text,
+        "Plans: 0 \\(none\\) \\| Results: 0 \\| EPW outputs: 0"
+    )
+
+    store$close()
+    closed_lines <- capture.output(
+        ret2 <- expect_invisible(morpher$print()),
+        type = "message"
+    )
+    expect_identical(ret2, morpher)
+    closed_text <- paste(closed_lines, collapse = "\n")
+    expect_match(closed_text, "<EpwMorpher>", fixed = TRUE)
+    expect_match(closed_text, "closed", fixed = TRUE)
+    expect_false(grepl("Plans:", closed_text, fixed = TRUE))
+
+    # Defensive check on an uninitialized/cleared morpher state
+    priv(morpher)$epw <- NULL
+    priv(morpher)$recipe <- NULL
+    priv(morpher)$store <- NULL
+    empty_lines <- capture.output(
+        ret3 <- expect_invisible(morpher$print()),
+        type = "message"
+    )
+    expect_identical(ret3, morpher)
+    expect_match(
+        paste(empty_lines, collapse = "\n"),
+        "<EpwMorpher>",
+        fixed = TRUE
+    )
+})
+
+test_that("EpwMorpher$write_epw(overwrite = FALSE) skips existing EPWs without reading Parquets", {
+    skip_on_cran()
+    transform <- monthly_transform("epwshiftr")
+    vars <- epw_morph_variables(transform__recipe(transform))
+    fixture <- morpher_test__cloned_monthly_store(vars)
+    morpher <- epw_morpher(
+        fixture$store,
+        get_cache_epw(),
+        site_id = "SIN",
+        transform = transform
+    )
+    out <- morpher$workflow(
+        plan_id = fixture$plan$plan_id,
+        periods = epw_morph_periods(future = 2060L),
+        strict = FALSE,
+        dir = "outputs/resume-skip"
+    )
+    expect_gt(nrow(out$outputs), 0L)
+
+    # Resuming with overwrite = FALSE must skip existing EPWs from manifest
+    # metadata without touching morpher__parquet_read().
+    local_mocked_bindings(
+        morpher__parquet_read = function(...) {
+            stop("morpher__parquet_read should not be called on resume skip")
+        },
+        .package = "epwshiftr"
+    )
+    resumed <- morpher$write_epw(
+        out$plan$morph_id,
+        dir = "outputs/resume-skip",
+        overwrite = FALSE,
+        resume = TRUE
+    )
+    expect_identical(resumed$output_id, out$outputs$output_id)
+    expect_identical(resumed$path, out$outputs$path)
+})
+
 # vim: fdm=marker :

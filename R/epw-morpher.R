@@ -236,6 +236,234 @@ morpher__parquet_read <- function(store, path) {
 }
 # }}}
 
+# Format a character vector of file paths as a DuckDB SQL list literal.
+# morpher__parquet_sql_list {{{
+morpher__parquet_sql_list <- function(conn, paths) {
+    sprintf("[%s]", paste(ddb_literal(conn, paths), collapse = ", "))
+}
+# }}}
+
+# Inspect Parquet column schemas across many files using metadata footers only.
+# morpher__parquet_schema {{{
+morpher__parquet_schema <- function(conn, paths, chunk_size = 1000L) {
+    paths <- unique(as.character(paths))
+    if (!length(paths)) {
+        return(data.table::data.table(
+            file_name = character(),
+            name = character()
+        ))
+    }
+    chunks <- split(
+        paths,
+        ceiling(seq_along(paths) / as.integer(chunk_size))
+    )
+    parts <- lapply(chunks, function(chunk) {
+        data.table::as.data.table(ddb_query(
+            conn,
+            sprintf(
+                "SELECT file_name, name FROM parquet_schema(%s)",
+                morpher__parquet_sql_list(conn, chunk)
+            )
+        ))
+    })
+    data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
+}
+# }}}
+
+# Build a DuckDB SQL expression matching morpher__resolve_calendar_columns()
+# precedence across modern and legacy extraction Parquet schemas.
+# morpher__parquet_calendar_sql {{{
+morpher__parquet_calendar_sql <- function(cols, field = c("year", "month")) {
+    field <- match.arg(field)
+    canonical <- paste0("cf_", field)
+    terms <- character()
+    if (canonical %in% cols) {
+        terms <- c(terms, sprintf("CAST(%s AS INTEGER)", canonical))
+    }
+    if (field %in% cols) {
+        terms <- c(terms, sprintf("CAST(%s AS INTEGER)", field))
+    }
+    if ("time" %in% cols) {
+        terms <- c(
+            terms,
+            sprintf(
+                "CAST(EXTRACT(%s FROM TRY_CAST(time AS TIMESTAMP)) AS INTEGER)",
+                field
+            )
+        )
+    }
+    if (!length(terms)) {
+        return(NULL)
+    }
+    if (length(terms) == 1L) {
+        return(terms[[1L]])
+    }
+    sprintf("COALESCE(%s)", paste(terms, collapse = ", "))
+}
+# }}}
+
+# Read many extraction Parquet files through DuckDB's multi-file reader with
+# optional SQL year predicate pushdown, preserving plan_id lineage per file.
+# morpher__parquet_read_many {{{
+morpher__parquet_read_many <- function(
+    store,
+    paths,
+    plan_ids = NULL,
+    years = NULL,
+    chunk_size = 1000L
+) {
+    paths <- as.character(paths)
+    if (!length(paths)) {
+        return(data.table::data.table())
+    }
+    conn <- morpher__private_store(store)$conn
+    unique_paths <- unique(paths)
+    filter_years <- NULL
+    if (!is.null(years)) {
+        filter_years <- unique(as.integer(years))
+        filter_years <- filter_years[!is.na(filter_years)]
+    }
+    schema <- if (!is.null(years) && length(filter_years)) {
+        morpher__parquet_schema(conn, unique_paths, chunk_size = chunk_size)
+    } else {
+        NULL
+    }
+    file_col <- "__epwshiftr_file__"
+    use_filename <- !is.null(plan_ids)
+    chunks <- split(
+        unique_paths,
+        ceiling(seq_along(unique_paths) / as.integer(chunk_size))
+    )
+    parts <- vector("list", length(chunks))
+    for (idx in seq_along(chunks)) {
+        chunk <- chunks[[idx]]
+        where_sql <- ""
+        if (!is.null(years)) {
+            if (!length(filter_years)) {
+                where_sql <- " WHERE FALSE"
+            } else {
+                chunk_cols <- unique(schema[["name"]][
+                    schema[["file_name"]] %in% chunk
+                ])
+                year_sql <- morpher__parquet_calendar_sql(chunk_cols, "year")
+                if (!is.null(year_sql)) {
+                    where_sql <- sprintf(
+                        " WHERE %s IN (%s)",
+                        year_sql,
+                        paste(filter_years, collapse = ", ")
+                    )
+                }
+            }
+        }
+        src_sql <- if (isTRUE(use_filename)) {
+            sprintf(
+                "read_parquet(%s, union_by_name = true, filename = %s)",
+                morpher__parquet_sql_list(conn, chunk),
+                ddb_literal(conn, file_col)
+            )
+        } else {
+            sprintf(
+                "read_parquet(%s, union_by_name = true)",
+                morpher__parquet_sql_list(conn, chunk)
+            )
+        }
+        parts[[idx]] <- data.table::as.data.table(ddb_query(
+            conn,
+            paste0("SELECT * FROM ", src_sql, where_sql)
+        ))
+    }
+    dt <- if (length(parts) == 1L) {
+        parts[[1L]]
+    } else {
+        data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
+    }
+    if (isTRUE(use_filename)) {
+        plan_ids <- as.character(plan_ids)
+        if (!anyDuplicated(paths)) {
+            plan_by_path <- stats::setNames(plan_ids, paths)
+            mapped <- if (nrow(dt)) {
+                unname(plan_by_path[dt[[file_col]]])
+            } else {
+                character()
+            }
+            data.table::set(dt, j = "plan_id", value = mapped)
+            if (file_col %in% names(dt)) {
+                data.table::set(dt, j = file_col, value = NULL)
+            }
+        } else {
+            if ("plan_id" %in% names(dt)) {
+                data.table::set(dt, j = "plan_id", value = NULL)
+            }
+            map_dt <- data.table::data.table(
+                `__epwshiftr_file__` = paths,
+                plan_id = plan_ids
+            )
+            dt <- dt[
+                map_dt,
+                on = file_col,
+                nomatch = 0L,
+                allow.cartesian = TRUE
+            ]
+            if (file_col %in% names(dt)) {
+                data.table::set(dt, j = file_col, value = NULL)
+            }
+        }
+    }
+    dt[]
+}
+# }}}
+
+# Persist a morphed member table via the existing store DuckDB connection using
+# zero-copy duckdb_register() and ZSTD-compressed atomic Parquet export.
+# morpher__parquet_write {{{
+morpher__parquet_write <- function(store, dt, path) {
+    checkmate::assert_data_frame(dt)
+    checkmate::assert_string(path, min.chars = 1L)
+
+    conn <- morpher__private_store(store)$conn
+    path <- normalizePath(path, mustWork = FALSE, winslash = "/")
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+
+    tmp_file <- tempfile(tmpdir = dirname(path), fileext = ".parquet")
+    tmp_table <- sprintf(
+        "tmp_morph_%s",
+        substr(store__hash(path, Sys.time(), stats::runif(1L)), 1L, 16L)
+    )
+    on.exit(
+        {
+            try(
+                duckdb::duckdb_unregister(conn, tmp_table),
+                silent = TRUE
+            )
+            if (file.exists(tmp_file)) {
+                unlink(tmp_file)
+            }
+        },
+        add = TRUE
+    )
+
+    duckdb::duckdb_register(conn, tmp_table, dt)
+    ddb_exec(
+        conn,
+        sprintf(
+            "COPY %s TO %s (FORMAT PARQUET, COMPRESSION ZSTD)",
+            ddb_ident(conn, tmp_table),
+            ddb_literal(conn, tmp_file)
+        )
+    )
+
+    if (file.exists(path)) {
+        unlink(path)
+    }
+    ok <- file.rename(tmp_file, path)
+    if (!isTRUE(ok)) {
+        cli::cli_abort("Failed to write Parquet file {.path {path}}.")
+    }
+
+    invisible(path)
+}
+# }}}
+
 # morpher__monthly_long {{{
 morpher__monthly_long <- function(data, id_cols, value_cols, units_map) {
     rows <- list()
@@ -1128,14 +1356,15 @@ EpwMorpher <- R6::R6Class(
                 return(current_summary)
             }
 
+            periods <- data.table::as.data.table(periods)
+            periods[, year := as.integer(year)]
             climate <- private$read_extraction_parquet(
                 plan_id,
                 empty_message = "No extraction results were found for the selected plan IDs.",
-                ensure_units = TRUE
+                ensure_units = TRUE,
+                years = unique(periods$year)
             )
             climate <- morpher__resolve_calendar_columns(climate, month = TRUE)
-            periods <- data.table::as.data.table(periods)
-            periods[, year := as.integer(year)]
             period_years <- periods[,
                 .(
                     years_json = morpher__json(as.integer(sort(unique(year))))
@@ -1953,14 +2182,59 @@ EpwMorpher <- R6::R6Class(
                 {
                     root <- morpher__epw_output_root(dir, private$store$path)
                     dir.create(root, recursive = TRUE, showWarnings = FALSE)
-                    base_epw <- private$epw$clone()
-                    suppressMessages(base_epw$drop_unit())
-                    base_cols <- names(base_epw$data())
+                    epw_stem <- tools::file_path_sans_ext(basename(
+                        morpher__get_epw_path(private$epw)
+                    ))
+                    base_cols <- NULL
+                    base_n_rows <- NULL
                     current_outputs <- private$read_morph_rows(
                         "epw_output",
                         morph_id,
                         normalize = TRUE
                     )
+                    build_target <- function(meta, sequence_meta) {
+                        display_meta <- c(
+                            meta[c(
+                                "experiment_id",
+                                "variant_label",
+                                "period"
+                            )],
+                            sequence_meta
+                        )
+                        display_label <- paste(
+                            unlist(display_meta, use.names = FALSE),
+                            collapse = " | "
+                        )
+                        path_meta <- c(meta, sequence_meta)
+                        path_values <- unlist(path_meta, use.names = FALSE)
+                        label <- paste(
+                            morpher__safe_path(path_values),
+                            collapse = "."
+                        )
+                        filename <- paste(epw_stem, label, "epw", sep = ".")
+                        output_path <- if (isTRUE(separate)) {
+                            file.path(
+                                root,
+                                do.call(
+                                    file.path,
+                                    as.list(morpher__safe_path(path_values))
+                                ),
+                                filename
+                            )
+                        } else {
+                            file.path(root, filename)
+                        }
+                        list(
+                            display_label = display_label,
+                            path_meta = path_meta,
+                            label = label,
+                            output_path = output_path,
+                            output_rel = store_rel_path(
+                                output_path,
+                                root = private$store$path
+                            )
+                        )
+                    }
                     output_rows <- vector("list", nrow(results))
                     for (i in seq_len(nrow(results))) {
                         morpher__report(reporter, "check_cancel", "write_epw")
@@ -1969,8 +2243,6 @@ EpwMorpher <- R6::R6Class(
                             result$output_path[[1L]],
                             root = private$store$path
                         )
-                        dt <- morpher__parquet_read(private$store, result_path)
-                        meta <- private$case_metadata_from_result(dt)
                         sequence_meta <- if (
                             identical(
                                 result$output_type[[1L]],
@@ -1984,22 +2256,68 @@ EpwMorpher <- R6::R6Class(
                                 weather_year = result$weather_year[[1L]]
                             )
                         }
-                        display_meta <- c(
-                            meta[c(
-                                "experiment_id",
-                                "variant_label",
-                                "period"
-                            )],
-                            sequence_meta
-                        )
-                        label <- paste(
-                            unlist(display_meta, use.names = FALSE),
-                            collapse = " | "
-                        )
+                        same_result <- current_outputs[["result_id"]] ==
+                            result$result_id[[1L]]
+                        same_result[is.na(same_result)] <-
+                            current_outputs[["case_id"]][is.na(same_result)] ==
+                                result$case_id[[1L]]
+                        candidate_outputs <- current_outputs[same_result]
+                        # Check resume skip from manifest metadata before
+                        # reading the full 8,760-row morphed Parquet file.
+                        if (
+                            !isTRUE(overwrite) &&
+                                isTRUE(resume) &&
+                                nrow(candidate_outputs)
+                        ) {
+                            skip_meta <- private$case_metadata_from_result(
+                                candidate_outputs[1L]
+                            )
+                            skip_target <- build_target(
+                                skip_meta,
+                                sequence_meta
+                            )
+                            existing_output <- candidate_outputs[
+                                candidate_outputs[["path"]] ==
+                                    skip_target$output_rel
+                            ]
+                            if (
+                                nrow(existing_output) &&
+                                    file.exists(skip_target$output_path)
+                            ) {
+                                morpher__report(
+                                    reporter,
+                                    "unit_started",
+                                    skip_target$display_label,
+                                    current = i,
+                                    total = nrow(results),
+                                    details = list(
+                                        unit_type = "epw_case",
+                                        scenario = skip_meta$experiment_id,
+                                        period = skip_meta$period
+                                    )
+                                )
+                                output_rows[[i]] <- existing_output[1L]
+                                morpher__report(
+                                    reporter,
+                                    "unit_skipped",
+                                    sprintf("Reused EPW %s", skip_target$label),
+                                    current = i,
+                                    total = nrow(results)
+                                )
+                                next
+                            }
+                        }
+                        dt <- morpher__parquet_read(private$store, result_path)
+                        meta <- private$case_metadata_from_result(dt)
+                        target <- build_target(meta, sequence_meta)
+                        label <- target$label
+                        path_meta <- target$path_meta
+                        output_path <- target$output_path
+                        output_rel <- target$output_rel
                         morpher__report(
                             reporter,
                             "unit_started",
-                            label,
+                            target$display_label,
                             current = i,
                             total = nrow(results),
                             details = list(
@@ -2008,87 +2326,42 @@ EpwMorpher <- R6::R6Class(
                                 period = meta$period
                             )
                         )
-                        path_meta <- c(meta, sequence_meta)
-                        path_values <- unlist(path_meta, use.names = FALSE)
-                        label <- paste(
-                            morpher__safe_path(path_values),
-                            collapse = "."
-                        )
-                        filename <- paste(
-                            tools::file_path_sans_ext(basename(
-                                morpher__get_epw_path(private$epw)
-                            )),
-                            label,
-                            "epw",
-                            sep = "."
-                        )
-                        output_path <- if (isTRUE(separate)) {
-                            file.path(
-                                root,
-                                do.call(
-                                    file.path,
-                                    as.list(morpher__safe_path(path_values))
-                                ),
-                                filename
-                            )
-                        } else {
-                            file.path(root, filename)
-                        }
-                        output_rel <- store_rel_path(
-                            output_path,
-                            root = private$store$path
-                        )
-                        same_result <- current_outputs[["result_id"]] ==
-                            result$result_id[[1L]]
-                        same_result[is.na(same_result)] <-
-                            current_outputs[["case_id"]][is.na(same_result)] ==
-                                result$case_id[[1L]]
-                        existing_output <- current_outputs[
-                            same_result &
-                                current_outputs[["path"]] == output_rel
-                        ]
-                        if (
-                            !isTRUE(overwrite) &&
-                                isTRUE(resume) &&
-                                nrow(existing_output) &&
-                                file.exists(output_path)
-                        ) {
-                            output_rows[[i]] <- existing_output[1L]
-                            morpher__report(
-                                reporter,
-                                "unit_skipped",
-                                sprintf("Reused EPW %s", label),
-                                current = i,
-                                total = nrow(results)
-                            )
-                            next
-                        }
                         if (file.exists(output_path) && !isTRUE(overwrite)) {
                             cli::cli_abort(
                                 "EPW output already exists without a complete manifest row: {.path {output_path}}."
                             )
                         }
-                        new_epw <- private$epw$clone()
-                        set_data <- data.table::copy(dt[,
-                            intersect(base_cols, names(dt)),
-                            with = FALSE
-                        ])
-                        if (nrow(set_data) != nrow(base_epw$data())) {
+                        if (is.null(base_cols)) {
+                            base_epw <- private$epw$clone()
+                            suppressMessages(base_epw$drop_unit())
+                            base_data <- base_epw$data()
+                            base_cols <- names(base_data)
+                            base_n_rows <- nrow(base_data)
+                        }
+                        # `dt` is freshly allocated for this loop iteration;
+                        # trim metadata columns in place instead of copying
+                        # the entire 8,760 x 35 hourly table before set().
+                        extra_cols <- setdiff(names(dt), base_cols)
+                        if (length(extra_cols)) {
+                            data.table::set(dt, j = extra_cols, value = NULL)
+                        }
+                        if (nrow(dt) != base_n_rows) {
                             cli::cli_abort(c(
                                 "Future-weather member cannot be written with the selected EPW template.",
-                                "x" = "Member {.val {result$sequence_id[[1L]]}} year {.val {result$weather_year[[1L]]}} has {nrow(set_data)} rows; the template has {nrow(base_epw$data())}.",
+                                "x" = "Member {.val {result$sequence_id[[1L]]}} year {.val {result$weather_year[[1L]]}} has {nrow(dt)} rows; the template has {base_n_rows}.",
                                 "i" = "Map the member to the template calendar before the output stage."
                             ))
                         }
-                        data.table::setcolorder(set_data, base_cols)
+                        data.table::setcolorder(dt, base_cols)
+                        new_epw <- private$epw$clone()
                         suppressMessages(new_epw$drop_unit())
-                        suppressMessages(new_epw$set(set_data))
+                        suppressMessages(new_epw$set(dt))
                         # Header policies are evaluated from the persisted
                         # hourly result just read above, keeping fresh and
                         # resumed EPW writes scientifically identical.
                         epw_file__apply_morph_headers(
                             new_epw,
-                            set_data,
+                            dt,
                             private$recipe$options
                         )
                         case_label <- paste(
@@ -2463,6 +2736,163 @@ EpwMorpher <- R6::R6Class(
         outputs = function(morph_id = NULL) {
             morpher__assert_id_vec(morph_id, null_ok = TRUE)
             private$read_morph_rows("epw_output", morph_id)
+        },
+        # }}}
+
+        #' @description
+        #' Print a concise summary of this morpher.
+        #'
+        #' @return The `EpwMorpher` object itself, invisibly.
+        # print {{{
+        print = function() {
+            store_open <- !is.null(private$store) &&
+                isTRUE(tryCatch(
+                    private$store$is_open,
+                    error = function(e) FALSE
+                ))
+            store_path <- tryCatch(
+                if (is.null(private$store$path)) {
+                    "<none>"
+                } else {
+                    private$store$path
+                },
+                error = function(e) "<none>"
+            )
+            epw_name <- tryCatch(
+                basename(morpher__get_epw_path(private$epw)),
+                error = function(e) "<none>"
+            )
+            recipe_name <- if (
+                !is.null(private$recipe) &&
+                    !is.null(private$recipe$name) &&
+                    nzchar(private$recipe$name)
+            ) {
+                private$recipe$name
+            } else if (
+                !is.null(private$recipe) &&
+                    !is.null(private$recipe$backend) &&
+                    nzchar(private$recipe$backend)
+            ) {
+                private$recipe$backend
+            } else {
+                NA_character_
+            }
+            backend <- if (
+                !is.null(private$recipe) &&
+                    !is.null(private$recipe$backend) &&
+                    nzchar(private$recipe$backend)
+            ) {
+                private$recipe$backend
+            } else {
+                NA_character_
+            }
+
+            cli::cli_text("{.strong <EpwMorpher>}")
+            items <- c(
+                "*" = "Store: {.path {store_path}} ({if (store_open) 'open' else 'closed'})",
+                "*" = "Baseline EPW: {.file {epw_name}}"
+            )
+            if (
+                !is.null(private$site_id) &&
+                    !is.na(private$site_id) &&
+                    nzchar(private$site_id)
+            ) {
+                items <- c(items, "*" = "Site: {.val {private$site_id}}")
+            }
+            if (
+                !is.null(private$label) &&
+                    !is.na(private$label) &&
+                    nzchar(private$label)
+            ) {
+                items <- c(items, "*" = "Label: {.val {private$label}}")
+            }
+            if (!is.na(recipe_name) && nzchar(recipe_name)) {
+                transform_text <- if (
+                    !is.na(backend) &&
+                        nzchar(backend) &&
+                        !identical(recipe_name, backend)
+                ) {
+                    sprintf("%s (%s)", recipe_name, backend)
+                } else {
+                    recipe_name
+                }
+                items <- c(items, "*" = "Transform: {transform_text}")
+            }
+            if (store_open) {
+                counts <- tryCatch(
+                    {
+                        conn <- priv(private$store)$conn
+                        has_epw <- !is.null(private$epw_id) &&
+                            !is.na(private$epw_id) &&
+                            nzchar(private$epw_id)
+                        if (isTRUE(has_epw)) {
+                            epw_lit <- ddb_literal(conn, private$epw_id)
+                            summary_row <- ddb_query(
+                                conn,
+                                sprintf(
+                                    paste(
+                                        "SELECT",
+                                        "(SELECT COUNT(*) FROM epw_morph_plan WHERE epw_id = %s) AS plans,",
+                                        "(SELECT COUNT(*) FROM epw_morph_result WHERE morph_id IN (SELECT morph_id FROM epw_morph_plan WHERE epw_id = %s)) AS results,",
+                                        "(SELECT COUNT(*) FROM epw_output WHERE morph_id IN (SELECT morph_id FROM epw_morph_plan WHERE epw_id = %s)) AS outputs"
+                                    ),
+                                    epw_lit,
+                                    epw_lit,
+                                    epw_lit
+                                )
+                            )
+                            statuses <- ddb_query(
+                                conn,
+                                sprintf(
+                                    "SELECT status, COUNT(*) AS n FROM epw_morph_plan WHERE epw_id = %s GROUP BY status ORDER BY status",
+                                    epw_lit
+                                )
+                            )
+                            list(
+                                plans = as.integer(summary_row$plans[[1L]]),
+                                results = as.integer(summary_row$results[[1L]]),
+                                outputs = as.integer(summary_row$outputs[[1L]]),
+                                statuses = statuses
+                            )
+                        } else {
+                            list(
+                                plans = 0L,
+                                results = 0L,
+                                outputs = 0L,
+                                statuses = data.frame(
+                                    status = character(),
+                                    n = integer()
+                                )
+                            )
+                        }
+                    },
+                    error = function(e) NULL
+                )
+                if (!is.null(counts)) {
+                    status_summary <- if (nrow(counts$statuses)) {
+                        paste(
+                            sprintf(
+                                "%s=%d",
+                                counts$statuses$status,
+                                as.integer(counts$statuses$n)
+                            ),
+                            collapse = ", "
+                        )
+                    } else {
+                        "none"
+                    }
+                    items <- c(
+                        items,
+                        "*" = paste0(
+                            "Plans: {counts$plans} ({status_summary}) | ",
+                            "Results: {counts$results} | ",
+                            "EPW outputs: {counts$outputs}"
+                        )
+                    )
+                }
+            }
+            cli::cli_bullets(items)
+            invisible(self)
         }
         # }}}
     ),
@@ -3005,26 +3435,33 @@ EpwMorpher <- R6::R6Class(
         read_extraction_parquet = function(
             plan_id,
             empty_message,
-            ensure_units = FALSE
+            ensure_units = FALSE,
+            years = NULL
         ) {
             result <- private$extraction_rows(plan_id)
             if (!nrow(result)) {
                 cli::cli_abort(empty_message)
             }
-            pieces <- vector("list", nrow(result))
-            for (i in seq_len(nrow(result))) {
-                path <- store_abs_path(
-                    result$output_path[[i]],
-                    root = private$store$path
+            paths <- vapply(
+                result$output_path,
+                store_abs_path,
+                character(1L),
+                root = private$store$path
+            )
+            dt <- morpher__parquet_read_many(
+                private$store,
+                paths = paths,
+                plan_ids = result$plan_id,
+                years = years
+            )
+            if (isTRUE(ensure_units) && !"units" %in% names(dt)) {
+                data.table::set(
+                    dt,
+                    j = "units",
+                    value = rep.int(NA_character_, nrow(dt))
                 )
-                dt <- morpher__parquet_read(private$store, path)
-                if (isTRUE(ensure_units) && !"units" %in% names(dt)) {
-                    dt[, units := NA_character_]
-                }
-                dt[, plan_id := result$plan_id[[i]]]
-                pieces[[i]] <- dt
             }
-            data.table::rbindlist(pieces, use.names = TRUE, fill = TRUE)
+            dt[]
         },
         # }}}
 
@@ -3042,27 +3479,38 @@ EpwMorpher <- R6::R6Class(
                     "Climate summary ID {.val {summary_id}} has no source extraction-plan lineage."
                 )
             }
+            period_years <- private$summary_period_years(summary_id)
+            retain_padding <- identical(
+                private$recipe$backend,
+                "hourly_kernel_qdm"
+            )
+            target_years <- unique(as.integer(period_years$year))
+            target_years <- target_years[!is.na(target_years)]
+            if (isTRUE(retain_padding) && length(target_years)) {
+                target_years <- sort(unique(c(
+                    target_years - 1L,
+                    target_years,
+                    target_years + 1L
+                )))
+            }
             climate <- private$read_extraction_parquet(
                 plan_id,
                 empty_message = sprintf(
                     "No extraction result files were found for climate summary ID '%s'.",
                     summary_id
-                )
+                ),
+                years = target_years
             )
             if (!nrow(climate)) {
                 cli::cli_abort(
-                    "No extracted climate rows were found for climate summary ID {.val {summary_id}}."
+                    "No extracted climate rows matched the stored EPW morphing periods."
                 )
             }
             climate <- morpher__resolve_calendar_columns(climate)
-            period_years <- private$summary_period_years(summary_id)
             climate <- morpher__period_climate(
                 climate,
                 period_years,
-                retain_padding = identical(
-                    private$recipe$backend,
-                    "hourly_kernel_qdm"
-                )
+                retain_padding = retain_padding
             )
             if (!nrow(climate)) {
                 cli::cli_abort(
@@ -3223,60 +3671,163 @@ EpwMorpher <- R6::R6Class(
                 return(morpher__bind_diagnostics(diagnostics))
             }
 
-            pieces <- list()
-            for (i in seq_len(nrow(result))) {
-                path <- store_abs_path(
-                    result$output_path[[i]],
-                    root = private$store$path
-                )
-                dt <- tryCatch(
-                    morpher__parquet_read(private$store, path),
-                    error = function(e) e
-                )
-                if (inherits(dt, "error")) {
-                    diagnostics[[
-                        length(diagnostics) + 1L
-                    ]] <- morpher__diagnostic(
-                        stage = "extraction",
-                        severity = "error",
-                        code = "parquet_unreadable",
-                        message = sprintf(
-                            "Extraction result cannot be read: %s.",
-                            conditionMessage(dt)
-                        ),
-                        plan_id = result$plan_id[[i]],
-                        action = "Re-run extraction for this plan."
-                    )
-                    next
-                }
-                if (!all(c("time", "variable_id", "value") %in% names(dt))) {
-                    diagnostics[[
-                        length(diagnostics) + 1L
-                    ]] <- morpher__diagnostic(
-                        stage = "extraction",
-                        severity = "error",
-                        code = "invalid_extraction_schema",
-                        message = "Extraction result is missing required columns.",
-                        plan_id = result$plan_id[[i]],
-                        action = "Re-run extraction with the current package version."
-                    )
-                    next
-                }
-                dt[, plan_id := result$plan_id[[i]]]
-                pieces[[length(pieces) + 1L]] <- dt
-            }
-            if (!length(pieces)) {
-                return(morpher__bind_diagnostics(diagnostics))
-            }
-
-            climate <- data.table::rbindlist(
-                pieces,
-                use.names = TRUE,
-                fill = TRUE
-            )
-            climate <- morpher__resolve_calendar_columns(climate, month = TRUE)
             periods <- data.table::as.data.table(periods)
             periods[, year := as.integer(year)]
+            target_years <- unique(periods$year[!is.na(periods$year)])
+            paths <- vapply(
+                result$output_path,
+                store_abs_path,
+                character(1L),
+                root = private$store$path
+            )
+            conn <- private$store_private$conn
+            required_cols <- c("time", "variable_id", "value")
+            # Validate all Parquet schemas from metadata footers and aggregate
+            # distinct (variable_id, year, month) tuples with SQL pushdown in
+            # one multi-file DuckDB pass; fall back per file only if any file
+            # is unreadable so each corrupt plan still reports its exact error.
+            schema <- tryCatch(
+                morpher__parquet_schema(conn, paths),
+                error = function(e) e
+            )
+            climate <- NULL
+            if (!inherits(schema, "error")) {
+                cols_by_file <- split(schema[["name"]], schema[["file_name"]])
+                valid_mask <- logical(nrow(result))
+                for (i in seq_len(nrow(result))) {
+                    file_cols <- cols_by_file[[paths[[i]]]]
+                    if (
+                        is.null(file_cols) || !all(required_cols %in% file_cols)
+                    ) {
+                        diagnostics[[
+                            length(diagnostics) + 1L
+                        ]] <- morpher__diagnostic(
+                            stage = "extraction",
+                            severity = "error",
+                            code = "invalid_extraction_schema",
+                            message = "Extraction result is missing required columns.",
+                            plan_id = result$plan_id[[i]],
+                            action = "Re-run extraction with the current package version."
+                        )
+                    } else {
+                        valid_mask[[i]] <- TRUE
+                    }
+                }
+                if (!any(valid_mask)) {
+                    return(morpher__bind_diagnostics(diagnostics))
+                }
+                valid_paths <- unique(paths[valid_mask])
+                chunks <- split(
+                    valid_paths,
+                    ceiling(seq_along(valid_paths) / 1000L)
+                )
+                climate <- tryCatch(
+                    {
+                        parts <- vector("list", length(chunks))
+                        for (idx in seq_along(chunks)) {
+                            chunk <- chunks[[idx]]
+                            chunk_cols <- unique(schema[["name"]][
+                                schema[["file_name"]] %in% chunk
+                            ])
+                            year_sql <- morpher__parquet_calendar_sql(
+                                chunk_cols,
+                                "year"
+                            )
+                            month_sql <- morpher__parquet_calendar_sql(
+                                chunk_cols,
+                                "month"
+                            )
+                            where_sql <- if (length(target_years)) {
+                                sprintf(
+                                    " WHERE %s IN (%s)",
+                                    year_sql,
+                                    paste(target_years, collapse = ", ")
+                                )
+                            } else {
+                                " WHERE FALSE"
+                            }
+                            parts[[idx]] <- data.table::as.data.table(ddb_query(
+                                conn,
+                                sprintf(
+                                    "SELECT DISTINCT variable_id, %s AS year, %s AS month FROM read_parquet(%s, union_by_name = true)%s",
+                                    year_sql,
+                                    month_sql,
+                                    morpher__parquet_sql_list(conn, chunk),
+                                    where_sql
+                                )
+                            ))
+                        }
+                        if (length(parts) == 1L) {
+                            parts[[1L]]
+                        } else {
+                            unique(data.table::rbindlist(
+                                parts,
+                                use.names = TRUE,
+                                fill = TRUE
+                            ))
+                        }
+                    },
+                    error = function(e) e
+                )
+            }
+            if (is.null(climate) || inherits(climate, "error")) {
+                pieces <- vector("list", nrow(result))
+                piece_count <- 0L
+                for (i in seq_len(nrow(result))) {
+                    dt <- tryCatch(
+                        morpher__parquet_read(private$store, paths[[i]]),
+                        error = function(e) e
+                    )
+                    if (inherits(dt, "error")) {
+                        diagnostics[[
+                            length(diagnostics) + 1L
+                        ]] <- morpher__diagnostic(
+                            stage = "extraction",
+                            severity = "error",
+                            code = "parquet_unreadable",
+                            message = sprintf(
+                                "Extraction result cannot be read: %s.",
+                                conditionMessage(dt)
+                            ),
+                            plan_id = result$plan_id[[i]],
+                            action = "Re-run extraction for this plan."
+                        )
+                        next
+                    }
+                    if (!all(required_cols %in% names(dt))) {
+                        diagnostics[[
+                            length(diagnostics) + 1L
+                        ]] <- morpher__diagnostic(
+                            stage = "extraction",
+                            severity = "error",
+                            code = "invalid_extraction_schema",
+                            message = "Extraction result is missing required columns.",
+                            plan_id = result$plan_id[[i]],
+                            action = "Re-run extraction with the current package version."
+                        )
+                        next
+                    }
+                    data.table::set(
+                        dt,
+                        j = "plan_id",
+                        value = result$plan_id[[i]]
+                    )
+                    piece_count <- piece_count + 1L
+                    pieces[[piece_count]] <- dt
+                }
+                if (!piece_count) {
+                    return(morpher__bind_diagnostics(diagnostics))
+                }
+                climate <- data.table::rbindlist(
+                    pieces[seq_len(piece_count)],
+                    use.names = TRUE,
+                    fill = TRUE
+                )
+                climate <- morpher__resolve_calendar_columns(
+                    climate,
+                    month = TRUE
+                )
+            }
             climate <- morpher__assign_periods(climate, periods)
             if (!nrow(climate)) {
                 diagnostics[[length(diagnostics) + 1L]] <- morpher__diagnostic(
@@ -4086,8 +4637,9 @@ EpwMorpher <- R6::R6Class(
                     )
                 }
             }
-            rows <- list()
-            for (member in member_records) {
+            rows <- vector("list", member_count)
+            for (m_idx in seq_len(member_count)) {
+                member <- member_records[[m_idx]]
                 case_data <- member$data
                 if (!nrow(case_data)) {
                     cli::cli_abort(
@@ -4113,7 +4665,7 @@ EpwMorpher <- R6::R6Class(
                         nrow(existing_member) == 1L &&
                         file.exists(path)
                 ) {
-                    rows[[length(rows) + 1L]] <- existing_member
+                    rows[[m_idx]] <- existing_member
                     next
                 }
                 if (file.exists(path) && !isTRUE(overwrite)) {
@@ -4123,9 +4675,13 @@ EpwMorpher <- R6::R6Class(
                 }
                 case_meta <- private$case_metadata_from_case(case, case_data)
                 for (name in names(case_meta)) {
-                    case_data[, (name) := case_meta[[name]]]
+                    data.table::set(
+                        case_data,
+                        j = name,
+                        value = case_meta[[name]]
+                    )
                 }
-                write_parquet_file(case_data, path)
+                morpher__parquet_write(private$store, case_data, path)
                 # Standard field roles supplement method-owned provenance so
                 # every output exposes the same comparison boundary.
                 provenance <- utils::modifyList(
@@ -4174,7 +4730,7 @@ EpwMorpher <- R6::R6Class(
                         path
                     )
                 }
-                rows[[length(rows) + 1L]] <- data.frame(
+                rows[[m_idx]] <- data.frame(
                     result_id = result_id,
                     morph_id = morph_id,
                     case_id = case_id,

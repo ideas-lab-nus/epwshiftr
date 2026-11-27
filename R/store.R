@@ -1730,6 +1730,75 @@ EsgStore <- R6::R6Class(
             }
 
             invisible(self)
+        },
+        # }}}
+        # print
+        #' @description
+        #' Print a concise summary of the local store.
+        #'
+        #' @return The `EsgStore` object itself, invisibly.
+        # print {{{
+        print = function() {
+            open <- isTRUE(self$is_open)
+            path <- if (is.null(private$store_path)) {
+                "<uninitialized>"
+            } else {
+                private$store_path
+            }
+            cli::cli_text("{.strong <EsgStore>}")
+            items <- c(
+                "*" = "Directory: {.path {path}}",
+                "*" = "Status: {if (open) 'open' else 'closed'}"
+            )
+            if (open) {
+                counts <- tryCatch(
+                    ddb_query(
+                        private$conn,
+                        paste(
+                            "SELECT",
+                            "(SELECT COUNT(DISTINCT query_id) FROM (",
+                            "SELECT query_id FROM esg_query",
+                            "UNION",
+                            "SELECT query_id FROM query_run",
+                            ") q) AS queries,",
+                            "(SELECT COUNT(DISTINCT dataset_id) FROM (",
+                            "SELECT dataset_id FROM file_catalog WHERE dataset_id IS NOT NULL AND dataset_id <> ''",
+                            "UNION",
+                            "SELECT dataset_id FROM esg_file WHERE dataset_id IS NOT NULL AND dataset_id <> ''",
+                            ") d) AS datasets,",
+                            "(SELECT COUNT(DISTINCT file_key) FROM (",
+                            "SELECT file_key FROM file_catalog",
+                            "UNION",
+                            "SELECT file_key FROM esg_file",
+                            ") f) AS files,",
+                            "(SELECT COUNT(DISTINCT file_key) FROM (",
+                            "SELECT file_key FROM file_catalog WHERE local_path IS NOT NULL AND local_path <> ''",
+                            "UNION",
+                            "SELECT file_key FROM esg_file WHERE local_path IS NOT NULL AND local_path <> ''",
+                            ") dl) AS downloads,",
+                            "(SELECT COUNT(*) FROM extraction_result) AS extracts"
+                        )
+                    ),
+                    error = function(e) NULL
+                )
+                if (!is.null(counts) && nrow(counts)) {
+                    n_queries <- as.integer(counts$queries[[1L]])
+                    n_datasets <- as.integer(counts$datasets[[1L]])
+                    n_files <- as.integer(counts$files[[1L]])
+                    n_downloads <- as.integer(counts$downloads[[1L]])
+                    n_extracts <- as.integer(counts$extracts[[1L]])
+                    items <- c(
+                        items,
+                        "*" = paste0(
+                            "Queries: {n_queries} | Datasets: {n_datasets} | ",
+                            "Files: {n_files} | Downloads: {n_downloads} | ",
+                            "Extracts: {n_extracts}"
+                        )
+                    )
+                }
+            }
+            cli::cli_bullets(items)
+            invisible(self)
         }
         # }}}
     ),

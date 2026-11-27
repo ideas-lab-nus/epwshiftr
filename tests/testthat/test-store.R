@@ -4038,4 +4038,50 @@ test_that("schema repair retries after a failed DDL statement", {
 })
 # }}}
 
+# EsgStore$print() {{{
+test_that("EsgStore$print() displays informative summary for open and closed stores", {
+    path <- tempfile("store-print-")
+    on.exit(unlink(path, recursive = TRUE), add = TRUE)
+    store <- EsgStore$new(path)
+    on.exit(store$close(), add = TRUE)
+
+    open_lines <- capture.output(
+        ret <- expect_invisible(store$print()),
+        type = "message"
+    )
+    expect_identical(ret, store)
+    open_text <- paste(open_lines, collapse = "\n")
+    expect_match(open_text, "<EsgStore>", fixed = TRUE)
+    expect_match(open_text, "open", fixed = TRUE)
+    expect_match(
+        open_text,
+        "Queries: 0 \\| Datasets: 0 \\| Files: 0 \\| Downloads: 0 \\| Extracts: 0"
+    )
+
+    docs <- store_test__file_docs()
+    store$add_files(store_test__result("File", docs))
+    populated_lines <- capture.output(
+        ret2 <- expect_invisible(store$print()),
+        type = "message"
+    )
+    expect_identical(ret2, store)
+    populated_text <- paste(populated_lines, collapse = "\n")
+    expect_match(
+        populated_text,
+        "Queries: 1 \\| Datasets: 1 \\| Files: 1 \\| Downloads: 0 \\| Extracts: 0"
+    )
+
+    store$close()
+    closed_lines <- capture.output(
+        ret3 <- expect_invisible(store$print()),
+        type = "message"
+    )
+    expect_identical(ret3, store)
+    closed_text <- paste(closed_lines, collapse = "\n")
+    expect_match(closed_text, "<EsgStore>", fixed = TRUE)
+    expect_match(closed_text, "closed", fixed = TRUE)
+    expect_false(grepl("Queries:", closed_text, fixed = TRUE))
+})
+# }}}
+
 # vim: fdm=marker :
