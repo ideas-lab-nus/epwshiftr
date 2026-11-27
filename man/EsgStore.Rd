@@ -79,6 +79,7 @@ Hongyuan Jia
 \item \href{#method-EsgStore-summarise}{\code{EsgStore$summarise()}}
 \item \href{#method-EsgStore-coverage}{\code{EsgStore$coverage()}}
 \item \href{#method-EsgStore-assert_complete}{\code{EsgStore$assert_complete()}}
+\item \href{#method-EsgStore-print}{\code{EsgStore$print()}}
 \item \href{#method-EsgStore-clone}{\code{EsgStore$clone()}}
 }
 }
@@ -1680,6 +1681,19 @@ Assert that selected extraction plans are complete.
 }
 \subsection{Returns}{
 The store object itself, invisibly.
+}
+}
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-EsgStore-print"></a>}}
+\if{latex}{\out{\hypertarget{method-EsgStore-print}{}}}
+\subsection{Method \code{print()}}{
+Print a concise summary of the local store.
+\subsection{Usage}{
+\if{html}{\out{<div class="r">}}\preformatted{EsgStore$print()}\if{html}{\out{</div>}}
+}
+
+\subsection{Returns}{
+The \code{EsgStore} object itself, invisibly.
 }
 }
 \if{html}{\out{<hr>}}

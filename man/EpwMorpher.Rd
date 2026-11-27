@@ -28,6 +28,7 @@ Hongyuan Jia
     \item \href{#method-EpwMorpher-status}{\code{EpwMorpher$status()}}
     \item \href{#method-EpwMorpher-process_data}{\code{EpwMorpher$process_data()}}
     \item \href{#method-EpwMorpher-outputs}{\code{EpwMorpher$outputs()}}
+    \item \href{#method-EpwMorpher-print}{\code{EpwMorpher$print()}}
     \item \href{#method-EpwMorpher-clone}{\code{EpwMorpher$clone()}}
   }
 }
@@ -447,6 +448,21 @@ Older runs without saved process data require an explicit rerun with
       \item{\code{morph_id}}{Optional morphing plan IDs.}
     }
     \if{html}{\out{</div>}}
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-EpwMorpher-print"></a>}}
+\if{latex}{\out{\hypertarget{method-EpwMorpher-print}{}}}
+\subsection{\code{EpwMorpher$print()}}{
+  Print a concise summary of this morpher.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EpwMorpher$print()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The \code{EpwMorpher} object itself, invisibly.
   }
 }
 
