@@ -2172,47 +2172,6 @@ shift_outputs <- function(x, refresh = TRUE) {
 }
 # }}}
 
-# shift_inspect__artifacts {{{
-shift_inspect__artifacts <- function(x) {
-    shift_inspect__batch_or_stage(x, function(stage) {
-        ids <- shift_inspect__ids(stage)
-        if (S7::S7_inherits(stage, ShiftMorphed) && !is.null(ids$morph_id)) {
-            return(shift_inspect__with_store(stage, function(store) {
-                results <- shift_inspect__morph_result_rows(store, ids$morph_id)
-                shift_inspect__artifact_rows(store, results$artifact_id)
-            }))
-        }
-        if (S7::S7_inherits(stage, ShiftOutputs) && !is.null(ids$morph_id)) {
-            return(shift_inspect__with_store(stage, function(store) {
-                outputs <- shift_inspect__epw_output_rows(store, ids$morph_id)
-                shift_inspect__artifact_rows(store, outputs$artifact_id)
-            }))
-        }
-        ids <- ids[!vapply(ids, is.null, logical(1L))]
-        if (!length(ids)) {
-            return(data.table::data.table())
-        }
-        values <- unique(unlist(ids, use.names = FALSE))
-        values <- values[!is.na(values) & nzchar(values)]
-        if (!length(values)) {
-            return(data.table::data.table())
-        }
-        quoted <- shift_stage__query_ids(values)
-        shift_inspect__with_store(stage, function(store) {
-            store$query(sprintf(
-                paste(
-                    "SELECT * FROM artifact",
-                    "WHERE query_id IN (%1$s)",
-                    "OR file_key IN (%1$s)",
-                    "OR artifact_id IN (%1$s)"
-                ),
-                quoted
-            ))
-        })
-    })
-}
-# }}}
-
 #' @rdname shift_api
 #' @export
 # shift_status {{{

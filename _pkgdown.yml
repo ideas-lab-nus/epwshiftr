@@ -58,12 +58,16 @@ reference:
     desc: Build and validate project-specific controlled vocabularies.
     contents:
       - EsgDict
+      - esgdict
       - esgdict_option
       - esgdict_check
+      - esgdict_get_default
+      - esgdict_set_default
 
   - title: ESGF queries and results
     desc: Query ESGF search services and work with returned result objects.
     contents:
+      - EsgQuery
       - esg_query
       - esg_result
       - '[.EsgResult'
@@ -119,26 +123,47 @@ reference:
       - epw_morph_result
 
   - title: Store-native shift workflow
-    desc: Run the high-level staged workflow from request collection to future EPW output.
+    desc: Configure requests and run the staged workflow from collection to future EPW output.
     contents:
       - shift_request
       - shift_cmip6_avail
       - shift_site
+      - shift_control
+      - shift_ui
+      - shift_datasets
       - shift_collect
       - shift_download
       - shift_extract
       - shift_morph
       - shift_epw_write
-      - shift_status
+
+  - title: Shift run and batch lifecycle
+    desc: Execute, resume, monitor, and manage persistent shift runs and batches.
+    contents:
+      - shift_run
+      - shift_run_get
       - shift_batch_get
+      - shift_resume
+      - shift_watch
+      - shift_cancel
       - shift_history
+      - shift_logs
+
+  - title: Shift inspection and diagnostics
+    desc: Inspect stage status, cases, files, outputs, extracted data, and diagnostics.
+    contents:
+      - shift_status
       - shift_summary
-      - shift_datasets
       - shift_check
       - shift_diagnostics
+      - shift_explain
       - shift_selection
+      - shift_cases
+      - shift_missing
       - shift_coverage
+      - shift_files
       - shift_outputs
+      - shift_data
 
   - title: Command line and package options
     contents:

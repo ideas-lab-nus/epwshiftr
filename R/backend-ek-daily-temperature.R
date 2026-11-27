@@ -40,32 +40,6 @@ ek__daily_temperature_options <- function(options = NULL) {
 }
 # }}}
 
-# Declare the daily extrema and baseline EPW inputs required by every Ek stage.
-# ek__daily_temperature_inputs {{{
-ek__daily_temperature_inputs <- function() {
-    list(
-        weather_template = component__input_requirement(
-            "weather_template",
-            representations = "epw",
-            frequencies = "hour",
-            calendars = "gregorian"
-        ),
-        model_historical = component__input_requirement(
-            "model_historical",
-            representations = "series",
-            frequencies = "day",
-            variable_sets = c("tasmin", "tasmax")
-        ),
-        model_future = component__input_requirement(
-            "model_future",
-            representations = "series",
-            frequencies = "day",
-            variable_sets = c("tasmin", "tasmax")
-        )
-    )
-}
-# }}}
-
 # Normalize one native-calendar year onto the 365 EPW phase grid with circular
 # linear interpolation. This is a calendar adapter, not a smoothing window:
 # every target value is determined by the two adjacent native-calendar days.

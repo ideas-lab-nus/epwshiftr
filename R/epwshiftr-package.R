@@ -48,14 +48,10 @@
 #' @include utils.R
 #' @author Hongyuan Jia
 ## usethis namespace: start
-#' @importFrom checkmate assert_count
-#' @importFrom cli cli_rule
 #' @importFrom data.table :=
 #' @importFrom data.table data.table
-#' @importFrom jsonlite fromJSON
 #' @importFrom mirai daemons mirai
-#' @importFrom R6 R6Class
-#' @importFrom RNetCDF utcal.nc
+# Required at runtime by cli::cli_abort() / cli::cli_warn() / cli::cli_inform() (cli only Suggests rlang)
 #' @importFrom rlang abort
 #' @importFrom utils flush.console head menu tail
 #' @importFrom S7 convert

@@ -70,34 +70,6 @@ bws_btws__options <- function(options = NULL) {
 }
 # }}}
 
-# Declare the role-addressable inputs shared by every BWS/BTWS component. Monthly
-# CMIP6 values map directly to the monthly change factors defined by the paper.
-# bws_btws__inputs {{{
-bws_btws__inputs <- function() {
-    variables <- c("tas", "tasmin", "tasmax", "rsds", "clt")
-    list(
-        weather_template = component__input_requirement(
-            "weather_template",
-            representations = "epw",
-            frequencies = "hour",
-            calendars = "gregorian"
-        ),
-        model_historical = component__input_requirement(
-            "model_historical",
-            representations = "series",
-            frequencies = "mon",
-            variable_sets = variables
-        ),
-        model_future = component__input_requirement(
-            "model_future",
-            representations = "series",
-            frequencies = "mon",
-            variable_sets = variables
-        )
-    )
-}
-# }}}
-
 # Normalize the five monthly CMIP6 variables to method-owned units before
 # climatology aggregation. This keeps source adaptation separate from BWS/BTWS.
 # bws_btws__monthly_climate {{{

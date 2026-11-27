@@ -810,16 +810,6 @@ write_parquet_file <- function(dt, path) {
     )
     on.exit(
         {
-            try(
-                ddb_exec(
-                    conn,
-                    sprintf(
-                        "DROP TABLE IF EXISTS %s",
-                        ddb_ident(conn, tmp_table)
-                    )
-                ),
-                silent = TRUE
-            )
             if (file.exists(tmp_file)) {
                 unlink(tmp_file)
             }
@@ -827,12 +817,13 @@ write_parquet_file <- function(dt, path) {
         add = TRUE
     )
 
-    ddb_write_table(
-        conn,
-        tmp_table,
-        as.data.frame(dt),
-        temporary = TRUE,
-        overwrite = TRUE
+    # Scan the existing R columns directly instead of copying all rows into a
+    # temporary DuckDB table before writing Parquet.
+    duckdb::duckdb_register(conn, tmp_table, dt, overwrite = TRUE)
+    on.exit(
+        try(duckdb::duckdb_unregister(conn, tmp_table), silent = TRUE),
+        add = TRUE,
+        after = FALSE
     )
     ddb_exec(
         conn,
@@ -925,20 +916,14 @@ utils::globalVariables(c(
     "..case_cols",
     "..case_columns",
     "..cols",
-    "..severity",
     ".baseline_precip_depth",
     ".epw_order",
     ".extreme_value",
-    ".factor_order",
-    ".humidity_order",
-    ".reference_extreme",
-    ".snow_order",
     "J",
     "activity_drs",
     "all_candidates_cooling",
     "all_native_grid",
     "alpha",
-    "availability_join_key",
     "avg_latency",
     "baseline_opaque_sky_cover",
     "baseline_huss",
@@ -972,7 +957,6 @@ utils::globalVariables(c(
     "dew_point_temperature",
     "diffuse_horizontal_radiation",
     "direct_normal_radiation",
-    "dl_percent",
     "dist",
     "distance",
     "dry_run",
@@ -988,11 +972,6 @@ utils::globalVariables(c(
     "ext",
     "factor_status",
     "failure_count",
-    "file_id",
-    "file_mtime",
-    "file_path",
-    "file_realsize",
-    "file_size",
     "frequency",
     "future_grid_label",
     "future_huss",
@@ -1011,18 +990,12 @@ utils::globalVariables(c(
     "huss_target",
     "huss_unclipped",
     "i..extreme_value",
-    "i..reference_extreme",
     "i.atmospheric_pressure",
-    "i.baseline_total",
     "i.daily_kt",
-    "i.datetime_end",
-    "i.datetime_start",
     "i.dew_point_temperature",
     "i.diffuse_horizontal_radiation",
     "i.dry_bulb_temperature",
     "i.epw_mean",
-    "i.file_path",
-    "i.interval",
     "i.huss_target",
     "i.opaque_sky_cover",
     "i.relative_humidity",
@@ -1075,15 +1048,12 @@ utils::globalVariables(c(
     "opaque_sky_cover",
     "optional_variable_id",
     "optional_variables",
-    "ord_lat",
-    "ord_lon",
     "overlap",
     "output_id",
     "period",
     "partition_key",
     "partitions_json",
     "persistence",
-    "ping",
     "plan_id",
     "present",
     "priority",
@@ -1132,8 +1102,6 @@ utils::globalVariables(c(
     "temperature",
     "title",
     "time",
-    "time_calendar",
-    "time_series",
     "time_units",
     "total_sky_cover",
     "type",

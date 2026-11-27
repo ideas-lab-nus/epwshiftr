@@ -45,39 +45,6 @@ quantile_mapping_morphing__temperature_options <- function(options = NULL) {
 }
 # }}}
 
-# Declare the TMY, historical model, future model, and observed daily inputs
-# required by the quantile-mapping morphing workflow.
-# quantile_mapping_morphing__temperature_inputs {{{
-quantile_mapping_morphing__temperature_inputs <- function() {
-    list(
-        weather_template = component__input_requirement(
-            "weather_template",
-            representations = "epw",
-            frequencies = "hour",
-            calendars = "gregorian"
-        ),
-        observed_reference = component__input_requirement(
-            "observed_reference",
-            representations = "series",
-            frequencies = "day",
-            variable_sets = "tas"
-        ),
-        model_historical = component__input_requirement(
-            "model_historical",
-            representations = "series",
-            frequencies = "day",
-            variable_sets = "tas"
-        ),
-        model_future = component__input_requirement(
-            "model_future",
-            representations = "series",
-            frequencies = "day",
-            variable_sets = "tas"
-        )
-    )
-}
-# }}}
-
 # Normalize one daily temperature source and retain only the month-wise samples
 # used by the published CDF construction.
 # quantile_mapping_morphing__temperature_series {{{
