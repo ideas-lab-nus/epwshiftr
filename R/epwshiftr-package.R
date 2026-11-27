@@ -51,6 +51,8 @@
 #' @importFrom data.table :=
 #' @importFrom data.table data.table
 #' @importFrom mirai daemons mirai
+# Required because R6::R6Class() is evaluated at package build/load time rather than inside runtime function bodies
+#' @importFrom R6 R6Class
 # Required at runtime by cli::cli_abort() / cli::cli_warn() / cli::cli_inform() (cli only Suggests rlang)
 #' @importFrom rlang abort
 #' @importFrom utils flush.console head menu tail
