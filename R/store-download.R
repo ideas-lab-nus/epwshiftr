@@ -783,61 +783,280 @@ store_download__sync <- function(self, private, downloader = NULL) {
         if (!nrow(catalog)) {
             return(tasks)
         }
-        for (i in seq_len(nrow(tasks))) {
-            task <- tasks[i]
-            file_key <- store_download__match_task(task, catalog)
-            if (is.na(file_key)) {
-                next
-            }
-            local_path <- task$target_path[[1L]]
-            if (!file.exists(local_path)) {
-                next
-            }
-            fk <- file_key
-            row <- catalog[catalog[["file_key"]] == fk]
-            checksum <- store__chr1(task$checksum[[1L]])
-            checksum_type <- tolower(store__chr1(task$checksum_type[[1L]]))
-            if (
-                is.na(checksum_type) ||
-                    !checksum_type %in% c("md5", "sha256")
-            ) {
-                checksum_type <- "sha256"
-            }
-            if (is.na(checksum)) {
-                checksum <- NULL
-            }
-            # Preserve the exact transport locator for later offline
-            # adoption of its saved producer checkpoint.
-            artifact_id <- self$register_artifact(
-                kind = "netcdf",
-                path = local_path,
-                role = "download",
-                project = "CMIP6",
-                checksum = checksum,
-                checksum_type = checksum_type,
-                query_id = row$query_id[[1L]],
-                file_key = file_key,
-                source_url = store__chr1(task$selected_url[[1L]]),
-                metadata = list(
-                    filename = store__chr1(task$filename[[1L]]),
-                    download_manifest = store_normalize_path(
-                        downloader$manifest
-                    ),
-                    download_session_id = store__chr1(task$session_id),
-                    download_task_id = store__chr1(task$task_id)
-                )
-            )
-            row$local_path <- store_rel_path(local_path, private$store_path)
-            row$local_artifact_id <- artifact_id
-            private$replace_rows("file_catalog", as.data.frame(row), "file_key")
-            private$sync_tracked_file_download(
-                file_key,
-                local_path,
-                artifact_id
+        matched_keys <- store_download__match_tasks(tasks, catalog)
+        target_paths <- store_download__chr_col(tasks, "target_path")
+        valid_idx <- which(
+            !is.na(matched_keys) &
+                !is.na(target_paths) &
+                nzchar(target_paths)
+        )
+        if (!length(valid_idx)) {
+            return(tasks)
+        }
+        valid_idx <- valid_idx[file.exists(target_paths[valid_idx])]
+        if (!length(valid_idx)) {
+            return(tasks)
+        }
+
+        matched_fks <- matched_keys[valid_idx]
+        local_paths <- target_paths[valid_idx]
+        abs_paths <- vapply(
+            local_paths,
+            store_abs_path,
+            character(1L),
+            root = private$store_path
+        )
+        rel_paths <- vapply(
+            abs_paths,
+            store_rel_path,
+            character(1L),
+            root = private$store_path
+        )
+        sizes <- as.numeric(file.info(abs_paths, extra_cols = FALSE)$size)
+        checksums <- store_download__chr_col(tasks, "checksum")[valid_idx]
+        checksum_types <- tolower(
+            store_download__chr_col(tasks, "checksum_type")[valid_idx]
+        )
+        bad_type <- is.na(checksum_types) |
+            !checksum_types %in% c("md5", "sha256")
+        checksum_types[bad_type] <- "sha256"
+        missing_cs <- which(is.na(checksums))
+        for (m in missing_cs) {
+            checksums[[m]] <- store_hash_file(
+                abs_paths[[m]],
+                checksum_types[[m]]
             )
         }
+
+        source_urls <- store_download__chr_col(tasks, "selected_url")[valid_idx]
+        filenames <- store_download__chr_col(tasks, "filename")[valid_idx]
+        session_ids <- store_download__chr_col(tasks, "session_id")[valid_idx]
+        task_ids <- store_download__chr_col(tasks, "task_id")[valid_idx]
+        dl_manifest <- store_normalize_path(downloader$manifest)
+        now <- store__now()
+
+        catalog_by_key <- split(seq_len(nrow(catalog)), catalog[["file_key"]])
+        n_valid <- length(valid_idx)
+        artifact_ids <- character(n_valid)
+        query_ids <- character(n_valid)
+        metadata_jsons <- character(n_valid)
+        for (k in seq_len(n_valid)) {
+            fk <- matched_fks[[k]]
+            cat_idx <- catalog_by_key[[fk]]
+            query_ids[[k]] <- store__chr1(catalog[["query_id"]][[cat_idx[[
+                1L
+            ]]]])
+            # Preserve the exact transport locator for later offline
+            # adoption of its saved producer checkpoint.
+            artifact_ids[[k]] <- store__hash(
+                "netcdf",
+                rel_paths[[k]],
+                checksums[[k]],
+                fk,
+                NULL,
+                NULL
+            )
+            metadata_jsons[[k]] <- as.character(jsonlite::toJSON(
+                list(
+                    filename = filenames[[k]],
+                    download_manifest = dl_manifest,
+                    download_session_id = session_ids[[k]],
+                    download_task_id = task_ids[[k]]
+                ),
+                auto_unbox = TRUE,
+                null = "null"
+            ))
+        }
+
+        artifact_df <- data.frame(
+            artifact_id = artifact_ids,
+            kind = rep("netcdf", n_valid),
+            role = rep("download", n_valid),
+            project = rep("CMIP6", n_valid),
+            relative_path = rel_paths,
+            checksum = checksums,
+            checksum_type = checksum_types,
+            size = sizes,
+            status = rep("available", n_valid),
+            query_id = query_ids,
+            file_key = matched_fks,
+            dict_id = rep(NA_character_, n_valid),
+            source_url = source_urls,
+            source_repo = rep(NA_character_, n_valid),
+            source_tag = rep(NA_character_, n_valid),
+            source_commit = rep(NA_character_, n_valid),
+            metadata_json = metadata_jsons,
+            created_at = rep(now, n_valid),
+            updated_at = rep(now, n_valid),
+            stringsAsFactors = FALSE
+        )
+        artifact_keep <- !duplicated(artifact_df$artifact_id, fromLast = TRUE)
+        artifact_df <- artifact_df[artifact_keep, , drop = FALSE]
+
+        fk_keep <- !duplicated(matched_fks, fromLast = TRUE)
+        final_fks <- matched_fks[fk_keep]
+        final_rel_paths <- rel_paths[fk_keep]
+        final_artifact_ids <- artifact_ids[fk_keep]
+
+        cat_update_indices <- unlist(
+            catalog_by_key[final_fks],
+            use.names = FALSE
+        )
+        cat_updates <- data.table::copy(catalog[cat_update_indices])
+        cat_pos <- match(cat_updates[["file_key"]], final_fks)
+        data.table::set(
+            cat_updates,
+            j = "local_path",
+            value = final_rel_paths[cat_pos]
+        )
+        data.table::set(
+            cat_updates,
+            j = "local_artifact_id",
+            value = final_artifact_ids[cat_pos]
+        )
+
+        esg_updates <- store_download__read_esg_files_by_key(private, final_fks)
+        if (nrow(esg_updates)) {
+            esg_pos <- match(esg_updates[["file_key"]], final_fks)
+            data.table::set(
+                esg_updates,
+                j = "local_path",
+                value = final_rel_paths[esg_pos]
+            )
+            data.table::set(
+                esg_updates,
+                j = "local_artifact_id",
+                value = final_artifact_ids[esg_pos]
+            )
+            data.table::set(
+                esg_updates,
+                j = "updated_at",
+                value = rep(now, nrow(esg_updates))
+            )
+        }
+
+        ddb_exec(private$conn, "BEGIN TRANSACTION")
+        committed <- FALSE
+        on.exit(
+            if (!committed) {
+                try(ddb_exec(private$conn, "ROLLBACK"), silent = TRUE)
+            },
+            add = TRUE
+        )
+        private$replace_rows("artifact", artifact_df, "artifact_id")
+        private$replace_rows(
+            "file_catalog",
+            as.data.frame(cat_updates),
+            "file_key"
+        )
+        if (nrow(esg_updates)) {
+            private$replace_rows(
+                "esg_file",
+                as.data.frame(esg_updates),
+                "file_key"
+            )
+        }
+        ddb_exec(private$conn, "COMMIT")
+        committed <- TRUE
         tasks
     })
+}
+# }}}
+
+# store_download__chr_col {{{
+store_download__chr_col <- function(dt, col) {
+    n <- nrow(dt)
+    if (!col %in% names(dt)) {
+        return(rep(NA_character_, n))
+    }
+    values <- dt[[col]]
+    if (is.list(values)) {
+        return(vapply(values, store__chr1, character(1L)))
+    }
+    as.character(values)
+}
+# }}}
+
+# store_download__read_esg_files_by_key {{{
+store_download__read_esg_files_by_key <- function(
+    private,
+    file_keys,
+    chunk_size = 1000L
+) {
+    keys <- unique(as.character(file_keys))
+    keys <- keys[!is.na(keys) & nzchar(keys)]
+    if (!length(keys)) {
+        return(data.table::data.table())
+    }
+    q_table <- ddb_ident(private$conn, "esg_file")
+    q_key <- ddb_ident(private$conn, "file_key")
+    starts <- seq.int(1L, length(keys), by = chunk_size)
+    chunks <- vector("list", length(starts))
+    for (idx in seq_along(starts)) {
+        s <- starts[[idx]]
+        e <- min(s + chunk_size - 1L, length(keys))
+        chunk_keys <- keys[s:e]
+        chunks[[idx]] <- data.table::as.data.table(ddb_query(
+            private$conn,
+            sprintf(
+                "SELECT * FROM %s WHERE %s IN (%s)",
+                q_table,
+                q_key,
+                paste(ddb_literal(private$conn, chunk_keys), collapse = ", ")
+            )
+        ))
+    }
+    data.table::rbindlist(chunks, use.names = TRUE)
+}
+# }}}
+
+# store_download__match_tasks {{{
+store_download__match_tasks <- function(tasks, catalog) {
+    n <- nrow(tasks)
+    matched <- rep(NA_character_, n)
+    if (!n || !nrow(catalog)) {
+        return(matched)
+    }
+    task_fk <- store_download__chr_col(tasks, "file_key")
+    hit <- !is.na(task_fk) & task_fk %in% catalog[["file_key"]]
+    matched[hit] <- task_fk[hit]
+
+    rem <- which(is.na(matched))
+    if (length(rem) && "esgf_id" %in% names(catalog)) {
+        task_esgf <- store_download__chr_col(tasks, "esgf_id")[rem]
+        pos <- match(
+            task_esgf,
+            catalog[["esgf_id"]],
+            incomparables = NA_character_
+        )
+        hit <- !is.na(pos)
+        if (any(hit)) {
+            matched[rem[hit]] <- catalog[["file_key"]][pos[hit]]
+        }
+    }
+
+    rem <- which(is.na(matched))
+    if (length(rem) && all(c("filename", "checksum") %in% names(catalog))) {
+        cat_fn <- as.character(catalog[["filename"]])
+        cat_cs <- as.character(catalog[["checksum"]])
+        cat_valid <- !is.na(cat_fn) & !is.na(cat_cs)
+        if (any(cat_valid)) {
+            cat_pair <- paste(cat_fn[cat_valid], cat_cs[cat_valid], sep = "\r")
+            cat_fk <- catalog[["file_key"]][cat_valid]
+            t_fn <- store_download__chr_col(tasks, "filename")[rem]
+            t_cs <- store_download__chr_col(tasks, "checksum")[rem]
+            t_valid <- !is.na(t_fn) & !is.na(t_cs)
+            if (any(t_valid)) {
+                t_pair <- paste(t_fn[t_valid], t_cs[t_valid], sep = "\r")
+                pos <- match(t_pair, cat_pair)
+                hit <- !is.na(pos)
+                if (any(hit)) {
+                    matched[rem[which(t_valid)[hit]]] <- cat_fk[pos[hit]]
+                }
+            }
+        }
+    }
+    matched
 }
 # }}}
 
@@ -849,15 +1068,20 @@ store_download__sync_tracked_file <- function(
     local_path,
     artifact_id
 ) {
-    files <- private$read_table("esg_file")
-    wanted_file_key <- file_key
-    hit <- files[files[["file_key"]] == wanted_file_key]
+    hit <- store_download__read_esg_files_by_key(private, file_key)
     if (!nrow(hit)) {
         return(invisible(NULL))
     }
-    hit$local_path <- store_rel_path(local_path, private$store_path)
-    hit$local_artifact_id <- artifact_id
-    hit$updated_at <- store__now()
+    rel_paths <- vapply(
+        local_path,
+        store_rel_path,
+        character(1L),
+        root = private$store_path
+    )
+    pos <- match(hit[["file_key"]], file_key)
+    data.table::set(hit, j = "local_path", value = rel_paths[pos])
+    data.table::set(hit, j = "local_artifact_id", value = artifact_id[pos])
+    data.table::set(hit, j = "updated_at", value = rep(store__now(), nrow(hit)))
     private$replace_rows("esg_file", as.data.frame(hit), "file_key")
     invisible(NULL)
 }

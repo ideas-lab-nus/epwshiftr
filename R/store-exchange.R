@@ -427,6 +427,11 @@ store_exchange__import <- function(
         artifact_paths <- artifact_paths[artifacts$artifact_id]
         # Validate every byte before starting the manifest transaction. Failed or
         # lagging Drive transfers leave the destination entirely untouched.
+        result_idx_by_artifact <- split(
+            seq_len(nrow(results)),
+            results$artifact_id
+        )
+        plan_pos <- stats::setNames(seq_len(nrow(plans)), plans$plan_id)
         for (i in seq_len(nrow(artifacts))) {
             a <- artifacts[i]
             f <- artifact_paths[[i]]
@@ -441,50 +446,60 @@ store_exchange__import <- function(
                     class = "epwshiftr_store_receipt_bytes_unavailable"
                 )
             }
-            linked <- results[results$artifact_id == a$artifact_id]
-            if (nrow(linked) != 1L) {
+            linked_idx <- result_idx_by_artifact[[a$artifact_id]]
+            if (length(linked_idx) != 1L) {
                 cli::cli_abort(
                     "An extraction artifact must belong to exactly one result."
                 )
             }
-            # Verify the Parquet's own identifiers rather than trusting its path.
-            content <- ddb_query(
+            linked <- results[linked_idx]
+            # Verify the Parquet's own identifiers and coverage in one scan
+            # rather than trusting its path or reading the file twice.
+            summary <- ddb_query(
                 private$conn,
                 paste0(
-                    "SELECT DISTINCT plan_id,file_key,query_id,site_id,variable_id FROM read_parquet(",
+                    "SELECT plan_id,file_key,query_id,site_id,variable_id,",
+                    "COUNT(*) AS row_count,",
+                    "COUNT(DISTINCT time) AS unique_time_count,",
+                    "MIN(time) AS time_min,",
+                    "MAX(time) AS time_max,",
+                    "MIN(year) AS first_year,",
+                    "MAX(year) AS last_year ",
+                    "FROM read_parquet(",
                     ddb_literal(private$conn, f),
-                    ")"
+                    ") GROUP BY plan_id,file_key,query_id,site_id,variable_id"
                 )
             )
-            expected <- plans[match(linked$plan_id, plans$plan_id)]
+            expected <- plans[unname(plan_pos[linked$plan_id])]
             store_exchange__identity(
-                data.table::as.data.table(content),
+                data.table::as.data.table(summary[,
+                    c(
+                        "plan_id",
+                        "file_key",
+                        "query_id",
+                        "site_id",
+                        "variable_id"
+                    ),
+                    drop = FALSE
+                ]),
                 expected,
                 c("plan_id", "file_key", "query_id", "site_id", "variable_id"),
                 "plan_id"
             )
-            counts <- ddb_query(
-                private$conn,
-                paste0(
-                    "SELECT COUNT(*) AS row_count, COUNT(DISTINCT time) AS unique_time_count, MIN(time) AS time_min, MAX(time) AS time_max, MIN(year) AS first_year, MAX(year) AS last_year FROM read_parquet(",
-                    ddb_literal(private$conn, f),
-                    ")"
-                )
-            )
             if (
-                nrow(content) != 1L ||
-                    counts$row_count != linked$row_count ||
-                    counts$unique_time_count != linked$unique_time_count ||
+                nrow(summary) != 1L ||
+                    summary$row_count != linked$row_count ||
+                    summary$unique_time_count != linked$unique_time_count ||
                     !identical(
-                        as.double(counts$time_min),
+                        as.double(summary$time_min),
                         as.double(linked$time_min)
                     ) ||
                     !identical(
-                        as.double(counts$time_max),
+                        as.double(summary$time_max),
                         as.double(linked$time_max)
                     ) ||
-                    counts$first_year != linked$year ||
-                    counts$last_year != linked$year
+                    summary$first_year != linked$year ||
+                    summary$last_year != linked$year
             ) {
                 cli::cli_abort(
                     "Extraction Parquet coverage disagrees with its receipt."

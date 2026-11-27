@@ -3292,19 +3292,82 @@ read_subset <- function(
             valid[[i]] <- FALSE
             next
         }
-        values <- data.table::as.data.table(ddb_query(
-            conn,
-            sprintf("SELECT * FROM read_parquet(%s)", ddb_literal(conn, path))
-        ))
-        if (!is.null(wanted_variables)) {
-            values <- values[values$variable %in% wanted_variables]
-        }
-        values <- opendap__refresh_clock(values)
         needed <- selections[
             list(blocks$source_key[[i]]),
             on = "source_key",
             nomatch = 0L
         ]
+        predicates <- character()
+        if (!is.null(wanted_variables)) {
+            vars <- unique(as.character(wanted_variables))
+            vars <- vars[!is.na(vars)]
+            if (!length(vars)) {
+                predicates <- c(predicates, "FALSE")
+            } else {
+                predicates <- c(
+                    predicates,
+                    sprintf(
+                        "variable IN (%s)",
+                        paste(ddb_literal(conn, vars), collapse = ", ")
+                    )
+                )
+            }
+        }
+        if (!nrow(needed)) {
+            predicates <- c(predicates, "FALSE")
+        } else {
+            corners <- unique(needed[, c("ind_lat", "ind_lon"), with = FALSE])
+            corners <- corners[
+                !is.na(corners$ind_lat) & !is.na(corners$ind_lon)
+            ]
+            if (!nrow(corners)) {
+                predicates <- c(predicates, "FALSE")
+            } else {
+                u_lat <- unique(corners$ind_lat)
+                u_lon <- unique(corners$ind_lon)
+                predicates <- c(
+                    predicates,
+                    sprintf(
+                        "ind_lat IN (%s)",
+                        paste(ddb_literal(conn, u_lat), collapse = ", ")
+                    ),
+                    sprintf(
+                        "ind_lon IN (%s)",
+                        paste(ddb_literal(conn, u_lon), collapse = ", ")
+                    )
+                )
+                if (
+                    nrow(corners) < length(u_lat) * length(u_lon) &&
+                        nrow(corners) <= 500L
+                ) {
+                    pairs <- sprintf(
+                        "(%s, %s)",
+                        ddb_literal(conn, corners$ind_lat),
+                        ddb_literal(conn, corners$ind_lon)
+                    )
+                    predicates <- c(
+                        predicates,
+                        sprintf(
+                            "(ind_lat, ind_lon) IN (%s)",
+                            paste(pairs, collapse = ", ")
+                        )
+                    )
+                }
+            }
+        }
+        sql <- sprintf(
+            "SELECT * FROM read_parquet(%s)",
+            ddb_literal(conn, path)
+        )
+        if (length(predicates)) {
+            sql <- paste(sql, "WHERE", paste(predicates, collapse = " AND "))
+        }
+        values <- data.table::as.data.table(ddb_query(conn, sql))
+        values <- opendap__refresh_clock(values)
+        if (!nrow(values)) {
+            pieces[[i]] <- values
+            next
+        }
         windows <- unique(needed[, c("time_start", "time_stop"), with = FALSE])
         # Native time is shared by every point in a validated block. Parse each
         # distinct requested window once against that axis, then select corners

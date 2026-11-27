@@ -865,6 +865,44 @@ downloader__sql_in <- function(conn, column, values) {
 }
 # }}}
 
+# Chunked bulk DELETE by key to avoid per-row SQL round-trips while keeping
+# individual IN (...) statements bounded in size.
+# downloader__ddb_delete_by_key {{{
+downloader__ddb_delete_by_key <- function(
+    conn,
+    table,
+    key,
+    values,
+    chunk_size = 500L
+) {
+    if (is.factor(values)) {
+        values <- as.character(values)
+    }
+    values <- unique(values[!is.na(values)])
+    if (!length(values)) {
+        return(invisible(NULL))
+    }
+    q_table <- downloader__ddb_ident(conn, table)
+    q_key <- downloader__ddb_ident(conn, key)
+    n <- length(values)
+    starts <- seq.int(1L, n, by = chunk_size)
+    for (s in starts) {
+        e <- min(s + chunk_size - 1L, n)
+        chunk <- values[s:e]
+        downloader__ddb_exec(
+            conn,
+            sprintf(
+                "DELETE FROM %s WHERE %s IN (%s)",
+                q_table,
+                q_key,
+                paste(downloader__ddb_literal(conn, chunk), collapse = ", ")
+            )
+        )
+    }
+    invisible(NULL)
+}
+# }}}
+
 # Validate the top-level fields decoded from a persisted configuration row.
 # downloader__config_validate {{{
 downloader__config_validate <- function(config, name = "downloader config") {
@@ -1422,7 +1460,7 @@ downloader__parse_content_range <- function(value) {
     start <- suppressWarnings(as.numeric(parts[[2L]]))
     end <- suppressWarnings(as.numeric(parts[[3L]]))
     size <- suppressWarnings(as.numeric(parts[[4L]]))
-    if (any(is.na(c(start, end, size))) || end < start || size <= 0) {
+    if (anyNA(c(start, end, size)) || end < start || size <= 0) {
         return(NULL)
     }
     list(start = start, end = end, size = size)
@@ -5007,26 +5045,26 @@ Downloader <- R6::R6Class(
                 }
                 remove_rows <- nodes[remove, , drop = FALSE]
                 if (nrow(remove_rows)) {
-                    for (id in remove_rows$node_id) {
-                        downloader__ddb_exec(
-                            private$manifest_conn,
-                            sprintf(
-                                "DELETE FROM %s WHERE %s = %s",
-                                downloader__ddb_ident(
-                                    private$manifest_conn,
-                                    "download_node"
-                                ),
-                                downloader__ddb_ident(
-                                    private$manifest_conn,
-                                    "node_id"
-                                ),
-                                downloader__ddb_literal(
-                                    private$manifest_conn,
-                                    id
-                                )
+                    conn <- private$manifest_conn
+                    downloader__ddb_exec(conn, "BEGIN TRANSACTION")
+                    committed <- FALSE
+                    on.exit(
+                        if (!committed) {
+                            try(
+                                downloader__ddb_exec(conn, "ROLLBACK"),
+                                silent = TRUE
                             )
-                        )
-                    }
+                        },
+                        add = TRUE
+                    )
+                    downloader__ddb_delete_by_key(
+                        conn,
+                        "download_node",
+                        "node_id",
+                        remove_rows$node_id
+                    )
+                    downloader__ddb_exec(conn, "COMMIT")
+                    committed <- TRUE
                 }
                 private$read_table("download_node")
             })
@@ -6300,17 +6338,7 @@ Downloader <- R6::R6Class(
                 if (!committed) downloader__ddb_exec(conn, "ROLLBACK"),
                 add = TRUE
             )
-            for (value in rows[[key]]) {
-                downloader__ddb_exec(
-                    private$manifest_conn,
-                    sprintf(
-                        "DELETE FROM %s WHERE %s = %s",
-                        downloader__ddb_ident(private$manifest_conn, table),
-                        downloader__ddb_ident(private$manifest_conn, key),
-                        downloader__ddb_literal(private$manifest_conn, value)
-                    )
-                )
-            }
+            downloader__ddb_delete_by_key(conn, table, key, rows[[key]])
             downloader__ddb_append_table(
                 private$manifest_conn,
                 table,
