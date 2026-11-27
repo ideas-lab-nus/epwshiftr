@@ -320,6 +320,27 @@ qdm__diagnostics <- function(
 }
 # }}}
 
+# Evaluate R's type-7 linear inverse empirical CDF directly on a pre-sorted
+# finite sample so repeated phase evaluations avoid re-sorting calibration data.
+# qdm__inverse_cdf_sorted {{{
+qdm__inverse_cdf_sorted <- function(sorted_sample, probability) {
+    n <- length(sorted_sample)
+    if (n == 1L) {
+        return(rep.int(sorted_sample[[1L]], length(probability)))
+    }
+    index <- 1 + (n - 1) * probability
+    lo <- floor(index)
+    hi <- ceiling(index)
+    qs <- sorted_sample[lo]
+    interp <- which(index > lo)
+    if (length(interp)) {
+        h <- index[interp] - lo[interp]
+        qs[interp] <- (1 - h) * qs[interp] + h * sorted_sample[hi[interp]]
+    }
+    qs
+}
+# }}}
+
 # Apply seasonal and future-period windows independently at each projected day
 # while retaining the future-model sequence as the adjusted output backbone.
 # qdm__adjust_values {{{
@@ -328,9 +349,9 @@ qdm__adjust_values <- function(series, resolved, key, variable) {
     historical <- series$model_historical
     future <- series$model_future
     prepared <- qdm__prepared_values(series, resolved, key, variable)
-    observed_value <- prepared$values$observed_reference
-    historical_value <- prepared$values$model_historical
-    future_value <- prepared$values$model_future
+    observed_value <- as.numeric(prepared$values$observed_reference)
+    historical_value <- as.numeric(prepared$values$model_historical)
+    future_value <- as.numeric(prepared$values$model_future)
     n_future <- nrow(future)
     observed_samples <- historical_samples <- future_samples <-
         future_year_counts <- integer(n_future)
@@ -338,66 +359,179 @@ qdm__adjust_values <- function(series, resolved, key, variable) {
     future_lower_tail <- future_upper_tail <- logical(n_future)
     tied_observed <- tied_historical <- tied_future <- integer(n_future)
 
-    for (index in seq_len(n_future)) {
-        center_phase <- future[["annual_phase"]][[index]]
-        observed_window <- daily__phase_window(
-            observed[["annual_phase"]],
-            center_phase,
-            resolved$seasonal_window_days,
-            resolved$target_year_days
+    observed_phase <- daily__check_phase(observed[["annual_phase"]])
+    historical_phase <- daily__check_phase(historical[["annual_phase"]])
+    future_phase <- daily__check_phase(future[["annual_phase"]])
+    future_cf_year <- future[["cf_year"]]
+    spec <- daily__window_spec(
+        resolved$seasonal_window_days,
+        resolved$target_year_days
+    )
+    half_width_tol <- spec$half_width + 8 * .Machine$double.eps
+    is_full_cycle <- isTRUE(spec$full_cycle)
+    is_absolute <- identical(resolved$trend_preservation, "absolute")
+    year_half_width <- resolved$future_window_years %/% 2L
+
+    if (is_full_cycle) {
+        phase_groups <- list(seq_len(n_future))
+        unique_phases <- future_phase[[1L]]
+    } else {
+        unique_phases <- unique(future_phase)
+        phase_groups <- split(
+            seq_len(n_future),
+            match(future_phase, unique_phases)
         )
-        historical_window <- daily__phase_window(
-            historical[["annual_phase"]],
-            center_phase,
-            resolved$seasonal_window_days,
-            resolved$target_year_days
-        )
-        future_season <- daily__phase_window(
-            future[["annual_phase"]],
-            center_phase,
-            resolved$seasonal_window_days,
-            resolved$target_year_days
-        )
-        future_year <- qdm__future_year_window(
-            future[["cf_year"]],
-            future[["cf_year"]][[index]],
-            resolved$future_window_years
-        )
-        future_window <- future_season & future_year
-        observed_values <- observed_value[observed_window]
-        historical_values <- historical_value[historical_window]
-        future_values <- future_value[future_window]
-        observed_samples[[index]] <- length(observed_values)
-        historical_samples[[index]] <- length(historical_values)
-        future_samples[[index]] <- length(future_values)
-        future_year_counts[[index]] <- length(unique(
-            future[["cf_year"]][future_window]
-        ))
-        if (
-            observed_samples[[index]] < resolved$min_samples ||
-                historical_samples[[index]] < resolved$min_samples ||
-                future_samples[[index]] < resolved$min_samples
-        ) {
+    }
+
+    for (g in seq_along(phase_groups)) {
+        idx_phase <- phase_groups[[g]]
+        if (is_full_cycle) {
+            obs_vals <- observed_value
+            hist_vals <- historical_value
+            fs_vals <- future_value
+            fs_years <- future_cf_year
+        } else {
+            center_phase <- unique_phases[[g]]
+            obs_window <- daily__phase_distance(observed_phase, center_phase) <=
+                half_width_tol
+            hist_window <- daily__phase_distance(
+                historical_phase,
+                center_phase
+            ) <=
+                half_width_tol
+            fut_season <- daily__phase_distance(future_phase, center_phase) <=
+                half_width_tol
+            obs_vals <- observed_value[obs_window]
+            hist_vals <- historical_value[hist_window]
+            fs_vals <- future_value[fut_season]
+            fs_years <- future_cf_year[fut_season]
+        }
+
+        n_obs <- length(obs_vals)
+        n_hist <- length(hist_vals)
+        if (n_obs < resolved$min_samples || n_hist < resolved$min_samples) {
             cli::cli_abort(
-                "Quantile Delta Mapping future row {index} has fewer than {resolved$min_samples} observed, historical, or future values in its seasonal and future-period windows."
+                "Quantile Delta Mapping future row {idx_phase[[1L]]} has fewer than {resolved$min_samples} observed, historical, or future values in its seasonal and future-period windows."
             )
         }
 
-        mapped <- qdm__map_value(
-            observed_values,
-            historical_values,
-            future_values,
-            future_value[[index]],
-            resolved$trend_preservation
-        )
-        adjusted[[index]] <- mapped$value
-        probability[[index]] <- mapped$probability
-        change[[index]] <- mapped$change
-        future_lower_tail[[index]] <- mapped$future_lower_tail
-        future_upper_tail[[index]] <- mapped$future_upper_tail
-        tied_observed[[index]] <- mapped$tied_observed_values
-        tied_historical[[index]] <- mapped$tied_historical_values
-        tied_future[[index]] <- mapped$tied_future_values
+        obs_sorted <- sort(obs_vals)
+        hist_sorted <- sort(hist_vals)
+        tied_obs <- if (n_obs <= 1L) {
+            0L
+        } else {
+            sum(obs_sorted[-1L] == obs_sorted[-n_obs])
+        }
+        tied_hist <- if (n_hist <= 1L) {
+            0L
+        } else {
+            sum(hist_sorted[-1L] == hist_sorted[-n_hist])
+        }
+
+        fs_ord <- order(fs_vals)
+        s_vals <- fs_vals[fs_ord]
+        s_years <- fs_years[fs_ord]
+        fs_present_years <- unique(fs_years)
+        min_fs_yr <- min(fs_present_years)
+        max_fs_yr <- max(fs_present_years)
+        fs_has_ties <- length(s_vals) > 1L &&
+            any(s_vals[-1L] == s_vals[-length(s_vals)])
+
+        yr_phase <- future_cf_year[idx_phase]
+        eff_lo <- pmax(min_fs_yr, yr_phase - year_half_width)
+        eff_hi <- pmin(max_fs_yr, yr_phase + year_half_width)
+        win_key <- eff_lo * 1e6 + eff_hi
+        uniq_win <- unique(win_key)
+        n_phase <- length(idx_phase)
+        phase_prob <- numeric(n_phase)
+        phase_fut_samples <- integer(n_phase)
+        phase_fut_years <- integer(n_phase)
+        phase_tied_fut <- integer(n_phase)
+
+        if (length(uniq_win) == 1L) {
+            win_groups <- list(seq_len(n_phase))
+        } else {
+            win_groups <- split(
+                seq_len(n_phase),
+                match(win_key, uniq_win)
+            )
+        }
+
+        for (w in seq_along(win_groups)) {
+            sub_pos <- win_groups[[w]]
+            first_sub <- sub_pos[[1L]]
+            lo_w <- eff_lo[[first_sub]]
+            hi_w <- eff_hi[[first_sub]]
+            if (lo_w == min_fs_yr && hi_w == max_fs_yr) {
+                sub_vals <- s_vals
+                yr_count <- length(fs_present_years)
+            } else {
+                in_yr <- s_years >= lo_w & s_years <= hi_w
+                sub_vals <- s_vals[in_yr]
+                yr_count <- sum(
+                    fs_present_years >= lo_w & fs_present_years <= hi_w
+                )
+            }
+            n_fut <- length(sub_vals)
+            if (n_fut < resolved$min_samples) {
+                cli::cli_abort(
+                    "Quantile Delta Mapping future row {idx_phase[[first_sub]]} has fewer than {resolved$min_samples} observed, historical, or future values in its seasonal and future-period windows."
+                )
+            }
+            tied_fut <- if (!fs_has_ties || n_fut <= 1L) {
+                0L
+            } else {
+                sum(sub_vals[-1L] == sub_vals[-n_fut])
+            }
+            f_vals <- future_value[idx_phase[sub_pos]]
+            end_rank <- findInterval(f_vals, sub_vals, left.open = FALSE)
+            if (tied_fut == 0L) {
+                average_rank <- as.numeric(end_rank)
+            } else {
+                start_rank <- findInterval(
+                    f_vals,
+                    sub_vals,
+                    left.open = TRUE
+                ) +
+                    1L
+                average_rank <- (start_rank + end_rank) / 2
+            }
+            phase_prob[sub_pos] <- if (n_fut == 1L) {
+                rep.int(0.5, length(f_vals))
+            } else {
+                (average_rank - 1) / (n_fut - 1)
+            }
+            phase_fut_samples[sub_pos] <- n_fut
+            phase_fut_years[sub_pos] <- yr_count
+            phase_tied_fut[sub_pos] <- tied_fut
+        }
+
+        hist_q <- qdm__inverse_cdf_sorted(hist_sorted, phase_prob)
+        obs_q <- qdm__inverse_cdf_sorted(obs_sorted, phase_prob)
+        f_phase <- future_value[idx_phase]
+        if (is_absolute) {
+            chg <- f_phase - hist_q
+            adj <- obs_q + chg
+        } else {
+            if (any(hist_q == 0)) {
+                cli::cli_abort(
+                    "Relative Quantile Delta Mapping encountered a zero historical-model quantile."
+                )
+            }
+            chg <- f_phase / hist_q
+            adj <- obs_q * chg
+        }
+
+        observed_samples[idx_phase] <- n_obs
+        historical_samples[idx_phase] <- n_hist
+        future_samples[idx_phase] <- phase_fut_samples
+        future_year_counts[idx_phase] <- phase_fut_years
+        adjusted[idx_phase] <- adj
+        probability[idx_phase] <- phase_prob
+        change[idx_phase] <- chg
+        tied_observed[idx_phase] <- tied_obs
+        tied_historical[idx_phase] <- tied_hist
+        tied_future[idx_phase] <- phase_tied_fut
     }
 
     if (!is.null(prepared$precipitation)) {

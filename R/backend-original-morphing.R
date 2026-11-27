@@ -353,32 +353,56 @@ original_morphing__epw_monthly_dtr <- function(data_epw, var) {
 # field unit before monthly morphing factors are calculated.
 # original_morphing__align_units {{{
 original_morphing__align_units <- function(data, target_units) {
-    converted <- lapply(seq_len(nrow(data)), function(i) {
-        morpher__convert_value_checked(
-            data$value[[i]],
-            data$units[[i]],
+    n <- nrow(data)
+    if (!n) {
+        data.table::set(data, NULL, "value", numeric(0L))
+        data[, units := target_units]
+        return(data)
+    }
+    raw_units <- as.character(data[["units"]])
+    raw_values <- as.numeric(data[["value"]])
+    unique_units <- unique(raw_units)
+    if (length(unique_units) == 1L) {
+        converted <- morpher__convert_value_checked(
+            raw_values,
+            unique_units[[1L]],
             target_units
         )
-    })
-    ok <- vapply(converted, `[[`, logical(1L), "ok")
-    if (any(!ok)) {
-        messages <- unique(vapply(
-            converted[!ok],
-            `[[`,
-            character(1L),
-            "message"
-        ))
+        if (!isTRUE(converted$ok)) {
+            cli::cli_abort(c(
+                "Climate values cannot be converted to the EPW field unit {.val {target_units}}.",
+                "x" = converted$message
+            ))
+        }
+        data.table::set(data, NULL, "value", converted$value)
+        data[, units := target_units]
+        return(data)
+    }
+
+    group_id <- match(raw_units, unique_units)
+    out_values <- raw_values
+    errors <- character()
+    for (g in seq_along(unique_units)) {
+        idx <- which(group_id == g)
+        converted <- morpher__convert_value_checked(
+            raw_values[idx],
+            unique_units[[g]],
+            target_units
+        )
+        if (!isTRUE(converted$ok)) {
+            errors <- c(errors, converted$message)
+        } else {
+            out_values[idx] <- converted$value
+        }
+    }
+    if (length(errors)) {
+        messages <- unique(errors)
         cli::cli_abort(c(
             "Climate values cannot be converted to the EPW field unit {.val {target_units}}.",
             "x" = messages
         ))
     }
-    data.table::set(
-        data,
-        NULL,
-        "value",
-        vapply(converted, `[[`, numeric(1L), "value")
-    )
+    data.table::set(data, NULL, "value", out_values)
     data[, units := target_units]
     data
 }
@@ -460,31 +484,35 @@ morpher__epw_location <- function(epw) {
 # sorting by calendar month/day/hour/minute keeps December-January cyclic.
 # original_morphing__by_case {{{
 original_morphing__by_case <- function(data, fn) {
-    data <- data.table::copy(data)
-    data.table::set(data, j = ".case_order", value = seq_len(nrow(data)))
     case_cols <- morpher__factor_case_columns(data)
-    groups <- if (length(case_cols)) {
-        unique(data[, ..case_cols])
-    } else {
-        data.table::data.table(.case = 1L)
+    if (!length(case_cols)) {
+        rows <- data.table::copy(data)
+        data.table::set(rows, j = ".case_order", value = seq_len(nrow(rows)))
+        data.table::setorderv(rows, c("month", "day", "hour", "minute"))
+        out <- fn(rows)
+        data.table::setorderv(out, ".case_order")
+        data.table::set(out, j = ".case_order", value = NULL)
+        return(out[])
     }
-    pieces <- vector("list", nrow(groups))
-    for (i in seq_len(nrow(groups))) {
-        rows <- if (length(case_cols)) {
-            keep <- rep(TRUE, nrow(data))
-            for (name in case_cols) {
-                value <- groups[[name]][[i]]
-                keep <- keep &
-                    if (is.na(value)) {
-                        is.na(data[[name]])
-                    } else {
-                        data[[name]] == value
-                    }
-            }
-            data[keep]
-        } else {
-            data.table::copy(data)
-        }
+    if (!nrow(data)) {
+        return(data.table::copy(data)[])
+    }
+    grp_indices <- data[, list(.idx = list(.I)), by = case_cols][[".idx"]]
+    n_groups <- length(grp_indices)
+    if (n_groups == 1L) {
+        rows <- data.table::copy(data)
+        data.table::set(rows, j = ".case_order", value = seq_len(nrow(rows)))
+        data.table::setorderv(rows, c("month", "day", "hour", "minute"))
+        out <- fn(rows)
+        data.table::setorderv(out, ".case_order")
+        data.table::set(out, j = ".case_order", value = NULL)
+        return(out[])
+    }
+    pieces <- vector("list", n_groups)
+    for (i in seq_len(n_groups)) {
+        idx <- grp_indices[[i]]
+        rows <- data[idx]
+        data.table::set(rows, j = ".case_order", value = idx)
         data.table::setorderv(rows, c("month", "day", "hour", "minute"))
         pieces[[i]] <- fn(rows)
     }

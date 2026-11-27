@@ -301,63 +301,97 @@ qm__adjust_values <- function(series, resolved, key, variable) {
         NULL
     }
 
-    for (index in seq_len(n_future)) {
-        center <- future[["annual_phase"]][[index]]
-        observed_window <- daily__phase_window(
-            observed[["annual_phase"]],
-            center,
-            resolved$seasonal_window_days,
-            resolved$target_year_days
+    observed_value <- observed[["value"]]
+    historical_value <- historical[["value"]]
+    future_value <- future[["value"]]
+    observed_phase <- daily__check_phase(observed[["annual_phase"]])
+    historical_phase <- daily__check_phase(historical[["annual_phase"]])
+    future_phase <- daily__check_phase(future[["annual_phase"]])
+    spec <- daily__window_spec(
+        resolved$seasonal_window_days,
+        resolved$target_year_days
+    )
+    half_width_tol <- spec$half_width + 8 * .Machine$double.eps
+    is_full_cycle <- isTRUE(spec$full_cycle)
+    is_hurdle <- identical(
+        resolved$distribution_model,
+        "precipitation_hurdle"
+    )
+
+    if (is_full_cycle) {
+        phase_groups <- list(seq_len(n_future))
+        unique_phases <- future_phase[[1L]]
+    } else {
+        unique_phases <- unique(future_phase)
+        phase_groups <- split(
+            seq_len(n_future),
+            match(future_phase, unique_phases)
         )
-        historical_window <- daily__phase_window(
-            historical[["annual_phase"]],
-            center,
-            resolved$seasonal_window_days,
-            resolved$target_year_days
-        )
-        observed_values <- observed[["value"]][observed_window]
-        historical_values <- historical[["value"]][historical_window]
-        observed_samples[[index]] <- length(observed_values)
-        historical_samples[[index]] <- length(historical_values)
-        if (
-            observed_samples[[index]] < resolved$min_samples ||
-                historical_samples[[index]] < resolved$min_samples
-        ) {
+    }
+
+    for (g in seq_along(phase_groups)) {
+        idx <- phase_groups[[g]]
+        if (is_full_cycle) {
+            observed_values <- observed_value
+            historical_values <- historical_value
+        } else {
+            center <- unique_phases[[g]]
+            observed_window <- daily__phase_distance(
+                observed_phase,
+                center
+            ) <=
+                half_width_tol
+            historical_window <- daily__phase_distance(
+                historical_phase,
+                center
+            ) <=
+                half_width_tol
+            observed_values <- observed_value[observed_window]
+            historical_values <- historical_value[historical_window]
+        }
+        n_obs <- length(observed_values)
+        n_hist <- length(historical_values)
+        if (n_obs < resolved$min_samples || n_hist < resolved$min_samples) {
             cli::cli_abort(
-                "Quantile Mapping future row {index} has fewer than {resolved$min_samples} observed or historical calibration values in its circular window."
+                "Quantile Mapping future row {idx[[1L]]} has fewer than {resolved$min_samples} observed or historical calibration values in its circular window."
             )
         }
 
-        mapped <- if (
-            identical(
-                resolved$distribution_model,
-                "precipitation_hurdle"
-            )
-        ) {
+        future_vals <- future_value[idx]
+        mapped <- if (is_hurdle) {
             qm__map_precipitation(
                 historical_values,
                 observed_values,
-                future[["value"]][[index]],
-                uniform[[index]],
+                future_vals,
+                uniform[idx],
                 resolved$dry_threshold
             )
         } else {
             qm__map_continuous(
                 historical_values,
                 observed_values,
-                future[["value"]][[index]]
+                future_vals
             )
         }
-        adjusted[[index]] <- mapped$value
-        probability[[index]] <- mapped$probability
-        lower_tail[[index]] <- mapped$lower_tail
-        upper_tail[[index]] <- mapped$upper_tail
-        tied_historical[[index]] <- mapped$tied_historical_values
-        tied_observed[[index]] <- mapped$tied_observed_values
+        observed_samples[idx] <- n_obs
+        historical_samples[idx] <- n_hist
+        adjusted[idx] <- mapped$value
+        probability[idx] <- mapped$probability
+        lower_tail[idx] <- mapped$lower_tail
+        upper_tail[idx] <- mapped$upper_tail
+        if (is_hurdle) {
+            pos_idx <- idx[future_vals > resolved$dry_threshold]
+            if (length(pos_idx)) {
+                tied_historical[pos_idx] <- mapped$tied_historical_values
+            }
+        } else {
+            tied_historical[idx] <- mapped$tied_historical_values
+        }
+        tied_observed[idx] <- mapped$tied_observed_values
         if (!is.null(precipitation_diagnostics)) {
-            precipitation_diagnostics$historical_dry_probability[[index]] <-
+            precipitation_diagnostics$historical_dry_probability[idx] <-
                 mapped$historical_dry_probability
-            precipitation_diagnostics$observed_dry_probability[[index]] <-
+            precipitation_diagnostics$observed_dry_probability[idx] <-
                 mapped$observed_dry_probability
             precipitation_diagnostics$randomized_dry_values <-
                 precipitation_diagnostics$randomized_dry_values +
