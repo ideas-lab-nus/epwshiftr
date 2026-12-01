@@ -358,11 +358,16 @@ dataset__read_regions_one <- function(
         sources[[site_index]] <- source
     }
     sources <- data.table::rbindlist(sources, use.names = TRUE)
-    points <- collapse::funique(collapse::ss(
-        sources,
-        j = c("ind_lat", "ind_lon"),
-        check = FALSE
-    ))
+    # Copy before dataset__region_cell_groups() calls setorderv() in-place:
+    # collapse::funique() returns a zero-copy alias when rows are already
+    # unique, which would otherwise reorder sources$ind_lat/ind_lon in-place.
+    points <- data.table::as.data.table(data.table::copy(collapse::funique(
+        collapse::ss(
+            sources,
+            j = c("ind_lat", "ind_lon"),
+            check = FALSE
+        )
+    )))
     groups <- dataset__region_cell_groups(points)
     if (length(groups) > 4096L) {
         stop(
