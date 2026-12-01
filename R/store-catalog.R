@@ -1378,12 +1378,14 @@ store_catalog__workflow_status <- function(
             rename_cols,
             paste0("last_update_", rename_cols)
         )
-        status <- merge(
+        status <- collapse::join(
             status,
             updates,
-            by = "query_id",
-            all.x = TRUE,
-            sort = FALSE
+            on = "query_id",
+            how = "left",
+            multiple = FALSE,
+            sort = FALSE,
+            verbose = 0L
         )
     }
     # query_status() owns these numeric columns, including zero counts
@@ -1423,44 +1425,64 @@ store_catalog__workflow_status <- function(
     tags <- self$query_tags(query_id = status$query_id)
     if (nrow(tags)) {
         tag_summary <- tags[,
-            list(tags = paste(sort(unique(.SD[["tag"]])), collapse = ",")),
+            list(
+                tags = paste(
+                    sort(collapse::funique(.SD[["tag"]])),
+                    collapse = ","
+                )
+            ),
             by = "query_id"
         ]
-        status <- merge(
+        status <- collapse::join(
             status,
             tag_summary,
-            by = "query_id",
-            all.x = TRUE,
-            sort = FALSE
+            on = "query_id",
+            how = "left",
+            multiple = FALSE,
+            sort = FALSE,
+            verbose = 0L
         )
     }
 
     plans <- private$read_table("extraction_plan")
     if (nrow(plans)) {
-        plan_counts <- plans[
-            plans[["query_id"]] %in% status$query_id,
-            .N,
-            by = c("query_id", "status")
-        ]
-        plan_wide <- data.table::dcast(
-            plan_counts,
-            query_id ~ status,
-            value.var = "N",
-            fill = 0L
-        )
-        plan_status_cols <- setdiff(names(plan_wide), "query_id")
-        data.table::setnames(
-            plan_wide,
-            plan_status_cols,
-            paste0("extract_", plan_status_cols)
-        )
-        status <- merge(
-            status,
-            plan_wide,
-            by = "query_id",
-            all.x = TRUE,
-            sort = FALSE
-        )
+        plan_idx <- plans[["query_id"]] %iin% status$query_id
+        if (length(plan_idx)) {
+            plan_counts <- collapse::fcountv(
+                collapse::ss(
+                    plans,
+                    plan_idx,
+                    c("query_id", "status"),
+                    check = FALSE
+                ),
+                name = "N",
+                sort = FALSE
+            )
+            plan_wide <- data.table::as.data.table(collapse::pivot(
+                plan_counts,
+                ids = "query_id",
+                values = "N",
+                names = "status",
+                how = "wider",
+                fill = 0L,
+                sort = "names"
+            ))
+            plan_status_cols <- setdiff(names(plan_wide), "query_id")
+            data.table::setnames(
+                plan_wide,
+                plan_status_cols,
+                paste0("extract_", plan_status_cols)
+            )
+            status <- collapse::join(
+                status,
+                plan_wide,
+                on = "query_id",
+                how = "left",
+                multiple = FALSE,
+                sort = FALSE,
+                verbose = 0L
+            )
+        }
     }
     status[]
 }
@@ -1948,114 +1970,187 @@ store_catalog__summarise_query_status <- function(
     files,
     tasks
 ) {
+    n_queries <- nrow(queries)
+    n_statuses <- length(DOWNLOADER_TASK_STATUS)
+    status_names <- paste0("download_", DOWNLOADER_TASK_STATUS)
     empty_counts <- stats::setNames(
-        as.list(rep(0L, length(DOWNLOADER_TASK_STATUS))),
-        paste0("download_", DOWNLOADER_TASK_STATUS)
+        as.list(rep.int(0L, n_statuses)),
+        status_names
     )
-    rows <- vector("list", nrow(queries))
-    for (i in seq_len(nrow(queries))) {
-        query <- queries[i]
-        qid <- query$query_id[[1L]]
-        q_links <- links[links[["query_id"]] == qid]
-        q_files <- if (nrow(q_links) && nrow(files)) {
-            merge(
-                q_links,
-                files,
-                by = "file_key",
-                all.x = TRUE,
-                sort = FALSE
+
+    # Pre-group links by query_id, pre-match file rows, and pre-deduplicate
+    # download tasks to the latest row per file_key once outside the query loop.
+    has_links <- nrow(links) > 0L
+    has_files <- nrow(files) > 0L
+    link_idx_list <- NULL
+    q_link_pos <- rep.int(NA_integer_, n_queries)
+    link_status <- character()
+    link_file_key <- character()
+    link_file_pos <- integer()
+    file_local_path <- NULL
+    file_size_num <- NULL
+    if (has_links) {
+        link_grp <- collapse::GRP(links[["query_id"]], sort = FALSE)
+        link_idx_list <- collapse::gsplit(seq_len(nrow(links)), link_grp)
+        q_link_pos <- collapse::fmatch(
+            queries[["query_id"]],
+            link_grp[["groups"]][[1L]],
+            nomatch = NA_integer_
+        )
+        link_status <- as.character(links[["status"]])
+        link_file_key <- as.character(links[["file_key"]])
+        if (has_files) {
+            link_file_pos <- collapse::fmatch(
+                link_file_key,
+                as.character(files[["file_key"]]),
+                nomatch = NA_integer_
             )
-        } else {
-            data.table::data.table()
+            if ("local_path" %in% names(files)) {
+                file_local_path <- as.character(files[["local_path"]])
+            }
+            if ("size" %in% names(files)) {
+                file_size_num <- suppressWarnings(as.numeric(files[["size"]]))
+            }
         }
-        current <- q_files[q_files[["status"]] == "current"]
+    }
+
+    latest_task_keys <- character()
+    latest_task_status_idx <- integer()
+    latest_task_done_bytes <- numeric()
+    has_task_bytes <- FALSE
+    if (nrow(tasks) > 0L && "file_key" %in% names(tasks)) {
+        tasks_ord <- data.table::copy(tasks)
+        order_cols <- intersect(
+            c("file_key", "updated_at", "created_at"),
+            names(tasks_ord)
+        )
+        if (length(order_cols)) {
+            data.table::setorderv(tasks_ord, order_cols)
+        }
+        t_keys_all <- as.character(tasks_ord[["file_key"]])
+        keep_last <- collapse::whichv(
+            rev(collapse::fduplicated(rev(t_keys_all))),
+            FALSE
+        )
+        latest_task_keys <- t_keys_all[keep_last]
+        t_status <- as.character(tasks_ord[["status"]][keep_last])
+        latest_task_status_idx <- collapse::fmatch(
+            t_status,
+            DOWNLOADER_TASK_STATUS,
+            nomatch = 0L
+        )
+        has_task_bytes <- "bytes_done" %in% names(tasks_ord)
+        if (has_task_bytes) {
+            b_done <- suppressWarnings(as.numeric(
+                tasks_ord[["bytes_done"]][keep_last]
+            ))
+            done_mask <- t_status == "done" | t_status == "skipped"
+            latest_task_done_bytes <- data.table::fifelse(
+                done_mask %in% TRUE & !is.na(b_done),
+                b_done,
+                0
+            )
+        }
+    }
+
+    dl_bad_idx <- collapse::fmatch(
+        c("downloading", "error", "cancelled"),
+        DOWNLOADER_TASK_STATUS
+    )
+    q_ids <- queries[["query_id"]]
+    q_labels <- queries[["label"]]
+    q_tracked <- queries[["tracked"]]
+    q_last_checked <- queries[["last_checked_at"]]
+    q_updated <- queries[["updated_at"]]
+
+    rows <- vector("list", n_queries)
+    for (i in seq_len(n_queries)) {
+        qid <- q_ids[[i]]
+        l_pos <- q_link_pos[[i]]
+        q_idx <- if (!is.na(l_pos)) link_idx_list[[l_pos]] else integer()
+        n_q_links <- length(q_idx)
 
         local_available <- 0L
-        if (nrow(current) && "local_path" %in% names(current)) {
-            local_paths <- current$local_path
-            has_path <- !is.na(local_paths) & nzchar(local_paths)
-            if (any(has_path)) {
-                local_available <- sum(file.exists(vapply(
-                    local_paths[has_path],
-                    store_abs_path,
-                    character(1L),
-                    root = private$store_path
-                )))
+        bytes_total <- 0
+        current_count <- 0L
+        missing_count <- 0L
+        retracted_count <- 0L
+        deprecated_count <- 0L
+
+        if (n_q_links) {
+            q_st <- link_status[q_idx]
+            cur_sub <- collapse::whichv(q_st, "current")
+            current_count <- length(cur_sub)
+            missing_count <- length(collapse::whichv(q_st, "missing"))
+            retracted_count <- length(collapse::whichv(q_st, "retracted"))
+            deprecated_count <- length(collapse::whichv(q_st, "deprecated"))
+
+            if (has_files && current_count) {
+                f_pos <- link_file_pos[q_idx[cur_sub]]
+                matched_f <- collapse::na_rm(f_pos)
+                if (length(matched_f)) {
+                    if (!is.null(file_local_path)) {
+                        local_paths <- file_local_path[matched_f]
+                        has_path <- !is.na(local_paths) & nzchar(local_paths)
+                        if (any(has_path)) {
+                            local_available <- sum(file.exists(vapply(
+                                local_paths[has_path],
+                                store_abs_path,
+                                character(1L),
+                                root = private$store_path
+                            )))
+                        }
+                    }
+                    if (!is.null(file_size_num)) {
+                        bytes_total <- sum(
+                            file_size_num[matched_f],
+                            na.rm = TRUE
+                        )
+                    }
+                }
             }
         }
 
-        q_tasks <- if (
-            nrow(tasks) && nrow(q_links) && "file_key" %in% names(tasks)
-        ) {
-            tasks[tasks[["file_key"]] %in% q_links$file_key]
-        } else {
-            data.table::data.table()
-        }
-        if (nrow(q_tasks)) {
-            data.table::setorderv(
-                q_tasks,
-                intersect(
-                    c("file_key", "updated_at", "created_at"),
-                    names(q_tasks)
-                )
-            )
-            q_tasks <- q_tasks[, .SD[.N], by = "file_key"]
-        }
         task_counts <- empty_counts
-        if (nrow(q_tasks)) {
-            counted <- table(factor(
-                q_tasks$status,
-                levels = DOWNLOADER_TASK_STATUS
+        bytes_done <- 0
+        bad_tasks <- 0L
+        if (n_q_links && length(latest_task_keys)) {
+            q_fkeys <- collapse::funique(link_file_key[q_idx])
+            t_pos <- collapse::na_rm(collapse::fmatch(
+                q_fkeys,
+                latest_task_keys,
+                nomatch = NA_integer_
             ))
-            task_counts <- as.list(as.integer(counted))
-            names(task_counts) <- paste0(
-                "download_",
-                DOWNLOADER_TASK_STATUS
-            )
+            if (length(t_pos)) {
+                counted <- tabulate(
+                    latest_task_status_idx[t_pos],
+                    nbins = n_statuses
+                )
+                task_counts <- stats::setNames(
+                    as.list(as.integer(counted)),
+                    status_names
+                )
+                bad_tasks <- sum(counted[dl_bad_idx])
+                if (has_task_bytes) {
+                    bytes_done <- sum(latest_task_done_bytes[t_pos])
+                }
+            }
         }
 
-        bytes_total <- if (nrow(current) && "size" %in% names(current)) {
-            sum(suppressWarnings(as.numeric(current$size)), na.rm = TRUE)
-        } else {
-            0
-        }
-        bytes_done <- if (nrow(q_tasks) && "bytes_done" %in% names(q_tasks)) {
-            sum(
-                suppressWarnings(as.numeric(q_tasks$bytes_done[
-                    q_tasks$status %in% c("done", "skipped")
-                ])),
-                na.rm = TRUE
-            )
-        } else {
-            0
-        }
-
-        current_count <- sum(q_links$status == "current", na.rm = TRUE)
         complete <- current_count > 0L &&
             local_available >= current_count &&
-            sum(unlist(task_counts[c(
-                "download_downloading",
-                "download_error",
-                "download_cancelled"
-            )])) ==
-                0L
+            bad_tasks == 0L
 
         rows[[i]] <- data.table::as.data.table(c(
             list(
                 query_id = qid,
-                label = store__chr1(query$label[[1L]]),
-                tracked = store__flag(query$tracked[[1L]]),
-                file_total = nrow(q_links),
+                label = store__chr1(q_labels[[i]]),
+                tracked = store__flag(q_tracked[[i]]),
+                file_total = n_q_links,
                 file_current = current_count,
-                file_missing = sum(q_links$status == "missing", na.rm = TRUE),
-                file_retracted = sum(
-                    q_links$status == "retracted",
-                    na.rm = TRUE
-                ),
-                file_deprecated = sum(
-                    q_links$status == "deprecated",
-                    na.rm = TRUE
-                )
+                file_missing = missing_count,
+                file_retracted = retracted_count,
+                file_deprecated = deprecated_count
             ),
             task_counts,
             list(
@@ -2063,8 +2158,8 @@ store_catalog__summarise_query_status <- function(
                 bytes_total = as.numeric(bytes_total),
                 bytes_done = as.numeric(bytes_done),
                 complete = isTRUE(complete),
-                last_checked_at = query$last_checked_at[[1L]],
-                updated_at = query$updated_at[[1L]]
+                last_checked_at = q_last_checked[[i]],
+                updated_at = q_updated[[i]]
             )
         ))
     }
@@ -2081,11 +2176,19 @@ store_catalog__workflow_downloads <- function(private, query_id, downloader) {
         return(tasks)
     }
     links <- private$read_table("esg_query_file")
-    links <- links[links[["query_id"]] %in% query_id]
+    links <- collapse::ss(
+        links,
+        links[["query_id"]] %iin% query_id,
+        check = FALSE
+    )
     if (!nrow(links) || !"file_key" %in% names(tasks)) {
         return(tasks[0])
     }
-    tasks <- tasks[tasks[["file_key"]] %in% links$file_key]
+    tasks <- collapse::ss(
+        tasks,
+        tasks[["file_key"]] %iin% links$file_key,
+        check = FALSE
+    )
     if (!nrow(tasks)) {
         return(tasks[])
     }
@@ -2094,12 +2197,14 @@ store_catalog__workflow_downloads <- function(private, query_id, downloader) {
         file_key = links$file_key,
         query_file_status = links$status
     )
-    tasks <- merge(
+    tasks <- collapse::join(
         tasks,
         link_cols,
-        by = "file_key",
-        all.x = TRUE,
-        sort = FALSE
+        on = "file_key",
+        how = "left",
+        multiple = TRUE,
+        sort = FALSE,
+        verbose = 0L
     )
     order_cols <- intersect(
         c("file_key", "updated_at", "created_at"),
@@ -2233,12 +2338,19 @@ store_catalog__update_query_files <- function(
             "url_changed",
             "data_node_changed"
         )
-        links <- merge(
+        links <- collapse::join(
             links,
-            changes[, intersect(change_cols, names(changes)), with = FALSE],
-            by = c("query_id", "file_key"),
-            all.x = TRUE,
-            sort = FALSE
+            collapse::ss(
+                changes,
+                j = intersect(change_cols, names(changes)),
+                check = FALSE
+            ),
+            on = c("query_id", "file_key"),
+            how = "left",
+            multiple = FALSE,
+            sort = FALSE,
+            verbose = 0L,
+            overid = 2L
         )
     } else {
         links$update_id <- update_id
@@ -2655,7 +2767,11 @@ store_catalog__file_rows <- function(private, dt, now) {
         c(1L, 1L, 1L, 1L, 1L, 1L, -1L, 1L, 1L, 1L, 1L),
         na.last = TRUE
     )
-    dt <- dt[!duplicated(dt$logical_file_id)]
+    dt <- collapse::ss(
+        dt,
+        collapse::whichv(collapse::fduplicated(dt$logical_file_id), FALSE),
+        check = FALSE
+    )
 
     data.table::data.table(
         file_key = dt$file_key,
@@ -2837,21 +2953,30 @@ store_catalog__orphaned_files <- function(private) {
         return(empty)
     }
     links <- private$read_table("esg_query_file")
-    linked <- unique(links$file_key)
-    orphans <- files[!files[["file_key"]] %in% linked]
-    if (!nrow(orphans)) {
+    linked <- collapse::funique(links$file_key)
+    orphan_idx <- files[["file_key"]] %!iin% linked
+    if (!length(orphan_idx)) {
         return(empty)
     }
+    orphans <- collapse::ss(files, orphan_idx, check = FALSE)
 
     catalog <- private$read_table("file_catalog")
     artifacts <- private$read_table("artifact")
-    catalog <- catalog[catalog[["file_key"]] %in% orphans$file_key]
-    artifacts <- artifacts[
-        artifacts[["file_key"]] %in%
-            orphans$file_key &
-            artifacts[["kind"]] == "netcdf"
-    ]
-    artifacts <- artifacts[!duplicated(artifacts$file_key)]
+    catalog <- collapse::ss(
+        catalog,
+        catalog[["file_key"]] %iin% orphans$file_key,
+        check = FALSE
+    )
+    art_idx <- intersect(
+        artifacts[["file_key"]] %iin% orphans$file_key,
+        collapse::whichv(artifacts[["kind"]], "netcdf")
+    )
+    artifacts <- collapse::ss(artifacts, art_idx, check = FALSE)
+    artifacts <- collapse::ss(
+        artifacts,
+        collapse::whichv(collapse::fduplicated(artifacts$file_key), FALSE),
+        check = FALSE
+    )
 
     catalog_cols <- data.table::data.table(
         file_key = catalog$file_key,
@@ -2863,19 +2988,23 @@ store_catalog__orphaned_files <- function(private) {
         artifact_id = artifacts$artifact_id,
         artifact_path = artifacts$relative_path
     )
-    out <- merge(
+    out <- collapse::join(
         orphans,
         catalog_cols,
-        by = "file_key",
-        all.x = TRUE,
-        sort = FALSE
+        on = "file_key",
+        how = "left",
+        multiple = FALSE,
+        sort = FALSE,
+        verbose = 0L
     )
-    out <- merge(
+    out <- collapse::join(
         out,
         artifact_cols,
-        by = "file_key",
-        all.x = TRUE,
-        sort = FALSE
+        on = "file_key",
+        how = "left",
+        multiple = FALSE,
+        sort = FALSE,
+        verbose = 0L
     )
     orphan_local_path <- out$local_path
     miss_path <- is.na(orphan_local_path) | !nzchar(orphan_local_path)

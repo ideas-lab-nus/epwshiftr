@@ -22,11 +22,18 @@ HOURLY_WEATHER_REFERENCES <- c(
 # grouping fields that still exist in the materialized subset.
 # weather_interp__subset_input {{{
 weather_interp__subset_input <- function(input, role, variables) {
-    data <- data.table::as.data.table(data.table::copy(input@source))
-    data <- data[get("variable_id") %in% variables]
-    if (!nrow(data)) {
+    source_df <- input@source
+    # Match target variables before copying so unselected variable families are
+    # never duplicated in memory.
+    idx <- as.character(source_df[["variable_id"]]) %iin% variables
+    if (!length(idx)) {
         return(NULL)
     }
+    data <- data.table::as.data.table(collapse::ss(
+        source_df,
+        idx,
+        check = FALSE
+    ))
     metadata <- input@metadata
     if (!is.null(metadata$group_columns)) {
         metadata$group_columns <- intersect(
@@ -38,9 +45,9 @@ weather_interp__subset_input <- function(input, role, variables) {
         role,
         as.data.frame(data, stringsAsFactors = FALSE),
         representation = "series",
-        variables = unique(as.character(data[["variable_id"]])),
-        frequencies = unique(as.character(data[["frequency"]])),
-        calendars = unique(as.character(data[["cf_calendar"]])),
+        variables = collapse::funique(as.character(data[["variable_id"]])),
+        frequencies = collapse::funique(as.character(data[["frequency"]])),
+        calendars = collapse::funique(as.character(data[["cf_calendar"]])),
         provenance = input@provenance,
         metadata = metadata
     )
@@ -71,7 +78,7 @@ weather_interp__model_source <- function(input, role) {
     if (!nrow(data)) {
         cli::cli_abort("Role {.val {role}} must contain model samples.")
     }
-    variables <- unique(as.character(data[["variable_id"]]))
+    variables <- collapse::funique(as.character(data[["variable_id"]]))
     unsupported <- setdiff(
         variables,
         c(HOURLY_WEATHER_TARGET_VARIABLES, HOURLY_WEATHER_EXTREMA_VARIABLES)
@@ -100,11 +107,17 @@ weather_interp__model_source <- function(input, role) {
         )
     }
 
-    frequency_by_variable <- split(
-        as.character(data[["frequency"]]),
-        as.character(data[["variable_id"]])
+    var_grp <- collapse::GRP(
+        as.character(data[["variable_id"]]),
+        sort = FALSE
     )
-    frequency_by_variable <- lapply(frequency_by_variable, unique)
+    frequency_by_variable <- stats::setNames(
+        lapply(
+            collapse::gsplit(as.character(data[["frequency"]]), var_grp),
+            collapse::funique
+        ),
+        var_grp[["groups"]][[1L]]
+    )
     for (variable in intersect(targets, TEMPORAL_LINEAR_VARIABLES)) {
         allowed <- names(TEMPORAL_SOURCE_STEPS)
         if (!all(frequency_by_variable[[variable]] %in% allowed)) {
@@ -154,8 +167,10 @@ weather_interp__model_source <- function(input, role) {
 # break so the result is stable across platforms and input row order.
 # weather_interp__mode_second {{{
 weather_interp__mode_second <- function(seconds) {
-    counts <- table(as.numeric(seconds))
-    as.numeric(names(counts)[counts == max(counts)])[[1L]]
+    # fcountv(..., sort = TRUE) sorts unique hours ascending so which.max()
+    # deterministically breaks frequency ties by earliest hour.
+    counts <- collapse::fcountv(as.numeric(seconds), sort = TRUE)
+    counts[["x"]][[which.max(counts[["N"]])]]
 }
 # }}}
 
@@ -180,7 +195,7 @@ weather_interp__observed_modes <- function(input) {
             "Role `observed_reference` is missing hourly-weather column(s): {.val {missing}}."
         )
     }
-    if (any(as.character(data[["frequency"]]) != "hour")) {
+    if (!collapse::allv(as.character(data[["frequency"]]), "hour")) {
         cli::cli_abort(
             "Role `observed_reference` must contain only hourly target variables."
         )
@@ -200,8 +215,8 @@ weather_interp__observed_modes <- function(input) {
         }
     )
 
-    tas <- data[get("variable_id") == "tas"]
-    if (!nrow(tas)) {
+    tas_idx <- collapse::whichv(data[["variable_id"]], "tas")
+    if (!length(tas_idx)) {
         return(data.table::data.table(
             site_id = character(),
             cf_month = integer(),
@@ -209,6 +224,7 @@ weather_interp__observed_modes <- function(input) {
             cf_second_of_day = numeric()
         ))
     }
+    tas <- collapse::ss(data, tas_idx, check = FALSE)
     sites <- split(tas, by = ".weather_site_id", keep.by = TRUE)
     daily <- lapply(sites, function(site) {
         canonical <- data.table::as.data.table(bias__subdaily_table(
@@ -296,81 +312,6 @@ weather_interp__matching_extrema <- function(extrema, group, role) {
 }
 # }}}
 
-# Select the adjacent three-hourly pair that best represents one daily high or
-# low while reporting when the two unconstrained extreme samples are not adjacent.
-# weather_interp__extreme_pair {{{
-weather_interp__extreme_pair <- function(day, extreme) {
-    data.table::setorderv(day, "cf_second_of_day")
-    if (nrow(day) < 2L) {
-        cli::cli_abort(
-            "Every anchored `tas` day must contain at least two three-hourly samples."
-        )
-    }
-    left <- seq_len(nrow(day) - 1L)
-    right <- left + 1L
-    score <- (as.numeric(day[["value"]][left]) +
-        as.numeric(day[["value"]][right])) /
-        2
-    selected <- if (identical(extreme, "tasmax")) {
-        which.max(score)
-    } else {
-        which.min(score)
-    }
-    value_order <- order(
-        as.numeric(day[["value"]]),
-        decreasing = identical(extreme, "tasmax")
-    )
-    published_pair <- setequal(
-        sort(value_order[seq_len(2L)]),
-        c(left[[selected]], right[[selected]])
-    )
-    list(
-        left = left[[selected]],
-        right = right[[selected]],
-        policy = if (published_pair) {
-            "two_extreme_samples"
-        } else {
-            "best_adjacent_pair"
-        }
-    )
-}
-# }}}
-
-# Choose one interior hourly anchor using the observed modal extreme hour when
-# available and an earliest-interior deterministic fallback otherwise.
-# weather_interp__anchor_second {{{
-weather_interp__anchor_second <- function(
-    left_second,
-    right_second,
-    modes,
-    site,
-    month_value,
-    extreme_id
-) {
-    candidates <- seq.int(
-        left_second + 3600,
-        right_second - 3600,
-        by = 3600
-    )
-    observed <- modes[
-        get("site_id") == site &
-            get("cf_month") == month_value &
-            get("extreme") == extreme_id
-    ][["cf_second_of_day"]]
-    if (length(observed)) {
-        distance <- abs(candidates - observed[[1L]])
-        return(list(
-            second = candidates[[which.min(distance)]],
-            policy = "observed_monthly_mode"
-        ))
-    }
-    list(
-        second = candidates[[1L]],
-        policy = "earliest_interior_hour"
-    )
-}
-# }}}
-
 # Build daily minimum and maximum support points for one regular three-hourly
 # `tas` group, preserving the exact source row and selection policy.
 # weather_interp__anchors {{{
@@ -380,16 +321,19 @@ weather_interp__anchors <- function(
     modes,
     role
 ) {
-    source_frequency <- unique(as.character(group[["frequency"]]))
+    source_frequency <- collapse::funique(as.character(group[["frequency"]]))
     if (
         length(source_frequency) != 1L ||
             !source_frequency %in% c("3hr", "3hrPt") ||
-            !identical(unique(as.character(group[["variable_id"]])), "tas")
+            !identical(
+                collapse::funique(as.character(group[["variable_id"]])),
+                "tas"
+            )
     ) {
         return(NULL)
     }
     matched <- weather_interp__matching_extrema(extrema, group, role)
-    units <- unique(c(
+    units <- collapse::funique(c(
         as.character(group[["units"]]),
         as.character(matched[["units"]])
     ))
@@ -409,102 +353,292 @@ weather_interp__anchors <- function(
         "cf_month",
         "cf_day"
     )
-    days <- split(group, by = day_columns, keep.by = TRUE, drop = TRUE)
-    anchors <- lapply(days, function(day) {
-        # A single padding sample may bracket a requested period boundary but
-        # cannot define a within-day extreme insertion interval.
-        if (nrow(day) < 2L) {
-            return(NULL)
-        }
-        rows <- matched[
-            get("cf_calendar") == day[["cf_calendar"]][[1L]] &
-                get("cf_year") == day[["cf_year"]][[1L]] &
-                get("cf_month") == day[["cf_month"]][[1L]] &
-                get("cf_day") == day[["cf_day"]][[1L]]
-        ]
-        if (
-            !identical(
-                sort(as.character(rows[["variable_id"]])),
-                sort(HOURLY_WEATHER_EXTREMA_VARIABLES)
-            )
-        ) {
-            cli::cli_abort(
-                "Role {.val {role}} requires one matching `tasmin` and `tasmax` value for every anchored `tas` day."
-            )
-        }
-        minimum <- rows[get("variable_id") == "tasmin"]
-        maximum <- rows[get("variable_id") == "tasmax"]
-        if (minimum[["value"]][[1L]] > maximum[["value"]][[1L]]) {
-            cli::cli_abort(
-                "Role {.val {role}} contains daily `tasmin` above `tasmax`."
-            )
-        }
+    # Partition three-hourly rows by native calendar day once and hash-match
+    # daily extrema and observed modal hours in O(N) rather than scanning
+    # `matched` and `modes` on every day.
+    day_grp <- collapse::GRP(group, day_columns, sort = FALSE)
+    day_indices <- collapse::gsplit(seq_len(nrow(group)), day_grp)
+    # A single padding sample may bracket a requested period boundary but
+    # cannot define a within-day extreme insertion interval.
+    valid_days <- which(lengths(day_indices) >= 2L)
+    if (!length(valid_days)) {
+        return(NULL)
+    }
 
-        day_anchors <- lapply(
-            HOURLY_WEATHER_EXTREMA_VARIABLES,
-            function(
-                extreme
-            ) {
-                row <- rows[get("variable_id") == extreme]
-                pair <- weather_interp__extreme_pair(day, extreme)
-                left <- day[pair$left]
-                right <- day[pair$right]
-                anchor_value <- as.numeric(row[["value"]][[1L]])
-                endpoint_values <- c(left[["value"]], right[["value"]])
-                consistent <- if (identical(extreme, "tasmax")) {
-                    anchor_value >= max(endpoint_values)
-                } else {
-                    anchor_value <= min(endpoint_values)
-                }
-                if (!consistent) {
-                    cli::cli_abort(
-                        "Role {.val {role}} daily {.val {extreme}} is inconsistent with its selected three-hourly `tas` bracket."
-                    )
-                }
-                selected <- weather_interp__anchor_second(
-                    as.numeric(left[["cf_second_of_day"]][[1L]]),
-                    as.numeric(right[["cf_second_of_day"]][[1L]]),
-                    modes,
-                    site_id,
-                    as.integer(day[["cf_month"]][[1L]]),
-                    extreme
-                )
-                coordinate <- as.data.frame(row, stringsAsFactors = FALSE)
-                coordinate[["cf_second_of_day"]] <- selected$second
-                native_second <- temporal__native_seconds(
-                    coordinate,
-                    coordinate[["cf_calendar"]][[1L]]
-                )
-                label <- paste0(
-                    temporal__cf_time_label(coordinate),
-                    "/",
-                    extreme
-                )
-                data.table::data.table(
-                    native_second = native_second,
-                    value = anchor_value,
-                    source_time = label,
-                    source_row = as.integer(row[[".weather_source_row"]][[1L]]),
-                    source_kind = paste0("model_daily_", extreme),
-                    extreme = extreme,
-                    hour_policy = selected$policy,
-                    pair_policy = pair$policy
+    day_keys <- collapse::ss(day_grp[["groups"]], valid_days, check = FALSE)
+    day_key_list <- unname(as.list(day_keys))
+    matched_var <- as.character(matched[["variable_id"]])
+    min_rows <- collapse::whichv(matched_var, "tasmin")
+    max_rows <- collapse::whichv(matched_var, "tasmax")
+    other_rows <- which(matched_var != "tasmin" & matched_var != "tasmax")
+
+    matched_keys <- collapse::ss(matched, j = day_columns, check = FALSE)
+    min_keys <- unname(as.list(collapse::ss(
+        matched_keys,
+        min_rows,
+        check = FALSE
+    )))
+    max_keys <- unname(as.list(collapse::ss(
+        matched_keys,
+        max_rows,
+        check = FALSE
+    )))
+    min_pos <- collapse::fmatch(
+        day_key_list,
+        min_keys,
+        nomatch = NA_integer_,
+        overid = 2L
+    )
+    max_pos <- collapse::fmatch(
+        day_key_list,
+        max_keys,
+        nomatch = NA_integer_,
+        overid = 2L
+    )
+
+    min_dup <- length(min_rows) > 0L && collapse::any_duplicated(min_keys)
+    max_dup <- length(max_rows) > 0L && collapse::any_duplicated(max_keys)
+    bad_extrema <- anyNA(min_pos) || anyNA(max_pos)
+    if (!bad_extrema && min_dup) {
+        dup_min_keys <- unname(as.list(collapse::ss(
+            matched_keys,
+            min_rows[collapse::fduplicated(min_keys)],
+            check = FALSE
+        )))
+        bad_extrema <- any(
+            !is.na(collapse::fmatch(
+                day_key_list,
+                dup_min_keys,
+                nomatch = NA_integer_,
+                overid = 2L
+            ))
+        )
+    }
+    if (!bad_extrema && max_dup) {
+        dup_max_keys <- unname(as.list(collapse::ss(
+            matched_keys,
+            max_rows[collapse::fduplicated(max_keys)],
+            check = FALSE
+        )))
+        bad_extrema <- any(
+            !is.na(collapse::fmatch(
+                day_key_list,
+                dup_max_keys,
+                nomatch = NA_integer_,
+                overid = 2L
+            ))
+        )
+    }
+    if (!bad_extrema && length(other_rows)) {
+        other_keys <- unname(as.list(collapse::ss(
+            matched_keys,
+            other_rows,
+            check = FALSE
+        )))
+        bad_extrema <- any(
+            !is.na(collapse::fmatch(
+                day_key_list,
+                other_keys,
+                nomatch = NA_integer_,
+                overid = 2L
+            ))
+        )
+    }
+    if (bad_extrema) {
+        cli::cli_abort(
+            "Role {.val {role}} requires one matching `tasmin` and `tasmax` value for every anchored `tas` day."
+        )
+    }
+
+    matched_min_idx <- min_rows[min_pos]
+    matched_max_idx <- max_rows[max_pos]
+    matched_val <- as.numeric(matched[["value"]])
+    matched_src_row <- as.integer(matched[[".weather_source_row"]])
+    min_vals <- matched_val[matched_min_idx]
+    max_vals <- matched_val[matched_max_idx]
+    if (any(min_vals > max_vals)) {
+        cli::cli_abort(
+            "Role {.val {role}} contains daily `tasmin` above `tasmax`."
+        )
+    }
+
+    # Pre-index observed monthly modal extreme hours for this site (months 1..12).
+    mode_min_sec <- rep.int(NA_real_, 12L)
+    mode_max_sec <- rep.int(NA_real_, 12L)
+    if (nrow(modes)) {
+        site_mode_idx <- collapse::whichv(
+            as.character(modes[["site_id"]]),
+            site_id
+        )
+        if (length(site_mode_idx)) {
+            m_month <- as.integer(modes[["cf_month"]][site_mode_idx])
+            m_ext <- as.character(modes[["extreme"]][site_mode_idx])
+            m_sec <- as.numeric(modes[["cf_second_of_day"]][site_mode_idx])
+            pos_min <- collapse::fmatch(
+                list(seq_len(12L), rep.int("tasmin", 12L)),
+                list(m_month, m_ext),
+                nomatch = NA_integer_,
+                overid = 2L
+            )
+            pos_max <- collapse::fmatch(
+                list(seq_len(12L), rep.int("tasmax", 12L)),
+                list(m_month, m_ext),
+                nomatch = NA_integer_,
+                overid = 2L
+            )
+            hit_min <- collapse::whichNA(pos_min, invert = TRUE)
+            if (length(hit_min)) {
+                mode_min_sec[hit_min] <- m_sec[pos_min[hit_min]]
+            }
+            hit_max <- collapse::whichNA(pos_max, invert = TRUE)
+            if (length(hit_max)) {
+                mode_max_sec[hit_max] <- m_sec[pos_max[hit_max]]
+            }
+        }
+    }
+
+    g_sec <- as.numeric(group[["cf_second_of_day"]])
+    g_val <- as.numeric(group[["value"]])
+    day_months <- as.integer(day_keys[["cf_month"]])
+
+    n_days <- length(valid_days)
+    n_out <- 2L * n_days
+    out_matched_row <- integer(n_out)
+    out_second <- numeric(n_out)
+    out_value <- numeric(n_out)
+    out_source_row <- integer(n_out)
+    out_source_kind <- character(n_out)
+    out_extreme <- character(n_out)
+    out_hour_policy <- character(n_out)
+    out_pair_policy <- character(n_out)
+
+    for (d_i in seq_len(n_days)) {
+        idx <- day_indices[[valid_days[[d_i]]]]
+        secs <- g_sec[idx]
+        vals <- g_val[idx]
+        if (is.unsorted(secs)) {
+            ord <- order(secs)
+            secs <- secs[ord]
+            vals <- vals[ord]
+        }
+        n_s <- length(vals)
+        left <- seq_len(n_s - 1L)
+        right <- left + 1L
+        scores <- (vals[left] + vals[right]) / 2
+        val_ord_asc <- order(vals, decreasing = FALSE)
+        val_ord_desc <- order(vals, decreasing = TRUE)
+        month_i <- day_months[[d_i]]
+
+        day_secs <- numeric(2L)
+        for (e_i in seq_len(2L)) {
+            extreme <- HOURLY_WEATHER_EXTREMA_VARIABLES[[e_i]]
+            is_max <- identical(extreme, "tasmax")
+            selected_pair <- if (is_max) {
+                which.max(scores)
+            } else {
+                which.min(scores)
+            }
+            l_idx <- left[[selected_pair]]
+            r_idx <- right[[selected_pair]]
+            v_ord <- if (is_max) val_ord_desc else val_ord_asc
+            top2 <- v_ord[seq_len(2L)]
+            published_pair <- (top2[[1L]] == l_idx && top2[[2L]] == r_idx) ||
+                (top2[[1L]] == r_idx && top2[[2L]] == l_idx)
+
+            m_row <- if (is_max) {
+                matched_max_idx[[d_i]]
+            } else {
+                matched_min_idx[[d_i]]
+            }
+            anchor_value <- if (is_max) {
+                max_vals[[d_i]]
+            } else {
+                min_vals[[d_i]]
+            }
+            v_l <- vals[[l_idx]]
+            v_r <- vals[[r_idx]]
+            consistent <- if (is_max) {
+                anchor_value >= max(v_l, v_r)
+            } else {
+                anchor_value <= min(v_l, v_r)
+            }
+            if (!consistent) {
+                cli::cli_abort(
+                    "Role {.val {role}} daily {.val {extreme}} is inconsistent with its selected three-hourly `tas` bracket."
                 )
             }
-        )
-        day_anchors <- data.table::rbindlist(day_anchors)
-        if (anyDuplicated(day_anchors[["native_second"]])) {
+
+            candidates <- seq.int(
+                secs[[l_idx]] + 3600,
+                secs[[r_idx]] - 3600,
+                by = 3600
+            )
+            obs_mode <- if (is_max) {
+                mode_max_sec[[month_i]]
+            } else {
+                mode_min_sec[[month_i]]
+            }
+            if (!is.na(obs_mode)) {
+                sel_sec <- candidates[[which.min(abs(candidates - obs_mode))]]
+                h_policy <- "observed_monthly_mode"
+            } else {
+                sel_sec <- candidates[[1L]]
+                h_policy <- "earliest_interior_hour"
+            }
+            day_secs[[e_i]] <- sel_sec
+
+            out_i <- 2L * (d_i - 1L) + e_i
+            out_matched_row[[out_i]] <- m_row
+            out_second[[out_i]] <- sel_sec
+            out_value[[out_i]] <- anchor_value
+            out_source_row[[out_i]] <- matched_src_row[[m_row]]
+            out_source_kind[[out_i]] <- paste0("model_daily_", extreme)
+            out_extreme[[out_i]] <- extreme
+            out_hour_policy[[out_i]] <- h_policy
+            out_pair_policy[[out_i]] <- if (published_pair) {
+                "two_extreme_samples"
+            } else {
+                "best_adjacent_pair"
+            }
+        }
+        if (day_secs[[1L]] == day_secs[[2L]]) {
             cli::cli_abort(
                 "Role {.val {role}} selected the same hourly position for daily minimum and maximum anchors."
             )
         }
-        day_anchors
-    })
-    anchors <- anchors[lengths(anchors) > 0L]
-    if (!length(anchors)) {
-        return(NULL)
     }
-    data.table::rbindlist(anchors, use.names = TRUE, fill = TRUE)
+
+    coord_df <- as.data.frame(
+        collapse::ss(matched, out_matched_row, check = FALSE),
+        stringsAsFactors = FALSE
+    )
+    coord_df[["cf_second_of_day"]] <- out_second
+    coord_cals <- as.character(coord_df[["cf_calendar"]])
+    unique_cals <- collapse::funique(coord_cals)
+    if (length(unique_cals) == 1L) {
+        native_seconds <- temporal__native_seconds(coord_df, unique_cals[[1L]])
+    } else {
+        native_seconds <- numeric(n_out)
+        for (cal in unique_cals) {
+            cal_idx <- collapse::whichv(coord_cals, cal)
+            native_seconds[cal_idx] <- temporal__native_seconds(
+                collapse::ss(coord_df, cal_idx, check = FALSE),
+                cal
+            )
+        }
+    }
+    source_time <- paste0(temporal__cf_time_label(coord_df), "/", out_extreme)
+
+    data.table::data.table(
+        native_second = native_seconds,
+        value = out_value,
+        source_time = source_time,
+        source_row = out_source_row,
+        source_kind = out_source_kind,
+        extreme = out_extreme,
+        hour_policy = out_hour_policy,
+        pair_policy = out_pair_policy
+    )
 }
 # }}}
 
@@ -550,47 +684,62 @@ weather_interp__state_role <- function(
 # variable group, treating partial edge years only as interpolation support.
 # weather_interp__complete_years {{{
 weather_interp__complete_years <- function(data, group_columns, role) {
-    groups <- base::split(
-        data,
-        by = group_columns,
-        keep.by = TRUE,
-        drop = TRUE
-    )
-    diagnostics <- list()
-    complete_sets <- lapply(groups, function(group) {
-        label <- temporal__group_label(group, group_columns)
-        years <- sort(unique(as.integer(group[["cf_year"]])))
-        complete <- vapply(
-            years,
-            function(year) {
-                target_year <- as.integer(year)
-                rows <- group[get("cf_year") == target_year]
-                year_days <- unique(as.integer(rows[["cf_year_days"]]))
-                if (length(year_days) != 1L) {
-                    return(FALSE)
-                }
-                days <- sort(unique(as.integer(rows[["cf_day_of_year"]])))
-                samples_per_day <- table(rows[["cf_day_of_year"]])
-                lattice <- temporal__daily_lattice(
-                    as.numeric(rows[["cf_second_of_day"]])
-                )
-                nrow(rows) == year_days * 24L &&
-                    identical(days, seq_len(year_days)) &&
-                    all(samples_per_day == 24L) &&
-                    isTRUE(lattice$regular)
-            },
-            logical(1L)
+    # Group indices once via GRP() + gsplit() to avoid allocating full
+    # data.table copies per variable group and scanning every year repeatedly.
+    grp <- collapse::GRP(data, group_columns, sort = FALSE)
+    group_indices <- collapse::gsplit(seq_len(nrow(data)), grp)
+    cf_year_all <- as.integer(data[["cf_year"]])
+    cf_year_days_all <- as.integer(data[["cf_year_days"]])
+    cf_doy_all <- as.integer(data[["cf_day_of_year"]])
+    cf_sec_all <- as.numeric(data[["cf_second_of_day"]])
+    var_all <- as.character(data[["variable_id"]])
+    cal_all <- as.character(data[["cf_calendar"]])
+
+    diagnostics <- vector("list", length(group_indices))
+    complete_sets <- vector("list", length(group_indices))
+    for (g_i in seq_along(group_indices)) {
+        idx <- group_indices[[g_i]]
+        first_row <- idx[[1L]]
+        label <- temporal__group_label(
+            collapse::ss(data, first_row, group_columns, check = FALSE),
+            group_columns
         )
-        diagnostics[[length(diagnostics) + 1L]] <<- data.table::data.table(
+        yr_grp <- collapse::GRP(cf_year_all[idx], sort = TRUE)
+        years <- as.integer(yr_grp[["groups"]][[1L]])
+        yr_indices <- collapse::gsplit(idx, yr_grp)
+        complete <- logical(length(years))
+        for (y_i in seq_along(years)) {
+            r_idx <- yr_indices[[y_i]]
+            yd <- cf_year_days_all[r_idx]
+            if (collapse::fnunique(yd) != 1L) {
+                next
+            }
+            year_days <- yd[[1L]]
+            if (length(r_idx) != year_days * 24L) {
+                next
+            }
+            doy <- cf_doy_all[r_idx]
+            if (
+                anyNA(doy) ||
+                    min(doy) < 1L ||
+                    max(doy) > year_days ||
+                    !collapse::allv(tabulate(doy, nbins = year_days), 24L)
+            ) {
+                next
+            }
+            lattice <- temporal__daily_lattice(cf_sec_all[r_idx])
+            complete[[y_i]] <- isTRUE(lattice$regular)
+        }
+        diagnostics[[g_i]] <- data.table::data.table(
             role = role,
             group = label,
-            variable_id = as.character(group[["variable_id"]][[1L]]),
-            cf_calendar = as.character(group[["cf_calendar"]][[1L]]),
+            variable_id = var_all[[first_row]],
+            cf_calendar = cal_all[[first_row]],
             cf_year = years,
             complete = complete
         )
-        years[complete]
-    })
+        complete_sets[[g_i]] <- years[complete]
+    }
     retained <- sort(Reduce(intersect, complete_sets))
     diagnostics <- data.table::rbindlist(
         diagnostics,
@@ -605,7 +754,11 @@ weather_interp__complete_years <- function(data, group_columns, role) {
     )
     list(
         data = if (length(retained)) {
-            data[get("cf_year") %in% retained]
+            collapse::ss(
+                data,
+                cf_year_all %iin% retained,
+                check = FALSE
+            )
         } else {
             data
         },
@@ -686,7 +839,7 @@ weather_interp__combine_role <- function(input, role, pieces) {
 # weather_interp__hourly_coordinates {{{
 weather_interp__hourly_coordinates <- function(input, role) {
     data <- data.table::as.data.table(data.table::copy(input@source))
-    if (any(as.character(data[["frequency"]]) != "hour")) {
+    if (!collapse::allv(as.character(data[["frequency"]]), "hour")) {
         cli::cli_abort(
             "Merged role {.val {role}} must contain only hourly variables."
         )
@@ -696,19 +849,16 @@ weather_interp__hourly_coordinates <- function(input, role) {
         j = "cf_second_of_day",
         value = temporal__second_of_day(data, role)
     )
-    group_columns <- unique(c(
+    group_columns <- collapse::funique(c(
         intersect(TEMPORAL_ID_COLUMNS, names(data)),
         "variable_id",
         "units",
         "cf_calendar"
     ))
-    groups <- base::split(
-        data,
-        by = group_columns,
-        keep.by = TRUE,
-        drop = TRUE
-    )
-    diagnostics <- lapply(groups, function(group) {
+    grp <- collapse::GRP(data, group_columns, sort = FALSE)
+    group_indices <- collapse::gsplit(seq_len(nrow(data)), grp)
+    diagnostics <- lapply(group_indices, function(idx) {
+        group <- collapse::ss(data, idx, check = FALSE)
         label <- temporal__group_label(group, group_columns)
         canonical <- bias__subdaily_table(
             as.data.frame(group, stringsAsFactors = FALSE),
@@ -729,7 +879,7 @@ weather_interp__hourly_coordinates <- function(input, role) {
                 "Merged hourly series {.val {paste(role, label, sep = '/')}} contains a native-calendar gap or overlap."
             )
         }
-        phases <- unique(as.numeric(
+        phases <- collapse::funique(as.numeric(
             canonical[["cf_second_of_day"]] %% 3600
         ))
         if (length(phases) != 1L) {
@@ -1100,9 +1250,13 @@ weather_interp__register_component <- function() {
 # weather_interp__local_piece {{{
 weather_interp__local_piece <- function(piece, offset) {
     data <- data.table::as.data.table(data.table::copy(piece$input@source))
-    for (calendar in unique(data$cf_calendar)) {
-        index <- which(data$cf_calendar == calendar)
-        native <- temporal__native_seconds(data[index], calendar) +
+    calendars <- as.character(data[["cf_calendar"]])
+    for (calendar in collapse::funique(calendars)) {
+        index <- collapse::whichv(calendars, calendar)
+        native <- temporal__native_seconds(
+            collapse::ss(data, index, check = FALSE),
+            calendar
+        ) +
             offset * 3600
         target <- temporal__target_coordinates(native, calendar)
         for (column in names(target$coordinates)) {

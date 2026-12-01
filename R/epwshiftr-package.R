@@ -48,6 +48,7 @@
 #' @include utils.R
 #' @author Hongyuan Jia
 ## usethis namespace: start
+#' @importFrom collapse %iin% %!iin%
 #' @importFrom data.table :=
 #' @importFrom data.table data.table
 #' @importFrom mirai daemons mirai

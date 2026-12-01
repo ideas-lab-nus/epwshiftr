@@ -23,6 +23,7 @@ Description:
 Imports:
     checkmate (>= 2.0.0),
     cli (>= 3.4.0),
+    collapse (>= 2.1.0),
     curl,
     data.table (>= 1.12.4),
     duckdb,

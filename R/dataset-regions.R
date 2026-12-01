@@ -153,19 +153,26 @@ dataset__region_cell_groups <- function(points) {
 # endpoints. Callers derive their time limit from DATASET_REQUEST_MAX_VALUES.
 # dataset__region_runs {{{
 dataset__region_runs <- function(indices, max_time) {
-    if (!length(indices)) {
+    n <- length(indices)
+    if (!n) {
         return(list())
     }
-    contiguous <- split(
-        indices,
-        cumsum(c(1L, as.integer(diff(indices) != 1L)))
-    )
-    unlist(
-        lapply(contiguous, function(run) {
-            split(run, ceiling(seq_along(run) / max_time))
-        }),
-        recursive = FALSE
-    )
+    if (n == 1L) {
+        return(list(indices))
+    }
+    # Compute flat contiguous chunk IDs in one pass to avoid nested split() +
+    # lapply() allocations over sparse index runs.
+    breaks <- collapse::whichv(diff(indices) == 1L, FALSE)
+    run_starts <- c(1L, breaks + 1L)
+    run_ends <- c(breaks, n)
+    run_lens <- run_ends - run_starts + 1L
+    if (max(run_lens) <= max_time) {
+        chunk_id <- rep.int(seq_along(run_lens), run_lens)
+    } else {
+        pos_in_run <- seq_len(n) - rep.int(run_starts, run_lens)
+        chunk_id <- cumsum(pos_in_run %% max_time == 0L)
+    }
+    collapse::gsplit(indices, collapse::GRP(chunk_id, sort = FALSE))
 }
 # }}}
 
@@ -273,14 +280,16 @@ dataset__read_regions_one <- function(
         time
     )
     site_times <- if ("time_start" %in% names(sites)) {
-        # Many consumers share the same period; resolve each CF-native window
-        # once instead of scanning the full native axis for every site.
-        window_key <- paste(
-            as.numeric(sites$time_start),
-            as.numeric(sites$time_stop),
-            sep = "/"
+        # Many consumers share the same period; group numeric endpoints once
+        # via GRP() instead of formatting string keys for every site.
+        win_grp <- collapse::GRP(
+            list(as.numeric(sites$time_start), as.numeric(sites$time_stop)),
+            sort = FALSE
         )
-        first <- which(!duplicated(window_key))
+        first <- collapse::whichv(
+            collapse::fduplicated(win_grp[["group.id"]]),
+            FALSE
+        )
         unique_times <- lapply(first, function(site_index) {
             intersect(
                 base_selected,
@@ -294,11 +303,14 @@ dataset__read_regions_one <- function(
                 )
             )
         })
-        unique_times[match(window_key, window_key[first])]
+        unique_times[win_grp[["group.id"]]]
     } else {
         rep(list(base_selected), nrow(sites))
     }
-    selected <- sort(unique(unlist(site_times, use.names = FALSE)))
+    selected <- collapse::funique(
+        unlist(site_times, use.names = FALSE),
+        sort = TRUE
+    )
     if (!length(selected)) {
         return(dataset__empty_regions())
     }
@@ -346,7 +358,11 @@ dataset__read_regions_one <- function(
         sources[[site_index]] <- source
     }
     sources <- data.table::rbindlist(sources, use.names = TRUE)
-    points <- unique(sources[, c("ind_lat", "ind_lon"), with = FALSE])
+    points <- collapse::funique(collapse::ss(
+        sources,
+        j = c("ind_lat", "ind_lon"),
+        check = FALSE
+    ))
     groups <- dataset__region_cell_groups(points)
     if (length(groups) > 4096L) {
         stop(
@@ -354,28 +370,35 @@ dataset__read_regions_one <- function(
             call. = FALSE
         )
     }
-    point_key <- paste(points$ind_lat, points$ind_lon, sep = ":")
     data.table::set(
         sources,
         j = "point_index",
-        value = match(
-            paste(sources$ind_lat, sources$ind_lon, sep = ":"),
-            point_key
+        value = collapse::fmatch(
+            list(sources$ind_lat, sources$ind_lon),
+            list(points$ind_lat, points$ind_lon),
+            overid = 2L
         )
     )
 
     # A group's time demand is the union of its consumers. Limit the source
     # matrix to 250000 values even when site windows barely overlap.
-    point_users <- split(sources$site_id, sources$point_index)
+    point_grp <- collapse::GRP(sources$point_index, sort = TRUE)
+    point_users <- collapse::gsplit(sources$site_id, point_grp)
     point_times <- lapply(point_users, function(users) {
-        using <- unique(users)
-        sort(unique(unlist(
-            site_times[match(using, sites$site_id)],
-            use.names = FALSE
-        )))
+        using <- collapse::funique(users)
+        collapse::funique(
+            unlist(
+                site_times[collapse::fmatch(using, sites$site_id)],
+                use.names = FALSE
+            ),
+            sort = TRUE
+        )
     })
     group_times <- lapply(groups, function(group) {
-        sort(unique(unlist(point_times[group$members], use.names = FALSE)))
+        collapse::funique(
+            unlist(point_times[group$members], use.names = FALSE),
+            sort = TRUE
+        )
     })
     # Single-cell groups can use the full native-value allowance. The working
     # matrix has its own limit; each spatial group splits runs independently.
@@ -437,6 +460,31 @@ dataset__read_regions_one <- function(
             }
         )
     )
+    # Pre-group grid source rows by site once before iterating over time blocks.
+    src_site_grp <- collapse::GRP(sources[["site_id"]], sort = FALSE)
+    src_by_site <- collapse::gsplit(seq_len(nrow(sources)), src_site_grp)
+    site_src_pos <- collapse::fmatch(
+        sites[["site_id"]],
+        src_site_grp[["groups"]][[1L]]
+    )
+    src_point_idx <- sources[["point_index"]]
+    src_weight <- sources[["weight"]]
+    site_ids <- sites[["site_id"]]
+    site_lons <- sites[["lon"]]
+    site_lats <- sites[["lat"]]
+    site_methods <- sites[["method"]]
+    piece_col_order <- c(
+        "file_index",
+        "variable",
+        "site_id",
+        "time",
+        intersect(c("time_bound_start", "time_bound_end"), names(clock)),
+        CF_TIME_COORDINATE_COLUMNS,
+        "lon",
+        "lat",
+        "method",
+        "value"
+    )
     for (block_index in seq_along(blocks)) {
         block <- blocks[[block_index]]
         values <- matrix(NA_real_, nrow = length(block), ncol = nrow(points))
@@ -462,7 +510,7 @@ dataset__read_regions_one <- function(
                     points$ind_lat[member] -
                     group$lat +
                     1L
-                values[match(run, block), member] <- raw_values[,
+                values[collapse::fmatch(run, block), member] <- raw_values[,
                     columns,
                     drop = FALSE
                 ]
@@ -479,48 +527,35 @@ dataset__read_regions_one <- function(
                 )
             }
         }
+        block_in_selected <- collapse::fmatch(block, selected)
         for (site_index in seq_len(nrow(sites))) {
-            rows <- match(intersect(site_times[[site_index]], block), block)
+            rows <- block %iin% site_times[[site_index]]
             if (!length(rows)) {
                 next
             }
-            site <- sites[site_index]
-            source <- sources[sources$site_id == site$site_id[[1L]]]
-            piece <- data.table::copy(clock[match(block[rows], selected)])
+            s_idx <- src_by_site[[site_src_pos[[site_index]]]]
+            piece <- data.table::as.data.table(collapse::ss(
+                clock,
+                block_in_selected[rows],
+                check = FALSE
+            ))
             # Matrix multiplication preserves missing-source propagation.
             dataset__set_cols(
                 piece,
                 list(
                     value = as.vector(
-                        values[rows, source$point_index, drop = FALSE] %*%
-                            source$weight
+                        values[rows, src_point_idx[s_idx], drop = FALSE] %*%
+                            src_weight[s_idx]
                     ),
                     file_index = index,
                     variable = variable,
-                    site_id = site$site_id[[1L]],
-                    lon = site$lon[[1L]],
-                    lat = site$lat[[1L]],
-                    method = site$method[[1L]]
+                    site_id = site_ids[[site_index]],
+                    lon = site_lons[[site_index]],
+                    lat = site_lats[[site_index]],
+                    method = site_methods[[site_index]]
                 )
             )
-            data.table::setcolorder(
-                piece,
-                c(
-                    "file_index",
-                    "variable",
-                    "site_id",
-                    "time",
-                    intersect(
-                        c("time_bound_start", "time_bound_end"),
-                        names(piece)
-                    ),
-                    CF_TIME_COORDINATE_COLUMNS,
-                    "lon",
-                    "lat",
-                    "method",
-                    "value"
-                )
-            )
+            data.table::setcolorder(piece, piece_col_order)
             pieces[[(site_index - 1L) * length(blocks) + block_index]] <- piece
         }
     }
@@ -535,11 +570,15 @@ dataset__read_regions_one <- function(
         "weight"
     )
     provenance <- dataset__set_cols(
-        data.table::copy(sources[, source_columns, with = FALSE]),
+        data.table::as.data.table(data.table::copy(collapse::ss(
+            sources,
+            j = source_columns,
+            check = FALSE
+        ))),
         list(
             file_index = index,
             variable = variable,
-            method = sites$method[match(sources$site_id, sites$site_id)]
+            method = site_methods[collapse::fmatch(sources$site_id, site_ids)]
         )
     )
     attr(output, "grid_sources") <- provenance

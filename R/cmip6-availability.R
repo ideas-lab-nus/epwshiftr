@@ -101,9 +101,12 @@ availability__summarize <- function(
     # Share the narrow catalog with method discovery. Variable queries require
     # usable partitions; method queries retain them to explain rejections.
     catalog <- eligibility__catalog(datasets)
-    catalog <- catalog[
-        experiment_id %in% experiments & !is.na(table_id) & nzchar(table_id)
-    ]
+    keep_idx <- catalog[["experiment_id"]] %iin% experiments
+    if (length(keep_idx)) {
+        tbl_vals <- catalog[["table_id"]][keep_idx]
+        keep_idx <- keep_idx[!is.na(tbl_vals) & nzchar(tbl_vals)]
+    }
+    catalog <- collapse::ss(catalog, keep_idx, check = FALSE)
     requested <- data.table::data.table(
         variable_id = variables,
         frequency = unname(frequencies)
@@ -113,7 +116,14 @@ availability__summarize <- function(
         data.table::set(requested, j = "table_id", value = unname(tables))
         match_fields <- c(match_fields, "table_id")
     }
-    catalog <- catalog[requested, on = match_fields, nomatch = 0L]
+    catalog <- collapse::join(
+        catalog,
+        requested,
+        on = match_fields,
+        how = "semi",
+        verbose = 0L,
+        overid = 2L
+    )
     if (!nrow(catalog)) {
         return(availability__empty())
     }
@@ -123,19 +133,33 @@ availability__summarize <- function(
         # Rank tables across all identities together: experiment coverage,
         # conventional frequency table, then lexical order. A variable must
         # keep the same table across experiments; never stitch tables together.
-        scores <- catalog[,
-            .(coverage = data.table::uniqueN(experiment_id)),
-            by = c(identity_fields, "variable_id", "table_id", "frequency")
-        ]
-        defaults <- vapply(
-            unique(unname(frequencies)),
-            function(value) {
-                shift_stage__coalesce(
-                    shift_spec__cmip6_table_id(value),
-                    NA_character_
-                )
-            },
-            character(1L)
+        score_cols <- c(identity_fields, "variable_id", "table_id", "frequency")
+        score_grp <- collapse::GRP(catalog, score_cols, sort = FALSE)
+        scores <- data.table::as.data.table(data.table::copy(
+            score_grp[["groups"]]
+        ))
+        data.table::set(
+            scores,
+            j = "coverage",
+            value = as.integer(collapse::fndistinct(
+                catalog[["experiment_id"]],
+                g = score_grp,
+                use.g.names = FALSE
+            ))
+        )
+        uniq_freq <- collapse::funique(unname(frequencies))
+        defaults <- stats::setNames(
+            vapply(
+                uniq_freq,
+                function(value) {
+                    shift_stage__coalesce(
+                        shift_spec__cmip6_table_id(value),
+                        NA_character_
+                    )
+                },
+                character(1L)
+            ),
+            uniq_freq
         )
         preferred <- unname(defaults[scores$frequency])
         data.table::set(
@@ -150,74 +174,140 @@ availability__summarize <- function(
             c("coverage", "preferred", "table_id"),
             c(-1L, 1L, 1L)
         )
-        selected <- unique(scores, by = c(identity_fields, "variable_id"))
+        sel_idx <- collapse::whichv(
+            collapse::fduplicated(collapse::ss(
+                scores,
+                j = c(identity_fields, "variable_id"),
+                check = FALSE
+            )),
+            FALSE
+        )
         selection_fields <- c(identity_fields, "variable_id", "table_id")
-        catalog <- catalog[
-            selected[, selection_fields, with = FALSE],
+        catalog <- collapse::join(
+            catalog,
+            collapse::ss(scores, sel_idx, selection_fields, check = FALSE),
             on = selection_fields,
-            nomatch = 0L
-        ]
+            how = "semi",
+            verbose = 0L,
+            overid = 2L
+        )
     }
     required <- data.table::CJ(
         experiment_id = as.character(experiments),
         variable_id = as.character(variables),
         unique = TRUE
     )
-    frequency_label <- paste(unique(unname(frequencies)), collapse = "+")
-    required_experiments <- data.table::uniqueN(required$experiment_id)
+    frequency_label <- paste(
+        collapse::funique(unname(frequencies)),
+        collapse = "+"
+    )
+    required_experiments <- collapse::fnunique(required$experiment_id)
+    n_req <- nrow(required)
+    req_exp <- required[["experiment_id"]]
+    req_labels <- sprintf(
+        "%s:%s",
+        required[["experiment_id"]],
+        required[["variable_id"]]
+    )
 
-    # Each group receives only its own rows, avoiding a full catalog scan for
-    # every model/member/grid. The small required grid preserves missing order.
-    summary <- catalog[,
-        {
-            selected_tables <- if (is.null(tables)) {
-                stats::setNames(
-                    table_id[match(variables, variable_id)],
-                    variables
-                )
-            } else {
-                tables
-            }
-            observed <- unique(.SD[, .(experiment_id, variable_id)])
-            missing_rows <- required[
-                !observed,
-                on = c("experiment_id", "variable_id")
-            ]
-            display_tables <- sort(unique(unname(selected_tables)))
-            display_tables <- display_tables[
-                !is.na(display_tables) & nzchar(display_tables)
-            ]
-            list(
-                frequency = frequency_label,
-                frequency_spec = list(frequencies),
-                table_id = paste(display_tables, collapse = "+"),
-                table = list(selected_tables),
-                complete = !nrow(missing_rows),
-                complete_experiments = required_experiments -
-                    data.table::uniqueN(missing_rows$experiment_id),
-                required_experiments = required_experiments,
-                available_pairs = nrow(observed),
-                required_pairs = nrow(required),
-                missing = if (nrow(missing_rows)) {
-                    paste(
-                        sprintf(
-                            "%s:%s",
-                            missing_rows$experiment_id,
-                            missing_rows$variable_id
-                        ),
-                        collapse = "; "
-                    )
-                } else {
-                    NA_character_
-                }
+    # Pre-match catalog rows to the required (experiment, variable) grid and
+    # group once by identity, avoiding per-identity data.table anti-joins.
+    cat_req_id <- collapse::fmatch(
+        list(catalog[["experiment_id"]], catalog[["variable_id"]]),
+        list(required[["experiment_id"]], required[["variable_id"]]),
+        nomatch = NA_integer_,
+        overid = 2L
+    )
+    cat_var <- catalog[["variable_id"]]
+    cat_tbl <- catalog[["table_id"]]
+    id_grp <- collapse::GRP(catalog, identity_fields, sort = FALSE)
+    id_rows <- collapse::gsplit(seq_len(nrow(catalog)), id_grp)
+    n_ids <- id_grp[["N.groups"]]
+
+    out_table_id <- character(n_ids)
+    out_table <- vector("list", n_ids)
+    out_complete <- logical(n_ids)
+    out_complete_exp <- integer(n_ids)
+    out_avail_pairs <- integer(n_ids)
+    out_missing <- rep.int(NA_character_, n_ids)
+
+    fixed_display_tables <- if (!is.null(tables)) {
+        dtbl <- sort(collapse::funique(unname(tables)))
+        paste(dtbl[!is.na(dtbl) & nzchar(dtbl)], collapse = "+")
+    } else {
+        NULL
+    }
+
+    for (g_i in seq_len(n_ids)) {
+        idx <- id_rows[[g_i]]
+        if (is.null(tables)) {
+            t_pos <- collapse::fmatch(
+                variables,
+                cat_var[idx],
+                nomatch = NA_integer_
             )
-        },
-        by = identity_fields
-    ]
+            sel_tbl <- stats::setNames(cat_tbl[idx][t_pos], variables)
+            dtbl <- sort(collapse::na_rm(collapse::funique(unname(sel_tbl))))
+            dtbl <- dtbl[nzchar(dtbl)]
+            out_table_id[[g_i]] <- paste(dtbl, collapse = "+")
+            out_table[[g_i]] <- sel_tbl
+        } else {
+            out_table_id[[g_i]] <- fixed_display_tables
+            out_table[[g_i]] <- tables
+        }
+
+        obs_ids <- collapse::na_rm(collapse::funique(cat_req_id[idx]))
+        n_obs <- length(obs_ids)
+        out_avail_pairs[[g_i]] <- n_obs
+        if (n_obs == n_req) {
+            out_complete[[g_i]] <- TRUE
+            out_complete_exp[[g_i]] <- required_experiments
+        } else {
+            present <- logical(n_req)
+            present[obs_ids] <- TRUE
+            miss_idx <- collapse::whichv(present, FALSE)
+            out_complete[[g_i]] <- FALSE
+            out_complete_exp[[g_i]] <- required_experiments -
+                collapse::fnunique(req_exp[miss_idx])
+            out_missing[[g_i]] <- paste(req_labels[miss_idx], collapse = "; ")
+        }
+    }
+
+    summary <- data.table::as.data.table(data.table::copy(id_grp[["groups"]]))
+    data.table::set(
+        summary,
+        j = "frequency",
+        value = rep.int(frequency_label, n_ids)
+    )
+    data.table::set(
+        summary,
+        j = "frequency_spec",
+        value = list(rep(list(frequencies), n_ids))
+    )
+    data.table::set(summary, j = "table_id", value = out_table_id)
+    data.table::set(summary, j = "table", value = list(out_table))
+    data.table::set(summary, j = "complete", value = out_complete)
+    data.table::set(
+        summary,
+        j = "complete_experiments",
+        value = out_complete_exp
+    )
+    data.table::set(
+        summary,
+        j = "required_experiments",
+        value = rep.int(required_experiments, n_ids)
+    )
+    data.table::set(summary, j = "available_pairs", value = out_avail_pairs)
+    data.table::set(
+        summary,
+        j = "required_pairs",
+        value = rep.int(n_req, n_ids)
+    )
+    data.table::set(summary, j = "missing", value = out_missing)
     data.table::set(
         summary,
         j = "index_node",
-        value = rep(index_node, nrow(summary))
+        value = rep.int(index_node, n_ids)
     )
     data.table::setorderv(
         summary,
@@ -268,9 +358,11 @@ availability__index_node <- function(index_node) {
 # availability__method_summary {{{
 availability__method_summary <- function(evaluated, index_node) {
     identity <- c("source_id", "variant_label", "grid_label")
-    role <- NULL
-    details <- evaluated$requirements[
-        role == "model_future",
+    req_tbl <- evaluated$requirements
+    fut_idx <- collapse::whichv(req_tbl[["role"]], "model_future")
+    details <- data.table::as.data.table(collapse::ss(
+        req_tbl,
+        fut_idx,
         c(
             identity,
             "transform_key",
@@ -280,15 +372,18 @@ availability__method_summary <- function(evaluated, index_node) {
             "frequency_spec",
             "table"
         ),
-        with = FALSE
-    ]
+        check = FALSE
+    ))
     data.table::setnames(details, "experiment_id", "scenario")
-    result <- merge(
+    result <- collapse::join(
         evaluated$matrix,
         details,
-        by = c(identity, "transform_key", "path_id", "scenario"),
-        all.x = TRUE,
-        sort = FALSE
+        on = c(identity, "transform_key", "path_id", "scenario"),
+        how = "left",
+        multiple = FALSE,
+        sort = FALSE,
+        verbose = 0L,
+        overid = 2L
     )
     data.table::set(
         result,
@@ -782,14 +877,14 @@ eligibility__requirements <- function(
             ))
         }
         data.table::set(paths, j = "path_id", value = seq_len(nrow(paths)))
-        path_roles <- data.table::melt(
+        path_roles <- data.table::as.data.table(collapse::pivot(
             paths,
-            id.vars = "path_id",
-            measure.vars = names(requirements),
-            variable.name = "role",
-            value.name = "alternative",
-            variable.factor = FALSE
-        )
+            ids = "path_id",
+            values = names(requirements),
+            names = list(variable = "role", value = "alternative"),
+            how = "longer",
+            factor = FALSE
+        ))
         rows <- data.table::rbindlist(role_rows)[
             path_roles,
             on = c("role", "alternative"),
@@ -892,13 +987,19 @@ eligibility__requirements <- function(
 # eligibility__match {{{
 eligibility__match <- function(catalog, requirements) {
     pairs <- requirements$pairs
-    catalog <- catalog[
-        experiment_id %in%
-            pairs$experiment_id &
-            variable_id %in% pairs$variable_id
-    ]
+    keep_idx <- intersect(
+        catalog[["experiment_id"]] %iin% pairs[["experiment_id"]],
+        catalog[["variable_id"]] %iin% pairs[["variable_id"]]
+    )
+    catalog <- data.table::as.data.table(collapse::ss(
+        catalog,
+        keep_idx,
+        check = FALSE
+    ))
     fields <- c("source_id", "variant_label", "grid_label")
-    candidates <- unique(catalog[, fields, with = FALSE])
+    candidates <- data.table::as.data.table(data.table::copy(collapse::funique(
+        collapse::ss(catalog, j = fields, check = FALSE)
+    )))
     if (!nrow(candidates)) {
         return(eligibility__empty()$requirements)
     }
@@ -908,40 +1009,53 @@ eligibility__match <- function(catalog, requirements) {
         j = "identity_id",
         value = seq_len(nrow(candidates))
     )
-    catalog <- candidates[catalog, on = fields]
-
-    experiment_id <- frequency <- frequency_rank <- table_id <- coverage <-
-        preferred <- NULL
-    # Index the compact copy once for the bulk availability joins below.
-    data.table::setkeyv(
+    data.table::set(
         catalog,
-        c(
-            "variable_id",
-            "experiment_id",
-            "frequency",
-            "table_id",
-            "identity_id"
+        j = "identity_id",
+        value = collapse::fmatch(
+            unname(as.list(collapse::ss(catalog, j = fields, check = FALSE))),
+            unname(as.list(collapse::ss(
+                candidates,
+                j = fields,
+                check = FALSE
+            ))),
+            nomatch = NA_integer_,
+            overid = 2L
         )
     )
+
     lookup <- requirements$lookup
-    pairs <- requirements$pairs
-    matches <- catalog[
+    matches <- collapse::join(
         lookup,
+        catalog,
         on = c("variable_id", "experiment_id", "frequency"),
-        nomatch = 0L,
-        allow.cartesian = TRUE
-    ]
-    matches <- matches[!is.na(table_id) & nzchar(table_id)]
+        how = "inner",
+        multiple = TRUE,
+        sort = FALSE,
+        verbose = 0L,
+        overid = 2L
+    )
+    tbl_m <- matches[["table_id"]]
+    matches <- collapse::ss(
+        matches,
+        which(!is.na(tbl_m) & nzchar(tbl_m)),
+        check = FALSE
+    )
     group <- c("identity_id", "transform_key", "path_id", "variable_id")
     # Catalog rows are unique by identity/variable/experiment/partition, and
     # compiled lookups are unique by path/variable/experiment/frequency. Their
     # join therefore has exactly one row per experiment in each score group.
-    scores <- matches[,
-        list(coverage = .N),
-        by = c(group, "frequency", "frequency_rank", "table_id")
-    ]
+    scores <- data.table::as.data.table(collapse::fcountv(
+        collapse::ss(
+            matches,
+            j = c(group, "frequency", "frequency_rank", "table_id"),
+            check = FALSE
+        ),
+        name = "coverage",
+        sort = FALSE
+    ))
     # Map the small frequency vocabulary once, then index all score rows.
-    frequencies <- unique(scores$frequency)
+    frequencies <- collapse::funique(scores$frequency)
     conventional <- vapply(
         frequencies,
         function(value) {
@@ -950,53 +1064,98 @@ eligibility__match <- function(catalog, requirements) {
         },
         character(1L)
     )
-    conventional <- conventional[match(scores$frequency, frequencies)]
-    scores[,
-        preferred := as.integer(is.na(conventional) | table_id != conventional)
-    ]
+    conventional <- conventional[collapse::fmatch(
+        scores$frequency,
+        frequencies
+    )]
+    data.table::set(
+        scores,
+        j = "preferred",
+        value = as.integer(
+            is.na(conventional) | scores[["table_id"]] != conventional
+        )
+    )
     data.table::setorderv(
         scores,
         c(group, "coverage", "preferred", "frequency_rank", "table_id"),
         c(rep(1L, length(group)), -1L, 1L, 1L, 1L)
     )
-    partitions <- unique(scores, by = group)[,
+    part_idx <- collapse::whichv(
+        collapse::fduplicated(collapse::ss(scores, j = group, check = FALSE)),
+        FALSE
+    )
+    partitions <- collapse::ss(
+        scores,
+        part_idx,
         c(group, "frequency", "table_id"),
-        with = FALSE
-    ]
+        check = FALSE
+    )
 
     # Expand only the small requirements table, never the full provider catalog.
-    identity_id <- pair_id <- frequency <- table_id <- present <- variable_id <-
-        allowed <- calendars <- experiment_id <- NULL
-    i.frequency <- i.table_id <- NULL
+    identity_id <- variable_id <- allowed <- calendars <- frequency <-
+        table_id <- present <- NULL
     axes <- data.table::CJ(
         identity_id = candidates$identity_id,
         pair_id = seq_len(nrow(pairs)),
         sorted = FALSE
     )
-    expected <- cbind(axes[, "identity_id", with = FALSE], pairs[axes$pair_id])
-    expected[, `:=`(
-        frequency = NA_character_,
-        table_id = NA_character_,
-        present = FALSE
-    )]
-    expected[
-        partitions,
-        on = c("identity_id", "transform_key", "path_id", "variable_id"),
-        `:=`(frequency = i.frequency, table_id = i.table_id)
-    ]
+    expected <- cbind(
+        collapse::ss(axes, j = "identity_id", check = FALSE),
+        collapse::ss(pairs, axes$pair_id, check = FALSE)
+    )
+    p_pos <- collapse::fmatch(
+        unname(as.list(collapse::ss(expected, j = group, check = FALSE))),
+        unname(as.list(collapse::ss(partitions, j = group, check = FALSE))),
+        nomatch = NA_integer_,
+        overid = 2L
+    )
+    data.table::set(
+        expected,
+        j = "frequency",
+        value = partitions[["frequency"]][p_pos]
+    )
+    data.table::set(
+        expected,
+        j = "table_id",
+        value = partitions[["table_id"]][p_pos]
+    )
     # NA partitions always remain missing, even when a provider has NA fields.
-    available <- catalog[!is.na(frequency) & !is.na(table_id)]
-    expected[
-        available,
-        on = c(
-            "identity_id",
-            "variable_id",
-            "experiment_id",
-            "frequency",
-            "table_id"
-        ),
-        present := TRUE
-    ]
+    avail_idx <- which(
+        !is.na(catalog[["frequency"]]) & !is.na(catalog[["table_id"]])
+    )
+    avail_cols <- c(
+        "identity_id",
+        "variable_id",
+        "experiment_id",
+        "frequency",
+        "table_id"
+    )
+    exp_present <- logical(nrow(expected))
+    if (length(avail_idx)) {
+        non_na_exp <- which(
+            !is.na(expected[["frequency"]]) & !is.na(expected[["table_id"]])
+        )
+        if (length(non_na_exp)) {
+            hit <- collapse::fmatch(
+                unname(as.list(collapse::ss(
+                    expected,
+                    non_na_exp,
+                    avail_cols,
+                    check = FALSE
+                ))),
+                unname(as.list(collapse::ss(
+                    catalog,
+                    avail_idx,
+                    avail_cols,
+                    check = FALSE
+                ))),
+                nomatch = 0L,
+                overid = 2L
+            )
+            exp_present[non_na_exp] <- hit > 0L
+        }
+    }
+    data.table::set(expected, j = "present", value = exp_present)
     details <- expected[,
         list(
             variables = list(variable_id),
@@ -1024,7 +1183,15 @@ eligibility__match <- function(catalog, requirements) {
             "experiment_id"
         )
     ]
-    details <- candidates[details, on = "identity_id"]
+    details <- collapse::join(
+        details,
+        candidates,
+        on = "identity_id",
+        how = "left",
+        multiple = FALSE,
+        sort = FALSE,
+        verbose = 0L
+    )
     data.table::set(details, j = "identity_id", value = NULL)
     data.table::setcolorder(details, names(eligibility__empty()$requirements))
     data.table::setorderv(
@@ -1043,7 +1210,7 @@ eligibility__summarize <- function(details, scenarios, common) {
     if (!nrow(details)) {
         return(eligibility__empty())
     }
-    role <- complete <- missing <- catalog_eligible <- historical_complete <-
+    complete <- missing <- catalog_eligible <- historical_complete <-
         historical_missing <- NULL
     group <- c(
         "source_id",
@@ -1054,32 +1221,47 @@ eligibility__summarize <- function(details, scenarios, common) {
         "path_id"
     )
     # Explicit row positions avoid adding automatic indexes to caller-owned evidence.
-    future <- details[
-        which(details$role == "model_future"),
+    future <- data.table::as.data.table(collapse::ss(
+        details,
+        collapse::whichv(details[["role"]], "model_future"),
         c(group, "experiment_id", "complete", "missing"),
-        with = FALSE
-    ]
+        check = FALSE
+    ))
     data.table::setnames(
         future,
         c("experiment_id", "complete"),
         c("scenario", "catalog_eligible")
     )
-    historical <- details[
-        which(details$role == "model_historical"),
+    hist_rows <- collapse::ss(
+        details,
+        collapse::whichv(details[["role"]], "model_historical"),
+        c(group, "complete", "missing"),
+        check = FALSE
+    )
+    historical <- hist_rows[,
         list(
             historical_complete = all(complete),
             historical_missing = if (all(complete)) {
                 NA_character_
             } else {
                 paste(
-                    missing[!is.na(missing)],
+                    collapse::na_rm(missing),
                     collapse = "; "
                 )
             }
         ),
         by = group
     ]
-    future <- merge(future, historical, by = group, all.x = TRUE, sort = FALSE)
+    future <- collapse::join(
+        future,
+        historical,
+        on = group,
+        how = "left",
+        multiple = FALSE,
+        sort = FALSE,
+        verbose = 0L,
+        overid = 2L
+    )
     future[,
         catalog_eligible := catalog_eligible &
             (is.na(historical_complete) | historical_complete)

@@ -52,29 +52,6 @@ sobie__backend_options <- function(options = NULL) {
 }
 # }}}
 
-# Extract one unit-normalized CMIP variable while rejecting duplicate,
-# conflicting timestamps before wide alignment.
-# sobie__variable_rows {{{
-sobie__variable_rows <- function(data, variable_id) {
-    target_variable <- variable_id
-    rows <- data[variable_id == target_variable]
-    key <- c("time", "annual_phase")
-    conflicts <- rows[,
-        .(values = data.table::uniqueN(.SD[["value"]])),
-        by = key
-    ]
-    if (any(conflicts[["values"]] > 1L)) {
-        cli::cli_abort(
-            "Sobie-Curry variable {.val {variable_id}} has conflicting values at aligned timestamps."
-        )
-    }
-    rows <- rows[!duplicated(rows, by = key)]
-    out <- rows[, c(key, "value"), with = FALSE]
-    data.table::setnames(out, "value", variable_id)
-    out[]
-}
-# }}}
-
 # Normalize daily CMIP rows and derive daily relative humidity and dew point
 # from aligned tas, huss, and surface pressure before factor estimation.
 # sobie__climate {{{
@@ -106,22 +83,57 @@ sobie__climate <- function(data, name) {
         sprintf("%s[['annual_phase']]", name)
     )
 
-    wide <- Reduce(
-        function(left, right) {
-            merge(
-                left,
-                right,
-                by = c("time", "annual_phase"),
-                all = TRUE,
-                sort = FALSE
-            )
-        },
-        lapply(variables, function(variable_id) {
-            sobie__variable_rows(normalized, variable_id)
-        })
+    # Fast-path duplicate check avoids grouping 54k+ rows when timestamps are
+    # already unique per variable (the standard CMIP6 case).
+    key_cols <- c("variable_id", "time", "annual_phase")
+    dup_mask <- collapse::fduplicated(
+        collapse::ss(normalized, j = key_cols, check = FALSE),
+        all = TRUE
     )
-    incomplete <- !stats::complete.cases(wide[, variables, with = FALSE])
-    if (any(incomplete)) {
+    if (any(dup_mask)) {
+        dup_rows <- collapse::ss(
+            normalized,
+            collapse::whichv(dup_mask, TRUE),
+            c(key_cols, "value"),
+            check = FALSE
+        )
+        conflicts <- dup_rows[,
+            .(values = collapse::fnunique(.SD[["value"]])),
+            by = key_cols
+        ]
+        bad_idx <- which(conflicts[["values"]] > 1L)
+        if (length(bad_idx)) {
+            bad_var <- conflicts[["variable_id"]][[bad_idx[[1L]]]]
+            cli::cli_abort(
+                "Sobie-Curry variable {.val {bad_var}} has conflicting values at aligned timestamps."
+            )
+        }
+        keep_idx <- collapse::whichv(
+            collapse::fduplicated(collapse::ss(
+                normalized,
+                j = key_cols,
+                check = FALSE
+            )),
+            FALSE
+        )
+        normalized <- collapse::ss(normalized, keep_idx, check = FALSE)
+    }
+
+    wide <- collapse::pivot(
+        normalized,
+        ids = c("time", "annual_phase"),
+        values = "value",
+        names = "variable_id",
+        how = "wider",
+        FUN = "first",
+        sort = FALSE
+    )
+    incomplete <- any(vapply(
+        variables,
+        function(v) !v %in% names(wide) || anyNA(wide[[v]]),
+        logical(1L)
+    ))
+    if (incomplete) {
         cli::cli_abort(
             "{.arg {name}} requires aligned daily tas, tasmin, tasmax, huss, and ps values."
         )
@@ -218,14 +230,15 @@ sobie__daily_statistics <- function(
         target_day = seq_len(target_year_days),
         annual_phase = daily__phase_grid(target_year_days)
     )
-    out <- merge(
+    out <- collapse::join(
         grid,
         statistics,
-        by = "target_day",
-        all.x = TRUE,
-        sort = FALSE
+        on = "target_day",
+        how = "left",
+        multiple = FALSE,
+        sort = FALSE,
+        verbose = 0L
     )
-    data.table::setorderv(out, "target_day")
     out[]
 }
 # }}}
@@ -308,8 +321,12 @@ sobie__smooth_status <- function(status, windows) {
     vapply(
         windows,
         function(index) {
-            values <- status[index]
-            values <- values[!is.na(values) & values != "missing_alignment"]
+            values <- collapse::na_rm(status[index])
+            values <- values[collapse::whichv(
+                values,
+                "missing_alignment",
+                invert = TRUE
+            )]
             if (!length(values)) {
                 return("missing_alignment")
             }
@@ -546,12 +563,14 @@ sobie__hourly_reconstruct <- function(data) {
         value = baseline_days[["baseline_temperature_maximum"]] -
             baseline_days[["baseline_temperature_minimum"]]
     )
-    factors <- merge(
+    factors <- collapse::join(
         factors,
         baseline_days,
-        by = "target_day",
-        all.x = TRUE,
-        sort = FALSE
+        on = "target_day",
+        how = "left",
+        multiple = FALSE,
+        sort = FALSE,
+        verbose = 0L
     )
     temperature_alpha <- sobie__temperature_alpha(
         factors[["temperature_dtr_delta"]],
@@ -569,14 +588,15 @@ sobie__hourly_reconstruct <- function(data) {
         value = temperature_alpha$status
     )
 
-    hourly <- merge(
+    hourly <- collapse::join(
         template,
         factors,
-        by = "target_day",
-        all.x = TRUE,
-        sort = FALSE
+        on = "target_day",
+        how = "left",
+        multiple = FALSE,
+        sort = FALSE,
+        verbose = 0L
     )
-    data.table::setorderv(hourly, ".sobie_row")
 
     # Equations (3)-(4): add the daily-mean change, then change each anomaly by
     # the projected DTR change divided by the observed EPW daily range.
@@ -636,12 +656,14 @@ sobie__hourly_reconstruct <- function(data) {
         ),
         by = "target_day"
     ]
-    factors <- merge(
+    factors <- collapse::join(
         factors,
         achieved,
-        by = "target_day",
-        all.x = TRUE,
-        sort = FALSE
+        on = "target_day",
+        how = "left",
+        multiple = FALSE,
+        sort = FALSE,
+        verbose = 0L
     )
     data.table::set(
         factors,

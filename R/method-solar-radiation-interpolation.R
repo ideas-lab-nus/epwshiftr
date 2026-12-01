@@ -527,14 +527,11 @@ solar__role <- function(input, role, context, longwave = FALSE) {
         context,
         role
     )
-    groups <- base::split(
-        source$data,
-        by = group_columns,
-        keep.by = TRUE,
-        drop = TRUE
-    )
-    results <- lapply(groups, function(group) {
-        frequency <- unique(as.character(group[["frequency"]]))
+    grp <- collapse::GRP(source$data, group_columns, sort = FALSE)
+    group_indices <- collapse::gsplit(seq_len(nrow(source$data)), grp)
+    results <- lapply(group_indices, function(idx) {
+        group <- collapse::ss(source$data, idx, check = FALSE)
+        frequency <- collapse::funique(as.character(group[["frequency"]]))
         if (length(frequency) != 1L) {
             cli::cli_abort(
                 "Each solar radiation interpolation group must contain one source frequency."

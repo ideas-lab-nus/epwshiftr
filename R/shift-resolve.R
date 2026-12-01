@@ -835,11 +835,13 @@ shift_resolve__cmip6_complete_pairs <- function(
     reference_fields = character()
 ) {
     keys <- CMIP6_REQUIRED_PAIR_COLUMNS
-    historical <- reference[
-        complete %in% TRUE,
+    ref_idx <- collapse::whichv(reference[["complete"]], TRUE)
+    historical <- collapse::ss(
+        reference,
+        ref_idx,
         c(keys, unname(reference_fields)),
-        with = FALSE
-    ]
+        check = FALSE
+    )
     if (length(reference_fields)) {
         data.table::setnames(
             historical,
@@ -847,12 +849,16 @@ shift_resolve__cmip6_complete_pairs <- function(
             names(reference_fields)
         )
     }
-    merge(
-        future[complete %in% TRUE],
+    fut_idx <- collapse::whichv(future[["complete"]], TRUE)
+    collapse::join(
+        collapse::ss(future, fut_idx, check = FALSE),
         historical,
-        by = keys,
-        all = FALSE,
-        sort = FALSE
+        on = keys,
+        how = "inner",
+        multiple = TRUE,
+        sort = FALSE,
+        verbose = 0L,
+        overid = 2L
     )
 }
 # }}}
@@ -1472,12 +1478,15 @@ shift_resolve__cmip6_resolution_diagnostic <- function(
 
     if (isTRUE(reference_required)) {
         reference <- normalize_role(reference, "reference")
-        combined <- merge(
+        combined <- collapse::join(
             future,
             reference,
-            by = identity,
-            all = TRUE,
-            sort = FALSE
+            on = identity,
+            how = "full",
+            multiple = TRUE,
+            sort = FALSE,
+            verbose = 0L,
+            overid = 2L
         )
     } else {
         combined <- data.table::copy(future)
@@ -1799,21 +1808,41 @@ shift_resolve__cmip6_paired_alternatives <- function(
     }
     data.table::setorderv(common, "alternative_rank")
     native_identity <- setdiff(identity, "requirement_key")
-    common <- common[!duplicated(common, by = native_identity)]
+    common <- collapse::ss(
+        common,
+        collapse::whichv(
+            collapse::fduplicated(collapse::ss(
+                common,
+                j = native_identity,
+                check = FALSE
+            )),
+            FALSE
+        ),
+        check = FALSE
+    )
     selected <- lapply(seq_along(sets), function(i) {
-        keys <- common[
-            common[["alternative_rank"]] == i,
-            identity,
-            with = FALSE
-        ]
-        if (!nrow(keys)) {
+        key_idx <- collapse::whichv(common[["alternative_rank"]], i)
+        if (!length(key_idx)) {
             return(NULL)
         }
+        keys <- collapse::ss(common, key_idx, identity, check = FALSE)
         lapply(candidates[[i]], function(rows) {
-            merge(rows, keys, by = identity, all = FALSE, sort = FALSE)
+            collapse::join(
+                rows,
+                keys,
+                on = identity,
+                how = "semi",
+                verbose = 0L,
+                overid = 2L
+            )
         })
     })
     selected <- Filter(Negate(is.null), selected)
+    paired_keys <- collapse::funique(collapse::ss(
+        common,
+        j = native_identity,
+        check = FALSE
+    ))
     result <- lapply(c("future", "reference"), function(role) {
         paired_rows <- data.table::rbindlist(
             lapply(selected, `[[`, role),
@@ -1821,22 +1850,14 @@ shift_resolve__cmip6_paired_alternatives <- function(
         )
         # Retain failed native identities in inspection records. Replace only
         # identities with a valid common alternative, not the diagnostic history.
-        paired_keys <- unique(common[, native_identity, with = FALSE])
-        data.table::set(
-            paired_keys,
-            j = "paired_identity",
-            value = rep(TRUE, nrow(paired_keys))
-        )
-        retained <- merge(
+        retained <- collapse::join(
             original[[role]],
             paired_keys,
-            by = native_identity,
-            all.x = TRUE,
-            sort = FALSE
+            on = native_identity,
+            how = "anti",
+            verbose = 0L,
+            overid = 2L
         )
-        retained <- retained[is.na(retained[["paired_identity"]])]
-        data.table::set(retained, j = "paired_identity", value = NULL)
-        data.table::setcolorder(retained, names(original[[role]]))
         data.table::rbindlist(list(paired_rows, retained), use.names = TRUE)
     })
     names(result) <- c("future", "reference")
@@ -1852,24 +1873,41 @@ shift_resolve__cmip6_shared_partitions <- function(future, reference) {
     future <- shift_resolve__cmip6_partitions(future)
     reference <- shift_resolve__cmip6_partitions(reference)
     keys <- c("variable_id", "frequency", "table_id", "grid_label")
-    future_required <- future[required %in% TRUE]
-    reference_required <- reference[required %in% TRUE]
-    shared_optional <- merge(
-        future[required %in% FALSE],
-        reference[required %in% FALSE],
-        by = keys,
-        all = FALSE,
-        sort = FALSE
+    future_required <- collapse::ss(
+        future,
+        collapse::whichv(future[["required"]], TRUE),
+        check = FALSE
+    )
+    reference_required <- collapse::ss(
+        reference,
+        collapse::whichv(reference[["required"]], TRUE),
+        check = FALSE
+    )
+    shared_optional <- collapse::join(
+        collapse::ss(
+            future,
+            collapse::whichv(future[["required"]], FALSE),
+            check = FALSE
+        ),
+        collapse::ss(
+            reference,
+            collapse::whichv(reference[["required"]], FALSE),
+            check = FALSE
+        ),
+        on = keys,
+        how = "semi",
+        verbose = 0L,
+        overid = 2L
     )
     shared_optional <- if (nrow(shared_optional)) {
-        out <- shared_optional[, c(keys), with = FALSE]
+        out <- collapse::ss(shared_optional, j = keys, check = FALSE)
         data.table::set(out, j = "required", value = rep(FALSE, nrow(out)))
         out
     } else {
         future[0L]
     }
     list(
-        future = unique(data.table::rbindlist(
+        future = collapse::funique(data.table::rbindlist(
             list(future_required, shared_optional),
             use.names = TRUE,
             fill = TRUE

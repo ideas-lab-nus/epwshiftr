@@ -467,42 +467,61 @@ morpher__parquet_write <- function(store, dt, path) {
 # morpher__monthly_long {{{
 morpher__monthly_long <- function(data, id_cols, value_cols, units_map) {
     rows <- list()
+    months <- data[["month"]]
+    month_grp <- collapse::GRP(months, sort = FALSE)
+    month_vals <- month_grp[["groups"]][[1L]]
     for (field in value_cols) {
         if (!field %in% names(data)) {
             next
         }
-        value <- morpher__drop_units(data[[field]])
+        value <- collapse::replace_inf(
+            as.numeric(morpher__drop_units(data[[field]])),
+            value = NA_real_
+        )
         units <- units_map[[field]]
-        dt <- data.table::data.table(month = data$month, value = value)
-        summary <- dt[,
-            {
-                valid <- value[is.finite(value)]
-                if (!length(valid)) {
-                    list(mean = NA_real_, max = NA_real_, min = NA_real_)
-                } else {
-                    list(
-                        mean = mean(valid),
-                        max = max(valid),
-                        min = min(valid)
-                    )
-                }
-            },
-            by = "month"
-        ]
+        summary <- data.table::data.table(
+            month = month_vals,
+            mean = collapse::fmean(
+                value,
+                g = month_grp,
+                na.rm = TRUE,
+                use.g.names = FALSE
+            ),
+            max = collapse::fmax(
+                value,
+                g = month_grp,
+                na.rm = TRUE,
+                use.g.names = FALSE
+            ),
+            min = collapse::fmin(
+                value,
+                g = month_grp,
+                na.rm = TRUE,
+                use.g.names = FALSE
+            )
+        )
         # An all-missing month has no baseline statistic. Omitting it lets the
         # existing baseline coverage diagnostics identify the exact gap.
-        summary <- summary[is.finite(mean) & is.finite(max) & is.finite(min)]
-        summary <- data.table::melt(
-            summary,
-            id.vars = "month",
-            variable.name = "stat",
-            value.name = "value",
-            variable.factor = FALSE
+        keep_idx <- which(
+            is.finite(summary[["mean"]]) &
+                is.finite(summary[["max"]]) &
+                is.finite(summary[["min"]])
         )
-        summary[, `:=`(
-            epw_field = field,
-            units = if (is.null(units)) NA_character_ else units
-        )]
+        summary <- collapse::ss(summary, keep_idx, check = FALSE)
+        summary <- data.table::as.data.table(collapse::pivot(
+            summary,
+            ids = "month",
+            values = c("mean", "max", "min"),
+            names = list(variable = "stat", value = "value"),
+            how = "longer",
+            factor = FALSE
+        ))
+        data.table::set(summary, j = "epw_field", value = field)
+        data.table::set(
+            summary,
+            j = "units",
+            value = if (is.null(units)) NA_character_ else units
+        )
         rows[[length(rows) + 1L]] <- summary
     }
     if (!length(rows)) {
@@ -526,15 +545,15 @@ morpher__pooled_mean <- function(rows) {
         return(NA_real_)
     }
     if ("stat" %in% names(rows)) {
-        stats <- unique(as.character(rows$stat))
-        stats <- stats[!is.na(stats) & nzchar(stats)]
-        if (length(stats) && !all(stats == "mean")) {
+        stats <- collapse::na_rm(collapse::funique(as.character(rows$stat)))
+        stats <- stats[nzchar(stats)]
+        if (length(stats) && !collapse::allv(stats, "mean")) {
             cli::cli_abort("Only monthly mean summary rows can be pooled.")
         }
     }
     if ("units" %in% names(rows)) {
-        units <- unique(as.character(rows$units))
-        units <- units[!is.na(units) & nzchar(units)]
+        units <- collapse::na_rm(collapse::funique(as.character(rows$units)))
+        units <- units[nzchar(units)]
         if (length(units) > 1L) {
             cli::cli_abort(
                 "Cannot pool climate summary rows with different units."
@@ -566,19 +585,6 @@ morpher__pooled_mean <- function(rows) {
 }
 # }}}
 
-# Calculate one statistic from finite values and preserve an empty group as a
-# missing value instead of allowing `min()` or `max()` to emit infinities.
-# morpher__finite_stat_value {{{
-morpher__finite_stat_value <- function(values, fun) {
-    values <- as.numeric(values)
-    values <- values[is.finite(values)]
-    if (!length(values)) {
-        return(NA_real_)
-    }
-    as.numeric(fun(values))
-}
-# }}}
-
 # Assign extracted climate records to every requested period that contains
 # their year. Overlapping future windows intentionally create a one-to-many
 # mapping, so the cartesian expansion is allowed only at this explicit join.
@@ -607,49 +613,107 @@ morpher__stat_rows <- function(dt) {
         "month",
         "units"
     )
-    dt <- data.table::as.data.table(data.table::copy(dt))
+    dt <- data.table::as.data.table(dt)
     has_lon <- "lon" %in% names(dt)
     has_lat <- "lat" %in% names(dt)
-    # File identity is deliberately absent from the grouping columns. Compute
-    # all statistics in one pass over the concatenated raw records so neither
-    # file length nor missingness can change the scientific grouping.
-    wide <- dt[,
-        .(
-            mean = morpher__finite_stat_value(value, mean),
-            min = morpher__finite_stat_value(value, min),
-            max = morpher__finite_stat_value(value, max),
-            lon = if (has_lon) {
-                morpher__finite_stat_value(lon, mean)
-            } else {
-                NA_real_
-            },
-            lat = if (has_lat) {
-                morpher__finite_stat_value(lat, mean)
-            } else {
-                NA_real_
-            },
-            n_records = .N,
-            n_valid = sum(is.finite(as.numeric(value)))
-        ),
-        by = group_columns
-    ]
-    rows <- data.table::melt(
-        wide,
-        id.vars = c(
-            group_columns,
-            "lon",
-            "lat",
-            "n_records",
-            "n_valid"
-        ),
-        measure.vars = c("mean", "min", "max"),
-        variable.name = "stat",
-        value.name = "value",
-        variable.factor = FALSE
+    # File identity is deliberately absent from the grouping columns. Clean
+    # non-finite values once and compute all statistics on a single shared GRP
+    # object so neither file length nor missingness changes the grouping.
+    grp <- collapse::GRP(dt, group_columns, sort = FALSE)
+    val_clean <- collapse::replace_inf(
+        as.numeric(dt[["value"]]),
+        value = NA_real_
     )
+    wide <- data.table::as.data.table(data.table::copy(grp[["groups"]]))
+    data.table::set(
+        wide,
+        j = "mean",
+        value = collapse::fmean(
+            val_clean,
+            g = grp,
+            na.rm = TRUE,
+            use.g.names = FALSE
+        )
+    )
+    data.table::set(
+        wide,
+        j = "min",
+        value = collapse::fmin(
+            val_clean,
+            g = grp,
+            na.rm = TRUE,
+            use.g.names = FALSE
+        )
+    )
+    data.table::set(
+        wide,
+        j = "max",
+        value = collapse::fmax(
+            val_clean,
+            g = grp,
+            na.rm = TRUE,
+            use.g.names = FALSE
+        )
+    )
+    data.table::set(
+        wide,
+        j = "lon",
+        value = if (has_lon) {
+            collapse::fmean(
+                collapse::replace_inf(
+                    as.numeric(dt[["lon"]]),
+                    value = NA_real_
+                ),
+                g = grp,
+                na.rm = TRUE,
+                use.g.names = FALSE
+            )
+        } else {
+            rep.int(NA_real_, grp[["N.groups"]])
+        }
+    )
+    data.table::set(
+        wide,
+        j = "lat",
+        value = if (has_lat) {
+            collapse::fmean(
+                collapse::replace_inf(
+                    as.numeric(dt[["lat"]]),
+                    value = NA_real_
+                ),
+                g = grp,
+                na.rm = TRUE,
+                use.g.names = FALSE
+            )
+        } else {
+            rep.int(NA_real_, grp[["N.groups"]])
+        }
+    )
+    data.table::set(
+        wide,
+        j = "n_records",
+        value = as.integer(grp[["group.sizes"]])
+    )
+    data.table::set(
+        wide,
+        j = "n_valid",
+        value = as.integer(collapse::fnobs(
+            val_clean,
+            g = grp,
+            use.g.names = FALSE
+        ))
+    )
+    rows <- data.table::as.data.table(collapse::pivot(
+        wide,
+        ids = c(group_columns, "lon", "lat", "n_records", "n_valid"),
+        values = c("mean", "min", "max"),
+        names = list(variable = "stat", value = "value"),
+        how = "longer",
+        factor = FALSE
+    ))
     # Source plan lineage belongs to the summary as a whole and is persisted
     # separately so file fragments do not split scientific statistic rows.
-    rows[, plan_id := NA_character_]
+    data.table::set(rows, j = "plan_id", value = NA_character_)
     data.table::setcolorder(rows, c("plan_id", setdiff(names(rows), "plan_id")))
     rows[]
 }
@@ -3529,13 +3593,19 @@ EpwMorpher <- R6::R6Class(
                 names(catalog)
             )
             if ("file_key" %in% catalog_cols) {
-                catalog <- unique(catalog[, catalog_cols, with = FALSE])
-                climate <- merge(
+                catalog <- collapse::funique(collapse::ss(
+                    catalog,
+                    j = catalog_cols,
+                    check = FALSE
+                ))
+                climate <- collapse::join(
                     climate,
                     catalog,
-                    by = "file_key",
-                    all.x = TRUE,
-                    sort = FALSE
+                    on = "file_key",
+                    how = "left",
+                    multiple = TRUE,
+                    sort = FALSE,
+                    verbose = 0L
                 )
             }
 

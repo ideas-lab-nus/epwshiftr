@@ -55,7 +55,7 @@ temporal__validate_linear_group <- function(
         data,
         data[["cf_calendar"]][[1L]]
     )
-    if (anyDuplicated(native_seconds)) {
+    if (collapse::any_duplicated(native_seconds)) {
         cli::cli_abort(
             "Interpolation group {.val {label}} contains duplicate native CF times."
         )
@@ -124,7 +124,8 @@ temporal__linear_group <- function(
     # weakening validation of the original regular sub-daily source series.
     support_seconds <- native_seconds
     support_value <- as.numeric(data[["value"]])
-    support_label <- temporal__cf_time_label(data)
+    source_labels <- temporal__cf_time_label(data)
+    support_label <- source_labels
     support_row <- data[[".temporal_source_row"]]
     support_kind <- rep.int("model_subdaily", nrow(data))
     if (!is.null(anchors)) {
@@ -169,8 +170,8 @@ temporal__linear_group <- function(
             )
         }
         if (
-            anyDuplicated(anchor_seconds) ||
-                any(anchor_seconds %in% native_seconds)
+            collapse::any_duplicated(anchor_seconds) ||
+                length(anchor_seconds %iin% native_seconds) > 0L
         ) {
             cli::cli_abort(
                 "Interpolation anchors for group {.val {label}} must use unique times between original source samples."
@@ -221,12 +222,14 @@ temporal__linear_group <- function(
         to = target_end,
         by = target_step
     )
-    exact <- match(target_seconds, support_seconds)
+    exact <- collapse::fmatch(target_seconds, support_seconds)
     left <- findInterval(target_seconds, support_seconds)
     right <- left + 1L
-    matched <- !is.na(exact)
-    left[matched] <- exact[matched]
-    right[matched] <- exact[matched]
+    matched_idx <- collapse::whichNA(exact, invert = TRUE)
+    if (length(matched_idx)) {
+        left[matched_idx] <- exact[matched_idx]
+        right[matched_idx] <- exact[matched_idx]
+    }
     if (any(left < 1L | right > length(support_seconds))) {
         cli::cli_abort(
             "Interpolation group {.val {label}} produced a target outside source support."
@@ -244,7 +247,9 @@ temporal__linear_group <- function(
     value <- support_value[left] *
         (1 - weight_right) +
         support_value[right] * weight_right
-    value[matched] <- support_value[exact[matched]]
+    if (length(matched_idx)) {
+        value[matched_idx] <- support_value[exact[matched_idx]]
+    }
 
     calendar <- data[["cf_calendar"]][[1L]]
     target <- temporal__target_coordinates(target_seconds, calendar)
@@ -261,16 +266,19 @@ temporal__linear_group <- function(
         origin = "1970-01-01",
         tz = time_zone
     )
-    source_labels <- temporal__cf_time_label(data)
     output_group_columns <- setdiff(
         group_columns,
         c("cf_calendar", "frequency")
     )
-    constant <- as.data.frame(data)[
-        rep.int(1L, length(target_seconds)),
-        output_group_columns,
-        drop = FALSE
-    ]
+    constant <- as.data.frame(
+        collapse::ss(
+            data,
+            rep.int(1L, length(target_seconds)),
+            output_group_columns,
+            check = FALSE
+        ),
+        stringsAsFactors = FALSE
+    )
     out <- data.table::as.data.table(cbind(
         constant,
         data.frame(
@@ -301,6 +309,12 @@ temporal__linear_group <- function(
     # their values must describe the new target coordinates.
     temporal__set_time_aliases(out, names(data), target$fields, target_time)
 
+    # Format only the first and last target timestamps rather than every row.
+    target_endpoints <- temporal__cf_time_label(collapse::ss(
+        out,
+        c(1L, nrow(out)),
+        check = FALSE
+    ))
     diagnostic <- data.table::data.table(
         group = label,
         variable_id = data[["variable_id"]][[1L]],
@@ -316,7 +330,10 @@ temporal__linear_group <- function(
         ) {
             NA_character_
         } else {
-            paste(sort(unique(anchors[["hour_policy"]])), collapse = ",")
+            paste(
+                sort(collapse::funique(anchors[["hour_policy"]])),
+                collapse = ","
+            )
         },
         anchor_pair_policies = if (
             is.null(anchors) ||
@@ -324,14 +341,17 @@ temporal__linear_group <- function(
         ) {
             NA_character_
         } else {
-            paste(sort(unique(anchors[["pair_policy"]])), collapse = ",")
+            paste(
+                sort(collapse::funique(anchors[["pair_policy"]])),
+                collapse = ","
+            )
         },
         target_samples = nrow(out),
         interpolated_samples = sum(interior),
         source_start = source_labels[[1L]],
         source_end = source_labels[[length(source_labels)]],
-        target_start = temporal__cf_time_label(out)[[1L]],
-        target_end = temporal__cf_time_label(out)[[nrow(out)]],
+        target_start = target_endpoints[[1L]],
+        target_end = target_endpoints[[2L]],
         boundary_policy = "bounded_by_source"
     )
     list(data = out[], diagnostic = diagnostic)
@@ -354,16 +374,13 @@ temporal__linear_role <- function(
         context,
         role
     )
-    groups <- base::split(
-        source$data,
-        by = group_columns,
-        keep.by = TRUE,
-        drop = TRUE
-    )
-    results <- lapply(groups, function(group) {
+    grp <- collapse::GRP(source$data, group_columns, sort = FALSE)
+    group_indices <- collapse::gsplit(seq_len(nrow(source$data)), grp)
+    results <- lapply(group_indices, function(idx) {
+        group <- collapse::ss(source$data, idx, check = FALSE)
         # Frequency is part of the group identity, allowing one role to retain
         # variables drawn from different supported CMIP6 sub-daily tables.
-        frequency <- unique(as.character(group[["frequency"]]))
+        frequency <- collapse::funique(as.character(group[["frequency"]]))
         if (length(frequency) != 1L) {
             cli::cli_abort(
                 "Each temporal interpolation group must contain one source frequency."
