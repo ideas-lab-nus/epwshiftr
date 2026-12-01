@@ -2868,7 +2868,7 @@ test_that("CF offset rejection preserves healthy files, recovers later, and perm
     expect_false(qr_test__fetch(f, req, d)$complete)
     att <- subset_status(d, "attempts")
     expect_identical(att$error_kind[!att$success], "source_coordinate")
-    miss <- subset_status(d, "coverage")[!complete]
+    miss <- subset_status(d, "coverage")[complete == FALSE]
     expect_identical(miss$gap_kind, "source_coordinate")
     expect_true(miss$retryable && !miss$axis_known)
     hashes <- tools::sha256sum(subset_status(d, "blocks")$path)

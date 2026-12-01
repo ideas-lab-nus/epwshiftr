@@ -56,7 +56,7 @@ test_that("R/shift-ui-state.R and ViewModel outputs remain strictly zero-ANSI", 
     )
     state <- shift_ui_state__ui_table_state(row, events, cases)
     strings <- unlist(
-        rapply(state, as.character, how = "unlist"),
+        rapply(state, function(x) as.character(x), how = "unlist"),
         use.names = FALSE
     )
     expect_false(any(grepl("\033", strings, fixed = TRUE)))
@@ -160,7 +160,7 @@ test_that("batch snapshots include cancellation counts and live child activity",
         c("cancelled", "stopping")
     )
     snap_strings <- unlist(
-        rapply(snapshot, as.character, how = "unlist"),
+        rapply(snapshot, function(x) as.character(x), how = "unlist"),
         use.names = FALSE
     )
     expect_false(any(grepl("\033", snap_strings, fixed = TRUE)))

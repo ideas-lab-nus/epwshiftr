@@ -147,21 +147,33 @@ test_that("checkmate_* S7 property validators support rules, unions, priority, a
     expect_identical(NumH(2)@value, 2)
     expect_error(NumH("2"), "must be <integer> or <double>")
 
-    ParentC <- S7::new_class("PriorityParentForTest")
-    ChildC <- S7::new_class("PriorityChildForTest", parent = ParentC)
-    PrioH <- holder(
-        "PriorityHolderForTest",
-        checkmate_property(checkmate_any(
-            checkmate_rule(
-                ChildC,
-                function(x) "child branch failed",
-                branch = "child"
-            ),
-            checkmate_rule(ParentC, function(x) TRUE, branch = "parent")
-        ))
+    PriorityParentForTest <- S7::new_class("PriorityParentForTest")
+    PriorityChildForTest <- S7::new_class(
+        "PriorityChildForTest",
+        parent = PriorityParentForTest
     )
-    expect_error(PrioH(ChildC()), "\\[child\\].*child branch failed")
-    expect_s3_class(PrioH(ParentC())@value, "S7_object")
+    PrioH <- S7::new_class(
+        "PriorityHolderForTest",
+        properties = list(
+            value = checkmate_property(checkmate_any(
+                checkmate_rule(
+                    PriorityChildForTest,
+                    function(x) "child branch failed",
+                    branch = "child"
+                ),
+                checkmate_rule(
+                    PriorityParentForTest,
+                    function(x) TRUE,
+                    branch = "parent"
+                )
+            ))
+        )
+    )
+    expect_error(
+        PrioH(PriorityChildForTest()),
+        "\\[child\\].*child branch failed"
+    )
+    expect_s3_class(PrioH(PriorityParentForTest())@value, "S7_object")
 
     OptH <- holder(
         "OptionalHolderForTest",
