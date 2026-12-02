@@ -343,7 +343,7 @@ test_that("owned mirai pools preserve concurrency and survive interrupted tasks"
     skip_on_cran()
     profile <- paste0("epwshiftr-lifecycle-", Sys.getpid())
     on.exit(mirai::daemons(0L, .compute = profile), add = TRUE)
-    mirai__start_pool(2L, .compute = profile)
+    mirai_runtime__start_pool(2L, .compute = profile)
     jobs <- lapply(seq_len(8L), function(i) {
         mirai::mirai(
             {
@@ -357,7 +357,7 @@ test_that("owned mirai pools preserve concurrency and survive interrupted tasks"
     mirai::daemons(0L, .compute = profile)
 
     for (iteration in seq_len(20L)) {
-        mirai__start_pool(1L, .compute = profile)
+        mirai_runtime__start_pool(1L, .compute = profile)
         job <- if (iteration %% 2L) {
             mirai::mirai(Sys.sleep(5), .timeout = 25, .compute = profile)
         } else {

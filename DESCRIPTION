@@ -58,6 +58,7 @@ Collate:
     'weather-sequence.R'
     'adapter-direct-model.R'
     'utils.R'
+    'mirai-runtime.R'
     'source-reanalysis.R'
     'weather-pipeline.R'
     'weather-recipe.R'

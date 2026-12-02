@@ -28,21 +28,21 @@ dataset__async_unavailable <- function(operation, condition) {
 # dataset__async_error {{{
 dataset__async_error <- function(operation, result, timeout_ms = NULL) {
     if (inherits(result, "miraiError")) {
-        message <- attr(result, "message", exact = TRUE)
-        if (is.null(message) || !nzchar(message)) {
-            message <- as.character(result)
-        }
         return(dataset__async_condition(
             "epwshiftr_async_failure",
-            sprintf("Failed to %s: %s", operation, message)
+            sprintf(
+                "Failed to %s: %s",
+                operation,
+                mirai_runtime__error_message(result)
+            )
         ))
     }
 
-    if (!inherits(result, "errorValue")) {
+    code <- mirai_runtime__error_code(result)
+    if (is.null(code)) {
         return(NULL)
     }
 
-    code <- unclass(result)[[1L]]
     if (identical(code, 5L)) {
         suffix <- if (is.null(timeout_ms)) {
             ""
@@ -80,52 +80,6 @@ dataset__async_error <- function(operation, result, timeout_ms = NULL) {
 }
 # }}}
 
-# A local cancellation result does not acknowledge that the native reader has
-# stopped. Retire only the one-shot worker captured before submitting work, then
-# observe its transport disconnect before closing the dispatcher's TCP socket.
-# dataset__retire_async_worker {{{
-dataset__retire_async_worker <- function(worker, profile) {
-    if (is.null(worker)) {
-        return(invisible(NULL))
-    }
-    handle <- worker$handle
-    if (ps::ps_is_running(handle)) {
-        stopifnot(
-            identical(ps::ps_cmdline(handle), worker$command),
-            identical(ps::ps_ppid(handle), worker$parent)
-        )
-        children <- ps::ps_children(handle, recursive = TRUE)
-        for (child in rev(children)) {
-            if (ps::ps_is_running(child)) ps::ps_kill(child)
-        }
-        ps::ps_kill(handle)
-        deadline <- proc.time()[["elapsed"]] + 5
-        while (
-            any(vapply(
-                c(children, list(handle)),
-                ps::ps_is_running,
-                logical(1L)
-            ))
-        ) {
-            if (proc.time()[["elapsed"]] >= deadline) {
-                stop("Owned Dataset worker did not exit.", call. = FALSE)
-            }
-            Sys.sleep(.01)
-        }
-    }
-    # OS exit precedes transport notification. Closing the dispatcher while its
-    # cancellation send is still bound to that pipe can block in native NNG.
-    deadline <- proc.time()[["elapsed"]] + 5
-    while (mirai::status(.compute = profile)$connections > 0L) {
-        if (proc.time()[["elapsed"]] >= deadline) {
-            stop("Owned Dataset worker did not disconnect.", call. = FALSE)
-        }
-        Sys.sleep(.01)
-    }
-    invisible(NULL)
-}
-# }}}
-
 # DatasetAsyncTask {{{
 DatasetAsyncTask <- R6::R6Class(
     "DatasetAsyncTask",
@@ -137,6 +91,7 @@ DatasetAsyncTask <- R6::R6Class(
         mirai_obj = NULL,
         compute_profile = NULL,
         worker_process = NULL,
+        runtime_pool = NULL,
         started_at = NULL,
         completed_at = NULL,
         result = NULL,
@@ -150,9 +105,11 @@ DatasetAsyncTask <- R6::R6Class(
             mirai_obj,
             compute_profile,
             timeout_ms = NULL,
-            worker_process = NULL
+            worker_process = NULL,
+            runtime_pool = NULL
         ) {
             self$worker_process <- worker_process
+            self$runtime_pool <- runtime_pool
             self$operation <- operation
             self$mirai_obj <- mirai_obj
             self$compute_profile <- compute_profile
@@ -164,19 +121,26 @@ DatasetAsyncTask <- R6::R6Class(
 
         # release_backend {{{
         release_backend = function() {
-            if (
-                !isTRUE(self$backend_released) && !is.null(self$compute_profile)
-            ) {
-                if (self$status %in% c("cancelled", "timed_out")) {
-                    dataset__retire_async_worker(
-                        self$worker_process,
-                        self$compute_profile
+            if (!isTRUE(self$backend_released)) {
+                force <- self$status %in% c("cancelled", "timed_out")
+                if (!is.null(self$runtime_pool)) {
+                    mirai_runtime__close_pool(
+                        self$runtime_pool,
+                        force = force,
+                        quiet = TRUE
+                    )
+                } else if (!is.null(self$compute_profile)) {
+                    mirai_runtime__retire_workers(
+                        if (is.null(self$worker_process)) {
+                            list()
+                        } else {
+                            list(self$worker_process)
+                        },
+                        self$compute_profile,
+                        force = force,
+                        quiet = TRUE
                     )
                 }
-                try(
-                    mirai::daemons(0, .compute = self$compute_profile),
-                    silent = TRUE
-                )
                 self$backend_released <- TRUE
             }
             invisible(self)
@@ -220,17 +184,21 @@ DatasetAsyncTask <- R6::R6Class(
             }
             checkmate::assert_number(poll_interval, lower = 0.05, finite = TRUE)
 
-            # The worker is cancelled on interrupts or reporter errors so a
-            # foreground Ctrl-C cannot leave an unowned RNetCDF process behind.
+            # Cancel unresolved tasks or release resolved-but-uncollected pools
+            # on interrupts or reporter errors so a foreground unwind cannot
+            # leave an owned worker or compute profile behind.
             collected <- FALSE
             on.exit(
                 {
-                    if (
-                        !isTRUE(collected) &&
+                    if (!isTRUE(collected) && !isTRUE(self$backend_released)) {
+                        if (
                             !is.null(self$mirai_obj) &&
-                            isTRUE(mirai::unresolved(self$mirai_obj))
-                    ) {
-                        try(self$cancel(), silent = TRUE)
+                                isTRUE(mirai::unresolved(self$mirai_obj))
+                        ) {
+                            try(self$cancel(), silent = TRUE)
+                        } else {
+                            try(self$release_backend(), silent = TRUE)
+                        }
                     }
                 },
                 add = TRUE
@@ -2427,19 +2395,6 @@ EsgDataset <- R6::R6Class(
             as.integer(ceiling(timeout * 1000))
         },
         # }}}
-        # next_async_compute_profile
-        # next_async_compute_profile {{{
-        next_async_compute_profile = function() {
-            # Different dataset objects can own tasks in the same R process.
-            # A per-object counter would reuse the same compute profile.
-            paste0(
-                "epwshiftr.esgdataset.",
-                Sys.getpid(),
-                ".",
-                basename(tempfile())
-            )
-        },
-        # }}}
         # start_async_operation
         # start_async_operation {{{
         start_async_operation = function(
@@ -2458,43 +2413,21 @@ EsgDataset <- R6::R6Class(
             }
 
             timeout_ms <- private$normalize_async_timeout(timeout)
-            compute_profile <- private$next_async_compute_profile()
             worker_urls <- as.character(urls)
             # Worker setup is an optional liveness enhancement for workflow
             # callers. Classify launch failures distinctly so a caller can
             # continue synchronously without hiding an actual NetCDF error.
-            worker_process <- NULL
+            runtime_pool <- NULL
             mirai_obj <- tryCatch(
                 {
-                    mirai__start_pool(
-                        1L,
+                    runtime_pool <- mirai_runtime__open_pool(
+                        n = 1L,
                         dispatcher = TRUE,
-                        .compute = compute_profile
+                        prefix = "epwshiftr.esgdataset",
+                        bootstrap = FALSE,
+                        output = FALSE
                     )
-                    # Capture this profile's actual worker before the operation
-                    # can be cancelled; PID plus creation time prevents reuse.
-                    pid <- mirai::collect_mirai(mirai::mirai(
-                        Sys.getpid(),
-                        .timeout = 30000L,
-                        .compute = compute_profile
-                    ))
-                    # Mirai errorValue objects can be positive integers (for
-                    # example timeout code 5); reject them before PID lookup.
-                    launch_error <- dataset__async_error(
-                        "identify the owned Dataset worker",
-                        pid,
-                        30000L
-                    )
-                    if (!is.null(launch_error)) {
-                        stop(launch_error)
-                    }
-                    checkmate::assert_count(pid, positive = TRUE)
-                    handle <- ps::ps_handle(pid)
-                    worker_process <- list(
-                        handle = handle,
-                        command = ps::ps_cmdline(handle),
-                        parent = ps::ps_ppid(handle)
-                    )
+                    compute_profile <- runtime_pool$profile
                     if (!is.null(spec)) {
                         mirai::mirai(
                             {
@@ -2620,13 +2553,11 @@ EsgDataset <- R6::R6Class(
                     # Bootstrap cleanup retains the original launch error and
                     # touches only this frame's captured worker/profile.
                     try(
-                        {
-                            dataset__retire_async_worker(
-                                worker_process,
-                                compute_profile
-                            )
-                            mirai::daemons(0L, .compute = compute_profile)
-                        },
+                        mirai_runtime__close_pool(
+                            runtime_pool,
+                            force = TRUE,
+                            quiet = TRUE
+                        ),
                         silent = TRUE
                     )
                     stop(dataset__async_unavailable(operation, e))
@@ -2636,9 +2567,10 @@ EsgDataset <- R6::R6Class(
             task <- DatasetAsyncTask$new(
                 operation = operation,
                 mirai_obj = mirai_obj,
-                compute_profile = compute_profile,
+                compute_profile = runtime_pool$profile,
                 timeout_ms = timeout_ms,
-                worker_process = worker_process
+                worker_process = runtime_pool$workers[[1L]],
+                runtime_pool = runtime_pool
             )
             private$async_task <- task
             private$async_state <- "running"
