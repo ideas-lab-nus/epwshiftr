@@ -8,43 +8,44 @@
 weather transformations and executed by \link{EpwMorpher}.
 }
 \section{Public fields}{
-\if{html}{\out{<div class="r6-fields">}}
-\describe{
-\item{\code{name}}{Backend name.}
+  \if{html}{\out{<div class="r6-fields">}}
+  \describe{
+    \item{\code{name}}{Backend name.}
 
-\item{\code{label}}{Human-readable backend label.}
+    \item{\code{label}}{Human-readable backend label.}
 
-\item{\code{requires_reference}}{Whether external reference climate data are
+    \item{\code{requires_reference}}{Whether external reference climate data are
 mandatory for this backend.}
 
-\item{\code{accepts_reference}}{Whether the backend can consume external
+    \item{\code{accepts_reference}}{Whether the backend can consume external
 reference climate data. A backend may accept a reference without
 requiring one.}
-}
-\if{html}{\out{</div>}}
+  }
+  \if{html}{\out{</div>}}
 }
 \section{Methods}{
 \subsection{Public methods}{
-\itemize{
-\item \href{#method-EpwMorphBackend-new}{\code{EpwMorphBackend$new()}}
-\item \href{#method-EpwMorphBackend-methods}{\code{EpwMorphBackend$methods()}}
-\item \href{#method-EpwMorphBackend-method_choices}{\code{EpwMorphBackend$method_choices()}}
-\item \href{#method-EpwMorphBackend-rules}{\code{EpwMorphBackend$rules()}}
-\item \href{#method-EpwMorphBackend-component_pipeline}{\code{EpwMorphBackend$component_pipeline()}}
-\item \href{#method-EpwMorphBackend-required_variables}{\code{EpwMorphBackend$required_variables()}}
-\item \href{#method-EpwMorphBackend-validate_methods}{\code{EpwMorphBackend$validate_methods()}}
-\item \href{#method-EpwMorphBackend-rules_with_methods}{\code{EpwMorphBackend$rules_with_methods()}}
-\item \href{#method-EpwMorphBackend-run}{\code{EpwMorphBackend$run()}}
-\item \href{#method-EpwMorphBackend-clone}{\code{EpwMorphBackend$clone()}}
-}
+  \itemize{
+    \item \href{#method-EpwMorphBackend-initialize}{\code{EpwMorphBackend$new()}}
+    \item \href{#method-EpwMorphBackend-methods}{\code{EpwMorphBackend$methods()}}
+    \item \href{#method-EpwMorphBackend-method_choices}{\code{EpwMorphBackend$method_choices()}}
+    \item \href{#method-EpwMorphBackend-rules}{\code{EpwMorphBackend$rules()}}
+    \item \href{#method-EpwMorphBackend-component_pipeline}{\code{EpwMorphBackend$component_pipeline()}}
+    \item \href{#method-EpwMorphBackend-required_variables}{\code{EpwMorphBackend$required_variables()}}
+    \item \href{#method-EpwMorphBackend-validate_methods}{\code{EpwMorphBackend$validate_methods()}}
+    \item \href{#method-EpwMorphBackend-rules_with_methods}{\code{EpwMorphBackend$rules_with_methods()}}
+    \item \href{#method-EpwMorphBackend-run}{\code{EpwMorphBackend$run()}}
+    \item \href{#method-EpwMorphBackend-clone}{\code{EpwMorphBackend$clone()}}
+  }
 }
 \if{html}{\out{<hr>}}
-\if{html}{\out{<a id="method-EpwMorphBackend-new"></a>}}
-\if{latex}{\out{\hypertarget{method-EpwMorphBackend-new}{}}}
-\subsection{Method \code{new()}}{
-Create an EPW morphing backend.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EpwMorphBackend$new(
+\if{html}{\out{<a id="method-EpwMorphBackend-initialize"></a>}}
+\if{latex}{\out{\hypertarget{method-EpwMorphBackend-initialize}{}}}
+\subsection{\code{EpwMorphBackend$new()}}{
+  Create an EPW morphing backend.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EpwMorphBackend$new(
   name,
   label = NULL,
   methods = NULL,
@@ -54,155 +55,166 @@ Create an EPW morphing backend.
   accepts_reference = requires_reference,
   pipeline = NULL,
   runner = NULL
-)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{name}}{Backend name.}
-
-\item{\code{label}}{Human-readable backend label.}
-
-\item{\code{methods}}{Named default method vector.}
-
-\item{\code{method_choices}}{Allowed method values.}
-
-\item{\code{rules}}{Backend rule table.}
-
-\item{\code{requires_reference}}{Whether external reference climate data are
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{name}}{Backend name.}
+      \item{\code{label}}{Human-readable backend label.}
+      \item{\code{methods}}{Named default method vector.}
+      \item{\code{method_choices}}{Allowed method values.}
+      \item{\code{rules}}{Backend rule table.}
+      \item{\code{requires_reference}}{Whether external reference climate data are
 mandatory. This can be \code{TRUE} only when \code{accepts_reference} is also
 \code{TRUE}.}
-
-\item{\code{accepts_reference}}{Whether external reference climate data can
+      \item{\code{accepts_reference}}{Whether external reference climate data can
 be consumed. \code{TRUE} with \code{requires_reference = FALSE} defines an
 optional-reference backend such as original morphing.}
-
-\item{\code{pipeline}}{Optional internal component pipeline specification.}
-
-\item{\code{runner}}{Optional function taking \verb{(context, backend)} and
+      \item{\code{pipeline}}{Optional internal component pipeline specification.}
+      \item{\code{runner}}{Optional function taking \verb{(context, backend)} and
 returning an \code{epw_morph_result}. Exactly one of \code{pipeline} and
 \code{runner} must be supplied.}
+    }
+    \if{html}{\out{</div>}}
+  }
 }
-\if{html}{\out{</div>}}
-}
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EpwMorphBackend-methods"></a>}}
 \if{latex}{\out{\hypertarget{method-EpwMorphBackend-methods}{}}}
-\subsection{Method \code{methods()}}{
-Return default backend methods.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EpwMorphBackend$methods()}\if{html}{\out{</div>}}
+\subsection{\code{EpwMorphBackend$methods()}}{
+  Return default backend methods.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EpwMorphBackend$methods()}
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EpwMorphBackend-method_choices"></a>}}
 \if{latex}{\out{\hypertarget{method-EpwMorphBackend-method_choices}{}}}
-\subsection{Method \code{method_choices()}}{
-Return allowed backend method values.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EpwMorphBackend$method_choices()}\if{html}{\out{</div>}}
+\subsection{\code{EpwMorphBackend$method_choices()}}{
+  Return allowed backend method values.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EpwMorphBackend$method_choices()}
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EpwMorphBackend-rules"></a>}}
 \if{latex}{\out{\hypertarget{method-EpwMorphBackend-rules}{}}}
-\subsection{Method \code{rules()}}{
-Return backend rules.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EpwMorphBackend$rules()}\if{html}{\out{</div>}}
+\subsection{\code{EpwMorphBackend$rules()}}{
+  Return backend rules.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EpwMorphBackend$rules()}
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EpwMorphBackend-component_pipeline"></a>}}
 \if{latex}{\out{\hypertarget{method-EpwMorphBackend-component_pipeline}{}}}
-\subsection{Method \code{component_pipeline()}}{
-Return the optional component pipeline used by this backend.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EpwMorphBackend$component_pipeline()}\if{html}{\out{</div>}}
+\subsection{\code{EpwMorphBackend$component_pipeline()}}{
+  Return the optional component pipeline used by this backend.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EpwMorphBackend$component_pipeline()}
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EpwMorphBackend-required_variables"></a>}}
 \if{latex}{\out{\hypertarget{method-EpwMorphBackend-required_variables}{}}}
-\subsection{Method \code{required_variables()}}{
-Return required CMIP variable IDs.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EpwMorphBackend$required_variables()}\if{html}{\out{</div>}}
+\subsection{\code{EpwMorphBackend$required_variables()}}{
+  Return required CMIP variable IDs.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EpwMorphBackend$required_variables()}
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EpwMorphBackend-validate_methods"></a>}}
 \if{latex}{\out{\hypertarget{method-EpwMorphBackend-validate_methods}{}}}
-\subsection{Method \code{validate_methods()}}{
-Validate and complete method overrides.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EpwMorphBackend$validate_methods(methods = NULL)}\if{html}{\out{</div>}}
+\subsection{\code{EpwMorphBackend$validate_methods()}}{
+  Validate and complete method overrides.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EpwMorphBackend$validate_methods(methods = NULL)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{methods}}{Optional named method override vector.}
+    }
+    \if{html}{\out{</div>}}
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{methods}}{Optional named method override vector.}
-}
-\if{html}{\out{</div>}}
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EpwMorphBackend-rules_with_methods"></a>}}
 \if{latex}{\out{\hypertarget{method-EpwMorphBackend-rules_with_methods}{}}}
-\subsection{Method \code{rules_with_methods()}}{
-Return backend rules with methods applied.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EpwMorphBackend$rules_with_methods(methods = NULL)}\if{html}{\out{</div>}}
+\subsection{\code{EpwMorphBackend$rules_with_methods()}}{
+  Return backend rules with methods applied.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EpwMorphBackend$rules_with_methods(methods = NULL)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{methods}}{Optional named method override vector.}
+    }
+    \if{html}{\out{</div>}}
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{methods}}{Optional named method override vector.}
-}
-\if{html}{\out{</div>}}
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EpwMorphBackend-run"></a>}}
 \if{latex}{\out{\hypertarget{method-EpwMorphBackend-run}{}}}
-\subsection{Method \code{run()}}{
-Run this backend on a canonical EPW morphing context.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EpwMorphBackend$run(context)}\if{html}{\out{</div>}}
+\subsection{\code{EpwMorphBackend$run()}}{
+  Run this backend on a canonical EPW morphing context.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EpwMorphBackend$run(context)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{context}}{Canonical EPW morphing context.}
+    }
+    \if{html}{\out{</div>}}
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{context}}{Canonical EPW morphing context.}
-}
-\if{html}{\out{</div>}}
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EpwMorphBackend-clone"></a>}}
 \if{latex}{\out{\hypertarget{method-EpwMorphBackend-clone}{}}}
-\subsection{Method \code{clone()}}{
-The objects of this class are cloneable with this method.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EpwMorphBackend$clone(deep = FALSE)}\if{html}{\out{</div>}}
+\subsection{\code{EpwMorphBackend$clone()}}{
+  The objects of this class are cloneable with this method.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EpwMorphBackend$clone(deep = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{deep}}{Whether to make a deep clone.}
+    }
+    \if{html}{\out{</div>}}
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{deep}}{Whether to make a deep clone.}
-}
-\if{html}{\out{</div>}}
-}
-}
 }

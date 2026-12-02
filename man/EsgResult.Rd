@@ -16,12 +16,12 @@ Hongyuan Jia
 }
 \keyword{internal}
 \section{Active bindings}{
-\if{html}{\out{<div class="r6-active-bindings">}}
-\describe{
-\item{\code{id}}{A character vector indicating globally unique record
+  \if{html}{\out{<div class="r6-active-bindings">}}
+  \describe{
+    \item{\code{id}}{A character vector indicating globally unique record
 identifiers.}
 
-\item{\code{url}}{A list of \link[data.table:data.table]{data.table} with 3
+    \item{\code{url}}{A list of \link[data.table:data.table]{data.table} with 3
 columns:
 \enumerate{
 \item \code{service} \[\code{character}\]: The service types, e.g. OPENDAP,
@@ -32,322 +32,338 @@ the nature and format of the corresponding document of the
 URLs.
 }}
 
-\item{\code{size}}{A numeric vector of file sizes in bytes.}
+    \item{\code{size}}{A numeric vector of file sizes in bytes.}
 
-\item{\code{fields}}{A character vector indicating all fields in the results,
+    \item{\code{fields}}{A character vector indicating all fields in the results,
 preserving the order returned by the response.}
 
-\item{\code{time_filter}}{A list describing the time range used by
+    \item{\code{time_filter}}{A list describing the time range used by
 \verb{$filter_time()}, or \code{NULL} if no result-level time filter
 has been recorded.}
-}
-\if{html}{\out{</div>}}
+  }
+  \if{html}{\out{</div>}}
 }
 \section{Methods}{
 \subsection{Public methods}{
-\itemize{
-\item \href{#method-EsgResult-new}{\code{EsgResult$new()}}
-\item \href{#method-EsgResult-to_data_table}{\code{EsgResult$to_data_table()}}
-\item \href{#method-EsgResult-to_dt}{\code{EsgResult$to_dt()}}
-\item \href{#method-EsgResult-count}{\code{EsgResult$count()}}
-\item \href{#method-EsgResult-save}{\code{EsgResult$save()}}
-\item \href{#method-EsgResult-load}{\code{EsgResult$load()}}
-\item \href{#method-EsgResult-query_url}{\code{EsgResult$query_url()}}
-\item \href{#method-EsgResult-reachable}{\code{EsgResult$reachable()}}
-\item \href{#method-EsgResult-slice}{\code{EsgResult$slice()}}
-\item \href{#method-EsgResult-filter}{\code{EsgResult$filter()}}
-\item \href{#method-EsgResult-selection}{\code{EsgResult$selection()}}
-\item \href{#method-EsgResult-clone}{\code{EsgResult$clone()}}
-}
+  \itemize{
+    \item \href{#method-EsgResult-initialize}{\code{EsgResult$new()}}
+    \item \href{#method-EsgResult-to_data_table}{\code{EsgResult$to_data_table()}}
+    \item \href{#method-EsgResult-to_dt}{\code{EsgResult$to_dt()}}
+    \item \href{#method-EsgResult-count}{\code{EsgResult$count()}}
+    \item \href{#method-EsgResult-save}{\code{EsgResult$save()}}
+    \item \href{#method-EsgResult-load}{\code{EsgResult$load()}}
+    \item \href{#method-EsgResult-query_url}{\code{EsgResult$query_url()}}
+    \item \href{#method-EsgResult-reachable}{\code{EsgResult$reachable()}}
+    \item \href{#method-EsgResult-slice}{\code{EsgResult$slice()}}
+    \item \href{#method-EsgResult-filter}{\code{EsgResult$filter()}}
+    \item \href{#method-EsgResult-selection}{\code{EsgResult$selection()}}
+    \item \href{#method-EsgResult-clone}{\code{EsgResult$clone()}}
+  }
 }
 \if{html}{\out{<hr>}}
-\if{html}{\out{<a id="method-EsgResult-new"></a>}}
-\if{latex}{\out{\hypertarget{method-EsgResult-new}{}}}
-\subsection{Method \code{new()}}{
-Create a new EsgResult object
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResult$new(index_node, params, response, context = NULL)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{index_node}}{The URL to the ESGF Index Node. It should be the
+\if{html}{\out{<a id="method-EsgResult-initialize"></a>}}
+\if{latex}{\out{\hypertarget{method-EsgResult-initialize}{}}}
+\subsection{\code{EsgResult$new()}}{
+  Create a new EsgResult object
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResult$new(index_node, params, response, context = NULL)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{index_node}}{The URL to the ESGF Index Node. It should be the
 same as the \code{index_node} for an \link{EsgQuery} object that
 collects the query results.}
-
-\item{\code{params}}{A list of query parameters.}
-
-\item{\code{response}}{The result of an query response.}
-
-\item{\code{context}}{Optional saved-result context. Used internally for
+      \item{\code{params}}{A list of query parameters.}
+      \item{\code{response}}{The result of an query response.}
+      \item{\code{context}}{Optional saved-result context. Used internally for
 result-level metadata such as recorded time filters.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    An \code{EsgResult} object.
+  }
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-An \code{EsgResult} object.
-}
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResult-to_data_table"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResult-to_data_table}{}}}
-\subsection{Method \code{to_data_table()}}{
-Convert the results into a \link[data.table:data.table]{data.table}
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResult$to_data_table(fields = NULL, formatted = NULL)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{fields}}{A non-empty character vector indicating the fields to
+\subsection{\code{EsgResult$to_data_table()}}{
+  Convert the results into a \link[data.table:data.table]{data.table}
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResult$to_data_table(fields = NULL, formatted = NULL)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{fields}}{A non-empty character vector indicating the fields to
 put into the \code{data.table}. If \code{NULL}, all fields in the query
 result will be used. Possible field names can be retrieved
 using \verb{$fields}. Default: \code{NULL}.}
-
-\item{\code{formatted}}{Whether to use formatted values for special fields,
+      \item{\code{formatted}}{Whether to use formatted values for special fields,
 including \code{url} and \code{size}. Default: \code{FALSE}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A \link[data.table:data.table]{data.table}.
+  }
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A \link[data.table:data.table]{data.table}.
-}
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResult-to_dt"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResult-to_dt}{}}}
-\subsection{Method \code{to_dt()}}{
-Alias of \verb{$to_data_table()}.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResult$to_dt(...)}\if{html}{\out{</div>}}
+\subsection{\code{EsgResult$to_dt()}}{
+  Alias of \verb{$to_data_table()}.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResult$to_dt(...)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{...}}{Arguments passed to \verb{$to_data_table()}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A \link[data.table:data.table]{data.table}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{...}}{Arguments passed to \verb{$to_data_table()}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A \link[data.table:data.table]{data.table}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResult-count"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResult-count}{}}}
-\subsection{Method \code{count()}}{
-Count the number of matched records in current result
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResult$count()}\if{html}{\out{</div>}}
+\subsection{\code{EsgResult$count()}}{
+  Count the number of matched records in current result
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResult$count()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    An integer.
+  }
 }
 
-\subsection{Returns}{
-An integer.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResult-save"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResult-save}{}}}
-\subsection{Method \code{save()}}{
-Save the result into a JSON file
+\subsection{\code{EsgResult$save()}}{
+  Save the result into a JSON file
 
 \verb{$save()} puts main data of an \code{EsgResult} object into a JSON file
 which can be loaded to restore the current state of result using
 \href{#method-EsgResult-load}{\code{EsgResult$load()}}.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResult$save(file, pretty = TRUE)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{file}}{A string indicating the JSON file path to save the data
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResult$save(file, pretty = TRUE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{file}}{A string indicating the JSON file path to save the data
 to.}
+      \item{\code{pretty}}{Whether to add indentation whitespace to JSON output.
+For details, please see \code{\link[jsonlite:toJSON]{jsonlite::toJSON()}}. Default: \code{TRUE}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The full path of the output JSON file.
+  }
+}
 
-\item{\code{pretty}}{Whether to add indentation whitespace to JSON output.
-For details, please see \code{\link[jsonlite:fromJSON]{jsonlite::toJSON()}}. Default: \code{TRUE}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-The full path of the output JSON file.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResult-load"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResult-load}{}}}
-\subsection{Method \code{load()}}{
-Restore the result state from an JSON file
+\subsection{\code{EsgResult$load()}}{
+  Restore the result state from an JSON file
 
 \verb{$load()} reads data of an \code{EsgResult} object from a JSON file
 created using
 \href{#method-EsgResult-save}{\code{EsgResult$save()}}. Saved
 result fields are restored as read-only active bindings. A saved
 file can only be loaded by the matching result type.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResult$load(file)}\if{html}{\out{</div>}}
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResult$load(file)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{file}}{A string indicating the JSON file path to read the data
+from.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The modified \code{EsgResult} object itself.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{file}}{A string indicating the JSON file path to read the data
-from.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-The modified \code{EsgResult} object itself.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResult-query_url"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResult-query_url}{}}}
-\subsection{Method \code{query_url()}}{
-Return the ESGF search query URL used to create this result.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResult$query_url(pages = c("first", "all"))}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{pages}}{Which recorded query URLs to return. \code{"first"} returns
+\subsection{\code{EsgResult$query_url()}}{
+  Return the ESGF search query URL used to create this result.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResult$query_url(pages = c("first", "all"))}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{pages}}{Which recorded query URLs to return. \code{"first"} returns
 the first request URL. \code{"all"} returns every recorded request
 URL, including pagination requests. Default: \code{"first"}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A named character vector of query URLs.
+  }
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A named character vector of query URLs.
-}
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResult-reachable"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResult-reachable}{}}}
-\subsection{Method \code{reachable()}}{
-Check whether result records are reachable through a service URL.
+\subsection{\code{EsgResult$reachable()}}{
+  Check whether result records are reachable through a service URL.
 
 \verb{$reachable()} performs a lightweight check of the selected service
 URL for each record already held in the result. It returns diagnostic
 rows and does not modify result context or saved-result metadata. At
 URL level, OPeNDAP must return a valid DDS description; HTTPServer
 uses HEAD with a minimal Range fallback.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResult$reachable(
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResult$reachable(
   service = "OPENDAP",
   level = c("data_node", "url"),
   probe = NULL
-)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{service}}{ESGF URL service to check. Default: \code{"OPENDAP"}.}
-
-\item{\code{level}}{Check level. \code{"data_node"} checks the root URL of each
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{service}}{ESGF URL service to check. Default: \code{"OPENDAP"}.}
+      \item{\code{level}}{Check level. \code{"data_node"} checks the root URL of each
 data node; \code{"url"} checks the actual service URL for each
 record. Default: \code{"data_node"}.}
-
-\item{\code{probe}}{Optional named list of probe settings. Supported fields
+      \item{\code{probe}}{Optional named list of probe settings. Supported fields
 are \code{timeout}, \code{concurrency}, \code{network_policy},
 \code{cache_seconds}, and \code{cache_failures_seconds}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A \link[data.table:data.table]{data.table} with columns
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A \link[data.table:data.table]{data.table} with columns
 \code{record_index}, \code{id}, \code{data_node}, \code{service}, \code{url},
 \code{reachable}, \code{latency_ms}, \code{error}, \code{probe_level},
 \code{probe_url}, and \code{probe_cached}.
+  }
 }
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResult-slice"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResult-slice}{}}}
-\subsection{Method \code{slice()}}{
-Subset result records by row, logical selector, or record ID.
+\subsection{\code{EsgResult$slice()}}{
+  Subset result records by row, logical selector, or record ID.
 
 \verb{$slice()} filters the records already held in memory. It does not
 change the original ESGF query parameters or query URL provenance.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResult$slice(i = NULL)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{i}}{A positive or negative integer vector, logical vector,
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResult$slice(i = NULL)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{i}}{A positive or negative integer vector, logical vector,
 character vector of record IDs, or \code{NULL}. \code{NULL} returns an
 empty result.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A new result object of the same type.
+  }
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A new result object of the same type.
-}
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResult-filter"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResult-filter}{}}}
-\subsection{Method \code{filter()}}{
-Subset result records with a predicate function.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResult$filter(predicate, formatted = FALSE)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{predicate}}{A function that accepts \code{self$to_data_table()} and
+\subsection{\code{EsgResult$filter()}}{
+  Subset result records with a predicate function.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResult$filter(predicate, formatted = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{predicate}}{A function that accepts \code{self$to_data_table()} and
 returns a logical vector with one value per current record.}
-
-\item{\code{formatted}}{Whether to use formatted values when creating the
+      \item{\code{formatted}}{Whether to use formatted values when creating the
 predicate input data table. Default: \code{FALSE}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A new result object of the same type.
+  }
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A new result object of the same type.
-}
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResult-selection"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResult-selection}{}}}
-\subsection{Method \code{selection()}}{
-Return local selection provenance for this result.
+\subsection{\code{EsgResult$selection()}}{
+  Return local selection provenance for this result.
 
 \verb{$selection()} maps current rows back to the result object that first
 recorded selection provenance. It does not record intermediate filter
 steps.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResult$selection()}\if{html}{\out{</div>}}
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResult$selection()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A list with \code{source_count}, \code{source_num_found}, and
+\code{source_indices}.
+  }
 }
 
-\subsection{Returns}{
-A list with \code{source_count}, \code{source_num_found}, and
-\code{source_indices}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResult-clone"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResult-clone}{}}}
-\subsection{Method \code{clone()}}{
-The objects of this class are cloneable with this method.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResult$clone(deep = FALSE)}\if{html}{\out{</div>}}
+\subsection{\code{EsgResult$clone()}}{
+  The objects of this class are cloneable with this method.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResult$clone(deep = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{deep}}{Whether to make a deep clone.}
+    }
+    \if{html}{\out{</div>}}
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{deep}}{Whether to make a deep clone.}
-}
-\if{html}{\out{</div>}}
-}
-}
 }
