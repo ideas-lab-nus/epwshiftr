@@ -1728,48 +1728,13 @@ store_extract__write_parquet <- function(
             class = "epwshiftr_store_extract_conflict"
         )
     }
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    tmp_file <- tempfile(tmpdir = dirname(path), fileext = ".parquet")
-    tmp_table <- sprintf(
-        "tmp_extract_%s",
-        substr(store__hash(path, Sys.time(), stats::runif(1L)), 1L, 16L)
+    store_catalog__write_parquet(
+        dt = dt,
+        path = path,
+        conn = private$conn,
+        overwrite = overwrite,
+        compression = "ZSTD"
     )
-    on.exit(
-        {
-            try(
-                duckdb::duckdb_unregister(private$conn, tmp_table),
-                silent = TRUE
-            )
-            if (file.exists(tmp_file)) {
-                unlink(tmp_file)
-            }
-        },
-        add = TRUE
-    )
-
-    # Scan the existing R columns directly instead of first inserting
-    # every site's weather rows into a temporary DuckDB table.
-    duckdb::duckdb_register(private$conn, tmp_table, dt)
-    ddb_exec(
-        private$conn,
-        sprintf(
-            "COPY %s TO %s (FORMAT PARQUET, COMPRESSION ZSTD)",
-            ddb_ident(private$conn, tmp_table),
-            ddb_literal(private$conn, tmp_file)
-        )
-    )
-    if (file.exists(path) && isTRUE(overwrite)) {
-        unlink(path)
-    }
-    ok <- file.rename(tmp_file, path)
-    if (!isTRUE(ok)) {
-        stop(
-            sprintf("Failed to move Parquet output into place: %s.", path),
-            call. = FALSE
-        )
-    }
-
-    invisible(path)
 }
 # }}}
 

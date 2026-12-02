@@ -19,6 +19,10 @@ to_title_case <- function(x) {
 }
 # }}}
 
+# Test-only and standalone-adapter escape hatches for inspecting R6 private
+# environments. Package code MUST NOT use priv() or `priv<-`() to bypass
+# EsgStore, EsgResult*, or EsgQuery encapsulation; use the owning module's
+# internal `module__*` accessors instead.
 # priv {{{
 priv <- function(x) {
     checkmate::assert_r6(x)
@@ -794,55 +798,13 @@ manifest_with_lock <- function(path, expr, timeout = 30) {
 # write_parquet_file
 # write_parquet_file {{{
 write_parquet_file <- function(dt, path) {
-    checkmate::assert_data_frame(dt)
-    checkmate::assert_string(path, min.chars = 1L)
-
-    path <- normalizePath(path, mustWork = FALSE, winslash = "/")
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-
-    conn <- ddb_connect(":memory:")
-    on.exit(ddb_disconnect(conn), add = TRUE)
-
-    tmp_file <- tempfile(tmpdir = dirname(path), fileext = ".parquet")
-    tmp_table <- sprintf(
-        "tmp_parquet_%s",
-        fast_hash(list(path, Sys.time(), stats::runif(1L)))
+    store_catalog__write_parquet(
+        dt = dt,
+        path = path,
+        conn = NULL,
+        overwrite = TRUE,
+        compression = "ZSTD"
     )
-    on.exit(
-        {
-            if (file.exists(tmp_file)) {
-                unlink(tmp_file)
-            }
-        },
-        add = TRUE
-    )
-
-    # Scan the existing R columns directly instead of copying all rows into a
-    # temporary DuckDB table before writing Parquet.
-    duckdb::duckdb_register(conn, tmp_table, dt, overwrite = TRUE)
-    on.exit(
-        try(duckdb::duckdb_unregister(conn, tmp_table), silent = TRUE),
-        add = TRUE,
-        after = FALSE
-    )
-    ddb_exec(
-        conn,
-        sprintf(
-            "COPY %s TO %s (FORMAT PARQUET)",
-            ddb_ident(conn, tmp_table),
-            ddb_literal(conn, tmp_file)
-        )
-    )
-
-    if (file.exists(path)) {
-        unlink(path)
-    }
-    ok <- file.rename(tmp_file, path)
-    if (!ok) {
-        stop(sprintf("Failed to write Parquet file '%s'.", path), call. = FALSE)
-    }
-
-    invisible(path)
 }
 # }}}
 # mirai helpers

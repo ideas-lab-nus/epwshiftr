@@ -12,7 +12,7 @@ opendap__record_content <- function(conn, candidates) {
     }
     columns <- c("source_key", "version", "checksum_type", "checksum", "size")
     current <- unique(candidates[, columns, with = FALSE])
-    prior <- opendap__source_rows(
+    prior <- store_catalog__subset_source_rows(
         conn,
         "subset_content",
         unique(current$source_key)
@@ -98,7 +98,7 @@ opendap__save_demands <- function(conn, demands, dest, transaction = TRUE) {
 
     # Register all immutable publications together. A failed replacement leaves
     # prior demand references intact; unregistered files can be reused later.
-    opendap__with_tx(conn, active = transaction, {
+    store_catalog__with_tx(conn, active = transaction, {
         dataset__set_cols(
             records,
             list(
@@ -120,7 +120,7 @@ opendap__save_demands <- function(conn, demands, dest, transaction = TRUE) {
             prior
         )
         if (nrow(changed)) {
-            opendap__delete_in(
+            store_catalog__delete_in(
                 conn,
                 "subset_demands",
                 "demand_id",
@@ -395,7 +395,7 @@ opendap__access_plan <- function(files, expand = TRUE) {
     if (expand) {
         files <- files$expand_replicas(service = "OPENDAP", all = TRUE)
     }
-    docs <- priv(files)$get_docs()
+    docs <- query_result__docs(files)
     if (!nrow(docs)) {
         out <- data.table::data.table()
         attr(out, "selection") <- files$selection()
@@ -516,7 +516,11 @@ opendap__save_membership <- function(conn, source_key, neighborhoods) {
     membership <- unique(neighborhoods[, cols, with = FALSE])
     data.table::set(membership, j = "source_key", value = source_key)
     data.table::setcolorder(membership, c("source_key", cols))
-    existing <- opendap__source_rows(conn, "subset_neighborhoods", source_key)
+    existing <- store_catalog__subset_source_rows(
+        conn,
+        "subset_neighborhoods",
+        source_key
+    )
     additions <- data.table::fsetdiff(membership, existing)
     if (nrow(additions)) {
         ddb_append_table(conn, "subset_neighborhoods", as.data.frame(additions))
@@ -526,7 +530,7 @@ opendap__save_membership <- function(conn, source_key, neighborhoods) {
 # Register only new candidate identities and return the selected prior inventory.
 # Existing pinned candidates win, matching the former first-row deduplication.
 opendap__register_candidates <- function(conn, candidates) {
-    prior <- opendap__source_rows(
+    prior <- store_catalog__subset_source_rows(
         conn,
         "subset_candidates",
         unique(candidates$source_key)
@@ -547,46 +551,7 @@ opendap__open <- function(dest) {
     store <- EsgStore$new(dest)
     opened <- FALSE
     on.exit(if (!opened) store$close(), add = TRUE)
-    conn <- priv(store)$conn
-    definitions <- list(
-        subset_content = "source_key VARCHAR, version VARCHAR, checksum_type VARCHAR, checksum VARCHAR, size VARCHAR",
-        subset_directory = "request_id VARCHAR PRIMARY KEY, source_count INTEGER, source_num_found INTEGER, directory_complete BOOLEAN",
-        subset_demands = "demand_id VARCHAR PRIMARY KEY, source_key VARCHAR, lon DOUBLE, lat DOUBLE, time_start VARCHAR, time_stop VARCHAR, receipt_path VARCHAR, receipt_sha256 VARCHAR",
-        subset_controls = "source_key VARCHAR PRIMARY KEY, client VARCHAR, replica_cooldown DOUBLE, observed_at DOUBLE",
-        subset_metadata = "source_key VARCHAR, contract VARCHAR, metadata_path VARCHAR, metadata_sha256 VARCHAR, observed_at DOUBLE, open_seconds DOUBLE, metadata_seconds DOUBLE",
-        subset_jobs = "source_key VARCHAR PRIMARY KEY, signature VARCHAR, status VARCHAR, error VARCHAR, contract VARCHAR, expected_blocks VARCHAR",
-        subset_blocks = "block_id VARCHAR PRIMARY KEY, source_key VARCHAR, contract VARCHAR, ind_lat INTEGER, ind_lon INTEGER, lat_count INTEGER, lon_count INTEGER, time_start_index INTEGER, time_count INTEGER, path VARCHAR, sha256 VARCHAR, metadata_path VARCHAR, metadata_sha256 VARCHAR, url VARCHAR, data_node VARCHAR, observed_at DOUBLE",
-        subset_attempts = "source_key VARCHAR, url VARCHAR, data_node VARCHAR, client VARCHAR, observed_at DOUBLE, open_seconds DOUBLE, elapsed_seconds DOUBLE, native_values DOUBLE, success BOOLEAN, error VARCHAR, error_kind VARCHAR",
-        subset_links = "request_id VARCHAR, case_id VARCHAR, source_key VARCHAR, site_id VARCHAR, lon DOUBLE, lat DOUBLE, time_start VARCHAR, time_stop VARCHAR",
-        subset_candidates = "candidate_id VARCHAR, source_key VARCHAR, url VARCHAR, data_node VARCHAR, priority INTEGER, variable_id VARCHAR, version VARCHAR",
-        subset_neighborhoods = "source_key VARCHAR, target_lon DOUBLE, target_lat DOUBLE, ind_lat INTEGER, ind_lon INTEGER, grid_lat DOUBLE, grid_lon DOUBLE, role VARCHAR"
-    )
-    for (table in names(definitions)) {
-        ddb_exec(
-            conn,
-            sprintf(
-                "CREATE TABLE IF NOT EXISTS %s (%s)",
-                ddb_ident(conn, table),
-                definitions[[table]]
-            )
-        )
-    }
-    for (sql in c(
-        "ALTER TABLE subset_attempts ADD COLUMN IF NOT EXISTS error_kind VARCHAR",
-        "ALTER TABLE subset_jobs ADD COLUMN IF NOT EXISTS expected_blocks VARCHAR",
-        "CREATE TABLE IF NOT EXISTS subset_invalid_blocks AS SELECT *, CAST(NULL AS DOUBLE) AS invalidated_at FROM subset_blocks WHERE FALSE",
-        "CREATE TABLE IF NOT EXISTS subset_schema (version INTEGER)"
-    )) {
-        ddb_exec(conn, sql)
-    }
-    version <- ddb_query(conn, "SELECT version FROM subset_schema")$version
-    if (!length(version)) {
-        ddb_exec(conn, "INSERT INTO subset_schema VALUES (1)")
-    }
-    if (length(version) && !identical(as.integer(version), 1L)) {
-        store$close()
-        stop("Unsupported raw subset manifest schema.", call. = FALSE)
-    }
+    conn <- store_catalog__init_subset_schema(store)
     # A checked publication receipt survives a process exit between the atomic
     # artifact rename and manifest commit. Only fully verified pairs are adopted.
     pending <- list.files(
@@ -618,8 +583,13 @@ opendap__open <- function(dest) {
         # A refreshed block can retain its native ID while publishing a new
         # target descriptor. Adopt its complete receipt in one transaction,
         # including replacement of an older reference to that same block ID.
-        opendap__with_tx(conn, {
-            opendap__delete_in(conn, "subset_blocks", "block_id", row$block_id)
+        store_catalog__with_tx(conn, {
+            store_catalog__delete_in(
+                conn,
+                "subset_blocks",
+                "block_id",
+                row$block_id
+            )
             ddb_append_table(conn, "subset_blocks", row)
             info <- readRDS(row$metadata_path)
             opendap__save_membership(conn, row$source_key, info$neighborhoods)
@@ -735,21 +705,7 @@ opendap__requests <- function(requests, candidates) {
 # Restrict source-local history in DuckDB before materializing it in R. A resumed
 # File must not copy every unrelated File's accumulated blocks or receipts.
 opendap__source_rows <- function(conn, table, source_key) {
-    data.table::as.data.table(ddb_query(
-        conn,
-        sprintf(
-            "SELECT * FROM %s WHERE %s",
-            ddb_ident(conn, table),
-            if (length(source_key)) {
-                sprintf(
-                    "source_key IN (%s)",
-                    paste(ddb_literal(conn, source_key), collapse = ",")
-                )
-            } else {
-                "FALSE"
-            }
-        )
-    ))
+    store_catalog__subset_source_rows(conn, table, source_key)
 }
 
 # Keep scientific identity independent of reusable weather coverage. A damaged
@@ -764,7 +720,7 @@ opendap__saved_identity <- function(conn, source_key) {
     evidence <- data.table::rbindlist(
         lapply(
             tables,
-            opendap__source_rows,
+            store_catalog__subset_source_rows,
             conn = conn,
             source_key = source_key
         ),
@@ -793,8 +749,9 @@ opendap__saved_identity <- function(conn, source_key) {
 
 # Reuse committed blocks only after both artifacts pass local integrity checks.
 opendap__valid_blocks <- function(store, source_key = NULL) {
-    blocks <- as.data.frame(opendap__read_table(
-        priv(store)$conn,
+    conn <- store__conn(store)
+    blocks <- as.data.frame(store_catalog__subset_read_table(
+        conn,
         "subset_blocks",
         source_key
     ))
@@ -809,14 +766,13 @@ opendap__valid_blocks <- function(store, source_key = NULL) {
         logical(1L)
     )
     if (any(!valid)) {
-        conn <- priv(store)$conn
         invalid <- blocks[!valid, , drop = FALSE]
         invalid$invalidated_at <- as.double(Sys.time())
         # Preserve the failed receipt as audit history while excluding it from
         # active coverage. A completed job's expected IDs still reveal the gap.
-        opendap__with_tx(conn, {
+        store_catalog__with_tx(conn, {
             ddb_append_table(conn, "subset_invalid_blocks", invalid)
-            opendap__delete_in(
+            store_catalog__delete_in(
                 conn,
                 "subset_blocks",
                 "block_id",
@@ -871,7 +827,7 @@ opendap__commit <- function(store, job, path, progress, received = NULL) {
         }
         chunk <- received$chunk
     }
-    conn <- priv(store)$conn
+    conn <- store__conn(store)
     slice <- chunk$read_slices
     block_id <- store__hash(
         job$source_key,
@@ -902,7 +858,7 @@ opendap__commit <- function(store, job, path, progress, received = NULL) {
         sort = FALSE
     )
     data.table::set(values, j = "source_key", value = job$source_key)
-    priv(store)$write_parquet(values, staged)
+    store__write_parquet(store, values, staged, overwrite = FALSE)
     sha256 <- checksum_file(staged)
     target <- opendap__block_artifact_path(
         job$dest,
@@ -973,8 +929,8 @@ opendap__commit <- function(store, job, path, progress, received = NULL) {
         paste0("pending-", block_id, ".rds")
     )
     store__extract_cache_write(pending, row)
-    opendap__with_tx(conn, {
-        opendap__delete_in(conn, "subset_blocks", "block_id", block_id)
+    store_catalog__with_tx(conn, {
+        store_catalog__delete_in(conn, "subset_blocks", "block_id", block_id)
         ddb_append_table(conn, "subset_blocks", row)
         opendap__save_membership(conn, job$source_key, chunk$neighborhoods)
         opendap__save_demands(
@@ -1439,14 +1395,14 @@ opendap__attempt <- function(
         error = error,
         error_kind = error_kind
     )
-    ddb_append_table(priv(store)$conn, "subset_attempts", row)
+    ddb_append_table(store__conn(store), "subset_attempts", row)
 }
 
 # Commit immutable native selection evidence independently of weather blocks.
 # The caller remains the single writer; a failed transaction preserves all
 # earlier demand receipts, raw blocks and pinned native identities.
 opendap__save_metadata <- function(store, job, info) {
-    conn <- priv(store)$conn
+    conn <- store__conn(store)
     known <- opendap__saved_identity(conn, job$source_key)
     if (!is.null(known$contract) && !identical(known$contract, info$contract)) {
         stop(
@@ -1473,8 +1429,12 @@ opendap__save_metadata <- function(store, job, info) {
         open_seconds = info$open_seconds,
         metadata_seconds = info$metadata_seconds
     )
-    existing <- opendap__source_rows(conn, "subset_metadata", job$source_key)
-    opendap__with_tx(conn, {
+    existing <- store_catalog__subset_source_rows(
+        conn,
+        "subset_metadata",
+        job$source_key
+    )
+    store_catalog__with_tx(conn, {
         if (!sha256 %in% existing$metadata_sha256) {
             ddb_append_table(conn, "subset_metadata", row)
         }
@@ -1569,8 +1529,8 @@ opendap__job_state <- function(
     error = NA_character_,
     contract = NA_character_
 ) {
-    conn <- priv(store)$conn
-    opendap__delete_in(conn, "subset_jobs", "source_key", key)
+    conn <- store__conn(store)
+    store_catalog__delete_in(conn, "subset_jobs", "source_key", key)
     expected <- if (status == "done") {
         as.character(jsonlite::toJSON(
             sort(opendap__valid_blocks(store, key)$block_id),
@@ -1603,18 +1563,20 @@ opendap__discover <- function(job) {
 # and its unchanged constraints. The owned pool bounds unavailable indexes.
 opendap__complete_directory <- function(job) {
     files <- job$files
+    files_node <- query_result__index_node(files)
+    files_param <- query_result__parameter(files)
     result <- query_result__collect_batched(
-        priv(files)$index_node,
-        priv(files)$parameter,
+        files_node,
+        files_param,
         facet = "dataset_id",
         required_fields = EsgResultFile$private_fields$required_fields,
         all = TRUE,
-        limit = query_param__value(priv(files)$parameter$limit()),
+        limit = query_param__value(files_param$limit()),
         progress = FALSE
     )
     result$response$response$docs <- result$docs
     list(
-        index_node = priv(files)$index_node,
+        index_node = files_node,
         parameter = result$parameter$state(),
         response = result$response,
         context = result$context
@@ -1660,80 +1622,6 @@ opendap__file_verified <- function(path, sha256) {
     file.exists(path) && identical(checksum_file(path), sha256)
 }
 
-opendap__read_table <- function(conn, table, source_key = NULL) {
-    if (is.null(source_key)) {
-        data.table::as.data.table(ddb_read_table(conn, table))
-    } else {
-        opendap__source_rows(conn, table, source_key)
-    }
-}
-
-opendap__delete_in <- function(conn, table, column, values) {
-    values <- unique(values)
-    if (!length(values)) {
-        return(invisible(NULL))
-    }
-    ddb_exec(
-        conn,
-        sprintf(
-            "DELETE FROM %s WHERE %s IN (%s)",
-            ddb_ident(conn, table),
-            ddb_ident(conn, column),
-            paste(ddb_literal(conn, values), collapse = ",")
-        )
-    )
-}
-
-opendap__replace_rows_tx <- function(
-    conn,
-    replacements,
-    store = NULL,
-    silent_rollback = FALSE
-) {
-    ddb_exec(conn, "BEGIN TRANSACTION")
-    committed <- native_request_error <- FALSE
-    on.exit(
-        if (!committed) {
-            if (silent_rollback) {
-                try(ddb_exec(conn, "ROLLBACK"), silent = TRUE)
-            } else {
-                ddb_exec(conn, "ROLLBACK")
-            }
-            if (native_request_error && !is.null(store)) {
-                # DuckDB 1.5.6 executes a result before dbSendQuery() returns it.
-                # On SQL failure DBI cannot clear that unreturned native result.
-                # After disconnect it can retain a Windows lock, or checkpoint an
-                # old dirty instance over later connections' writes on Unix.
-                # Close only this acquisition's Store, then finalize unreachable
-                # results before a caller reopens it. Successful runs never GC.
-                store$close()
-                gc(FALSE)
-            }
-        },
-        add = TRUE,
-        after = FALSE
-    )
-    run <- function() {
-        for (spec in replacements) {
-            opendap__delete_in(conn, spec$table, spec$column, spec$keys)
-            if (nrow(spec$rows)) {
-                ddb_append_table(conn, spec$table, as.data.frame(spec$rows))
-            }
-        }
-        ddb_exec(conn, "COMMIT")
-        committed <<- TRUE
-    }
-    if (is.null(store)) {
-        run()
-    } else {
-        withCallingHandlers(
-            run(),
-            duckdb_error = function(error) native_request_error <<- TRUE
-        )
-    }
-    invisible(NULL)
-}
-
 opendap__env_has <- function(keys, env) {
     vapply(keys, exists, logical(1L), envir = env, inherits = FALSE)
 }
@@ -1743,15 +1631,19 @@ opendap__source_complete <- function(
     links,
     key,
     blocks,
-    demands = opendap__source_rows(conn, "subset_demands", key),
-    membership = opendap__source_rows(conn, "subset_neighborhoods", key)
+    demands = store_catalog__subset_source_rows(conn, "subset_demands", key),
+    membership = store_catalog__subset_source_rows(
+        conn,
+        "subset_neighborhoods",
+        key
+    )
 ) {
     all(opendap__coverage(links, demands, membership, blocks)$complete)
 }
 
 opendap__resolve_directory <- function(files, dest, discover) {
     needed <- discover &&
-        isTRUE(priv(files)$context$directory_collection) &&
+        isTRUE(query_result__raw_context(files)$directory_collection) &&
         identical(
             opendap__directory(files$selection())$directory_complete,
             FALSE
@@ -1765,8 +1657,8 @@ opendap__resolve_directory <- function(files, dest, discover) {
         identity <- checksum_bytes(
             serialize(
                 list(
-                    priv(files)$index_node,
-                    priv(files)$parameter$serialize(type = "list"),
+                    query_result__index_node(files),
+                    query_result__parameter(files)$serialize(type = "list"),
                     as.data.frame(files$to_data_table()),
                     files$selection()
                 ),
@@ -1797,19 +1689,6 @@ opendap__resolve_directory <- function(files, dest, discover) {
         }
     }
     list(files = files, needed = needed, path = path)
-}
-
-opendap__with_tx <- function(conn, code, active = TRUE) {
-    if (!active) {
-        return(force(code))
-    }
-    ddb_exec(conn, "BEGIN TRANSACTION")
-    committed <- FALSE
-    on.exit(if (!committed) ddb_exec(conn, "ROLLBACK"), add = TRUE)
-    value <- force(code)
-    ddb_exec(conn, "COMMIT")
-    committed <- TRUE
-    value
 }
 
 opendap__record_run <- function(dest, requests, files, candidates, config) {
@@ -1850,8 +1729,12 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
     # initialization. Read the selected sources once, then use indexed slices;
     # later read completions query their own newly committed source rows afresh.
     saved_blocks <- ctx$reusable(opendap__valid_blocks(ctx$store, keys))
-    saved_demands <- opendap__source_rows(ctx$conn, "subset_demands", keys)
-    saved_membership <- opendap__source_rows(
+    saved_demands <- store_catalog__subset_source_rows(
+        ctx$conn,
+        "subset_demands",
+        keys
+    )
+    saved_membership <- store_catalog__subset_source_rows(
         ctx$conn,
         "subset_neighborhoods",
         keys
@@ -2183,7 +2066,11 @@ opendap__submit_job <- function(ctx, pool, state, choice) {
     job <- list(
         source_key = state$key,
         publish_metadata = ctx$resume ||
-            !nrow(opendap__source_rows(ctx$conn, "subset_blocks", state$key)),
+            !nrow(store_catalog__subset_source_rows(
+                ctx$conn,
+                "subset_blocks",
+                state$key
+            )),
         kind = kind,
         dest = ctx$dest,
         url = if (has_row) row$url[[1L]] else NA_character_,
@@ -2396,7 +2283,7 @@ opendap__fetch <- function(
     links <- opendap__requests(requests, candidates)
     store <- opendap__open(dest)
     on.exit(store$close(), add = TRUE)
-    conn <- priv(store)$conn
+    conn <- store__conn(store)
     opendap__record_content(conn, candidates)
     opendap_recovery__record_replicas(conn, verified_replicas)
     directory <- opendap__directory(files$selection())
@@ -2411,7 +2298,7 @@ opendap__fetch <- function(
     tx <- function(table, column, keys, rows) {
         list(table = table, column = column, keys = keys, rows = rows)
     }
-    opendap__replace_rows_tx(
+    store_catalog__replace_rows_tx(
         conn,
         list(
             tx(
@@ -2480,7 +2367,7 @@ opendap__fetch <- function(
     keys <- unique(links$source_key[!is.na(links$source_key)])
     # Save the source-local caller policy so closed-writer inspection can
     # compute eligibility from durable observations instead of parsing errors.
-    opendap__replace_rows_tx(
+    store_catalog__replace_rows_tx(
         conn,
         list(tx(
             "subset_controls",
@@ -2632,8 +2519,16 @@ opendap__retry_times <- function(conn, keys, now = as.double(Sys.time())) {
     if (!"subset_controls" %in% ddb_list_tables(conn) || !length(keys)) {
         return(out)
     }
-    controls <- opendap__source_rows(conn, "subset_controls", keys)
-    candidates <- opendap__source_rows(conn, "subset_candidates", keys)
+    controls <- store_catalog__subset_source_rows(
+        conn,
+        "subset_controls",
+        keys
+    )
+    candidates <- store_catalog__subset_source_rows(
+        conn,
+        "subset_candidates",
+        keys
+    )
     if (!nrow(controls) || !nrow(candidates)) {
         return(out)
     }
@@ -2714,16 +2609,28 @@ opendap__retry_times <- function(conn, keys, now = as.double(Sys.time())) {
 # acquisition coverage does not certify scientific quality of native missing data.
 opendap__coverage_status <- function(conn, source_key = NULL) {
     # Restrict before materialization and hashing for a closed batch update.
-    links <- opendap__read_table(conn, "subset_links", source_key)
-    jobs <- opendap__read_table(conn, "subset_jobs", source_key)
-    demands <- opendap__read_table(conn, "subset_demands", source_key)
-    membership <- opendap__read_table(conn, "subset_neighborhoods", source_key)
+    links <- store_catalog__subset_read_table(conn, "subset_links", source_key)
+    jobs <- store_catalog__subset_read_table(conn, "subset_jobs", source_key)
+    demands <- store_catalog__subset_read_table(
+        conn,
+        "subset_demands",
+        source_key
+    )
+    membership <- store_catalog__subset_read_table(
+        conn,
+        "subset_neighborhoods",
+        source_key
+    )
     selections <- if ("subset_metadata" %in% ddb_list_tables(conn)) {
-        opendap__read_table(conn, "subset_metadata", source_key)
+        store_catalog__subset_read_table(conn, "subset_metadata", source_key)
     } else {
         data.table::data.table()
     }
-    blocks <- opendap__read_table(conn, "subset_blocks", source_key)
+    blocks <- store_catalog__subset_read_table(
+        conn,
+        "subset_blocks",
+        source_key
+    )
     valid <- vapply(
         seq_len(nrow(blocks)),
         function(i) opendap__block_valid(blocks[i]),
@@ -2834,10 +2741,14 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
 # read/metadata time or labelled pure waste. Missing historical phases stay NA.
 opendap__timing_status <- function(conn, source_key = NULL) {
     # Phase rows are source-local; unrelated Files are never scanned for a batch.
-    jobs <- opendap__read_table(conn, "subset_jobs", source_key)
-    attempts <- opendap__read_table(conn, "subset_attempts", source_key)
+    jobs <- store_catalog__subset_read_table(conn, "subset_jobs", source_key)
+    attempts <- store_catalog__subset_read_table(
+        conn,
+        "subset_attempts",
+        source_key
+    )
     metadata <- if ("subset_metadata" %in% ddb_list_tables(conn)) {
-        opendap__read_table(conn, "subset_metadata", source_key)
+        store_catalog__subset_read_table(conn, "subset_metadata", source_key)
     } else {
         NULL
     }

@@ -170,7 +170,7 @@ query_result__download_plan <- function(
     if (!n) {
         return(data.table::data.table())
     }
-    urls <- priv(result)$get_url(service, service)
+    urls <- query_result__service_url(result, service, service)
     filename <- if ("filename" %in% result$fields) {
         result$filename
     } else {

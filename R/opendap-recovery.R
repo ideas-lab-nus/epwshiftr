@@ -82,15 +82,8 @@ opendap_recovery__record_replicas <- function(conn, replicas) {
     if (is.null(replicas) || !nrow(replicas)) {
         return(invisible(NULL))
     }
-    ddb_exec(
-        conn,
-        paste(
-            "CREATE TABLE IF NOT EXISTS subset_verified_replicas (source_key VARCHAR,",
-            "url VARCHAR, logical_version VARCHAR, physical_version VARCHAR, tracking_id VARCHAR,",
-            "checksum VARCHAR, size VARCHAR, receipt_sha256 VARCHAR)"
-        )
-    )
-    prior <- opendap__source_rows(
+    store_catalog__ensure_subset_table(conn, "subset_verified_replicas")
+    prior <- store_catalog__subset_source_rows(
         conn,
         "subset_verified_replicas",
         unique(replicas$source_key)
@@ -271,7 +264,7 @@ import_subset_blocks <- function(
     on.exit(ddb_disconnect(source), add = TRUE)
     store <- opendap__open(dest)
     on.exit(store$close(), add = TRUE, after = FALSE)
-    target <- priv(store)$conn
+    target <- store__conn(store)
     tables <- list(
         subset_content = NULL,
         subset_candidates = "candidate_id",

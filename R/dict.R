@@ -209,7 +209,7 @@ dict__latest <- function(project = "CMIP6") {
     store <- EsgStore$new(root, create = FALSE)
     on.exit(store$close(), add = TRUE)
     artifacts <- data.table::as.data.table(ddb_read_table(
-        priv(store)$conn,
+        store__conn(store),
         "artifact"
     ))
     artifacts <- artifacts[

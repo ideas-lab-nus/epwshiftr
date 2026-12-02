@@ -252,7 +252,7 @@ query_result__collect_stores <- function(
     merge_params = list()
 ) {
     if (is.null(index_node)) {
-        index_node <- priv(result)$index_node
+        index_node <- query_result__index_node(result)
     } else {
         checkmate::assert_string(index_node)
         index_node <- query__normalize_node(index_node)
@@ -384,10 +384,10 @@ query_result__expand_by_identity <- function(
         index_node = index_node,
         all = all
     )
-    expanded_docs <- priv(expanded)$get_docs()
+    expanded_docs <- query_result__docs(expanded)
     expanded_identity <- query_result__identity(expanded_docs)
     keep <- query_result__identity_in(expanded_identity, identity)
-    priv(expanded)$result_with_docs(expanded_docs[keep, , drop = FALSE])
+    query_result__with_docs(expanded, expanded_docs[keep, , drop = FALSE])
 }
 # }}}
 
@@ -414,7 +414,7 @@ query_result__expand_datasets <- function(
     index_node = NULL
 ) {
     by <- match.arg(by)
-    docs <- priv(result)$get_docs()
+    docs <- query_result__docs(result)
     if (!nrow(docs)) {
         return(result)
     }
@@ -454,8 +454,8 @@ query_result__repair_config <- function(probe = NULL) {
 
 # query_result__merge_urls {{{
 query_result__merge_urls <- function(result, extra_context = NULL) {
-    context <- query_result__context(priv(result)$context)
-    urls <- unname(priv(result)$get_query_url_context())
+    context <- query_result__context(query_result__raw_context(result))
+    urls <- unname(query_result__query_url_context(result))
     extra <- query_result__context(extra_context)
     if (!is.null(extra$query_url)) {
         urls <- c(urls, unname(extra$query_url))
@@ -526,14 +526,14 @@ query_result__repair_urls <- function(
     service <- match.arg(service)
     probe <- query_result__repair_config(probe)
     type <- query_result__type(
-        priv(result)$result_type,
+        query_result__result_type(result),
         choices = c("File", "Aggregation")
     )
 
-    docs <- priv(result)$get_docs()
+    docs <- query_result__docs(result)
     n <- nrow(docs)
     if (!n) {
-        return(priv(result)$result_with_docs(docs))
+        return(query_result__with_docs(result, docs))
     }
 
     reach <- result$reachable(
@@ -543,7 +543,7 @@ query_result__repair_urls <- function(
     )
     needs_repair <- !(reach$reachable %in% TRUE)
     if (!any(needs_repair)) {
-        return(priv(result)$result_with_docs(docs))
+        return(query_result__with_docs(result, docs))
     }
 
     identity <- query_result__identity(docs)
@@ -559,7 +559,7 @@ query_result__repair_urls <- function(
         )
     }
     if (!length(repair_targets)) {
-        return(priv(result)$result_with_docs(docs))
+        return(query_result__with_docs(result, docs))
     }
 
     out <- data.table::as.data.table(docs)
@@ -614,7 +614,7 @@ query_result__repair_urls <- function(
     external_targets <- repair_targets[
         !repaired[repair_targets] & can_collect[repair_targets]
     ]
-    context <- query_result__context(priv(result)$context)
+    context <- query_result__context(query_result__raw_context(result))
     if (length(external_targets)) {
         candidates <- query_result__collect_identity(
             result,
@@ -623,8 +623,11 @@ query_result__repair_urls <- function(
             index_node = index_node,
             all = TRUE
         )
-        candidate_docs <- priv(candidates)$get_docs()
-        context <- query_result__merge_urls(result, priv(candidates)$context)
+        candidate_docs <- query_result__docs(candidates)
+        context <- query_result__merge_urls(
+            result,
+            query_result__raw_context(candidates)
+        )
         if (nrow(candidate_docs)) {
             candidate_reach <- candidates$reachable(
                 service = service,
@@ -647,7 +650,8 @@ query_result__repair_urls <- function(
         )
     }
 
-    priv(result)$result_with_docs(
+    query_result__with_docs(
+        result,
         as.data.frame(out, stringsAsFactors = FALSE),
         context = context
     )
@@ -681,14 +685,14 @@ query_result__set_service_url <- function(value, service, url) {
 # selected recovery candidate from evidence that it has already succeeded.
 # query_result__deferred_service_rows {{{
 query_result__deferred_service_rows <- function(result, service) {
-    docs <- priv(result)$get_docs()
+    docs <- query_result__docs(result)
     n <- nrow(docs)
     data.table::data.table(
         record_index = seq_len(n),
         id = as.character(query_result__col(docs, "id")),
         data_node = as.character(query_result__col(docs, "data_node")),
         service = rep(service, n),
-        url = priv(result)$get_url(service, service),
+        url = query_result__service_url(result, service, service),
         reachable = rep(NA, n),
         latency_ms = rep(NA_real_, n),
         error = rep(NA_character_, n),
@@ -710,8 +714,8 @@ query_result__sample_service_nodes <- function(
 ) {
     checkmate::assert_count(sample_per_node, positive = TRUE)
     config <- query_result__reach_config(check)
-    docs <- priv(result)$get_docs()
-    urls <- priv(result)$get_url(service, service)
+    docs <- query_result__docs(result)
+    urls <- query_result__service_url(result, service, service)
     data_node <- as.character(query_result__col(docs, "data_node"))
     variable_id <- as.character(query_result__col(docs, "variable_id"))
     valid_url <- !is.na(urls) & nzchar(urls) & query_result__url_http(urls)
@@ -850,11 +854,11 @@ query_result__resolve_file_services <- function(
     } else {
         check[setdiff(names(check), "sample_per_node")]
     }
-    original_docs <- priv(result)$get_docs()
+    original_docs <- query_result__docs(result)
     resolved <- stats::setNames(vector("list", length(services)), services)
     resolved_urls <- stats::setNames(vector("list", length(services)), services)
     diagnostics <- vector("list", length(services))
-    contexts <- list(priv(result)$context)
+    contexts <- list(query_result__raw_context(result))
 
     for (i in seq_along(services)) {
         service <- services[[i]]
@@ -891,8 +895,12 @@ query_result__resolve_file_services <- function(
             )
         }
         resolved[[service]] <- current
-        resolved_urls[[service]] <- priv(current)$get_url(service, service)
-        contexts[[length(contexts) + 1L]] <- priv(current)$context
+        resolved_urls[[service]] <- query_result__service_url(
+            current,
+            service,
+            service
+        )
+        contexts[[length(contexts) + 1L]] <- query_result__raw_context(current)
     }
 
     groups <- query_result__compatible_file_groups(original_docs)
@@ -978,10 +986,11 @@ query_result__resolve_file_services <- function(
         }),
         use.names = FALSE
     ))
-    context <- query_result__context(priv(result)$context)
+    context <- query_result__context(query_result__raw_context(result))
     context$query_url <- query_result__query_urls(context_urls, named = FALSE)
     list(
-        result = priv(result)$result_with_docs(
+        result = query_result__with_docs(
+            result,
             docs,
             context = context
         ),
@@ -1050,7 +1059,7 @@ query_result__http_fallback <- function(
     if (length(missing)) {
         cli::cli_abort(c(
             missing_message,
-            "x" = "Missing HTTPServer URL: {priv(selected)$record_labels(missing)}"
+            "x" = "Missing HTTPServer URL: {query_result__record_labels(selected, missing)}"
         ))
     }
 
@@ -1109,7 +1118,6 @@ query_result__open_dataset <- function(
 ) {
     fallback <- match.arg(fallback)
     checkmate::assert_flag(progress)
-    private <- priv(result)
 
     if (!result$count()) {
         cli::cli_abort(empty_message)
@@ -1223,12 +1231,12 @@ query_result__open_dataset <- function(
         failed_pos <- base::which(failed)
         if (length(missing_pos)) {
             cli::cli_alert_warning(
-                "OPeNDAP URLs are missing for {private$record_labels(indices[missing_pos])}."
+                "OPeNDAP URLs are missing for {query_result__record_labels(result, indices[missing_pos])}."
             )
         }
         if (length(failed_pos)) {
             cli::cli_alert_warning(
-                "OPeNDAP connection failed for {private$record_labels(indices[failed_pos])}."
+                "OPeNDAP connection failed for {query_result__record_labels(result, indices[failed_pos])}."
             )
         }
 
@@ -1240,10 +1248,10 @@ query_result__open_dataset <- function(
         if (fallback == "error") {
             details <- c(
                 if (length(missing_pos)) {
-                    "x" <- "Missing OPeNDAP URL: {private$record_labels(indices[missing_pos])}"
+                    "x" <- "Missing OPeNDAP URL: {query_result__record_labels(result, indices[missing_pos])}"
                 },
                 if (length(failed_pos)) {
-                    "x" <- "Failed OPeNDAP open: {private$record_labels(indices[failed_pos])}"
+                    "x" <- "Failed OPeNDAP open: {query_result__record_labels(result, indices[failed_pos])}"
                 }
             )
             cli::cli_abort(
@@ -1283,7 +1291,7 @@ query_result__open_dataset <- function(
             http_missing_pos <- fallback_pos[is.na(download_urls)]
             cli::cli_abort(c(
                 http_missing_message,
-                "x" = "Missing HTTPServer URL: {private$record_labels(indices[http_missing_pos])}"
+                "x" = "Missing HTTPServer URL: {query_result__record_labels(result, indices[http_missing_pos])}"
             ))
         }
 
@@ -1312,7 +1320,10 @@ query_result__open_dataset <- function(
     if (!isTRUE(ds$is_open)) {
         ds$open(progress = FALSE)
     }
-    dataset__set_context(ds, private$update_selection_context(indices))
+    dataset__set_context(
+        ds,
+        query_result__update_selection_context(result, indices)
+    )
     cleanup_preopened <- FALSE
     ds
 }

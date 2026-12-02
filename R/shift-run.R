@@ -929,8 +929,8 @@ shift_run__datasets_stage <- function(result, request, store) {
         )
     }
     payload <- list(
-        index_node = priv(result)$index_node,
-        parameter = priv(result)$parameter$serialize(null = TRUE),
+        index_node = query_result__index_node(result),
+        parameter = query_result__parameter(result)$serialize(null = TRUE),
         records = result$to_data_table()
     )
     result_id <- store__hash(payload)
@@ -1147,7 +1147,7 @@ S7::method(shift_collect, ShiftRequest) <- function(
         2L,
         shift_datasets(x, all = all, limit = limit, store = store)
     )
-    node <- priv(datasets)$index_node
+    node <- query_result__index_node(datasets)
     if (!is.null(reporter)) {
         reporter$unit_started(
             "Querying File catalog",

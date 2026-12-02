@@ -2188,6 +2188,206 @@ store__result_type <- function(files) {
 }
 # }}}
 
+# Resolve the private environment of an EsgStore strictly inside R/store.R.
+# store__private {{{
+store__private <- function(store) {
+    checkmate::assert_r6(store, "EsgStore")
+    store$.__enclos_env__[["private"]]
+}
+# }}}
+
+# Ensure an EsgStore handle has an open DuckDB manifest connection.
+# store__check_open {{{
+store__check_open <- function(store) {
+    store__private(store)$check_open()
+}
+# }}}
+
+# Return the active DuckDB connection for an open EsgStore.
+# store__conn {{{
+store__conn <- function(store) {
+    private <- store__private(store)
+    private$check_open()
+    private$conn
+}
+# }}}
+
+# Evaluate an expression while holding the manifest file lock of an open store.
+# store__with_store_lock {{{
+store__with_store_lock <- function(store, expr) {
+    store__private(store)$with_store_lock(expr)
+}
+# }}}
+
+# Read a manifest table from an open EsgStore as a data.table.
+# store__read_table {{{
+store__read_table <- function(store, table) {
+    private <- store__private(store)
+    private$check_open()
+    private$read_table(table)
+}
+# }}}
+
+# Replace keyed rows in a manifest table of an open EsgStore.
+# store__replace_rows {{{
+store__replace_rows <- function(store, table, rows, key) {
+    private <- store__private(store)
+    private$check_open()
+    private$replace_rows(table, rows, key)
+}
+# }}}
+
+# Append rows to a manifest table of an open EsgStore.
+# store__append_rows {{{
+store__append_rows <- function(store, table, rows) {
+    private <- store__private(store)
+    private$check_open()
+    private$append_rows(table, rows)
+}
+# }}}
+
+# Append only rows whose key values do not already exist in the manifest table.
+# store__append_new_rows {{{
+store__append_new_rows <- function(store, table, rows, key) {
+    private <- store__private(store)
+    private$check_open()
+    private$append_new_rows(table, rows, key)
+}
+# }}}
+
+# Delete rows matching a set of key values from a manifest table.
+# store__delete_by_key {{{
+store__delete_by_key <- function(store, table, key, values) {
+    private <- store__private(store)
+    private$check_open()
+    private$delete_by_key(table, key, values)
+}
+# }}}
+
+# Write extraction output partitions through an open EsgStore.
+# store__write_extract_partitions {{{
+store__write_extract_partitions <- function(
+    store,
+    dt,
+    plan,
+    file,
+    overwrite = FALSE,
+    project = "CMIP6",
+    source_lineage = NULL
+) {
+    private <- store__private(store)
+    private$check_open()
+    private$write_extract_partitions(
+        dt,
+        plan,
+        file,
+        overwrite = overwrite,
+        project = project,
+        source_lineage = source_lineage
+    )
+}
+# }}}
+
+# Synchronize a tracked file download record and artifact into an open EsgStore.
+# store__sync_tracked_file_download {{{
+store__sync_tracked_file_download <- function(
+    store,
+    file_key,
+    local_path,
+    artifact_id
+) {
+    private <- store__private(store)
+    private$check_open()
+    private$sync_tracked_file_download(
+        file_key = file_key,
+        local_path = local_path,
+        artifact_id = artifact_id
+    )
+}
+# }}}
+
+# Write a Parquet file using an open EsgStore's DuckDB Parquet writer hook.
+# store__write_parquet {{{
+store__write_parquet <- function(store, dt, path, overwrite = FALSE) {
+    private <- store__private(store)
+    private$check_open()
+    private$write_parquet(dt, path, overwrite = overwrite)
+}
+# }}}
+
+# Return the download directory paths configured for an EsgStore.
+# store__download_paths {{{
+store__download_paths <- function(store) {
+    if (!inherits(store, "EsgStore")) {
+        cli::cli_abort("Cannot resolve store downloader paths.")
+    }
+    private <- store__private(store)
+    if (
+        is.null(private) ||
+            is.null(private$download_dir) ||
+            is.null(private$tmp_download_dir)
+    ) {
+        cli::cli_abort("Cannot resolve store downloader paths.")
+    }
+    list(
+        dest = private$download_dir,
+        temp = private$tmp_download_dir,
+        manifest = file.path(
+            private$download_dir,
+            "_downloader",
+            "manifest.duckdb"
+        )
+    )
+}
+# }}}
+
+# Expose a narrow capability surface for sibling modules without returning the
+# raw R6 private environment.
+# store__interface {{{
+store__interface <- function(store) {
+    private <- store__private(store)
+    private$check_open()
+    list(
+        conn = private$conn,
+        check_open = function() store__check_open(store),
+        with_store_lock = private$with_store_lock,
+        read_table = function(table) {
+            store__read_table(store, table)
+        },
+        replace_rows = function(table, rows, key) {
+            store__replace_rows(store, table, rows, key)
+        },
+        append_rows = function(table, rows) {
+            store__append_rows(store, table, rows)
+        },
+        append_new_rows = function(table, rows, key) {
+            store__append_new_rows(store, table, rows, key)
+        },
+        delete_by_key = function(table, key, values) {
+            store__delete_by_key(store, table, key, values)
+        },
+        write_extract_partitions = function(
+            dt,
+            plan,
+            file,
+            overwrite = FALSE,
+            project = "CMIP6",
+            source_lineage = NULL
+        ) {
+            store__write_extract_partitions(
+                store,
+                dt = dt,
+                plan = plan,
+                file = file,
+                overwrite = overwrite,
+                project = project,
+                source_lineage = source_lineage
+            )
+        }
+    )
+}
+# }}}
+
 # store__now {{{
 store__now <- function() {
     as.POSIXct(Sys.time(), tz = "UTC")

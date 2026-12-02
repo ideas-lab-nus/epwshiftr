@@ -833,8 +833,14 @@ source_recovery__register <- function(store, file, receipt) {
             value = store_rel_path(path, root)
         )
         data.table::set(row, j = "local_artifact_id", value = artifact_id)
-        priv(store)$replace_rows("file_catalog", as.data.frame(row), "file_key")
-        priv(store)$sync_tracked_file_download(
+        store__replace_rows(
+            store,
+            "file_catalog",
+            as.data.frame(row),
+            "file_key"
+        )
+        store__sync_tracked_file_download(
+            store,
             request$file_key,
             path,
             artifact_id

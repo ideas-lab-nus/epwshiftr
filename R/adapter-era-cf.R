@@ -904,7 +904,7 @@ reanalysis__persist <- function(
     identities,
     overwrite = FALSE
 ) {
-    private <- priv(store)
+    private <- store__interface(store)
     plan_ids <- character()
     jobs <- list()
     for (variable in variables) {

@@ -2461,7 +2461,7 @@ shift_resolve__with_query_reporter <- function(reporter, query, phase, expr) {
     node <- if (inherits(query, "EsgQuery")) {
         query$index_node()
     } else {
-        priv(query)$index_node
+        query_result__index_node(query)
     }
     started <- as.numeric(Sys.time())
     last_response <- NULL
@@ -2525,10 +2525,15 @@ shift_resolve__with_query_reporter <- function(reporter, query, phase, expr) {
         )
         invisible(TRUE)
     }
-    query_private <- priv(query)
-    old <- query_private$progress_callback
-    query_private$progress_callback <- callback
-    on.exit(query_private$progress_callback <- old, add = TRUE)
+    if (inherits(query, "EsgQuery")) {
+        old <- query__get_progress_callback(query)
+        query__set_progress_callback(query, callback)
+        on.exit(query__set_progress_callback(query, old), add = TRUE)
+    } else {
+        old <- query_result__get_progress_callback(query)
+        query_result__set_progress_callback(query, callback)
+        on.exit(query_result__set_progress_callback(query, old), add = TRUE)
+    }
     force(expr)
 }
 # }}}

@@ -133,9 +133,7 @@ morpher__private_store <- function(store) {
     if (!inherits(store, "EsgStore")) {
         cli::cli_abort("`store` must be an {.cls EsgStore} object.")
     }
-    private <- priv(store)
-    private$check_open()
-    private
+    store__interface(store)
 }
 # }}}
 
@@ -413,54 +411,13 @@ morpher__parquet_read_many <- function(
 }
 # }}}
 
-# Persist a morphed member table via the existing store DuckDB connection using
-# zero-copy duckdb_register() and ZSTD-compressed atomic Parquet export.
+# Persist a morphed member table via the store's atomic DuckDB Parquet writer.
 # morpher__parquet_write {{{
 morpher__parquet_write <- function(store, dt, path) {
-    checkmate::assert_data_frame(dt)
-    checkmate::assert_string(path, min.chars = 1L)
-
-    conn <- morpher__private_store(store)$conn
-    path <- normalizePath(path, mustWork = FALSE, winslash = "/")
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-
-    tmp_file <- tempfile(tmpdir = dirname(path), fileext = ".parquet")
-    tmp_table <- sprintf(
-        "tmp_morph_%s",
-        substr(store__hash(path, Sys.time(), stats::runif(1L)), 1L, 16L)
-    )
-    on.exit(
-        {
-            try(
-                duckdb::duckdb_unregister(conn, tmp_table),
-                silent = TRUE
-            )
-            if (file.exists(tmp_file)) {
-                unlink(tmp_file)
-            }
-        },
-        add = TRUE
-    )
-
-    duckdb::duckdb_register(conn, tmp_table, dt)
-    ddb_exec(
-        conn,
-        sprintf(
-            "COPY %s TO %s (FORMAT PARQUET, COMPRESSION ZSTD)",
-            ddb_ident(conn, tmp_table),
-            ddb_literal(conn, tmp_file)
-        )
-    )
-
-    if (file.exists(path)) {
-        unlink(path)
+    if (!inherits(store, "EsgStore")) {
+        cli::cli_abort("`store` must be an {.cls EsgStore} object.")
     }
-    ok <- file.rename(tmp_file, path)
-    if (!isTRUE(ok)) {
-        cli::cli_abort("Failed to write Parquet file {.path {path}}.")
-    }
-
-    invisible(path)
+    store__write_parquet(store, dt = dt, path = path, overwrite = TRUE)
 }
 # }}}
 
@@ -2885,7 +2842,7 @@ EpwMorpher <- R6::R6Class(
             if (store_open) {
                 counts <- tryCatch(
                     {
-                        conn <- priv(private$store)$conn
+                        conn <- store__conn(private$store)
                         has_epw <- !is.null(private$epw_id) &&
                             !is.na(private$epw_id) &&
                             nzchar(private$epw_id)
