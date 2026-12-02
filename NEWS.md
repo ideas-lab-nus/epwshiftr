@@ -9,20 +9,22 @@
   `esgf_query()`, and related helpers) have been removed; use `shift_*()`,
   `EsgStore`, `EpwMorpher`, `EsgQuery`, and `data_node_status()` instead. Users
   who require `v0.1.4` behavior can install `v0.1.4` or use the `legacy` branch
-  on GitHub. See the legacy migration vignette for a step-by-step mapping.
+  on GitHub. See the legacy migration vignette for a step-by-step mapping
+  (#103, #107, #110, #334).
 
 * Removed the `eplusr`, `psychrolib`, `units`, `fst`, `future.apply`,
   `progressr`, `pingr`, `PCICt`, and `rappdirs` runtime dependencies. EPW files
   are now parsed and written directly (objects inheriting from `Epw` remain
   accepted via a dependency-free conversion), ASHRAE saturation-pressure and
   dew-point equations are implemented internally, and climate unit conversions
-  use explicit supported unit pairs.
+  use explicit supported unit pairs (#110, #126).
 
 * Updated the canonical Belcher monthly morphing implementation
   (`monthly_transform("original_morphing")`) to apply the published combined
   mean-and-diurnal-range temperature transformation using historical and future
-  `tas`, `tasmax`, and `tasmin`, and added CMIP6 precipitation (`pr`) support
-  (#122). Outputs that previously used mean-only temperature shifts will change.
+  `tas`, `tasmax`, and `tasmin`, and added CMIP6 precipitation (`pr`) support.
+  Outputs that previously used mean-only temperature shifts will change (#122,
+  #126).
 
 * Replaced the grid-extraction `nearest` count option with explicit spatial
   extraction methods: `"nearest"`, `"idw"`, `"bilinear"`, and `"mean"` (#123).
@@ -42,7 +44,8 @@
   `shift_collect()`, `shift_download()`, `shift_extract()`, `shift_morph()`,
   and `shift_epw_write()`—that carry persisted run and step lineage
   automatically. `ShiftRun` handles can be piped directly across stages, and
-  `shift_epw_write()` exports existing `ShiftOutputs` directly (#126, #334).
+  `shift_epw_write()` exports existing `ShiftOutputs` directly (#107, #126,
+  #334).
 
 * Added detached background execution, live terminal dashboards, and durable
   cross-session inspection and recovery via `shift_run()`, `shift_run_get()`,
@@ -55,7 +58,7 @@
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
   weather method/transform specification without downloading NetCDF payloads
-  (#127, #242, #268, #269).
+  (#133, #242, #269).
 
 ### ERA5 reference weather & reanalysis EPW workflows
 
@@ -76,7 +79,7 @@
     smoothing, specific-humidity state path, integrated solar/RBL/Perez
     radiation, optional `snd` scaling, optional `precipitation = "off"`, and
     recalculated EPW headers) and `"original_morphing"` (Belcher et al.), plus
-    experimental `"bws_btws"` (Eames et al. 2024) (#126, #153, #261).
+    experimental `"bws_btws"` (Eames et al. 2024) (#126, #252, #261).
   - `daily_transform()`: experimental `"epwshiftr"` (calendar-neutral circular
     daily temperature projection with `"power"` or `"btws"` hourly
     reconstruction), `"sobie_curry"`, `"ek"`, `"qm_morphing"` (Arima et al.),
@@ -97,7 +100,7 @@
   (`epw_morph_backend()`, `epw_morph_backends()`,
   `epw_morph_register_backend()`), `epw_morph_periods()`, and
   `epw_morph_result()` for lower-level resumable morphing and custom backend
-  registration (#111, #115, #290).
+  registration (#105, #111, #115, #290).
 
 ### Store, ESGF query, OPeNDAP & downloader infrastructure
 
@@ -105,53 +108,54 @@
   store managing query snapshots, dictionaries, file catalogs, downloads,
   Parquet extractions, and EPW outputs, with multi-site planning
   (`plan_regions()`, `plan_sources()`) and cross-store artifact/plan exchange
-  (#316, #318).
+  (#103, #316, #318).
 
 * Reworked ESGF discovery and dictionaries around `esg_query()` / `EsgQuery`,
   typed `EsgResult*` objects (`esg_result()`), `solr_date()` / `is.solr_date()`,
   project-aware `EsgDict` (`esgdict()`, `esgdict_check()`, `esgdict_option()`,
-  `esgdict_get_default()`, `esgdict_set_default()`), and `data_node_status()`.
+  `esgdict_get_default()`, `esgdict_set_default()`), and `data_node_status()`
+  (#100, #102).
 
 * Added `EsgDataset` and `source_pool()` for remote OPeNDAP NetCDF access
   without downloading complete files, with full CF-calendar support (`standard`,
   `gregorian`, `proleptic_gregorian`, `360_day`, `365_day`, `366_day`, and
   `julian`), explicit climatology/interval-bound handling, bounded multi-site
-  sparse reads, and automatic HTTPServer fallback recovery (#277, #278, #306,
-  #308, #317, #330).
+  sparse reads, and automatic HTTPServer fallback recovery (#101, #278, #307,
+  #309, #317, #330).
 
 * Added `Downloader` (also structured for standalone reuse via
   `standalone-downloader.R`) with resumable HTTP transfers, checksum
   verification, node health tracking, background jobs, daemon mode, and event
-  logs (#278, #315).
+  logs (#103, #278, #315).
 
 * Added raw native 2x2 neighborhood subset acquisition and recovery tools via
   `EsgResultFile$access_plan()`, `fetch_subset()`, `subset_status()`,
-  `read_subset()`, `resume_subsets()`, and `import_subset_blocks()` (#296,
-  #298, #304, #312, #321).
+  `read_subset()`, `resume_subsets()`, and `import_subset_blocks()` (#297,
+  #299, #305, #312, #321).
 
 ### Command-line interface
 
 * Added the `epwshiftr` CLI (`epwshiftr_cli()`, `install_cli()`,
   `uninstall_cli()`) with `shift`, `query`, `download`, `extract`, `morph`,
   `storage`, `esgf`, and `doctor` command groups, supporting interactive
-  dashboards, quiet/log modes, and machine-readable JSON/JSONL output (#114,
-  #255).
+  dashboards, quiet/log modes, and machine-readable JSON/JSONL output (#104,
+  #114, #255).
 
 ## Performance & reliability
 
 * Adopted `collapse` utilities across core hourly weather interpolation, daily
   temperature projection, Sobie-Curry alignment, CMIP6 availability/resolution,
   store catalog aggregation, and sparse region slicing, alongside vectorized
-  QDM/QM and solar-geometry kernels and compiled schema reuse (#334).
+  QDM/QM and solar-geometry kernels and compiled schema reuse (#295, #334).
 
 * Shared physical NetCDF reads across sites in bounded native-time windows and
   added locked, content-addressed extraction and ERA5 caches across child
-  stores (#254, #277, #278).
+  stores (#254, #278).
 
 * Strengthened source ownership, immutable acquisition lineage, and safe
   resumable HTTP GET/Range handling across ordinary and pooled store
   extraction, enabling verified offline reuse and explicit detection of missing
-  evidence or changed payloads (#334).
+  evidence or changed payloads (#330, #334).
 
 * Standardized local `mirai` worker pools on loopback TCP across platforms and
   hardened async worker retirement and Store transaction publishing (#285, #324,
@@ -165,7 +169,7 @@
 * Added a dedicated `v0.1.4` migration guide and split vignettes covering ESGF
   queries, dictionaries, stores, downloader usage, OPeNDAP acquisition, ERA5
   reference EPWs, EPW morphing, future EPW workflows, troubleshooting, and the
-  CLI (#121, #286).
+  CLI (#108, #121, #286).
 
 # epwshiftr 0.1.4
 
