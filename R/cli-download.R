@@ -425,7 +425,10 @@ epwshiftr_cli_download <- function(
             query_id = s$query_id,
             session_id = s$session_id,
             downloader = epwshiftr_cli_downloader(store),
-            status = shift_stage__coalesce(s$status, c("error", "cancelled")),
+            status = shift_stage__coalesce(
+                s$status,
+                STATE_DOWNLOAD_RETRYABLE_STATUSES
+            ),
             run = s$parsed$flags[["--run"]]
         ))
     }
@@ -552,14 +555,7 @@ epwshiftr_cli_download_watch_summary <- function(
     downloader,
     session_id = NULL
 ) {
-    statuses <- c(
-        "queued",
-        "downloading",
-        "done",
-        "error",
-        "cancelled",
-        "skipped"
-    )
+    statuses <- STATE_DOWNLOAD_TASK_STATUSES
     counts <- stats::setNames(integer(length(statuses)), statuses)
     if (nrow(tasks) && "status" %in% names(tasks)) {
         counts[] <- as.integer(table(factor(tasks$status, levels = statuses)))
@@ -608,12 +604,12 @@ epwshiftr_cli_download_watch_summary <- function(
         speed_bps = as.numeric(speed_bps),
         eta_seconds = as.numeric(eta_seconds),
         download_incomplete = as.integer(sum(counts[c(
-            "queued",
-            "downloading",
-            "error",
-            "cancelled"
+            STATE_DOWNLOAD_ACTIVE_STATUSES,
+            STATE_DOWNLOAD_RETRYABLE_STATUSES
         )])),
-        download_retryable = as.integer(sum(counts[c("error", "cancelled")])),
+        download_retryable = as.integer(sum(counts[
+            STATE_DOWNLOAD_RETRYABLE_STATUSES
+        ])),
         last_download_session_id = epwshiftr_cli_download_last_session_id(
             tasks,
             downloader,
@@ -662,14 +658,14 @@ epwshiftr_cli_download_snapshot_active <- function(snapshot) {
             "status" %in% names(snapshot$jobs)
     ) {
         return(any(
-            snapshot$jobs$status %in% c("queued", "running", "stopping")
+            snapshot$jobs$status %in% STATE_ACTIVE_STATUSES
         ))
     }
     tasks <- snapshot$tasks
     !is.null(tasks) &&
         nrow(tasks) &&
         "status" %in% names(tasks) &&
-        any(tasks$status %in% c("queued", "downloading"))
+        any(tasks$status %in% STATE_DOWNLOAD_ACTIVE_STATUSES)
 }
 # }}}
 
@@ -682,7 +678,7 @@ epwshiftr_cli_emit_jsonl <- function(x) {
 # epwshiftr_cli_download_emit_jsonl_snapshot {{{
 epwshiftr_cli_download_emit_jsonl_snapshot <- function(snapshot) {
     emitted <- FALSE
-    at <- downloader__now()
+    at <- state__now_utc()
     emit_rows <- function(rows, type, key) {
         if (is.null(rows) || !nrow(rows)) {
             return(invisible(NULL))

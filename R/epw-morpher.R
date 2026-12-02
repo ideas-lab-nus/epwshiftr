@@ -34,7 +34,7 @@ epw_morpher <- function(
 
 # morpher__now {{{
 morpher__now <- function() {
-    as.POSIXct(Sys.time(), tz = "UTC")
+    state__now_utc()
 }
 # }}}
 
@@ -96,7 +96,7 @@ morpher__epw_output_root <- function(dir, store_path) {
 
 # morpher__hash {{{
 morpher__hash <- function(...) {
-    store__hash(...)
+    state__hash(...)
 }
 # }}}
 

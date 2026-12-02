@@ -3675,7 +3675,7 @@ shift_selection <- function(x) {
         ))
     }
     x <- shift_run_get(x)
-    if (x@meta$run$status[[1L]] %in% c("queued", "running", "stopping")) {
+    if (x@meta$run$status[[1L]] %in% STATE_ACTIVE_STATUSES) {
         cli::cli_abort("Read durable input selection after the run finishes.")
     }
     row <- x@meta$run

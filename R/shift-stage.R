@@ -1,53 +1,19 @@
-#' @include query.R store.R epw-morpher.R utils.R weather-transform.R
+#' @include state-primitives.R query.R store.R epw-morpher.R utils.R weather-transform.R
 #' @include source-reanalysis.R
 NULL
 
 # shift diagnostics
-SHIFT_DIAGNOSTIC_COLUMNS <- c(
-    "stage",
-    "severity",
-    "code",
-    "message",
-    "query_id",
-    "session_id",
-    "plan_id",
-    "summary_id",
-    "baseline_id",
-    "morph_id",
-    "case_id",
-    "variable_id",
-    "epw_field",
-    "period",
-    "month",
-    "action"
-)
+SHIFT_DIAGNOSTIC_COLUMNS <- STATE_SHIFT_DIAGNOSTIC_COLUMNS
 
 # shift_stage__diagnostics_empty {{{
 shift_stage__diagnostics_empty <- function() {
-    out <- stats::setNames(
-        rep(list(character()), length(SHIFT_DIAGNOSTIC_COLUMNS)),
-        SHIFT_DIAGNOSTIC_COLUMNS
-    )
-    data.table::as.data.table(out)
+    state__diagnostics_empty(STATE_SHIFT_DIAGNOSTIC_SCHEMA)
 }
 # }}}
 
 # shift_stage__diagnostics_normalize {{{
 shift_stage__diagnostics_normalize <- function(x = NULL) {
-    if (is.null(x)) {
-        return(shift_stage__diagnostics_empty())
-    }
-    out <- data.table::copy(data.table::as.data.table(x))
-    for (col in SHIFT_DIAGNOSTIC_COLUMNS) {
-        if (!col %in% names(out)) {
-            data.table::set(out, j = col, value = rep(NA_character_, nrow(out)))
-        }
-    }
-    out <- out[, SHIFT_DIAGNOSTIC_COLUMNS, with = FALSE]
-    for (col in SHIFT_DIAGNOSTIC_COLUMNS) {
-        data.table::set(out, j = col, value = as.character(out[[col]]))
-    }
-    out[]
+    state__diagnostics_normalize(x, STATE_SHIFT_DIAGNOSTIC_SCHEMA)
 }
 # }}}
 
@@ -60,55 +26,37 @@ shift_stage__diagnostic <- function(
     ...,
     action = NA_character_
 ) {
-    dots <- list(...)
-    row <- stats::setNames(
-        as.list(rep(NA_character_, length(SHIFT_DIAGNOSTIC_COLUMNS))),
-        SHIFT_DIAGNOSTIC_COLUMNS
+    state__diagnostic(
+        stage = stage,
+        severity = severity,
+        code = code,
+        message = message,
+        ...,
+        action = action,
+        schema = STATE_SHIFT_DIAGNOSTIC_SCHEMA
     )
-    row$stage <- stage
-    row$severity <- severity
-    row$code <- code
-    row$message <- message
-    row$action <- action
-    for (name in intersect(names(dots), SHIFT_DIAGNOSTIC_COLUMNS)) {
-        row[[name]] <- as.character(dots[[name]])
-    }
-    shift_stage__diagnostics_normalize(data.table::as.data.table(row))
 }
 # }}}
 
 # shift_stage__bind_diagnostics {{{
 shift_stage__bind_diagnostics <- function(...) {
-    parts <- list(...)
-    parts <- Filter(function(x) !is.null(x) && nrow(x), parts)
-    if (!length(parts)) {
-        return(shift_stage__diagnostics_empty())
-    }
-    shift_stage__diagnostics_normalize(data.table::rbindlist(
-        parts,
-        fill = TRUE
-    ))
+    state__bind_diagnostics(..., schema = STATE_SHIFT_DIAGNOSTIC_SCHEMA)
 }
 # }}}
 
 # shift_stage__has_errors {{{
 shift_stage__has_errors <- function(x) {
-    diagnostics <- shift_stage__diagnostics_normalize(x)
-    any(diagnostics$severity %in% "error")
+    state__diagnostics_has_errors(x, STATE_SHIFT_DIAGNOSTIC_SCHEMA)
 }
 # }}}
 
 # shift_stage__abort_diagnostics {{{
 shift_stage__abort_diagnostics <- function(diagnostics) {
-    diagnostics <- shift_stage__diagnostics_normalize(diagnostics)
-    errors <- diagnostics[diagnostics[["severity"]] %in% "error"]
-    if (!nrow(errors)) {
-        return(invisible(diagnostics))
-    }
-    cli::cli_abort(c(
-        "Blocking shift workflow diagnostic(s) were found.",
-        "x" = errors$message
-    ))
+    state__abort_diagnostics(
+        diagnostics,
+        message = "Blocking shift workflow diagnostic(s) were found.",
+        schema = STATE_SHIFT_DIAGNOSTIC_SCHEMA
+    )
 }
 # }}}
 
@@ -418,7 +366,7 @@ shift_stage__assert_stage <- function(x) {
 
 # shift_stage__coalesce {{{
 shift_stage__coalesce <- function(x, y) {
-    if (is.null(x)) y else x
+    state__coalesce(x, y)
 }
 # }}}
 
@@ -1031,7 +979,7 @@ S7::method(shift_check, ShiftDownload) <- function(
         function(store) {
             tasks <- shift_inspect__download_tasks(store, x@ids$session_id)
             failed <- if (nrow(tasks)) {
-                tasks[tasks$status %in% c("error", "cancelled")]
+                tasks[tasks$status %in% STATE_DOWNLOAD_RETRYABLE_STATUSES]
             } else {
                 data.table::data.table()
             }

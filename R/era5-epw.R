@@ -18,26 +18,21 @@ ERA_EPW_VARIABLES <- c(
 
 # Hash plain values rather than data.table pointers for cross-process reuse.
 era_epw__hash <- function(value) {
-    checksum_bytes(serialize(value, NULL, version = 2L))
+    state__hash_object(value, version = 2L)
 }
 
 # Publish metadata only after its payload has been written successfully.
 era_epw__json <- function(value, path) {
-    temporary <- tempfile("receipt-", tmpdir = dirname(path))
-    on.exit(unlink(temporary), add = TRUE)
-    jsonlite::write_json(
+    state__write_json_atomic(
         value,
-        temporary,
+        path,
         auto_unbox = TRUE,
         pretty = TRUE,
         null = "null",
-        digits = NA
+        digits = NA,
+        allow_copy = FALSE,
+        error_message = "Cannot publish reference-weather receipt {.path {path}}."
     )
-    if (!file.rename(temporary, path)) {
-        cli::cli_abort(
-            "Cannot publish reference-weather receipt {.path {path}}."
-        )
-    }
 }
 
 # Accept explicit metadata without requiring a baseline weather file.
@@ -647,7 +642,7 @@ era_epw__retrieve <- function(request, source, directory) {
             input_sha256 = identity,
             request = request,
             status = "submitting",
-            started_at = format(Sys.time(), tz = "UTC", usetz = TRUE)
+            started_at = format(state__now_utc(), tz = "UTC", usetz = TRUE)
         )
         era_epw__json(receipt, receipt_path)
         receipt$job <- cds__submit(

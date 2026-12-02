@@ -1460,8 +1460,7 @@ epwshiftr_cli_shift_config_example <- function(args) {
                 output
             ))
         }
-        dir.create(dirname(output), recursive = TRUE, showWarnings = FALSE)
-        jsonlite::write_json(
+        state__write_json_atomic(
             config,
             output,
             auto_unbox = TRUE,
@@ -2057,7 +2056,7 @@ epwshiftr_cli_shift_watch_follow <- function(
 # Keep following the coordinator while source work precedes child registration.
 # epwshiftr_cli_shift_watch_active {{{
 epwshiftr_cli_shift_watch_active <- function(snapshot) {
-    active <- c("queued", "running", "stopping")
+    active <- STATE_ACTIVE_STATUSES
     if (!is.null(snapshot$batch)) {
         return(
             snapshot$batch$status %in%

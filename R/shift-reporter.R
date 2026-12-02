@@ -955,8 +955,7 @@ ShiftReporter <- R6::R6Class(
             )
             private$touch_job(
                 force = TRUE,
-                urgent = status %in%
-                    c("completed", "partial", "failed", "cancelled")
+                urgent = status %in% STATE_TERMINAL_STATUSES
             )
             invisible(NULL)
         },

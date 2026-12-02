@@ -9,25 +9,10 @@ NULL
 ShiftBatch <- S7::new_class("ShiftBatch", parent = ShiftStage)
 # }}}
 
-SHIFT_BATCH_IDENTITY_COLS <- c(
-    "site_id",
-    "child_key",
-    "method",
-    "scale",
-    "reconstruction",
-    "model",
-    "member",
-    "grid"
-)
+SHIFT_BATCH_IDENTITY_COLS <- STATE_SHIFT_BATCH_IDENTITY_COLS
 
-SHIFT_BATCH_ACTIVE_STATUSES <- c("queued", "running", "stopping")
-SHIFT_BATCH_LIVE_STATUSES <- c(
-    "completed",
-    "queued",
-    "running",
-    "stopping",
-    "waiting"
-)
+SHIFT_BATCH_ACTIVE_STATUSES <- STATE_ACTIVE_STATUSES
+SHIFT_BATCH_LIVE_STATUSES <- STATE_LIVE_STATUSES
 
 # Read child statuses consistently without repeating vapply boilerplate.
 # shift_batch__child_statuses {{{
@@ -46,7 +31,7 @@ shift_batch__locked_read <- function(root, path, reader, timeout = 30) {
     if (!dir.exists(root)) {
         return(NULL)
     }
-    manifest_with_lock(
+    state__with_lock(
         path,
         {
             if (file.exists(path)) reader(path) else NULL
@@ -278,7 +263,7 @@ shift_batch__receipt_read <- function(batch_root, batch_id) {
         inherits(receipt, "error") ||
             !is.list(receipt) ||
             !all(required %in% names(receipt)) ||
-            !identical(receipt$version, 1L) ||
+            !identical(receipt$version, STATE_BATCH_RECEIPT_VERSION) ||
             !identical(receipt$batch_id, batch_id) ||
             !is.list(receipt$discovery) ||
             !all(
@@ -319,7 +304,7 @@ shift_batch__receipt_write <- function(x) {
         )
     })
     receipt <- list(
-        version = 1L,
+        version = STATE_BATCH_RECEIPT_VERSION,
         batch_id = x@ids$batch_id,
         discovery = x@meta$discovery,
         shared_plan = x@meta$shared_plan,
@@ -341,7 +326,7 @@ shift_batch__receipt_write <- function(x) {
     saveRDS(receipt, temporary, version = 3L, compress = FALSE)
     # Serialize before taking the lock; hold it only across publication, not
     # child execution or store access, to keep polling independent of workers.
-    manifest_with_lock(path, {
+    state__with_lock(path, {
         if (file.exists(path)) {
             unlink(path)
         }
@@ -1848,8 +1833,7 @@ shift_batch__status <- function(x, refresh = TRUE) {
     job <- shift_batch_execution__job_read(x@store_path)
     if (
         !is.null(job) &&
-            job$status %in%
-                c("queued", "running", "stopping", "cancelled")
+            job$status %in% c(STATE_ACTIVE_STATUSES, "cancelled")
     ) {
         return(job$status)
     }
@@ -1859,27 +1843,7 @@ shift_batch__status <- function(x, refresh = TRUE) {
     if (identical(job$status, "failed")) {
         return("failed")
     }
-    statuses <- shift_batch__child_statuses(x@meta$children)
-    if (!length(statuses)) {
-        return("empty")
-    }
-    if (length(unique(statuses)) == 1L) {
-        return(statuses[[1L]])
-    }
-    precedence <- c(
-        "failed",
-        "blocked",
-        "stopping",
-        "running",
-        "queued",
-        "waiting",
-        "planned",
-        "partial",
-        "cancelled",
-        "completed"
-    )
-    selected <- precedence[precedence %in% statuses]
-    if (length(selected)) selected[[1L]] else "partial"
+    state__fold_status(shift_batch__child_statuses(x@meta$children))
 }
 # }}}
 
@@ -2098,7 +2062,7 @@ shift_batch__cancel <- function(x, force = FALSE) {
     checkmate::assert_flag(force)
     job <- shift_batch__active_job(x@store_path)
     if (!is.null(job)) {
-        store_write_json_atomic(
+        state__write_json_atomic(
             list(force = force),
             file.path(
                 x@store_path,
@@ -2122,7 +2086,7 @@ shift_batch__cancel <- function(x, force = FALSE) {
             return(child)
         }
         status <- shift_status(child, refresh = TRUE)
-        if (status %in% c("completed", "partial", "failed", "cancelled")) {
+        if (status %in% STATE_TERMINAL_STATUSES) {
             return(child)
         }
         shift_cancel(child, force = force)

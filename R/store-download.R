@@ -630,7 +630,7 @@ store_download__retry_downloads <- function(
     checkmate::assert_string(session_id, null.ok = TRUE)
     checkmate::assert_subset(
         status,
-        c("error", "cancelled"),
+        STATE_DOWNLOAD_RETRYABLE_STATUSES,
         empty.ok = FALSE
     )
     checkmate::assert_flag(run)

@@ -838,7 +838,7 @@ shift_run__run_one <- function(
         existing <- shift_run__run_existing(x)
         if (!is.null(existing)) {
             status <- shift_status(existing, refresh = FALSE)
-            if (status %in% c("completed", "queued", "running", "stopping")) {
+            if (status %in% c("completed", STATE_ACTIVE_STATUSES)) {
                 return(existing)
             }
             return(shift_job__resume_one(
@@ -1258,7 +1258,11 @@ shift_run__download_metrics <- function(
     )
     total <- nrow(tasks)
     completed <- if (total) sum(tasks$status %in% c("done", "skipped")) else 0L
-    failed <- if (total) sum(tasks$status %in% c("error", "cancelled")) else 0L
+    failed <- if (total) {
+        sum(tasks$status %in% STATE_DOWNLOAD_RETRYABLE_STATUSES)
+    } else {
+        0L
+    }
     bytes_done <- if (total && "bytes_done" %in% names(tasks)) {
         sum(suppressWarnings(as.numeric(tasks$bytes_done)), na.rm = TRUE)
     } else {
@@ -3159,7 +3163,7 @@ shift_run__unwrap_stage <- function(x, expected, fn) {
     if (is.na(current_stage) || !nzchar(current_stage)) {
         current_stage <- "unknown"
     }
-    if (status %in% c("queued", "running", "stopping")) {
+    if (status %in% STATE_ACTIVE_STATUSES) {
         cli::cli_abort(c(
             "Shift run {.val {run@ids$run_id}} is currently {.val {status}} at stage {.val {current_stage}} and cannot be passed to {.fn {fn}} yet.",
             "i" = "Wait for the run to finish with {.fn shift_watch} before continuing."

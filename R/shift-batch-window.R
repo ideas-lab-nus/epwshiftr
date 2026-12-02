@@ -257,19 +257,13 @@ shift_batch_window__window_write <- function(
         list(demand_id = demand_id, file = filename, sha256 = sha)
     })
     receipt_path <- paste0(path, ".json")
-    receipt_tmp <- tempfile(pattern = "receipt-", tmpdir = dirname(path))
-    on.exit(if (file.exists(receipt_tmp)) unlink(receipt_tmp), add = TRUE)
-    jsonlite::write_json(
+    state__write_json_atomic(
         list(identity = identity, chunks = chunks),
-        receipt_tmp,
-        auto_unbox = TRUE
+        receipt_path,
+        auto_unbox = TRUE,
+        allow_copy = FALSE,
+        error_message = "Could not publish the shared acquisition receipt."
     )
-    if (!file.rename(receipt_tmp, receipt_path)) {
-        cli::cli_abort(
-            "Could not publish the shared acquisition receipt.",
-            call = NULL
-        )
-    }
     stats::setNames(
         file.path(path, vapply(chunks, `[[`, character(1L), "file")),
         vapply(chunks, `[[`, character(1L), "demand_id")
@@ -463,7 +457,7 @@ shift_batch_window__seed_consumer <- function(
     )$payload
     path <- shift_batch_window__consumer_cache_path(consumer, acquisition)
     dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    manifest_with_lock(
+    state__with_lock(
         path,
         {
             if (is.null(source_recovery__cache_read(path, acquisition))) {
@@ -534,7 +528,7 @@ shift_batch_window__window_pieces <- function(
         directory = directory,
         source_identity = identity,
         visit = function(window, active, path, identity, existing) {
-            piece <- manifest_with_lock(
+            piece <- state__with_lock(
                 path,
                 shift_batch_window__window_read(
                     path,
@@ -857,7 +851,7 @@ shift_batch_window__prefetch_acquisition <- function(
             dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
             # The receipt check and source read share one lock so concurrent
             # resumes cannot replace each other's incomplete window directory.
-            manifest_with_lock(
+            state__with_lock(
                 path,
                 {
                     cached_window <- shift_batch_window__window_read(

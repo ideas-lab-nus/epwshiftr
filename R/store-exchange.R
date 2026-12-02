@@ -3,39 +3,27 @@
 # stores under the annual owner's store root. Receivers supply local paths to
 # already synchronized, immutable Parquet artifacts inside that same root.
 
-STORE_EXCHANGE_PLAN_COLS <- strsplit(
-    "plan_id,query_id,file_key,site_id,variable_id,lon,lat,method,time_start,time_stop",
-    ",",
-    fixed = TRUE
-)[[1L]]
-STORE_EXCHANGE_FILE_COLS <- strsplit(
-    "file_key,source_id,experiment_id,variant_label,grid_label,table_id,variable_id,title,version,tracking_id,checksum,checksum_type,size",
-    ",",
-    fixed = TRUE
-)[[1L]]
+STORE_EXCHANGE_PLAN_COLS <- STATE_STORE_EXCHANGE_PLAN_COLS
+STORE_EXCHANGE_FILE_COLS <- STATE_STORE_EXCHANGE_FILE_COLS
 
 store_exchange__write_receipt <- function(receipt, path, label) {
     # Never replace a prior receipt; its SHA is a durable transfer identity.
     if (file.exists(path)) {
         cli::cli_abort("{label} receipt already exists.")
     }
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    temporary <- tempfile(tmpdir = dirname(path), fileext = ".json")
-    on.exit(unlink(temporary), add = TRUE)
-    jsonlite::write_json(
+    state__write_json_atomic(
         receipt,
-        temporary,
+        path,
         auto_unbox = FALSE,
         digits = NA,
         null = "null",
-        na = "null"
+        na = "null",
+        allow_copy = FALSE,
+        error_message = sprintf("Cannot publish %s receipt.", tolower(label))
     )
-    if (!file.rename(temporary, path)) {
-        cli::cli_abort("Cannot publish {tolower(label)} receipt.")
-    }
     list(
         path = normalizePath(path, winslash = "/"),
-        checksum = store_hash_file(path, "sha256")
+        checksum = state__checksum_file(path, "sha256")
     )
 }
 
@@ -294,8 +282,8 @@ store_exchange__export <- function(store, private, plan_id, path) {
             )
         }
         receipt <- list(
-            schema = "epwshiftr-extraction-receipt-1",
-            store_schema = STORE_SCHEMA_VERSION,
+            schema = STATE_EXTRACTION_RECEIPT_SCHEMA,
+            store_schema = STATE_STORE_SCHEMA_VERSION,
             tables = lapply(
                 list(
                     extraction_plan = plans,
@@ -370,7 +358,7 @@ store_exchange__import <- function(
             private$conn,
             path,
             checksum,
-            "epwshiftr-extraction-receipt-1",
+            STATE_EXTRACTION_RECEIPT_SCHEMA,
             tables,
             "Extraction"
         )$data
@@ -719,8 +707,8 @@ store_exchange__export_plans <- function(private, plan_id, path) {
             "sha256"
         )
         receipt <- list(
-            schema = "epwshiftr-plan-receipt-1",
-            store_schema = STORE_SCHEMA_VERSION,
+            schema = STATE_PLAN_RECEIPT_SCHEMA,
+            store_schema = STATE_STORE_SCHEMA_VERSION,
             tables = lapply(metadata, store_exchange__encode),
             query_checksums = as.list(query_sha)
         )
@@ -810,7 +798,7 @@ store_exchange__import_plans <- function(
             private$conn,
             path,
             checksum,
-            "epwshiftr-plan-receipt-1",
+            STATE_PLAN_RECEIPT_SCHEMA,
             tables,
             "Plan",
             combined = TRUE
@@ -849,18 +837,11 @@ store_exchange__import_plans <- function(
             extraction_plan = "plan_id"
         )
         columns <- list(
-            query_run = c(
-                "query_id",
-                "result_type",
-                "index_node",
-                "time_filter_start",
-                "time_filter_stop",
-                "time_filter_method"
-            ),
-            esg_file = STORE_EXCHANGE_FILE_COLS,
-            esg_query_file = c("link_id", "query_id", "file_key"),
-            file_catalog = c("query_id", STORE_EXCHANGE_FILE_COLS),
-            extraction_plan = STORE_EXCHANGE_PLAN_COLS
+            query_run = STATE_STORE_EXCHANGE_QUERY_RUN_COLS,
+            esg_file = STATE_STORE_EXCHANGE_FILE_COLS,
+            esg_query_file = STATE_STORE_EXCHANGE_QUERY_FILE_COLS,
+            file_catalog = STATE_STORE_EXCHANGE_FILE_CATALOG_COLS,
+            extraction_plan = STATE_STORE_EXCHANGE_PLAN_COLS
         )
         if (!setequal(files$file_key, data$esg_file$file_key)) {
             cli::cli_abort("Plan receipt file registry is inconsistent.")

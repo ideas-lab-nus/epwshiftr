@@ -372,9 +372,7 @@ eval_with_bang <- function(..., .env = parent.frame()) {
 
 # now {{{
 now <- function(tz = "UTC") {
-    t <- Sys.time()
-    attr(t, "tzone") <- tz
-    t
+    state__now_utc(tz = tz)
 }
 # }}}
 
@@ -671,31 +669,13 @@ store_rel_path <- function(path, root = store_dir(init = TRUE)) {
 # checksum helpers
 # checksum_file {{{
 checksum_file <- function(path, algo = "sha256") {
-    checkmate::assert_file_exists(path, access = "r")
-    checkmate::assert_choice(algo, c("md5", "sha256"))
-
-    out <- if (identical(algo, "sha256")) {
-        tools::sha256sum(path)
-    } else {
-        tools::md5sum(path)
-    }
-    unname(as.character(out))
+    state__checksum_file(path, algo = algo)
 }
 # }}}
 
 # checksum_bytes {{{
 checksum_bytes <- function(bytes, algo = "sha256") {
-    if (!is.raw(bytes)) {
-        stop("`bytes` must be a raw vector.", call. = FALSE)
-    }
-    checkmate::assert_choice(algo, c("md5", "sha256"))
-
-    out <- if (identical(algo, "sha256")) {
-        tools::sha256sum(bytes = bytes)
-    } else {
-        tools::md5sum(bytes = bytes)
-    }
-    unname(as.character(out))
+    state__checksum_bytes(bytes, algo = algo)
 }
 # }}}
 # duckdb helpers
@@ -772,23 +752,19 @@ ddb_literal <- function(conn, x) {
 # manifest_lock
 # manifest_lock_path {{{
 manifest_lock_path <- function(path) {
-    paste0(normalizePath(path, mustWork = FALSE, winslash = "/"), ".lock")
+    state__lock_path(path)
 }
 # }}}
 
 # manifest_acquire_lock {{{
 manifest_acquire_lock <- function(path, timeout = 30) {
-    # Store, batch, window and standalone-download locks share one ownership
-    # protocol so an interrupted process is recoverable at every boundary.
-    downloader__manifest_acquire_lock(path, timeout)
+    state__acquire_lock(path, timeout = timeout)
 }
 # }}}
 
 # manifest_with_lock {{{
 manifest_with_lock <- function(path, expr, timeout = 30) {
-    release <- manifest_acquire_lock(path, timeout = timeout)
-    on.exit(release(), add = TRUE)
-    force(expr)
+    state__with_lock(path, expr, timeout = timeout)
 }
 # }}}
 # write_parquet_file
@@ -879,30 +855,13 @@ mirai__start_pool <- function(n, dispatcher = TRUE, .compute, output = FALSE) {
 # store_hash_file
 # store_hash_file {{{
 store_hash_file <- function(path, algo = "sha256") {
-    checkmate::assert_file_exists(path, access = "r")
-    checkmate::assert_choice(algo, c("md5", "sha256"))
-
-    checksum_file(path, algo)
+    state__checksum_file(path, algo = algo)
 }
 # }}}
 # store_write_json_atomic
 # store_write_json_atomic {{{
 store_write_json_atomic <- function(x, path, ...) {
-    checkmate::assert_string(path, min.chars = 1L)
-    path <- store_normalize_path(path)
-
-    dir <- dirname(path)
-    if (!dir.exists(dir)) {
-        dir.create(dir, recursive = TRUE, showWarnings = FALSE)
-    }
-    # A content-addressed final name can be close to the Windows path limit.
-    tmp <- tempfile(pattern = ".epw-", tmpdir = dir)
-    on.exit(unlink(tmp, force = TRUE), add = TRUE)
-    jsonlite::write_json(x, tmp, ...)
-    if (!file.rename(tmp, path) && !file.copy(tmp, path, overwrite = TRUE)) {
-        stop("Could not publish the JSON file.", call. = FALSE)
-    }
-    path
+    state__write_json_atomic(x, path, ...)
 }
 # }}}
 # get rid of R CMD check NOTEs on global variables
