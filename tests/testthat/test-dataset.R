@@ -273,7 +273,7 @@ start_mirai_dataset_runtime <- function(workers) {
     startup_error <- NULL
     tryCatch(
         {
-            mirai__start_pool(
+            mirai_runtime__start_pool(
                 workers,
                 dispatcher = TRUE,
                 .compute = compute_profile
@@ -1767,6 +1767,89 @@ test_that("private$cancel_async_task() keeps cancelled terminal state", {
     expect_identical(private$async_state, "cancelled")
     expect_true(task$backend_released)
     expect_null(private$async_task)
+})
+# }}}
+# DatasetAsyncTask$collect() resolved callback race and legacy fallback {{{
+test_that("DatasetAsyncTask$collect() releases pool if progress_callback errors after resolution", {
+    skip_on_cran()
+    path <- dataset_test__shared_table_pair()[[1L]]
+
+    ds <- EsgDataset$new(path)
+    private <- ds$.__enclos_env__$private
+    private$urls <- character()
+    signal_file <- withr::local_tempfile()
+
+    task <- private$start_async_operation(
+        operation = "resolved callback race task",
+        handler = function(urls, nc_handles, signal_file) {
+            deadline <- proc.time()[["elapsed"]] + 5
+            while (
+                !file.exists(signal_file) &&
+                    proc.time()[["elapsed"]] < deadline
+            ) {
+                Sys.sleep(0.01)
+            }
+            42L
+        },
+        handler_args = list(signal_file = signal_file),
+        timeout = 10
+    )
+    on.exit(try(task$release_backend(), silent = TRUE), add = TRUE)
+
+    expect_error(
+        task$collect(
+            poll_interval = 0.05,
+            progress_callback = function(info) {
+                writeLines("go", signal_file)
+                deadline <- proc.time()[["elapsed"]] + 5
+                while (
+                    isTRUE(mirai::unresolved(task$mirai_obj)) &&
+                        proc.time()[["elapsed"]] < deadline
+                ) {
+                    Sys.sleep(0.01)
+                }
+                expect_false(isTRUE(mirai::unresolved(task$mirai_obj)))
+                stop("callback failure after resolution", call. = FALSE)
+            }
+        ),
+        "callback failure after resolution"
+    )
+
+    expect_true(task$backend_released)
+    expect_true(task$runtime_pool$closed)
+    expect_identical(
+        mirai::status(.compute = task$compute_profile)$connections,
+        0L
+    )
+    expect_identical(mirai::status(.compute = task$compute_profile)$daemons, 0L)
+})
+
+test_that("DatasetAsyncTask$release_backend() fallback retires legacy compute profiles cleanly", {
+    skip_on_cran()
+    pool <- mirai_runtime__open_pool(
+        n = 1L,
+        dispatcher = FALSE,
+        prefix = "epwshiftr-legacy-task",
+        bootstrap = FALSE
+    )
+    on.exit(
+        mirai_runtime__close_pool(pool, force = TRUE, quiet = TRUE),
+        add = TRUE
+    )
+
+    task <- DatasetAsyncTask$new(
+        operation = "legacy fallback check",
+        mirai_obj = mirai::mirai(TRUE, .compute = pool$profile),
+        compute_profile = pool$profile,
+        worker_process = pool$workers[[1L]],
+        runtime_pool = NULL
+    )
+    expect_true(task$collect(poll_interval = 0.05))
+
+    expect_true(task$backend_released)
+    expect_false(ps::ps_is_running(pool$workers[[1L]]$handle))
+    expect_identical(mirai::status(.compute = pool$profile)$connections, 0L)
+    expect_identical(mirai::status(.compute = pool$profile)$daemons, 0L)
 })
 # }}}
 # EsgDataset closed-dataset guards {{{

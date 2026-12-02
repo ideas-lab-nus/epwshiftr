@@ -59,6 +59,7 @@ Collate:
     'adapter-direct-model.R'
     'utils.R'
     'state-primitives.R'
+    'mirai-runtime.R'
     'source-reanalysis.R'
     'weather-pipeline.R'
     'weather-recipe.R'

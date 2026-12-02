@@ -821,37 +821,6 @@ write_parquet_file <- function(dt, path) {
     invisible(path)
 }
 # }}}
-# mirai helpers
-# mirai_error_message {{{
-mirai_error_message <- function(result) {
-    if (inherits(result, "miraiError")) {
-        message <- attr(result, "message", exact = TRUE)
-        if (is.null(message) || !nzchar(message)) {
-            message <- as.character(result)
-        }
-        return(message)
-    }
-
-    if (inherits(result, "errorValue")) {
-        code <- unclass(result)[[1L]]
-        return(sprintf("mirai worker returned error code %s", code))
-    }
-
-    ""
-}
-# }}}
-
-# Delegate pool ownership to the independently copyable downloader runtime.
-# All package callers retain the same startup and cancellation semantics.
-mirai__start_pool <- function(n, dispatcher = TRUE, .compute, output = FALSE) {
-    downloader__start_pool(
-        n,
-        dispatcher = dispatcher,
-        .compute = .compute,
-        output = output
-    )
-}
-
 # store_hash_file
 # store_hash_file {{{
 store_hash_file <- function(path, algo = "sha256") {
