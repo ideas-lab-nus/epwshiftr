@@ -54,6 +54,7 @@ Collate:
     'adapter-daily-adjusted-epw.R'
     'epw-physics.R'
     'epw-file.R'
+    'physical-units.R'
     'epw-morph-context.R'
     'weather-sequence.R'
     'adapter-direct-model.R'

@@ -119,17 +119,22 @@ temperature__to_celsius <- function(value, units) {
         len = length(value),
         any.missing = FALSE
     )
-    aliases <- vapply(units, morpher__unit_alias, character(1L))
+    aliases <- physical_units__alias(units)
+    if (anyNA(aliases)) {
+        bad <- unique(units[is.na(aliases)])
+        cli::cli_abort("Unsupported temperature unit(s): {.val {bad}}.")
+    }
     converted <- value
     for (unit in unique(aliases)) {
         index <- aliases == unit
-        result <- morpher__convert_value_checked(
+        result <- physical_units__convert_checked(
             value[index],
             unit,
-            "degC"
+            "degC",
+            variable = "tas"
         )
         if (!isTRUE(result$ok)) {
-            cli::cli_abort(result$message)
+            cli::cli_abort("{result$message}")
         }
         converted[index] <- result$value
     }
@@ -203,11 +208,7 @@ weather__normalize_climate_units <- function(
     data.table::set(out, j = "units", value = as.character(out[["units"]]))
     for (variable in intersect(variables, present)) {
         rows <- which(out[["variable_id"]] == variable)
-        aliases <- vapply(
-            out[["units"]][rows],
-            morpher__unit_alias,
-            character(1L)
-        )
+        aliases <- physical_units__alias(out[["units"]][rows])
         unique_aliases <- unique(aliases)
         if (
             isTRUE(single_unit) &&
@@ -226,20 +227,14 @@ weather__normalize_climate_units <- function(
         values <- as.numeric(out[["value"]][rows])
         for (unit in unique_aliases) {
             idx <- which(aliases == unit)
-            if (
-                identical(variable, "huss") &&
-                    unit %in% c("1", "kg/kg") &&
-                    target %in% c("1", "kg/kg")
-            ) {
-                next
-            }
-            converted <- morpher__convert_value_checked(
+            converted <- physical_units__convert_checked(
                 values[idx],
                 unit,
-                target
+                target,
+                variable = variable
             )
             if (!isTRUE(converted$ok)) {
-                cli::cli_abort(converted$message)
+                cli::cli_abort("{converted$message}")
             }
             values[idx] <- converted$value
         }

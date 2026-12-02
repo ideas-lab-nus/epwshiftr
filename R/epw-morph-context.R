@@ -2,145 +2,67 @@
 NULL
 
 # EPW morphing execution context
-# morpher__drop_units {{{
-morpher__drop_units <- function(x) {
-    as.numeric(x)
-}
-# }}}
-
-# morpher__unit_alias {{{
-morpher__unit_alias <- function(x) {
-    x <- store__chr1(x)
-    if (is.na(x) || !nzchar(x)) {
-        return(NA_character_)
-    }
-    switch(
-        x,
-        "K" = "K",
-        "kelvin" = "K",
-        "\u00b0C" = "degC",
-        "degC" = "degC",
-        "degree_Celsius" = "degC",
-        "C" = "degC",
-        "celsius" = "degC",
-        "%" = "%",
-        "percent" = "%",
-        "Pa" = "Pa",
-        "pascal" = "Pa",
-        "hPa" = "hPa",
-        "hectopascal" = "hPa",
-        "W/m2" = "W/m^2",
-        "W m-2" = "W/m^2",
-        "W h m-2" = "W/m^2",
-        "Wh/m2" = "W/m^2",
-        "Wh/m^2" = "W/m^2",
-        "m s-1" = "m/s",
-        "m/s" = "m/s",
-        "m" = "m",
-        "meter" = "m",
-        "metre" = "m",
-        "cm" = "cm",
-        "centimeter" = "cm",
-        "centimetre" = "cm",
-        "mm" = "mm",
-        "millimeter" = "mm",
-        "millimetre" = "mm",
-        "kg m-2 s-1" = "kg m-2 s-1",
-        "kg m^-2 s^-1" = "kg m-2 s-1",
-        "kg kg-1" = "kg/kg",
-        "kg kg^-1" = "kg/kg",
-        "kg/kg" = "kg/kg",
-        "1" = "1",
-        x
-    )
-}
-# }}}
-
-# morpher__convert_value {{{
-morpher__convert_value <- function(value, from, to) {
-    morpher__convert_value_checked(value, from, to)$value
-}
-# }}}
-
-# Apply one supported unit conversion to either a scalar or a complete series.
-# morpher__convert_value_checked {{{
-morpher__convert_value_checked <- function(value, from, to) {
-    value <- as.numeric(value)
-    from <- morpher__unit_alias(from)
-    to <- morpher__unit_alias(to)
-    if (
-        all(is.na(value)) ||
-            is.na(from) ||
-            is.na(to) ||
-            !nzchar(from) ||
-            !nzchar(to) ||
-            identical(from, to)
-    ) {
-        return(list(value = value, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "K") && identical(to, "degC")) {
-        return(list(value = value - 273.15, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "degC") && identical(to, "K")) {
-        return(list(value = value + 273.15, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "hPa") && identical(to, "Pa")) {
-        return(list(value = value * 100, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "Pa") && identical(to, "hPa")) {
-        return(list(value = value / 100, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "1") && identical(to, "%")) {
-        return(list(value = value * 100, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "%") && identical(to, "1")) {
-        return(list(value = value / 100, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "m") && identical(to, "cm")) {
-        return(list(value = value * 100, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "cm") && identical(to, "m")) {
-        return(list(value = value / 100, ok = TRUE, message = NA_character_))
-    }
-    list(
-        value = value,
-        ok = FALSE,
-        message = sprintf(
-            "Unsupported unit conversion from %s to %s.",
-            from,
-            to
-        )
-    )
-}
-# }}}
-
-# morpher__default_epw_units {{{
-morpher__default_epw_units <- function(field) {
-    epw_file_unit(field)
-}
-# }}}
-
 # morpher__humidity_input_si {{{
 morpher__humidity_input_si <- function(value, units, variable_id) {
-    units <- vapply(units, morpher__unit_alias, character(1L))
-    allowed <- switch(
+    spec <- switch(
         variable_id,
-        huss = c("1", "kg/kg"),
-        tas = c("K", "degC"),
-        ps = c("Pa", "hPa")
+        huss = list(allowed = c("1", "kg/kg"), target = "1"),
+        tas = list(allowed = c("K", "degC"), target = "K"),
+        ps = list(allowed = c("Pa", "hPa"), target = "Pa"),
+        cli::cli_abort(
+            "Cannot derive hurs from unsupported variable {.val {variable_id}}.",
+            class = "epwshiftr_hurs_derivation_error"
+        )
     )
-    unknown <- unique(units[is.na(units) | !units %in% allowed])
-    if (length(unknown)) {
+    aliases <- physical_units__alias(units)
+    bad <- is.na(aliases) | !aliases %in% spec$allowed
+    if (any(bad)) {
+        unknown <- unique(as.character(units)[bad])
         cli::cli_abort(
             "Cannot derive hurs from {.val {variable_id}} with unsupported unit(s): {.val {unknown}}.",
             class = "epwshiftr_hurs_derivation_error"
         )
     }
     out <- as.numeric(value)
-    if (identical(variable_id, "tas")) {
-        out[units == "degC"] <- out[units == "degC"] + 273.15
-    } else if (identical(variable_id, "ps")) {
-        out[units == "hPa"] <- out[units == "hPa"] * 100
+    if (!length(out)) {
+        return(out)
+    }
+    if (length(aliases) == 1L) {
+        res <- physical_units__convert_checked(
+            out,
+            aliases[[1L]],
+            spec$target,
+            variable = variable_id
+        )
+        if (!isTRUE(res$ok)) {
+            cli::cli_abort(
+                "{res$message}",
+                class = "epwshiftr_hurs_derivation_error"
+            )
+        }
+        return(res$value)
+    }
+    if (length(aliases) != length(out)) {
+        cli::cli_abort(
+            "Cannot derive hurs from {.val {variable_id}} because unit length does not match value length.",
+            class = "epwshiftr_hurs_derivation_error"
+        )
+    }
+    for (unit in unique(aliases)) {
+        index <- which(aliases == unit)
+        res <- physical_units__convert_checked(
+            out[index],
+            unit,
+            spec$target,
+            variable = variable_id
+        )
+        if (!isTRUE(res$ok)) {
+            cli::cli_abort(
+                "{res$message}",
+                class = "epwshiftr_hurs_derivation_error"
+            )
+        }
+        out[index] <- res$value
     }
     out
 }

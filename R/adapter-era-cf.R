@@ -374,59 +374,24 @@ era__read_netcdf <- function(path, source_variable, site) {
 }
 # }}}
 
-# Infer the interval represented by an accumulated hourly field. The first
-# sample uses the modal positive spacing because it has no preceding row.
-# era__interval_seconds {{{
-era__interval_seconds <- function(time) {
-    seconds <- diff(as.numeric(time))
-    seconds <- seconds[is.finite(seconds) & seconds > 0]
-    if (!length(seconds)) {
-        return(rep(3600, length(time)))
-    }
-    interval <- stats::median(seconds)
-    rep(interval, length(time))
-}
-# }}}
-
 # Convert one raw ERA source field to the CF-compatible units consumed by
-# existing weather method contracts.
+# existing weather method contracts. Accumulation-to-flux conversions require an
+# explicit step_seconds from the caller or source$step_seconds (never guessed).
 # era__convert_source {{{
-era__convert_source <- function(source, source_variable) {
+era__convert_source <- function(source, source_variable, step_seconds = NULL) {
     data <- data.table::copy(source$data)
-    units <- tolower(gsub("[[:space:]_]", "", source$units))
-    # The newly supported skin field also uses absolute temperature; preserve
-    # existing air/dewpoint behavior while rejecting unknown skin-temperature units.
-    if (
-        source_variable == "skt" &&
-            !units %in%
-                c("k", "kelvin", "c", "degc", "degreecelsius", "degreescelsius")
-    ) {
-        cli::cli_abort("Unknown skin-temperature units {.val {source$units}}.")
+    step_seconds <- if (is.null(step_seconds)) {
+        source$step_seconds
+    } else {
+        step_seconds
     }
-    if (source_variable %in% c("tas", "tdps", "skt")) {
-        if (units %in% c("c", "degc", "degreecelsius", "degreescelsius")) {
-            data[, value := value + 273.15]
-        }
-    } else if (source_variable %in% c("ps", "psl")) {
-        if (units %in% c("hpa", "mbar", "millibar")) {
-            data[, value := value * 100]
-        }
-    } else if (source_variable %in% c("rsds", "rlds", "fdir")) {
-        if (grepl("j", units, fixed = TRUE)) {
-            data[, value := value / era__interval_seconds(utc_time)]
-        }
-    } else if (identical(source_variable, "pr")) {
-        interval <- era__interval_seconds(data$utc_time)
-        if (units %in% c("m", "metre", "meter")) {
-            data[, value := value * 1000 / interval]
-        } else if (!grepl("s-1|/s", units)) {
-            data[, value := value / interval]
-        }
-    } else if (identical(source_variable, "clt")) {
-        if (max(data$value, na.rm = TRUE) <= 1 + sqrt(.Machine$double.eps)) {
-            data[, value := value * 100]
-        }
-    }
+    converted <- physical_units__convert_variable(
+        value = data$value,
+        units = source$units,
+        variable = source_variable,
+        step_seconds = step_seconds
+    )
+    data.table::set(data, j = "value", value = converted$value)
     data[]
 }
 # }}}
@@ -434,12 +399,23 @@ era__convert_source <- function(source, source_variable) {
 # Combine primitive ERA source fields and derive the canonical humidity and
 # wind variables required by weather transformations.
 # era__canonical_hourly {{{
-era__canonical_hourly <- function(raw, variables) {
+era__canonical_hourly <- function(raw, variables, step_seconds = 3600) {
+    step_check <- physical_units__validate_step(
+        step_seconds,
+        context = "hourly ERA normalization"
+    )
+    if (!isTRUE(step_check$ok)) {
+        cli::cli_abort("{step_check$message}")
+    }
     if ("rsdsdiff" %in% variables) {
         era__validate_diffuse_sources(raw)
     }
     converted <- lapply(names(raw), function(variable) {
-        data <- era__convert_source(raw[[variable]], variable)
+        data <- era__convert_source(
+            raw[[variable]],
+            variable,
+            step_seconds = step_check$value
+        )
         # Full ERA5 single-level radiation is labelled by interval end in
         # either energy or hourly-mean flux units. Align both representations
         # to interval starts before matching instantaneous reference fields.
@@ -563,8 +539,8 @@ era__validate_diffuse_sources <- function(raw) {
         )
     }
     for (variable in c("rsds", "fdir")) {
-        units <- tolower(gsub("[[:space:]^*]", "", raw[[variable]]$units))
-        if (!units %in% c("jm-2", "j/m2", "wm-2", "w/m2")) {
+        unit_canon <- physical_units__alias(raw[[variable]]$units)
+        if (is.na(unit_canon) || !unit_canon %in% c("J/m^2", "W/m^2")) {
             cli::cli_abort("ERA5 shortwave units must be J m-2 or W m-2.")
         }
     }

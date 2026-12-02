@@ -468,50 +468,45 @@ era_epw__normalize <- function(bundle) {
         finite = TRUE
     )
     grid$longitude <- reanalysis__longitude(grid$longitude)
+    era_epw_targets <- c(
+        tas = "K",
+        tdps = "K",
+        ps = "Pa",
+        uas = "m s-1",
+        vas = "m s-1",
+        rsds = "W m-2",
+        fdir = "W m-2",
+        rlds = "W m-2",
+        clt = "1",
+        pr = "mm"
+    )
+    step_seconds <- as.numeric(bundle$interval_seconds)
     for (v in ERA_EPW_VARIABLES) {
         if (!is.numeric(data[[v]])) {
             cli::cli_abort("ERA5 {.val {v}} must be numeric.")
         }
-        unit <- tolower(gsub("[[:space:]_*^()]", "", bundle$units[[v]]))
-        if (v %in% c("tas", "tdps")) {
-            if (unit %in% c("c", "degc", "degreecelsius", "degreescelsius")) {
-                data.table::set(data, j = v, value = data[[v]] + 273.15)
-            } else if (!unit %in% c("k", "kelvin")) {
-                cli::cli_abort("Unsupported temperature units for {.val {v}}.")
-            }
-        } else if (v == "ps") {
-            if (unit %in% c("hpa", "mbar")) {
-                data.table::set(data, j = v, value = data[[v]] * 100)
-            } else if (unit != "pa") {
-                cli::cli_abort("Pressure units must be Pa or hPa.")
-            }
-        } else if (v %in% c("uas", "vas")) {
-            if (!unit %in% c("ms-1", "m/s")) {
-                cli::cli_abort("Wind units must be m/s.")
-            }
-        } else if (v %in% c("rsds", "fdir", "rlds")) {
-            if (unit %in% c("jm-2", "j/m2")) {
-                data.table::set(data, j = v, value = data[[v]] / 3600)
-            } else if (!unit %in% c("wm-2", "w/m2", "whm-2", "wh/m2")) {
-                cli::cli_abort(
-                    "Radiation units must be J/m2, Wh/m2 or hourly mean W/m2."
-                )
-            }
-        } else if (v == "clt") {
-            if (unit == "%") {
-                data.table::set(data, j = v, value = data[[v]] / 100)
-            } else if (!unit %in% c("1", "0-1")) {
-                cli::cli_abort("Cloud fraction units must be 1 or percent.")
-            }
-        } else if (v == "pr") {
-            if (unit == "m") {
-                data.table::set(data, j = v, value = data[[v]] * 1000)
-            } else if (!unit %in% c("mm", "kgm-2")) {
+        allowed_from <- if (identical(v, "pr")) {
+            c("m", "mm", "kg m-2")
+        } else {
+            NULL
+        }
+        res <- physical_units__convert_variable_checked(
+            value = data[[v]],
+            units = bundle$units[[v]],
+            variable = v,
+            to = era_epw_targets[[v]],
+            step_seconds = step_seconds,
+            allowed_from = allowed_from
+        )
+        if (!isTRUE(res$ok)) {
+            if (identical(v, "pr")) {
                 cli::cli_abort(
                     "Precipitation must be a preceding-hour depth in m or mm."
                 )
             }
+            cli::cli_abort("{res$message}")
         }
+        data.table::set(data, j = v, value = res$value)
     }
     plain <- lapply(data, function(x) {
         if (inherits(x, "POSIXct")) as.numeric(x) else x

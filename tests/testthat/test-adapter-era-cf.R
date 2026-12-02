@@ -68,8 +68,8 @@ test_that("ERA normalization closes humidity, wind, flux, and local-day fields",
     expect_true(all(canonical$data$hurs >= 0 & canonical$data$hurs <= 100))
     expect_true(all(canonical$data$huss >= 0))
 
-    rsds <- era__convert_source(raw$rsds, "rsds")
-    pr <- era__convert_source(raw$pr, "pr")
+    rsds <- era__convert_source(raw$rsds, "rsds", step_seconds = 3600)
+    pr <- era__convert_source(raw$pr, "pr", step_seconds = 3600)
     expect_equal(rsds$value, rep(1000, length(utc_time)))
     expect_equal(pr$value, rep(1e-3, length(utc_time)))
 
@@ -285,6 +285,57 @@ test_that("reanalysis identities invalidate legacy reference caches", {
     expect_identical(
         ids,
         reanalysis__identities(spec, site, "tas", c(tas = "hour"), "cds")
+    )
+})
+
+test_that("era__convert_source requires explicit step_seconds and unit metadata without guessing", {
+    utc_time <- as.POSIXct("2001-01-01 00:00:00", tz = "UTC") + 0:2 * 3600
+    make_src <- function(value, units, step_seconds = NULL) {
+        out <- list(
+            data = data.table::data.table(utc_time = utc_time, value = value),
+            units = units
+        )
+        if (!is.null(step_seconds)) {
+            out$step_seconds <- step_seconds
+        }
+        out
+    }
+
+    expect_error(
+        era__convert_source(make_src(c(3600, 7200, 10800), "J m-2"), "rsds"),
+        "step_seconds"
+    )
+    expect_error(
+        era__convert_source(make_src(c(0.0036, 0.0036, 0.0036), "m"), "pr"),
+        "step_seconds"
+    )
+
+    three_hr <- era__convert_source(
+        make_src(c(10800, 21600, 32400), "J m-2", step_seconds = 10800),
+        "rsds"
+    )
+    expect_equal(three_hr$value, c(1, 2, 3))
+
+    clt_pct <- era__convert_source(make_src(c(0.2, 0.4, 0.8), "%"), "clt")
+    expect_equal(clt_pct$value, c(0.2, 0.4, 0.8))
+
+    clt_frac <- era__convert_source(
+        make_src(c(0.2, 0.4, 0.8), "fraction"),
+        "clt"
+    )
+    expect_equal(clt_frac$value, c(20, 40, 80))
+
+    expect_error(
+        era__convert_source(make_src(c(280, 281, 282), ""), "tas"),
+        "Unknown temperature units"
+    )
+    expect_error(
+        era__convert_source(make_src(c(101325, 101325, 101325), "bad"), "ps"),
+        "Unknown pressure units"
+    )
+    expect_error(
+        era__convert_source(make_src(c(3, 4, 5), NA_character_), "uas"),
+        "Unknown wind units"
     )
 })
 
