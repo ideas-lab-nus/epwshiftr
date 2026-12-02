@@ -97,7 +97,7 @@ child plans or resumes interrupted runs independently."><meta property="og:image
   <div class="col-md-9 contents">
     <div class="page-header">
     <h1>Store-native shift workflow API</h1>
-    <small class="dont-index">Source: <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/R/shift-stage.R" class="external-link"><code>R/shift-stage.R</code></a>, <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/R/shift-export.R" class="external-link"><code>R/shift-export.R</code></a>, <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/R/shift-inspect.R" class="external-link"><code>R/shift-inspect.R</code></a>, and 5 more</small>
+    <small class="dont-index">Source: <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/R/shift-stage.R" class="external-link"><code>R/shift-stage.R</code></a>, <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/R/shift-inspect.R" class="external-link"><code>R/shift-inspect.R</code></a>, <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/R/shift-job.R" class="external-link"><code>R/shift-job.R</code></a>, and 4 more</small>
     <div class="hidden name"><code>shift_api.Rd</code></div>
     </div>
 
@@ -176,30 +176,13 @@ child plans or resumes interrupted runs independently.</p>
 <span></span>
 <span><span class="fu">shift_check</span><span class="op">(</span><span class="va">x</span>, strict <span class="op">=</span> <span class="cn">FALSE</span>, network <span class="op">=</span> <span class="cn">FALSE</span>, <span class="va">...</span><span class="op">)</span></span>
 <span></span>
-<span><span class="fu">shift_epw_export</span><span class="op">(</span></span>
-<span>  <span class="va">x</span>,</span>
-<span>  <span class="va">dir</span>,</span>
-<span>  separate <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  overwrite <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  resume <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  ui <span class="op">=</span> <span class="cn">NULL</span></span>
-<span><span class="op">)</span></span>
-<span></span>
 <span><span class="fu">shift_explain</span><span class="op">(</span><span class="va">x</span>, <span class="va">...</span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu">shift_refresh</span><span class="op">(</span><span class="va">x</span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu">shift_ids</span><span class="op">(</span><span class="va">x</span>, refresh <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_cases</span><span class="op">(</span><span class="va">x</span>, refresh <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_missing</span><span class="op">(</span><span class="va">x</span><span class="op">)</span></span>
 <span></span>
-<span><span class="fu">shift_runs</span><span class="op">(</span>store <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span>
-<span></span>
 <span><span class="fu">shift_run_get</span><span class="op">(</span><span class="va">run_id</span>, store <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu">shift_result</span><span class="op">(</span><span class="va">x</span>, store <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_logs</span><span class="op">(</span><span class="va">x</span>, store <span class="op">=</span> <span class="cn">NULL</span>, tail <span class="op">=</span> <span class="fl">100L</span><span class="op">)</span></span>
 <span></span>
@@ -216,15 +199,9 @@ child plans or resumes interrupted runs independently.</p>
 <span></span>
 <span><span class="fu">shift_diagnostics</span><span class="op">(</span><span class="va">x</span>, severity <span class="op">=</span> <span class="cn">NULL</span>, refresh <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
-<span><span class="fu">shift_store</span><span class="op">(</span><span class="va">x</span>, create <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu">shift_target</span><span class="op">(</span><span class="va">x</span><span class="op">)</span></span>
-<span></span>
 <span><span class="fu">shift_coverage</span><span class="op">(</span><span class="va">x</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_outputs</span><span class="op">(</span><span class="va">x</span>, refresh <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu">shift_artifacts</span><span class="op">(</span><span class="va">x</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_status</span><span class="op">(</span><span class="va">x</span>, refresh <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
@@ -249,17 +226,6 @@ child plans or resumes interrupted runs independently.</p>
 <span></span>
 <span><span class="fu">historical_reference</span><span class="op">(</span>years <span class="op">=</span> <span class="fl">1995</span><span class="op">:</span><span class="fl">2014</span>, period <span class="op">=</span> <span class="st">"reference"</span>, <span class="va">...</span><span class="op">)</span></span>
 <span></span>
-<span><span class="fu">shift_reference_historical</span><span class="op">(</span></span>
-<span>  <span class="va">periods</span>,</span>
-<span>  experiment <span class="op">=</span> <span class="st">"historical"</span>,</span>
-<span>  activity <span class="op">=</span> <span class="st">"CMIP"</span>,</span>
-<span>  match <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"source_id"</span>, <span class="st">"variant_label"</span>, <span class="st">"frequency"</span>, <span class="st">"table_id"</span>, <span class="st">"grid_label"</span><span class="op">)</span>,</span>
-<span>  filters <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  options <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  collect <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  extract <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>fallback <span class="op">=</span> <span class="st">"auto"</span><span class="op">)</span></span>
-<span><span class="op">)</span></span>
-<span></span>
 <span><span class="fu">shift_ui</span><span class="op">(</span></span>
 <span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"dynamic"</span>, <span class="st">"log"</span>, <span class="st">"none"</span><span class="op">)</span>,</span>
 <span>  detail <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"normal"</span>, <span class="st">"detail"</span>, <span class="st">"debug"</span><span class="op">)</span>,</span>
@@ -267,8 +233,6 @@ child plans or resumes interrupted runs independently.</p>
 <span>  refresh <span class="op">=</span> <span class="fl">0.12</span>,</span>
 <span>  heartbeat <span class="op">=</span> <span class="fl">10</span></span>
 <span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu">shift_complete</span><span class="op">(</span><span class="va">x</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_run</span><span class="op">(</span><span class="va">x</span>, background <span class="op">=</span> <span class="cn">FALSE</span>, ui <span class="op">=</span> <span class="fu">shift_ui</span><span class="op">(</span><span class="op">)</span>, <span class="va">...</span><span class="op">)</span></span>
 <span></span>
@@ -320,38 +284,6 @@ child plans or resumes interrupted runs independently.</p>
 <span>  refresh <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  extraction_method <span class="op">=</span> <span class="st">"nearest"</span>,</span>
 <span>  output_layout <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"nested"</span>, <span class="st">"flat"</span><span class="op">)</span></span>
-<span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu">shift_cmip6_scenario</span><span class="op">(</span></span>
-<span>  <span class="va">source</span>,</span>
-<span>  <span class="va">scenario</span>,</span>
-<span>  member <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  years <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  variables <span class="op">=</span> <span class="st">"recommended"</span>,</span>
-<span>  frequency <span class="op">=</span> <span class="st">"mon"</span>,</span>
-<span>  activity <span class="op">=</span> <span class="st">"ScenarioMIP"</span>,</span>
-<span>  table_id <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  grid_label <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  data_node <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  index_node <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  filters <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  options <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span></span>
-<span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu">shift_plan</span><span class="op">(</span></span>
-<span>  <span class="va">request</span>,</span>
-<span>  <span class="va">site</span>,</span>
-<span>  <span class="va">periods</span>,</span>
-<span>  <span class="va">store</span>,</span>
-<span>  <span class="va">transform</span>,</span>
-<span>  reference <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  observed_reference <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  control <span class="op">=</span> <span class="fu">shift_control</span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  collect <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  download <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  extract <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  morph <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  epw <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_epw_future</span><span class="op">(</span></span>
@@ -406,7 +338,9 @@ numeric <code>limit</code> retains the low-level meaning of pagination page size
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Additional provider-specific filters or workflow options.</p></dd>
+<dd><p>Additional provider-specific filters or workflow options. In
+<code>historical_reference()</code>, forwarded options include <code>experiment</code>,
+<code>activity</code>, <code>match</code>, <code>filters</code>, <code>options</code>, <code>collect</code>, and <code>extract</code>.</p></dd>
 
 
 <dt id="arg-downloader">downloader<a class="anchor" aria-label="anchor" href="#arg-downloader"></a></dt>
@@ -425,7 +359,7 @@ a background job. For task-level run/resume functions, whether to launch a
 detached <code>Rscript</code> worker. Single plans return a queued <code>ShiftRun</code>; batches
 return a queued <code>ShiftBatch</code> whose single coordinator shares source reads
 and starts child workflows. Both modes honor the same source-worker limit
-from <code>options(epwshiftr.mirai_workers = 4L)</code>. Use <code>shift_refresh()</code> or
+from <code>options(epwshiftr.mirai_workers = 4L)</code>. Use <code>shift_status()</code> or
 <code>shift_watch()</code> to follow source reading and newly registered child runs.</p></dd>
 
 
@@ -449,7 +383,7 @@ morphing results, or EPW outputs.</p></dd>
 
 <dt id="arg-periods">periods<a class="anchor" aria-label="anchor" href="#arg-periods"></a></dt>
 <dd><p>A period table, usually from <code><a href="epw_morph_periods.html">epw_morph_periods()</a></code>.
-<code>shift_epw_future()</code> and <code>shift_plan()</code> also accept a numeric vector of
+<code>shift_epw_future()</code> also accepts a numeric vector of
 target years; each year becomes an independently named output period.</p></dd>
 
 
@@ -515,8 +449,10 @@ plans.</p></dd>
 
 <dt id="arg-dir">dir<a class="anchor" aria-label="anchor" href="#arg-dir"></a></dt>
 <dd><p>In <code>shift_epw_future()</code>, the user-facing delivery directory. In
-<code>shift_epw_write()</code>, an output directory inside the store root; relative paths
-are resolved under the store root.</p></dd>
+<code>shift_epw_write()</code>, an output directory inside the store root when writing
+from a <code>ShiftMorphed</code> stage (relative paths are resolved under the store
+root), or the user-facing export directory when exporting an existing
+<code>ShiftOutputs</code> stage.</p></dd>
 
 
 <dt id="arg-separate">separate<a class="anchor" aria-label="anchor" href="#arg-separate"></a></dt>
@@ -566,10 +502,6 @@ stages.</p></dd>
 <dd><p>Optional diagnostic severities to keep.</p></dd>
 
 
-<dt id="arg-create">create<a class="anchor" aria-label="anchor" href="#arg-create"></a></dt>
-<dd><p>Whether to create a store when <code>x</code> is a path.</p></dd>
-
-
 <dt id="arg-follow">follow<a class="anchor" aria-label="anchor" href="#arg-follow"></a></dt>
 <dd><p>Whether to continue watching until the run reaches a terminal
 status.</p></dd>
@@ -602,40 +534,12 @@ climate data.</p></dd>
 
 
 <dt id="arg-years">years<a class="anchor" aria-label="anchor" href="#arg-years"></a></dt>
-<dd><p>Optional years used to constrain the future request time window.</p></dd>
+<dd><p>Reference years used by <code>historical_reference()</code>.</p></dd>
 
 
 <dt id="arg-period">period<a class="anchor" aria-label="anchor" href="#arg-period"></a></dt>
 <dd><p>Reference period name used when constructing periods from
 <code>years</code>.</p></dd>
-
-
-<dt id="arg-activity">activity<a class="anchor" aria-label="anchor" href="#arg-activity"></a></dt>
-<dd><p>CMIP6 activity ID. <code>shift_cmip6_scenario()</code> defaults to
-<code>"ScenarioMIP"</code> and <code>shift_reference_historical()</code> defaults to <code>"CMIP"</code>.</p></dd>
-
-
-<dt id="arg-match">match<a class="anchor" aria-label="anchor" href="#arg-match"></a></dt>
-<dd><p>File metadata fields copied from the future climate stage when
-resolving an automatic historical reference.</p></dd>
-
-
-<dt id="arg-options">options<a class="anchor" aria-label="anchor" href="#arg-options"></a></dt>
-<dd><p>Provider-specific request options. For ESGF, <code>index_node</code> and
-<code>time_filter_method</code> are recognized.</p></dd>
-
-
-<dt id="arg-collect">collect<a class="anchor" aria-label="anchor" href="#arg-collect"></a></dt>
-<dd><p>Named collection options. Historical reference collection may
-use <code>fields</code>, <code>all</code>, <code>limit</code>, <code>label</code>, and <code>time</code>; <code>shift_plan()</code> applies
-the same strict field validation to its collection stage.</p></dd>
-
-
-<dt id="arg-extract">extract<a class="anchor" aria-label="anchor" href="#arg-extract"></a></dt>
-<dd><p>Named extraction options. Historical reference extraction may
-use <code>variables</code>, <code>time</code>, <code>filters</code>, <code>method</code>, and <code>fallback</code>;
-<code>shift_plan()</code> applies the same strict field validation to its extraction
-stage.</p></dd>
 
 
 <dt id="arg-progress">progress<a class="anchor" aria-label="anchor" href="#arg-progress"></a></dt>
@@ -676,9 +580,14 @@ Values must use the selected provider's controlled vocabulary.
 In <code>shift_cmip6()</code>, an unnamed scalar <code>frequency</code> applies to every transform
 input, while a named character vector assigns one frequency to every
 source variable so <code>3hrPt</code>, <code>3hr</code>, and <code>day</code> data can be collected together.
-In <code>shift_reference_historical()</code>, <code>experiment</code> is the historical
-reference experiment filter. Values are not translated; for ESGF, use
-exact facet values such as <code>project = "CMIP6"</code> and <code>frequency = "mon"</code>.</p></dd>
+In <code>historical_reference()</code>, <code>experiment</code> (passed via <code>...</code>) is the
+historical reference experiment filter. Values are not translated; for ESGF,
+use exact facet values such as <code>project = "CMIP6"</code> and <code>frequency = "mon"</code>.</p></dd>
+
+
+<dt id="arg-options">options<a class="anchor" aria-label="anchor" href="#arg-options"></a></dt>
+<dd><p>Provider-specific request options. For ESGF, <code>index_node</code> and
+<code>time_filter_method</code> are recognized.</p></dd>
 
 
 <dt id="arg-id">id<a class="anchor" aria-label="anchor" href="#arg-id"></a></dt>
@@ -693,8 +602,7 @@ from the EPW LOCATION header when <code>epw</code> is supplied.</p></dd>
 
 <dt id="arg-epw">epw<a class="anchor" aria-label="anchor" href="#arg-epw"></a></dt>
 <dd><p>A baseline EPW path, internal <code>EpwFile</code>, or external object
-inheriting from <code>"Epw"</code> in site and task APIs; in <code>shift_plan()</code>, a named
-EPW export option list.</p></dd>
+inheriting from <code>"Epw"</code> in site and task APIs.</p></dd>
 
 
 <dt id="arg-metadata">metadata<a class="anchor" aria-label="anchor" href="#arg-metadata"></a></dt>
@@ -715,7 +623,8 @@ selects three models.</p></dd>
 
 
 <dt id="arg-member">member<a class="anchor" aria-label="anchor" href="#arg-member"></a></dt>
-<dd><p>CMIP6 variant label, for example <code>"r1i1p1f1"</code>.</p></dd>
+<dd><p>Optional CMIP6 variant labels. In high-level automatic model
+discovery, <code>NULL</code> uses the required default <code>"r1i1p1f1"</code>.</p></dd>
 
 
 <dt id="arg-grid">grid<a class="anchor" aria-label="anchor" href="#arg-grid"></a></dt>
@@ -729,12 +638,16 @@ scalar pins every variable to one table; a named character vector
 overrides individual variables.</p></dd>
 
 
+<dt id="arg-activity">activity<a class="anchor" aria-label="anchor" href="#arg-activity"></a></dt>
+<dd><p>CMIP6 activity ID.</p></dd>
+
+
 <dt id="arg-index-nodes">index_nodes<a class="anchor" aria-label="anchor" href="#arg-index-nodes"></a></dt>
 <dd><p>Ordered ESGF index nodes used for failover.</p></dd>
 
 
 <dt id="arg-data-node">data_node<a class="anchor" aria-label="anchor" href="#arg-data-node"></a></dt>
-<dd><p>Optional ESGF data node filter.</p></dd>
+<dd><p>Optional ESGF data-node filter.</p></dd>
 
 
 <dt id="arg-common">common<a class="anchor" aria-label="anchor" href="#arg-common"></a></dt>
@@ -754,8 +667,7 @@ before either selection policy is applied.</p></dd>
 
 <dt id="arg-download">download<a class="anchor" aria-label="anchor" href="#arg-download"></a></dt>
 <dd><p>Source-data policy in <code>shift_control()</code> (<code>"auto"</code>,
-<code>"always"</code>, or <code>"never"</code>), or a named download-stage option list in
-<code>shift_plan()</code>.</p></dd>
+<code>"always"</code>, or <code>"never"</code>).</p></dd>
 
 
 <dt id="arg-extraction-method">extraction_method<a class="anchor" aria-label="anchor" href="#arg-extraction-method"></a></dt>
@@ -764,38 +676,6 @@ before either selection policy is applied.</p></dd>
 
 <dt id="arg-output-layout">output_layout<a class="anchor" aria-label="anchor" href="#arg-output-layout"></a></dt>
 <dd><p>Output directory layout.</p></dd>
-
-
-<dt id="arg-scenario">scenario<a class="anchor" aria-label="anchor" href="#arg-scenario"></a></dt>
-<dd><p>CMIP6 scenario experiment IDs, for example
-<code>"ssp126"</code> or <code>"ssp585"</code>.</p></dd>
-
-
-<dt id="arg-table-id">table_id<a class="anchor" aria-label="anchor" href="#arg-table-id"></a></dt>
-<dd><p>One or more CMIP6 table IDs. If <code>NULL</code>, the native table is
-inferred for each variable's <code>frequency</code>.</p></dd>
-
-
-<dt id="arg-grid-label">grid_label<a class="anchor" aria-label="anchor" href="#arg-grid-label"></a></dt>
-<dd><p>Optional CMIP6 grid label.</p></dd>
-
-
-<dt id="arg-index-node">index_node<a class="anchor" aria-label="anchor" href="#arg-index-node"></a></dt>
-<dd><p>Optional ESGF index node.</p></dd>
-
-
-<dt id="arg-request">request<a class="anchor" aria-label="anchor" href="#arg-request"></a></dt>
-<dd><p>A <code>shift_request()</code> object, commonly from
-<code>shift_cmip6_scenario()</code>.</p></dd>
-
-
-<dt id="arg-control">control<a class="anchor" aria-label="anchor" href="#arg-control"></a></dt>
-<dd><p>Workflow controls from <code>shift_control()</code>.</p></dd>
-
-
-<dt id="arg-morph">morph<a class="anchor" aria-label="anchor" href="#arg-morph"></a></dt>
-<dd><p>Named morph-stage options. Stage option lists are validated and
-cannot override task-level controls or the transform/reference inputs.</p></dd>
 
 
 <dt id="arg-sites">sites<a class="anchor" aria-label="anchor" href="#arg-sites"></a></dt>
@@ -807,11 +687,15 @@ and store directories per location, method, and model. Candidate discovery
 and bounded native reads are shared; each child owns its persisted outputs.
 Use declarative
 historical/reanalysis references. For previously extracted site-specific
-references, use <code>shift_plan()</code> with the matching site and store.</p></dd>
+references, use <code>shift_reference_from_plan()</code> with <code>shift_morph()</code>.</p></dd>
 
 
 <dt id="arg-climate">climate<a class="anchor" aria-label="anchor" href="#arg-climate"></a></dt>
 <dd><p>A complete future-climate specification from <code>shift_cmip6()</code>.</p></dd>
+
+
+<dt id="arg-control">control<a class="anchor" aria-label="anchor" href="#arg-control"></a></dt>
+<dd><p>Workflow controls from <code>shift_control()</code>.</p></dd>
 
 
 <dt id="arg-dry-run">dry_run<a class="anchor" aria-label="anchor" href="#arg-dry-run"></a></dt>

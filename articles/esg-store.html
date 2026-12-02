@@ -179,9 +179,9 @@ reproducible.</p>
 <span><span class="va">store</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgStore.html">EsgStore</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span><span class="va">store_path</span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">store</span><span class="op">$</span><span class="va">path</span></span>
-<span><span class="co">#&gt; [1] "/private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpMQQ6xU/epwshiftr-esg-store/store"</span></span>
+<span><span class="co">#&gt; [1] "/private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-esg-store/store"</span></span>
 <span><span class="va">store</span><span class="op">$</span><span class="va">manifest</span></span>
-<span><span class="co">#&gt; [1] "/private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpMQQ6xU/epwshiftr-esg-store/store/manifest.duckdb"</span></span>
+<span><span class="co">#&gt; [1] "/private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-esg-store/store/manifest.duckdb"</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/list.files.html" class="external-link">list.files</a></span><span class="op">(</span><span class="va">store</span><span class="op">$</span><span class="va">path</span>, all.files <span class="op">=</span> <span class="cn">TRUE</span>, no.. <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="co">#&gt;  [1] "dicts"               "downloads"           "extracts"</span></span>
 <span><span class="co">#&gt;  [4] "logs"                "manifest.duckdb"     "manifest.duckdb.wal"</span></span>
@@ -230,30 +230,33 @@ safe read path for ad-hoc inspection.</p>
 <span><span class="co">#&gt;  1:                     artifact</span></span>
 <span><span class="co">#&gt;  2:         epw_baseline_summary</span></span>
 <span><span class="co">#&gt;  3:          epw_climate_summary</span></span>
-<span><span class="co">#&gt;  4:             epw_morph_factor</span></span>
-<span><span class="co">#&gt;  5: epw_morph_observed_reference</span></span>
-<span><span class="co">#&gt;  6:               epw_morph_plan</span></span>
-<span><span class="co">#&gt;  7:             epw_morph_result</span></span>
-<span><span class="co">#&gt;  8:                   epw_output</span></span>
-<span><span class="co">#&gt;  9:                   epw_source</span></span>
-<span><span class="co">#&gt; 10:                     esg_file</span></span>
-<span><span class="co">#&gt; 11:                    esg_query</span></span>
-<span><span class="co">#&gt; 12:         esg_query_dependency</span></span>
-<span><span class="co">#&gt; 13:               esg_query_file</span></span>
-<span><span class="co">#&gt; 14:                esg_query_tag</span></span>
-<span><span class="co">#&gt; 15:             esg_query_update</span></span>
-<span><span class="co">#&gt; 16:        esg_query_update_file</span></span>
-<span><span class="co">#&gt; 17:       extraction_grid_source</span></span>
-<span><span class="co">#&gt; 18:              extraction_plan</span></span>
-<span><span class="co">#&gt; 19:            extraction_result</span></span>
-<span><span class="co">#&gt; 20:                 file_catalog</span></span>
-<span><span class="co">#&gt; 21:                    query_run</span></span>
-<span><span class="co">#&gt; 22:                    shift_run</span></span>
-<span><span class="co">#&gt; 23:               shift_run_case</span></span>
-<span><span class="co">#&gt; 24:              shift_run_event</span></span>
-<span><span class="co">#&gt; 25:                shift_run_job</span></span>
-<span><span class="co">#&gt; 26:               shift_run_step</span></span>
-<span><span class="co">#&gt; 27:                   store_meta</span></span>
+<span><span class="co">#&gt;  4:     epw_climate_summary_plan</span></span>
+<span><span class="co">#&gt;  5:               epw_morph_case</span></span>
+<span><span class="co">#&gt;  6:         epw_morph_diagnostic</span></span>
+<span><span class="co">#&gt;  7:             epw_morph_factor</span></span>
+<span><span class="co">#&gt;  8: epw_morph_observed_reference</span></span>
+<span><span class="co">#&gt;  9:               epw_morph_plan</span></span>
+<span><span class="co">#&gt; 10:             epw_morph_result</span></span>
+<span><span class="co">#&gt; 11:                   epw_output</span></span>
+<span><span class="co">#&gt; 12:                   epw_source</span></span>
+<span><span class="co">#&gt; 13:                     esg_file</span></span>
+<span><span class="co">#&gt; 14:                    esg_query</span></span>
+<span><span class="co">#&gt; 15:         esg_query_dependency</span></span>
+<span><span class="co">#&gt; 16:               esg_query_file</span></span>
+<span><span class="co">#&gt; 17:                esg_query_tag</span></span>
+<span><span class="co">#&gt; 18:             esg_query_update</span></span>
+<span><span class="co">#&gt; 19:        esg_query_update_file</span></span>
+<span><span class="co">#&gt; 20:       extraction_grid_source</span></span>
+<span><span class="co">#&gt; 21:              extraction_plan</span></span>
+<span><span class="co">#&gt; 22:            extraction_result</span></span>
+<span><span class="co">#&gt; 23:                 file_catalog</span></span>
+<span><span class="co">#&gt; 24:                    query_run</span></span>
+<span><span class="co">#&gt; 25:                    shift_run</span></span>
+<span><span class="co">#&gt; 26:               shift_run_case</span></span>
+<span><span class="co">#&gt; 27:              shift_run_event</span></span>
+<span><span class="co">#&gt; 28:                shift_run_job</span></span>
+<span><span class="co">#&gt; 29:               shift_run_step</span></span>
+<span><span class="co">#&gt; 30:                   store_meta</span></span>
 <span><span class="co">#&gt;                       table_name</span></span>
 <span><span class="co">#&gt;                           &lt;char&gt;</span></span></code></pre></div>
 <p>The core table families are:</p>
@@ -381,9 +384,9 @@ tagged, and used to build download plans.</p>
 <span><span class="co">#&gt; 3: 5d39c15ebf854957e1b4a8e847538e490c19236ba509df5f9b4187b4cab42a91</span></span>
 <span><span class="co">#&gt;               tag          created_at</span></span>
 <span><span class="co">#&gt;            &lt;char&gt;              &lt;POSc&gt;</span></span>
-<span><span class="co">#&gt; 1:          cmip6 2026-09-10 09:36:50</span></span>
-<span><span class="co">#&gt; 2: future-weather 2026-09-10 09:36:50</span></span>
-<span><span class="co">#&gt; 3:      singapore 2026-09-10 09:36:50</span></span>
+<span><span class="co">#&gt; 1:          cmip6 2026-11-25 07:49:13</span></span>
+<span><span class="co">#&gt; 2: future-weather 2026-11-25 07:49:13</span></span>
+<span><span class="co">#&gt; 3:      singapore 2026-11-25 07:49:13</span></span>
 <span><span class="fu">select_cols</span><span class="op">(</span><span class="va">store</span><span class="op">$</span><span class="fu">queries</span><span class="op">(</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
 <span>    <span class="st">"query_id"</span>, <span class="st">"label"</span>, <span class="st">"index_node"</span>, <span class="st">"tracked"</span>, <span class="st">"created_at"</span></span>
 <span><span class="op">)</span><span class="op">)</span></span>
@@ -392,7 +395,7 @@ tagged, and used to build download plans.</p>
 <span><span class="co">#&gt; 1: 5d39c15ebf854957e1b4a8e847538e490c19236ba509df5f9b4187b4cab42a91</span></span>
 <span><span class="co">#&gt;                    label                index_node tracked          created_at</span></span>
 <span><span class="co">#&gt;                   &lt;char&gt;                    &lt;char&gt;  &lt;lgcl&gt;              &lt;POSc&gt;</span></span>
-<span><span class="co">#&gt; 1: singapore-ssp585-amon https://esgf-data.dkrz.de    TRUE 2026-09-10 09:36:50</span></span>
+<span><span class="co">#&gt; 1: singapore-ssp585-amon https://esgf-data.dkrz.de    TRUE 2026-11-25 07:49:13</span></span>
 <span><span class="va">store</span><span class="op">$</span><span class="fu">query_tags</span><span class="op">(</span><span class="va">query_id</span><span class="op">)</span></span>
 <span><span class="co">#&gt;                                                              tag_id</span></span>
 <span><span class="co">#&gt;                                                              &lt;char&gt;</span></span>
@@ -406,9 +409,9 @@ tagged, and used to build download plans.</p>
 <span><span class="co">#&gt; 3: 5d39c15ebf854957e1b4a8e847538e490c19236ba509df5f9b4187b4cab42a91</span></span>
 <span><span class="co">#&gt;               tag          created_at</span></span>
 <span><span class="co">#&gt;            &lt;char&gt;              &lt;POSc&gt;</span></span>
-<span><span class="co">#&gt; 1:          cmip6 2026-09-10 09:36:50</span></span>
-<span><span class="co">#&gt; 2: future-weather 2026-09-10 09:36:50</span></span>
-<span><span class="co">#&gt; 3:      singapore 2026-09-10 09:36:50</span></span></code></pre></div>
+<span><span class="co">#&gt; 1:          cmip6 2026-11-25 07:49:13</span></span>
+<span><span class="co">#&gt; 2: future-weather 2026-11-25 07:49:13</span></span>
+<span><span class="co">#&gt; 3:      singapore 2026-11-25 07:49:13</span></span></code></pre></div>
 <p>The query snapshot is written under <code>queries/</code>, while the
 query identity and tracking state are recorded in the manifest.</p>
 <div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
@@ -566,7 +569,26 @@ under <code>extracts/</code>.</p>
 <span><span class="op">)</span>, n <span class="op">=</span> <span class="fl">12L</span><span class="op">)</span></span></code></pre></div>
 <p>Use <code>store$extract()</code> when you want to execute the plan.
 With <code>fallback = "auto"</code>, extraction tries OPeNDAP first and
-may fall back to local or HTTP downloads when needed.</p>
+may fall back to local or HTTP downloads when needed. This whole-file
+fallback belongs to Store extraction; native subset acquisition remains
+OPeNDAP-only and retains its requested native grid neighbourhood and
+time coordinates.</p>
+<p>Ordinary extraction and extraction through <code><a href="../reference/source_pool.html">source_pool()</a></code>
+use the same source ownership and recovery rules. Known model,
+experiment, member, table, variable, grid, and version fields must
+agree. Without a supported publisher checksum, a saved source keeps its
+catalogue record and complete HTTP endpoint. Matching same-version
+publisher content evidence can establish an eligible replica at another
+endpoint; filenames or tracking IDs alone cannot. See <a href="downloader.html#recover-interrupted-transfers">Downloader
+recovery</a> for byte continuation and actual-GET evidence.</p>
+<p><code>resume = TRUE</code> reuses complete extraction outputs after
+checking their saved source lineage and local integrity. It does not
+grant permission to append to an arbitrary download partial.
+<code>overwrite = TRUE</code> retains its output-replacement meaning.
+After checking the requested source, use it explicitly to recompute an
+affected extraction whose saved evidence or bytes were rejected.
+Recovery keeps the existing saved Downloader options and source-pool
+timeout and worker policy.</p>
 </div>
 <div class="section level2">
 <h2 id="inspect-artifacts-and-store-state">Inspect Artifacts and Store State<a class="anchor" aria-label="anchor" href="#inspect-artifacts-and-store-state"></a>
@@ -585,6 +607,27 @@ intermediates, and EPW outputs all use the same artifact table.</p>
 <p>When you have an <code>artifact_id</code>, use
 <code>artifact_path()</code> to resolve the absolute path instead of
 assembling paths by hand.</p>
+<p>Extraction artifacts preserve their original acquisition lineage,
+including the selected request, actual access target, and the exact HTTP
+transfer receipt when applicable. Source receipt generations are
+immutable. Reading an artifact checks its original saved hash and byte
+count; it does not replace that evidence with a new certificate for
+edited bytes. Local hashes and publisher checksum verification remain
+separate facts.</p>
+<p>These checks apply to the files and plans touched by the current
+request, including registered native files, extraction caches, and
+completed Parquet outputs that could otherwise return early. Complete
+saved lineage and integrity evidence support offline reuse even when the
+original source file or node is unavailable. A complete file from
+<code>store$download_files()</code> can also support offline local
+extraction when its original completed task, exact target, source owner,
+and saved GET byte evidence match; the original task and transfer
+settings are retained. Old artifacts with missing evidence, conflicting
+source ownership, or changed bytes stop reuse and identify the affected
+plan, file, artifact, or path. Rejected artifacts and prior source
+receipts remain available for inspection; <a href="esgf-troubleshooting.html#store-validation">troubleshooting</a>
+explains the next checks. Successful acquisition still does not
+establish a research case’s scientific completeness or suitability.</p>
 </div>
 <div class="section level2">
 <h2 id="maintain-storage">Maintain Storage<a class="anchor" aria-label="anchor" href="#maintain-storage"></a>

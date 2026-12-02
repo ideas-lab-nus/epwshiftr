@@ -1039,8 +1039,15 @@ port is chosen.</p></dd>
 </div>
 <div class="section">
 <h4 id="returns-17">Returns<a class="anchor" aria-label="anchor" href="#returns-17"></a></h4>
-<p>A data frame of completed task records with a
-<code>checksum_ok</code> column.</p>
+<p>A data frame of completed task records with <code>checksum_ok</code> and
+<code>integrity_evidence</code> columns. Read both together with task status:
+<code>"publisher_checksum"</code> identifies a supplied expected checksum,
+<code>"saved_transfer"</code> identifies complete saved byte-producing transfer
+evidence without a publisher checksum, and <code>"missing"</code> identifies
+absent historical evidence. Generic <code>checksum_ok</code> can be <code>TRUE</code> on
+file existence alone when neither evidence type is available. A local
+hash does not establish publisher checksum verification or authorize
+Store source adoption by itself.</p>
 </div>
 
 </div><p></p><hr><a id="method-Downloader-cleanup_tmp"></a><div class="section">

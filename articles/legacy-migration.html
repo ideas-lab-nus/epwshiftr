@@ -181,23 +181,30 @@ scenarios.</td>
 <td>Write transformed weather to EPWs in the store.</td>
 </tr>
 <tr class="even">
-<td><code>shift_export_epw()</code></td>
-<td><code><a href="../reference/shift_api.html">shift_epw_export()</a></code></td>
-<td>Export workflow EPWs, writing them first when given transformed
-weather.</td>
+<td>
+<code>shift_export_epw()</code> /
+<code>shift_epw_export()</code>
+</td>
+<td><code>shift_epw_write(..., dir = ...)</code></td>
+<td>Export workflow EPWs from <code>ShiftOutputs</code>,
+<code>ShiftMorphed</code>, or <code>ShiftRun</code>.</td>
 </tr>
 <tr class="odd">
+<td><code>shift_reanalysis_data()</code></td>
+<td><code><a href="../reference/shift_data_reanalysis.html">shift_data_reanalysis()</a></code></td>
+<td>Acquire and persist independent hourly ERA5 data.</td>
+</tr>
+<tr class="even">
 <td><code>shift_reference_plan()</code></td>
 <td><code><a href="../reference/shift_api.html">shift_reference_from_plan()</a></code></td>
 <td>Configure a reference using existing extraction plan IDs.</td>
 </tr>
 </tbody>
 </table>
-<p><code><a href="../reference/shift_api.html">shift_plan()</a></code> and
-<code><a href="../reference/shift_api.html">shift_reference_historical()</a></code> keep their names. Reference
-constructors configure inputs; EPW entry points execute generation or
-delivery. The CLI command names and persisted workflow stage names are
-unchanged.</p>
+<p>Use <code><a href="../reference/shift_api.html">historical_reference()</a></code> and
+<code><a href="../reference/shift_api.html">shift_reference_from_plan()</a></code> to configure references; EPW
+entry points execute generation or delivery. The CLI command names and
+persisted workflow stage names are unchanged.</p>
 </div>
 <div class="section level2">
 <h2 id="concept-map">Concept Map<a class="anchor" aria-label="anchor" href="#concept-map"></a>

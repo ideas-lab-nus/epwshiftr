@@ -279,8 +279,10 @@ diagnostic tables include method, model, member, and grid columns for
 downstream analysis. <code><a href="../reference/shift_summary.html">shift_summary()</a></code> groups output counts
 and optional local weather statistics by scientific identity; it does
 not rank methods.</p>
-<p>For method/model batches, save <code>shift_ids(run)$batch_id</code>
-to reopen the result in a later R session using the same store:</p>
+<p>For method/model batches, inspect
+<code>shift_history(store = store_dir(), type = "batch")</code> (or
+<code>run@ids$batch_id</code>) to reopen the result in a later R session
+using the same store:</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">batch</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_batch_get.html">shift_batch_get</a></span><span class="op">(</span><span class="va">batch_id</span>, store <span class="op">=</span> <span class="fu"><a href="../reference/store_dir.html">store_dir</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/shift_api.html">shift_watch</a></span><span class="op">(</span><span class="va">batch</span><span class="op">)</span></span>
@@ -332,10 +334,10 @@ available there and otherwise uses the complete CDS subset service. CDS
 access reads a personal access token from
 <code>ECMWF_DATASTORES_KEY</code>, <code>~/.ecmwfdatastoresrc</code>, or
 <code>~/.cdsapirc</code>; credentials are never stored in a shift plan.
-<code><a href="../reference/shift_era6.html">shift_era6()</a></code> reserves the same provider-neutral boundary
-but currently raises an explicit unavailable error, because no stable
-public ERA6 dataset endpoint exists yet. It never substitutes ERA5 under
-an ERA6 label.</p>
+Future ERA6 support is reserved behind the same provider-neutral
+boundary and currently raises an explicit unavailable error, because no
+stable public ERA6 dataset endpoint exists yet. It never substitutes
+ERA5 under an ERA6 label.</p>
 <div class="section level3">
 <h3 id="configure-and-check-cds-access">Configure and Check CDS Access<a class="anchor" aria-label="anchor" href="#configure-and-check-cds-access"></a>
 </h3>
@@ -1035,16 +1037,12 @@ sanity check before morphing.</p>
 <span><span class="va">coverage</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span><span class="va">variable_id</span>, <span class="va">complete</span>, <span class="va">status</span>, <span class="va">output_rows</span>, <span class="va">output_file_count</span><span class="op">)</span><span class="op">]</span></span></code></pre></div>
 <p>The extracted values are not stored inside the small stage object.
 They are written as partitioned Parquet files under the store and
-registered in the store manifest. <code><a href="../reference/shift_api.html">shift_artifacts()</a></code> shows
-those registered files:</p>
-<div class="sourceCode" id="cb30"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">extract_artifacts</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_artifacts</a></span><span class="op">(</span><span class="va">extracted</span><span class="op">)</span></span>
-<span><span class="va">extract_artifacts</span><span class="op">[</span><span class="va">kind</span> <span class="op">==</span> <span class="st">"extract"</span>, <span class="fu">.</span><span class="op">(</span><span class="va">kind</span>, <span class="va">role</span>, <span class="va">relative_path</span><span class="op">)</span><span class="op">]</span></span></code></pre></div>
+registered in the store manifest.</p>
 <p>Use <code><a href="../reference/shift_api.html">shift_data()</a></code> when you want to inspect the actual
 extracted table without manually finding or reading those Parquet files.
 By default it returns a preview instead of loading everything into
 memory.</p>
-<div class="sourceCode" id="cb31"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb30"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">extracted_data</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_data</a></span><span class="op">(</span></span>
 <span>    <span class="va">extracted</span>,</span>
 <span>    n <span class="op">=</span> <span class="fl">20L</span>,</span>
@@ -1071,7 +1069,7 @@ extracted historical <code>ShiftClimate</code> stage or an explicit
 reference spec such as <code>historical_reference(1995:2014)</code>. The
 same transform can be reused across sites, models, scenarios, and
 periods.</p>
-<div class="sourceCode" id="cb32"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb31"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/shift_api.html">shift_morph</a></span><span class="op">(</span></span>
 <span>    <span class="va">extracted</span>,</span>
 <span>    reference <span class="op">=</span> <span class="va">reference</span>,</span>
@@ -1079,7 +1077,7 @@ periods.</p>
 <span>    transform <span class="op">=</span> <span class="va">transform</span>,</span>
 <span>    strict <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
-<div class="sourceCode" id="cb33"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb32"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">morphed</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_morph</a></span><span class="op">(</span></span>
 <span>    <span class="va">extracted</span>,</span>
 <span>    reference <span class="op">=</span> <span class="va">reference</span>,</span>
@@ -1090,19 +1088,15 @@ periods.</p>
 <span></span>
 <span><span class="va">morphed</span></span></code></pre></div>
 <p>The <code>morphed</code> stage is still store-native. It contains
-hourly future weather data as Parquet artifacts, not EPW text files yet.
-Inspect the artifact rows when you want to see where those intermediate
-results live:</p>
-<div class="sourceCode" id="cb34"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">morph_artifacts</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_artifacts</a></span><span class="op">(</span><span class="va">morphed</span><span class="op">)</span></span>
-<span><span class="va">morph_artifacts</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span><span class="va">kind</span>, <span class="va">role</span>, <span class="va">relative_path</span><span class="op">)</span><span class="op">]</span></span></code></pre></div>
+hourly future weather data as Parquet artifacts, not EPW text files
+yet.</p>
 <p>Use the same <code><a href="../reference/shift_api.html">shift_data()</a></code> helper to preview the hourly
 morphed weather table. The metadata columns identify the morphing case;
 the weather columns are the hourly EPW-style values that will be written
 to the final EPW. The preview below omits long IDs to keep the table
 readable; include <code>case_id</code> in <code>columns</code> when you
 need to join rows back to a specific morphing case.</p>
-<div class="sourceCode" id="cb35"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb33"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">morphed_data</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_data</a></span><span class="op">(</span></span>
 <span>    <span class="va">morphed</span>,</span>
 <span>    n <span class="op">=</span> <span class="fl">24L</span>,</span>
@@ -1122,14 +1116,14 @@ the morphed hourly results. It returns a <code>ShiftOutputs</code>
 stage. The first chunk assigns the result while hiding verbose writer
 output; the second prints the stage object.</p>
 <p>For the lower-level write path and output registry, see <a href="epw-morpher.html">EpwMorpher</a>.</p>
-<div class="sourceCode" id="cb36"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb34"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">epws</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_epw_write</a></span><span class="op">(</span><span class="va">morphed</span><span class="op">)</span></span></code></pre></div>
-<div class="sourceCode" id="cb37"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb35"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">epws</span></span></code></pre></div>
 <p><code><a href="../reference/shift_api.html">shift_outputs()</a></code> lists the EPW files written by
 <code><a href="../reference/shift_api.html">shift_epw_write()</a></code>. These are the files you can pass
 directly to EnergyPlus.</p>
-<div class="sourceCode" id="cb38"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb36"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">outputs</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_outputs</a></span><span class="op">(</span><span class="va">epws</span><span class="op">)</span></span>
 <span><span class="va">outputs</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span><span class="va">path</span>, <span class="va">source_id</span>, <span class="va">experiment_id</span>, <span class="va">variant_label</span>, <span class="va">period</span><span class="op">)</span><span class="op">]</span></span></code></pre></div>
 <p><code>shift_data(epws)</code> reads the written EPW file back and
@@ -1140,7 +1134,7 @@ step. Output metadata such as <code>output_id</code>,
 <code>case_id</code>, and <code>path</code> are available in
 <code>shift_data(epws)</code>; they are omitted here so the weather
 values stay visible.</p>
-<div class="sourceCode" id="cb39"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb37"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">epw_data</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_data</a></span><span class="op">(</span></span>
 <span>    <span class="va">epws</span>,</span>
 <span>    n <span class="op">=</span> <span class="fl">24L</span>,</span>
@@ -1173,7 +1167,7 @@ first?</li>
 check. It returns a single status string so it can be used in scripts,
 reports, or simple guards. For a successful run, the sequence should end
 with an EPW stage marked <code>written</code>.</p>
-<div class="sourceCode" id="cb40"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb38"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu">data.table</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/data.table/man/data.table.html" class="external-link">data.table</a></span><span class="op">(</span></span>
 <span>    stage <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"request"</span>, <span class="st">"collect"</span>, <span class="st">"extract"</span>, <span class="st">"reference"</span>, <span class="st">"morph"</span>, <span class="st">"epw"</span><span class="op">)</span>,</span>
 <span>    status <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
@@ -1189,9 +1183,9 @@ with an EPW stage marked <code>written</code>.</p>
 <code>shift_status(epws)</code> reports that the EPW artifact is
 <code>written</code>; <code>shift_status(shift_run_get(epws))</code> is
 <code>waiting</code> because a store-local EPW can still be exported.
-Calling <code>shift_epw_export(epws, dir)</code> completes the run. If
-the store-local file is the intentional endpoint, use
-<code>shift_complete(epws)</code> instead.</p>
+Calling <code>shift_epw_write(epws, dir = dir)</code> (or piping
+<code>shift_run_get(epws) |&gt; shift_epw_write(dir = dir)</code>)
+exports the written EPW files and completes the run.</p>
 </div>
 <div class="section level3">
 <h3 id="read-diagnostics-when-something-looks-wrong">Read Diagnostics When Something Looks Wrong<a class="anchor" aria-label="anchor" href="#read-diagnostics-when-something-looks-wrong"></a>
@@ -1204,7 +1198,7 @@ manifest IDs first.</p>
 <p>For common causes and the first place to look for each class of
 failure, see <a href="esgf-troubleshooting.html">ESGF
 troubleshooting</a>.</p>
-<div class="sourceCode" id="cb41"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb39"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/shift_api.html">shift_diagnostics</a></span><span class="op">(</span><span class="va">epws</span><span class="op">)</span></span></code></pre></div>
 </div>
 <div class="section level3">
@@ -1218,7 +1212,7 @@ selection, or extraction period needs to be adjusted.</p>
 <p>Coverage problems usually originate in query selection, time
 filtering, or remote access. The <a href="esgf-troubleshooting.html">ESGF troubleshooting</a> article
 collects those checks in one place.</p>
-<div class="sourceCode" id="cb42"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb40"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">coverage</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_coverage</a></span><span class="op">(</span><span class="va">epws</span><span class="op">)</span></span>
 <span><span class="va">coverage</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span><span class="va">variable_id</span>, <span class="va">complete</span>, <span class="va">status</span>, <span class="va">output_rows</span>, <span class="va">output_file_count</span><span class="op">)</span><span class="op">]</span></span></code></pre></div>
 </div>
@@ -1230,7 +1224,7 @@ case metadata. These are the files to pass to EnergyPlus, archive with a
 simulation run, or reopen with the package’s internal EPW reader. The
 store also keeps the intermediate Parquet artifacts so the workflow can
 be inspected or reused without repeating the remote query.</p>
-<div class="sourceCode" id="cb43"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb41"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">outputs</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_outputs</a></span><span class="op">(</span><span class="va">epws</span><span class="op">)</span></span>
 <span><span class="va">outputs</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span></span>
 <span>    file <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/basename.html" class="external-link">basename</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span>,</span>
@@ -1247,8 +1241,8 @@ be inspected or reused without repeating the remote query.</p>
 for advanced users who want to inspect the lower-level
 <code>EsgStore</code>, <code>EpwMorpher</code>, or manifest tables
 directly.</p>
-<div class="sourceCode" id="cb44"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="fu"><a href="../reference/shift_api.html">shift_ids</a></span><span class="op">(</span><span class="va">epws</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<div class="sourceCode" id="cb42"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">epws</span><span class="op">@</span><span class="va">ids</span><span class="op">)</span></span></code></pre></div>
 </div>
 </div>
   </div>

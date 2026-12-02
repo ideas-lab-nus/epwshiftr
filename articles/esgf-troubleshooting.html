@@ -144,9 +144,9 @@ are meant to point to the layer that needs attention.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/shift_api.html">shift_status</a></span><span class="op">(</span><span class="va">epws</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/shift_api.html">shift_diagnostics</a></span><span class="op">(</span><span class="va">epws</span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/shift_api.html">shift_ids</a></span><span class="op">(</span><span class="va">epws</span><span class="op">)</span></span></code></pre></div>
-<p>Use <code><a href="../reference/shift_api.html">shift_ids()</a></code> only for deeper inspection. Ordinary
-scripts should rely on the stage helpers first.</p>
+<span><span class="fu"><a href="../reference/shift_history.html">shift_history</a></span><span class="op">(</span>store <span class="op">=</span> <span class="fu"><a href="../reference/store_dir.html">store_dir</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<p>Ordinary scripts should rely on the stage helpers first before
+inspecting lower-level manifest records.</p>
 </div>
 <div class="section level2">
 <h2 id="index-node-vs-data-node">Index Node vs Data Node<a class="anchor" aria-label="anchor" href="#index-node-vs-data-node"></a>
@@ -235,6 +235,13 @@ fallback from unreliable remote access.</p>
 <code>url_opendap</code>;</li>
 <li>inspect data-node history in <a href="downloader.html">Downloader</a>.</li>
 </ul>
+<p>When both OPeNDAP and HTTP fallback fail, retain both attempt
+contexts. Inspect the stage, attempted address, and original message for
+each attempt. A local read failure after download includes the actual
+HTTP producer address when it was saved; missing historical addresses
+are not inferred from catalogue URLs. These checks also apply when a
+persistent source pool performs the read. Native subset acquisition
+remains OPeNDAP-only.</p>
 </div>
 <div class="section level2">
 <h2 id="download-problems">Download Problems<a class="anchor" aria-label="anchor" href="#download-problems"></a>
@@ -242,7 +249,7 @@ fallback from unreliable remote access.</p>
 <p>Downloader state is persistent. Inspect sessions, tasks, jobs, and
 events before re-running a large download.</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">downloader</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_store</a></span><span class="op">(</span><span class="va">files_stage</span><span class="op">)</span><span class="op">$</span><span class="fu">downloader</span><span class="op">(</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="va">downloader</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgStore.html">EsgStore</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span><span class="fu"><a href="../reference/store_dir.html">store_dir</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span><span class="op">$</span><span class="fu">downloader</span><span class="op">(</span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">downloader</span><span class="op">$</span><span class="fu">sessions</span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="va">downloader</span><span class="op">$</span><span class="fu">tasks</span><span class="op">(</span>session_id <span class="op">=</span> <span class="va">session_id</span><span class="op">)</span></span>
@@ -253,6 +260,23 @@ events before re-running a large download.</p>
 <code class="sourceCode R"><span><span class="va">downloader</span><span class="op">$</span><span class="fu">retry</span><span class="op">(</span>session_id <span class="op">=</span> <span class="va">session_id</span><span class="op">)</span></span>
 <span><span class="va">downloader</span><span class="op">$</span><span class="fu">resume</span><span class="op">(</span>session_id <span class="op">=</span> <span class="va">session_id</span><span class="op">)</span></span>
 <span><span class="va">downloader</span><span class="op">$</span><span class="fu">verify</span><span class="op">(</span>session_id <span class="op">=</span> <span class="va">session_id</span><span class="op">)</span></span></code></pre></div>
+<p>Compare the task’s actual <code>transfer_request_url</code>,
+<code>transfer_final_url</code>, <code>transfer_sources</code>, and
+validator fields with the requested source. Read <code>verify()</code>’s
+<code>integrity_evidence</code> together with <code>checksum_ok</code>:
+<code>missing</code> can coexist with the generic existence-based
+<code>TRUE</code>, while <code>saved_transfer</code> checks original
+transfer bytes without claiming publisher verification.</p>
+<p>A resumable task needs a matching source owner and qualified byte
+evidence. A retained partial with neither a publisher checksum nor a
+valid original-GET strong validator is preserved, and a new transfer
+starts from zero. Invalid <code>206</code> ranges do not authorize
+appending; full <code>200</code> responses start from zero only with
+consistent content identity; <code>416</code> needs complete-file
+evidence. For <code>source_changed</code>, inspect the saved and
+requested source before retrying. Changing a catalogue label cannot
+certify the retained bytes as a new version. Saved range, piece,
+timeout, and worker settings still apply.</p>
 <p>If using the CLI:</p>
 <div class="sourceCode" id="cb8"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download watch <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
 <span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download logs <span class="at">--session</span> <span class="op">&lt;</span>session_id<span class="op">&gt;</span> --tail 100</span>
@@ -264,20 +288,66 @@ events before re-running a large download.</p>
 <p>Use store validation when local files, manifest records, or download
 layout look inconsistent.</p>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">store</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_store</a></span><span class="op">(</span><span class="va">epws</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="va">store</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgStore.html">EsgStore</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span><span class="fu"><a href="../reference/store_dir.html">store_dir</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">store</span><span class="op">$</span><span class="fu">storage_report</span><span class="op">(</span>detail <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">validation</span> <span class="op">&lt;-</span> <span class="va">store</span><span class="op">$</span><span class="fu">validate_files</span><span class="op">(</span></span>
-<span>    query_id <span class="op">=</span> <span class="fu"><a href="../reference/shift_api.html">shift_ids</a></span><span class="op">(</span><span class="va">epws</span><span class="op">)</span><span class="op">$</span><span class="va">query_id</span>,</span>
+<span>    query_id <span class="op">=</span> <span class="va">epws</span><span class="op">@</span><span class="va">ids</span><span class="op">$</span><span class="va">query_id</span>,</span>
 <span>    checksum <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>    layout <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">validation</span><span class="op">$</span><span class="va">summary</span></span>
 <span><span class="va">validation</span><span class="op">$</span><span class="va">actions</span></span></code></pre></div>
-<p>Repair and cleanup methods are preview-first. Execute only after
-reviewing actions.</p>
+<p>Extraction readback checks source lineage and local integrity for the
+requested plans and files, including native sources, extraction caches,
+and Parquet outputs. Use the affected plan, file, artifact, and path in
+the diagnostic to limit investigation:</p>
+<table class="table">
+<colgroup>
+<col width="50%">
+<col width="50%">
+</colgroup>
+<thead><tr class="header">
+<th>Diagnostic</th>
+<th>Meaning and next check</th>
+</tr></thead>
+<tbody>
+<tr class="odd">
+<td>Insufficient source or integrity evidence</td>
+<td>The old result lacks the original acquisition or byte evidence
+needed for reuse. Inspect its source receipt and Downloader
+session/task; supply verifiable source evidence or recompute the
+affected extraction.</td>
+</tr>
+<tr class="even">
+<td>Source conflict</td>
+<td>Saved ownership contradicts the selected catalogue record, endpoint,
+version, or expected checksum. Check the intended source and its
+original receipt before replacement.</td>
+</tr>
+<tr class="odd">
+<td>
+<code>source_changed</code> or retained bytes differ</td>
+<td>Source representation evidence changed, or local bytes no longer
+match their saved hash/size. Keep the rejected bytes and original
+receipt for inspection.</td>
+</tr>
+</tbody>
+</table>
+<p>Complete saved source and integrity evidence allow offline reuse
+without contacting the original node. Missing evidence while offline
+cannot be reported as verified reuse. After checking the requested
+source, explicitly rerun the affected
+<code>store$extract(plan_id = ..., overwrite = TRUE)</code> to replace
+rejected outputs through the existing conflict workflow.
+<code>resume = TRUE</code> means reuse of complete extraction outputs;
+byte-resume eligibility is checked separately.</p>
+<p>Start with the saved source, session, task, and retained artifacts.
+Deleting files, rescanning every artifact, or resetting the Store is not
+a general repair for a source conflict. Repair and cleanup methods are
+preview-first. Execute only after reviewing actions.</p>
 <div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">store</span><span class="op">$</span><span class="fu">repair_files</span><span class="op">(</span><span class="va">validation</span><span class="op">$</span><span class="va">actions</span>, dry_run <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="va">store</span><span class="op">$</span><span class="fu">cleanup_downloads</span><span class="op">(</span>scope <span class="op">=</span> <span class="st">"tmp"</span>, older_than <span class="op">=</span> <span class="fl">7</span> <span class="op">*</span> <span class="fl">24</span> <span class="op">*</span> <span class="fl">3600</span>, dry_run <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div>

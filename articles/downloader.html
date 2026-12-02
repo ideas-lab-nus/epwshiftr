@@ -193,7 +193,7 @@ configuration.</p>
 <span></span>
 <span><span class="va">downloader</span></span>
 <span><span class="va">downloader</span><span class="op">$</span><span class="va">manifest</span></span>
-<span><span class="co">#&gt; [1] "/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T//RtmpOZabcs/epwshiftr-downloader/general-downloads/manifest.duckdb"</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] "/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T//Rtmpj4lrX1/epwshiftr-downloader/general-downloads/manifest.duckdb"</span></span></code></pre></div>
 <p>The manifest stores configuration, sessions, tasks, candidate URLs,
 transfer events, background jobs, daemon state, control messages, and
 data-node history.</p>
@@ -216,12 +216,12 @@ behavior consistent.</p>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">single_path</span></span>
-<span><span class="co">#&gt; [1] "/private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/single/r-lib-actions-readme.md"</span></span>
+<span><span class="co">#&gt; [1] "/private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/single/r-lib-actions-readme.md"</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/file.info.html" class="external-link">file.info</a></span><span class="op">(</span><span class="va">single_path</span><span class="op">)</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"size"</span>, <span class="st">"mtime"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt;                                                                                                                                                 size</span></span>
-<span><span class="co">#&gt; /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/single/r-lib-actions-readme.md 8700</span></span>
+<span><span class="co">#&gt; /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/single/r-lib-actions-readme.md 8700</span></span>
 <span><span class="co">#&gt;                                                                                                                                                               mtime</span></span>
-<span><span class="co">#&gt; /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/single/r-lib-actions-readme.md 2026-09-09 10:07:15</span></span>
+<span><span class="co">#&gt; /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/single/r-lib-actions-readme.md 2026-11-25 15:49:06</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/readLines.html" class="external-link">readLines</a></span><span class="op">(</span><span class="va">single_path</span>, n <span class="op">=</span> <span class="fl">6L</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] "# GitHub Actions for the R language"</span></span>
 <span><span class="co">#&gt; [2] ""</span></span>
@@ -288,9 +288,9 @@ run.</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">downloader</span><span class="op">$</span><span class="fu">preflight</span><span class="op">(</span>plan <span class="op">=</span> <span class="va">small_plan</span><span class="op">)</span></span>
 <span><span class="co">#&gt;   task_count needs_download required_bytes size_unknown_count dest_free_bytes</span></span>
-<span><span class="co">#&gt; 1          3              3              0                  3    161362079744</span></span>
+<span><span class="co">#&gt; 1          3              3              0                  3    168099426304</span></span>
 <span><span class="co">#&gt;   tmp_free_bytes min_free_space dest_disk_ok tmp_disk_ok disk_ok</span></span>
-<span><span class="co">#&gt; 1   161362079744              0         TRUE        TRUE      NA</span></span>
+<span><span class="co">#&gt; 1   168099426304              0         TRUE        TRUE      NA</span></span>
 <span><span class="co">#&gt;   disk_would_block disk_preflight</span></span>
 <span><span class="co">#&gt; 1            FALSE           TRUE</span></span></code></pre></div>
 <p>Enqueue writes a session, tasks, and candidates to the manifest. It
@@ -303,28 +303,28 @@ does not download until <code>run()</code> is called.</p>
 <span></span>
 <span><span class="va">downloader</span><span class="op">$</span><span class="fu">sessions</span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="co">#&gt;                 session_id            label status          created_at</span></span>
-<span><span class="co">#&gt; 1 20260909-020716-1ee0db16 small-live-files queued 2026-09-09 02:07:16</span></span>
+<span><span class="co">#&gt; 1 20261125-074907-8791e260 small-live-files queued 2026-11-25 07:49:07</span></span>
 <span><span class="co">#&gt;            updated_at completed_at</span></span>
-<span><span class="co">#&gt; 1 2026-09-09 02:07:16         &lt;NA&gt;</span></span>
+<span><span class="co">#&gt; 1 2026-11-25 07:49:07         &lt;NA&gt;</span></span>
 <span><span class="fu">select_cols</span><span class="op">(</span><span class="va">downloader</span><span class="op">$</span><span class="fu">tasks</span><span class="op">(</span>session_id <span class="op">=</span> <span class="va">session_id</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
 <span>    <span class="st">"task_id"</span>, <span class="st">"logical_file_id"</span>, <span class="st">"filename"</span>, <span class="st">"status"</span>,</span>
 <span>    <span class="st">"target_path"</span>, <span class="st">"size"</span></span>
 <span><span class="op">)</span>, n <span class="op">=</span> <span class="fl">6L</span><span class="op">)</span></span>
 <span><span class="co">#&gt;                                                             task_id</span></span>
 <span><span class="co">#&gt;                                                              &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: 06960707f0e197812a907b97e912bc65f55aad1f61c3ff87eeee01544c2997b3</span></span>
-<span><span class="co">#&gt; 2: b055288e85e8b42a88a6a9d24178696c819c5dd0129cec801d53c4e779c46e0c</span></span>
-<span><span class="co">#&gt; 3: f2cbff9035506967e6fb6d6cfa06956bdc23a59932285063bf25e16f17285216</span></span>
+<span><span class="co">#&gt; 1: 06fa773e1e9fbfbeff47a1f7d80295075b463eb8cdcda75ab4894d396a6ba357</span></span>
+<span><span class="co">#&gt; 2: 4003d58438bb17387aef52d730119755b05ca899bd22af9d25ca46bff1efb9b6</span></span>
+<span><span class="co">#&gt; 3: bae34ad1dbd4062dc58797c8194632846cea87db688a1c9215a49581a156f631</span></span>
 <span><span class="co">#&gt;               logical_file_id                         filename status</span></span>
 <span><span class="co">#&gt;                        &lt;char&gt;                           &lt;char&gt; &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: r-lib-setup-r-dependencies setup-r-dependencies-action.yaml queued</span></span>
-<span><span class="co">#&gt; 2:      r-lib-check-r-package      check-r-package-action.yaml queued</span></span>
-<span><span class="co">#&gt; 3:              r-lib-setup-r               setup-r-action.yml queued</span></span>
+<span><span class="co">#&gt; 1:              r-lib-setup-r               setup-r-action.yml queued</span></span>
+<span><span class="co">#&gt; 2: r-lib-setup-r-dependencies setup-r-dependencies-action.yaml queued</span></span>
+<span><span class="co">#&gt; 3:      r-lib-check-r-package      check-r-package-action.yaml queued</span></span>
 <span><span class="co">#&gt;                                                                                                                                                target_path</span></span>
 <span><span class="co">#&gt;                                                                                                                                                     &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/setup-r-dependencies-action.yaml</span></span>
-<span><span class="co">#&gt; 2:      /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/check-r-package-action.yaml</span></span>
-<span><span class="co">#&gt; 3:               /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/setup-r-action.yml</span></span>
+<span><span class="co">#&gt; 1:               /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/setup-r-action.yml</span></span>
+<span><span class="co">#&gt; 2: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/setup-r-dependencies-action.yaml</span></span>
+<span><span class="co">#&gt; 3:      /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/check-r-package-action.yaml</span></span>
 <span><span class="co">#&gt;     size</span></span>
 <span><span class="co">#&gt;    &lt;num&gt;</span></span>
 <span><span class="co">#&gt; 1:    NA</span></span>
@@ -344,24 +344,24 @@ does not download until <code>run()</code> is called.</p>
 <span><span class="op">)</span>, n <span class="op">=</span> <span class="fl">6L</span><span class="op">)</span></span>
 <span><span class="co">#&gt;               logical_file_id                         filename status</span></span>
 <span><span class="co">#&gt;                        &lt;char&gt;                           &lt;char&gt; &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: r-lib-setup-r-dependencies setup-r-dependencies-action.yaml   done</span></span>
-<span><span class="co">#&gt; 2:      r-lib-check-r-package      check-r-package-action.yaml   done</span></span>
-<span><span class="co">#&gt; 3:              r-lib-setup-r               setup-r-action.yml   done</span></span>
+<span><span class="co">#&gt; 1:              r-lib-setup-r               setup-r-action.yml   done</span></span>
+<span><span class="co">#&gt; 2: r-lib-setup-r-dependencies setup-r-dependencies-action.yaml   done</span></span>
+<span><span class="co">#&gt; 3:      r-lib-check-r-package      check-r-package-action.yaml   done</span></span>
 <span><span class="co">#&gt;    bytes_done</span></span>
 <span><span class="co">#&gt;         &lt;num&gt;</span></span>
-<span><span class="co">#&gt; 1:      16427</span></span>
-<span><span class="co">#&gt; 2:       4031</span></span>
-<span><span class="co">#&gt; 3:       4260</span></span>
+<span><span class="co">#&gt; 1:       4260</span></span>
+<span><span class="co">#&gt; 2:      16427</span></span>
+<span><span class="co">#&gt; 3:       4073</span></span>
 <span><span class="co">#&gt;                                                                                                                                                target_path</span></span>
 <span><span class="co">#&gt;                                                                                                                                                     &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/setup-r-dependencies-action.yaml</span></span>
-<span><span class="co">#&gt; 2:      /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/check-r-package-action.yaml</span></span>
-<span><span class="co">#&gt; 3:               /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/setup-r-action.yml</span></span>
+<span><span class="co">#&gt; 1:               /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/setup-r-action.yml</span></span>
+<span><span class="co">#&gt; 2: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/setup-r-dependencies-action.yaml</span></span>
+<span><span class="co">#&gt; 3:      /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/check-r-package-action.yaml</span></span>
 <span><span class="co">#&gt;                                                                           selected_url</span></span>
 <span><span class="co">#&gt;                                                                                 &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: https://raw.githubusercontent.com/r-lib/actions/v2/setup-r-dependencies/action.yaml</span></span>
-<span><span class="co">#&gt; 2:      https://raw.githubusercontent.com/r-lib/actions/v2/check-r-package/action.yaml</span></span>
-<span><span class="co">#&gt; 3:               https://raw.githubusercontent.com/r-lib/actions/v2/setup-r/action.yml</span></span></code></pre></div>
+<span><span class="co">#&gt; 1:               https://raw.githubusercontent.com/r-lib/actions/v2/setup-r/action.yml</span></span>
+<span><span class="co">#&gt; 2: https://raw.githubusercontent.com/r-lib/actions/v2/setup-r-dependencies/action.yaml</span></span>
+<span><span class="co">#&gt; 3:      https://raw.githubusercontent.com/r-lib/actions/v2/check-r-package/action.yaml</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="inspect-sessions-tasks-events-and-files">Inspect Sessions, Tasks, Events, and Files<a class="anchor" aria-label="anchor" href="#inspect-sessions-tasks-events-and-files"></a>
@@ -372,9 +372,9 @@ was selected.</p>
 <div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">downloader</span><span class="op">$</span><span class="fu">sessions</span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="co">#&gt;                 session_id            label status          created_at</span></span>
-<span><span class="co">#&gt; 1 20260909-020716-1ee0db16 small-live-files   done 2026-09-09 02:07:16</span></span>
+<span><span class="co">#&gt; 1 20261125-074907-8791e260 small-live-files   done 2026-11-25 07:49:07</span></span>
 <span><span class="co">#&gt;            updated_at        completed_at</span></span>
-<span><span class="co">#&gt; 1 2026-09-09 02:07:19 2026-09-09 02:07:19</span></span>
+<span><span class="co">#&gt; 1 2026-11-25 07:49:11 2026-11-25 07:49:11</span></span>
 <span></span>
 <span><span class="fu">select_cols</span><span class="op">(</span><span class="va">downloader</span><span class="op">$</span><span class="fu">status</span><span class="op">(</span>session_id <span class="op">=</span> <span class="va">session_id</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
 <span>    <span class="st">"logical_file_id"</span>, <span class="st">"status"</span>, <span class="st">"bytes_done"</span>, <span class="st">"target_path"</span>,</span>
@@ -382,19 +382,19 @@ was selected.</p>
 <span><span class="op">)</span>, n <span class="op">=</span> <span class="fl">10L</span><span class="op">)</span></span>
 <span><span class="co">#&gt;               logical_file_id status bytes_done</span></span>
 <span><span class="co">#&gt;                        &lt;char&gt; &lt;char&gt;      &lt;num&gt;</span></span>
-<span><span class="co">#&gt; 1: r-lib-setup-r-dependencies   done      16427</span></span>
-<span><span class="co">#&gt; 2:      r-lib-check-r-package   done       4031</span></span>
-<span><span class="co">#&gt; 3:              r-lib-setup-r   done       4260</span></span>
+<span><span class="co">#&gt; 1:              r-lib-setup-r   done       4260</span></span>
+<span><span class="co">#&gt; 2: r-lib-setup-r-dependencies   done      16427</span></span>
+<span><span class="co">#&gt; 3:      r-lib-check-r-package   done       4073</span></span>
 <span><span class="co">#&gt;                                                                                                                                                target_path</span></span>
 <span><span class="co">#&gt;                                                                                                                                                     &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/setup-r-dependencies-action.yaml</span></span>
-<span><span class="co">#&gt; 2:      /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/check-r-package-action.yaml</span></span>
-<span><span class="co">#&gt; 3:               /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/setup-r-action.yml</span></span>
+<span><span class="co">#&gt; 1:               /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/setup-r-action.yml</span></span>
+<span><span class="co">#&gt; 2: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/setup-r-dependencies-action.yaml</span></span>
+<span><span class="co">#&gt; 3:      /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/check-r-package-action.yaml</span></span>
 <span><span class="co">#&gt;                                                                           selected_url</span></span>
 <span><span class="co">#&gt;                                                                                 &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: https://raw.githubusercontent.com/r-lib/actions/v2/setup-r-dependencies/action.yaml</span></span>
-<span><span class="co">#&gt; 2:      https://raw.githubusercontent.com/r-lib/actions/v2/check-r-package/action.yaml</span></span>
-<span><span class="co">#&gt; 3:               https://raw.githubusercontent.com/r-lib/actions/v2/setup-r/action.yml</span></span>
+<span><span class="co">#&gt; 1:               https://raw.githubusercontent.com/r-lib/actions/v2/setup-r/action.yml</span></span>
+<span><span class="co">#&gt; 2: https://raw.githubusercontent.com/r-lib/actions/v2/setup-r-dependencies/action.yaml</span></span>
+<span><span class="co">#&gt; 3:      https://raw.githubusercontent.com/r-lib/actions/v2/check-r-package/action.yaml</span></span>
 <span><span class="co">#&gt;    last_error</span></span>
 <span><span class="co">#&gt;        &lt;char&gt;</span></span>
 <span><span class="co">#&gt; 1:       &lt;NA&gt;</span></span>
@@ -417,56 +417,92 @@ was selected.</p>
 <span><span class="co">#&gt;                                                                                                                                                    message</span></span>
 <span><span class="co">#&gt;                                                                                                                                                     &lt;char&gt;</span></span>
 <span><span class="co">#&gt; 1:                                                                                                                              Queued 3 download task(s).</span></span>
-<span><span class="co">#&gt; 2:                                                                     https://raw.githubusercontent.com/r-lib/actions/v2/setup-r-dependencies/action.yaml</span></span>
-<span><span class="co">#&gt; 3:                                                                          https://raw.githubusercontent.com/r-lib/actions/v2/check-r-package/action.yaml</span></span>
-<span><span class="co">#&gt; 4: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/setup-r-dependencies-action.yaml</span></span>
-<span><span class="co">#&gt; 5:                                                                                   https://raw.githubusercontent.com/r-lib/actions/v2/setup-r/action.yml</span></span>
-<span><span class="co">#&gt; 6:      /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/check-r-package-action.yaml</span></span>
+<span><span class="co">#&gt; 2:                                                                                   https://raw.githubusercontent.com/r-lib/actions/v2/setup-r/action.yml</span></span>
+<span><span class="co">#&gt; 3:                                                                     https://raw.githubusercontent.com/r-lib/actions/v2/setup-r-dependencies/action.yaml</span></span>
+<span><span class="co">#&gt; 4:               /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/setup-r-action.yml</span></span>
+<span><span class="co">#&gt; 5:                                                                          https://raw.githubusercontent.com/r-lib/actions/v2/check-r-package/action.yaml</span></span>
+<span><span class="co">#&gt; 6: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/setup-r-dependencies-action.yaml</span></span>
 <span><span class="co">#&gt; 7:                                                                                                                                                    done</span></span>
-<span><span class="co">#&gt; 8:               /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/setup-r-action.yml</span></span>
+<span><span class="co">#&gt; 8:      /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/check-r-package-action.yaml</span></span>
 <span><span class="co">#&gt;                                                             task_id</span></span>
 <span><span class="co">#&gt;                                                              &lt;char&gt;</span></span>
 <span><span class="co">#&gt; 1:                                                             &lt;NA&gt;</span></span>
-<span><span class="co">#&gt; 2: 06960707f0e197812a907b97e912bc65f55aad1f61c3ff87eeee01544c2997b3</span></span>
-<span><span class="co">#&gt; 3: b055288e85e8b42a88a6a9d24178696c819c5dd0129cec801d53c4e779c46e0c</span></span>
-<span><span class="co">#&gt; 4: 06960707f0e197812a907b97e912bc65f55aad1f61c3ff87eeee01544c2997b3</span></span>
-<span><span class="co">#&gt; 5: f2cbff9035506967e6fb6d6cfa06956bdc23a59932285063bf25e16f17285216</span></span>
-<span><span class="co">#&gt; 6: b055288e85e8b42a88a6a9d24178696c819c5dd0129cec801d53c4e779c46e0c</span></span>
+<span><span class="co">#&gt; 2: 06fa773e1e9fbfbeff47a1f7d80295075b463eb8cdcda75ab4894d396a6ba357</span></span>
+<span><span class="co">#&gt; 3: 4003d58438bb17387aef52d730119755b05ca899bd22af9d25ca46bff1efb9b6</span></span>
+<span><span class="co">#&gt; 4: 06fa773e1e9fbfbeff47a1f7d80295075b463eb8cdcda75ab4894d396a6ba357</span></span>
+<span><span class="co">#&gt; 5: bae34ad1dbd4062dc58797c8194632846cea87db688a1c9215a49581a156f631</span></span>
+<span><span class="co">#&gt; 6: 4003d58438bb17387aef52d730119755b05ca899bd22af9d25ca46bff1efb9b6</span></span>
 <span><span class="co">#&gt; 7:                                                             &lt;NA&gt;</span></span>
-<span><span class="co">#&gt; 8: f2cbff9035506967e6fb6d6cfa06956bdc23a59932285063bf25e16f17285216</span></span>
+<span><span class="co">#&gt; 8: bae34ad1dbd4062dc58797c8194632846cea87db688a1c9215a49581a156f631</span></span>
 <span><span class="co">#&gt;             created_at</span></span>
 <span><span class="co">#&gt;                 &lt;POSc&gt;</span></span>
-<span><span class="co">#&gt; 1: 2026-09-09 02:07:16</span></span>
-<span><span class="co">#&gt; 2: 2026-09-09 02:07:16</span></span>
-<span><span class="co">#&gt; 3: 2026-09-09 02:07:16</span></span>
-<span><span class="co">#&gt; 4: 2026-09-09 02:07:18</span></span>
-<span><span class="co">#&gt; 5: 2026-09-09 02:07:18</span></span>
-<span><span class="co">#&gt; 6: 2026-09-09 02:07:18</span></span>
-<span><span class="co">#&gt; 7: 2026-09-09 02:07:19</span></span>
-<span><span class="co">#&gt; 8: 2026-09-09 02:07:19</span></span>
+<span><span class="co">#&gt; 1: 2026-11-25 07:49:07</span></span>
+<span><span class="co">#&gt; 2: 2026-11-25 07:49:07</span></span>
+<span><span class="co">#&gt; 3: 2026-11-25 07:49:07</span></span>
+<span><span class="co">#&gt; 4: 2026-11-25 07:49:09</span></span>
+<span><span class="co">#&gt; 5: 2026-11-25 07:49:09</span></span>
+<span><span class="co">#&gt; 6: 2026-11-25 07:49:09</span></span>
+<span><span class="co">#&gt; 7: 2026-11-25 07:49:11</span></span>
+<span><span class="co">#&gt; 8: 2026-11-25 07:49:11</span></span>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/list.files.html" class="external-link">list.files</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">download_root</span>, <span class="st">"files"</span><span class="op">)</span>, recursive <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] "batch/check-r-package-action.yaml"</span></span>
 <span><span class="co">#&gt; [2] "batch/setup-r-action.yml"</span></span>
 <span><span class="co">#&gt; [3] "batch/setup-r-dependencies-action.yaml"</span></span>
 <span><span class="co">#&gt; [4] "single/r-lib-actions-readme.md"</span></span></code></pre></div>
-<p><code>verify()</code> checks completed files. When a task has no
-checksum, successful file existence is enough. When a checksum exists,
-the recorded algorithm is used.</p>
+<p>Task rows also expose the evidence saved by the actual byte-producing
+GET: <code>transfer_request_url</code> and
+<code>transfer_final_url</code>, the response’s
+<code>transfer_etag</code> and <code>transfer_last_modified</code>, the
+accepted <code>transfer_validator_kind</code> and
+<code>transfer_validator_value</code>, and <code>transfer_sources</code>
+for contributing addresses. <code>transfer_bytes</code>,
+<code>transfer_sha256</code>, and <code>transfer_complete</code>
+describe the saved file generation. An eligible replica’s actual
+producer address can differ from the currently requested catalogue
+endpoint. A selected candidate or a successful HEAD request alone does
+not establish which response produced the retained bytes.</p>
+<p><code>verify()</code> checks completed files and returns two separate
+assessments. Read <code>integrity_evidence</code> together with
+<code>checksum_ok</code>, <code>status</code>, and
+<code>last_error</code>:</p>
+<ul>
+<li>
+<code>publisher_checksum</code>: an expected publisher checksum was
+supplied; the file must pass that checksum using the recorded
+algorithm.</li>
+<li>
+<code>saved_transfer</code>: no publisher checksum was supplied, but
+a completed byte-producing transfer saved a local hash and byte count
+for comparison.</li>
+<li>
+<code>missing</code>: neither kind of historical evidence is
+available.</li>
+</ul>
+<p>The generic <code>checksum_ok</code> result remains permissive for a
+file without a publisher checksum or saved transfer evidence: existence
+can still return <code>TRUE</code>. That result alone does not authorize
+Store source adoption. A local hash detects changes relative to saved
+bytes; it does not establish publisher checksum verification. A matching
+supported publisher checksum can also certify a complete local file
+whose historical GET is unavailable; its actual producer address remains
+missing rather than being inferred from the current catalogue URL.
+Without publisher proof, Store adoption requires the original
+byte-producing transfer evidence and actual source address.</p>
 <div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu">select_cols</span><span class="op">(</span><span class="va">downloader</span><span class="op">$</span><span class="fu">verify</span><span class="op">(</span>session_id <span class="op">=</span> <span class="va">session_id</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
-<span>    <span class="st">"logical_file_id"</span>, <span class="st">"status"</span>, <span class="st">"checksum_ok"</span>, <span class="st">"target_path"</span></span>
+<span>    <span class="st">"logical_file_id"</span>, <span class="st">"status"</span>, <span class="st">"checksum_ok"</span>, <span class="st">"integrity_evidence"</span>, <span class="st">"target_path"</span></span>
 <span><span class="op">)</span>, n <span class="op">=</span> <span class="fl">10L</span><span class="op">)</span></span>
-<span><span class="co">#&gt;               logical_file_id status checksum_ok</span></span>
-<span><span class="co">#&gt;                        &lt;char&gt; &lt;char&gt;      &lt;lgcl&gt;</span></span>
-<span><span class="co">#&gt; 1: r-lib-setup-r-dependencies   done        TRUE</span></span>
-<span><span class="co">#&gt; 2:      r-lib-check-r-package   done        TRUE</span></span>
-<span><span class="co">#&gt; 3:              r-lib-setup-r   done        TRUE</span></span>
+<span><span class="co">#&gt;               logical_file_id status checksum_ok integrity_evidence</span></span>
+<span><span class="co">#&gt;                        &lt;char&gt; &lt;char&gt;      &lt;lgcl&gt;             &lt;char&gt;</span></span>
+<span><span class="co">#&gt; 1:              r-lib-setup-r   done        TRUE     saved_transfer</span></span>
+<span><span class="co">#&gt; 2: r-lib-setup-r-dependencies   done        TRUE     saved_transfer</span></span>
+<span><span class="co">#&gt; 3:      r-lib-check-r-package   done        TRUE     saved_transfer</span></span>
 <span><span class="co">#&gt;                                                                                                                                                target_path</span></span>
 <span><span class="co">#&gt;                                                                                                                                                     &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/setup-r-dependencies-action.yaml</span></span>
-<span><span class="co">#&gt; 2:      /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/check-r-package-action.yaml</span></span>
-<span><span class="co">#&gt; 3:               /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpOZabcs/epwshiftr-downloader/general-downloads/files/batch/setup-r-action.yml</span></span>
+<span><span class="co">#&gt; 1:               /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/setup-r-action.yml</span></span>
+<span><span class="co">#&gt; 2: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/setup-r-dependencies-action.yaml</span></span>
+<span><span class="co">#&gt; 3:      /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-downloader/general-downloads/files/batch/check-r-package-action.yaml</span></span>
 <span></span>
 <span><span class="va">downloader</span><span class="op">$</span><span class="fu">cleanup_tmp</span><span class="op">(</span>all <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 0</span></span></code></pre></div>
@@ -478,6 +514,40 @@ calls are shown here without executing them:</p>
 <code class="sourceCode R"><span><span class="va">downloader</span><span class="op">$</span><span class="fu">retry</span><span class="op">(</span>session_id <span class="op">=</span> <span class="va">session_id</span><span class="op">)</span></span>
 <span><span class="va">downloader</span><span class="op">$</span><span class="fu">resume</span><span class="op">(</span>session_id <span class="op">=</span> <span class="va">session_id</span>, progress <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="va">downloader</span><span class="op">$</span><span class="fu">cancel</span><span class="op">(</span>session_id <span class="op">=</span> <span class="va">session_id</span><span class="op">)</span></span></code></pre></div>
+</div>
+<div class="section level2">
+<h2 id="recover-interrupted-transfers">Recover Interrupted Transfers<a class="anchor" aria-label="anchor" href="#recover-interrupted-transfers"></a>
+</h2>
+<p>A matching Store source request can retain its original session,
+task, and partial-file location. Without a supported publisher checksum
+(<code>md5</code> or <code>sha256</code>), source ownership requires the
+same catalogue record and full HTTP endpoint, including its query. A
+different endpoint can share a task only when same-version source
+metadata and matching publisher content evidence establish an eligible
+replica. A common filename, tracking ID, or ETag across resources is
+insufficient.</p>
+<p>Byte continuation has an additional requirement: the retained bytes
+need the expected publisher checksum or a saved strong validator from
+their original GET. Strong ETags qualify on their own resource; weak
+ETags do not. A Last-Modified value is considered only without an ETag
+and qualifies under the HTTP strong-date conditions checked against that
+response’s Date. Unsafe historical partials and their history are
+preserved while a fresh transfer starts from zero.</p>
+<p>Before appending a <code>206</code> response, Downloader checks the
+actual GET’s validator, exact byte range, total length, Content-Length,
+and encoding. Retries use the valid bytes retained on disk. When a Range
+request receives a full <code>200</code>, the full representation starts
+at byte zero and must still satisfy the fixed content identity. This
+also applies to configured segmented transfers: old pieces cannot become
+a suffix of a full response. A <code>416</code> response establishes
+completion only with matching total length and complete local integrity
+evidence; a matching file size alone is insufficient.</p>
+<p>A confirmed change in source content or its required representation
+evidence returns <code>source_changed</code> and retains the old
+evidence. Check the original source before submitting a changed source
+request. Recovery keeps saved transfer settings, including range mode
+and piece policy, and the existing timeout, worker, and concurrency
+limits.</p>
 </div>
 <div class="section level2">
 <h2 id="background-jobs-and-daemon-mode">Background Jobs and Daemon Mode<a class="anchor" aria-label="anchor" href="#background-jobs-and-daemon-mode"></a>
@@ -513,8 +583,11 @@ during documentation builds can leave local background work behind.</p>
 </h2>
 <p>ESGF File results produce downloader-ready plans with service URLs,
 candidate ranking fields, file keys, sizes, checksums, and data-node
-metadata. This live example builds an ESGF plan but does not download
-the large NetCDF files.</p>
+metadata. The following interactive examples build an ESGF plan without
+downloading the large NetCDF files. They are displayed without execution
+during precompilation because they require a reachable ESGF index node.
+The general small-file downloads and <code>verify()</code> example above
+are executed.</p>
 <div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">esgf_query</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgQuery.html">esg_query</a></span><span class="op">(</span><span class="st">"https://esgf-data.dkrz.de"</span><span class="op">)</span><span class="op">$</span></span>
 <span>    <span class="fu">activity_id</span><span class="op">(</span><span class="st">"ScenarioMIP"</span><span class="op">)</span><span class="op">$</span></span>
@@ -548,8 +621,7 @@ the large NetCDF files.</p>
 <span>    <span class="kw"><a href="https://rdrr.io/r/base/stop.html" class="external-link">stop</a></span><span class="op">(</span><span class="st">"The live ESGF query returned no File records covering 2060."</span>, call. <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
 <span><span class="op">}</span></span>
 <span></span>
-<span><span class="va">esgf_files_2060</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 1</span></span></code></pre></div>
+<span><span class="va">esgf_files_2060</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
 <div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">esgf_plan</span> <span class="op">&lt;-</span> <span class="va">esgf_files_2060</span><span class="op">$</span><span class="fu">download_plan</span><span class="op">(</span></span>
 <span>    replica <span class="op">=</span> <span class="st">"current"</span>,</span>
@@ -561,25 +633,7 @@ the large NetCDF files.</p>
 <span><span class="fu">select_cols</span><span class="op">(</span><span class="va">esgf_plan</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
 <span>    <span class="st">"logical_file_id"</span>, <span class="st">"filename"</span>, <span class="st">"service"</span>, <span class="st">"data_node"</span>,</span>
 <span>    <span class="st">"size"</span>, <span class="st">"url"</span>, <span class="st">"checksum"</span>, <span class="st">"checksum_type"</span></span>
-<span><span class="op">)</span>, n <span class="op">=</span> <span class="fl">10L</span><span class="op">)</span></span>
-<span><span class="co">#&gt;                                                                                                                        logical_file_id</span></span>
-<span><span class="co">#&gt;                                                                                                                                 &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: master:CMIP6.ScenarioMIP.MPI-M.MPI-ESM1-2-LR.ssp585.r1i1p1f1.Amon.tas.gn.tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_205501-207412.nc</span></span>
-<span><span class="co">#&gt;                                                      filename    service</span></span>
-<span><span class="co">#&gt;                                                        &lt;char&gt;     &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_205501-207412.nc HTTPServer</span></span>
-<span><span class="co">#&gt;          data_node    size</span></span>
-<span><span class="co">#&gt;             &lt;char&gt;   &lt;num&gt;</span></span>
-<span><span class="co">#&gt; 1: esgf.ceda.ac.uk 8011675</span></span>
-<span><span class="co">#&gt;                                                                                                                                                                                            url</span></span>
-<span><span class="co">#&gt;                                                                                                                                                                                         &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: https://esgf.ceda.ac.uk/thredds/fileServer/esg_cmip6/CMIP6/ScenarioMIP/MPI-M/MPI-ESM1-2-LR/ssp585/r1i1p1f1/Amon/tas/gn/v20190710/tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_205501-207412.nc</span></span>
-<span><span class="co">#&gt;                                                            checksum</span></span>
-<span><span class="co">#&gt;                                                              &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: f1419fb9621b49e5bde363dd2d79c27f63d692ff3e7a2b81a5910fb5356f3294</span></span>
-<span><span class="co">#&gt;    checksum_type</span></span>
-<span><span class="co">#&gt;           &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1:        sha256</span></span></code></pre></div>
+<span><span class="op">)</span>, n <span class="op">=</span> <span class="fl">10L</span><span class="op">)</span></span></code></pre></div>
 <p><code>probe = FALSE</code> keeps this article fast and avoids
 touching candidate URLs just to rank them. In operational runs,
 <code>probe = TRUE</code> can record latency and availability in the
@@ -618,60 +672,12 @@ store catalog.</p>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">preflight</span><span class="op">$</span><span class="va">summary</span></span>
-<span><span class="co">#&gt;                                                            query_id</span></span>
-<span><span class="co">#&gt;                                                              &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: d31b46c91e03aa9eb71ac76be90cd1dcaebc742db41b1a3485d426a8ecb82f6c</span></span>
-<span><span class="co">#&gt;                   label file_total current_count candidate_count bytes_total</span></span>
-<span><span class="co">#&gt;                  &lt;char&gt;      &lt;int&gt;         &lt;int&gt;           &lt;int&gt;       &lt;num&gt;</span></span>
-<span><span class="co">#&gt; 1: tas-ssp585-2060-plan          3             3               3    24059358</span></span>
-<span><span class="co">#&gt;    local_available needs_download no_httpserver cooldown_nodes</span></span>
-<span><span class="co">#&gt;              &lt;int&gt;          &lt;int&gt;         &lt;int&gt;          &lt;int&gt;</span></span>
-<span><span class="co">#&gt; 1:               0              3             0              0</span></span>
-<span><span class="co">#&gt;    target_path_collision_count missing_layout_field_count required_bytes</span></span>
-<span><span class="co">#&gt;                          &lt;int&gt;                      &lt;int&gt;          &lt;num&gt;</span></span>
-<span><span class="co">#&gt; 1:                           0                          0       24059358</span></span>
-<span><span class="co">#&gt;    size_unknown_count dest_free_bytes tmp_free_bytes min_free_space disk_ok</span></span>
-<span><span class="co">#&gt;                 &lt;int&gt;           &lt;num&gt;          &lt;num&gt;          &lt;num&gt;  &lt;lgcl&gt;</span></span>
-<span><span class="co">#&gt; 1:                  0    161361584128   161361584128              0    TRUE</span></span>
-<span><span class="co">#&gt;    disk_would_block disk_preflight</span></span>
-<span><span class="co">#&gt;              &lt;lgcl&gt;         &lt;lgcl&gt;</span></span>
-<span><span class="co">#&gt; 1:            FALSE           TRUE</span></span>
 <span><span class="fu">select_cols</span><span class="op">(</span><span class="va">preflight</span><span class="op">$</span><span class="va">files</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
 <span>    <span class="st">"file_key"</span>, <span class="st">"filename"</span>, <span class="st">"variable_id"</span>, <span class="st">"size"</span>, <span class="st">"local_path"</span>, <span class="st">"status"</span></span>
 <span><span class="op">)</span>, n <span class="op">=</span> <span class="fl">10L</span><span class="op">)</span></span>
-<span><span class="co">#&gt;                                                                                                                               file_key</span></span>
-<span><span class="co">#&gt;                                                                                                                                 &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: master:CMIP6.ScenarioMIP.MPI-M.MPI-ESM1-2-LR.ssp585.r1i1p1f1.Amon.tas.gn.tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_201501-203412.nc</span></span>
-<span><span class="co">#&gt; 2: master:CMIP6.ScenarioMIP.MPI-M.MPI-ESM1-2-LR.ssp585.r1i1p1f1.Amon.tas.gn.tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_203501-205412.nc</span></span>
-<span><span class="co">#&gt; 3: master:CMIP6.ScenarioMIP.MPI-M.MPI-ESM1-2-LR.ssp585.r1i1p1f1.Amon.tas.gn.tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_205501-207412.nc</span></span>
-<span><span class="co">#&gt;                                                      filename variable_id</span></span>
-<span><span class="co">#&gt;                                                        &lt;char&gt;      &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_201501-203412.nc         tas</span></span>
-<span><span class="co">#&gt; 2: tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_203501-205412.nc         tas</span></span>
-<span><span class="co">#&gt; 3: tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_205501-207412.nc         tas</span></span>
-<span><span class="co">#&gt;       size local_path  status</span></span>
-<span><span class="co">#&gt;      &lt;num&gt;     &lt;char&gt;  &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: 8025316       &lt;NA&gt; current</span></span>
-<span><span class="co">#&gt; 2: 8022367       &lt;NA&gt; current</span></span>
-<span><span class="co">#&gt; 3: 8011675       &lt;NA&gt; current</span></span>
 <span><span class="fu">select_cols</span><span class="op">(</span><span class="va">preflight</span><span class="op">$</span><span class="va">candidates</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
 <span>    <span class="st">"filename"</span>, <span class="st">"service"</span>, <span class="st">"data_node"</span>, <span class="st">"size"</span>, <span class="st">"url"</span></span>
-<span><span class="op">)</span>, n <span class="op">=</span> <span class="fl">10L</span><span class="op">)</span></span>
-<span><span class="co">#&gt;                                                      filename    service</span></span>
-<span><span class="co">#&gt;                                                        &lt;char&gt;     &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_201501-203412.nc HTTPServer</span></span>
-<span><span class="co">#&gt; 2: tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_203501-205412.nc HTTPServer</span></span>
-<span><span class="co">#&gt; 3: tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_205501-207412.nc HTTPServer</span></span>
-<span><span class="co">#&gt;          data_node    size</span></span>
-<span><span class="co">#&gt;             &lt;char&gt;   &lt;num&gt;</span></span>
-<span><span class="co">#&gt; 1: esgf.ceda.ac.uk 8025316</span></span>
-<span><span class="co">#&gt; 2: esgf.ceda.ac.uk 8022367</span></span>
-<span><span class="co">#&gt; 3: esgf.ceda.ac.uk 8011675</span></span>
-<span><span class="co">#&gt;                                                                                                                                                                                            url</span></span>
-<span><span class="co">#&gt;                                                                                                                                                                                         &lt;char&gt;</span></span>
-<span><span class="co">#&gt; 1: https://esgf.ceda.ac.uk/thredds/fileServer/esg_cmip6/CMIP6/ScenarioMIP/MPI-M/MPI-ESM1-2-LR/ssp585/r1i1p1f1/Amon/tas/gn/v20190710/tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_201501-203412.nc</span></span>
-<span><span class="co">#&gt; 2: https://esgf.ceda.ac.uk/thredds/fileServer/esg_cmip6/CMIP6/ScenarioMIP/MPI-M/MPI-ESM1-2-LR/ssp585/r1i1p1f1/Amon/tas/gn/v20190710/tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_203501-205412.nc</span></span>
-<span><span class="co">#&gt; 3: https://esgf.ceda.ac.uk/thredds/fileServer/esg_cmip6/CMIP6/ScenarioMIP/MPI-M/MPI-ESM1-2-LR/ssp585/r1i1p1f1/Amon/tas/gn/v20190710/tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_205501-207412.nc</span></span></code></pre></div>
+<span><span class="op">)</span>, n <span class="op">=</span> <span class="fl">10L</span><span class="op">)</span></span></code></pre></div>
 <p>To actually enqueue and run those ESGF downloads, use:</p>
 <div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">session_id</span> <span class="op">&lt;-</span> <span class="va">store</span><span class="op">$</span><span class="fu">download_query</span><span class="op">(</span></span>

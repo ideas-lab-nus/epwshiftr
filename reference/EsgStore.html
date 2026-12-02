@@ -183,6 +183,7 @@ Parquet regional extracts, and generated outputs.</p>
 <li><p><a href="#method-EsgStore-summarise"><code>EsgStore$summarise()</code></a></p></li>
 <li><p><a href="#method-EsgStore-coverage"><code>EsgStore$coverage()</code></a></p></li>
 <li><p><a href="#method-EsgStore-assert_complete"><code>EsgStore$assert_complete()</code></a></p></li>
+<li><p><a href="#method-EsgStore-print"><code>EsgStore$print()</code></a></p></li>
 <li><p><a href="#method-EsgStore-clone"><code>EsgStore$clone()</code></a></p></li>
 </ul></div><p></p><hr><a id="method-EsgStore-new"></a><div class="section">
 <h3 id="method-new-">Method <code>new()</code><a class="anchor" aria-label="anchor" href="#method-new-"></a></h3>
@@ -1756,7 +1757,15 @@ With shared caching enabled, pending plans for one physical file
 reuse its connection. With caching disabled, workers return one plan
 at a time to bound memory. Complete ordinary extraction caches are
 consumed directly without starting workers. Speedup depends on the
-number of independent tasks and the remote service.</p><div class="section">
+number of independent tasks and the remote service.</p>
+<p>Ordinary and pooled extraction share source ownership and recovery checks.
+Complete outputs and extraction caches require matching saved acquisition
+lineage and local integrity evidence, which can support offline reuse.
+Missing evidence, source conflicts, and changed bytes identify the affected
+result without replacing its original source receipt. After checking the
+requested source, use <code>overwrite = TRUE</code> to recompute rejected results.
+Download byte continuation is qualified separately from output <code>resume</code>;
+saved transfer settings and existing pool limits are preserved.</p><div class="section">
 <h4 id="usage-45">Usage<a class="anchor" aria-label="anchor" href="#usage-45"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">extract</span><span class="op">(</span></span>
 <span>  plan_id <span class="op">=</span> <span class="cn">NULL</span>,</span>
@@ -2000,10 +2009,22 @@ year.</p></dd>
 <p>The store object itself, invisibly.</p>
 </div>
 
+</div><p></p><hr><a id="method-EsgStore-print"></a><div class="section">
+<h3 id="method-print-">Method <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code><a class="anchor" aria-label="anchor" href="#method-print-"></a></h3>
+<p>Print a concise summary of the local store.</p><div class="section">
+<h4 id="usage-54">Usage<a class="anchor" aria-label="anchor" href="#usage-54"></a></h4>
+<p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">print</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
+</div>
+
+<div class="section">
+<h4 id="returns-52">Returns<a class="anchor" aria-label="anchor" href="#returns-52"></a></h4>
+<p>The <code>EsgStore</code> object itself, invisibly.</p>
+</div>
+
 </div><p></p><hr><a id="method-EsgStore-clone"></a><div class="section">
 <h3 id="method-clone-">Method <code>clone()</code><a class="anchor" aria-label="anchor" href="#method-clone-"></a></h3>
 <p>The objects of this class are cloneable with this method.</p><div class="section">
-<h4 id="usage-54">Usage<a class="anchor" aria-label="anchor" href="#usage-54"></a></h4>
+<h4 id="usage-55">Usage<a class="anchor" aria-label="anchor" href="#usage-55"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">clone</span><span class="op">(</span>deep <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
