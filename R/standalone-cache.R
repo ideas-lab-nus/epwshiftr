@@ -762,7 +762,7 @@ DiskCache <- R6::R6Class(
 #' Convert a DiskCache object to its directory path
 #'
 #' @param x A DiskCache object.
-#' @param ... Additional arguments passed from [as.character()].
+#' @param ... Additional arguments passed from [base::as.character()].
 #'
 #' @return A single string with the cache directory path.
 #' @keywords internal

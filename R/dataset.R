@@ -1165,7 +1165,7 @@ EsgDataset <- R6::R6Class(
         #'        returned dataset stay opened.
         #' @param progress Whether to show a progress bar while opening
         #'        NetCDF/OPeNDAP handles. By default the package option
-        #'        `epwshiftr.progress` is used, falling back to [interactive()].
+        #'        `epwshiftr.progress` is used, falling back to [base::interactive()].
         #'
         #' @return The `EsgDataset` object itself, invisibly.
         #'

@@ -1215,7 +1215,7 @@ EsgQuery <- R6::R6Class(
         #'
         #' @param progress Whether to show a progress bar while collecting ESGF
         #'        JSON search pages. By default, the value of option
-        #'        `epwshiftr.progress` is used, falling back to [interactive()].
+        #'        `epwshiftr.progress` is used, falling back to [base::interactive()].
         #'
         #' @param ... Arguments passed to [EsgResultDataset] child collection
         #'        when `type` is `"File"` or `"Aggregation"`, including the
