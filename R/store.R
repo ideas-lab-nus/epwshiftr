@@ -1,4 +1,7 @@
-STORE_SCHEMA_VERSION <- "2.8.0"
+#' @include state-primitives.R
+NULL
+
+STORE_SCHEMA_VERSION <- STATE_STORE_SCHEMA_VERSION
 STORE_DOWNLOAD_LAYOUT_DEFAULT <- list(
     layout = "flat",
     template = NULL,
@@ -2190,76 +2193,43 @@ store__result_type <- function(files) {
 
 # store__now {{{
 store__now <- function() {
-    as.POSIXct(Sys.time(), tz = "UTC")
+    state__now_utc()
 }
 # }}}
 
 # store__hash {{{
 store__hash <- function(...) {
-    text <- paste(
-        vapply(list(...), store__hash_piece, character(1L)),
-        collapse = "\n"
-    )
-    checksum_bytes(charToRaw(text), "sha256")
+    state__hash(...)
 }
 # }}}
 
 # store__hash_piece {{{
 store__hash_piece <- function(x) {
-    if (is.null(x)) {
-        return("<NULL>")
-    }
-
-    x <- unlist(x, recursive = TRUE, use.names = FALSE)
-    x <- as.character(x)
-    x[is.na(x)] <- "<NA>"
-    paste(x, collapse = "\r")
+    state__hash_piece(x)
 }
 # }}}
 
 # store__chr1 {{{
 store__chr1 <- function(x) {
-    if (!length(x)) {
-        return(NA_character_)
-    }
-
-    value <- x[[1L]]
-    if (!length(value) || is.na(value[[1L]])) {
-        return(NA_character_)
-    }
-
-    as.character(value[[1L]])
+    state__chr1(x)
 }
 # }}}
 
 # store__chr {{{
 store__chr <- function(x) {
-    if (is.null(x)) {
-        return(character())
-    }
-    x <- as.character(x)
-    x[is.na(x)] <- NA_character_
-    x
+    state__chr(x)
 }
 # }}}
 
 # store__flag {{{
 store__flag <- function(x) {
-    if (!length(x) || is.na(x[[1L]])) {
-        return(FALSE)
-    }
-
-    isTRUE(as.logical(x[[1L]]))
+    state__flag(x)
 }
 # }}}
 
 # store__pluck {{{
 store__pluck <- function(x, name) {
-    if (is.null(x) || !is.list(x) || !name %in% names(x)) {
-        return(NA_character_)
-    }
-
-    x[[name]]
+    state__pluck(x, name)
 }
 # }}}
 

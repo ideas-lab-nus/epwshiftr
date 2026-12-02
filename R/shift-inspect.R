@@ -4,28 +4,7 @@ NULL
 # Fold recorded states using the same precedence as live batch status.
 # shift_inspect__status {{{
 shift_inspect__status <- function(statuses) {
-    statuses <- as.character(statuses)
-    if (!length(statuses)) {
-        return("empty")
-    }
-    if (length(unique(statuses)) == 1L) {
-        return(statuses[[1L]])
-    }
-    order <- c(
-        "unavailable",
-        "failed",
-        "blocked",
-        "stopping",
-        "running",
-        "queued",
-        "waiting",
-        "planned",
-        "partial",
-        "cancelled",
-        "completed"
-    )
-    selected <- order[order %in% statuses]
-    if (length(selected)) selected[[1L]] else "partial"
+    state__fold_status(statuses)
 }
 # }}}
 
@@ -1840,8 +1819,7 @@ shift_data <- function(
     if (S7::S7_inherits(x, ShiftRun)) {
         if (
             isTRUE(x@meta$live) &&
-                shift_status(x, refresh = FALSE) %in%
-                    c("queued", "running", "stopping")
+                shift_status(x, refresh = FALSE) %in% STATE_ACTIVE_STATUSES
         ) {
             return(data.table::data.table())
         }
@@ -2243,7 +2221,7 @@ shift_status <- function(x, refresh = TRUE) {
                 tasks <- shift_inspect__download_tasks(store, ids$session_id)
                 if (
                     nrow(tasks) &&
-                        any(tasks$status %in% c("error", "cancelled"))
+                        any(tasks$status %in% STATE_DOWNLOAD_RETRYABLE_STATUSES)
                 ) {
                     return("failed")
                 }

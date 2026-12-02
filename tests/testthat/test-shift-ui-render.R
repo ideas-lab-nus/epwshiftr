@@ -1633,6 +1633,40 @@ test_that("batch viewports cap height, prioritize failures, and outrank warnings
     expect_false(grepl("more diagnostics", full_diag, fixed = TRUE))
 })
 
+test_that("compact batch viewport focuses highest-precedence problem and active children", {
+    snapshot <- ui_workflows__states()[[1L]]
+    ch <- data.table::copy(snapshot$children[rep(seq_len(3L), 2L)])
+    n <- nrow(ch)
+    ch$child_key <- paste0("child", seq_len(n))
+    ch$model <- paste0("Model-", seq_len(n))
+    ch$status <- c(
+        "completed",
+        "planned",
+        "queued",
+        "blocked",
+        "unavailable",
+        "stopping"
+    )
+    ch$current_stage <- "morph"
+    snapshot$children <- ch
+    data.table::set(
+        snapshot$batch,
+        j = c("status", "children", "completed", "active", "failed"),
+        value = list("unavailable", n, 1L, 2L, 1L)
+    )
+    snapshot$activity <- list()
+
+    compact_view <- shift_batch_ui__view(snapshot, width = 80L, height = 14L)
+    expect_lte(length(compact_view$lines), 14L)
+    plain <- ui_test__plain(compact_view$lines, " ")
+    expect_match(plain, "UNAVAILABLE", fixed = TRUE)
+    expect_match(plain, "Model-5", fixed = TRUE)
+    expect_match(plain, "Model-6", fixed = TRUE)
+    expect_false(grepl("Model-3", plain, fixed = TRUE))
+    expect_false(grepl("Model-4", plain, fixed = TRUE))
+    expect_match(plain, "4 children hidden", fixed = TRUE)
+})
+
 test_that("batch view renders cancelled counts and calibration activity", {
     batch <- ui_workflows__batch(tempfile("ui-render-snap-"))
     stamp <- as.POSIXct("2026-09-16 00:00:00", tz = "UTC")

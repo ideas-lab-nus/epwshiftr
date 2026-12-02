@@ -1093,7 +1093,7 @@ test_that("batch receipt reads wait for publication before checking existence", 
     )
     acquired <- 0L
     released <- 0L
-    local_mocked_bindings(manifest_acquire_lock = function(path, ...) {
+    local_mocked_bindings(state__acquire_lock = function(path, ...) {
         acquired <<- acquired + 1L
         saveRDS(receipt, path)
         function() {
@@ -1126,7 +1126,7 @@ test_that("batch receipt publication holds its own lock", {
     environment(writer) <- list2env(
         list(file.rename = function(from, to) {
             expect_identical(to, path)
-            expect_true(dir.exists(manifest_lock_path(path)))
+            expect_true(dir.exists(state__lock_path(path)))
             observed <<- TRUE
             original_rename(from, to)
         }),
@@ -1134,7 +1134,7 @@ test_that("batch receipt publication holds its own lock", {
     )
     writer(fixture$batch)
     expect_true(observed)
-    expect_false(dir.exists(manifest_lock_path(path)))
+    expect_false(dir.exists(state__lock_path(path)))
     expect_false(is.null(shift_batch__receipt_read(
         fixture$batch@store_path,
         fixture$batch@ids$batch_id

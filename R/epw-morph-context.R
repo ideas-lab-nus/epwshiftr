@@ -251,44 +251,13 @@ morpher__derive_hurs_rows <- function(climate) {
 
 # morpher__diagnostic_columns {{{
 morpher__diagnostic_columns <- function() {
-    c(
-        "stage",
-        "severity",
-        "code",
-        "message",
-        "plan_id",
-        "summary_id",
-        "baseline_id",
-        "morph_id",
-        "case_id",
-        "variable_id",
-        "epw_field",
-        "period",
-        "month",
-        "action"
-    )
+    STATE_MORPHER_DIAGNOSTIC_COLUMNS
 }
 # }}}
 
 # morpher__empty_diagnostics {{{
 morpher__empty_diagnostics <- function() {
-    out <- data.table::data.table(
-        stage = character(),
-        severity = character(),
-        code = character(),
-        message = character(),
-        plan_id = character(),
-        summary_id = character(),
-        baseline_id = character(),
-        morph_id = character(),
-        case_id = character(),
-        variable_id = character(),
-        epw_field = character(),
-        period = character(),
-        month = integer(),
-        action = character()
-    )
-    out[, morpher__diagnostic_columns(), with = FALSE]
+    state__diagnostics_empty(STATE_MORPHER_DIAGNOSTIC_SCHEMA)
 }
 # }}}
 
@@ -309,47 +278,29 @@ morpher__diagnostic <- function(
     month = NA_integer_,
     action = NA_character_
 ) {
-    out <- data.table::data.table(
+    state__diagnostic(
         stage = stage,
         severity = severity,
         code = code,
         message = message,
-        plan_id = store__chr1(plan_id),
-        summary_id = store__chr1(summary_id),
-        baseline_id = store__chr1(baseline_id),
-        morph_id = store__chr1(morph_id),
-        case_id = store__chr1(case_id),
-        variable_id = store__chr1(variable_id),
-        epw_field = store__chr1(epw_field),
-        period = store__chr1(period),
-        month = as.integer(month),
-        action = store__chr1(action)
+        plan_id = plan_id,
+        summary_id = summary_id,
+        baseline_id = baseline_id,
+        morph_id = morph_id,
+        case_id = case_id,
+        variable_id = variable_id,
+        epw_field = epw_field,
+        period = period,
+        month = month,
+        action = action,
+        schema = STATE_MORPHER_DIAGNOSTIC_SCHEMA
     )
-    out[, morpher__diagnostic_columns(), with = FALSE]
 }
 # }}}
 
 # morpher__bind_diagnostics {{{
 morpher__bind_diagnostics <- function(...) {
-    args <- list(...)
-    parts <- list()
-    for (arg in args) {
-        if (is.data.frame(arg)) {
-            parts[[length(parts) + 1L]] <- arg
-        } else if (is.list(arg)) {
-            for (part in arg) {
-                if (is.data.frame(part)) {
-                    parts[[length(parts) + 1L]] <- part
-                }
-            }
-        }
-    }
-    parts <- parts[vapply(parts, nrow, integer(1L)) > 0L]
-    if (!length(parts)) {
-        return(morpher__empty_diagnostics())
-    }
-    out <- data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
-    out[, morpher__diagnostic_columns(), with = FALSE]
+    state__bind_diagnostics(..., schema = STATE_MORPHER_DIAGNOSTIC_SCHEMA)
 }
 # }}}
 
@@ -509,14 +460,13 @@ morpher__abort_diagnostics <- function(
     diagnostics,
     message = "EPW morphing preflight has blocking issues."
 ) {
-    errors <- diagnostics[diagnostics$severity == "error"]
-    if (!nrow(errors)) {
-        return(invisible(NULL))
-    }
-    cli::cli_abort(c(
-        message,
-        "x" = "{errors$message[[1L]]}"
-    ))
+    state__abort_diagnostics(
+        diagnostics,
+        message = message,
+        schema = STATE_MORPHER_DIAGNOSTIC_SCHEMA,
+        max_errors = 1L
+    )
+    invisible(NULL)
 }
 # }}}
 

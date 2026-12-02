@@ -2054,7 +2054,7 @@ store_catalog__summarise_query_status <- function(
     }
 
     dl_bad_idx <- collapse::fmatch(
-        c("downloading", "error", "cancelled"),
+        c("downloading", STATE_DOWNLOAD_RETRYABLE_STATUSES),
         DOWNLOADER_TASK_STATUS
     )
     q_ids <- queries[["query_id"]]
