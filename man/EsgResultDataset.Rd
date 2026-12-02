@@ -16,92 +16,95 @@ Hongyuan Jia
 }
 \keyword{internal}
 \section{Super class}{
-\code{\link[epwshiftr:EsgResult]{epwshiftr::EsgResult}} -> \code{EsgResultDataset}
+\code{\link[epwshiftr:EsgResult]{EsgResult}} -> \code{EsgResultDataset}
 }
 \section{Methods}{
 \subsection{Public methods}{
-\itemize{
-\item \href{#method-EsgResultDataset-to_data_table}{\code{EsgResultDataset$to_data_table()}}
-\item \href{#method-EsgResultDataset-has_opendap}{\code{EsgResultDataset$has_opendap()}}
-\item \href{#method-EsgResultDataset-has_download}{\code{EsgResultDataset$has_download()}}
-\item \href{#method-EsgResultDataset-collect}{\code{EsgResultDataset$collect()}}
-\item \href{#method-EsgResultDataset-expand_replicas}{\code{EsgResultDataset$expand_replicas()}}
-\item \href{#method-EsgResultDataset-print}{\code{EsgResultDataset$print()}}
-\item \href{#method-EsgResultDataset-clone}{\code{EsgResultDataset$clone()}}
+  \itemize{
+    \item \href{#method-EsgResultDataset-to_data_table}{\code{EsgResultDataset$to_data_table()}}
+    \item \href{#method-EsgResultDataset-has_opendap}{\code{EsgResultDataset$has_opendap()}}
+    \item \href{#method-EsgResultDataset-has_download}{\code{EsgResultDataset$has_download()}}
+    \item \href{#method-EsgResultDataset-collect}{\code{EsgResultDataset$collect()}}
+    \item \href{#method-EsgResultDataset-expand_replicas}{\code{EsgResultDataset$expand_replicas()}}
+    \item \href{#method-EsgResultDataset-print}{\code{EsgResultDataset$print()}}
+    \item \href{#method-EsgResultDataset-clone}{\code{EsgResultDataset$clone()}}
+  }
 }
-}
-\if{html}{\out{
-<details><summary>Inherited methods</summary>
+\if{html}{\out{<details><summary>Inherited methods</summary>
 <ul>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="count"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-count'><code>epwshiftr::EsgResult$count()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="filter"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-filter'><code>epwshiftr::EsgResult$filter()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="initialize"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-initialize'><code>epwshiftr::EsgResult$initialize()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="load"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-load'><code>epwshiftr::EsgResult$load()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="query_url"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-query_url'><code>epwshiftr::EsgResult$query_url()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="reachable"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-reachable'><code>epwshiftr::EsgResult$reachable()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="save"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-save'><code>epwshiftr::EsgResult$save()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="selection"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-selection'><code>epwshiftr::EsgResult$selection()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="slice"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-slice'><code>epwshiftr::EsgResult$slice()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="to_dt"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-to_dt'><code>epwshiftr::EsgResult$to_dt()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="count"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-count'><code>EsgResult$count()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="filter"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-filter'><code>EsgResult$filter()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="initialize"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-initialize'><code>EsgResult$initialize()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="load"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-load'><code>EsgResult$load()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="query_url"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-query_url'><code>EsgResult$query_url()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="reachable"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-reachable'><code>EsgResult$reachable()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="save"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-save'><code>EsgResult$save()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="selection"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-selection'><code>EsgResult$selection()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="slice"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-slice'><code>EsgResult$slice()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="to_dt"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-to_dt'><code>EsgResult$to_dt()</code></a></span></li>
 </ul>
-</details>
-}}
+</details>}}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultDataset-to_data_table"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultDataset-to_data_table}{}}}
-\subsection{Method \code{to_data_table()}}{
-Convert the results into a \link[data.table:data.table]{data.table}
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultDataset$to_data_table(fields = NULL, formatted = FALSE)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{fields}}{A non-empty character vector indicating the fields to
+\subsection{\code{EsgResultDataset$to_data_table()}}{
+  Convert the results into a \link[data.table:data.table]{data.table}
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultDataset$to_data_table(fields = NULL, formatted = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{fields}}{A non-empty character vector indicating the fields to
 put into the \code{data.table}. If \code{NULL}, all fields in the query
 result will be used. Default: \code{NULL}.}
-
-\item{\code{formatted}}{Whether to use formatted values for special fields,
+      \item{\code{formatted}}{Whether to use formatted values for special fields,
 including \code{url} and \code{size}. Default: \code{FALSE}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A \link[data.table:data.table]{data.table}.
+  }
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A \link[data.table:data.table]{data.table}.
-}
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultDataset-has_opendap"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultDataset-has_opendap}{}}}
-\subsection{Method \code{has_opendap()}}{
-Check if there are OPeNDAP support for the datasets
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultDataset$has_opendap()}\if{html}{\out{</div>}}
+\subsection{\code{EsgResultDataset$has_opendap()}}{
+  Check if there are OPeNDAP support for the datasets
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultDataset$has_opendap()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A logical vector.
+  }
 }
 
-\subsection{Returns}{
-A logical vector.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultDataset-has_download"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultDataset-has_download}{}}}
-\subsection{Method \code{has_download()}}{
-Check if there are HTTPServer download URL for the datasets
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultDataset$has_download()}\if{html}{\out{</div>}}
+\subsection{\code{EsgResultDataset$has_download()}}{
+  Check if there are HTTPServer download URL for the datasets
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultDataset$has_download()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A logical vector.
+  }
 }
 
-\subsection{Returns}{
-A logical vector.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultDataset-collect"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultDataset-collect}{}}}
-\subsection{Method \code{collect()}}{
-Collect file or aggregation information for current datasets
+\subsection{\code{EsgResultDataset$collect()}}{
+  Collect file or aggregation information for current datasets
 
 \verb{$collect()} sends a query with \strong{\code{type=File}} or
 **\code{type=aggregation} (based on the specified \code{type}) for current
@@ -114,8 +117,9 @@ The following fields are always included in the results:
 \item For \code{File} query: \verb{activity_id}, \verb{checksum}, \verb{checksum_type}, \verb{data_node}, \verb{dataset_id}, \verb{id}, \verb{instance_id}, \verb{institution_id}, \verb{master_id}, \verb{replica}, \verb{size}, \verb{title}, \verb{tracking_id}, \verb{url}, \verb{version}.
 \item For \code{Aggregation} query: \verb{activity_id}, \verb{data_node}, \verb{dataset_id}, \verb{id}, \verb{instance_id}, \verb{institution_id}, \verb{master_id}, \verb{replica}, \verb{size}, \verb{title}, \verb{url}, \verb{version}.
 }
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultDataset$collect(
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultDataset$collect(
   which = NULL,
   fields = NULL,
   all = FALSE,
@@ -124,42 +128,35 @@ The following fields are always included in the results:
   index_node = NULL,
   progress = getOption("epwshiftr.progress", interactive()),
   ...
-)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{which}}{A character vector giving the value of dataset ID or an
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{which}}{A character vector giving the value of dataset ID or an
 integer vector giving the indices of the dataset. If \code{NULL},
 all datasets will be sent. Empty dataset results return empty
 child results without sending another ESGF query. Default:
 \code{NULL}.}
-
-\item{\code{fields}}{A character vector indicating the value of \code{fields}
+      \item{\code{fields}}{A character vector indicating the value of \code{fields}
 parameter when sending the query. If \code{NULL}, all available
 fields will be included. Default: \code{NULL}.}
-
-\item{\code{all}}{A flag. Whether to collect all results. Default: \code{FALSE}.}
-
-\item{\code{limit}}{If \code{all = FALSE}, the maximum number of child records
+      \item{\code{all}}{A flag. Whether to collect all results. Default: \code{FALSE}.}
+      \item{\code{limit}}{If \code{all = FALSE}, the maximum number of child records
 to collect in this request. If \code{all = TRUE}, the page size
 used for each paginated request, not a total cap. If \code{NULL},
 the allowed maximum limit number 10000 is
 used. Default: \code{100L}.}
-
-\item{\code{type}}{A string indicating the query type. Should be one of
+      \item{\code{type}}{A string indicating the query type. Should be one of
 \code{File} or \code{Aggregation}. Default: \code{"File"}.}
-
-\item{\code{index_node}}{Optional ESGF index node used for the child query.
+      \item{\code{index_node}}{Optional ESGF index node used for the child query.
 If \code{NULL}, the index node that created the Dataset result is
 used. Default: \code{NULL}.}
-
-\item{\code{progress}}{Whether to show a progress bar while collecting ESGF
+      \item{\code{progress}}{Whether to show a progress bar while collecting ESGF
 child search pages. By default, the value of option
-\code{epwshiftr.progress} is used, falling back to \code{\link[=interactive]{interactive()}}.}
-
-\item{\code{...}}{Optional child-result scope filter \code{data_node}, plus the
+\code{epwshiftr.progress} is used, falling back to \code{\link[base:interactive]{base::interactive()}}.}
+      \item{\code{...}}{Optional child-result scope filter \code{data_node}, plus the
 control parameters \code{replica}, \code{distrib}, \code{latest}, and \code{shards}.
 Query-level parameters such as \code{datetime_start} and
 \code{datetime_stop} cannot be passed through \code{...}.
@@ -178,87 +175,92 @@ downloaded.
 in \code{...}; parent Dataset facet filters are not inherited because
 Aggregation records on standard ESGF search nodes do not necessarily
 expose the same facet fields as Dataset records.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-\itemize{
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    \itemize{
 \item If \code{type="File"}, an \link{EsgResultFile} object
 \item If \code{type="Aggregation"}, an \link{EsgResultAggregation} object
 }
+  }
 }
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultDataset-expand_replicas"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultDataset-expand_replicas}{}}}
-\subsection{Method \code{expand_replicas()}}{
-Query ESGF for Dataset master and replica records.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultDataset$expand_replicas(
+\subsection{\code{EsgResultDataset$expand_replicas()}}{
+  Query ESGF for Dataset master and replica records.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultDataset$expand_replicas(
   by = c("instance_id", "master_id"),
   all = TRUE,
   index_node = NULL
-)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{by}}{Replica identity key. Use \code{"instance_id"} to retrieve
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{by}}{Replica identity key. Use \code{"instance_id"} to retrieve
 same-version Dataset replicas, or \code{"master_id"} to retrieve all
 versions and replicas for the logical Dataset. Default:
 \code{"instance_id"}.}
-
-\item{\code{all}}{Whether to retrieve all matching records. Default:
+      \item{\code{all}}{Whether to retrieve all matching records. Default:
 \code{TRUE}.}
-
-\item{\code{index_node}}{Optional ESGF index node used for the replica query.
+      \item{\code{index_node}}{Optional ESGF index node used for the replica query.
 If \code{NULL}, the index node that created this result is used.
 Default: \code{NULL}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A new \code{EsgResultDataset} object with expanded Dataset records
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A new \code{EsgResultDataset} object with expanded Dataset records
 when the requested identity key is available; otherwise \code{self}.
+  }
 }
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultDataset-print"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultDataset-print}{}}}
-\subsection{Method \code{print()}}{
-Print a summary of the current dataset
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultDataset$print(n = 10L)}\if{html}{\out{</div>}}
+\subsection{\code{EsgResultDataset$print()}}{
+  Print a summary of the current dataset
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultDataset$print(n = 10L)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{n}}{An integer indicating how many items to print. If \code{NULL},
+all items will be printed. Default: \code{10L}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The \code{EsgResultDataset} object itself, invisibly.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{n}}{An integer indicating how many items to print. If \code{NULL},
-all items will be printed. Default: \code{10L}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-The \code{EsgResultDataset} object itself, invisibly.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultDataset-clone"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultDataset-clone}{}}}
-\subsection{Method \code{clone()}}{
-The objects of this class are cloneable with this method.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultDataset$clone(deep = FALSE)}\if{html}{\out{</div>}}
+\subsection{\code{EsgResultDataset$clone()}}{
+  The objects of this class are cloneable with this method.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultDataset$clone(deep = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{deep}}{Whether to make a deep clone.}
+    }
+    \if{html}{\out{</div>}}
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{deep}}{Whether to make a deep clone.}
-}
-\if{html}{\out{</div>}}
-}
-}
 }

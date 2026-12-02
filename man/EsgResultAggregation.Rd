@@ -16,116 +16,117 @@ Hongyuan Jia
 }
 \keyword{internal}
 \section{Super class}{
-\code{\link[epwshiftr:EsgResult]{epwshiftr::EsgResult}} -> \code{EsgResultAggregation}
+\code{\link[epwshiftr:EsgResult]{EsgResult}} -> \code{EsgResultAggregation}
 }
 \section{Active bindings}{
-\if{html}{\out{<div class="r6-active-bindings">}}
-\describe{
-\item{\code{url_opendap}}{A character vector of the OPeNDAP URLs of the
+  \if{html}{\out{<div class="r6-active-bindings">}}
+  \describe{
+    \item{\code{url_opendap}}{A character vector of the OPeNDAP URLs of the
 files.}
 
-\item{\code{url_download}}{A character vector of the download URLs of the
+    \item{\code{url_download}}{A character vector of the download URLs of the
 files.}
 
-\item{\code{fields}}{A character vector indicating all response fields,
+    \item{\code{fields}}{A character vector indicating all response fields,
 followed by derived URL fields when their source fields are
 available.}
-}
-\if{html}{\out{</div>}}
+  }
+  \if{html}{\out{</div>}}
 }
 \section{Methods}{
 \subsection{Public methods}{
-\itemize{
-\item \href{#method-EsgResultAggregation-to_data_table}{\code{EsgResultAggregation$to_data_table()}}
-\item \href{#method-EsgResultAggregation-filter_time}{\code{EsgResultAggregation$filter_time()}}
-\item \href{#method-EsgResultAggregation-download_plan}{\code{EsgResultAggregation$download_plan()}}
-\item \href{#method-EsgResultAggregation-repair_urls}{\code{EsgResultAggregation$repair_urls()}}
-\item \href{#method-EsgResultAggregation-download}{\code{EsgResultAggregation$download()}}
-\item \href{#method-EsgResultAggregation-print}{\code{EsgResultAggregation$print()}}
-\item \href{#method-EsgResultAggregation-open_dataset}{\code{EsgResultAggregation$open_dataset()}}
-\item \href{#method-EsgResultAggregation-clone}{\code{EsgResultAggregation$clone()}}
+  \itemize{
+    \item \href{#method-EsgResultAggregation-to_data_table}{\code{EsgResultAggregation$to_data_table()}}
+    \item \href{#method-EsgResultAggregation-filter_time}{\code{EsgResultAggregation$filter_time()}}
+    \item \href{#method-EsgResultAggregation-download_plan}{\code{EsgResultAggregation$download_plan()}}
+    \item \href{#method-EsgResultAggregation-repair_urls}{\code{EsgResultAggregation$repair_urls()}}
+    \item \href{#method-EsgResultAggregation-download}{\code{EsgResultAggregation$download()}}
+    \item \href{#method-EsgResultAggregation-print}{\code{EsgResultAggregation$print()}}
+    \item \href{#method-EsgResultAggregation-open_dataset}{\code{EsgResultAggregation$open_dataset()}}
+    \item \href{#method-EsgResultAggregation-clone}{\code{EsgResultAggregation$clone()}}
+  }
 }
-}
-\if{html}{\out{
-<details><summary>Inherited methods</summary>
+\if{html}{\out{<details><summary>Inherited methods</summary>
 <ul>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="count"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-count'><code>epwshiftr::EsgResult$count()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="filter"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-filter'><code>epwshiftr::EsgResult$filter()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="initialize"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-initialize'><code>epwshiftr::EsgResult$initialize()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="load"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-load'><code>epwshiftr::EsgResult$load()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="query_url"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-query_url'><code>epwshiftr::EsgResult$query_url()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="reachable"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-reachable'><code>epwshiftr::EsgResult$reachable()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="save"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-save'><code>epwshiftr::EsgResult$save()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="selection"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-selection'><code>epwshiftr::EsgResult$selection()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="slice"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-slice'><code>epwshiftr::EsgResult$slice()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="to_dt"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-to_dt'><code>epwshiftr::EsgResult$to_dt()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="count"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-count'><code>EsgResult$count()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="filter"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-filter'><code>EsgResult$filter()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="initialize"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-initialize'><code>EsgResult$initialize()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="load"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-load'><code>EsgResult$load()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="query_url"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-query_url'><code>EsgResult$query_url()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="reachable"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-reachable'><code>EsgResult$reachable()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="save"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-save'><code>EsgResult$save()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="selection"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-selection'><code>EsgResult$selection()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="slice"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-slice'><code>EsgResult$slice()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="to_dt"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-to_dt'><code>EsgResult$to_dt()</code></a></span></li>
 </ul>
-</details>
-}}
+</details>}}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultAggregation-to_data_table"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultAggregation-to_data_table}{}}}
-\subsection{Method \code{to_data_table()}}{
-Convert the results into a \link[data.table:data.table]{data.table}
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultAggregation$to_data_table(fields = NULL, formatted = FALSE)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{fields}}{A non-empty character vector indicating the fields to
+\subsection{\code{EsgResultAggregation$to_data_table()}}{
+  Convert the results into a \link[data.table:data.table]{data.table}
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultAggregation$to_data_table(fields = NULL, formatted = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{fields}}{A non-empty character vector indicating the fields to
 put into the \code{data.table}. If \code{NULL}, all fields in the query
 result will be used. Default: \code{NULL}.}
-
-\item{\code{formatted}}{Whether to use formatted values for special fields,
+      \item{\code{formatted}}{Whether to use formatted values for special fields,
 including \code{url} and \code{size}. Default: \code{FALSE}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A \link[data.table:data.table]{data.table}.
+  }
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A \link[data.table:data.table]{data.table}.
-}
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultAggregation-filter_time"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultAggregation-filter_time}{}}}
-\subsection{Method \code{filter_time()}}{
-Filter aggregation records by the time range covered by each file
+\subsection{\code{EsgResultAggregation$filter_time()}}{
+  Filter aggregation records by the time range covered by each file
 
 See \code{EsgResultFile$filter_time()} for the method semantics.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultAggregation$filter_time(
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultAggregation$filter_time(
   start,
   stop,
   method = c("drs", "opendap", "auto")
-)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{start, stop}}{Time range boundaries. Character, \code{Date}, and
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{start, stop}}{Time range boundaries. Character, \code{Date}, and
 \code{POSIXt} inputs are accepted and parsed in UTC.}
-
-\item{\code{method}}{How to determine file time ranges. \code{"auto"} prefers
+      \item{\code{method}}{How to determine file time ranges. \code{"auto"} prefers
 ESGF metadata and fills absent ranges from DRS filenames;
 \code{"drs"} always parses filenames, and \code{"opendap"} reads the
 remote time axis. Default: \code{"drs"}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A new \code{EsgResultAggregation} object.
+  }
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A new \code{EsgResultAggregation} object.
-}
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultAggregation-download_plan"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultAggregation-download_plan}{}}}
-\subsection{Method \code{download_plan()}}{
-Build a persistent downloader plan for aggregation records.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultAggregation$download_plan(
+\subsection{\code{EsgResultAggregation$download_plan()}}{
+  Build a persistent downloader plan for aggregation records.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultAggregation$download_plan(
   replica = c("current", "auto"),
   service = "HTTPServer",
   probe = TRUE,
@@ -136,49 +137,41 @@ Build a persistent downloader plan for aggregation records.
   node_policy = NULL,
   probe_concurrency = 1L,
   probe_cache_seconds = 3600L
-)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{replica}}{Replica policy. Aggregation records currently use the
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{replica}}{Replica policy. Aggregation records currently use the
 current records.}
-
-\item{\code{service}}{ESGF URL service to download from. Default:
+      \item{\code{service}}{ESGF URL service to download from. Default:
 \code{"HTTPServer"}.}
-
-\item{\code{probe}}{Whether to lightly probe URLs before ranking them.}
-
-\item{\code{strategy}}{Candidate ranking strategy.}
-
-\item{\code{all}}{Reserved for API symmetry with \code{EsgResultFile}.}
-
-\item{\code{node_stats}}{Optional data node history from
+      \item{\code{probe}}{Whether to lightly probe URLs before ranking them.}
+      \item{\code{strategy}}{Candidate ranking strategy.}
+      \item{\code{all}}{Reserved for API symmetry with \code{EsgResultFile}.}
+      \item{\code{node_stats}}{Optional data node history from
 \code{Downloader$data_nodes()}.}
-
-\item{\code{network_policy}}{Optional network options from
+      \item{\code{network_policy}}{Optional network options from
 \code{Downloader$network_policy}.}
-
-\item{\code{node_policy}}{Optional data-node cooldown policy from
+      \item{\code{node_policy}}{Optional data-node cooldown policy from
 \code{Downloader$node_policy}.}
-
-\item{\code{probe_concurrency}}{Maximum concurrent URL probes. Default: \code{1}.}
-
-\item{\code{probe_cache_seconds}}{Seconds to reuse fresh data-node probe
+      \item{\code{probe_concurrency}}{Maximum concurrent URL probes. Default: \code{1}.}
+      \item{\code{probe_cache_seconds}}{Seconds to reuse fresh data-node probe
 history before probing a URL again. Default: \code{3600}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A data.table download plan.
+  }
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A data.table download plan.
-}
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultAggregation-repair_urls"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultAggregation-repair_urls}{}}}
-\subsection{Method \code{repair_urls()}}{
-Replace unreachable service URLs from compatible replicas.
+\subsection{\code{EsgResultAggregation$repair_urls()}}{
+  Replace unreachable service URLs from compatible replicas.
 
 \verb{$repair_urls()} checks the current records for the selected service,
 queries compatible ESGF replicas for records whose URL is missing or
@@ -189,41 +182,42 @@ not modified. Aggregation results are not downloadable as files;
 repaired aggregation URLs are intended for service access such as OPeNDAP.
 The returned result records the original query URL plus the replica
 lookup query URL in \verb{$query_url("all")}.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultAggregation$repair_urls(
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultAggregation$repair_urls(
   service = c("OPENDAP", "HTTPServer"),
   index_node = NULL,
   probe = NULL
-)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{service}}{Service URL to repair. One of \code{"OPENDAP"} or
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{service}}{Service URL to repair. One of \code{"OPENDAP"} or
 \code{"HTTPServer"}. Default: \code{"OPENDAP"}.}
-
-\item{\code{index_node}}{Optional ESGF search index node used to look up
+      \item{\code{index_node}}{Optional ESGF search index node used to look up
 replicas. If \code{NULL}, the current result index node is used.}
-
-\item{\code{probe}}{Optional named list of probe settings. Supported fields
+      \item{\code{probe}}{Optional named list of probe settings. Supported fields
 are \code{level}, \code{timeout}, \code{concurrency}, \code{network_policy},
 \code{cache_seconds}, and \code{cache_failures_seconds}. Default
 \code{level} is \code{"data_node"}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A new \code{EsgResultAggregation} object.
+  }
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A new \code{EsgResultAggregation} object.
-}
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultAggregation-download"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultAggregation-download}{}}}
-\subsection{Method \code{download()}}{
-Enqueue and run aggregation downloads using a Downloader.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultAggregation$download(
+\subsection{\code{EsgResultAggregation$download()}}{
+  Enqueue and run aggregation downloads using a Downloader.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultAggregation$download(
   downloader = NULL,
   store = NULL,
   replica = c("current", "auto"),
@@ -235,128 +229,121 @@ Enqueue and run aggregation downloads using a Downloader.
   session_label = NULL,
   run = TRUE,
   ...
-)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{downloader}}{Optional persistent \link{Downloader}. If \code{NULL},
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{downloader}}{Optional persistent \link{Downloader}. If \code{NULL},
 \code{store$downloader()} is used when \code{store} is supplied.}
-
-\item{\code{store}}{Optional \link{EsgStore} providing a bound downloader.}
-
-\item{\code{replica}}{Replica policy. Aggregation records currently use the
+      \item{\code{store}}{Optional \link{EsgStore} providing a bound downloader.}
+      \item{\code{replica}}{Replica policy. Aggregation records currently use the
 current records.}
-
-\item{\code{service}}{ESGF URL service to download from. Default:
+      \item{\code{service}}{ESGF URL service to download from. Default:
 \code{"HTTPServer"}.}
-
-\item{\code{probe}}{Whether to lightly probe URLs before ranking them.}
-
-\item{\code{strategy}}{Candidate ranking strategy.}
-
-\item{\code{probe_concurrency}}{Maximum concurrent URL probes when
+      \item{\code{probe}}{Whether to lightly probe URLs before ranking them.}
+      \item{\code{strategy}}{Candidate ranking strategy.}
+      \item{\code{probe_concurrency}}{Maximum concurrent URL probes when
 \code{probe = TRUE}. Default comes from the downloader worker count.}
-
-\item{\code{probe_cache_seconds}}{Seconds to reuse fresh data-node probe
+      \item{\code{probe_cache_seconds}}{Seconds to reuse fresh data-node probe
 history before probing a URL again. Default: \code{3600}.}
-
-\item{\code{session_label}}{Optional download session label.}
-
-\item{\code{run}}{Whether to run the queued session immediately. Default:
+      \item{\code{session_label}}{Optional download session label.}
+      \item{\code{run}}{Whether to run the queued session immediately. Default:
 \code{TRUE}.}
+      \item{\code{...}}{Additional arguments passed to \code{Downloader$run()}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The created downloader session ID.
+  }
+}
 
-\item{\code{...}}{Additional arguments passed to \code{Downloader$run()}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-The created downloader session ID.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultAggregation-print"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultAggregation-print}{}}}
-\subsection{Method \code{print()}}{
-Print a summary of the current dataset
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultAggregation$print(n = 10L)}\if{html}{\out{</div>}}
+\subsection{\code{EsgResultAggregation$print()}}{
+  Print a summary of the current dataset
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultAggregation$print(n = 10L)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{n}}{An integer indicating how many items to print. If \code{NULL},
+all items will be printed. Default: \code{10L}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The \code{EsgResultAggregation} object itself, invisibly.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{n}}{An integer indicating how many items to print. If \code{NULL},
-all items will be printed. Default: \code{10L}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-The \code{EsgResultAggregation} object itself, invisibly.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultAggregation-open_dataset"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultAggregation-open_dataset}{}}}
-\subsection{Method \code{open_dataset()}}{
-Open aggregation files as an EsgDataset for remote data access via OPeNDAP
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultAggregation$open_dataset(
+\subsection{\code{EsgResultAggregation$open_dataset()}}{
+  Open aggregation files as an EsgDataset for remote data access via OPeNDAP
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultAggregation$open_dataset(
   which = NULL,
   fallback = c("ask", "auto", "error"),
   store = NULL,
   downloader = NULL,
   progress = getOption("epwshiftr.progress", interactive())
-)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{which}}{Aggregation records to open. Use integer indices or
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{which}}{Aggregation records to open. Use integer indices or
 aggregation record IDs. If \code{NULL}, all aggregation records
 are opened. Default: \code{NULL}.}
-
-\item{\code{fallback}}{What to do if OPeNDAP is unavailable. One of:
+      \item{\code{fallback}}{What to do if OPeNDAP is unavailable. One of:
 \itemize{
 \item \code{"ask"}: Interactively ask the user (default). In a
 non-interactive session this raises an error.
 \item \code{"auto"}: Automatically download files via HTTPServer.
 \item \code{"error"}: Raise an error.
 }}
-
-\item{\code{store}}{Optional \link{EsgStore} used for recoverable HTTP fallback.}
-
-\item{\code{downloader}}{Optional persistent \link{Downloader} used for
+      \item{\code{store}}{Optional \link{EsgStore} used for recoverable HTTP fallback.}
+      \item{\code{downloader}}{Optional persistent \link{Downloader} used for
 recoverable HTTP fallback.}
-
-\item{\code{progress}}{Whether to show progress bars while opening
+      \item{\code{progress}}{Whether to show progress bars while opening
 OPeNDAP records and any HTTP fallback downloads. By default
 the package option \code{epwshiftr.progress} is used, falling back
-to \code{\link[=interactive]{interactive()}}.}
+to \code{\link[base:interactive]{base::interactive()}}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    An \code{EsgDataset} object with the connection already opened.
+  }
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-An \code{EsgDataset} object with the connection already opened.
-}
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgResultAggregation-clone"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgResultAggregation-clone}{}}}
-\subsection{Method \code{clone()}}{
-The objects of this class are cloneable with this method.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgResultAggregation$clone(deep = FALSE)}\if{html}{\out{</div>}}
+\subsection{\code{EsgResultAggregation$clone()}}{
+  The objects of this class are cloneable with this method.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgResultAggregation$clone(deep = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{deep}}{Whether to make a deep clone.}
+    }
+    \if{html}{\out{</div>}}
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{deep}}{Whether to make a deep clone.}
-}
-\if{html}{\out{</div>}}
-}
-}
 }

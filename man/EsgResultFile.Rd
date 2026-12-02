@@ -497,7 +497,7 @@ recoverable HTTP fallback.}
       \item{\code{progress}}{Whether to show progress bars while opening
 OPeNDAP records and any HTTP fallback downloads. By default
 the package option \code{epwshiftr.progress} is used, falling back
-to \code{\link[=interactive]{interactive()}}.}
+to \code{\link[base:interactive]{base::interactive()}}.}
     }
     \if{html}{\out{</div>}}
   }

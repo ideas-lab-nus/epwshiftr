@@ -145,22 +145,21 @@ uses the same model/member/grid identities for each method, obtains matching
 historical model periods where required, and routes observational calibration
 only to methods that declare that role.
 
-The following call uses the San Francisco weather file shipped with the latest
-locally installed EnergyPlus version. It requests SSP1-2.6 and SSP5-8.5,
-selects three complete `r1i1p1f1` GCMs, and produces 2050 and 2080 weather files
-with original morphing, BWS+BTWS, and ISIMIP3BASD.
+The following call uses the bundled Singapore example EPW shipped with
+`epwshiftr`. It requests SSP1-2.6 and SSP5-8.5, selects three complete
+`r1i1p1f1` GCMs, and produces 2050 and 2080 weather files with original morphing,
+BWS+BTWS, and ISIMIP3BASD.
 
 
 ``` r
-energyplus_version <- tail(eplusr::avail_eplus(), 1L)
-san_francisco_epw <- eplusr::path_eplus_weather(
-    energyplus_version,
-    "USA_CA_San.Francisco.Intl.AP.724940_TMY3.epw",
-    strict = TRUE
+epw <- system.file(
+    "extdata/examples/SGP_Singapore.486980_IWEC.epw",
+    package = "epwshiftr",
+    mustWork = TRUE
 )
 
 run <- shift_epw_future(
-    sites = shift_site(epw = san_francisco_epw),
+    sites = shift_site(epw = epw),
     climate = shift_cmip6(
         model = 3L,
         scenarios = c("ssp126", "ssp585"),

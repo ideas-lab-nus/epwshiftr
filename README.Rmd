@@ -45,7 +45,7 @@ if (!file.exists(epw_sf)) {
 # epwshiftr <img src="man/figures/logo.svg" align="right" />
 
 <!-- badges: start -->
-[![R build status](https://github.com/ideas-lab-nus/epwshiftr/workflows/R-CMD-check/badge.svg)](https://github.com/ideas-lab-nus/epwshiftr/actions)
+[![R build status](https://github.com/ideas-lab-nus/epwshiftr/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/ideas-lab-nus/epwshiftr/actions/workflows/R-CMD-check.yaml)
 [![CRAN status](https://www.r-pkg.org/badges/version/epwshiftr)](https://CRAN.R-project.org/package=epwshiftr)
 [![CRAN Download Badge](https://cranlogs.r-pkg.org/badges/epwshiftr)](https://cran.r-project.org/package=epwshiftr)
 <!-- badges: end -->

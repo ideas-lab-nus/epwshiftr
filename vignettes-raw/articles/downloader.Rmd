@@ -322,7 +322,7 @@ they require a reachable ESGF index node. The general small-file downloads and
 `verify()` example above are executed.
 
 ```{r esgf-query, eval = FALSE}
-esgf_query <- esg_query("https://esgf-data.dkrz.de")$
+dl_query <- esg_query("https://esgf-data.dkrz.de")$
     activity_id("ScenarioMIP")$
     experiment_id("ssp585")$
     source_id("MPI-ESM1-2-LR")$
@@ -333,7 +333,7 @@ esgf_query <- esg_query("https://esgf-data.dkrz.de")$
     params(table_id = "Amon")$
     limit(3L)
 
-esgf_files <- esgf_query$collect(
+esgf_files <- dl_query$collect(
     type = "File",
     fields = "*",
     all = FALSE,
@@ -384,7 +384,7 @@ completed tasks can be synced back into the store catalog.
 ```{r store-bound-downloader, eval = FALSE}
 store <- EsgStore$new(file.path(workflow_root, "store"))
 store_query_id <- store$add_query(
-    esgf_query,
+    dl_query,
     label = "tas-ssp585-2060-plan",
     track = TRUE
 )

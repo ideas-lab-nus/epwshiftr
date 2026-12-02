@@ -269,7 +269,7 @@ It does not limit the final caller-owned reopen that makes the
 returned dataset stay opened.}
       \item{\code{progress}}{Whether to show a progress bar while opening
 NetCDF/OPeNDAP handles. By default the package option
-\code{epwshiftr.progress} is used, falling back to \code{\link[=interactive]{interactive()}}.}
+\code{epwshiftr.progress} is used, falling back to \code{\link[base:interactive]{base::interactive()}}.}
     }
     \if{html}{\out{</div>}}
   }

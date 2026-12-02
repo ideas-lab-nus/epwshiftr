@@ -9,7 +9,7 @@
 \arguments{
 \item{x}{A DiskCache object.}
 
-\item{...}{Additional arguments passed from \code{\link[=as.character]{as.character()}}.}
+\item{...}{Additional arguments passed from \code{\link[base:as.character]{base::as.character()}}.}
 }
 \value{
 A single string with the cache directory path.
