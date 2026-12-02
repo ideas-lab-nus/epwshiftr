@@ -4084,4 +4084,528 @@ test_that("EsgStore$print() displays informative summary for open and closed sto
 })
 # }}}
 
+# Internal encapsulation seam, subset catalog & unified Parquet writer {{{
+test_that("store__*, query_result__*, and query__* internal accessors seal priv() bypasses", {
+    store <- store_test__new()
+    expect_true(ddb_is_valid(store__conn(store)))
+    expect_invisible(store__check_open(store))
+
+    rows <- data.frame(
+        key = c("k1", "k2"),
+        value = c("v1", "v2"),
+        updated_at = store__now(),
+        stringsAsFactors = FALSE
+    )
+    store__append_rows(store, "store_meta", rows)
+    store__append_new_rows(
+        store,
+        "store_meta",
+        rbind(
+            rows,
+            data.frame(
+                key = "k3",
+                value = "v3",
+                updated_at = store__now(),
+                stringsAsFactors = FALSE
+            )
+        ),
+        "key"
+    )
+    meta <- store__read_table(store, "store_meta")
+    expect_true(all(c("k1", "k2", "k3") %in% meta$key))
+
+    store__replace_rows(
+        store,
+        "store_meta",
+        data.frame(
+            key = "k1",
+            value = "v1-updated",
+            updated_at = store__now(),
+            stringsAsFactors = FALSE
+        ),
+        "key"
+    )
+    expect_identical(
+        store__read_table(store, "store_meta")[key == "k1"]$value,
+        "v1-updated"
+    )
+    store__delete_by_key(store, "store_meta", "key", c("k2", "k3"))
+    expect_false(any(
+        c("k2", "k3") %in% store__read_table(store, "store_meta")$key
+    ))
+
+    iface <- store__interface(store)
+    expect_true(is.list(iface))
+    expect_true(all(
+        c(
+            "conn",
+            "check_open",
+            "with_store_lock",
+            "read_table",
+            "replace_rows",
+            "append_rows",
+            "append_new_rows",
+            "delete_by_key",
+            "write_extract_partitions"
+        ) %in%
+            names(iface)
+    ))
+    expect_identical(iface$with_store_lock("ok"), "ok")
+
+    paths <- epwshiftr_cli_downloader_paths(store)
+    expect_identical(paths, store__download_paths(store))
+    expect_identical(
+        names(paths),
+        c("dest", "temp", "manifest")
+    )
+    expect_error(
+        epwshiftr_cli_downloader_paths(list()),
+        "Cannot resolve store downloader paths."
+    )
+
+    store$close()
+    expect_error(store__conn(store), "closed")
+    expect_error(store__interface(store), "closed")
+
+    files <- store_test__result("File", store_test__file_docs())
+    expect_identical(query_result__result_type(files), "File")
+    expect_true(is.character(query_result__index_node(files)))
+    expect_true(inherits(query_result__parameter(files), "QueryParamStore"))
+    expect_true(is.list(query_result__raw_context(files)))
+    expect_identical(nrow(query_result__docs(files)), 1L)
+    expect_identical(
+        length(query_result__service_url(files, "OPENDAP")),
+        1L
+    )
+    expect_true(is.character(query_result__query_url_context(files)))
+    expect_match(query_result__record_labels(files, 1L), "^record 1")
+    expect_true(is.list(query_result__update_selection_context(files, 1L)))
+
+    empty_copy <- query_result__with_docs(
+        files,
+        query_result__docs(files)[0L, ]
+    )
+    expect_identical(empty_copy$count(), 0L)
+    expect_identical(
+        query_result__raw_context(empty_copy),
+        query_result__raw_context(files)
+    )
+    custom_copy <- query_result__with_docs(
+        files,
+        query_result__docs(files),
+        context = list(custom_tag = TRUE)
+    )
+    expect_identical(
+        query_result__raw_context(custom_copy),
+        list(custom_tag = TRUE)
+    )
+
+    ds <- esg_result("dataset")
+    cb <- function(p) NULL
+    query_result__set_progress_callback(ds, cb)
+    expect_identical(query_result__get_progress_callback(ds), cb)
+
+    q <- esg_query()
+    expect_true(inherits(query__parameter(q), "QueryParamStore"))
+    query__set_progress_callback(q, cb)
+    expect_identical(query__get_progress_callback(q), cb)
+})
+
+test_that("store_catalog subset_* schema and transaction helpers are centralized and lazy", {
+    store <- store_test__new()
+    # Base EsgStore$new() must NOT eagerly create subset_* tables.
+    expect_false(any(startsWith(
+        ddb_list_tables(store__conn(store)),
+        "subset_"
+    )))
+
+    conn <- store_catalog__init_subset_schema(store)
+    expected_subset <- c(
+        names(store_catalog__subset_definitions()),
+        "subset_invalid_blocks"
+    )
+    expect_true(all(expected_subset %in% ddb_list_tables(conn)))
+    expect_identical(
+        ddb_query(conn, "SELECT version FROM subset_schema")$version,
+        1L
+    )
+    # Idempotent re-initialization succeeds.
+    expect_no_error(store_catalog__init_subset_schema(store))
+
+    # Unsupported schema version closes the store and errors cleanly.
+    ddb_exec(conn, "UPDATE subset_schema SET version = 2")
+    expect_error(
+        store_catalog__init_subset_schema(store),
+        "Unsupported raw subset manifest schema"
+    )
+    expect_false(store$is_open)
+
+    # Unsupported manifest version is checked BEFORE schema$flush() creates missing tables.
+    dir_bad <- withr::local_tempdir()
+    store_bad <- store_test__new(dir = dir_bad)
+    ddb_exec(
+        store__conn(store_bad),
+        "CREATE TABLE subset_schema (version INTEGER); INSERT INTO subset_schema VALUES (99)"
+    )
+    expect_error(
+        store_catalog__init_subset_schema(store_bad),
+        "Unsupported raw subset manifest schema"
+    )
+    expect_false(store_bad$is_open)
+    chk_bad <- ddb_connect(file.path(dir_bad, "manifest.duckdb"))
+    on.exit(ddb_disconnect(chk_bad), add = TRUE)
+    expect_false(any(
+        c("subset_jobs", "subset_blocks", "subset_invalid_blocks") %in%
+            ddb_list_tables(chk_bad)
+    ))
+
+    # Standalone raw DuckDB connection supports ensure_subset_table and tx helpers.
+    mem <- ddb_connect(":memory:")
+    on.exit(ddb_disconnect(mem), add = TRUE)
+    store_catalog__ensure_subset_table(mem, "subset_verified_replicas")
+    expect_true("subset_verified_replicas" %in% ddb_list_tables(mem))
+    store_catalog__ensure_subset_table(mem, "subset_invalid_blocks")
+    expect_true(all(
+        c("subset_blocks", "subset_invalid_blocks") %in% ddb_list_tables(mem)
+    ))
+    expect_error(
+        store_catalog__ensure_subset_table(mem, "subset_nonexistent"),
+        "Unknown subset catalog table"
+    )
+
+    store_catalog__ensure_subset_table(mem, "subset_jobs")
+    expect_error(
+        store_catalog__with_tx(mem, {
+            ddb_append_table(
+                mem,
+                "subset_jobs",
+                data.frame(
+                    source_key = "src-1",
+                    signature = "sig-1",
+                    status = "running",
+                    error = NA_character_,
+                    contract = NA_character_,
+                    expected_blocks = NA_character_,
+                    stringsAsFactors = FALSE
+                )
+            )
+            stop("abort tx")
+        }),
+        "abort tx"
+    )
+    expect_identical(
+        nrow(store_catalog__subset_read_table(mem, "subset_jobs")),
+        0L
+    )
+
+    store_catalog__replace_rows_tx(
+        mem,
+        list(list(
+            table = "subset_jobs",
+            column = "source_key",
+            keys = "src-1",
+            rows = data.frame(
+                source_key = "src-1",
+                signature = "sig-1",
+                status = "done",
+                error = NA_character_,
+                contract = "c1",
+                expected_blocks = "[]",
+                stringsAsFactors = FALSE
+            )
+        ))
+    )
+    expect_identical(
+        store_catalog__subset_source_rows(mem, "subset_jobs", "src-1")$status,
+        "done"
+    )
+
+    # Chunked DELETE IN (> 2,000 keys) deletes all target keys and preserves others.
+    del_keys <- sprintf("del-%04d", seq_len(2500L))
+    keep_keys <- sprintf("keep-%d", seq_len(5L))
+    all_keys <- c(del_keys, keep_keys)
+    store_catalog__delete_in(mem, "subset_jobs", "source_key", "src-1")
+    ddb_append_table(
+        mem,
+        "subset_jobs",
+        data.frame(
+            source_key = all_keys,
+            signature = paste0("sig-", all_keys),
+            status = "done",
+            error = NA_character_,
+            contract = "c1",
+            expected_blocks = "[]",
+            stringsAsFactors = FALSE
+        )
+    )
+    store_catalog__delete_in(mem, "subset_jobs", "source_key", del_keys)
+    remaining <- store_catalog__subset_read_table(mem, "subset_jobs")
+    expect_identical(sort(remaining$source_key), sort(keep_keys))
+
+    # duckdb_error inside store_catalog__replace_rows_tx with store closes store.
+    store2 <- store_test__new()
+    store_catalog__init_subset_schema(store2)
+    local({
+        local_mocked_bindings(
+            ddb_append_table = function(...) {
+                rlang::abort("simulated duckdb failure", class = "duckdb_error")
+            },
+            .package = "epwshiftr"
+        )
+        expect_error(
+            store_catalog__replace_rows_tx(
+                store__conn(store2),
+                list(list(
+                    table = "subset_jobs",
+                    column = "source_key",
+                    keys = "k1",
+                    rows = data.frame(
+                        source_key = "k1",
+                        signature = "s1",
+                        status = "done",
+                        error = NA_character_,
+                        contract = "c1",
+                        expected_blocks = "[]",
+                        stringsAsFactors = FALSE
+                    )
+                )),
+                store = store2,
+                silent_rollback = TRUE
+            ),
+            "simulated duckdb failure"
+        )
+    })
+    expect_false(store2$is_open)
+
+    # Real DuckDB Catalog Error inside replace_rows_tx closes store and rolls back atomically.
+    dir_cat <- withr::local_tempdir()
+    store_cat <- store_test__new(dir = dir_cat)
+    store_catalog__init_subset_schema(store_cat)
+    ddb_append_table(
+        store__conn(store_cat),
+        "subset_jobs",
+        data.frame(
+            source_key = "keep-cat",
+            signature = "s0",
+            status = "done",
+            error = NA_character_,
+            contract = "c0",
+            expected_blocks = "[]",
+            stringsAsFactors = FALSE
+        )
+    )
+    expect_error(
+        store_catalog__replace_rows_tx(
+            store__conn(store_cat),
+            list(
+                list(
+                    table = "subset_jobs",
+                    column = "source_key",
+                    keys = "keep-cat",
+                    rows = data.frame(
+                        source_key = "updated-cat",
+                        signature = "s1",
+                        status = "done",
+                        error = NA_character_,
+                        contract = "c1",
+                        expected_blocks = "[]",
+                        stringsAsFactors = FALSE
+                    )
+                ),
+                list(
+                    table = "subset_nonexistent",
+                    column = "source_key",
+                    keys = "k1",
+                    rows = data.frame()
+                )
+            ),
+            store = store_cat
+        ),
+        "Catalog Error"
+    )
+    expect_false(store_cat$is_open)
+    store_cat_reopen <- store_test__new(dir = dir_cat)
+    expect_identical(
+        store_catalog__subset_read_table(
+            store__conn(store_cat_reopen),
+            "subset_jobs"
+        )$source_key,
+        "keep-cat"
+    )
+
+    # Real DuckDB Constraint Error in ddb_append_table is not masked by
+    # TransactionContext Error, rolls back atomically, and closes store.
+    dir_pk <- withr::local_tempdir()
+    store_pk <- store_test__new(dir = dir_pk)
+    store_catalog__init_subset_schema(store_pk)
+    ddb_append_table(
+        store__conn(store_pk),
+        "subset_controls",
+        data.frame(
+            source_key = "ctrl-keep",
+            client = "c0",
+            replica_cooldown = 0,
+            observed_at = 1,
+            stringsAsFactors = FALSE
+        )
+    )
+    expect_error(
+        store_catalog__replace_rows_tx(
+            store__conn(store_pk),
+            list(
+                list(
+                    table = "subset_jobs",
+                    column = "source_key",
+                    keys = "pk-job",
+                    rows = data.frame(
+                        source_key = "pk-job",
+                        signature = "s1",
+                        status = "done",
+                        error = NA_character_,
+                        contract = "c1",
+                        expected_blocks = "[]",
+                        stringsAsFactors = FALSE
+                    )
+                ),
+                list(
+                    table = "subset_controls",
+                    column = "source_key",
+                    keys = "ctrl-dup",
+                    rows = data.frame(
+                        source_key = c("ctrl-dup", "ctrl-dup"),
+                        client = c("c1", "c1"),
+                        replica_cooldown = c(10, 10),
+                        observed_at = c(2, 2),
+                        stringsAsFactors = FALSE
+                    )
+                )
+            ),
+            store = store_pk
+        ),
+        "Constraint Error"
+    )
+    expect_false(store_pk$is_open)
+    store_pk_reopen <- store_test__new(dir = dir_pk)
+    expect_identical(
+        nrow(store_catalog__subset_read_table(
+            store__conn(store_pk_reopen),
+            "subset_jobs"
+        )),
+        0L
+    )
+    expect_identical(
+        store_catalog__subset_read_table(
+            store__conn(store_pk_reopen),
+            "subset_controls"
+        )$source_key,
+        "ctrl-keep"
+    )
+
+    # Ordinary non-DuckDB R validation errors roll back without closing store.
+    store_r <- store_test__new()
+    store_catalog__init_subset_schema(store_r)
+    ddb_append_table(
+        store__conn(store_r),
+        "subset_jobs",
+        data.frame(
+            source_key = "keep-r",
+            signature = "s0",
+            status = "done",
+            error = NA_character_,
+            contract = "c0",
+            expected_blocks = "[]",
+            stringsAsFactors = FALSE
+        )
+    )
+    expect_error(
+        store_catalog__replace_rows_tx(
+            store__conn(store_r),
+            list(list(
+                table = "subset_jobs",
+                column = "source_key",
+                keys = "keep-r",
+                rows = data.frame(unknown_col = "x", stringsAsFactors = FALSE)
+            )),
+            store = store_r
+        ),
+        "does not exist in target table"
+    )
+    expect_true(store_r$is_open)
+    expect_identical(
+        store_catalog__subset_read_table(
+            store__conn(store_r),
+            "subset_jobs"
+        )$source_key,
+        "keep-r"
+    )
+})
+
+test_that("unified DuckDB Parquet writer enforces ZSTD, atomic rename, and edge cases", {
+    store <- store_test__new()
+    dir <- withr::local_tempdir()
+
+    # 1. write_parquet_file() uses ZSTD compression and atomic overwrite.
+    pq_path <- file.path(dir, "o'hare", "sample.parquet")
+    dt1 <- data.table::data.table(
+        idx = 1:3,
+        val = c(1.5, NA_real_, 3.5),
+        label = c("a", "b", "c")
+    )
+    res_path <- write_parquet_file(dt1, pq_path)
+    expect_true(file.exists(res_path))
+    expect_identical(
+        list.files(dirname(pq_path), pattern = "\\.parquet$"),
+        "sample.parquet"
+    )
+
+    quoted <- ddb_literal(store__conn(store), res_path)
+    codec <- store$query(paste0(
+        "SELECT DISTINCT compression FROM parquet_metadata(",
+        quoted,
+        ")"
+    ))
+    expect_identical(codec$compression, "ZSTD")
+    read_back <- store$query(paste0("SELECT * FROM read_parquet(", quoted, ")"))
+    expect_identical(read_back$val, dt1$val)
+
+    # 2. store_catalog__write_parquet respects overwrite = FALSE vs TRUE and 0-row typed data.
+    expect_error(
+        store_catalog__write_parquet(dt1, pq_path, overwrite = FALSE),
+        "already exists"
+    )
+    dt_zero <- data.table::data.table(
+        idx = integer(),
+        ts = as.POSIXct(numeric(), origin = "1970-01-01", tz = "UTC"),
+        val = numeric()
+    )
+    store_catalog__write_parquet(
+        dt_zero,
+        pq_path,
+        conn = store__conn(store),
+        overwrite = TRUE
+    )
+    read_zero <- store$query(paste0("SELECT * FROM read_parquet(", quoted, ")"))
+    expect_identical(nrow(read_zero), 0L)
+    expect_identical(names(read_zero), c("idx", "ts", "val"))
+
+    # 3. 0-column data frame fails cleanly; morpher__parquet_write delegates to store__write_parquet.
+    expect_error(
+        store_catalog__write_parquet(
+            data.frame(),
+            file.path(dir, "empty.parquet")
+        )
+    )
+    morph_path <- file.path(dir, "morph.parquet")
+    morpher__parquet_write(store, dt1, morph_path)
+    expect_true(file.exists(morph_path))
+    morph_codec <- store$query(paste0(
+        "SELECT DISTINCT compression FROM parquet_metadata(",
+        ddb_literal(store__conn(store), morph_path),
+        ")"
+    ))
+    expect_identical(morph_codec$compression, "ZSTD")
+    expect_error(morpher__parquet_write(list(), dt1, morph_path), "EsgStore")
+})
+# }}}
+
 # vim: fdm=marker :

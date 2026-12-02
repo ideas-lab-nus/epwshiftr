@@ -1327,7 +1327,10 @@ EsgQuery <- R6::R6Class(
                 limit = FALSE,
                 dict_check = FALSE
             )
-            priv(datasets)$progress_callback <- private$progress_callback
+            query_result__set_progress_callback(
+                datasets,
+                private$progress_callback
+            )
             datasets$collect(
                 fields = fields,
                 all = all,
@@ -2398,6 +2401,37 @@ query__load <- function(file, schema = NULL) {
 # query__now {{{
 query__now <- function() {
     Sys.time()
+}
+# }}}
+
+# Resolve the private environment of an EsgQuery strictly inside R/query.R.
+# query__private {{{
+query__private <- function(query) {
+    checkmate::assert_r6(query, "EsgQuery")
+    query$.__enclos_env__[["private"]]
+}
+# }}}
+
+# Return the QueryParamStore stored on an EsgQuery object.
+# query__parameter {{{
+query__parameter <- function(query) {
+    query__private(query)$parameter
+}
+# }}}
+
+# Read the internal progress callback on an EsgQuery object.
+# query__get_progress_callback {{{
+query__get_progress_callback <- function(query) {
+    query__private(query)$progress_callback
+}
+# }}}
+
+# Set the internal progress callback on an EsgQuery object.
+# query__set_progress_callback {{{
+query__set_progress_callback <- function(query, callback) {
+    private <- query__private(query)
+    private$progress_callback <- callback
+    invisible(callback)
 }
 # }}}
 

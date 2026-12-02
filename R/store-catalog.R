@@ -1705,11 +1705,13 @@ store_catalog__add_files <- function(self, private, files, label = NULL) {
     private$with_store_lock({
         result_type <- store__result_type(files)
         dt <- store__file_table(files)
+        files_node <- query_result__index_node(files)
+        files_param <- query_result__parameter(files)
         query_id <- store__hash(
             result_type,
-            priv(files)$index_node,
+            files_node,
             jsonlite::toJSON(
-                priv(files)$parameter$serialize(null = TRUE),
+                files_param$serialize(null = TRUE),
                 auto_unbox = TRUE
             ),
             jsonlite::toJSON(
@@ -1741,7 +1743,7 @@ store_catalog__add_files <- function(self, private, files, label = NULL) {
             label = store__chr1(label),
             result_type = result_type,
             query_file = store_rel_path(query_file, private$store_path),
-            index_node = priv(files)$index_node,
+            index_node = files_node,
             time_filter_start = store__time1(store__pluck(
                 time_filter,
                 "start"
@@ -1785,7 +1787,7 @@ store_catalog__add_files <- function(self, private, files, label = NULL) {
 # store_catalog__query_payload {{{
 store_catalog__query_payload <- function(query) {
     state <- query$state(null = TRUE)
-    parameter <- priv(query)$parameter$serialize(null = TRUE)
+    parameter <- query__parameter(query)$serialize(null = TRUE)
     parameter_json <- jsonlite::toJSON(
         parameter,
         auto_unbox = TRUE,
@@ -3126,6 +3128,475 @@ store_catalog__remove_file_records <- function(
             integer(1L)
         )
     )
+}
+# }}}
+
+# Resolve an open EsgStore or raw DuckDB connection to a valid connection handle.
+# store_catalog__resolve_conn {{{
+store_catalog__resolve_conn <- function(store_or_conn) {
+    if (inherits(store_or_conn, "EsgStore")) {
+        return(store__conn(store_or_conn))
+    }
+    if (!ddb_is_valid(store_or_conn)) {
+        cli::cli_abort(
+            "`conn` must be an open {.cls EsgStore} or valid DuckDB connection."
+        )
+    }
+    store_or_conn
+}
+# }}}
+
+# Central registry of additive OPeNDAP subset catalog table schemas.
+# Kept separate from store_catalog__init_schema() so base EsgStore$new()
+# manifests retain only the 30 core tables until subset workflows open them.
+# store_catalog__subset_definitions {{{
+store_catalog__subset_definitions <- function() {
+    list(
+        subset_content = paste(
+            "source_key VARCHAR, version VARCHAR, checksum_type VARCHAR,",
+            "checksum VARCHAR, size VARCHAR"
+        ),
+        subset_directory = paste(
+            "request_id VARCHAR PRIMARY KEY, source_count INTEGER,",
+            "source_num_found INTEGER, directory_complete BOOLEAN"
+        ),
+        subset_demands = paste(
+            "demand_id VARCHAR PRIMARY KEY, source_key VARCHAR, lon DOUBLE,",
+            "lat DOUBLE, time_start VARCHAR, time_stop VARCHAR,",
+            "receipt_path VARCHAR, receipt_sha256 VARCHAR"
+        ),
+        subset_controls = paste(
+            "source_key VARCHAR PRIMARY KEY, client VARCHAR,",
+            "replica_cooldown DOUBLE, observed_at DOUBLE"
+        ),
+        subset_metadata = paste(
+            "source_key VARCHAR, contract VARCHAR, metadata_path VARCHAR,",
+            "metadata_sha256 VARCHAR, observed_at DOUBLE,",
+            "open_seconds DOUBLE, metadata_seconds DOUBLE"
+        ),
+        subset_jobs = paste(
+            "source_key VARCHAR PRIMARY KEY, signature VARCHAR,",
+            "status VARCHAR, error VARCHAR, contract VARCHAR,",
+            "expected_blocks VARCHAR"
+        ),
+        subset_blocks = paste(
+            "block_id VARCHAR PRIMARY KEY, source_key VARCHAR,",
+            "contract VARCHAR, ind_lat INTEGER, ind_lon INTEGER,",
+            "lat_count INTEGER, lon_count INTEGER, time_start_index INTEGER,",
+            "time_count INTEGER, path VARCHAR, sha256 VARCHAR,",
+            "metadata_path VARCHAR, metadata_sha256 VARCHAR, url VARCHAR,",
+            "data_node VARCHAR, observed_at DOUBLE"
+        ),
+        subset_attempts = paste(
+            "source_key VARCHAR, url VARCHAR, data_node VARCHAR,",
+            "client VARCHAR, observed_at DOUBLE, open_seconds DOUBLE,",
+            "elapsed_seconds DOUBLE, native_values DOUBLE, success BOOLEAN,",
+            "error VARCHAR, error_kind VARCHAR"
+        ),
+        subset_links = paste(
+            "request_id VARCHAR, case_id VARCHAR, source_key VARCHAR,",
+            "site_id VARCHAR, lon DOUBLE, lat DOUBLE, time_start VARCHAR,",
+            "time_stop VARCHAR"
+        ),
+        subset_candidates = paste(
+            "candidate_id VARCHAR, source_key VARCHAR, url VARCHAR,",
+            "data_node VARCHAR, priority INTEGER, variable_id VARCHAR,",
+            "version VARCHAR"
+        ),
+        subset_neighborhoods = paste(
+            "source_key VARCHAR, target_lon DOUBLE, target_lat DOUBLE,",
+            "ind_lat INTEGER, ind_lon INTEGER, grid_lat DOUBLE,",
+            "grid_lon DOUBLE, role VARCHAR"
+        ),
+        subset_verified_replicas = paste(
+            "source_key VARCHAR, url VARCHAR, logical_version VARCHAR,",
+            "physical_version VARCHAR, tracking_id VARCHAR,",
+            "checksum VARCHAR, size VARCHAR, receipt_sha256 VARCHAR"
+        ),
+        subset_schema = "version INTEGER"
+    )
+}
+# }}}
+
+# Ensure a single declared subset_* table exists on a connection or store.
+# store_catalog__ensure_subset_table {{{
+store_catalog__ensure_subset_table <- function(store_or_conn, table) {
+    checkmate::assert_string(table, min.chars = 1L)
+    conn <- store_catalog__resolve_conn(store_or_conn)
+    if (identical(table, "subset_invalid_blocks")) {
+        store_catalog__ensure_subset_table(conn, "subset_blocks")
+        if (!"subset_invalid_blocks" %in% ddb_list_tables(conn)) {
+            ddb_exec(
+                conn,
+                "CREATE TABLE IF NOT EXISTS subset_invalid_blocks AS SELECT *, CAST(NULL AS DOUBLE) AS invalidated_at FROM subset_blocks WHERE FALSE"
+            )
+        }
+        return(invisible(NULL))
+    }
+
+    defs <- store_catalog__subset_definitions()
+    if (!table %in% names(defs)) {
+        cli::cli_abort("Unknown subset catalog table: {.val {table}}.")
+    }
+    if (!table %in% ddb_list_tables(conn)) {
+        ddb_exec(
+            conn,
+            sprintf(
+                "CREATE TABLE IF NOT EXISTS %s (%s)",
+                ddb_ident(conn, table),
+                defs[[table]]
+            )
+        )
+    }
+    invisible(NULL)
+}
+# }}}
+
+# Initialize all additive subset_* tables and schema version 1L on demand.
+# store_catalog__init_subset_schema {{{
+store_catalog__init_subset_schema <- function(store_or_conn) {
+    store <- if (inherits(store_or_conn, "EsgStore")) store_or_conn else NULL
+    conn <- store_catalog__resolve_conn(store_or_conn)
+    existing_tables <- ddb_list_tables(conn)
+    # Validate any existing manifest version before queuing or flushing DDL so
+    # an unsupported manifest fails cleanly without creating missing tables.
+    version <- integer()
+    if ("subset_schema" %in% existing_tables) {
+        version <- ddb_query(conn, "SELECT version FROM subset_schema")$version
+        if (length(version) && !identical(as.integer(version), 1L)) {
+            if (!is.null(store)) {
+                store$close()
+            }
+            stop("Unsupported raw subset manifest schema.", call. = FALSE)
+        }
+    }
+
+    schema <- store_catalog__schema_executor(conn, existing_tables)
+    exec <- schema$exec
+    defs <- store_catalog__subset_definitions()
+    for (table in names(defs)) {
+        exec(sprintf(
+            "CREATE TABLE IF NOT EXISTS %s (%s)",
+            table,
+            defs[[table]]
+        ))
+    }
+    store_catalog__add_columns(
+        exec,
+        list(
+            subset_attempts = "error_kind VARCHAR",
+            subset_jobs = "expected_blocks VARCHAR"
+        )
+    )
+    if (!"subset_invalid_blocks" %in% existing_tables) {
+        exec(
+            "CREATE TABLE IF NOT EXISTS subset_invalid_blocks AS SELECT *, CAST(NULL AS DOUBLE) AS invalidated_at FROM subset_blocks WHERE FALSE"
+        )
+    }
+    schema$flush()
+
+    if (!length(version)) {
+        ddb_exec(conn, "INSERT INTO subset_schema VALUES (1)")
+    }
+    invisible(conn)
+}
+# }}}
+
+# Execute an expression inside a DuckDB transaction when active is TRUE.
+# store_catalog__with_tx {{{
+store_catalog__with_tx <- function(conn, code, active = TRUE) {
+    if (!active) {
+        return(force(code))
+    }
+    conn <- store_catalog__resolve_conn(conn)
+    ddb_exec(conn, "BEGIN TRANSACTION")
+    committed <- FALSE
+    on.exit(if (!committed) ddb_exec(conn, "ROLLBACK"), add = TRUE)
+    value <- force(code)
+    ddb_exec(conn, "COMMIT")
+    committed <- TRUE
+    value
+}
+# }}}
+
+# Delete rows matching a vector of key values from a catalog table.
+# store_catalog__delete_in {{{
+store_catalog__delete_in <- function(conn, table, column, values) {
+    values <- unique(values)
+    n <- length(values)
+    if (!n) {
+        return(invisible(NULL))
+    }
+    conn <- store_catalog__resolve_conn(conn)
+    q_table <- ddb_ident(conn, table)
+    q_col <- ddb_ident(conn, column)
+    # Chunk large key vectors to match append_new_rows (2,000 keys) and avoid
+    # unbounded SQL IN (...) statements while keeping <=2,000 single-batch.
+    chunk_size <- 2000L
+    for (start in seq.int(1L, n, by = chunk_size)) {
+        end <- min(start + chunk_size - 1L, n)
+        ddb_exec(
+            conn,
+            sprintf(
+                "DELETE FROM %s WHERE %s IN (%s)",
+                q_table,
+                q_col,
+                paste(ddb_literal(conn, values[start:end]), collapse = ",")
+            )
+        )
+    }
+    invisible(NULL)
+}
+# }}}
+
+# Restrict source-local subset rows in DuckDB before materializing in R.
+# store_catalog__subset_source_rows {{{
+store_catalog__subset_source_rows <- function(conn, table, source_key) {
+    conn <- store_catalog__resolve_conn(conn)
+    data.table::as.data.table(ddb_query(
+        conn,
+        sprintf(
+            "SELECT * FROM %s WHERE %s",
+            ddb_ident(conn, table),
+            if (length(source_key)) {
+                sprintf(
+                    "source_key IN (%s)",
+                    paste(ddb_literal(conn, source_key), collapse = ",")
+                )
+            } else {
+                "FALSE"
+            }
+        )
+    ))
+}
+# }}}
+
+# Read a subset catalog table, optionally filtered to one or more source_keys.
+# store_catalog__subset_read_table {{{
+store_catalog__subset_read_table <- function(conn, table, source_key = NULL) {
+    conn <- store_catalog__resolve_conn(conn)
+    if (is.null(source_key)) {
+        data.table::as.data.table(ddb_read_table(conn, table))
+    } else {
+        store_catalog__subset_source_rows(conn, table, source_key)
+    }
+}
+# }}}
+
+# Identify native DuckDB errors across both direct duckdb_error conditions and
+# duckdb >= 1.5.5 rethrow_error_from_rapi() rlang_error wrappers that strip the
+# duckdb_error S3 class. Ordinary R validation errors return FALSE.
+# store_catalog__is_duckdb_error {{{
+store_catalog__is_duckdb_error <- function(error) {
+    if (rlang::cnd_inherits(error, "duckdb_error")) {
+        return(TRUE)
+    }
+    if (!inherits(error, "rlang_error")) {
+        return(FALSE)
+    }
+    trace <- error$trace
+    if (!is.null(trace) && length(trace$namespace) && length(trace$call)) {
+        ddb_calls <- trace$call[trace$namespace %in% "duckdb"]
+        if (
+            length(ddb_calls) &&
+                any(vapply(
+                    ddb_calls,
+                    function(call) {
+                        grepl(
+                            "rethrow_error_from_rapi|rapi_",
+                            paste(deparse(call), collapse = " ")
+                        )
+                    },
+                    logical(1L)
+                ))
+        ) {
+            return(TRUE)
+        }
+    }
+    grepl(
+        "Context: rapi_|Error type: (CATALOG|BINDER|CONSTRAINT|CONVERSION|INVALID|PARSER|TRANSACTION|IO|INTERNAL|FATAL|OUT_OF_MEMORY|NOT_IMPLEMENTED|SERIALIZATION|SYNTAX)",
+        conditionMessage(error)
+    )
+}
+# }}}
+
+# Atomically delete and append replacement rows across one or more tables.
+# store_catalog__replace_rows_tx {{{
+store_catalog__replace_rows_tx <- function(
+    conn,
+    replacements,
+    store = NULL,
+    silent_rollback = FALSE
+) {
+    if (inherits(conn, "EsgStore") && is.null(store)) {
+        store <- conn
+    }
+    conn <- store_catalog__resolve_conn(conn)
+    ddb_exec(conn, "BEGIN TRANSACTION")
+    committed <- native_request_error <- FALSE
+    on.exit(
+        if (!committed) {
+            if (silent_rollback) {
+                try(ddb_exec(conn, "ROLLBACK"), silent = TRUE)
+            } else {
+                ddb_exec(conn, "ROLLBACK")
+            }
+            if (native_request_error && !is.null(store)) {
+                # DuckDB executes a result before dbSendQuery() returns it.
+                # On SQL failure DBI cannot clear that unreturned native result.
+                # After disconnect it can retain a Windows lock, or checkpoint an
+                # old dirty instance over later connections' writes on Unix.
+                # Close only this acquisition's Store, then finalize unreachable
+                # results before a caller reopens it. Successful runs never GC.
+                store$close()
+                gc(FALSE)
+            }
+        },
+        add = TRUE,
+        after = FALSE
+    )
+    run <- function() {
+        for (spec in replacements) {
+            store_catalog__delete_in(
+                conn,
+                spec$table,
+                spec$column,
+                spec$keys
+            )
+            if (nrow(spec$rows)) {
+                # Inside a transaction, duckdb::dbAppendTable()'s on.exit
+                # duckdb_unregister() throws a secondary TransactionContext Error
+                # after a Constraint/Conversion failure and masks the primary
+                # error; capture and re-signal the original failure instead.
+                primary_err <- NULL
+                tryCatch(
+                    withCallingHandlers(
+                        ddb_append_table(
+                            conn,
+                            spec$table,
+                            as.data.frame(spec$rows)
+                        ),
+                        error = function(error) {
+                            if (is.null(primary_err)) {
+                                primary_err <<- error
+                            }
+                        }
+                    ),
+                    error = function(error) {
+                        if (
+                            !is.null(primary_err) &&
+                                !identical(error, primary_err) &&
+                                grepl(
+                                    "TransactionContext Error: Current transaction is aborted",
+                                    conditionMessage(error),
+                                    fixed = TRUE
+                                )
+                        ) {
+                            rlang::cnd_signal(primary_err)
+                        }
+                        rlang::cnd_signal(error)
+                    }
+                )
+            }
+        }
+        ddb_exec(conn, "COMMIT")
+        committed <<- TRUE
+    }
+    if (is.null(store)) {
+        run()
+    } else {
+        withCallingHandlers(
+            run(),
+            error = function(error) {
+                if (store_catalog__is_duckdb_error(error)) {
+                    native_request_error <<- TRUE
+                }
+            }
+        )
+    }
+    invisible(NULL)
+}
+# }}}
+
+# Atomically export a data frame to Parquet via DuckDB zero-copy registration.
+# Reuses an existing DuckDB connection when provided or opens an isolated
+# :memory: instance otherwise.
+# store_catalog__write_parquet {{{
+store_catalog__write_parquet <- function(
+    dt,
+    path,
+    conn = NULL,
+    overwrite = FALSE,
+    compression = "ZSTD"
+) {
+    checkmate::assert_data_frame(dt, min.cols = 1L)
+    checkmate::assert_string(path, min.chars = 1L)
+    checkmate::assert_flag(overwrite)
+    checkmate::assert_string(compression, min.chars = 1L)
+    compression <- toupper(compression)
+    checkmate::assert_choice(
+        compression,
+        c("ZSTD", "SNAPPY", "GZIP", "UNCOMPRESSED")
+    )
+
+    path <- store_normalize_path(path)
+    if (file.exists(path) && !isTRUE(overwrite)) {
+        cli::cli_abort("Parquet file already exists: {.path {path}}.")
+    }
+
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+    path <- store_normalize_path(path)
+
+    if (is.null(conn)) {
+        conn <- ddb_connect(":memory:")
+        on.exit(ddb_disconnect(conn), add = TRUE, after = TRUE)
+    } else if (!ddb_is_valid(conn)) {
+        cli::cli_abort("`conn` must be a valid DuckDB connection.")
+    }
+
+    tmp_file <- tempfile(tmpdir = dirname(path), fileext = ".parquet")
+    tmp_table <- sprintf(
+        "tmp_parquet_%s",
+        substr(
+            fast_hash(list(path, Sys.time(), stats::runif(1L))),
+            1L,
+            16L
+        )
+    )
+
+    # Scan the existing R columns directly instead of copying all rows into a
+    # temporary DuckDB table before writing Parquet.
+    duckdb::duckdb_register(conn, tmp_table, dt, overwrite = TRUE)
+    on.exit(
+        {
+            try(duckdb::duckdb_unregister(conn, tmp_table), silent = TRUE)
+            if (file.exists(tmp_file)) {
+                unlink(tmp_file)
+            }
+        },
+        add = TRUE,
+        after = FALSE
+    )
+
+    ddb_exec(
+        conn,
+        sprintf(
+            "COPY %s TO %s (FORMAT PARQUET, COMPRESSION %s)",
+            ddb_ident(conn, tmp_table),
+            ddb_literal(conn, store_normalize_path(tmp_file)),
+            compression
+        )
+    )
+
+    if (file.exists(path) && isTRUE(overwrite)) {
+        unlink(path)
+    }
+    ok <- file.rename(tmp_file, path)
+    if (!isTRUE(ok)) {
+        cli::cli_abort("Failed to write Parquet file {.path {path}}.")
+    }
+
+    invisible(path)
 }
 # }}}
 

@@ -833,23 +833,7 @@ epwshiftr_cli_download_config <- function(store, args) {
 
 # epwshiftr_cli_downloader_paths {{{
 epwshiftr_cli_downloader_paths <- function(store) {
-    private <- tryCatch(store$.__enclos_env__$private, error = function(e) NULL)
-    if (
-        is.null(private) ||
-            is.null(private$download_dir) ||
-            is.null(private$tmp_download_dir)
-    ) {
-        cli::cli_abort("Cannot resolve store downloader paths.")
-    }
-    list(
-        dest = private$download_dir,
-        temp = private$tmp_download_dir,
-        manifest = file.path(
-            private$download_dir,
-            "_downloader",
-            "manifest.duckdb"
-        )
-    )
+    store__download_paths(store)
 }
 # }}}
 

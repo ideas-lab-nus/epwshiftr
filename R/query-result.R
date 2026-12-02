@@ -3556,4 +3556,104 @@ esg_result <- function(type = c("dataset", "file", "aggregation")) {
 }
 # }}}
 
+# Resolve the private environment of an EsgResult strictly inside R/query-result.R.
+# query_result__private {{{
+query_result__private <- function(result) {
+    checkmate::assert_r6(result, "EsgResult")
+    result$.__enclos_env__[["private"]]
+}
+# }}}
+
+# Return the index node URL stored on an EsgResult object.
+# query_result__index_node {{{
+query_result__index_node <- function(result) {
+    query_result__private(result)$index_node
+}
+# }}}
+
+# Return the QueryParamStore stored on an EsgResult object.
+# query_result__parameter {{{
+query_result__parameter <- function(result) {
+    query_result__private(result)$parameter
+}
+# }}}
+
+# Return the result type string ("Dataset", "File", or "Aggregation").
+# query_result__result_type {{{
+query_result__result_type <- function(result) {
+    query_result__private(result)$result_type
+}
+# }}}
+
+# Return the raw persisted context list without normalizing or validating it.
+# query_result__raw_context {{{
+query_result__raw_context <- function(result) {
+    query_result__private(result)$context
+}
+# }}}
+
+# Return the underlying response docs data.frame of an EsgResult object.
+# query_result__docs {{{
+query_result__docs <- function(result) {
+    query_result__private(result)$get_docs()
+}
+# }}}
+
+# Clone an EsgResult object with replacement docs and optional context.
+# Preserve missing(context) so private$result_with_docs keeps its default.
+# query_result__with_docs {{{
+query_result__with_docs <- function(result, docs, context) {
+    private <- query_result__private(result)
+    if (missing(context)) {
+        private$result_with_docs(docs)
+    } else {
+        private$result_with_docs(docs, context = context)
+    }
+}
+# }}}
+
+# Extract service-specific URLs from an EsgResult object.
+# query_result__service_url {{{
+query_result__service_url <- function(result, type, name = type) {
+    query_result__private(result)$get_url(type, name)
+}
+# }}}
+
+# Return the query URLs recorded in an EsgResult object's context.
+# query_result__query_url_context {{{
+query_result__query_url_context <- function(result) {
+    query_result__private(result)$get_query_url_context()
+}
+# }}}
+
+# Format human-readable record labels for diagnostic messages.
+# query_result__record_labels {{{
+query_result__record_labels <- function(result, index) {
+    query_result__private(result)$record_labels(index)
+}
+# }}}
+
+# Update selection metadata in context after slicing records by index.
+# query_result__update_selection_context {{{
+query_result__update_selection_context <- function(result, index) {
+    query_result__private(result)$update_selection_context(index)
+}
+# }}}
+
+# Read the internal progress callback on an EsgResultDataset object.
+# query_result__get_progress_callback {{{
+query_result__get_progress_callback <- function(result) {
+    query_result__private(result)$progress_callback
+}
+# }}}
+
+# Set the internal progress callback on an EsgResultDataset object.
+# query_result__set_progress_callback {{{
+query_result__set_progress_callback <- function(result, callback) {
+    private <- query_result__private(result)
+    private$progress_callback <- callback
+    invisible(callback)
+}
+# }}}
+
 # vim: fdm=marker :
