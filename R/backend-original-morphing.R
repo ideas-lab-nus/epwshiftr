@@ -287,7 +287,7 @@ original_morphing__epw_monthly <- function(data_epw, var) {
 # temperature transform and is intentionally independent of CMIP sampling.
 # original_morphing__epw_monthly_dtr {{{
 original_morphing__epw_monthly_dtr <- function(data_epw, var) {
-    values <- morpher__drop_units(data_epw[[var]])
+    values <- as.numeric(data_epw[[var]])
     daily <- data.table::data.table(
         year = as.integer(data_epw$year),
         month = as.integer(data_epw$month),
@@ -349,11 +349,43 @@ original_morphing__epw_monthly_dtr <- function(data_epw, var) {
 }
 # }}}
 
+# Map an EPW field name to its canonical climate variable when aligning units.
+# original_morphing__epw_field_variable {{{
+original_morphing__epw_field_variable <- function(field) {
+    switch(
+        as.character(field)[1L],
+        dry_bulb_temperature = "tas",
+        dew_point_temperature = "tdps",
+        relative_humidity = "hurs",
+        atmospheric_pressure = "psl",
+        horizontal_infrared_radiation_intensity_from_sky = "rlds",
+        global_horizontal_radiation = "rsds",
+        wind_speed = "sfcWind",
+        total_sky_cover = "clt",
+        liquid_precip_depth = "pr",
+        snow_depth = "snd",
+        NULL
+    )
+}
+# }}}
+
 # Convert climate values from their declared source units into the explicit EPW
 # field unit before monthly morphing factors are calculated.
 # original_morphing__align_units {{{
-original_morphing__align_units <- function(data, target_units) {
+original_morphing__align_units <- function(
+    data,
+    target_units,
+    variable = NULL,
+    step_seconds = 3600
+) {
     n <- nrow(data)
+    if (is.null(variable) && "variable_id" %in% names(data)) {
+        vars <- unique(as.character(data[["variable_id"]]))
+        vars <- vars[!is.na(vars) & nzchar(vars)]
+        if (length(vars) == 1L) {
+            variable <- vars[[1L]]
+        }
+    }
     if (!n) {
         data.table::set(data, NULL, "value", numeric(0L))
         data[, units := target_units]
@@ -363,10 +395,12 @@ original_morphing__align_units <- function(data, target_units) {
     raw_values <- as.numeric(data[["value"]])
     unique_units <- unique(raw_units)
     if (length(unique_units) == 1L) {
-        converted <- morpher__convert_value_checked(
+        converted <- physical_units__convert_checked(
             raw_values,
             unique_units[[1L]],
-            target_units
+            target_units,
+            step_seconds = step_seconds,
+            variable = variable
         )
         if (!isTRUE(converted$ok)) {
             cli::cli_abort(c(
@@ -384,10 +418,12 @@ original_morphing__align_units <- function(data, target_units) {
     errors <- character()
     for (g in seq_along(unique_units)) {
         idx <- which(group_id == g)
-        converted <- morpher__convert_value_checked(
+        converted <- physical_units__convert_checked(
             raw_values[idx],
             unique_units[[g]],
-            target_units
+            target_units,
+            step_seconds = step_seconds,
+            variable = variable
         )
         if (!isTRUE(converted$ok)) {
             errors <- c(errors, converted$message)
@@ -975,8 +1011,8 @@ original_morphing__direct_normal_radiation <- function(
             timezone
         )
     ]
-    ghi <- morpher__drop_units(norm_rad$global_horizontal_radiation)
-    dhi <- morpher__drop_units(norm_rad$diffuse_horizontal_radiation)
+    ghi <- as.numeric(norm_rad$global_horizontal_radiation)
+    dhi <- as.numeric(norm_rad$diffuse_horizontal_radiation)
     sin_altitude <- norm_rad$solar_angle
     dni <- ifelse(
         is.finite(sin_altitude) & sin_altitude > 0 & is.finite(ghi) & ghi > 0,
@@ -1417,8 +1453,16 @@ original_morphing__from_monthly <- function(
     } else {
         original_morphing__epw_monthly(data_epw, var)
     }
-    u <- morpher__default_epw_units(var)
-    align <- function(x) original_morphing__align_units(data.table::copy(x), u)
+    u <- epw_file_unit(var)
+    align_variable <- original_morphing__epw_field_variable(var)
+    align <- function(x) {
+        original_morphing__align_units(
+            data.table::copy(x),
+            u,
+            variable = align_variable,
+            step_seconds = 3600
+        )
+    }
     data_mean <- align(data_mean)
     if (has_ref) {
         reference_mean <- align(reference_mean)
@@ -1549,12 +1593,12 @@ original_morphing__from_monthly <- function(
                 data[case_fallback, on = names(case_fallback), alpha := 0.0]
             }
             data[
-                is.na(alpha) | !is.finite(morpher__drop_units(alpha)),
+                is.na(alpha) | !is.finite(as.numeric(alpha)),
                 alpha := 0.0
             ]
         } else if (identical(type, "stretch")) {
-            ref <- morpher__drop_units(data$reference_value)
-            val <- morpher__drop_units(data$value)
+            ref <- as.numeric(data$reference_value)
+            val <- as.numeric(data$value)
             data[,
                 alpha := ifelse(
                     is.finite(ref) & abs(ref) > .Machine$double.eps,
@@ -1607,7 +1651,7 @@ original_morphing__from_monthly <- function(
             c("stretch", "combined") &&
             nrow(
                 abnorm_alpha <- alpha_source[
-                    abs(morpher__drop_units(alpha)) > thres_alpha
+                    abs(as.numeric(alpha)) > thres_alpha
                 ]
             )
     ) {
@@ -1617,7 +1661,7 @@ original_morphing__from_monthly <- function(
                 format(abnorm_alpha$month),
                 format(abnorm_alpha$value, digits = 3),
                 format(abnorm_alpha$reference_value, digits = 3),
-                format(morpher__drop_units(abnorm_alpha$alpha), digits = 3)
+                format(as.numeric(abnorm_alpha$alpha), digits = 3)
             )
         } else {
             sprintf(
@@ -1625,7 +1669,7 @@ original_morphing__from_monthly <- function(
                 format(abnorm_alpha$month),
                 format(abnorm_alpha$epw_mean, digits = 3),
                 format(abnorm_alpha$value, digits = 3),
-                format(morpher__drop_units(abnorm_alpha$alpha), digits = 3)
+                format(as.numeric(abnorm_alpha$alpha), digits = 3)
             )
         }
         warning(sprintf(
@@ -1988,21 +2032,31 @@ original_morphing__from_monthly_enhanced <- function(
         return(data.table::data.table())
     }
 
-    units <- morpher__default_epw_units(var)
+    units <- epw_file_unit(var)
+    align_variable <- original_morphing__epw_field_variable(var)
     align_optional <- function(data) {
         if (is.null(data) || !nrow(data)) {
             return(NULL)
         }
-        original_morphing__align_units(data.table::copy(data), units)
+        original_morphing__align_units(
+            data.table::copy(data),
+            units,
+            variable = align_variable,
+            step_seconds = 3600
+        )
     }
     data_mean <- original_morphing__align_units(
         data.table::copy(data_mean),
-        units
+        units,
+        variable = align_variable,
+        step_seconds = 3600
     )
     if (has_ref) {
         reference_mean <- original_morphing__align_units(
             data.table::copy(reference_mean),
-            units
+            units,
+            variable = align_variable,
+            step_seconds = 3600
         )
         data_mean <- original_morphing__attach_reference(
             data_mean,
@@ -2399,11 +2453,15 @@ original_morphing__monthly_change_variable <- function(
     if (!is.null(target_units)) {
         data <- original_morphing__align_units(
             data.table::copy(data),
-            target_units
+            target_units,
+            variable = variable_id,
+            step_seconds = 3600
         )
         reference <- original_morphing__align_units(
             data.table::copy(reference),
-            target_units
+            target_units,
+            variable = variable_id,
+            step_seconds = 3600
         )
     }
     data <- original_morphing__attach_reference(
@@ -2495,7 +2553,11 @@ original_morphing__total_sky_cover <- function(
                 target_units = "%"
             )
         } else {
-            original_morphing__monthly_variable(context, "clt")
+            original_morphing__align_units(
+                original_morphing__monthly_variable(context, "clt"),
+                "%",
+                variable = "clt"
+            )
         }
     }
     if (!nrow(data_mean)) {
@@ -2519,7 +2581,7 @@ original_morphing__total_sky_cover <- function(
         on = "month",
         allow.cartesian = TRUE
     ]
-    data.table::set(data, NULL, "value", morpher__drop_units(data$value))
+    data.table::set(data, NULL, "value", as.numeric(data$value))
     if (isTRUE(change_factor)) {
         data[,
             target_total_sky_cover := as.integer(round(pmax(
@@ -2607,10 +2669,15 @@ original_morphing__snow_depth <- function(data_epw, context) {
             "Snow-depth morphing was skipped because future and historical snd are not both complete."
         ))
     }
-    future <- original_morphing__align_units(data.table::copy(future), "cm")
+    future <- original_morphing__align_units(
+        data.table::copy(future),
+        "cm",
+        variable = "snd"
+    )
     reference <- original_morphing__align_units(
         data.table::copy(reference),
-        "cm"
+        "cm",
+        variable = "snd"
     )
     future <- original_morphing__attach_reference(
         future,
@@ -2676,33 +2743,6 @@ original_morphing__snow_depth <- function(data_epw, context) {
 }
 # }}}
 
-# Normalize precipitation units before manually converting fluxes to monthly
-# water-equivalent depth; udunits does not know the density convention.
-# morpher__precip_unit_kind {{{
-morpher__precip_unit_kind <- function(units) {
-    units <- morpher__unit_alias(units)
-    if (is.na(units) || !nzchar(units)) {
-        return(NA_character_)
-    }
-    key <- tolower(trimws(units))
-    key <- gsub("\\s+", "", key)
-    key <- gsub("\\^", "", key)
-    switch(
-        key,
-        "kgm-2s-1" = "kg_m2_s",
-        "kgm**-2s**-1" = "kg_m2_s",
-        "kg/m2/s" = "kg_m2_s",
-        "kgm-2sec-1" = "kg_m2_s",
-        "mmday-1" = "mm_day",
-        "mm/day" = "mm_day",
-        "mmd-1" = "mm_day",
-        "mm/d" = "mm_day",
-        "mm" = "mm",
-        NA_character_
-    )
-}
-# }}}
-
 # Return Gregorian month lengths for the period years used by morphing.
 # morpher__precip_month_days {{{
 morpher__precip_month_days <- function(year, month) {
@@ -2729,27 +2769,22 @@ morpher__precip_month_days <- function(year, month) {
 # Convert a precipitation rate or monthly depth into water-equivalent millimetres.
 # morpher__precip_depth_checked {{{
 morpher__precip_depth_checked <- function(value, units, seconds) {
-    kind <- morpher__precip_unit_kind(units)
-    value <- morpher__drop_units(value)
-    if (!length(value) || is.na(value[[1L]]) || is.na(kind)) {
+    num_value <- as.numeric(value)
+    converted <- physical_units__convert_checked(
+        value = if (length(num_value)) num_value[[1L]] else num_value,
+        from = units,
+        to = "mm",
+        step_seconds = if (length(seconds)) as.numeric(seconds[[1L]]) else NULL,
+        variable = "pr"
+    )
+    if (!isTRUE(converted$ok)) {
         return(list(
-            value = as.numeric(value),
-            ok = !is.na(kind),
+            value = num_value,
+            ok = FALSE,
             message = "Unsupported precipitation units."
         ))
     }
-    value <- as.numeric(value[[1L]])
-    seconds <- as.numeric(seconds[[1L]])
-    if (!is.finite(value) || !is.finite(seconds)) {
-        return(list(value = value, ok = TRUE, message = NA_character_))
-    }
-    out <- switch(
-        kind,
-        kg_m2_s = value * seconds,
-        mm_day = value * seconds / 86400,
-        mm = value
-    )
-    list(value = out, ok = TRUE, message = NA_character_)
+    list(value = converted$value, ok = TRUE, message = NA_character_)
 }
 # }}}
 
@@ -2783,7 +2818,12 @@ morpher__baseline_precip_depth_checked <- function(value, units, month) {
     if (is.na(units) || !nzchar(units)) {
         units <- "mm"
     }
-    converted <- morpher__convert_value_checked(value, units, "mm")
+    converted <- physical_units__convert_checked(
+        value,
+        units,
+        "mm",
+        variable = "pr"
+    )
     converted$value <- converted$value *
         morpher__precip_month_days(2001L, month) *
         24
@@ -2930,7 +2970,7 @@ original_morphing__precip_from_monthly <- function(
     baseline[,
         .baseline_precip_depth := pmax(
             0,
-            morpher__drop_units(liquid_precip_depth)
+            as.numeric(liquid_precip_depth)
         )
     ]
     monthly <- baseline[,
@@ -2961,7 +3001,7 @@ original_morphing__precip_from_monthly <- function(
             value = monthly[[field]][monthly_index]
         )
     }
-    data_mean[, future_total := morpher__drop_units(value)]
+    data_mean[, future_total := as.numeric(value)]
 
     missing_baseline <- data_mean[!is.finite(baseline_total)]
     original_morphing__precip_guard(
@@ -2988,7 +3028,7 @@ original_morphing__precip_from_monthly <- function(
     )
 
     if (isTRUE(change_factor)) {
-        data_mean[, reference_total := morpher__drop_units(reference_value)]
+        data_mean[, reference_total := as.numeric(reference_value)]
         zero_reference <- data_mean[
             is.finite(reference_total) &
                 reference_total <= .Machine$double.eps &

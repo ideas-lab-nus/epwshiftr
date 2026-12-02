@@ -963,11 +963,9 @@ direct_epw__values <- function(variables, variable) {
             "Mapped EPW climate variable {.val {variable}} is missing."
         )
     }
-    units <- unique(vapply(
-        unique(as.character(rows[["units"]])),
-        morpher__unit_alias,
-        character(1L)
-    ))
+    units <- unique(physical_units__alias(unique(as.character(rows[[
+        "units"
+    ]]))))
     if (length(units) != 1L) {
         cli::cli_abort(
             "Mapped EPW climate variable {.val {variable}} must use one unit."
@@ -981,13 +979,15 @@ direct_epw__values <- function(variables, variable) {
         )
     }
     target_unit <- if (is.null(spec$field)) unit else epw_file_unit(spec$field)
-    converted <- morpher__convert_value_checked(
+    converted <- physical_units__convert_checked(
         rows[["value"]],
         unit,
-        target_unit
+        target_unit,
+        step_seconds = 3600,
+        variable = variable
     )
     if (!isTRUE(converted$ok)) {
-        cli::cli_abort(converted$message)
+        cli::cli_abort("{converted$message}")
     }
     converted$value
 }

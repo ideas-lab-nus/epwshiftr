@@ -114,7 +114,8 @@ reanalysis_read__asset <- function(request, path) {
     converted <- reanalysis_read__convert(
         raw,
         field$units,
-        request$variable_id
+        request$variable_id,
+        step_seconds = 3600
     )
     positive <- request$variable_id %in%
         c("tas", "tdps", "skt", "ps", "psl")
@@ -277,98 +278,40 @@ reanalysis_read__field <- function(path, request) {
 
 # Convert only explicitly recognized physical units. Do not infer a unit from
 # data magnitudes or accept a misspelling as an already normalized field.
-reanalysis_read__convert <- function(value, units, variable) {
-    unit <- tolower(gsub("[[:space:]_^*]", "", units))
-    if (variable %in% c("tas", "tdps", "skt")) {
-        if (unit %in% c("c", "degc", "degreecelsius", "degreescelsius")) {
-            value <- value + 273.15
-        } else if (!unit %in% c("k", "kelvin")) {
-            cli::cli_abort("Unknown temperature units {.val {units}}.")
-        }
-        return(list(
-            value = value,
-            units = "K",
-            temporal_kind = "instantaneous",
-            raw_temporal_kind = "instantaneous"
-        ))
+reanalysis_read__convert <- function(
+    value,
+    units,
+    variable,
+    step_seconds = 3600
+) {
+    supported <- c(
+        "tas",
+        "tdps",
+        "skt",
+        "rsds",
+        "fdir",
+        "rlds",
+        "ps",
+        "psl",
+        "uas",
+        "vas",
+        "clt",
+        "pr"
+    )
+    if (
+        !is.character(variable) ||
+            length(variable) != 1L ||
+            is.na(variable) ||
+            !variable %in% supported
+    ) {
+        cli::cli_abort("Unsupported raw variable {.val {variable}}.")
     }
-    if (variable %in% c("rsds", "fdir", "rlds")) {
-        accumulation <- unit %in% c("jm-2", "j/m2")
-        if (!accumulation && !unit %in% c("wm-2", "w/m2")) {
-            cli::cli_abort("Unknown radiation units {.val {units}}.")
-        }
-        # ERA5 single-level hourly energy belongs to the preceding hour; this
-        # fixed interval must not be inferred from gaps between surviving rows.
-        return(list(
-            value = if (accumulation) value / 3600 else value,
-            units = "W m-2",
-            temporal_kind = "interval_mean",
-            raw_temporal_kind = if (accumulation) {
-                "accumulation"
-            } else {
-                "interval_mean"
-            }
-        ))
-    }
-    if (variable %in% c("ps", "psl")) {
-        if (unit %in% c("hpa", "mbar", "millibar")) {
-            value <- value * 100
-        } else if (!unit %in% c("pa", "pascal", "pascals")) {
-            cli::cli_abort("Unknown pressure units {.val {units}}.")
-        }
-        return(list(
-            value = value,
-            units = "Pa",
-            temporal_kind = "instantaneous",
-            raw_temporal_kind = "instantaneous"
-        ))
-    }
-    if (variable %in% c("uas", "vas")) {
-        if (!unit %in% c("ms-1", "m/s")) {
-            cli::cli_abort("Unknown wind units {.val {units}}.")
-        }
-        return(list(
-            value = value,
-            units = "m s-1",
-            temporal_kind = "instantaneous",
-            raw_temporal_kind = "instantaneous"
-        ))
-    }
-    if (variable == "clt") {
-        # Units, never value magnitudes, distinguish fraction from percent.
-        if (unit %in% c("1", "0-1", "(0-1)", "fraction")) {
-            value <- value * 100
-        } else if (!unit %in% c("%", "percent", "percentage")) {
-            cli::cli_abort("Unknown cloud-cover units {.val {units}}.")
-        }
-        return(list(
-            value = value,
-            units = "%",
-            temporal_kind = "instantaneous",
-            raw_temporal_kind = "instantaneous"
-        ))
-    }
-    if (variable == "pr") {
-        accumulation <- unit %in% c("m", "mm", "kgm-2", "kg/m2")
-        if (unit == "m") {
-            value <- value * 1000 / 3600
-        } else if (accumulation) {
-            value <- value / 3600
-        } else if (!unit %in% c("kgm-2s-1", "kg/m2/s")) {
-            cli::cli_abort("Unknown precipitation units {.val {units}}.")
-        }
-        return(list(
-            value = value,
-            units = "kg m-2 s-1",
-            temporal_kind = "interval_mean",
-            raw_temporal_kind = if (accumulation) {
-                "accumulation"
-            } else {
-                "interval_mean"
-            }
-        ))
-    }
-    cli::cli_abort("Unsupported raw variable {.val {variable}}.")
+    physical_units__convert_variable(
+        value = value,
+        units = units,
+        variable = variable,
+        step_seconds = step_seconds
+    )
 }
 
 #' Acquire and persist independent hourly ERA5 data

@@ -66,28 +66,21 @@ hourly_kqdm_input__canonical_units <- function(data, role, expected) {
     }
     for (variable in expected) {
         rows <- which(data[["variable_id"]] == variable)
-        aliases <- unique(vapply(
-            data[["units"]][rows],
-            morpher__unit_alias,
-            character(1L)
-        ))
+        aliases <- unique(physical_units__alias(data[["units"]][rows]))
         if (length(aliases) != 1L || is.na(aliases)) {
             cli::cli_abort(
                 "Role {.val {role}} variable {.val {variable}} must use one supported unit."
             )
         }
         target <- HOURLY_KQDM_CANONICAL_UNITS[[variable]]
-        if (identical(variable, "huss") && aliases %in% c("1", "kg/kg")) {
-            converted <- list(value = data[["value"]][rows], ok = TRUE)
-        } else {
-            converted <- morpher__convert_value_checked(
-                data[["value"]][rows],
-                aliases,
-                target
-            )
-        }
+        converted <- physical_units__convert_checked(
+            data[["value"]][rows],
+            aliases,
+            target,
+            variable = variable
+        )
         if (!isTRUE(converted$ok)) {
-            cli::cli_abort(converted$message)
+            cli::cli_abort("{converted$message}")
         }
         data.table::set(data, i = rows, j = "value", value = converted$value)
         data.table::set(data, i = rows, j = "units", value = target)
