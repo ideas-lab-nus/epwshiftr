@@ -110,6 +110,10 @@ source__pool <- function(
     # Start one direct per-slot reader and bootstrap epwshiftr via the shared
     # runtime before dispatching source reads to the slot.
     start <- function(i) {
+        connect_timeout <- getOption(
+            "epwshiftr.mirai_connect_timeout",
+            max(30, min(60, timeout))
+        )
         runtime <- mirai_runtime__open_pool(
             n = 1L,
             dispatcher = FALSE,
@@ -117,7 +121,7 @@ source__pool <- function(
             slot = i,
             bootstrap = TRUE,
             output = output,
-            timeout = 30,
+            timeout = connect_timeout,
             clock = clock
         )
         slots[[i]] <<- list(

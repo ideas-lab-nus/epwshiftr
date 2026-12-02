@@ -49,15 +49,25 @@ DOWNLOADER_RUNTIME$sync_store <- NULL
 # Use mirai's public loopback TCP transport on each platform. This choice
 # avoids the default transport implicated in a local macOS shutdown wait; it
 # does not establish the cause of that wait or prevent all native shutdown hangs.
+# When `timeout >= 15`, performs a bounded mid-budget reset and single retry.
 downloader__start_pool <- function(
     n,
     dispatcher = TRUE,
     .compute,
-    output = FALSE
+    output = FALSE,
+    timeout = 30,
+    clock = NULL
 ) {
     checkmate::assert_count(n, positive = TRUE)
+    checkmate::assert_flag(dispatcher)
     checkmate::assert_flag(output)
     checkmate::assert_string(.compute, min.chars = 1L)
+    checkmate::assert_number(timeout, lower = 0.01, finite = TRUE)
+    now_fn <- if (is.function(clock)) {
+        clock
+    } else {
+        function() proc.time()[["elapsed"]]
+    }
     started <- FALSE
     on.exit(
         {
@@ -67,39 +77,82 @@ downloader__start_pool <- function(
         },
         add = TRUE
     )
-    mirai::daemons(
-        n,
-        url = mirai::local_url(tcp = TRUE),
-        dispatcher = dispatcher,
-        output = output,
-        .compute = .compute
-    )
-    # Explicit URLs configure a listener; launch_local() connects workers to
-    # its actual bound port. Passing port zero directly to workers is invalid.
-    mirai::launch_local(n, .compute = .compute)
-    # This bounds the connection polling interval after launch_local() returns,
-    # not native startup/status/cleanup calls or task execution.
-    deadline <- proc.time()[["elapsed"]] + 30
-    repeat {
-        connections <- mirai::status(.compute = .compute)$connections
-        if (connections >= n) {
-            break
+    overall_deadline <- now_fn() + timeout
+    max_attempts <- if (timeout >= 15) 2L else 1L
+    for (attempt in seq_len(max_attempts)) {
+        attempt_start <- now_fn()
+        attempt_deadline <- if (attempt < max_attempts) {
+            min(overall_deadline, attempt_start + min(15, timeout / 2))
+        } else {
+            overall_deadline
         }
-        if (proc.time()[["elapsed"]] >= deadline) {
-            stop(
-                "Local mirai connection wait exceeded 30 seconds for profile '",
+        mirai::daemons(
+            n,
+            url = mirai::local_url(tcp = TRUE),
+            dispatcher = dispatcher,
+            output = output,
+            .compute = .compute
+        )
+        # Explicit URLs configure a listener; launch_local() connects workers to
+        # its actual bound port. Passing port zero directly to workers is invalid.
+        mirai::launch_local(n, .compute = .compute)
+        # This bounds the connection polling interval after launch_local() returns,
+        # not native startup/status/cleanup calls or task execution.
+        status <- NULL
+        connections <- 0L
+        repeat {
+            status <- mirai::status(.compute = .compute)
+            connections <- if (
+                is.list(status) && !is.null(status$connections)
+            ) {
+                status$connections
+            } else {
+                0L
+            }
+            if (
+                is.numeric(connections) &&
+                    length(connections) == 1L &&
+                    !is.na(connections) &&
+                    connections >= n
+            ) {
+                started <- TRUE
+                return(invisible(TRUE))
+            }
+            if (now_fn() >= attempt_deadline) {
+                break
+            }
+            Sys.sleep(0.01)
+        }
+        if (attempt < max_attempts && now_fn() < overall_deadline) {
+            try(mirai::daemons(0L, .compute = .compute), silent = TRUE)
+            next
+        }
+        listener <- if (
+            is.list(status) &&
+                !is.null(status$daemons) &&
+                length(status$daemons) >= 1L
+        ) {
+            paste(as.character(status$daemons), collapse = ", ")
+        } else {
+            "<unavailable>"
+        }
+        stop(
+            sprintf(
+                paste0(
+                    "Local mirai connection wait exceeded %.2f seconds ",
+                    "for profile '%s' after %d attempt(s): expected %d worker(s), ",
+                    "connected %d; listener=%s."
+                ),
+                timeout,
                 .compute,
-                "': expected ",
+                attempt,
                 n,
-                " worker(s), connected ",
                 connections,
-                ".",
-                call. = FALSE
-            )
-        }
-        Sys.sleep(0.01)
+                listener
+            ),
+            call. = FALSE
+        )
     }
-    started <- TRUE
     invisible(TRUE)
 }
 

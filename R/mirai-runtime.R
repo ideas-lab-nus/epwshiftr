@@ -108,10 +108,167 @@ mirai_runtime__profile <- function(prefix = "epwshiftr", slot = NULL) {
 }
 # }}}
 
+# Return the single bound loopback TCP listener URL from a mirai status list,
+# or NULL when `status$daemons` is absent, numeric, or not a single loopback URL.
+# mirai_runtime__loopback_listener {{{
+mirai_runtime__loopback_listener <- function(status) {
+    daemons <- if (is.list(status)) status$daemons else NULL
+    if (
+        is.character(daemons) &&
+            length(daemons) == 1L &&
+            !is.na(daemons) &&
+            grepl("^tcp://127\\.0\\.0\\.1:[0-9]+$", daemons)
+    ) {
+        return(daemons)
+    }
+    NULL
+}
+# }}}
+
+# Format a human-readable listener label from a mirai status list for timeout
+# diagnostics.
+# mirai_runtime__listener_label {{{
+mirai_runtime__listener_label <- function(status) {
+    daemons <- if (is.list(status)) status$daemons else NULL
+    if (
+        is.character(daemons) &&
+            length(daemons) >= 1L &&
+            any(nzchar(daemons))
+    ) {
+        return(paste(daemons, collapse = ", "))
+    }
+    if (!is.null(daemons) && length(daemons) >= 1L) {
+        return(paste(as.character(daemons), collapse = ", "))
+    }
+    "<unavailable>"
+}
+# }}}
+
+# Find OS worker handles (excluding the current process) whose command line
+# references the exact single loopback TCP listener URL `listener`.
+# mirai_runtime__listener_workers {{{
+mirai_runtime__listener_workers <- function(listener) {
+    if (is.null(listener)) {
+        return(list())
+    }
+    procs <- tryCatch(ps::ps(), error = function(e) NULL)
+    if (
+        !is.data.frame(procs) ||
+            !nrow(procs) ||
+            !"ps_handle" %in% names(procs)
+    ) {
+        return(list())
+    }
+    self_pid <- Sys.getpid()
+    keep <- !is.na(procs$pid) & procs$pid != self_pid
+    if ("name" %in% names(procs)) {
+        keep <- keep &
+            (is.na(procs$name) |
+                grepl(
+                    "^r(script)?([.]exe)?$",
+                    as.character(procs$name),
+                    ignore.case = TRUE
+                ))
+    }
+    handles <- procs$ps_handle[keep]
+    if (!length(handles)) {
+        return(list())
+    }
+    pattern <- paste0(gsub(".", "\\.", listener, fixed = TRUE), "([^0-9]|$)")
+    matched <- list()
+    for (h in handles) {
+        if (is.null(h)) {
+            next
+        }
+        cmd <- tryCatch(
+            ps::ps_cmdline(h),
+            no_such_process = function(e) character(),
+            zombie_process = function(e) character(),
+            error = function(e) character()
+        )
+        if (length(cmd) && any(grepl(pattern, cmd))) {
+            matched[[length(matched) + 1L]] <- h
+        }
+    }
+    matched
+}
+# }}}
+
+# Terminate any orphan local worker processes bound to `listener` and wait
+# briefly for OS exit before retrying or returning from a failed startup.
+# mirai_runtime__reap_listener_workers {{{
+mirai_runtime__reap_listener_workers <- function(
+    listener,
+    timeout = 2,
+    clock = NULL
+) {
+    handles <- mirai_runtime__listener_workers(listener)
+    if (!length(handles)) {
+        return(invisible(0L))
+    }
+    now_fn <- if (is.function(clock)) {
+        clock
+    } else {
+        function() proc.time()[["elapsed"]]
+    }
+    tracked <- list()
+    for (h in handles) {
+        children <- tryCatch(
+            ps::ps_children(h, recursive = TRUE),
+            no_such_process = function(e) list(),
+            zombie_process = function(e) list(),
+            error = function(e) list()
+        )
+        for (child in rev(children)) {
+            if (
+                isTRUE(tryCatch(
+                    ps::ps_is_running(child),
+                    error = function(e) FALSE
+                ))
+            ) {
+                tryCatch(
+                    ps::ps_kill(child),
+                    no_such_process = function(e) NULL,
+                    zombie_process = function(e) NULL,
+                    error = function(e) NULL
+                )
+            }
+        }
+        if (isTRUE(tryCatch(ps::ps_is_running(h), error = function(e) FALSE))) {
+            tryCatch(
+                ps::ps_kill(h),
+                no_such_process = function(e) NULL,
+                zombie_process = function(e) NULL,
+                error = function(e) NULL
+            )
+        }
+        tracked <- c(tracked, children, list(h))
+    }
+    deadline <- now_fn() + timeout
+    while (
+        any(vapply(
+            tracked,
+            function(p) {
+                isTRUE(tryCatch(ps::ps_is_running(p), error = function(e) {
+                    FALSE
+                }))
+            },
+            logical(1L)
+        )) &&
+            now_fn() < deadline
+    ) {
+        Sys.sleep(0.01)
+    }
+    invisible(length(handles))
+}
+# }}}
+
 # Start an owned local mirai pool using loopback TCP transport and wait up to
 # `timeout` seconds for all `n` workers to connect. Loopback TCP avoids the
 # default local IPC transport implicated in macOS shutdown waits while keeping
-# caller-requested worker count and dispatcher settings intact.
+# caller-requested worker count and dispatcher settings intact. When
+# `timeout >= 15`, performs a bounded mid-budget reset and single retry if the
+# first launch stalls before dialing, reaping any orphan listener-bound workers.
 # mirai_runtime__start_pool {{{
 mirai_runtime__start_pool <- function(
     n,
@@ -134,51 +291,146 @@ mirai_runtime__start_pool <- function(
     }
 
     started <- FALSE
+    active_listener <- NULL
     on.exit(
         {
             if (!started) {
+                listener <- active_listener
+                if (is.null(listener)) {
+                    status <- tryCatch(
+                        mirai::status(.compute = .compute),
+                        error = function(e) NULL
+                    )
+                    listener <- mirai_runtime__loopback_listener(status)
+                }
                 try(mirai::daemons(0L, .compute = .compute), silent = TRUE)
+                if (!is.null(listener)) {
+                    try(
+                        mirai_runtime__reap_listener_workers(
+                            listener,
+                            clock = now_fn
+                        ),
+                        silent = TRUE
+                    )
+                }
             }
         },
         add = TRUE
     )
 
-    mirai::daemons(
-        n,
-        url = mirai::local_url(tcp = TRUE),
-        dispatcher = dispatcher,
-        output = output,
-        .compute = .compute
-    )
-    # Explicit URLs configure a listener; launch_local() connects workers to
-    # its actual bound port.
-    mirai::launch_local(n, .compute = .compute)
+    overall_deadline <- now_fn() + timeout
+    max_attempts <- if (timeout >= 15) 2L else 1L
 
-    deadline <- now_fn() + timeout
-    repeat {
-        connections <- mirai::status(.compute = .compute)$connections
-        if (connections >= n) {
-            break
+    for (attempt in seq_len(max_attempts)) {
+        active_listener <- NULL
+        attempt_start <- now_fn()
+        attempt_deadline <- if (attempt < max_attempts) {
+            min(overall_deadline, attempt_start + min(15, timeout / 2))
+        } else {
+            overall_deadline
         }
-        if (now_fn() >= deadline) {
-            stop(
-                sprintf(
-                    paste0(
-                        "Local mirai connection wait exceeded %.2f seconds ",
-                        "for profile '%s': expected %d worker(s), connected %d."
+
+        mirai::daemons(
+            n,
+            url = mirai::local_url(tcp = TRUE),
+            dispatcher = dispatcher,
+            output = output,
+            .compute = .compute
+        )
+        # Explicit URLs configure a listener; launch_local() connects workers to
+        # its actual bound port.
+        mirai::launch_local(n, .compute = .compute)
+
+        status <- NULL
+        connections <- 0L
+        repeat {
+            status <- mirai::status(.compute = .compute)
+            connections <- if (
+                is.list(status) && !is.null(status$connections)
+            ) {
+                status$connections
+            } else {
+                0L
+            }
+            if (
+                is.numeric(connections) &&
+                    length(connections) == 1L &&
+                    !is.na(connections) &&
+                    connections >= n
+            ) {
+                started <- TRUE
+                return(invisible(TRUE))
+            }
+            if (now_fn() >= attempt_deadline) {
+                break
+            }
+            Sys.sleep(0.01)
+        }
+
+        loopback <- mirai_runtime__loopback_listener(status)
+        active_listener <- loopback
+
+        if (attempt < max_attempts && now_fn() < overall_deadline) {
+            try(mirai::daemons(0L, .compute = .compute), silent = TRUE)
+            if (!is.null(loopback)) {
+                try(
+                    mirai_runtime__reap_listener_workers(
+                        loopback,
+                        clock = now_fn
                     ),
-                    timeout,
-                    .compute,
-                    n,
-                    connections
-                ),
-                call. = FALSE
-            )
+                    silent = TRUE
+                )
+            }
+            active_listener <- NULL
+            next
         }
-        Sys.sleep(0.01)
+
+        listener_label <- mirai_runtime__listener_label(status)
+        presence_desc <- if (is.null(loopback)) {
+            "worker presence unavailable (no loopback listener URL)"
+        } else {
+            matched <- mirai_runtime__listener_workers(loopback)
+            if (length(matched)) {
+                pids <- vapply(
+                    matched,
+                    function(h) {
+                        tryCatch(ps::ps_pid(h), error = function(e) NA_integer_)
+                    },
+                    integer(1L)
+                )
+                sprintf(
+                    "%d worker(s) alive/slow (pid %s)",
+                    length(matched),
+                    paste(pids, collapse = ", ")
+                )
+            } else {
+                "0 worker(s) alive for listener (exited before connecting)"
+            }
+        }
+        lib_paths <- paste(.libPaths(), collapse = .Platform$path.sep)
+        r_libs_user <- Sys.getenv("R_LIBS_USER", unset = "")
+
+        stop(
+            sprintf(
+                paste0(
+                    "Local mirai connection wait exceeded %.2f seconds ",
+                    "for profile '%s' after %d attempt(s): expected %d worker(s), ",
+                    "connected %d; listener=%s; %s; .libPaths=%s; R_LIBS_USER=%s."
+                ),
+                timeout,
+                .compute,
+                attempt,
+                n,
+                connections,
+                listener_label,
+                presence_desc,
+                lib_paths,
+                if (nzchar(r_libs_user)) r_libs_user else "<unset>"
+            ),
+            call. = FALSE
+        )
     }
 
-    started <- TRUE
     invisible(TRUE)
 }
 # }}}

@@ -409,19 +409,25 @@ test_that("shift_morph() uses complete extraction plans by default", {
     expect_true(any(!coverage$complete))
 
     transform <- daily_transform("epwshiftr")
-    morphed <- shift_morph(
-        climate,
-        transform = transform,
-        reference = climate,
-        strict = FALSE
+    expect_warning(
+        morphed <- shift_morph(
+            climate,
+            transform = transform,
+            reference = climate,
+            strict = FALSE
+        ),
+        "experimental"
     )
-    blocked <- shift_morph(
-        climate,
-        transform = transform,
-        reference = climate,
-        strict = FALSE,
-        complete_only = FALSE,
-        overwrite = TRUE
+    expect_warning(
+        blocked <- shift_morph(
+            climate,
+            transform = transform,
+            reference = climate,
+            strict = FALSE,
+            complete_only = FALSE,
+            overwrite = TRUE
+        ),
+        "experimental"
     )
 
     expect_equal(
@@ -621,13 +627,16 @@ test_that("ShiftRun handles continue directly across manual stage APIs", {
     expect_true(S7::S7_inherits(climate, ShiftClimate))
     expect_identical(climate@ids$run_id, run_id)
 
-    morphed <- shift_run_get(run_id, store = store_path) |>
-        shift_morph(
-            transform = daily_transform("epwshiftr"),
-            reference = climate,
-            strict = FALSE,
-            ui = shift_ui("none")
-        )
+    expect_warning(
+        morphed <- shift_run_get(run_id, store = store_path) |>
+            shift_morph(
+                transform = daily_transform("epwshiftr"),
+                reference = climate,
+                strict = FALSE,
+                ui = shift_ui("none")
+            ),
+        "experimental"
+    )
     expect_true(S7::S7_inherits(morphed, ShiftMorphed))
     expect_identical(morphed@ids$run_id, run_id)
 
@@ -700,12 +709,15 @@ test_that("shift_epw_write() exports ShiftOutputs without rewriting store EPWs",
             time = c("2060-01-01T00:00:00Z", "2060-12-31T23:59:59Z"),
             ui = shift_ui("none")
         )
-    morphed <- shift_morph(
-        climate,
-        transform = daily_transform("epwshiftr"),
-        reference = climate,
-        strict = FALSE,
-        ui = shift_ui("none")
+    expect_warning(
+        morphed <- shift_morph(
+            climate,
+            transform = daily_transform("epwshiftr"),
+            reference = climate,
+            strict = FALSE,
+            ui = shift_ui("none")
+        ),
+        "experimental"
     )
     epws <- shift_epw_write(morphed, dir = "shift-epw", ui = shift_ui("none"))
     store_files <- file.path(store_path, shift_outputs(epws)$path)

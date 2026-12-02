@@ -80,12 +80,15 @@ test_that("morph CLI lists metadata, runs morphing, writes EPW, and reports outp
         "--strict",
         "false"
     )
-    run <- cli_run(
-        setup$dir,
-        base_run_args,
-        "--option",
-        "window_days=31",
-        "--overwrite"
+    expect_warning(
+        run <- cli_run(
+            setup$dir,
+            base_run_args,
+            "--option",
+            "window_days=31",
+            "--overwrite"
+        ),
+        "experimental"
     )
     expect_equal(run$status, 0L, info = run$error)
     morph_id <- run$result$morph_id

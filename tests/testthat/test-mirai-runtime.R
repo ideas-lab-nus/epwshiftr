@@ -121,6 +121,240 @@ test_that("mirai_runtime__start_pool validates inputs and cleans up on startup f
     expect_identical(mirai::status(.compute = profile_timeout)$daemons, 0L)
 })
 
+test_that("mirai_runtime__start_pool performs bounded retry and reaps exact listener orphans", {
+    now <- 0
+    clock <- function() now
+    daemons_calls <- list()
+    launch_count <- 0L
+    killed_pids <- integer()
+
+    orphan_handle <- structure(list(pid = 91001L), class = "fake_ps")
+    unrelated_handle <- structure(list(pid = 91002L), class = "fake_ps")
+    procs <- data.frame(
+        pid = c(Sys.getpid(), 91001L, 91002L),
+        name = c("R", "R", "R"),
+        stringsAsFactors = FALSE
+    )
+    procs$ps_handle <- list(NULL, orphan_handle, unrelated_handle)
+
+    local({
+        local_mocked_bindings(
+            daemons = function(n, ..., .compute = NULL) {
+                daemons_calls[[length(daemons_calls) + 1L]] <<- list(
+                    n = n,
+                    .compute = .compute
+                )
+                invisible(0L)
+            },
+            launch_local = function(n, .compute = NULL) {
+                launch_count <<- launch_count + 1L
+                invisible(n)
+            },
+            status = function(.compute = NULL) {
+                if (launch_count == 1L) {
+                    now <<- now + 8
+                    return(list(
+                        connections = 0L,
+                        daemons = "tcp://127.0.0.1:59991"
+                    ))
+                }
+                list(connections = 1L, daemons = "tcp://127.0.0.1:59992")
+            },
+            .package = "mirai"
+        )
+        local_mocked_bindings(
+            ps = function(...) procs,
+            ps_cmdline = function(p) {
+                if (identical(p$pid, 91001L)) {
+                    c("R", "-e", 'mirai::daemon("tcp://127.0.0.1:59991")')
+                } else {
+                    c("R", "-e", 'mirai::daemon("tcp://127.0.0.1:599910")')
+                }
+            },
+            ps_children = function(p, ...) list(),
+            ps_is_running = function(p) !(p$pid %in% killed_pids),
+            ps_kill = function(p) {
+                killed_pids <<- c(killed_pids, p$pid)
+                NULL
+            },
+            .package = "ps"
+        )
+
+        expect_true(mirai_runtime__start_pool(
+            1L,
+            dispatcher = TRUE,
+            .compute = "retry-success",
+            timeout = 30,
+            clock = clock
+        ))
+    })
+
+    expect_identical(launch_count, 2L)
+    expect_identical(killed_pids, 91001L)
+    expect_identical(
+        vapply(daemons_calls, `[[`, integer(1L), "n"),
+        c(1L, 0L, 1L)
+    )
+})
+
+test_that("mirai_runtime__start_pool reports listener, worker presence, and library diagnostics on final timeout", {
+    now <- 0
+    clock <- function() now
+    launch_count <- 0L
+    killed_pids <- integer()
+    alive_handle <- structure(list(pid = 88888L), class = "fake_ps")
+    procs_alive <- data.frame(
+        pid = c(Sys.getpid(), 88888L),
+        name = c("R", "R"),
+        stringsAsFactors = FALSE
+    )
+    procs_alive$ps_handle <- list(NULL, alive_handle)
+
+    local({
+        local_mocked_bindings(
+            daemons = function(n, ..., .compute = NULL) invisible(0L),
+            launch_local = function(n, .compute = NULL) {
+                launch_count <<- launch_count + 1L
+                invisible(n)
+            },
+            status = function(.compute = NULL) {
+                now <<- now + 8
+                url <- if (launch_count == 1L) {
+                    "tcp://127.0.0.1:59991"
+                } else {
+                    "tcp://127.0.0.1:59992"
+                }
+                list(connections = 0L, daemons = url)
+            },
+            .package = "mirai"
+        )
+        local_mocked_bindings(
+            ps = function(...) procs_alive,
+            ps_cmdline = function(p) {
+                c("R", "-e", 'mirai::daemon("tcp://127.0.0.1:59992")')
+            },
+            ps_pid = function(p) p$pid,
+            ps_children = function(p, ...) list(),
+            ps_is_running = function(p) {
+                !(p$pid %in% killed_pids)
+            },
+            ps_kill = function(p) {
+                killed_pids <<- c(killed_pids, p$pid)
+                NULL
+            },
+            .package = "ps"
+        )
+
+        expect_error(
+            mirai_runtime__start_pool(
+                1L,
+                dispatcher = FALSE,
+                .compute = "retry-alive-fail",
+                timeout = 30,
+                clock = clock
+            ),
+            paste0(
+                "after 2 attempt\\(s\\).*listener=tcp://127\\.0\\.0\\.1:59992",
+                ".*1 worker\\(s\\) alive/slow \\(pid 88888\\)",
+                ".*\\.libPaths=.*R_LIBS_USER="
+            )
+        )
+    })
+    expect_identical(launch_count, 2L)
+    expect_identical(killed_pids, 88888L)
+
+    empty_procs <- data.frame(
+        pid = Sys.getpid(),
+        name = "R",
+        stringsAsFactors = FALSE
+    )
+    empty_procs$ps_handle <- list(NULL)
+    local({
+        local_mocked_bindings(
+            daemons = function(n, ..., .compute = NULL) invisible(0L),
+            launch_local = function(n, .compute = NULL) invisible(n),
+            status = function(.compute = NULL) {
+                list(connections = 0L, daemons = "tcp://127.0.0.1:59993")
+            },
+            .package = "mirai"
+        )
+        local_mocked_bindings(
+            ps = function(...) empty_procs,
+            .package = "ps"
+        )
+
+        expect_error(
+            mirai_runtime__start_pool(
+                1L,
+                dispatcher = FALSE,
+                .compute = "exited-fail",
+                timeout = 0.05
+            ),
+            paste0(
+                "after 1 attempt\\(s\\).*listener=tcp://127\\.0\\.0\\.1:59993",
+                ".*0 worker\\(s\\) alive for listener"
+            )
+        )
+    })
+})
+
+test_that("downloader__start_pool retries cleanly when self-contained", {
+    start <- downloader__start_pool
+    environment(start) <- baseenv()
+
+    now <- 0
+    clock <- function() now
+    daemons_calls <- integer()
+    launch_count <- 0L
+
+    local({
+        local_mocked_bindings(
+            daemons = function(n, ..., .compute = NULL) {
+                daemons_calls <<- c(daemons_calls, as.integer(n))
+                invisible(0L)
+            },
+            launch_local = function(n, .compute = NULL) {
+                launch_count <<- launch_count + 1L
+                invisible(n)
+            },
+            status = function(.compute = NULL) {
+                if (launch_count == 1L) {
+                    now <<- now + 8
+                    return(list(
+                        connections = 0L,
+                        daemons = "tcp://127.0.0.1:59994"
+                    ))
+                }
+                list(connections = 1L, daemons = "tcp://127.0.0.1:59995")
+            },
+            .package = "mirai"
+        )
+        expect_true(start(
+            1L,
+            .compute = "dl-retry",
+            timeout = 30,
+            clock = clock
+        ))
+    })
+    expect_identical(launch_count, 2L)
+    expect_identical(daemons_calls, c(1L, 0L, 1L))
+
+    local({
+        local_mocked_bindings(
+            daemons = function(n, ..., .compute = NULL) invisible(0L),
+            launch_local = function(n, .compute = NULL) invisible(n),
+            status = function(.compute = NULL) {
+                list(connections = 0L, daemons = "tcp://127.0.0.1:59996")
+            },
+            .package = "mirai"
+        )
+        expect_error(
+            start(1L, .compute = "dl-fail", timeout = 0.05),
+            "after 1 attempt\\(s\\).*listener=tcp://127\\.0\\.0\\.1:59996"
+        )
+    })
+})
+
 test_that("open_pool captures worker identities and bootstraps single and multi workers", {
     skip_on_cran()
     owner <- Sys.getpid()

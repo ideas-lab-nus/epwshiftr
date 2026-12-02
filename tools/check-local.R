@@ -53,6 +53,9 @@ local_check__main <- function() {
             Sys.setenv(
                 R_LIBS_USER = paste(libraries, collapse = .Platform$path.sep)
             )
+            if (!nzchar(Sys.getenv("R_PROFILE_USER", unset = ""))) {
+                Sys.setenv(R_PROFILE_USER = base::nullfile())
+            }
             result <- rcmdcheck::rcmdcheck(
                 root,
                 args = "--no-manual",
