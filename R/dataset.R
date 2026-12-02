@@ -80,6 +80,52 @@ dataset__async_error <- function(operation, result, timeout_ms = NULL) {
 }
 # }}}
 
+# A local cancellation result does not acknowledge that the native reader has
+# stopped. Retire only the one-shot worker captured before submitting work, then
+# observe its transport disconnect before closing the dispatcher's TCP socket.
+# dataset__retire_async_worker {{{
+dataset__retire_async_worker <- function(worker, profile) {
+    if (is.null(worker)) {
+        return(invisible(NULL))
+    }
+    handle <- worker$handle
+    if (ps::ps_is_running(handle)) {
+        stopifnot(
+            identical(ps::ps_cmdline(handle), worker$command),
+            identical(ps::ps_ppid(handle), worker$parent)
+        )
+        children <- ps::ps_children(handle, recursive = TRUE)
+        for (child in rev(children)) {
+            if (ps::ps_is_running(child)) ps::ps_kill(child)
+        }
+        ps::ps_kill(handle)
+        deadline <- proc.time()[["elapsed"]] + 5
+        while (
+            any(vapply(
+                c(children, list(handle)),
+                ps::ps_is_running,
+                logical(1L)
+            ))
+        ) {
+            if (proc.time()[["elapsed"]] >= deadline) {
+                stop("Owned Dataset worker did not exit.", call. = FALSE)
+            }
+            Sys.sleep(.01)
+        }
+    }
+    # OS exit precedes transport notification. Closing the dispatcher while its
+    # cancellation send is still bound to that pipe can block in native NNG.
+    deadline <- proc.time()[["elapsed"]] + 5
+    while (mirai::status(.compute = profile)$connections > 0L) {
+        if (proc.time()[["elapsed"]] >= deadline) {
+            stop("Owned Dataset worker did not disconnect.", call. = FALSE)
+        }
+        Sys.sleep(.01)
+    }
+    invisible(NULL)
+}
+# }}}
+
 # DatasetAsyncTask {{{
 DatasetAsyncTask <- R6::R6Class(
     "DatasetAsyncTask",
@@ -90,6 +136,7 @@ DatasetAsyncTask <- R6::R6Class(
         timeout_ms = NULL,
         mirai_obj = NULL,
         compute_profile = NULL,
+        worker_process = NULL,
         started_at = NULL,
         completed_at = NULL,
         result = NULL,
@@ -102,8 +149,10 @@ DatasetAsyncTask <- R6::R6Class(
             operation,
             mirai_obj,
             compute_profile,
-            timeout_ms = NULL
+            timeout_ms = NULL,
+            worker_process = NULL
         ) {
+            self$worker_process <- worker_process
             self$operation <- operation
             self$mirai_obj <- mirai_obj
             self$compute_profile <- compute_profile
@@ -118,6 +167,12 @@ DatasetAsyncTask <- R6::R6Class(
             if (
                 !isTRUE(self$backend_released) && !is.null(self$compute_profile)
             ) {
+                if (self$status %in% c("cancelled", "timed_out")) {
+                    dataset__retire_async_worker(
+                        self$worker_process,
+                        self$compute_profile
+                    )
+                }
                 try(
                     mirai::daemons(0, .compute = self$compute_profile),
                     silent = TRUE
@@ -1173,7 +1228,8 @@ EsgDataset <- R6::R6Class(
 
             task <- private$start_async_operation(
                 operation = "open OPeNDAP connection",
-                handler = function(urls, nc_handles) TRUE,
+                spec = list(kind = "open"),
+                urls = private$urls,
                 timeout = timeout
             )
             private$collect_async_task(task)
@@ -2163,7 +2219,7 @@ EsgDataset <- R6::R6Class(
                     tz = "UTC"
                 )
                 if (
-                    any(is.na(context_range)) ||
+                    anyNA(context_range) ||
                         context_range[[2L]] < context_range[[1L]]
                 ) {
                     context_range <- NULL
@@ -2191,7 +2247,7 @@ EsgDataset <- R6::R6Class(
                 )
             }
             time <- solrdate__parse(time, tz = "UTC")
-            if (any(is.na(time))) {
+            if (anyNA(time)) {
                 stop(
                     "`time` contains values that cannot be parsed as datetimes.",
                     call. = FALSE
@@ -2388,9 +2444,11 @@ EsgDataset <- R6::R6Class(
         # start_async_operation {{{
         start_async_operation = function(
             operation,
-            handler,
+            handler = NULL,
             handler_args = list(),
-            timeout = NULL
+            timeout = NULL,
+            urls = private$urls,
+            spec = NULL
         ) {
             if (
                 !is.null(private$async_task) &&
@@ -2401,9 +2459,11 @@ EsgDataset <- R6::R6Class(
 
             timeout_ms <- private$normalize_async_timeout(timeout)
             compute_profile <- private$next_async_compute_profile()
+            worker_urls <- as.character(urls)
             # Worker setup is an optional liveness enhancement for workflow
             # callers. Classify launch failures distinctly so a caller can
             # continue synchronously without hiding an actual NetCDF error.
+            worker_process <- NULL
             mirai_obj <- tryCatch(
                 {
                     mirai__start_pool(
@@ -2411,45 +2471,162 @@ EsgDataset <- R6::R6Class(
                         dispatcher = TRUE,
                         .compute = compute_profile
                     )
-                    mirai::mirai(
-                        {
-                            handles <- vector("list", length(urls))
-                            on.exit(
-                                {
-                                    for (i in seq_along(handles)) {
-                                        if (!is.null(handles[[i]])) {
-                                            try(
-                                                RNetCDF::close.nc(handles[[i]]),
-                                                silent = TRUE
-                                            )
-                                        }
-                                    }
-                                },
-                                add = TRUE
-                            )
-
-                            for (i in seq_along(urls)) {
-                                handles[[i]] <- RNetCDF::open.nc(urls[[i]])
-                            }
-
-                            do.call(
-                                handler,
-                                c(
-                                    list(urls = urls, nc_handles = handles),
-                                    handler_args
-                                )
-                            )
-                        },
-                        urls = private$urls,
-                        handler = handler,
-                        handler_args = handler_args,
-                        .timeout = timeout_ms,
+                    # Capture this profile's actual worker before the operation
+                    # can be cancelled; PID plus creation time prevents reuse.
+                    pid <- mirai::collect_mirai(mirai::mirai(
+                        Sys.getpid(),
+                        .timeout = 30000L,
                         .compute = compute_profile
+                    ))
+                    # Mirai errorValue objects can be positive integers (for
+                    # example timeout code 5); reject them before PID lookup.
+                    launch_error <- dataset__async_error(
+                        "identify the owned Dataset worker",
+                        pid,
+                        30000L
                     )
+                    if (!is.null(launch_error)) {
+                        stop(launch_error)
+                    }
+                    checkmate::assert_count(pid, positive = TRUE)
+                    handle <- ps::ps_handle(pid)
+                    worker_process <- list(
+                        handle = handle,
+                        command = ps::ps_cmdline(handle),
+                        parent = ps::ps_ppid(handle)
+                    )
+                    if (!is.null(spec)) {
+                        mirai::mirai(
+                            {
+                                handles <- vector("list", length(urls))
+                                on.exit(
+                                    {
+                                        for (i in seq_along(handles)) {
+                                            if (!is.null(handles[[i]])) {
+                                                try(
+                                                    RNetCDF::close.nc(
+                                                        handles[[i]]
+                                                    ),
+                                                    silent = TRUE
+                                                )
+                                            }
+                                        }
+                                    },
+                                    add = TRUE
+                                )
+
+                                for (i in seq_along(urls)) {
+                                    handles[[i]] <- RNetCDF::open.nc(urls[[i]])
+                                }
+
+                                if (identical(spec$kind, "open")) {
+                                    TRUE
+                                } else if (identical(spec$kind, "var_get")) {
+                                    if (
+                                        is.null(spec$start) &&
+                                            is.null(spec$count)
+                                    ) {
+                                        RNetCDF::var.get.nc(
+                                            handles[[1L]],
+                                            spec$var,
+                                            collapse = spec$collapse
+                                        )
+                                    } else {
+                                        RNetCDF::var.get.nc(
+                                            handles[[1L]],
+                                            spec$var,
+                                            start = spec$start,
+                                            count = spec$count,
+                                            collapse = spec$collapse
+                                        )
+                                    }
+                                } else if (identical(spec$kind, "read_array")) {
+                                    lapply(seq_along(handles), function(i) {
+                                        if (
+                                            is.null(spec$start) &&
+                                                is.null(spec$count)
+                                        ) {
+                                            return(RNetCDF::var.get.nc(
+                                                handles[[i]],
+                                                spec$variable,
+                                                collapse = spec$collapse
+                                            ))
+                                        }
+
+                                        RNetCDF::var.get.nc(
+                                            handles[[i]],
+                                            spec$variable,
+                                            start = spec$start,
+                                            count = spec$count,
+                                            collapse = spec$collapse
+                                        )
+                                    })
+                                } else {
+                                    stop(sprintf(
+                                        "Unknown async dataset operation: %s",
+                                        spec$kind
+                                    ))
+                                }
+                            },
+                            urls = worker_urls,
+                            spec = spec,
+                            .timeout = timeout_ms,
+                            .compute = compute_profile
+                        )
+                    } else {
+                        mirai::mirai(
+                            {
+                                handles <- vector("list", length(urls))
+                                on.exit(
+                                    {
+                                        for (i in seq_along(handles)) {
+                                            if (!is.null(handles[[i]])) {
+                                                try(
+                                                    RNetCDF::close.nc(
+                                                        handles[[i]]
+                                                    ),
+                                                    silent = TRUE
+                                                )
+                                            }
+                                        }
+                                    },
+                                    add = TRUE
+                                )
+
+                                for (i in seq_along(urls)) {
+                                    handles[[i]] <- RNetCDF::open.nc(urls[[i]])
+                                }
+
+                                do.call(
+                                    handler,
+                                    c(
+                                        list(
+                                            urls = urls,
+                                            nc_handles = handles
+                                        ),
+                                        handler_args
+                                    )
+                                )
+                            },
+                            urls = worker_urls,
+                            handler = handler,
+                            handler_args = handler_args,
+                            .timeout = timeout_ms,
+                            .compute = compute_profile
+                        )
+                    }
                 },
                 error = function(e) {
+                    # Bootstrap cleanup retains the original launch error and
+                    # touches only this frame's captured worker/profile.
                     try(
-                        mirai::daemons(0L, .compute = compute_profile),
+                        {
+                            dataset__retire_async_worker(
+                                worker_process,
+                                compute_profile
+                            )
+                            mirai::daemons(0L, .compute = compute_profile)
+                        },
                         silent = TRUE
                     )
                     stop(dataset__async_unavailable(operation, e))
@@ -2460,7 +2637,8 @@ EsgDataset <- R6::R6Class(
                 operation = operation,
                 mirai_obj = mirai_obj,
                 compute_profile = compute_profile,
-                timeout_ms = timeout_ms
+                timeout_ms = timeout_ms,
+                worker_process = worker_process
             )
             private$async_task <- task
             private$async_state <- "running"
@@ -2511,38 +2689,14 @@ EsgDataset <- R6::R6Class(
         ) {
             task <- private$start_async_operation(
                 operation = "read variable data",
-                handler = function(
-                    urls,
-                    nc_handles,
-                    var,
-                    start,
-                    count,
-                    index,
-                    collapse
-                ) {
-                    if (is.null(start) && is.null(count)) {
-                        return(RNetCDF::var.get.nc(
-                            nc_handles[[index]],
-                            var,
-                            collapse = collapse
-                        ))
-                    }
-
-                    RNetCDF::var.get.nc(
-                        nc_handles[[index]],
-                        var,
-                        start = start,
-                        count = count,
-                        collapse = collapse
-                    )
-                },
-                handler_args = list(
+                spec = list(
+                    kind = "var_get",
                     var = var,
                     start = start,
                     count = count,
-                    index = index,
                     collapse = collapse
                 ),
+                urls = private$urls[[index]],
                 timeout = timeout
             )
 
@@ -2560,38 +2714,14 @@ EsgDataset <- R6::R6Class(
         ) {
             task <- private$start_async_operation(
                 operation = "read variable data",
-                handler = function(
-                    urls,
-                    nc_handles,
-                    variable,
-                    start,
-                    count,
-                    collapse
-                ) {
-                    lapply(seq_along(nc_handles), function(i) {
-                        if (is.null(start) && is.null(count)) {
-                            return(RNetCDF::var.get.nc(
-                                nc_handles[[i]],
-                                variable,
-                                collapse = collapse
-                            ))
-                        }
-
-                        RNetCDF::var.get.nc(
-                            nc_handles[[i]],
-                            variable,
-                            start = start,
-                            count = count,
-                            collapse = collapse
-                        )
-                    })
-                },
-                handler_args = list(
+                spec = list(
+                    kind = "read_array",
                     variable = variable,
                     start = start,
                     count = count,
                     collapse = collapse
                 ),
+                urls = private$urls,
                 timeout = timeout
             )
 
@@ -2884,7 +3014,7 @@ EsgDataset <- R6::R6Class(
             data.table::setnames(dt, value_col, "value")
             out <- dt[,
                 .(
-                    value = if (any(is.na(value))) {
+                    value = if (anyNA(value)) {
                         NA_real_
                     } else {
                         sum(value * weight)

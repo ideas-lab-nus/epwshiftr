@@ -153,21 +153,85 @@ dataset__region_cell_groups <- function(points) {
 # endpoints. Callers derive their time limit from DATASET_REQUEST_MAX_VALUES.
 # dataset__region_runs {{{
 dataset__region_runs <- function(indices, max_time) {
-    if (!length(indices)) {
+    n <- length(indices)
+    if (!n) {
         return(list())
     }
-    contiguous <- split(
-        indices,
-        cumsum(c(1L, as.integer(diff(indices) != 1L)))
-    )
-    unlist(
-        lapply(contiguous, function(run) {
-            split(run, ceiling(seq_along(run) / max_time))
-        }),
-        recursive = FALSE
-    )
+    if (n == 1L) {
+        return(list(indices))
+    }
+    # Compute flat contiguous chunk IDs in one pass to avoid nested split() +
+    # lapply() allocations over sparse index runs.
+    breaks <- collapse::whichv(diff(indices) == 1L, FALSE)
+    run_starts <- c(1L, breaks + 1L)
+    run_ends <- c(breaks, n)
+    run_lens <- run_ends - run_starts + 1L
+    if (max(run_lens) <= max_time) {
+        chunk_id <- rep.int(seq_along(run_lens), run_lens)
+    } else {
+        pos_in_run <- seq_len(n) - rep.int(run_starts, run_lens)
+        chunk_id <- cumsum(pos_in_run %% max_time == 0L)
+    }
+    collapse::gsplit(indices, collapse::GRP(chunk_id, sort = FALSE))
 }
 # }}}
+
+dataset__set_cols <- function(dt, values) {
+    for (name in names(values)) {
+        data.table::set(dt, j = name, value = values[[name]])
+    }
+    dt
+}
+
+dataset__read_slice <- function(
+    reader,
+    variable,
+    meta,
+    positions,
+    run,
+    group,
+    index,
+    error_message,
+    ...
+) {
+    start <- count <- rep.int(1L, length(meta$names))
+    start[positions] <- c(run[[1L]], group$lat, group$lon)
+    count[positions] <- c(length(run), group$lat_count, group$lon_count)
+    raw <- reader(
+        variable,
+        start = start,
+        count = count,
+        index = index,
+        collapse = FALSE,
+        ...
+    )
+    if (length(raw) != prod(count)) {
+        stop(error_message, call. = FALSE)
+    }
+    aperm(raw, c(positions, setdiff(seq_along(count), positions)))
+}
+
+dataset__native_bounds_rows <- function(
+    private,
+    index,
+    full_bounds,
+    run,
+    transpose = TRUE
+) {
+    cached <- private$metadata_cache[[sprintf("time_bounds_%d", index)]]
+    raw_bounds <- if (!is.null(full_bounds)) full_bounds else cached$bounds
+    rows <- if (!is.null(full_bounds)) run else match(run, cached$indices)
+    if (!transpose) {
+        return(list(bounds = raw_bounds, positions = rows))
+    }
+    bound_meta <- private$get_var_dim_meta(raw_bounds$name, index)
+    native <- if (match("time", bound_meta$names) == 1L) {
+        raw_bounds$raw_values
+    } else {
+        t(raw_bounds$raw_values)
+    }
+    native[rows, , drop = FALSE]
+}
 
 # Read one variable from one file in bounded native-time and spatial slices.
 # The returned table is deliberately capped; longer acquisitions must be
@@ -216,14 +280,16 @@ dataset__read_regions_one <- function(
         time
     )
     site_times <- if ("time_start" %in% names(sites)) {
-        # Many consumers share the same period; resolve each CF-native window
-        # once instead of scanning the full native axis for every site.
-        window_key <- paste(
-            as.numeric(sites$time_start),
-            as.numeric(sites$time_stop),
-            sep = "/"
+        # Many consumers share the same period; group numeric endpoints once
+        # via GRP() instead of formatting string keys for every site.
+        win_grp <- collapse::GRP(
+            list(as.numeric(sites$time_start), as.numeric(sites$time_stop)),
+            sort = FALSE
         )
-        first <- which(!duplicated(window_key))
+        first <- collapse::whichv(
+            collapse::fduplicated(win_grp[["group.id"]]),
+            FALSE
+        )
         unique_times <- lapply(first, function(site_index) {
             intersect(
                 base_selected,
@@ -237,11 +303,14 @@ dataset__read_regions_one <- function(
                 )
             )
         })
-        unique_times[match(window_key, window_key[first])]
+        unique_times[win_grp[["group.id"]]]
     } else {
         rep(list(base_selected), nrow(sites))
     }
-    selected <- sort(unique(unlist(site_times, use.names = FALSE)))
+    selected <- collapse::funique(
+        unlist(site_times, use.names = FALSE),
+        sort = TRUE
+    )
     if (!length(selected)) {
         return(dataset__empty_regions())
     }
@@ -289,7 +358,16 @@ dataset__read_regions_one <- function(
         sources[[site_index]] <- source
     }
     sources <- data.table::rbindlist(sources, use.names = TRUE)
-    points <- unique(sources[, c("ind_lat", "ind_lon"), with = FALSE])
+    # Copy before dataset__region_cell_groups() calls setorderv() in-place:
+    # collapse::funique() returns a zero-copy alias when rows are already
+    # unique, which would otherwise reorder sources$ind_lat/ind_lon in-place.
+    points <- data.table::as.data.table(data.table::copy(collapse::funique(
+        collapse::ss(
+            sources,
+            j = c("ind_lat", "ind_lon"),
+            check = FALSE
+        )
+    )))
     groups <- dataset__region_cell_groups(points)
     if (length(groups) > 4096L) {
         stop(
@@ -297,28 +375,35 @@ dataset__read_regions_one <- function(
             call. = FALSE
         )
     }
-    point_key <- paste(points$ind_lat, points$ind_lon, sep = ":")
     data.table::set(
         sources,
         j = "point_index",
-        value = match(
-            paste(sources$ind_lat, sources$ind_lon, sep = ":"),
-            point_key
+        value = collapse::fmatch(
+            list(sources$ind_lat, sources$ind_lon),
+            list(points$ind_lat, points$ind_lon),
+            overid = 2L
         )
     )
 
     # A group's time demand is the union of its consumers. Limit the source
     # matrix to 250000 values even when site windows barely overlap.
-    point_users <- split(sources$site_id, sources$point_index)
+    point_grp <- collapse::GRP(sources$point_index, sort = TRUE)
+    point_users <- collapse::gsplit(sources$site_id, point_grp)
     point_times <- lapply(point_users, function(users) {
-        using <- unique(users)
-        sort(unique(unlist(
-            site_times[match(using, sites$site_id)],
-            use.names = FALSE
-        )))
+        using <- collapse::funique(users)
+        collapse::funique(
+            unlist(
+                site_times[collapse::fmatch(using, sites$site_id)],
+                use.names = FALSE
+            ),
+            sort = TRUE
+        )
     })
     group_times <- lapply(groups, function(group) {
-        sort(unique(unlist(point_times[group$members], use.names = FALSE)))
+        collapse::funique(
+            unlist(point_times[group$members], use.names = FALSE),
+            sort = TRUE
+        )
     })
     # Single-cell groups can use the full native-value allowance. The working
     # matrix has its own limit; each spatial group splits runs independently.
@@ -355,9 +440,7 @@ dataset__read_regions_one <- function(
     read_slices <- vector("list", request_count)
     pieces <- vector("list", length(blocks) * nrow(sites))
     slice_index <- 0L
-    time_position <- match("time", meta$names)
-    lat_position <- match("lat", meta$names)
-    lon_position <- match("lon", meta$names)
+    positions <- match(c("time", "lat", "lon"), meta$names)
     bounds <- dataset__selected_bounds(
         dataset,
         index,
@@ -370,59 +453,60 @@ dataset__read_regions_one <- function(
         CF_TIME_COORDINATE_COLUMNS,
         drop = FALSE
     ])
-    data.table::set(clock, j = "time", value = time_info$values[selected])
-    if (!is.null(bounds)) {
-        data.table::set(
-            clock,
-            j = "time_bound_start",
-            value = bounds$start[seq_along(selected)]
+    dataset__set_cols(
+        clock,
+        c(
+            list(time = time_info$values[selected]),
+            if (!is.null(bounds)) {
+                list(
+                    time_bound_start = bounds$start[seq_along(selected)],
+                    time_bound_end = bounds$end[seq_along(selected)]
+                )
+            }
         )
-        data.table::set(
-            clock,
-            j = "time_bound_end",
-            value = bounds$end[seq_along(selected)]
-        )
-    }
+    )
+    # Pre-group grid source rows by site once before iterating over time blocks.
+    src_site_grp <- collapse::GRP(sources[["site_id"]], sort = FALSE)
+    src_by_site <- collapse::gsplit(seq_len(nrow(sources)), src_site_grp)
+    site_src_pos <- collapse::fmatch(
+        sites[["site_id"]],
+        src_site_grp[["groups"]][[1L]]
+    )
+    src_point_idx <- sources[["point_index"]]
+    src_weight <- sources[["weight"]]
+    site_ids <- sites[["site_id"]]
+    site_lons <- sites[["lon"]]
+    site_lats <- sites[["lat"]]
+    site_methods <- sites[["method"]]
+    piece_col_order <- c(
+        "file_index",
+        "variable",
+        "site_id",
+        "time",
+        intersect(c("time_bound_start", "time_bound_end"), names(clock)),
+        CF_TIME_COORDINATE_COLUMNS,
+        "lon",
+        "lat",
+        "method",
+        "value"
+    )
     for (block_index in seq_along(blocks)) {
         block <- blocks[[block_index]]
         values <- matrix(NA_real_, nrow = length(block), ncol = nrow(points))
         for (group_index in seq_along(groups)) {
             group <- groups[[group_index]]
             for (run in requests[[block_index]][[group_index]]) {
-                start <- rep.int(1L, length(meta$names))
-                count <- rep.int(1L, length(meta$names))
-                start[[time_position]] <- run[[1L]]
-                start[[lat_position]] <- group$lat
-                start[[lon_position]] <- group$lon
-                count[[time_position]] <- length(run)
-                count[[lat_position]] <- group$lat_count
-                count[[lon_position]] <- group$lon_count
-                raw <- dataset$var_get(
+                ordered <- dataset__read_slice(
+                    dataset$var_get,
                     variable,
-                    start = start,
-                    count = count,
-                    index = index,
-                    collapse = FALSE,
+                    meta,
+                    positions,
+                    run,
+                    group,
+                    index,
+                    "A spatial slice did not return the requested native values.",
                     async = async,
                     timeout = timeout
-                )
-                if (length(raw) != prod(count)) {
-                    stop(
-                        "A spatial slice did not return the requested native values.",
-                        call. = FALSE
-                    )
-                }
-                ordered <- aperm(
-                    raw,
-                    c(
-                        time_position,
-                        lat_position,
-                        lon_position,
-                        setdiff(
-                            seq_along(count),
-                            c(time_position, lat_position, lon_position)
-                        )
-                    )
                 )
                 raw_values <- matrix(as.vector(ordered), nrow = length(run))
                 member <- group$members
@@ -431,7 +515,7 @@ dataset__read_regions_one <- function(
                     points$ind_lat[member] -
                     group$lat +
                     1L
-                values[match(run, block), member] <- raw_values[,
+                values[collapse::fmatch(run, block), member] <- raw_values[,
                     columns,
                     drop = FALSE
                 ]
@@ -448,44 +532,35 @@ dataset__read_regions_one <- function(
                 )
             }
         }
+        block_in_selected <- collapse::fmatch(block, selected)
         for (site_index in seq_len(nrow(sites))) {
-            rows <- match(intersect(site_times[[site_index]], block), block)
+            rows <- block %iin% site_times[[site_index]]
             if (!length(rows)) {
                 next
             }
-            site <- sites[site_index]
-            source <- sources[sources$site_id == site$site_id[[1L]]]
-            piece <- data.table::copy(clock[match(block[rows], selected)])
+            s_idx <- src_by_site[[site_src_pos[[site_index]]]]
+            piece <- data.table::as.data.table(collapse::ss(
+                clock,
+                block_in_selected[rows],
+                check = FALSE
+            ))
             # Matrix multiplication preserves missing-source propagation.
-            weighted <- as.vector(
-                values[rows, source$point_index, drop = FALSE] %*%
-                    source$weight
-            )
-            data.table::set(piece, j = "value", value = weighted)
-            data.table::set(piece, j = "file_index", value = index)
-            data.table::set(piece, j = "variable", value = variable)
-            data.table::set(piece, j = "site_id", value = site$site_id[[1L]])
-            data.table::set(piece, j = "lon", value = site$lon[[1L]])
-            data.table::set(piece, j = "lat", value = site$lat[[1L]])
-            data.table::set(piece, j = "method", value = site$method[[1L]])
-            data.table::setcolorder(
+            dataset__set_cols(
                 piece,
-                c(
-                    "file_index",
-                    "variable",
-                    "site_id",
-                    "time",
-                    intersect(
-                        c("time_bound_start", "time_bound_end"),
-                        names(piece)
+                list(
+                    value = as.vector(
+                        values[rows, src_point_idx[s_idx], drop = FALSE] %*%
+                            src_weight[s_idx]
                     ),
-                    CF_TIME_COORDINATE_COLUMNS,
-                    "lon",
-                    "lat",
-                    "method",
-                    "value"
+                    file_index = index,
+                    variable = variable,
+                    site_id = site_ids[[site_index]],
+                    lon = site_lons[[site_index]],
+                    lat = site_lats[[site_index]],
+                    method = site_methods[[site_index]]
                 )
             )
+            data.table::setcolorder(piece, piece_col_order)
             pieces[[(site_index - 1L) * length(blocks) + block_index]] <- piece
         }
     }
@@ -499,13 +574,17 @@ dataset__read_regions_one <- function(
         "grid_dist_km",
         "weight"
     )
-    provenance <- data.table::copy(sources[, source_columns, with = FALSE])
-    data.table::set(provenance, j = "file_index", value = index)
-    data.table::set(provenance, j = "variable", value = variable)
-    data.table::set(
-        provenance,
-        j = "method",
-        value = sites$method[match(provenance$site_id, sites$site_id)]
+    provenance <- dataset__set_cols(
+        data.table::as.data.table(data.table::copy(collapse::ss(
+            sources,
+            j = source_columns,
+            check = FALSE
+        ))),
+        list(
+            file_index = index,
+            variable = variable,
+            method = site_methods[collapse::fmatch(sources$site_id, site_ids)]
+        )
     )
     attr(output, "grid_sources") <- provenance
     attr(output, "read_slices") <- data.table::rbindlist(read_slices)
@@ -757,15 +836,12 @@ dataset__neighborhood_bounds <- function(
                 )
             }
         }
-        data.table::set(
+        dataset__set_cols(
             values,
-            j = "bound_start_value",
-            value = as.double(native[, 1L])
-        )
-        data.table::set(
-            values,
-            j = "bound_end_value",
-            value = as.double(native[, 2L])
+            list(
+                bound_start_value = as.double(native[, 1L]),
+                bound_end_value = as.double(native[, 2L])
+            )
         )
         # The normal clock writer can reuse these exact values without fetching
         # each weather chunk's interval metadata for a second time.
@@ -775,22 +851,19 @@ dataset__neighborhood_bounds <- function(
         )
     }
     if (identical(axis$kind, "climatology")) {
-        data.table::set(values, j = "time_kind", value = "climatology")
-        data.table::set(values, j = "bounds_name", value = bounds$name)
-        data.table::set(
+        dataset__set_cols(
             values,
-            j = "bounds_time_dimension",
-            value = bounds$time_dimension
+            list(
+                time_kind = "climatology",
+                bounds_name = bounds$name,
+                bounds_time_dimension = bounds$time_dimension,
+                bounds_dimensions = as.character(jsonlite::toJSON(
+                    bounds$dimensions,
+                    auto_unbox = FALSE
+                )),
+                cell_methods = statistics$raw
+            )
         )
-        data.table::set(
-            values,
-            j = "bounds_dimensions",
-            value = as.character(jsonlite::toJSON(
-                bounds$dimensions,
-                auto_unbox = FALSE
-            ))
-        )
-        data.table::set(values, j = "cell_methods", value = statistics$raw)
     }
     if (!is.null(prior) && nrow(prior)) {
         positions <- match(prior$time_index, values$time_index)
@@ -1250,14 +1323,6 @@ dataset__read_neighborhood <- function(
                     max_values %/% (group$lat_count * group$lon_count)
                 )
                 for (run in runs) {
-                    start <- rep.int(1L, length(meta$names))
-                    count <- rep.int(1L, length(meta$names))
-                    start[positions] <- c(run[[1L]], group$lat, group$lon)
-                    count[positions] <- c(
-                        length(run),
-                        group$lat_count,
-                        group$lon_count
-                    )
                     began <- proc.time()[["elapsed"]]
                     read <- if (
                         split_dap_read &&
@@ -1267,24 +1332,17 @@ dataset__read_neighborhood <- function(
                     } else {
                         dataset$var_get
                     }
-                    raw <- read(
+                    raw <- dataset__read_slice(
+                        read,
                         name,
-                        start = start,
-                        count = count,
-                        index = index,
-                        collapse = FALSE
+                        meta,
+                        positions,
+                        run,
+                        group,
+                        index,
+                        "Incomplete native neighborhood block."
                     )
                     elapsed <- proc.time()[["elapsed"]] - began
-                    if (length(raw) != prod(count)) {
-                        stop(
-                            "Incomplete native neighborhood block.",
-                            call. = FALSE
-                        )
-                    }
-                    raw <- aperm(
-                        raw,
-                        c(positions, setdiff(seq_along(count), positions))
-                    )
                     values <- data.table::CJ(
                         time_index = as.integer(run),
                         ind_lat = seq.int(
@@ -1303,52 +1361,33 @@ dataset__read_neighborhood <- function(
                         values,
                         c("ind_lon", "ind_lat", "time_index")
                     )
-                    data.table::set(values, j = "value", value = as.double(raw))
-                    data.table::set(
+                    dataset__set_cols(
                         values,
-                        j = "grid_lat",
-                        value = grid$lat[values$ind_lat]
+                        list(
+                            value = as.double(raw),
+                            grid_lat = grid$lat[values$ind_lat],
+                            grid_lon = grid$lon[values$ind_lon],
+                            variable = name,
+                            file_index = index,
+                            units = as.character(units),
+                            cell_methods = cell_methods,
+                            standard_name = standard_name
+                        )
                     )
-                    data.table::set(
-                        values,
-                        j = "grid_lon",
-                        value = grid$lon[values$ind_lon]
+                    clock <- dataset__set_cols(
+                        data.table::as.data.table(axis$coordinates[
+                            run,
+                            ,
+                            drop = FALSE
+                        ]),
+                        list(
+                            time_index = as.integer(run),
+                            file_index = index,
+                            time = axis$values[run],
+                            time_value = axis$raw_values[run],
+                            time_units = axis$units
+                        )
                     )
-                    data.table::set(values, j = "variable", value = name)
-                    data.table::set(values, j = "file_index", value = index)
-                    data.table::set(
-                        values,
-                        j = "units",
-                        value = as.character(units)
-                    )
-                    data.table::set(
-                        values,
-                        j = "cell_methods",
-                        value = cell_methods
-                    )
-                    data.table::set(
-                        values,
-                        j = "standard_name",
-                        value = standard_name
-                    )
-                    clock <- data.table::as.data.table(axis$coordinates[
-                        run,
-                        ,
-                        drop = FALSE
-                    ])
-                    data.table::set(
-                        clock,
-                        j = "time_index",
-                        value = as.integer(run)
-                    )
-                    data.table::set(clock, j = "file_index", value = index)
-                    data.table::set(clock, j = "time", value = axis$values[run])
-                    data.table::set(
-                        clock,
-                        j = "time_value",
-                        value = axis$raw_values[run]
-                    )
-                    data.table::set(clock, j = "time_units", value = axis$units)
                     bounds <- dataset__selected_bounds(
                         dataset,
                         index,
@@ -1359,75 +1398,38 @@ dataset__read_neighborhood <- function(
                     if (
                         !is.null(bounds) && identical(axis$kind, "climatology")
                     ) {
-                        cached <- private$metadata_cache[[sprintf(
-                            "time_bounds_%d",
-                            index
-                        )]]
-                        full <- axis$climatology
-                        climatology_bounds <- if (!is.null(full)) {
-                            full
-                        } else {
-                            cached$bounds
-                        }
-                        positions <- if (!is.null(full)) {
-                            run
-                        } else {
-                            match(run, cached$indices)
-                        }
+                        clim <- dataset__native_bounds_rows(
+                            private,
+                            index,
+                            axis$climatology,
+                            run,
+                            transpose = FALSE
+                        )
                         clock <- dataset__climatology_clock(
                             clock,
                             statistics,
-                            climatology_bounds,
-                            positions,
+                            clim$bounds,
+                            clim$positions,
                             name
                         )
                     } else if (!is.null(bounds)) {
-                        data.table::set(
-                            clock,
-                            j = "time_bound_start",
-                            value = bounds$start
-                        )
-                        data.table::set(
-                            clock,
-                            j = "time_bound_end",
-                            value = bounds$end
-                        )
                         # The shared selected-bounds accessor intentionally
                         # returns only parsed endpoints. Recover native values
                         # from its verified cache, without a second DAP read.
-                        cached_bounds <- private$metadata_cache[[sprintf(
-                            "time_bounds_%d",
-                            index
-                        )]]
-                        raw_bounds <- if (!is.null(axis$bounds)) {
-                            axis$bounds
-                        } else {
-                            cached_bounds$bounds
-                        }
-                        bound_meta <- private$get_var_dim_meta(
-                            raw_bounds$name,
-                            index
-                        )
-                        native <- if (match("time", bound_meta$names) == 1L) {
-                            raw_bounds$raw_values
-                        } else {
-                            t(raw_bounds$raw_values)
-                        }
-                        bound_positions <- if (!is.null(axis$bounds)) {
+                        native <- dataset__native_bounds_rows(
+                            private,
+                            index,
+                            axis$bounds,
                             run
-                        } else {
-                            match(run, cached_bounds$indices)
-                        }
-                        native <- native[bound_positions, , drop = FALSE]
-                        data.table::set(
-                            clock,
-                            j = "bound_start_value",
-                            value = native[, 1L]
                         )
-                        data.table::set(
+                        dataset__set_cols(
                             clock,
-                            j = "bound_end_value",
-                            value = native[, 2L]
+                            list(
+                                time_bound_start = bounds$start,
+                                time_bound_end = bounds$end,
+                                bound_start_value = native[, 1L],
+                                bound_end_value = native[, 2L]
+                            )
                         )
                     }
                     slice <- data.table::data.table(

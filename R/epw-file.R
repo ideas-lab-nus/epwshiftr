@@ -270,7 +270,11 @@ EpwFile <- R6::R6Class(
             data.table::setnames(weather, EPW_FILE_COLUMNS)
             private$source_path <- path
             private$header_records <- header
-            private$weather <- epw_file_normalize_weather(weather)
+            private$weather <- epw_file_normalize_weather(
+                weather,
+                copy = FALSE
+            )
+            private$weather_owner <- self
             invisible(self)
         },
         # }}}
@@ -355,7 +359,6 @@ EpwFile <- R6::R6Class(
         # Replace hourly data while preserving the original EPW header.
         # set {{{
         set = function(data) {
-            data <- data.table::as.data.table(data.table::copy(data))
             missing <- setdiff(EPW_FILE_COLUMNS, names(data))
             if (length(missing)) {
                 cli::cli_abort(
@@ -367,9 +370,16 @@ EpwFile <- R6::R6Class(
                     "Replacement EPW data must have {nrow(private$weather)} rows, not {nrow(data)}."
                 )
             }
-            private$weather <- epw_file_normalize_weather(data[,
-                ..EPW_FILE_COLUMNS
-            ])
+            selected <- if (data.table::is.data.table(data)) {
+                data[, EPW_FILE_COLUMNS, with = FALSE]
+            } else {
+                data.table::as.data.table(data[EPW_FILE_COLUMNS])
+            }
+            private$weather <- epw_file_normalize_weather(
+                selected,
+                copy = FALSE
+            )
+            private$weather_owner <- self
             invisible(self)
         },
         # }}}
@@ -399,12 +409,15 @@ EpwFile <- R6::R6Class(
             checkmate::assert_flag(missing)
             checkmate::assert_flag(out_of_range)
             checkmate::assert_flag(special)
+            owned <- identical(private$weather_owner, self)
             private$weather <- epw_file_fill_abnormal(
                 private$weather,
                 missing = missing,
                 out_of_range = out_of_range,
-                special = special
+                special = special,
+                copy = !owned
             )
+            private$weather_owner <- self
             invisible(self)
         },
         # }}}
@@ -465,7 +478,17 @@ EpwFile <- R6::R6Class(
     private = list(
         source_path = NULL,
         header_records = NULL,
-        weather = NULL
+        weather = NULL,
+        weather_owner = NULL,
+        deep_clone = function(name, value) {
+            if (identical(name, "weather") && !is.null(value)) {
+                data.table::copy(value)
+            } else if (identical(name, "header_records") && !is.null(value)) {
+                unserialize(serialize(value, NULL))
+            } else {
+                value
+            }
+        }
     )
 )
 # }}}
@@ -558,8 +581,12 @@ epw_file_coerce <- function(epw, dir = NULL) {
 
 # Normalize column storage types after reads and replacements.
 # epw_file_normalize_weather {{{
-epw_file_normalize_weather <- function(weather) {
-    weather <- data.table::as.data.table(data.table::copy(weather))
+epw_file_normalize_weather <- function(weather, copy = TRUE) {
+    weather <- if (isTRUE(copy) || !data.table::is.data.table(weather)) {
+        data.table::as.data.table(data.table::copy(weather))
+    } else {
+        weather
+    }
     integer_fields <- c(
         "year",
         "month",
@@ -573,29 +600,38 @@ epw_file_normalize_weather <- function(weather) {
     )
     character_fields <- c("data_source", "present_weather_codes")
     for (field in intersect(integer_fields, names(weather))) {
-        data.table::set(
-            weather,
-            j = field,
-            value = as.integer(weather[[field]])
-        )
+        col <- weather[[field]]
+        if (!is.integer(col) || !is.null(attributes(col))) {
+            data.table::set(
+                weather,
+                j = field,
+                value = as.integer(col)
+            )
+        }
     }
     for (field in intersect(character_fields, names(weather))) {
-        data.table::set(
-            weather,
-            j = field,
-            value = as.character(weather[[field]])
-        )
+        col <- weather[[field]]
+        if (!is.character(col) || !is.null(attributes(col))) {
+            data.table::set(
+                weather,
+                j = field,
+                value = as.character(col)
+            )
+        }
     }
     numeric_fields <- setdiff(
         EPW_FILE_COLUMNS,
         c(integer_fields, character_fields)
     )
     for (field in intersect(numeric_fields, names(weather))) {
-        data.table::set(
-            weather,
-            j = field,
-            value = as.numeric(weather[[field]])
-        )
+        col <- weather[[field]]
+        if (!is.double(col) || !is.null(attributes(col))) {
+            data.table::set(
+                weather,
+                j = field,
+                value = as.numeric(col)
+            )
+        }
     }
     weather[]
 }
@@ -981,36 +1017,68 @@ epw_file__select_week <- function(
 ) {
     kind <- match.arg(kind)
     count <- nrow(daily)
-    extended <- data.table::rbindlist(list(
-        daily,
-        data.table::copy(daily[seq_len(6L)])
-    ))
-    rows <- lapply(seq_len(count), function(start) {
-        window <- extended[start:(start + 6L)]
-        if (!all(window$month %in% months)) {
-            return(NULL)
-        }
-        data.table::data.table(
-            start = start,
-            stop = ((start + 5L) %% count) + 1L,
-            temperature = mean(window$temperature)
-        )
-    })
-    rows <- Filter(Negate(is.null), rows)
-    if (!length(rows)) {
+    if (!count) {
         return(NULL)
     }
-    weeks <- data.table::rbindlist(rows)
-    if (identical(kind, "maximum")) {
-        data.table::setorder(weeks, -temperature, start)
-    } else if (identical(kind, "minimum")) {
-        data.table::setorder(weeks, temperature, start)
-    } else {
-        target <- mean(daily[month %in% months]$temperature)
-        weeks[, distance := abs(temperature - target)]
-        data.table::setorder(weeks, distance, start)
+    wrap_idx <- seq_len(6L)
+    temp <- daily[["temperature"]]
+    in_season <- as.integer(daily[["month"]] %in% months)
+    ext_in_season <- c(in_season, in_season[wrap_idx])
+    season_count <- data.table::frollsum(
+        ext_in_season,
+        n = 7L,
+        align = "left",
+        algo = "exact"
+    )[seq_len(count)]
+    valid <- which(season_count == 7)
+    if (!length(valid)) {
+        return(NULL)
     }
-    weeks[1L]
+    ext_temp <- c(temp, temp[wrap_idx])
+    week_temp <- data.table::frollmean(
+        ext_temp,
+        n = 7L,
+        align = "left",
+        algo = "exact"
+    )[valid]
+
+    if (identical(kind, "maximum")) {
+        best_pos <- which.max(week_temp)
+        if (!length(best_pos)) {
+            best_pos <- 1L
+        }
+        best_start <- valid[[best_pos]]
+        return(data.table::data.table(
+            start = best_start,
+            stop = ((best_start + 5L) %% count) + 1L,
+            temperature = week_temp[[best_pos]]
+        ))
+    }
+    if (identical(kind, "minimum")) {
+        best_pos <- which.min(week_temp)
+        if (!length(best_pos)) {
+            best_pos <- 1L
+        }
+        best_start <- valid[[best_pos]]
+        return(data.table::data.table(
+            start = best_start,
+            stop = ((best_start + 5L) %% count) + 1L,
+            temperature = week_temp[[best_pos]]
+        ))
+    }
+    target <- mean(temp[in_season == 1L])
+    distance <- abs(week_temp - target)
+    best_pos <- which.min(distance)
+    if (!length(best_pos)) {
+        best_pos <- 1L
+    }
+    best_start <- valid[[best_pos]]
+    data.table::data.table(
+        start = best_start,
+        stop = ((best_start + 5L) %% count) + 1L,
+        temperature = week_temp[[best_pos]],
+        distance = distance[[best_pos]]
+    )
 }
 # }}}
 
@@ -1115,16 +1183,32 @@ epw_file_fill_abnormal <- function(
     weather,
     missing = TRUE,
     out_of_range = TRUE,
-    special = TRUE
+    special = TRUE,
+    copy = TRUE
 ) {
-    weather <- data.table::as.data.table(data.table::copy(weather))
+    weather <- if (isTRUE(copy) || !data.table::is.data.table(weather)) {
+        data.table::as.data.table(data.table::copy(weather))
+    } else {
+        weather
+    }
+    integer_fields <- c(
+        "total_sky_cover",
+        "opaque_sky_cover",
+        "present_weather_observation",
+        "days_since_last_snow"
+    )
     for (field in intersect(names(EPW_FILE_FIELD_SPECS), names(weather))) {
         spec <- EPW_FILE_FIELD_SPECS[[field]]
-        value <- suppressWarnings(as.numeric(weather[[field]]))
+        orig <- weather[[field]]
+        value <- if (is.double(orig) && is.null(attributes(orig))) {
+            orig
+        } else {
+            suppressWarnings(as.numeric(orig))
+        }
         invalid <- if (isTRUE(missing) || isTRUE(special)) {
             !is.finite(value)
         } else {
-            rep(FALSE, length(value))
+            rep.int(FALSE, length(value))
         }
         if (isTRUE(special)) {
             invalid <- invalid | value == spec$missing_value
@@ -1137,16 +1221,20 @@ epw_file_fill_abnormal <- function(
                 value < spec$minimum |
                 value > spec$maximum
         }
-        value[invalid] <- spec$missing_value
+        has_invalid <- any(invalid)
+        is_int_field <- field %in% integer_fields
         if (
-            field %in%
-                c(
-                    "total_sky_cover",
-                    "opaque_sky_cover",
-                    "present_weather_observation",
-                    "days_since_last_snow"
-                )
+            !has_invalid &&
+                is.null(attributes(orig)) &&
+                ((is_int_field && is.integer(orig)) ||
+                    (!is_int_field && is.double(orig)))
         ) {
+            next
+        }
+        if (has_invalid) {
+            value[invalid] <- spec$missing_value
+        }
+        if (is_int_field) {
             value <- as.integer(round(value))
         }
         data.table::set(weather, j = field, value = value)
@@ -1155,20 +1243,56 @@ epw_file_fill_abnormal <- function(
         names(EPW_FILE_TEXT_MISSING_CODES),
         names(weather)
     )) {
-        value <- as.character(weather[[field]])
+        orig <- weather[[field]]
+        value <- if (is.character(orig) && is.null(attributes(orig))) {
+            orig
+        } else {
+            as.character(orig)
+        }
         invalid <- if (isTRUE(missing) || isTRUE(special)) {
             is.na(value)
         } else {
-            rep(FALSE, length(value))
+            rep.int(FALSE, length(value))
         }
         if (isTRUE(special)) {
             invalid <- invalid |
                 value == EPW_FILE_TEXT_MISSING_CODES[[field]]
         }
-        value[invalid] <- EPW_FILE_TEXT_MISSING_CODES[[field]]
+        has_invalid <- any(invalid)
+        if (!has_invalid && is.character(orig) && is.null(attributes(orig))) {
+            next
+        }
+        if (has_invalid) {
+            value[invalid] <- EPW_FILE_TEXT_MISSING_CODES[[field]]
+        }
         data.table::set(weather, j = field, value = value)
     }
     weather[]
+}
+# }}}
+
+# EPW output helpers
+# disclaimer_comment {{{
+disclaimer_comment <- function(case) {
+    paste0(
+        "This climate change adapted weather file, which bases on ",
+        case,
+        " ",
+        "ensemble data, has been generated using the epwshiftr tool V",
+        utils::packageVersion("epwshiftr"),
+        ". ",
+        "The original weather file used for generating this climate change ",
+        "adapted weather data may be copyrighted material. Therefore, generated ",
+        "weather files can only be used by persons or entities who possess the ",
+        "corresponding licensed weather file. ",
+        "DISCLAIMER OF WARRANTIES: ",
+        "The data is provided 'as is' without warranty of any kind, either expressed or implied. ",
+        "The entire risk as to the quality and performance of the calculated climate change ",
+        "weather data in this file is with you. In no event will the authors of the ",
+        "weather file generation tool be liable to you for any damages, including ",
+        "without limitation any lost profits, lost savings, or other incidental or ",
+        "consequential damages arising out of the use or inability to use this data."
+    )
 }
 # }}}
 

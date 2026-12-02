@@ -32,33 +32,6 @@ epw_morpher <- function(
 }
 # }}}
 
-# Construct an internal morpher from an executable recipe for backend and
-# component tests that intentionally exercise non-public registry extensions.
-# morpher__from_recipe {{{
-morpher__from_recipe <- function(
-    store,
-    epw,
-    recipe,
-    site_id = NULL,
-    label = NULL
-) {
-    if (!inherits(recipe, "epw_morph_recipe")) {
-        cli::cli_abort("{.arg recipe} must be an internal EPW morph recipe.")
-    }
-    object <- EpwMorpher$new(
-        store = store,
-        epw = epw,
-        site_id = site_id,
-        transform = monthly_transform("original_morphing"),
-        label = label
-    )
-    private <- priv(object)
-    private$transform <- NULL
-    private$recipe <- recipe
-    object
-}
-# }}}
-
 # morpher__now {{{
 morpher__now <- function() {
     as.POSIXct(Sys.time(), tz = "UTC")
@@ -242,12 +215,6 @@ morpher__delete_case_diagnostics <- function(store, morph_id, case_id) {
 }
 # }}}
 
-# morpher__case_columns {{{
-morpher__case_columns <- function() {
-    c("source_id", "experiment_id", "variant_label", "period")
-}
-# }}}
-
 # morpher__safe_path {{{
 morpher__safe_path <- function(x) {
     x <- as.character(x)
@@ -269,45 +236,292 @@ morpher__parquet_read <- function(store, path) {
 }
 # }}}
 
+# Format a character vector of file paths as a DuckDB SQL list literal.
+# morpher__parquet_sql_list {{{
+morpher__parquet_sql_list <- function(conn, paths) {
+    sprintf("[%s]", paste(ddb_literal(conn, paths), collapse = ", "))
+}
+# }}}
+
+# Inspect Parquet column schemas across many files using metadata footers only.
+# morpher__parquet_schema {{{
+morpher__parquet_schema <- function(conn, paths, chunk_size = 1000L) {
+    paths <- unique(as.character(paths))
+    if (!length(paths)) {
+        return(data.table::data.table(
+            file_name = character(),
+            name = character()
+        ))
+    }
+    chunks <- split(
+        paths,
+        ceiling(seq_along(paths) / as.integer(chunk_size))
+    )
+    parts <- lapply(chunks, function(chunk) {
+        data.table::as.data.table(ddb_query(
+            conn,
+            sprintf(
+                "SELECT file_name, name FROM parquet_schema(%s)",
+                morpher__parquet_sql_list(conn, chunk)
+            )
+        ))
+    })
+    data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
+}
+# }}}
+
+# Build a DuckDB SQL expression matching morpher__resolve_calendar_columns()
+# precedence across modern and legacy extraction Parquet schemas.
+# morpher__parquet_calendar_sql {{{
+morpher__parquet_calendar_sql <- function(cols, field = c("year", "month")) {
+    field <- match.arg(field)
+    canonical <- paste0("cf_", field)
+    terms <- character()
+    if (canonical %in% cols) {
+        terms <- c(terms, sprintf("CAST(%s AS INTEGER)", canonical))
+    }
+    if (field %in% cols) {
+        terms <- c(terms, sprintf("CAST(%s AS INTEGER)", field))
+    }
+    if ("time" %in% cols) {
+        terms <- c(
+            terms,
+            sprintf(
+                "CAST(EXTRACT(%s FROM TRY_CAST(time AS TIMESTAMP)) AS INTEGER)",
+                field
+            )
+        )
+    }
+    if (!length(terms)) {
+        return(NULL)
+    }
+    if (length(terms) == 1L) {
+        return(terms[[1L]])
+    }
+    sprintf("COALESCE(%s)", paste(terms, collapse = ", "))
+}
+# }}}
+
+# Read many extraction Parquet files through DuckDB's multi-file reader with
+# optional SQL year predicate pushdown, preserving plan_id lineage per file.
+# morpher__parquet_read_many {{{
+morpher__parquet_read_many <- function(
+    store,
+    paths,
+    plan_ids = NULL,
+    years = NULL,
+    chunk_size = 1000L
+) {
+    paths <- as.character(paths)
+    if (!length(paths)) {
+        return(data.table::data.table())
+    }
+    conn <- morpher__private_store(store)$conn
+    unique_paths <- unique(paths)
+    filter_years <- NULL
+    if (!is.null(years)) {
+        filter_years <- unique(as.integer(years))
+        filter_years <- filter_years[!is.na(filter_years)]
+    }
+    schema <- if (!is.null(years) && length(filter_years)) {
+        morpher__parquet_schema(conn, unique_paths, chunk_size = chunk_size)
+    } else {
+        NULL
+    }
+    file_col <- "__epwshiftr_file__"
+    use_filename <- !is.null(plan_ids)
+    chunks <- split(
+        unique_paths,
+        ceiling(seq_along(unique_paths) / as.integer(chunk_size))
+    )
+    parts <- vector("list", length(chunks))
+    for (idx in seq_along(chunks)) {
+        chunk <- chunks[[idx]]
+        where_sql <- ""
+        if (!is.null(years)) {
+            if (!length(filter_years)) {
+                where_sql <- " WHERE FALSE"
+            } else {
+                chunk_cols <- unique(schema[["name"]][
+                    schema[["file_name"]] %in% chunk
+                ])
+                year_sql <- morpher__parquet_calendar_sql(chunk_cols, "year")
+                if (!is.null(year_sql)) {
+                    where_sql <- sprintf(
+                        " WHERE %s IN (%s)",
+                        year_sql,
+                        paste(filter_years, collapse = ", ")
+                    )
+                }
+            }
+        }
+        src_sql <- if (isTRUE(use_filename)) {
+            sprintf(
+                "read_parquet(%s, union_by_name = true, filename = %s)",
+                morpher__parquet_sql_list(conn, chunk),
+                ddb_literal(conn, file_col)
+            )
+        } else {
+            sprintf(
+                "read_parquet(%s, union_by_name = true)",
+                morpher__parquet_sql_list(conn, chunk)
+            )
+        }
+        parts[[idx]] <- data.table::as.data.table(ddb_query(
+            conn,
+            paste0("SELECT * FROM ", src_sql, where_sql)
+        ))
+    }
+    dt <- if (length(parts) == 1L) {
+        parts[[1L]]
+    } else {
+        data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
+    }
+    if (isTRUE(use_filename)) {
+        plan_ids <- as.character(plan_ids)
+        if (!anyDuplicated(paths)) {
+            plan_by_path <- stats::setNames(plan_ids, paths)
+            mapped <- if (nrow(dt)) {
+                unname(plan_by_path[dt[[file_col]]])
+            } else {
+                character()
+            }
+            data.table::set(dt, j = "plan_id", value = mapped)
+            if (file_col %in% names(dt)) {
+                data.table::set(dt, j = file_col, value = NULL)
+            }
+        } else {
+            if ("plan_id" %in% names(dt)) {
+                data.table::set(dt, j = "plan_id", value = NULL)
+            }
+            map_dt <- data.table::data.table(
+                `__epwshiftr_file__` = paths,
+                plan_id = plan_ids
+            )
+            dt <- dt[
+                map_dt,
+                on = file_col,
+                nomatch = 0L,
+                allow.cartesian = TRUE
+            ]
+            if (file_col %in% names(dt)) {
+                data.table::set(dt, j = file_col, value = NULL)
+            }
+        }
+    }
+    dt[]
+}
+# }}}
+
+# Persist a morphed member table via the existing store DuckDB connection using
+# zero-copy duckdb_register() and ZSTD-compressed atomic Parquet export.
+# morpher__parquet_write {{{
+morpher__parquet_write <- function(store, dt, path) {
+    checkmate::assert_data_frame(dt)
+    checkmate::assert_string(path, min.chars = 1L)
+
+    conn <- morpher__private_store(store)$conn
+    path <- normalizePath(path, mustWork = FALSE, winslash = "/")
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+
+    tmp_file <- tempfile(tmpdir = dirname(path), fileext = ".parquet")
+    tmp_table <- sprintf(
+        "tmp_morph_%s",
+        substr(store__hash(path, Sys.time(), stats::runif(1L)), 1L, 16L)
+    )
+    on.exit(
+        {
+            try(
+                duckdb::duckdb_unregister(conn, tmp_table),
+                silent = TRUE
+            )
+            if (file.exists(tmp_file)) {
+                unlink(tmp_file)
+            }
+        },
+        add = TRUE
+    )
+
+    duckdb::duckdb_register(conn, tmp_table, dt)
+    ddb_exec(
+        conn,
+        sprintf(
+            "COPY %s TO %s (FORMAT PARQUET, COMPRESSION ZSTD)",
+            ddb_ident(conn, tmp_table),
+            ddb_literal(conn, tmp_file)
+        )
+    )
+
+    if (file.exists(path)) {
+        unlink(path)
+    }
+    ok <- file.rename(tmp_file, path)
+    if (!isTRUE(ok)) {
+        cli::cli_abort("Failed to write Parquet file {.path {path}}.")
+    }
+
+    invisible(path)
+}
+# }}}
+
 # morpher__monthly_long {{{
 morpher__monthly_long <- function(data, id_cols, value_cols, units_map) {
     rows <- list()
+    months <- data[["month"]]
+    month_grp <- collapse::GRP(months, sort = FALSE)
+    month_vals <- month_grp[["groups"]][[1L]]
     for (field in value_cols) {
         if (!field %in% names(data)) {
             next
         }
-        value <- morpher__drop_units(data[[field]])
+        value <- collapse::replace_inf(
+            as.numeric(morpher__drop_units(data[[field]])),
+            value = NA_real_
+        )
         units <- units_map[[field]]
-        dt <- data.table::data.table(month = data$month, value = value)
-        summary <- dt[,
-            {
-                valid <- value[is.finite(value)]
-                if (!length(valid)) {
-                    list(mean = NA_real_, max = NA_real_, min = NA_real_)
-                } else {
-                    list(
-                        mean = mean(valid),
-                        max = max(valid),
-                        min = min(valid)
-                    )
-                }
-            },
-            by = "month"
-        ]
+        summary <- data.table::data.table(
+            month = month_vals,
+            mean = collapse::fmean(
+                value,
+                g = month_grp,
+                na.rm = TRUE,
+                use.g.names = FALSE
+            ),
+            max = collapse::fmax(
+                value,
+                g = month_grp,
+                na.rm = TRUE,
+                use.g.names = FALSE
+            ),
+            min = collapse::fmin(
+                value,
+                g = month_grp,
+                na.rm = TRUE,
+                use.g.names = FALSE
+            )
+        )
         # An all-missing month has no baseline statistic. Omitting it lets the
         # existing baseline coverage diagnostics identify the exact gap.
-        summary <- summary[is.finite(mean) & is.finite(max) & is.finite(min)]
-        summary <- data.table::melt(
-            summary,
-            id.vars = "month",
-            variable.name = "stat",
-            value.name = "value",
-            variable.factor = FALSE
+        keep_idx <- which(
+            is.finite(summary[["mean"]]) &
+                is.finite(summary[["max"]]) &
+                is.finite(summary[["min"]])
         )
-        summary[, `:=`(
-            epw_field = field,
-            units = if (is.null(units)) NA_character_ else units
-        )]
+        summary <- collapse::ss(summary, keep_idx, check = FALSE)
+        summary <- data.table::as.data.table(collapse::pivot(
+            summary,
+            ids = "month",
+            values = c("mean", "max", "min"),
+            names = list(variable = "stat", value = "value"),
+            how = "longer",
+            factor = FALSE
+        ))
+        data.table::set(summary, j = "epw_field", value = field)
+        data.table::set(
+            summary,
+            j = "units",
+            value = if (is.null(units)) NA_character_ else units
+        )
         rows[[length(rows) + 1L]] <- summary
     }
     if (!length(rows)) {
@@ -331,15 +545,15 @@ morpher__pooled_mean <- function(rows) {
         return(NA_real_)
     }
     if ("stat" %in% names(rows)) {
-        stats <- unique(as.character(rows$stat))
-        stats <- stats[!is.na(stats) & nzchar(stats)]
-        if (length(stats) && !all(stats == "mean")) {
+        stats <- collapse::na_rm(collapse::funique(as.character(rows$stat)))
+        stats <- stats[nzchar(stats)]
+        if (length(stats) && !collapse::allv(stats, "mean")) {
             cli::cli_abort("Only monthly mean summary rows can be pooled.")
         }
     }
     if ("units" %in% names(rows)) {
-        units <- unique(as.character(rows$units))
-        units <- units[!is.na(units) & nzchar(units)]
+        units <- collapse::na_rm(collapse::funique(as.character(rows$units)))
+        units <- units[nzchar(units)]
         if (length(units) > 1L) {
             cli::cli_abort(
                 "Cannot pool climate summary rows with different units."
@@ -371,19 +585,6 @@ morpher__pooled_mean <- function(rows) {
 }
 # }}}
 
-# Calculate one statistic from finite values and preserve an empty group as a
-# missing value instead of allowing `min()` or `max()` to emit infinities.
-# morpher__finite_stat_value {{{
-morpher__finite_stat_value <- function(values, fun) {
-    values <- as.numeric(values)
-    values <- values[is.finite(values)]
-    if (!length(values)) {
-        return(NA_real_)
-    }
-    as.numeric(fun(values))
-}
-# }}}
-
 # Assign extracted climate records to every requested period that contains
 # their year. Overlapping future windows intentionally create a one-to-many
 # mapping, so the cartesian expansion is allowed only at this explicit join.
@@ -412,60 +613,109 @@ morpher__stat_rows <- function(dt) {
         "month",
         "units"
     )
-    dt <- data.table::as.data.table(data.table::copy(dt))
+    dt <- data.table::as.data.table(dt)
     has_lon <- "lon" %in% names(dt)
     has_lat <- "lat" %in% names(dt)
-    # File identity is deliberately absent from the grouping columns. Compute
-    # all statistics in one pass over the concatenated raw records so neither
-    # file length nor missingness can change the scientific grouping.
-    wide <- dt[,
-        .(
-            mean = morpher__finite_stat_value(value, mean),
-            min = morpher__finite_stat_value(value, min),
-            max = morpher__finite_stat_value(value, max),
-            lon = if (has_lon) {
-                morpher__finite_stat_value(lon, mean)
-            } else {
-                NA_real_
-            },
-            lat = if (has_lat) {
-                morpher__finite_stat_value(lat, mean)
-            } else {
-                NA_real_
-            },
-            n_records = .N,
-            n_valid = sum(is.finite(as.numeric(value)))
-        ),
-        by = group_columns
-    ]
-    rows <- data.table::melt(
-        wide,
-        id.vars = c(
-            group_columns,
-            "lon",
-            "lat",
-            "n_records",
-            "n_valid"
-        ),
-        measure.vars = c("mean", "min", "max"),
-        variable.name = "stat",
-        value.name = "value",
-        variable.factor = FALSE
+    # File identity is deliberately absent from the grouping columns. Clean
+    # non-finite values once and compute all statistics on a single shared GRP
+    # object so neither file length nor missingness changes the grouping.
+    grp <- collapse::GRP(dt, group_columns, sort = FALSE)
+    val_clean <- collapse::replace_inf(
+        as.numeric(dt[["value"]]),
+        value = NA_real_
     )
+    wide <- data.table::as.data.table(data.table::copy(grp[["groups"]]))
+    data.table::set(
+        wide,
+        j = "mean",
+        value = collapse::fmean(
+            val_clean,
+            g = grp,
+            na.rm = TRUE,
+            use.g.names = FALSE
+        )
+    )
+    data.table::set(
+        wide,
+        j = "min",
+        value = collapse::fmin(
+            val_clean,
+            g = grp,
+            na.rm = TRUE,
+            use.g.names = FALSE
+        )
+    )
+    data.table::set(
+        wide,
+        j = "max",
+        value = collapse::fmax(
+            val_clean,
+            g = grp,
+            na.rm = TRUE,
+            use.g.names = FALSE
+        )
+    )
+    data.table::set(
+        wide,
+        j = "lon",
+        value = if (has_lon) {
+            collapse::fmean(
+                collapse::replace_inf(
+                    as.numeric(dt[["lon"]]),
+                    value = NA_real_
+                ),
+                g = grp,
+                na.rm = TRUE,
+                use.g.names = FALSE
+            )
+        } else {
+            rep.int(NA_real_, grp[["N.groups"]])
+        }
+    )
+    data.table::set(
+        wide,
+        j = "lat",
+        value = if (has_lat) {
+            collapse::fmean(
+                collapse::replace_inf(
+                    as.numeric(dt[["lat"]]),
+                    value = NA_real_
+                ),
+                g = grp,
+                na.rm = TRUE,
+                use.g.names = FALSE
+            )
+        } else {
+            rep.int(NA_real_, grp[["N.groups"]])
+        }
+    )
+    data.table::set(
+        wide,
+        j = "n_records",
+        value = as.integer(grp[["group.sizes"]])
+    )
+    data.table::set(
+        wide,
+        j = "n_valid",
+        value = as.integer(collapse::fnobs(
+            val_clean,
+            g = grp,
+            use.g.names = FALSE
+        ))
+    )
+    rows <- data.table::as.data.table(collapse::pivot(
+        wide,
+        ids = c(group_columns, "lon", "lat", "n_records", "n_valid"),
+        values = c("mean", "min", "max"),
+        names = list(variable = "stat", value = "value"),
+        how = "longer",
+        factor = FALSE
+    ))
     # Source plan lineage belongs to the summary as a whole and is persisted
     # separately so file fragments do not split scientific statistic rows.
-    rows[, plan_id := NA_character_]
+    data.table::set(rows, j = "plan_id", value = NA_character_)
     data.table::setcolorder(rows, c("plan_id", setdiff(names(rows), "plan_id")))
     rows[]
-}
-# }}}
-
-# morpher__field_units {{{
-morpher__field_units <- function(data, fields) {
-    stats::setNames(
-        lapply(fields, function(field) morpher__units_label(data[[field]])),
-        fields
-    )
 }
 # }}}
 
@@ -704,6 +954,269 @@ morpher__order_result_rows <- function(rows, cases) {
 }
 # }}}
 
+MORPHER_GROUP_COLS <- c(
+    "site_id",
+    "source_id",
+    "experiment_id",
+    "variant_label",
+    "frequency",
+    "table_id",
+    "period"
+)
+
+# Validate optional or required character identifier vectors consistently.
+# morpher__assert_id_vec {{{
+morpher__assert_id_vec <- function(x, null_ok = TRUE) {
+    checkmate::assert_character(
+        x,
+        any.missing = FALSE,
+        min.len = 1L,
+        unique = TRUE,
+        null.ok = null_ok
+    )
+}
+# }}}
+
+# Validate an epw_morph_periods() data frame when supplied or required.
+# morpher__assert_periods {{{
+morpher__assert_periods <- function(periods, null_ok = FALSE) {
+    if (is.null(periods) && isTRUE(null_ok)) {
+        return(invisible(NULL))
+    }
+    checkmate::assert_data_frame(periods)
+    checkmate::assert_names(names(periods), must.include = c("period", "year"))
+    invisible(NULL)
+}
+# }}}
+
+# Shared argument validation for preflight(), plan(), preview_plan(), and workflow().
+# morpher__assert_plan_args {{{
+morpher__assert_plan_args <- function(
+    plan_id = NULL,
+    periods = NULL,
+    reference_plan_id = NULL,
+    reference_periods = NULL,
+    observed_plan_id = NULL,
+    observed_periods = NULL,
+    summary_id = NULL,
+    reference_summary_id = NULL,
+    observed_summary_id = NULL,
+    baseline_id = NULL,
+    by = NULL,
+    strict = TRUE,
+    require_plan = FALSE,
+    require_summary = FALSE,
+    require_any = FALSE
+) {
+    morpher__assert_id_vec(plan_id, null_ok = !isTRUE(require_plan))
+    morpher__assert_id_vec(reference_plan_id, null_ok = TRUE)
+    morpher__assert_id_vec(observed_plan_id, null_ok = TRUE)
+    morpher__assert_periods(periods, null_ok = !isTRUE(require_plan))
+    morpher__assert_periods(reference_periods, null_ok = TRUE)
+    morpher__assert_periods(observed_periods, null_ok = TRUE)
+    checkmate::assert_string(
+        summary_id,
+        min.chars = if (isTRUE(require_summary)) 1L else 0L,
+        null.ok = !isTRUE(require_summary)
+    )
+    checkmate::assert_string(reference_summary_id, null.ok = TRUE)
+    checkmate::assert_string(observed_summary_id, null.ok = TRUE)
+    checkmate::assert_string(baseline_id, null.ok = TRUE)
+    morpher__assert_id_vec(by, null_ok = FALSE)
+    checkmate::assert_subset(by, MORPHER_GROUP_COLS)
+    checkmate::assert_flag(strict)
+    if (isTRUE(require_any) && is.null(plan_id) && is.null(summary_id)) {
+        cli::cli_abort("Either `plan_id` or `summary_id` must be supplied.")
+    }
+    if (!is.null(plan_id) && is.null(periods)) {
+        cli::cli_abort("`periods` must be supplied when `plan_id` is supplied.")
+    }
+    if (!is.null(reference_plan_id) && is.null(reference_periods)) {
+        cli::cli_abort(
+            "`reference_periods` must be supplied when `reference_plan_id` is supplied."
+        )
+    }
+    if (!is.null(observed_plan_id) && is.null(observed_periods)) {
+        cli::cli_abort(
+            "`observed_periods` must be supplied when `observed_plan_id` is supplied."
+        )
+    }
+    invisible(NULL)
+}
+# }}}
+
+# Compute structural requirement/rejection flags for historical and observed
+# reference inputs against the active recipe.
+# morpher__reference_role_state {{{
+morpher__reference_role_state <- function(
+    recipe,
+    reference_supplied,
+    observed_supplied
+) {
+    reference_supplied <- isTRUE(reference_supplied)
+    observed_supplied <- isTRUE(observed_supplied)
+    list(
+        reference_missing = isTRUE(morpher__recipe_requires_reference(
+            recipe
+        )) &&
+            !reference_supplied,
+        reference_rejected = reference_supplied &&
+            !isTRUE(morpher__recipe_accepts_reference(recipe)),
+        observed_missing = isTRUE(
+            morpher__recipe_requires_observed_reference(recipe)
+        ) &&
+            !observed_supplied,
+        observed_rejected = observed_supplied &&
+            !isTRUE(morpher__recipe_accepts_observed_reference(recipe))
+    )
+}
+# }}}
+
+# Abort before summaries or store writes when workflow reference arguments
+# violate the selected backend's structural input contract.
+# morpher__check_reference_roles {{{
+morpher__check_reference_roles <- function(
+    recipe,
+    reference_supplied,
+    observed_supplied
+) {
+    state <- morpher__reference_role_state(
+        recipe,
+        reference_supplied,
+        observed_supplied
+    )
+    if (state$reference_missing) {
+        cli::cli_abort(c(
+            "The selected morphing backend requires explicit reference climate data.",
+            "i" = "Supply `reference_plan_id` and `reference_periods`."
+        ))
+    }
+    if (state$reference_rejected) {
+        cli::cli_abort(
+            "The selected morphing backend does not accept reference climate data."
+        )
+    }
+    if (state$observed_missing) {
+        cli::cli_abort(c(
+            "The selected morphing backend requires explicit observed reference weather.",
+            "i" = "Supply `observed_plan_id` and `observed_periods`."
+        ))
+    }
+    if (state$observed_rejected) {
+        cli::cli_abort(
+            "The selected morphing backend does not accept observed reference weather."
+        )
+    }
+    invisible(state)
+}
+# }}}
+
+# Convert future, reference, and baseline summary values to common factor units
+# and flag precipitation-specific dry-baseline or zero-reference guards.
+# morpher__convert_factor_values {{{
+morpher__convert_factor_values <- function(
+    is_precip,
+    status,
+    external_reference,
+    future_value,
+    future_units,
+    future_years_json,
+    reference_value,
+    reference_units,
+    reference_years_json,
+    base_value,
+    base_units,
+    raw_base_units,
+    month
+) {
+    convert_step <- function(res) {
+        if (!isTRUE(res$ok)) {
+            status <<- "unit_conversion_failed"
+        }
+        res$value
+    }
+    if (isTRUE(is_precip)) {
+        base_units <- "mm"
+        if (identical(status, "ok")) {
+            future_value <- convert_step(morpher__precip_summary_depth_checked(
+                future_value,
+                future_units,
+                future_years_json,
+                month
+            ))
+        }
+        if (identical(status, "ok") && isTRUE(external_reference)) {
+            reference_value <- convert_step(
+                morpher__precip_summary_depth_checked(
+                    reference_value,
+                    reference_units,
+                    reference_years_json,
+                    month
+                )
+            )
+        }
+        if (identical(status, "ok")) {
+            base_value <- convert_step(morpher__baseline_precip_depth_checked(
+                base_value,
+                raw_base_units,
+                month
+            ))
+        }
+        # A positive target cannot be allocated when the baseline EPW has no
+        # wet hours for that month.
+        if (
+            identical(status, "ok") &&
+                !is.na(base_value) &&
+                base_value <= .Machine$double.eps &&
+                !is.na(future_value) &&
+                future_value > .Machine$double.eps
+        ) {
+            status <- "dry_baseline_precip"
+        }
+        if (
+            identical(status, "ok") &&
+                isTRUE(external_reference) &&
+                !is.na(reference_value) &&
+                reference_value <= .Machine$double.eps &&
+                !is.na(future_value) &&
+                future_value > .Machine$double.eps
+        ) {
+            status <- "zero_reference_precip"
+        }
+    } else if (identical(status, "ok")) {
+        future_value <- convert_step(morpher__convert_value_checked(
+            future_value,
+            future_units,
+            base_units
+        ))
+        if (identical(status, "ok") && isTRUE(external_reference)) {
+            reference_value <- convert_step(morpher__convert_value_checked(
+                reference_value,
+                reference_units,
+                base_units
+            ))
+        }
+    }
+    list(
+        status = status,
+        future_value = future_value,
+        reference_value = reference_value,
+        base_value = base_value,
+        base_units = base_units
+    )
+}
+# }}}
+
+# Forward reporter events when an optional workflow reporter is attached.
+# morpher__report {{{
+morpher__report <- function(reporter, method, ...) {
+    if (!is.null(reporter)) {
+        do.call(reporter[[method]], list(...))
+    }
+    invisible(NULL)
+}
+# }}}
+
 # EpwMorpher
 #' Store-native EPW morpher
 #'
@@ -799,215 +1312,55 @@ EpwMorpher <- R6::R6Class(
             by = c("source_id", "experiment_id", "variant_label", "period"),
             strict = TRUE
         ) {
-            checkmate::assert_character(
-                plan_id,
-                any.missing = FALSE,
-                min.len = 1L,
-                unique = TRUE,
-                null.ok = TRUE
-            )
-            checkmate::assert_character(
-                reference_plan_id,
-                any.missing = FALSE,
-                min.len = 1L,
-                unique = TRUE,
-                null.ok = TRUE
-            )
-            checkmate::assert_character(
-                observed_plan_id,
-                any.missing = FALSE,
-                min.len = 1L,
-                unique = TRUE,
-                null.ok = TRUE
-            )
-            if (!is.null(periods)) {
-                checkmate::assert_data_frame(periods)
-                checkmate::assert_names(
-                    names(periods),
-                    must.include = c("period", "year")
-                )
-            }
-            if (!is.null(reference_periods)) {
-                checkmate::assert_data_frame(reference_periods)
-                checkmate::assert_names(
-                    names(reference_periods),
-                    must.include = c("period", "year")
-                )
-            }
-            if (!is.null(observed_periods)) {
-                checkmate::assert_data_frame(observed_periods)
-                checkmate::assert_names(
-                    names(observed_periods),
-                    must.include = c("period", "year")
-                )
-            }
-            checkmate::assert_string(summary_id, null.ok = TRUE)
-            checkmate::assert_string(reference_summary_id, null.ok = TRUE)
-            checkmate::assert_string(observed_summary_id, null.ok = TRUE)
-            checkmate::assert_string(baseline_id, null.ok = TRUE)
-            checkmate::assert_character(
-                by,
-                any.missing = FALSE,
-                min.len = 1L,
-                unique = TRUE
-            )
-            checkmate::assert_subset(
-                by,
-                c(
-                    "site_id",
-                    "source_id",
-                    "experiment_id",
-                    "variant_label",
-                    "frequency",
-                    "table_id",
-                    "period"
-                )
-            )
-            checkmate::assert_flag(strict)
-            if (is.null(plan_id) && is.null(summary_id)) {
-                cli::cli_abort(
-                    "Either `plan_id` or `summary_id` must be supplied."
-                )
-            }
-            if (!is.null(plan_id) && is.null(periods)) {
-                cli::cli_abort(
-                    "`periods` must be supplied when `plan_id` is supplied."
-                )
-            }
-            if (!is.null(reference_plan_id) && is.null(reference_periods)) {
-                cli::cli_abort(
-                    "`reference_periods` must be supplied when `reference_plan_id` is supplied."
-                )
-            }
-            if (!is.null(observed_plan_id) && is.null(observed_periods)) {
-                cli::cli_abort(
-                    "`observed_periods` must be supplied when `observed_plan_id` is supplied."
-                )
-            }
-            reference_required <- morpher__recipe_requires_reference(
-                private$recipe
-            )
-            reference_accepted <- morpher__recipe_accepts_reference(
-                private$recipe
+            morpher__assert_plan_args(
+                plan_id = plan_id,
+                periods = periods,
+                reference_plan_id = reference_plan_id,
+                reference_periods = reference_periods,
+                observed_plan_id = observed_plan_id,
+                observed_periods = observed_periods,
+                summary_id = summary_id,
+                reference_summary_id = reference_summary_id,
+                observed_summary_id = observed_summary_id,
+                baseline_id = baseline_id,
+                by = by,
+                strict = strict,
+                require_any = TRUE
             )
             reference_supplied <- !is.null(reference_plan_id) ||
                 !is.null(reference_summary_id)
-            reference_missing <- isTRUE(reference_required) &&
-                is.null(reference_plan_id) &&
-                is.null(reference_summary_id)
-            observed_required <-
-                morpher__recipe_requires_observed_reference(private$recipe)
-            observed_accepted <-
-                morpher__recipe_accepts_observed_reference(private$recipe)
             observed_supplied <- !is.null(observed_plan_id) ||
                 !is.null(observed_summary_id)
-            observed_missing <- isTRUE(observed_required) &&
-                !isTRUE(observed_supplied)
-
+            extraction_roles <- list(
+                list(plan_id, periods, "model_future"),
+                list(reference_plan_id, reference_periods, "model_historical"),
+                list(observed_plan_id, observed_periods, "observed_reference")
+            )
+            extraction_diags <- lapply(extraction_roles, function(role) {
+                if (is.null(role[[1L]])) {
+                    return(morpher__empty_diagnostics())
+                }
+                private$preflight_extraction(
+                    role[[1L]],
+                    role[[2L]],
+                    strict = strict,
+                    input_role = role[[3L]]
+                )
+            })
             morpher__bind_diagnostics(
-                if (!is.null(plan_id)) {
-                    private$preflight_extraction(
-                        plan_id,
-                        periods,
-                        strict = strict
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (!is.null(reference_plan_id)) {
-                    private$preflight_extraction(
-                        reference_plan_id,
-                        reference_periods,
-                        strict = strict,
-                        input_role = "model_historical"
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (!is.null(observed_plan_id)) {
-                    private$preflight_extraction(
-                        observed_plan_id,
-                        observed_periods,
-                        strict = strict,
-                        input_role = "observed_reference"
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (!is.null(summary_id)) {
-                    private$preflight_summary(summary_id, by, strict = strict)
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (!is.null(reference_summary_id)) {
-                    private$preflight_summary(
-                        reference_summary_id,
-                        morpher__reference_case_by(by),
-                        strict = strict,
-                        input_role = "model_historical"
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (!is.null(observed_summary_id)) {
-                    private$preflight_summary(
-                        observed_summary_id,
-                        morpher__observed_case_by(by),
-                        strict = strict,
-                        input_role = "observed_reference"
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (reference_missing) {
-                    morpher__diagnostic(
-                        stage = "reference",
-                        # A required reference is structural input, so relaxed
-                        # scientific diagnostics must never downgrade it.
-                        severity = "error",
-                        code = "missing_reference_climate",
-                        message = "The selected morphing backend requires reference climate data.",
-                        action = "Supply `reference_plan_id` and `reference_periods`, or use a backend that does not require reference climate."
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (isTRUE(reference_supplied) && !isTRUE(reference_accepted)) {
-                    morpher__diagnostic(
-                        stage = "reference",
-                        severity = "error",
-                        code = "unexpected_reference_climate",
-                        message = "The selected morphing backend does not accept reference climate data.",
-                        action = "Remove the reference input or select a backend that accepts it."
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (observed_missing) {
-                    morpher__diagnostic(
-                        stage = "observed_reference",
-                        severity = "error",
-                        code = "missing_observed_reference",
-                        message = "The selected morphing backend requires observed reference weather.",
-                        action = "Supply `observed_plan_id` and `observed_periods`."
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (
-                    isTRUE(observed_supplied) &&
-                        !isTRUE(observed_accepted)
-                ) {
-                    morpher__diagnostic(
-                        stage = "observed_reference",
-                        severity = "error",
-                        code = "unexpected_observed_reference",
-                        message = "The selected morphing backend does not accept observed reference weather.",
-                        action = "Remove the observed reference or select a backend that accepts it."
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
+                extraction_diags,
+                private$preflight_role_summaries(
+                    summary_id,
+                    reference_summary_id,
+                    observed_summary_id,
+                    by,
+                    strict = strict
+                ),
+                private$reference_role_diagnostics(
+                    reference_supplied,
+                    observed_supplied,
+                    mode = "plan"
+                ),
                 private$preflight_baseline(baseline_id, strict = strict)
             )
         },
@@ -1032,20 +1385,10 @@ EpwMorpher <- R6::R6Class(
             overwrite = FALSE,
             input_role = "model_future"
         ) {
-            checkmate::assert_character(
-                plan_id,
-                any.missing = FALSE,
-                min.len = 1L,
-                unique = TRUE
-            )
-            checkmate::assert_data_frame(periods)
-            checkmate::assert_names(
-                names(periods),
-                must.include = c("period", "year")
-            )
+            morpher__assert_id_vec(plan_id, null_ok = FALSE)
+            morpher__assert_periods(periods)
             checkmate::assert_flag(strict)
             checkmate::assert_flag(overwrite)
-
             checkmate::assert_choice(
                 input_role,
                 c("model_future", "model_historical", "observed_reference")
@@ -1064,11 +1407,7 @@ EpwMorpher <- R6::R6Class(
             }
 
             summary_id <- private$summary_id(plan_id, periods)
-            current <- morpher__read_table(private$store, "epw_climate_summary")
-            target_summary_id <- summary_id
-            current_summary <- current[
-                current[["summary_id"]] == target_summary_id
-            ]
+            current_summary <- private$summary_rows(summary_id)
             current_usable <- nrow(current_summary) &&
                 all(
                     c("years_json", "lon", "lat") %in% names(current_summary)
@@ -1081,34 +1420,15 @@ EpwMorpher <- R6::R6Class(
                 return(current_summary)
             }
 
-            result <- private$extraction_rows(plan_id)
-            if (!nrow(result)) {
-                cli::cli_abort(
-                    "No extraction results were found for the selected plan IDs."
-                )
-            }
-
-            pieces <- vector("list", nrow(result))
-            for (i in seq_len(nrow(result))) {
-                path <- store_abs_path(
-                    result$output_path[[i]],
-                    root = private$store$path
-                )
-                dt <- morpher__parquet_read(private$store, path)
-                if (!"units" %in% names(dt)) {
-                    dt[, units := NA_character_]
-                }
-                dt[, plan_id := result$plan_id[[i]]]
-                pieces[[i]] <- dt
-            }
-            climate <- data.table::rbindlist(
-                pieces,
-                use.names = TRUE,
-                fill = TRUE
-            )
-            climate <- morpher__resolve_calendar_columns(climate, month = TRUE)
             periods <- data.table::as.data.table(periods)
             periods[, year := as.integer(year)]
+            climate <- private$read_extraction_parquet(
+                plan_id,
+                empty_message = "No extraction results were found for the selected plan IDs.",
+                ensure_units = TRUE,
+                years = unique(periods$year)
+            )
+            climate <- morpher__resolve_calendar_columns(climate, month = TRUE)
             period_years <- periods[,
                 .(
                     years_json = morpher__json(as.integer(sort(unique(year))))
@@ -1327,29 +1647,15 @@ EpwMorpher <- R6::R6Class(
             strict = TRUE,
             overwrite = FALSE
         ) {
-            checkmate::assert_string(summary_id, min.chars = 1L)
-            checkmate::assert_string(reference_summary_id, null.ok = TRUE)
-            checkmate::assert_string(observed_summary_id, null.ok = TRUE)
-            checkmate::assert_string(baseline_id, null.ok = TRUE)
-            checkmate::assert_character(
-                by,
-                any.missing = FALSE,
-                min.len = 1L,
-                unique = TRUE
+            morpher__assert_plan_args(
+                summary_id = summary_id,
+                reference_summary_id = reference_summary_id,
+                observed_summary_id = observed_summary_id,
+                baseline_id = baseline_id,
+                by = by,
+                strict = strict,
+                require_summary = TRUE
             )
-            checkmate::assert_subset(
-                by,
-                c(
-                    "site_id",
-                    "source_id",
-                    "experiment_id",
-                    "variant_label",
-                    "frequency",
-                    "table_id",
-                    "period"
-                )
-            )
-            checkmate::assert_flag(strict)
             checkmate::assert_flag(overwrite)
 
             preview <- self$preview_plan(
@@ -1361,9 +1667,7 @@ EpwMorpher <- R6::R6Class(
                 strict = strict
             )
             morph_id <- preview$plan$morph_id[[1L]]
-            current <- morpher__read_table(private$store, "epw_morph_plan")
-            target_morph_id <- morph_id
-            current_plan <- current[current[["morph_id"]] == target_morph_id]
+            current_plan <- private$read_morph_rows("epw_morph_plan", morph_id)
             if (!isTRUE(overwrite) && nrow(current_plan)) {
                 return(current_plan)
             }
@@ -1428,93 +1732,53 @@ EpwMorpher <- R6::R6Class(
             by = c("source_id", "experiment_id", "variant_label", "period"),
             strict = TRUE
         ) {
-            checkmate::assert_string(summary_id, min.chars = 1L)
-            checkmate::assert_string(reference_summary_id, null.ok = TRUE)
-            checkmate::assert_string(observed_summary_id, null.ok = TRUE)
-            checkmate::assert_string(baseline_id, null.ok = TRUE)
-            checkmate::assert_character(
-                by,
-                any.missing = FALSE,
-                min.len = 1L,
-                unique = TRUE
+            morpher__assert_plan_args(
+                summary_id = summary_id,
+                reference_summary_id = reference_summary_id,
+                observed_summary_id = observed_summary_id,
+                baseline_id = baseline_id,
+                by = by,
+                strict = strict,
+                require_summary = TRUE
             )
-            checkmate::assert_subset(
-                by,
-                c(
-                    "site_id",
-                    "source_id",
-                    "experiment_id",
-                    "variant_label",
-                    "frequency",
-                    "table_id",
-                    "period"
-                )
-            )
-            checkmate::assert_flag(strict)
             if (is.null(baseline_id)) {
                 baseline_id <- unique(self$summarise_baseline()$baseline_id)[[
                     1L
                 ]]
             }
 
-            climate <- morpher__read_table(private$store, "epw_climate_summary")
-            target_summary_id <- summary_id
-            climate <- climate[
-                climate[["summary_id"]] == target_summary_id &
-                    climate[["stat"]] == "mean"
-            ]
-            if (!nrow(climate)) {
-                cli::cli_abort(
-                    "No climate summary rows were found for summary ID {.val {summary_id}}."
+            climate <- private$read_summary_mean(
+                "epw_climate_summary",
+                "summary_id",
+                summary_id,
+                "climate summary",
+                "summary ID"
+            )
+            reference <- if (!is.null(reference_summary_id)) {
+                private$read_summary_mean(
+                    "epw_climate_summary",
+                    "summary_id",
+                    reference_summary_id,
+                    "reference climate summary",
+                    "summary ID"
                 )
-            }
-            reference <- NULL
-            if (!is.null(reference_summary_id)) {
-                reference <- morpher__read_table(
-                    private$store,
-                    "epw_climate_summary"
-                )
-                target_reference_summary_id <- reference_summary_id
-                reference <- reference[
-                    reference[["summary_id"]] == target_reference_summary_id &
-                        reference[["stat"]] == "mean"
-                ]
-                if (!nrow(reference)) {
-                    cli::cli_abort(
-                        "No reference climate summary rows were found for summary ID {.val {reference_summary_id}}."
-                    )
-                }
             }
             if (!is.null(observed_summary_id)) {
-                observed <- morpher__read_table(
-                    private$store,
-                    "epw_climate_summary"
+                private$read_summary_mean(
+                    "epw_climate_summary",
+                    "summary_id",
+                    observed_summary_id,
+                    "observed climate summary",
+                    "summary ID"
                 )
-                target_observed_summary_id <- observed_summary_id
-                observed <- observed[
-                    observed[["summary_id"]] == target_observed_summary_id &
-                        observed[["stat"]] == "mean"
-                ]
-                if (!nrow(observed)) {
-                    cli::cli_abort(
-                        "No observed climate summary rows were found for summary ID {.val {observed_summary_id}}."
-                    )
-                }
             }
-            baseline <- morpher__read_table(
-                private$store,
-                "epw_baseline_summary"
+            baseline <- private$read_summary_mean(
+                "epw_baseline_summary",
+                "baseline_id",
+                baseline_id,
+                "baseline summary",
+                "baseline ID"
             )
-            target_baseline_id <- baseline_id
-            baseline <- baseline[
-                baseline[["baseline_id"]] == target_baseline_id &
-                    baseline[["stat"]] == "mean"
-            ]
-            if (!nrow(baseline)) {
-                cli::cli_abort(
-                    "No baseline summary rows were found for baseline ID {.val {baseline_id}}."
-                )
-            }
 
             morph_id <- private$morph_id(
                 summary_id,
@@ -1532,95 +1796,25 @@ EpwMorpher <- R6::R6Class(
                 strict = strict,
                 reference = reference
             )
-            reference_required <- morpher__recipe_requires_reference(
-                private$recipe
+            role_state <- morpher__reference_role_state(
+                private$recipe,
+                !is.null(reference_summary_id),
+                !is.null(observed_summary_id)
             )
-            reference_missing <- isTRUE(reference_required) &&
-                is.null(reference_summary_id)
-            reference_rejected <- !is.null(reference_summary_id) &&
-                !isTRUE(morpher__recipe_accepts_reference(private$recipe))
-            observed_required <-
-                morpher__recipe_requires_observed_reference(private$recipe)
-            observed_missing <- isTRUE(observed_required) &&
-                is.null(observed_summary_id)
-            observed_rejected <- !is.null(observed_summary_id) &&
-                !isTRUE(
-                    morpher__recipe_accepts_observed_reference(
-                        private$recipe
-                    )
-                )
             diagnostics <- morpher__bind_diagnostics(
-                private$preflight_summary(summary_id, by, strict = strict),
-                if (!is.null(reference_summary_id)) {
-                    private$preflight_summary(
-                        reference_summary_id,
-                        morpher__reference_case_by(by),
-                        strict = strict,
-                        input_role = "model_historical"
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (!is.null(observed_summary_id)) {
-                    private$preflight_summary(
-                        observed_summary_id,
-                        morpher__observed_case_by(by),
-                        strict = strict,
-                        input_role = "observed_reference"
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (reference_missing) {
-                    morpher__diagnostic(
-                        stage = "reference",
-                        # Missing required reference data is a structural
-                        # error, independent of scientific strictness.
-                        severity = "error",
-                        code = "missing_reference_climate",
-                        message = "The selected morphing backend requires reference climate data.",
-                        morph_id = morph_id,
-                        action = "Supply `reference_summary_id`, or use a backend that does not require reference climate."
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (reference_rejected) {
-                    morpher__diagnostic(
-                        stage = "reference",
-                        severity = "error",
-                        code = "unexpected_reference_climate",
-                        message = "The selected morphing backend does not accept reference climate data.",
-                        morph_id = morph_id,
-                        action = "Remove `reference_summary_id` or select a backend that accepts it."
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (observed_missing) {
-                    morpher__diagnostic(
-                        stage = "observed_reference",
-                        severity = "error",
-                        code = "missing_observed_reference",
-                        message = "The selected morphing backend requires observed reference weather.",
-                        morph_id = morph_id,
-                        action = "Supply `observed_summary_id`."
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
-                if (observed_rejected) {
-                    morpher__diagnostic(
-                        stage = "observed_reference",
-                        severity = "error",
-                        code = "unexpected_observed_reference",
-                        message = "The selected morphing backend does not accept observed reference weather.",
-                        morph_id = morph_id,
-                        action = "Remove `observed_summary_id` or select a backend that accepts it."
-                    )
-                } else {
-                    morpher__empty_diagnostics()
-                },
+                private$preflight_role_summaries(
+                    summary_id,
+                    reference_summary_id,
+                    observed_summary_id,
+                    by,
+                    strict = strict
+                ),
+                private$reference_role_diagnostics(
+                    !is.null(reference_summary_id),
+                    !is.null(observed_summary_id),
+                    morph_id = morph_id,
+                    mode = "summary"
+                ),
                 private$preflight_baseline(baseline_id, strict = strict),
                 private$factor_diagnostics(
                     factors,
@@ -1628,10 +1822,7 @@ EpwMorpher <- R6::R6Class(
                     morph_id = morph_id
                 )
             )
-            structural_reference_error <- isTRUE(reference_missing) ||
-                isTRUE(reference_rejected) ||
-                isTRUE(observed_missing) ||
-                isTRUE(observed_rejected)
+            structural_reference_error <- any(unlist(role_state))
             status <- if (
                 structural_reference_error ||
                     (any(diagnostics$severity == "error") && isTRUE(strict))
@@ -1671,28 +1862,16 @@ EpwMorpher <- R6::R6Class(
             if (identical(private$recipe$backend, "hourly_kernel_qdm")) {
                 # Revalidate role-specific inputs for a saved distribution-based
                 # plan without requiring inapplicable monthly factors.
-                observed <- morpher__read_table(
-                    private$store,
-                    "epw_morph_observed_reference"
-                )
-                selected <- which(observed[["morph_id"]] == morph_id)
-                observed <- observed[selected]
                 return(self$preflight(
                     summary_id = plan$summary_id[[1L]],
                     reference_summary_id = plan$reference_summary_id[[1L]],
-                    observed_summary_id = if (nrow(observed)) {
-                        observed$observed_summary_id[[1L]]
-                    } else {
-                        NULL
-                    },
+                    observed_summary_id = private$observed_summary_id(morph_id),
                     baseline_id = plan$baseline_id[[1L]],
                     by = private$plan_by(plan),
                     strict = isTRUE(plan$strict[[1L]])
                 ))
             }
-            factors <- morpher__read_table(private$store, "epw_morph_factor")
-            target_morph_id <- morph_id
-            factors <- factors[factors[["morph_id"]] == target_morph_id]
+            factors <- private$read_morph_rows("epw_morph_factor", morph_id)
             if (!nrow(factors)) {
                 return(morpher__diagnostic(
                     stage = "plan",
@@ -1760,24 +1939,21 @@ EpwMorpher <- R6::R6Class(
                 )
             }
 
-            existing <- morpher__normalize_result_manifest(
-                morpher__read_table(private$store, "epw_morph_result")
+            existing <- private$read_morph_rows(
+                "epw_morph_result",
+                morph_id,
+                normalize = TRUE
             )
-            target_morph_id <- morph_id
-            existing <- existing[existing[["morph_id"]] == target_morph_id]
-            complete_existing <- existing[
-                existing[["case_id"]] %in% cases
-            ]
+            complete_existing <- existing[existing[["case_id"]] %in% cases]
             complete_cases <- cases[vapply(
                 cases,
                 function(case_id) {
                     if (isTRUE(overwrite)) {
                         return(FALSE)
                     }
-                    selected <- which(
-                        complete_existing[["case_id"]] == case_id
-                    )
-                    rows <- complete_existing[selected]
+                    rows <- complete_existing[
+                        which(complete_existing[["case_id"]] == case_id)
+                    ]
                     morpher__result_case_complete(
                         rows,
                         store_root = private$store$path
@@ -1800,7 +1976,9 @@ EpwMorpher <- R6::R6Class(
                     for (case_index in seq_along(cases)) {
                         case <- plan_cases[case_index]
                         label <- private$report_case_label(case)
-                        reporter$unit_started(
+                        morpher__report(
+                            reporter,
+                            "unit_started",
                             label,
                             current = case_index,
                             total = length(cases),
@@ -1809,7 +1987,9 @@ EpwMorpher <- R6::R6Class(
                                 "morph_case"
                             )
                         )
-                        reporter$unit_skipped(
+                        morpher__report(
+                            reporter,
+                            "unit_skipped",
                             sprintf("Reused %s", label),
                             current = case_index,
                             total = length(cases)
@@ -1832,67 +2012,20 @@ EpwMorpher <- R6::R6Class(
                     } else {
                         NA_character_
                     }
-                    if (
-                        is.na(reference_summary_id) ||
-                            !nzchar(reference_summary_id)
-                    ) {
-                        reference_summary_id <- NULL
-                    }
-                    if (
-                        isTRUE(morpher__recipe_requires_reference(
+                    reference_climate <- private$load_role_climate(
+                        reference_summary_id,
+                        required = morpher__recipe_requires_reference(
                             private$recipe
-                        )) &&
-                            is.null(reference_summary_id)
-                    ) {
-                        cli::cli_abort(
-                            "Backend {.val {private$recipe$backend}} requires reference climate data."
-                        )
-                    }
-                    reference_climate <- if (is.null(reference_summary_id)) {
-                        NULL
-                    } else {
-                        private$engine_climate_data(reference_summary_id)
-                    }
-                    observed_rows <- morpher__read_table(
-                        private$store,
-                        "epw_morph_observed_reference"
+                        ),
+                        label = "reference climate data"
                     )
-                    # The requested plan must select its own calibration data.
-                    # Evaluating this comparison inside DT[...] would resolve
-                    # the argument name to the same-named column instead.
-                    selected <- which(
-                        observed_rows[["morph_id"]] == morph_id
+                    observed_climate <- private$load_role_climate(
+                        private$observed_summary_id(morph_id),
+                        required = morpher__recipe_requires_observed_reference(
+                            private$recipe
+                        ),
+                        label = "observed reference weather"
                     )
-                    observed_rows <- observed_rows[selected]
-                    observed_summary_id <- if (nrow(observed_rows)) {
-                        store__chr1(observed_rows$observed_summary_id)
-                    } else {
-                        NULL
-                    }
-                    if (
-                        !is.null(observed_summary_id) &&
-                            (is.na(observed_summary_id) ||
-                                !nzchar(observed_summary_id))
-                    ) {
-                        observed_summary_id <- NULL
-                    }
-                    if (
-                        isTRUE(
-                            morpher__recipe_requires_observed_reference(
-                                private$recipe
-                            )
-                        ) &&
-                            is.null(observed_summary_id)
-                    ) {
-                        cli::cli_abort(
-                            "Backend {.val {private$recipe$backend}} requires observed reference weather."
-                        )
-                    }
-                    observed_climate <- if (is.null(observed_summary_id)) {
-                        NULL
-                    } else {
-                        private$engine_climate_data(observed_summary_id)
-                    }
                     by <- private$plan_by(plan)
                     reference_by <- morpher__reference_case_by(by)
                     observed_by <- morpher__observed_case_by(by)
@@ -1900,23 +2033,21 @@ EpwMorpher <- R6::R6Class(
                     case_errors <- list()
                     case_diagnostics <- list()
                     for (case_index in seq_along(cases)) {
-                        if (!is.null(reporter)) {
-                            reporter$check_cancel("morph")
-                        }
+                        morpher__report(reporter, "check_cancel", "morph")
                         case_id <- cases[[case_index]]
                         case <- plan_cases[case_index]
                         label <- private$report_case_label(case)
-                        if (!is.null(reporter)) {
-                            reporter$unit_started(
-                                label,
-                                current = case_index,
-                                total = length(cases),
-                                details = private$report_case_details(
-                                    case,
-                                    "morph_case"
-                                )
+                        morpher__report(
+                            reporter,
+                            "unit_started",
+                            label,
+                            current = case_index,
+                            total = length(cases),
+                            details = private$report_case_details(
+                                case,
+                                "morph_case"
                             )
-                        }
+                        )
                         attempt <- tryCatch(
                             private$execute_case(
                                 morph_id,
@@ -1945,33 +2076,32 @@ EpwMorpher <- R6::R6Class(
                                 "failed",
                                 error = attempt
                             )
-                            diagnostic <- morpher__case_error_diagnostic(
-                                attempt,
-                                morph_id,
-                                case_id,
-                                case
-                            )
                             case_diagnostics[[length(case_diagnostics) + 1L]] <-
-                                diagnostic
+                                morpher__case_error_diagnostic(
+                                    attempt,
+                                    morph_id,
+                                    case_id,
+                                    case
+                                )
                             case_errors[[length(case_errors) + 1L]] <- attempt
-                            if (!is.null(reporter)) {
-                                reporter$unit_completed(
-                                    sprintf("Failed %s", label),
-                                    current = case_index,
-                                    total = length(cases),
-                                    outcome = "failed",
-                                    details = c(
-                                        private$report_case_details(
-                                            case,
-                                            "morph_case"
-                                        ),
-                                        list(
-                                            error_class = class(attempt)[[1L]],
-                                            error = conditionMessage(attempt)
-                                        )
+                            morpher__report(
+                                reporter,
+                                "unit_completed",
+                                sprintf("Failed %s", label),
+                                current = case_index,
+                                total = length(cases),
+                                outcome = "failed",
+                                details = c(
+                                    private$report_case_details(
+                                        case,
+                                        "morph_case"
+                                    ),
+                                    list(
+                                        error_class = class(attempt)[[1L]],
+                                        error = conditionMessage(attempt)
                                     )
                                 )
-                            }
+                            )
                             next
                         }
                         if (!isTRUE(attempt$reused)) {
@@ -1985,21 +2115,23 @@ EpwMorpher <- R6::R6Class(
                         private$set_case_status(morph_id, case, "completed")
                         case_diagnostics[[length(case_diagnostics) + 1L]] <-
                             attempt$diagnostics
-                        if (!is.null(reporter)) {
-                            if (isTRUE(attempt$reused)) {
-                                reporter$unit_skipped(
-                                    sprintf("Reused %s", label),
-                                    current = case_index,
-                                    total = length(cases)
-                                )
-                            } else {
-                                reporter$unit_completed(
-                                    sprintf("Morphed %s", label),
-                                    current = case_index,
-                                    total = length(cases),
-                                    outcome = "completed"
-                                )
-                            }
+                        if (isTRUE(attempt$reused)) {
+                            morpher__report(
+                                reporter,
+                                "unit_skipped",
+                                sprintf("Reused %s", label),
+                                current = case_index,
+                                total = length(cases)
+                            )
+                        } else {
+                            morpher__report(
+                                reporter,
+                                "unit_completed",
+                                sprintf("Morphed %s", label),
+                                current = case_index,
+                                total = length(cases),
+                                outcome = "completed"
+                            )
                         }
                     }
                     # Publish one coherent diagnostic set after all cases have
@@ -2095,11 +2227,11 @@ EpwMorpher <- R6::R6Class(
             checkmate::assert_flag(overwrite)
             checkmate::assert_flag(resume)
             plan <- private$get_plan(morph_id)
-            results <- morpher__normalize_result_manifest(
-                morpher__read_table(private$store, "epw_morph_result")
+            results <- private$read_morph_rows(
+                "epw_morph_result",
+                morph_id,
+                normalize = TRUE
             )
-            target_morph_id <- morph_id
-            results <- results[results[["morph_id"]] == target_morph_id]
             if (!nrow(results)) {
                 cli::cli_abort(
                     "No morphing results were found. Run {.code EpwMorpher$run()} first."
@@ -2114,28 +2246,67 @@ EpwMorpher <- R6::R6Class(
                 {
                     root <- morpher__epw_output_root(dir, private$store$path)
                     dir.create(root, recursive = TRUE, showWarnings = FALSE)
-                    base_epw <- private$epw$clone()
-                    suppressMessages(base_epw$drop_unit())
-                    base_cols <- names(base_epw$data())
-                    current_outputs <- morpher__normalize_result_manifest(
-                        morpher__read_table(private$store, "epw_output")
+                    epw_stem <- tools::file_path_sans_ext(basename(
+                        morpher__get_epw_path(private$epw)
+                    ))
+                    base_cols <- NULL
+                    base_n_rows <- NULL
+                    current_outputs <- private$read_morph_rows(
+                        "epw_output",
+                        morph_id,
+                        normalize = TRUE
                     )
-                    target_morph_id <- morph_id
-                    current_outputs <- current_outputs[
-                        current_outputs[["morph_id"]] == target_morph_id
-                    ]
+                    build_target <- function(meta, sequence_meta) {
+                        display_meta <- c(
+                            meta[c(
+                                "experiment_id",
+                                "variant_label",
+                                "period"
+                            )],
+                            sequence_meta
+                        )
+                        display_label <- paste(
+                            unlist(display_meta, use.names = FALSE),
+                            collapse = " | "
+                        )
+                        path_meta <- c(meta, sequence_meta)
+                        path_values <- unlist(path_meta, use.names = FALSE)
+                        label <- paste(
+                            morpher__safe_path(path_values),
+                            collapse = "."
+                        )
+                        filename <- paste(epw_stem, label, "epw", sep = ".")
+                        output_path <- if (isTRUE(separate)) {
+                            file.path(
+                                root,
+                                do.call(
+                                    file.path,
+                                    as.list(morpher__safe_path(path_values))
+                                ),
+                                filename
+                            )
+                        } else {
+                            file.path(root, filename)
+                        }
+                        list(
+                            display_label = display_label,
+                            path_meta = path_meta,
+                            label = label,
+                            output_path = output_path,
+                            output_rel = store_rel_path(
+                                output_path,
+                                root = private$store$path
+                            )
+                        )
+                    }
                     output_rows <- vector("list", nrow(results))
                     for (i in seq_len(nrow(results))) {
-                        if (!is.null(reporter)) {
-                            reporter$check_cancel("write_epw")
-                        }
+                        morpher__report(reporter, "check_cancel", "write_epw")
                         result <- results[i]
                         result_path <- store_abs_path(
                             result$output_path[[1L]],
                             root = private$store$path
                         )
-                        dt <- morpher__parquet_read(private$store, result_path)
-                        meta <- private$case_metadata_from_result(dt)
                         sequence_meta <- if (
                             identical(
                                 result$output_type[[1L]],
@@ -2149,111 +2320,112 @@ EpwMorpher <- R6::R6Class(
                                 weather_year = result$weather_year[[1L]]
                             )
                         }
-                        display_meta <- c(
-                            meta[c(
-                                "experiment_id",
-                                "variant_label",
-                                "period"
-                            )],
-                            sequence_meta
-                        )
-                        label <- paste(
-                            unlist(display_meta, use.names = FALSE),
-                            collapse = " | "
-                        )
-                        if (!is.null(reporter)) {
-                            reporter$unit_started(
-                                label,
-                                current = i,
-                                total = nrow(results),
-                                details = list(
-                                    unit_type = "epw_case",
-                                    scenario = meta$experiment_id,
-                                    period = meta$period
-                                )
-                            )
-                        }
-                        path_meta <- c(meta, sequence_meta)
-                        path_values <- unlist(path_meta, use.names = FALSE)
-                        label <- paste(
-                            morpher__safe_path(path_values),
-                            collapse = "."
-                        )
-                        filename <- paste(
-                            tools::file_path_sans_ext(basename(
-                                morpher__get_epw_path(private$epw)
-                            )),
-                            label,
-                            "epw",
-                            sep = "."
-                        )
-                        output_path <- if (isTRUE(separate)) {
-                            file.path(
-                                root,
-                                do.call(
-                                    file.path,
-                                    as.list(morpher__safe_path(path_values))
-                                ),
-                                filename
-                            )
-                        } else {
-                            file.path(root, filename)
-                        }
-                        output_rel <- store_rel_path(
-                            output_path,
-                            root = private$store$path
-                        )
                         same_result <- current_outputs[["result_id"]] ==
                             result$result_id[[1L]]
                         same_result[is.na(same_result)] <-
                             current_outputs[["case_id"]][is.na(same_result)] ==
                                 result$case_id[[1L]]
-                        existing_output <- current_outputs[
-                            same_result &
-                                current_outputs[["path"]] == output_rel
-                        ]
+                        candidate_outputs <- current_outputs[same_result]
+                        # Check resume skip from manifest metadata before
+                        # reading the full 8,760-row morphed Parquet file.
                         if (
                             !isTRUE(overwrite) &&
                                 isTRUE(resume) &&
-                                nrow(existing_output) &&
-                                file.exists(output_path)
+                                nrow(candidate_outputs)
                         ) {
-                            output_rows[[i]] <- existing_output[1L]
-                            if (!is.null(reporter)) {
-                                reporter$unit_skipped(
-                                    sprintf("Reused EPW %s", label),
+                            skip_meta <- private$case_metadata_from_result(
+                                candidate_outputs[1L]
+                            )
+                            skip_target <- build_target(
+                                skip_meta,
+                                sequence_meta
+                            )
+                            existing_output <- candidate_outputs[
+                                candidate_outputs[["path"]] ==
+                                    skip_target$output_rel
+                            ]
+                            if (
+                                nrow(existing_output) &&
+                                    file.exists(skip_target$output_path)
+                            ) {
+                                morpher__report(
+                                    reporter,
+                                    "unit_started",
+                                    skip_target$display_label,
+                                    current = i,
+                                    total = nrow(results),
+                                    details = list(
+                                        unit_type = "epw_case",
+                                        scenario = skip_meta$experiment_id,
+                                        period = skip_meta$period
+                                    )
+                                )
+                                output_rows[[i]] <- existing_output[1L]
+                                morpher__report(
+                                    reporter,
+                                    "unit_skipped",
+                                    sprintf("Reused EPW %s", skip_target$label),
                                     current = i,
                                     total = nrow(results)
                                 )
+                                next
                             }
-                            next
                         }
+                        dt <- morpher__parquet_read(private$store, result_path)
+                        meta <- private$case_metadata_from_result(dt)
+                        target <- build_target(meta, sequence_meta)
+                        label <- target$label
+                        path_meta <- target$path_meta
+                        output_path <- target$output_path
+                        output_rel <- target$output_rel
+                        morpher__report(
+                            reporter,
+                            "unit_started",
+                            target$display_label,
+                            current = i,
+                            total = nrow(results),
+                            details = list(
+                                unit_type = "epw_case",
+                                scenario = meta$experiment_id,
+                                period = meta$period
+                            )
+                        )
                         if (file.exists(output_path) && !isTRUE(overwrite)) {
                             cli::cli_abort(
                                 "EPW output already exists without a complete manifest row: {.path {output_path}}."
                             )
                         }
-                        new_epw <- private$epw$clone()
-                        set_data <- data.table::copy(dt[,
-                            intersect(base_cols, names(dt)),
-                            with = FALSE
-                        ])
-                        if (nrow(set_data) != nrow(base_epw$data())) {
+                        if (is.null(base_cols)) {
+                            base_epw <- private$epw$clone()
+                            suppressMessages(base_epw$drop_unit())
+                            base_data <- base_epw$data()
+                            base_cols <- names(base_data)
+                            base_n_rows <- nrow(base_data)
+                        }
+                        # `dt` is freshly allocated for this loop iteration;
+                        # trim metadata columns in place instead of copying
+                        # the entire 8,760 x 35 hourly table before set().
+                        extra_cols <- setdiff(names(dt), base_cols)
+                        if (length(extra_cols)) {
+                            data.table::set(dt, j = extra_cols, value = NULL)
+                        }
+                        if (nrow(dt) != base_n_rows) {
                             cli::cli_abort(c(
                                 "Future-weather member cannot be written with the selected EPW template.",
-                                "x" = "Member {.val {result$sequence_id[[1L]]}} year {.val {result$weather_year[[1L]]}} has {nrow(set_data)} rows; the template has {nrow(base_epw$data())}.",
+                                "x" = "Member {.val {result$sequence_id[[1L]]}} year {.val {result$weather_year[[1L]]}} has {nrow(dt)} rows; the template has {base_n_rows}.",
                                 "i" = "Map the member to the template calendar before the output stage."
                             ))
                         }
-                        data.table::setcolorder(set_data, base_cols)
+                        data.table::setcolorder(dt, base_cols)
+                        new_epw <- private$epw$clone()
                         suppressMessages(new_epw$drop_unit())
-                        suppressMessages(new_epw$set(set_data))
+                        suppressMessages(new_epw$set(dt))
                         # Header policies are evaluated from the persisted
                         # hourly result just read above, keeping fresh and
                         # resumed EPW writes scientifically identical.
                         epw_file__apply_morph_headers(
                             new_epw,
-                            set_data,
+                            dt,
                             private$recipe$options
                         )
                         case_label <- paste(
@@ -2272,6 +2444,15 @@ EpwMorpher <- R6::R6Class(
                             showWarnings = FALSE
                         )
                         new_epw$save(output_path, overwrite = overwrite)
+                        member_fields <- list(
+                            output_type = result$output_type[[1L]],
+                            sequence_id = result$sequence_id[[1L]],
+                            weather_year = result$weather_year[[1L]],
+                            calendar = result$calendar[[1L]],
+                            stochastic_seed = result$stochastic_seed[[1L]],
+                            member_count = result$member_count[[1L]],
+                            provenance_json = result$provenance_json[[1L]]
+                        )
                         artifact_id <- private$store$register_artifact(
                             kind = "output",
                             path = output_path,
@@ -2281,40 +2462,26 @@ EpwMorpher <- R6::R6Class(
                                 list(
                                     morph_id = morph_id,
                                     case_id = result$case_id[[1L]],
-                                    result_id = result$result_id[[1L]],
-                                    output_type = result$output_type[[1L]],
-                                    sequence_id = result$sequence_id[[1L]],
-                                    weather_year = result$weather_year[[1L]],
-                                    calendar = result$calendar[[1L]],
-                                    stochastic_seed = result$stochastic_seed[[
-                                        1L
-                                    ]],
-                                    member_count = result$member_count[[1L]],
-                                    provenance_json = result$provenance_json[[
-                                        1L
-                                    ]]
+                                    result_id = result$result_id[[1L]]
                                 ),
+                                member_fields,
                                 meta
                             )
                         )
-                        output_id <- if (
-                            identical(
-                                result$output_type[[1L]],
-                                "representative_year"
-                            )
-                        ) {
-                            morpher__hash(
-                                morph_id,
-                                result$case_id[[1L]],
-                                output_path
-                            )
-                        } else {
-                            morpher__hash(
-                                morph_id,
-                                result$result_id[[1L]],
-                                output_path
-                            )
-                        }
+                        output_id <- morpher__hash(
+                            morph_id,
+                            if (
+                                identical(
+                                    member_fields$output_type,
+                                    "representative_year"
+                                )
+                            ) {
+                                result$case_id[[1L]]
+                            } else {
+                                result$result_id[[1L]]
+                            },
+                            output_path
+                        )
                         output_rows[[i]] <- data.frame(
                             output_id = output_id,
                             morph_id = morph_id,
@@ -2326,24 +2493,18 @@ EpwMorpher <- R6::R6Class(
                             experiment_id = store__chr1(meta$experiment_id),
                             variant_label = store__chr1(meta$variant_label),
                             period = store__chr1(meta$period),
-                            output_type = result$output_type[[1L]],
-                            sequence_id = result$sequence_id[[1L]],
-                            weather_year = result$weather_year[[1L]],
-                            calendar = result$calendar[[1L]],
-                            stochastic_seed = result$stochastic_seed[[1L]],
-                            member_count = result$member_count[[1L]],
-                            provenance_json = result$provenance_json[[1L]],
+                            member_fields,
                             created_at = morpher__now(),
                             stringsAsFactors = FALSE
                         )
-                        if (!is.null(reporter)) {
-                            reporter$unit_completed(
-                                sprintf("Wrote EPW %s", label),
-                                current = i,
-                                total = nrow(results),
-                                outcome = "completed"
-                            )
-                        }
+                        morpher__report(
+                            reporter,
+                            "unit_completed",
+                            sprintf("Wrote EPW %s", label),
+                            current = i,
+                            total = nrow(results),
+                            outcome = "completed"
+                        )
                     }
                     outputs <- data.table::rbindlist(
                         output_rows,
@@ -2362,14 +2523,10 @@ EpwMorpher <- R6::R6Class(
                         outputs,
                         "output_id"
                     )
-                    morph_cases <- morpher__read_table(
-                        private$store,
-                        "epw_morph_case"
+                    morph_cases <- private$read_morph_rows(
+                        "epw_morph_case",
+                        morph_id
                     )
-                    selected <- which(
-                        morph_cases[["morph_id"]] == morph_id
-                    )
-                    morph_cases <- morph_cases[selected]
                     private$set_plan_status(
                         morph_id,
                         if (
@@ -2430,64 +2587,17 @@ EpwMorpher <- R6::R6Class(
             resume = TRUE,
             reporter = NULL
         ) {
-            checkmate::assert_character(
-                plan_id,
-                any.missing = FALSE,
-                min.len = 1L,
-                unique = TRUE
+            morpher__assert_plan_args(
+                plan_id = plan_id,
+                periods = periods,
+                reference_plan_id = reference_plan_id,
+                reference_periods = reference_periods,
+                observed_plan_id = observed_plan_id,
+                observed_periods = observed_periods,
+                by = by,
+                strict = strict,
+                require_plan = TRUE
             )
-            checkmate::assert_character(
-                reference_plan_id,
-                any.missing = FALSE,
-                min.len = 1L,
-                unique = TRUE,
-                null.ok = TRUE
-            )
-            checkmate::assert_character(
-                observed_plan_id,
-                any.missing = FALSE,
-                min.len = 1L,
-                unique = TRUE,
-                null.ok = TRUE
-            )
-            checkmate::assert_data_frame(periods)
-            checkmate::assert_names(
-                names(periods),
-                must.include = c("period", "year")
-            )
-            if (!is.null(reference_periods)) {
-                checkmate::assert_data_frame(reference_periods)
-                checkmate::assert_names(
-                    names(reference_periods),
-                    must.include = c("period", "year")
-                )
-            }
-            if (!is.null(observed_periods)) {
-                checkmate::assert_data_frame(observed_periods)
-                checkmate::assert_names(
-                    names(observed_periods),
-                    must.include = c("period", "year")
-                )
-            }
-            checkmate::assert_character(
-                by,
-                any.missing = FALSE,
-                min.len = 1L,
-                unique = TRUE
-            )
-            checkmate::assert_subset(
-                by,
-                c(
-                    "site_id",
-                    "source_id",
-                    "experiment_id",
-                    "variant_label",
-                    "frequency",
-                    "table_id",
-                    "period"
-                )
-            )
-            checkmate::assert_flag(strict)
             checkmate::assert_string(dir, min.chars = 1L, null.ok = TRUE)
             checkmate::assert_flag(separate)
             checkmate::assert_flag(overwrite)
@@ -2495,46 +2605,11 @@ EpwMorpher <- R6::R6Class(
 
             # Stop before summaries or store writes when reference structure is
             # incompatible with the selected backend.
-            if (
-                isTRUE(morpher__recipe_requires_reference(private$recipe)) &&
-                    is.null(reference_plan_id)
-            ) {
-                cli::cli_abort(c(
-                    "The selected morphing backend requires explicit reference climate data.",
-                    "i" = "Supply `reference_plan_id` and `reference_periods`."
-                ))
-            }
-            if (
-                !is.null(reference_plan_id) &&
-                    !isTRUE(morpher__recipe_accepts_reference(private$recipe))
-            ) {
-                cli::cli_abort(
-                    "The selected morphing backend does not accept reference climate data."
-                )
-            }
-            if (
-                isTRUE(
-                    morpher__recipe_requires_observed_reference(private$recipe)
-                ) &&
-                    is.null(observed_plan_id)
-            ) {
-                cli::cli_abort(c(
-                    "The selected morphing backend requires explicit observed reference weather.",
-                    "i" = "Supply `observed_plan_id` and `observed_periods`."
-                ))
-            }
-            if (
-                !is.null(observed_plan_id) &&
-                    !isTRUE(
-                        morpher__recipe_accepts_observed_reference(
-                            private$recipe
-                        )
-                    )
-            ) {
-                cli::cli_abort(
-                    "The selected morphing backend does not accept observed reference weather."
-                )
-            }
+            morpher__check_reference_roles(
+                private$recipe,
+                !is.null(reference_plan_id),
+                !is.null(observed_plan_id)
+            )
 
             preflight <- self$preflight(
                 plan_id = plan_id,
@@ -2555,77 +2630,58 @@ EpwMorpher <- R6::R6Class(
                 strict = strict,
                 overwrite = overwrite
             )
-            reference_climate <- if (is.null(reference_plan_id)) {
-                NULL
-            } else {
-                self$summarise_climate(
-                    plan_id = reference_plan_id,
-                    periods = reference_periods,
-                    strict = strict,
-                    overwrite = overwrite,
-                    input_role = "model_historical"
-                )
-            }
-            reference_summary_id <- if (is.null(reference_climate)) {
-                NULL
-            } else {
-                unique(reference_climate$summary_id)[[1L]]
-            }
-            observed_climate <- if (is.null(observed_plan_id)) {
-                NULL
-            } else {
-                self$summarise_climate(
-                    plan_id = observed_plan_id,
-                    periods = observed_periods,
-                    strict = strict,
-                    overwrite = overwrite,
-                    input_role = "observed_reference"
-                )
-            }
-            observed_summary_id <- if (is.null(observed_climate)) {
-                NULL
-            } else {
-                unique(observed_climate$summary_id)[[1L]]
-            }
+            reference_summary_id <- private$summarise_optional_role(
+                reference_plan_id,
+                reference_periods,
+                strict,
+                overwrite,
+                "model_historical"
+            )
+            observed_summary_id <- private$summarise_optional_role(
+                observed_plan_id,
+                observed_periods,
+                strict,
+                overwrite,
+                "observed_reference"
+            )
             baseline <- self$summarise_baseline(overwrite = overwrite)
+            summary_id <- unique(climate$summary_id)[[1L]]
+            baseline_id <- unique(baseline$baseline_id)[[1L]]
             preview <- self$preview_plan(
-                summary_id = unique(climate$summary_id)[[1L]],
+                summary_id = summary_id,
                 reference_summary_id = reference_summary_id,
                 observed_summary_id = observed_summary_id,
-                baseline_id = unique(baseline$baseline_id)[[1L]],
+                baseline_id = baseline_id,
                 by = by,
                 strict = strict
             )
             plan <- self$plan(
-                summary_id = unique(climate$summary_id)[[1L]],
+                summary_id = summary_id,
                 reference_summary_id = reference_summary_id,
                 observed_summary_id = observed_summary_id,
-                baseline_id = unique(baseline$baseline_id)[[1L]],
+                baseline_id = baseline_id,
                 by = by,
                 strict = strict,
                 overwrite = overwrite
             )
+            morph_id <- plan$morph_id[[1L]]
             diagnostics <- morpher__bind_diagnostics(
                 preflight,
                 preview$diagnostics
             )
             if (isTRUE(strict)) {
-                self$check(plan$morph_id[[1L]])
+                self$check(morph_id)
             }
             results <- self$run(
-                plan$morph_id[[1L]],
+                morph_id,
                 overwrite = overwrite,
                 resume = resume,
                 reporter = reporter
             )
-            target_morph_id <- plan$morph_id[[1L]]
-            runtime_diagnostics <- morpher__read_table(
-                private$store,
-                "epw_morph_diagnostic"
+            runtime_diagnostics <- private$read_morph_rows(
+                "epw_morph_diagnostic",
+                morph_id
             )
-            runtime_diagnostics <- runtime_diagnostics[
-                runtime_diagnostics[["morph_id"]] == target_morph_id
-            ]
             if ("diagnostic_id" %in% names(runtime_diagnostics)) {
                 runtime_diagnostics[, diagnostic_id := NULL]
             }
@@ -2633,18 +2689,12 @@ EpwMorpher <- R6::R6Class(
                 diagnostics,
                 runtime_diagnostics
             )
-            case_status <- morpher__read_table(
-                private$store,
-                "epw_morph_case"
-            )
-            case_status <- case_status[
-                case_status[["morph_id"]] == target_morph_id
-            ]
+            case_status <- private$read_morph_rows("epw_morph_case", morph_id)
             outputs <- if (is.null(dir)) {
                 NULL
             } else {
                 self$write_epw(
-                    plan$morph_id[[1L]],
+                    morph_id,
                     dir = dir,
                     separate = separate,
                     overwrite = overwrite,
@@ -2672,19 +2722,8 @@ EpwMorpher <- R6::R6Class(
         #' @param morph_id Optional morphing plan IDs.
         # status {{{
         status = function(morph_id = NULL) {
-            checkmate::assert_character(
-                morph_id,
-                any.missing = FALSE,
-                min.len = 1L,
-                unique = TRUE,
-                null.ok = TRUE
-            )
-            plans <- morpher__read_table(private$store, "epw_morph_plan")
-            if (!is.null(morph_id)) {
-                target_morph_id <- morph_id
-                plans <- plans[plans[["morph_id"]] %in% target_morph_id]
-            }
-            plans[]
+            morpher__assert_id_vec(morph_id, null_ok = TRUE)
+            private$read_morph_rows("epw_morph_plan", morph_id)
         },
         # }}}
 
@@ -2710,14 +2749,14 @@ EpwMorpher <- R6::R6Class(
             checkmate::assert_string(morph_id, min.chars = 1L)
             checkmate::assert_string(case_id, min.chars = 1L, null.ok = TRUE)
             private$get_plan(morph_id)
-            rows <- morpher__normalize_result_manifest(
-                morpher__read_table(private$store, "epw_morph_result")
+            rows <- private$read_morph_rows(
+                "epw_morph_result",
+                morph_id,
+                normalize = TRUE
             )
-            target_morph_id <- morph_id
-            rows <- rows[rows[["morph_id"]] == target_morph_id]
             if (!is.null(case_id)) {
-                target_case_id <- case_id
-                rows <- rows[rows[["case_id"]] == target_case_id]
+                selected <- which(rows[["case_id"]] == case_id)
+                rows <- rows[selected]
             }
             if (!nrow(rows)) {
                 cli::cli_abort(
@@ -2759,19 +2798,165 @@ EpwMorpher <- R6::R6Class(
         #' @param morph_id Optional morphing plan IDs.
         # outputs {{{
         outputs = function(morph_id = NULL) {
-            checkmate::assert_character(
-                morph_id,
-                any.missing = FALSE,
-                min.len = 1L,
-                unique = TRUE,
-                null.ok = TRUE
+            morpher__assert_id_vec(morph_id, null_ok = TRUE)
+            private$read_morph_rows("epw_output", morph_id)
+        },
+        # }}}
+
+        #' @description
+        #' Print a concise summary of this morpher.
+        #'
+        #' @return The `EpwMorpher` object itself, invisibly.
+        # print {{{
+        print = function() {
+            store_open <- !is.null(private$store) &&
+                isTRUE(tryCatch(
+                    private$store$is_open,
+                    error = function(e) FALSE
+                ))
+            store_path <- tryCatch(
+                if (is.null(private$store$path)) {
+                    "<none>"
+                } else {
+                    private$store$path
+                },
+                error = function(e) "<none>"
             )
-            outputs <- morpher__read_table(private$store, "epw_output")
-            if (!is.null(morph_id)) {
-                target_morph_id <- morph_id
-                outputs <- outputs[outputs[["morph_id"]] %in% target_morph_id]
+            epw_name <- tryCatch(
+                basename(morpher__get_epw_path(private$epw)),
+                error = function(e) "<none>"
+            )
+            recipe_name <- if (
+                !is.null(private$recipe) &&
+                    !is.null(private$recipe$name) &&
+                    nzchar(private$recipe$name)
+            ) {
+                private$recipe$name
+            } else if (
+                !is.null(private$recipe) &&
+                    !is.null(private$recipe$backend) &&
+                    nzchar(private$recipe$backend)
+            ) {
+                private$recipe$backend
+            } else {
+                NA_character_
             }
-            outputs[]
+            backend <- if (
+                !is.null(private$recipe) &&
+                    !is.null(private$recipe$backend) &&
+                    nzchar(private$recipe$backend)
+            ) {
+                private$recipe$backend
+            } else {
+                NA_character_
+            }
+
+            cli::cli_text("{.strong <EpwMorpher>}")
+            items <- c(
+                "*" = "Store: {.path {store_path}} ({if (store_open) 'open' else 'closed'})",
+                "*" = "Baseline EPW: {.file {epw_name}}"
+            )
+            if (
+                !is.null(private$site_id) &&
+                    !is.na(private$site_id) &&
+                    nzchar(private$site_id)
+            ) {
+                items <- c(items, "*" = "Site: {.val {private$site_id}}")
+            }
+            if (
+                !is.null(private$label) &&
+                    !is.na(private$label) &&
+                    nzchar(private$label)
+            ) {
+                items <- c(items, "*" = "Label: {.val {private$label}}")
+            }
+            if (!is.na(recipe_name) && nzchar(recipe_name)) {
+                transform_text <- if (
+                    !is.na(backend) &&
+                        nzchar(backend) &&
+                        !identical(recipe_name, backend)
+                ) {
+                    sprintf("%s (%s)", recipe_name, backend)
+                } else {
+                    recipe_name
+                }
+                items <- c(items, "*" = "Transform: {transform_text}")
+            }
+            if (store_open) {
+                counts <- tryCatch(
+                    {
+                        conn <- priv(private$store)$conn
+                        has_epw <- !is.null(private$epw_id) &&
+                            !is.na(private$epw_id) &&
+                            nzchar(private$epw_id)
+                        if (isTRUE(has_epw)) {
+                            epw_lit <- ddb_literal(conn, private$epw_id)
+                            summary_row <- ddb_query(
+                                conn,
+                                sprintf(
+                                    paste(
+                                        "SELECT",
+                                        "(SELECT COUNT(*) FROM epw_morph_plan WHERE epw_id = %s) AS plans,",
+                                        "(SELECT COUNT(*) FROM epw_morph_result WHERE morph_id IN (SELECT morph_id FROM epw_morph_plan WHERE epw_id = %s)) AS results,",
+                                        "(SELECT COUNT(*) FROM epw_output WHERE morph_id IN (SELECT morph_id FROM epw_morph_plan WHERE epw_id = %s)) AS outputs"
+                                    ),
+                                    epw_lit,
+                                    epw_lit,
+                                    epw_lit
+                                )
+                            )
+                            statuses <- ddb_query(
+                                conn,
+                                sprintf(
+                                    "SELECT status, COUNT(*) AS n FROM epw_morph_plan WHERE epw_id = %s GROUP BY status ORDER BY status",
+                                    epw_lit
+                                )
+                            )
+                            list(
+                                plans = as.integer(summary_row$plans[[1L]]),
+                                results = as.integer(summary_row$results[[1L]]),
+                                outputs = as.integer(summary_row$outputs[[1L]]),
+                                statuses = statuses
+                            )
+                        } else {
+                            list(
+                                plans = 0L,
+                                results = 0L,
+                                outputs = 0L,
+                                statuses = data.frame(
+                                    status = character(),
+                                    n = integer()
+                                )
+                            )
+                        }
+                    },
+                    error = function(e) NULL
+                )
+                if (!is.null(counts)) {
+                    status_summary <- if (nrow(counts$statuses)) {
+                        paste(
+                            sprintf(
+                                "%s=%d",
+                                counts$statuses$status,
+                                as.integer(counts$statuses$n)
+                            ),
+                            collapse = ", "
+                        )
+                    } else {
+                        "none"
+                    }
+                    items <- c(
+                        items,
+                        "*" = paste0(
+                            "Plans: {counts$plans} ({status_summary}) | ",
+                            "Results: {counts$results} | ",
+                            "EPW outputs: {counts$outputs}"
+                        )
+                    )
+                }
+            }
+            cli::cli_bullets(items)
+            invisible(self)
         }
         # }}}
     ),
@@ -3007,6 +3192,343 @@ EpwMorpher <- R6::R6Class(
         },
         # }}}
 
+        # Read store rows filtered by morph_id outside DT[] column scoping.
+        # read_morph_rows {{{
+        read_morph_rows = function(table, morph_id = NULL, normalize = FALSE) {
+            rows <- morpher__read_table(private$store, table)
+            if (isTRUE(normalize)) {
+                rows <- morpher__normalize_result_manifest(rows)
+            }
+            if (!is.null(morph_id)) {
+                selected <- which(rows[["morph_id"]] %in% morph_id)
+                rows <- rows[selected]
+            }
+            rows[]
+        },
+        # }}}
+
+        # Read monthly mean rows for one summary or baseline ID and abort if empty.
+        # read_summary_mean {{{
+        read_summary_mean = function(table, id_col, id, label, id_label) {
+            rows <- morpher__read_table(private$store, table)
+            selected <- which(rows[[id_col]] == id & rows[["stat"]] == "mean")
+            rows <- rows[selected]
+            if (!nrow(rows)) {
+                cli::cli_abort(
+                    "No {label} rows were found for {id_label} {.val {id}}."
+                )
+            }
+            rows[]
+        },
+        # }}}
+
+        # Return the observed-reference summary ID registered for one morph plan.
+        # observed_summary_id {{{
+        observed_summary_id = function(morph_id) {
+            rows <- private$read_morph_rows(
+                "epw_morph_observed_reference",
+                morph_id
+            )
+            if (!nrow(rows)) {
+                return(NULL)
+            }
+            value <- store__chr1(rows$observed_summary_id[[1L]])
+            if (is.na(value) || !nzchar(value)) NULL else value
+        },
+        # }}}
+
+        # Build structural reference-role diagnostics shared by preflight() and
+        # preview_plan() without downgrading them in relaxed mode.
+        # reference_role_diagnostics {{{
+        reference_role_diagnostics = function(
+            reference_supplied,
+            observed_supplied,
+            morph_id = NA_character_,
+            mode = c("plan", "summary")
+        ) {
+            mode <- match.arg(mode)
+            state <- morpher__reference_role_state(
+                private$recipe,
+                reference_supplied,
+                observed_supplied
+            )
+            is_plan <- identical(mode, "plan")
+            emit <- function(flag, stage, code, message, action) {
+                if (!isTRUE(flag)) {
+                    return(morpher__empty_diagnostics())
+                }
+                morpher__diagnostic(
+                    stage = stage,
+                    severity = "error",
+                    code = code,
+                    message = message,
+                    morph_id = morph_id,
+                    action = action
+                )
+            }
+            morpher__bind_diagnostics(
+                emit(
+                    state$reference_missing,
+                    "reference",
+                    "missing_reference_climate",
+                    "The selected morphing backend requires reference climate data.",
+                    if (is_plan) {
+                        "Supply `reference_plan_id` and `reference_periods`, or use a backend that does not require reference climate."
+                    } else {
+                        "Supply `reference_summary_id`, or use a backend that does not require reference climate."
+                    }
+                ),
+                emit(
+                    state$reference_rejected,
+                    "reference",
+                    "unexpected_reference_climate",
+                    "The selected morphing backend does not accept reference climate data.",
+                    if (is_plan) {
+                        "Remove the reference input or select a backend that accepts it."
+                    } else {
+                        "Remove `reference_summary_id` or select a backend that accepts it."
+                    }
+                ),
+                emit(
+                    state$observed_missing,
+                    "observed_reference",
+                    "missing_observed_reference",
+                    "The selected morphing backend requires observed reference weather.",
+                    if (is_plan) {
+                        "Supply `observed_plan_id` and `observed_periods`."
+                    } else {
+                        "Supply `observed_summary_id`."
+                    }
+                ),
+                emit(
+                    state$observed_rejected,
+                    "observed_reference",
+                    "unexpected_observed_reference",
+                    "The selected morphing backend does not accept observed reference weather.",
+                    if (is_plan) {
+                        "Remove the observed reference or select a backend that accepts it."
+                    } else {
+                        "Remove `observed_summary_id` or select a backend that accepts it."
+                    }
+                )
+            )
+        },
+        # }}}
+
+        # Check required variable presence and frequency diagnostics shared by
+        # preflight_extraction() and preflight_summary().
+        # preflight_variable_diagnostics {{{
+        preflight_variable_diagnostics = function(
+            table,
+            required_variables,
+            stage,
+            severity,
+            input_role,
+            message_fmt,
+            plan_id = NA_character_,
+            summary_id = NA_character_
+        ) {
+            present_variables <- unique(table$variable_id)
+            out <- list(morpher__frequency_diagnostic(
+                private$recipe,
+                if ("frequency" %in% names(table)) {
+                    table$frequency
+                } else {
+                    character()
+                },
+                variable_id = table$variable_id,
+                stage = stage,
+                plan_id = plan_id,
+                summary_id = summary_id,
+                input_role = input_role
+            ))
+            for (variable_id in setdiff(
+                required_variables,
+                present_variables
+            )) {
+                guidance <- morpher__missing_variable_guidance(
+                    variable_id,
+                    present_variables
+                )
+                out[[length(out) + 1L]] <- morpher__diagnostic(
+                    stage = stage,
+                    severity = severity,
+                    code = "missing_required_variable",
+                    message = sprintf(
+                        message_fmt,
+                        variable_id,
+                        guidance$suffix
+                    ),
+                    summary_id = summary_id,
+                    variable_id = variable_id,
+                    action = guidance$action
+                )
+            }
+            out
+        },
+        # }}}
+
+        # Emit missing-month diagnostics for all required (variable, period, month)
+        # combinations absent from one extraction or climate-summary slice.
+        # preflight_missing_month_diagnostics {{{
+        preflight_missing_month_diagnostics = function(
+            data,
+            required_variables,
+            periods,
+            stage,
+            severity,
+            message_fmt,
+            action,
+            summary_id = NA_character_,
+            case_id = NA_character_
+        ) {
+            present <- unique(data[, .(variable_id, period, month)])
+            expected <- data.table::CJ(
+                variable_id = required_variables,
+                period = unique(periods),
+                month = 1:12,
+                unique = TRUE
+            )
+            missing <- expected[
+                !present,
+                on = c("variable_id", "period", "month")
+            ]
+            lapply(seq_len(nrow(missing)), function(i) {
+                morpher__diagnostic(
+                    stage = stage,
+                    severity = severity,
+                    code = "missing_month",
+                    message = sprintf(
+                        message_fmt,
+                        missing$variable_id[[i]],
+                        missing$period[[i]],
+                        missing$month[[i]]
+                    ),
+                    summary_id = summary_id,
+                    case_id = case_id,
+                    variable_id = missing$variable_id[[i]],
+                    period = missing$period[[i]],
+                    month = missing$month[[i]],
+                    action = action
+                )
+            })
+        },
+        # }}}
+
+        # Preflight future, historical, and observed climate summaries together.
+        # preflight_role_summaries {{{
+        preflight_role_summaries = function(
+            summary_id,
+            reference_summary_id,
+            observed_summary_id,
+            by,
+            strict = TRUE
+        ) {
+            roles <- list(
+                list(summary_id, by, "model_future"),
+                list(
+                    reference_summary_id,
+                    morpher__reference_case_by(by),
+                    "model_historical"
+                ),
+                list(
+                    observed_summary_id,
+                    morpher__observed_case_by(by),
+                    "observed_reference"
+                )
+            )
+            morpher__bind_diagnostics(lapply(roles, function(role) {
+                if (is.null(role[[1L]])) {
+                    return(morpher__empty_diagnostics())
+                }
+                private$preflight_summary(
+                    role[[1L]],
+                    role[[2L]],
+                    strict = strict,
+                    input_role = role[[3L]]
+                )
+            }))
+        },
+        # }}}
+
+        # Summarise an optional role in workflow() and return its summary ID.
+        # summarise_optional_role {{{
+        summarise_optional_role = function(
+            plan_id,
+            periods,
+            strict,
+            overwrite,
+            input_role
+        ) {
+            if (is.null(plan_id)) {
+                return(NULL)
+            }
+            summary <- self$summarise_climate(
+                plan_id = plan_id,
+                periods = periods,
+                strict = strict,
+                overwrite = overwrite,
+                input_role = input_role
+            )
+            unique(summary$summary_id)[[1L]]
+        },
+        # }}}
+
+        # Load optional historical or observed climate for run(), aborting when
+        # the backend requires that role and none was persisted.
+        # load_role_climate {{{
+        load_role_climate = function(summary_id, required, label) {
+            if (
+                is.null(summary_id) ||
+                    is.na(summary_id) ||
+                    !nzchar(summary_id)
+            ) {
+                if (isTRUE(required)) {
+                    cli::cli_abort(
+                        "Backend {.val {private$recipe$backend}} requires {label}."
+                    )
+                }
+                return(NULL)
+            }
+            private$engine_climate_data(summary_id)
+        },
+        # }}}
+
+        # Read and combine extracted Parquet files for one set of plan IDs.
+        # read_extraction_parquet {{{
+        read_extraction_parquet = function(
+            plan_id,
+            empty_message,
+            ensure_units = FALSE,
+            years = NULL
+        ) {
+            result <- private$extraction_rows(plan_id)
+            if (!nrow(result)) {
+                cli::cli_abort(empty_message)
+            }
+            paths <- vapply(
+                result$output_path,
+                store_abs_path,
+                character(1L),
+                root = private$store$path
+            )
+            dt <- morpher__parquet_read_many(
+                private$store,
+                paths = paths,
+                plan_ids = result$plan_id,
+                years = years
+            )
+            if (isTRUE(ensure_units) && !"units" %in% names(dt)) {
+                data.table::set(
+                    dt,
+                    j = "units",
+                    value = rep.int(NA_character_, nrow(dt))
+                )
+            }
+            dt[]
+        },
+        # }}}
+
         # engine_climate_data {{{
         engine_climate_data = function(summary_id) {
             climate_summary <- private$summary_rows(summary_id)
@@ -3021,42 +3543,38 @@ EpwMorpher <- R6::R6Class(
                     "Climate summary ID {.val {summary_id}} has no source extraction-plan lineage."
                 )
             }
-            result <- private$extraction_rows(plan_id)
-            if (!nrow(result)) {
-                cli::cli_abort(
-                    "No extraction result files were found for climate summary ID {.val {summary_id}}."
-                )
+            period_years <- private$summary_period_years(summary_id)
+            retain_padding <- identical(
+                private$recipe$backend,
+                "hourly_kernel_qdm"
+            )
+            target_years <- unique(as.integer(period_years$year))
+            target_years <- target_years[!is.na(target_years)]
+            if (isTRUE(retain_padding) && length(target_years)) {
+                target_years <- sort(unique(c(
+                    target_years - 1L,
+                    target_years,
+                    target_years + 1L
+                )))
             }
-
-            pieces <- vector("list", nrow(result))
-            for (i in seq_len(nrow(result))) {
-                path <- store_abs_path(
-                    result$output_path[[i]],
-                    root = private$store$path
-                )
-                dt <- morpher__parquet_read(private$store, path)
-                dt[, plan_id := result$plan_id[[i]]]
-                pieces[[i]] <- dt
-            }
-            climate <- data.table::rbindlist(
-                pieces,
-                use.names = TRUE,
-                fill = TRUE
+            climate <- private$read_extraction_parquet(
+                plan_id,
+                empty_message = sprintf(
+                    "No extraction result files were found for climate summary ID '%s'.",
+                    summary_id
+                ),
+                years = target_years
             )
             if (!nrow(climate)) {
                 cli::cli_abort(
-                    "No extracted climate rows were found for climate summary ID {.val {summary_id}}."
+                    "No extracted climate rows matched the stored EPW morphing periods."
                 )
             }
             climate <- morpher__resolve_calendar_columns(climate)
-            period_years <- private$summary_period_years(summary_id)
             climate <- morpher__period_climate(
                 climate,
                 period_years,
-                retain_padding = identical(
-                    private$recipe$backend,
-                    "hourly_kernel_qdm"
-                )
+                retain_padding = retain_padding
             )
             if (!nrow(climate)) {
                 cli::cli_abort(
@@ -3075,13 +3593,19 @@ EpwMorpher <- R6::R6Class(
                 names(catalog)
             )
             if ("file_key" %in% catalog_cols) {
-                catalog <- unique(catalog[, catalog_cols, with = FALSE])
-                climate <- merge(
+                catalog <- collapse::funique(collapse::ss(
+                    catalog,
+                    j = catalog_cols,
+                    check = FALSE
+                ))
+                climate <- collapse::join(
                     climate,
                     catalog,
-                    by = "file_key",
-                    all.x = TRUE,
-                    sort = FALSE
+                    on = "file_key",
+                    how = "left",
+                    multiple = TRUE,
+                    sort = FALSE,
+                    verbose = 0L
                 )
             }
 
@@ -3191,42 +3715,18 @@ EpwMorpher <- R6::R6Class(
                     action = "Complete extraction before morphing."
                 )
             }
-            present_variables <- unique(coverage$variable_id)
-            diagnostics[[length(diagnostics) + 1L]] <-
-                morpher__frequency_diagnostic(
-                    private$recipe,
-                    if ("frequency" %in% names(coverage)) {
-                        coverage$frequency
-                    } else {
-                        character()
-                    },
-                    variable_id = coverage$variable_id,
-                    stage = "extraction",
-                    plan_id = paste(plan_id, collapse = ", "),
-                    input_role = input_role
-                )
-            missing_variables <- setdiff(
-                required_variables,
-                present_variables
-            )
-            for (variable_id in missing_variables) {
-                guidance <- morpher__missing_variable_guidance(
-                    variable_id,
-                    present_variables
-                )
-                diagnostics[[length(diagnostics) + 1L]] <- morpher__diagnostic(
+            diagnostics <- c(
+                diagnostics,
+                private$preflight_variable_diagnostics(
+                    coverage,
+                    required_variables,
                     stage = "extraction",
                     severity = severity,
-                    code = "missing_required_variable",
-                    message = sprintf(
-                        "Required CMIP variable %s is missing from selected extraction plans.%s",
-                        variable_id,
-                        guidance$suffix
-                    ),
-                    variable_id = variable_id,
-                    action = guidance$action
+                    input_role = input_role,
+                    message_fmt = "Required CMIP variable %s is missing from selected extraction plans.%s",
+                    plan_id = paste(plan_id, collapse = ", ")
                 )
-            }
+            )
 
             result <- private$extraction_rows(plan_id)
             if (!nrow(result)) {
@@ -3241,60 +3741,163 @@ EpwMorpher <- R6::R6Class(
                 return(morpher__bind_diagnostics(diagnostics))
             }
 
-            pieces <- list()
-            for (i in seq_len(nrow(result))) {
-                path <- store_abs_path(
-                    result$output_path[[i]],
-                    root = private$store$path
-                )
-                dt <- tryCatch(
-                    morpher__parquet_read(private$store, path),
-                    error = function(e) e
-                )
-                if (inherits(dt, "error")) {
-                    diagnostics[[
-                        length(diagnostics) + 1L
-                    ]] <- morpher__diagnostic(
-                        stage = "extraction",
-                        severity = "error",
-                        code = "parquet_unreadable",
-                        message = sprintf(
-                            "Extraction result cannot be read: %s.",
-                            conditionMessage(dt)
-                        ),
-                        plan_id = result$plan_id[[i]],
-                        action = "Re-run extraction for this plan."
-                    )
-                    next
-                }
-                if (!all(c("time", "variable_id", "value") %in% names(dt))) {
-                    diagnostics[[
-                        length(diagnostics) + 1L
-                    ]] <- morpher__diagnostic(
-                        stage = "extraction",
-                        severity = "error",
-                        code = "invalid_extraction_schema",
-                        message = "Extraction result is missing required columns.",
-                        plan_id = result$plan_id[[i]],
-                        action = "Re-run extraction with the current package version."
-                    )
-                    next
-                }
-                dt[, plan_id := result$plan_id[[i]]]
-                pieces[[length(pieces) + 1L]] <- dt
-            }
-            if (!length(pieces)) {
-                return(morpher__bind_diagnostics(diagnostics))
-            }
-
-            climate <- data.table::rbindlist(
-                pieces,
-                use.names = TRUE,
-                fill = TRUE
-            )
-            climate <- morpher__resolve_calendar_columns(climate, month = TRUE)
             periods <- data.table::as.data.table(periods)
             periods[, year := as.integer(year)]
+            target_years <- unique(periods$year[!is.na(periods$year)])
+            paths <- vapply(
+                result$output_path,
+                store_abs_path,
+                character(1L),
+                root = private$store$path
+            )
+            conn <- private$store_private$conn
+            required_cols <- c("time", "variable_id", "value")
+            # Validate all Parquet schemas from metadata footers and aggregate
+            # distinct (variable_id, year, month) tuples with SQL pushdown in
+            # one multi-file DuckDB pass; fall back per file only if any file
+            # is unreadable so each corrupt plan still reports its exact error.
+            schema <- tryCatch(
+                morpher__parquet_schema(conn, paths),
+                error = function(e) e
+            )
+            climate <- NULL
+            if (!inherits(schema, "error")) {
+                cols_by_file <- split(schema[["name"]], schema[["file_name"]])
+                valid_mask <- logical(nrow(result))
+                for (i in seq_len(nrow(result))) {
+                    file_cols <- cols_by_file[[paths[[i]]]]
+                    if (
+                        is.null(file_cols) || !all(required_cols %in% file_cols)
+                    ) {
+                        diagnostics[[
+                            length(diagnostics) + 1L
+                        ]] <- morpher__diagnostic(
+                            stage = "extraction",
+                            severity = "error",
+                            code = "invalid_extraction_schema",
+                            message = "Extraction result is missing required columns.",
+                            plan_id = result$plan_id[[i]],
+                            action = "Re-run extraction with the current package version."
+                        )
+                    } else {
+                        valid_mask[[i]] <- TRUE
+                    }
+                }
+                if (!any(valid_mask)) {
+                    return(morpher__bind_diagnostics(diagnostics))
+                }
+                valid_paths <- unique(paths[valid_mask])
+                chunks <- split(
+                    valid_paths,
+                    ceiling(seq_along(valid_paths) / 1000L)
+                )
+                climate <- tryCatch(
+                    {
+                        parts <- vector("list", length(chunks))
+                        for (idx in seq_along(chunks)) {
+                            chunk <- chunks[[idx]]
+                            chunk_cols <- unique(schema[["name"]][
+                                schema[["file_name"]] %in% chunk
+                            ])
+                            year_sql <- morpher__parquet_calendar_sql(
+                                chunk_cols,
+                                "year"
+                            )
+                            month_sql <- morpher__parquet_calendar_sql(
+                                chunk_cols,
+                                "month"
+                            )
+                            where_sql <- if (length(target_years)) {
+                                sprintf(
+                                    " WHERE %s IN (%s)",
+                                    year_sql,
+                                    paste(target_years, collapse = ", ")
+                                )
+                            } else {
+                                " WHERE FALSE"
+                            }
+                            parts[[idx]] <- data.table::as.data.table(ddb_query(
+                                conn,
+                                sprintf(
+                                    "SELECT DISTINCT variable_id, %s AS year, %s AS month FROM read_parquet(%s, union_by_name = true)%s",
+                                    year_sql,
+                                    month_sql,
+                                    morpher__parquet_sql_list(conn, chunk),
+                                    where_sql
+                                )
+                            ))
+                        }
+                        if (length(parts) == 1L) {
+                            parts[[1L]]
+                        } else {
+                            unique(data.table::rbindlist(
+                                parts,
+                                use.names = TRUE,
+                                fill = TRUE
+                            ))
+                        }
+                    },
+                    error = function(e) e
+                )
+            }
+            if (is.null(climate) || inherits(climate, "error")) {
+                pieces <- vector("list", nrow(result))
+                piece_count <- 0L
+                for (i in seq_len(nrow(result))) {
+                    dt <- tryCatch(
+                        morpher__parquet_read(private$store, paths[[i]]),
+                        error = function(e) e
+                    )
+                    if (inherits(dt, "error")) {
+                        diagnostics[[
+                            length(diagnostics) + 1L
+                        ]] <- morpher__diagnostic(
+                            stage = "extraction",
+                            severity = "error",
+                            code = "parquet_unreadable",
+                            message = sprintf(
+                                "Extraction result cannot be read: %s.",
+                                conditionMessage(dt)
+                            ),
+                            plan_id = result$plan_id[[i]],
+                            action = "Re-run extraction for this plan."
+                        )
+                        next
+                    }
+                    if (!all(required_cols %in% names(dt))) {
+                        diagnostics[[
+                            length(diagnostics) + 1L
+                        ]] <- morpher__diagnostic(
+                            stage = "extraction",
+                            severity = "error",
+                            code = "invalid_extraction_schema",
+                            message = "Extraction result is missing required columns.",
+                            plan_id = result$plan_id[[i]],
+                            action = "Re-run extraction with the current package version."
+                        )
+                        next
+                    }
+                    data.table::set(
+                        dt,
+                        j = "plan_id",
+                        value = result$plan_id[[i]]
+                    )
+                    piece_count <- piece_count + 1L
+                    pieces[[piece_count]] <- dt
+                }
+                if (!piece_count) {
+                    return(morpher__bind_diagnostics(diagnostics))
+                }
+                climate <- data.table::rbindlist(
+                    pieces[seq_len(piece_count)],
+                    use.names = TRUE,
+                    fill = TRUE
+                )
+                climate <- morpher__resolve_calendar_columns(
+                    climate,
+                    month = TRUE
+                )
+            }
             climate <- morpher__assign_periods(climate, periods)
             if (!nrow(climate)) {
                 diagnostics[[length(diagnostics) + 1L]] <- morpher__diagnostic(
@@ -3306,35 +3909,18 @@ EpwMorpher <- R6::R6Class(
                 )
                 return(morpher__bind_diagnostics(diagnostics))
             }
-            present <- unique(climate[, .(variable_id, period, month)])
-            expected <- data.table::CJ(
-                variable_id = required_variables,
-                period = unique(periods$period),
-                month = 1:12,
-                unique = TRUE
-            )
-            missing <- expected[
-                !present,
-                on = c("variable_id", "period", "month")
-            ]
-            for (i in seq_len(nrow(missing))) {
-                diagnostics[[length(diagnostics) + 1L]] <- morpher__diagnostic(
+            morpher__bind_diagnostics(
+                diagnostics,
+                private$preflight_missing_month_diagnostics(
+                    climate,
+                    required_variables,
+                    periods$period,
                     stage = "extraction",
                     severity = severity,
-                    code = "missing_month",
-                    message = sprintf(
-                        "Required CMIP variable %s has no rows for period %s month %s.",
-                        missing$variable_id[[i]],
-                        missing$period[[i]],
-                        missing$month[[i]]
-                    ),
-                    variable_id = missing$variable_id[[i]],
-                    period = missing$period[[i]],
-                    month = missing$month[[i]],
+                    message_fmt = "Required CMIP variable %s has no rows for period %s month %s.",
                     action = "Extract a complete morphing period, or run in relaxed mode."
                 )
-            }
-            morpher__bind_diagnostics(diagnostics)
+            )
         },
         # }}}
 
@@ -3351,12 +3937,7 @@ EpwMorpher <- R6::R6Class(
             )
             severity <- if (isTRUE(strict)) "error" else "warning"
             diagnostics <- list()
-            climate <- morpher__read_table(private$store, "epw_climate_summary")
-            target_summary_id <- summary_id
-            climate <- climate[
-                climate[["summary_id"]] == target_summary_id &
-                    climate[["stat"]] == "mean"
-            ]
+            climate <- private$summary_rows(summary_id, stat = "mean")
             if (!nrow(climate)) {
                 return(morpher__diagnostic(
                     stage = "climate_summary",
@@ -3371,107 +3952,58 @@ EpwMorpher <- R6::R6Class(
                 ))
             }
             missing_by <- setdiff(by, names(climate))
-            for (name in missing_by) {
-                diagnostics[[length(diagnostics) + 1L]] <- morpher__diagnostic(
-                    stage = "climate_summary",
-                    severity = "error",
-                    code = "missing_group_column",
-                    message = sprintf(
-                        "Climate summary is missing grouping column %s.",
-                        name
-                    ),
-                    summary_id = summary_id,
-                    action = "Use grouping columns available in the climate summary."
-                )
-            }
             if (length(missing_by)) {
-                return(morpher__bind_diagnostics(diagnostics))
+                return(morpher__bind_diagnostics(lapply(
+                    missing_by,
+                    function(name) {
+                        morpher__diagnostic(
+                            stage = "climate_summary",
+                            severity = "error",
+                            code = "missing_group_column",
+                            message = sprintf(
+                                "Climate summary is missing grouping column %s.",
+                                name
+                            ),
+                            summary_id = summary_id,
+                            action = "Use grouping columns available in the climate summary."
+                        )
+                    }
+                )))
             }
-            diagnostics[[length(diagnostics) + 1L]] <-
-                morpher__frequency_diagnostic(
-                    private$recipe,
-                    if ("frequency" %in% names(climate)) {
-                        climate$frequency
-                    } else {
-                        character()
-                    },
-                    variable_id = climate$variable_id,
-                    stage = "climate_summary",
-                    summary_id = summary_id,
-                    input_role = input_role
-                )
-            present_variables <- unique(climate$variable_id)
-            missing_variables <- setdiff(
-                required_variables,
-                present_variables
-            )
-            for (variable_id in missing_variables) {
-                guidance <- morpher__missing_variable_guidance(
-                    variable_id,
-                    present_variables
-                )
-                diagnostics[[length(diagnostics) + 1L]] <- morpher__diagnostic(
+            diagnostics <- c(
+                diagnostics,
+                private$preflight_variable_diagnostics(
+                    climate,
+                    required_variables,
                     stage = "climate_summary",
                     severity = severity,
-                    code = "missing_required_variable",
-                    message = sprintf(
-                        "Required CMIP variable %s is missing from climate summary.%s",
-                        variable_id,
-                        guidance$suffix
-                    ),
-                    summary_id = summary_id,
-                    variable_id = variable_id,
-                    action = guidance$action
+                    input_role = input_role,
+                    message_fmt = "Required CMIP variable %s is missing from climate summary.%s",
+                    summary_id = summary_id
                 )
-            }
+            )
             cases <- unique(climate[, by, with = FALSE])
             for (i in seq_len(nrow(cases))) {
                 case <- cases[i]
-                case_filter <- rep(TRUE, nrow(climate))
-                for (name in by) {
-                    case_filter <- case_filter &
-                        morpher__identical_match(
-                            climate[[name]],
-                            case[[name]][[1L]]
-                        )
-                }
-                case_climate <- climate[case_filter]
+                case_climate <- private$filter_case_climate(climate, case, by)
                 case_id <- morpher__hash(
                     summary_id,
                     morpher__json(as.list(case))
                 )
-                present <- unique(case_climate[, .(variable_id, period, month)])
-                expected <- data.table::CJ(
-                    variable_id = required_variables,
-                    period = unique(case_climate$period),
-                    month = 1:12,
-                    unique = TRUE
-                )
-                missing <- expected[
-                    !present,
-                    on = c("variable_id", "period", "month")
-                ]
-                for (j in seq_len(nrow(missing))) {
-                    diagnostics[[
-                        length(diagnostics) + 1L
-                    ]] <- morpher__diagnostic(
+                diagnostics <- c(
+                    diagnostics,
+                    private$preflight_missing_month_diagnostics(
+                        case_climate,
+                        required_variables,
+                        case_climate$period,
                         stage = "climate_summary",
                         severity = severity,
-                        code = "missing_month",
-                        message = sprintf(
-                            "Climate summary lacks %s for period %s month %s.",
-                            missing$variable_id[[j]],
-                            missing$period[[j]],
-                            missing$month[[j]]
-                        ),
+                        message_fmt = "Climate summary lacks %s for period %s month %s.",
+                        action = "Rebuild climate summary from complete extraction results.",
                         summary_id = summary_id,
-                        case_id = case_id,
-                        variable_id = missing$variable_id[[j]],
-                        period = missing$period[[j]],
-                        month = missing$month[[j]],
-                        action = "Rebuild climate summary from complete extraction results."
+                        case_id = case_id
                     )
-                }
+                )
             }
             morpher__bind_diagnostics(diagnostics)
         },
@@ -3757,194 +4289,112 @@ EpwMorpher <- R6::R6Class(
             rows <- list()
             for (i in seq_len(nrow(cases))) {
                 case <- cases[i]
-                case_filter <- rep(TRUE, nrow(climate))
-                for (name in by) {
-                    case_filter <- case_filter &
-                        morpher__identical_match(
-                            climate[[name]],
-                            case[[name]][[1L]]
-                        )
-                }
-                case_climate <- climate[case_filter]
-                case_reference <- reference
-                if (nrow(case_reference) && length(reference_by)) {
-                    reference_filter <- rep(TRUE, nrow(case_reference))
-                    for (name in intersect(
-                        reference_by,
-                        intersect(names(case), names(case_reference))
-                    )) {
-                        reference_filter <- reference_filter &
-                            morpher__identical_match(
-                                case_reference[[name]],
-                                case[[name]][[1L]]
-                            )
-                    }
-                    case_reference <- case_reference[reference_filter]
+                case_climate <- private$filter_case_climate(climate, case, by)
+                case_reference <- if (nrow(reference) && length(reference_by)) {
+                    private$filter_case_climate(reference, case, reference_by)
+                } else {
+                    reference
                 }
                 case_id <- morpher__hash(morph_id, morpher__json(as.list(case)))
                 for (j in seq_len(nrow(rules))) {
                     rule <- rules[j]
+                    target_epw_field <- rule$epw_field[[1L]]
                     target_variable_id <- morpher__rule_primary_variable(rule)
+                    is_precip <- identical(
+                        target_epw_field,
+                        "liquid_precip_depth"
+                    ) &&
+                        identical(target_variable_id, "pr")
                     for (m in 1:12) {
-                        future <- case_climate[
+                        future <- case_climate[which(
                             case_climate[["variable_id"]] ==
                                 target_variable_id &
                                 case_climate[["month"]] == m
-                        ]
-                        ref <- case_reference[
+                        )]
+                        ref <- case_reference[which(
                             case_reference[["variable_id"]] ==
                                 target_variable_id &
                                 case_reference[["month"]] == m
-                        ]
-                        base <- baseline[
-                            epw_field == rule$epw_field[[1L]] & month == m
-                        ]
-                        status <- "ok"
-                        if (!nrow(future)) {
-                            status <- "missing_climate"
+                        )]
+                        base <- baseline[which(
+                            baseline[["epw_field"]] == target_epw_field &
+                                baseline[["month"]] == m
+                        )]
+                        status <- if (!nrow(future)) {
+                            "missing_climate"
                         } else if (isTRUE(external_reference) && !nrow(ref)) {
-                            status <- "missing_reference"
+                            "missing_reference"
                         } else if (!nrow(base)) {
-                            status <- "missing_baseline"
-                        }
-                        is_precip <- identical(
-                            rule$epw_field[[1L]],
-                            "liquid_precip_depth"
-                        ) &&
-                            identical(target_variable_id, "pr")
-                        future_value <- morpher__pooled_mean(future)
-                        future_units <- if (nrow(future)) {
-                            store__chr1(future$units[[1L]])
+                            "missing_baseline"
                         } else {
-                            NA_character_
+                            "ok"
                         }
-                        reference_value <- morpher__pooled_mean(ref)
-                        reference_units <- if (nrow(ref)) {
-                            store__chr1(ref$units[[1L]])
-                        } else {
-                            NA_character_
-                        }
-                        base_value <- if (nrow(base)) {
-                            base$value[[1L]]
-                        } else {
-                            NA_real_
-                        }
-                        base_units <- if (nrow(base)) {
-                            store__chr1(base$units[[1L]])
-                        } else {
-                            NA_character_
-                        }
-                        if (is.na(base_units) || !nzchar(base_units)) {
-                            base_units <- morpher__default_epw_units(rule$epw_field[[
-                                1L
-                            ]])
-                        }
-                        if (isTRUE(is_precip)) {
-                            base_units <- "mm"
-                            if (identical(status, "ok")) {
-                                converted <- morpher__precip_summary_depth_checked(
-                                    future_value,
-                                    future_units,
-                                    future$years_json[[1L]],
-                                    m
-                                )
-                                future_value <- converted$value
-                                if (!isTRUE(converted$ok)) {
-                                    status <- "unit_conversion_failed"
-                                }
-                            }
-                            if (
-                                identical(status, "ok") &&
-                                    isTRUE(external_reference)
-                            ) {
-                                converted <- morpher__precip_summary_depth_checked(
-                                    reference_value,
-                                    reference_units,
-                                    ref$years_json[[1L]],
-                                    m
-                                )
-                                reference_value <- converted$value
-                                if (!isTRUE(converted$ok)) {
-                                    status <- "unit_conversion_failed"
-                                }
-                            }
-                            if (identical(status, "ok")) {
-                                converted <- morpher__baseline_precip_depth_checked(
-                                    base_value,
-                                    store__chr1(base$units[[1L]]),
-                                    m
-                                )
-                                base_value <- converted$value
-                                if (!isTRUE(converted$ok)) {
-                                    status <- "unit_conversion_failed"
-                                }
-                            }
-                            # A positive target cannot be allocated when the
-                            # baseline EPW has no wet hours for that month.
-                            if (
-                                identical(status, "ok") &&
-                                    !is.na(base_value) &&
-                                    base_value <= .Machine$double.eps &&
-                                    !is.na(future_value) &&
-                                    future_value > .Machine$double.eps
-                            ) {
-                                status <- "dry_baseline_precip"
-                            }
-                            if (
-                                identical(status, "ok") &&
-                                    isTRUE(external_reference) &&
-                                    !is.na(reference_value) &&
-                                    reference_value <= .Machine$double.eps &&
-                                    !is.na(future_value) &&
-                                    future_value > .Machine$double.eps
-                            ) {
-                                status <- "zero_reference_precip"
-                            }
-                        } else if (identical(status, "ok")) {
-                            converted <- morpher__convert_value_checked(
-                                future_value,
-                                future_units,
-                                base_units
-                            )
-                            future_value <- converted$value
-                            if (!isTRUE(converted$ok)) {
-                                status <- "unit_conversion_failed"
+                        first_chr <- function(dt, col) {
+                            if (nrow(dt)) {
+                                store__chr1(dt[[col]][[1L]])
+                            } else {
+                                NA_character_
                             }
                         }
-                        if (
-                            identical(status, "ok") &&
-                                isTRUE(external_reference) &&
-                                !isTRUE(is_precip)
+                        raw_base_units <- first_chr(base, "units")
+                        base_units <- if (
+                            is.na(raw_base_units) || !nzchar(raw_base_units)
                         ) {
-                            converted <- morpher__convert_value_checked(
-                                reference_value,
-                                reference_units,
-                                base_units
-                            )
-                            reference_value <- converted$value
-                            if (!isTRUE(converted$ok)) {
-                                status <- "unit_conversion_failed"
-                            }
+                            morpher__default_epw_units(target_epw_field)
+                        } else {
+                            raw_base_units
                         }
+                        converted <- morpher__convert_factor_values(
+                            is_precip = is_precip,
+                            status = status,
+                            external_reference = external_reference,
+                            future_value = morpher__pooled_mean(future),
+                            future_units = first_chr(future, "units"),
+                            future_years_json = if (nrow(future)) {
+                                future$years_json[[1L]]
+                            } else {
+                                NA_character_
+                            },
+                            reference_value = morpher__pooled_mean(ref),
+                            reference_units = first_chr(ref, "units"),
+                            reference_years_json = if (nrow(ref)) {
+                                ref$years_json[[1L]]
+                            } else {
+                                NA_character_
+                            },
+                            base_value = if (nrow(base)) {
+                                base$value[[1L]]
+                            } else {
+                                NA_real_
+                            },
+                            base_units = base_units,
+                            raw_base_units = raw_base_units,
+                            month = m
+                        )
+                        status <- converted$status
+                        future_value <- converted$future_value
+                        base_value <- converted$base_value
+                        base_units <- converted$base_units
                         # Persist the effective reference even in EPW-baseline
                         # mode so factors remain inspectable and reproducible.
-                        if (!isTRUE(external_reference)) {
-                            reference_value <- base_value
+                        reference_value <- if (isTRUE(external_reference)) {
+                            converted$reference_value
+                        } else {
+                            base_value
                         }
-                        comparison_value <- reference_value
                         delta <- if (
-                            !is.na(future_value) && !is.na(comparison_value)
+                            !is.na(future_value) && !is.na(reference_value)
                         ) {
-                            future_value - comparison_value
+                            future_value - reference_value
                         } else {
                             NA_real_
                         }
                         alpha <- if (
                             identical(status, "ok") &&
-                                !is.na(comparison_value) &&
-                                !isTRUE(all.equal(comparison_value, 0))
+                                !is.na(reference_value) &&
+                                !isTRUE(all.equal(reference_value, 0))
                         ) {
-                            future_value / comparison_value
+                            future_value / reference_value
                         } else {
                             NA_real_
                         }
@@ -3953,13 +4403,13 @@ EpwMorpher <- R6::R6Class(
                             factor_id = morpher__hash(
                                 morph_id,
                                 case_id,
-                                rule$epw_field[[1L]],
+                                target_epw_field,
                                 target_variable_id,
                                 m
                             ),
                             morph_id = morph_id,
                             case_id = case_id,
-                            epw_field = rule$epw_field[[1L]],
+                            epw_field = target_epw_field,
                             variable_id = target_variable_id,
                             source_id = store__chr1(row_case$source_id),
                             experiment_id = store__chr1(row_case$experiment_id),
@@ -3985,9 +4435,7 @@ EpwMorpher <- R6::R6Class(
 
         # get_plan {{{
         get_plan = function(morph_id) {
-            plans <- morpher__read_table(private$store, "epw_morph_plan")
-            target_morph_id <- morph_id
-            plan <- plans[plans[["morph_id"]] == target_morph_id]
+            plan <- private$read_morph_rows("epw_morph_plan", morph_id)
             if (!nrow(plan)) {
                 cli::cli_abort(
                     "Morphing plan ID {.val {morph_id}} was not found."
@@ -4187,38 +4635,33 @@ EpwMorpher <- R6::R6Class(
                 ))
             }
 
-            case_climate <- private$filter_case_climate(climate, case, by)
-            if (!nrow(case_climate)) {
-                cli::cli_abort(
-                    "No extracted climate rows matched morphing case {.val {case_id}}."
-                )
-            }
-            reference_case_climate <- NULL
-            if (!is.null(reference_climate)) {
-                reference_case_climate <- private$filter_case_climate(
-                    reference_climate,
+            filter_role <- function(role_data, role_by, label) {
+                if (is.null(role_data)) {
+                    return(NULL)
+                }
+                filtered <- private$filter_case_climate(
+                    role_data,
                     case,
-                    reference_by
+                    role_by
                 )
-                if (!nrow(reference_case_climate)) {
+                if (!nrow(filtered)) {
                     cli::cli_abort(
-                        "No reference climate rows matched morphing case {.val {case_id}}."
+                        "No {label} rows matched morphing case {.val {case_id}}."
                     )
                 }
+                filtered
             }
-            observed_case_climate <- NULL
-            if (!is.null(observed_climate)) {
-                observed_case_climate <- private$filter_case_climate(
-                    observed_climate,
-                    case,
-                    observed_by
-                )
-                if (!nrow(observed_case_climate)) {
-                    cli::cli_abort(
-                        "No observed climate rows matched morphing case {.val {case_id}}."
-                    )
-                }
-            }
+            case_climate <- filter_role(climate, by, "extracted climate")
+            reference_case_climate <- filter_role(
+                reference_climate,
+                reference_by,
+                "reference climate"
+            )
+            observed_case_climate <- filter_role(
+                observed_climate,
+                observed_by,
+                "observed climate"
+            )
             context <- morpher__context(
                 epw = private$epw,
                 climate = case_climate,
@@ -4264,8 +4707,9 @@ EpwMorpher <- R6::R6Class(
                     )
                 }
             }
-            rows <- list()
-            for (member in member_records) {
+            rows <- vector("list", member_count)
+            for (m_idx in seq_len(member_count)) {
+                member <- member_records[[m_idx]]
                 case_data <- member$data
                 if (!nrow(case_data)) {
                     cli::cli_abort(
@@ -4291,7 +4735,7 @@ EpwMorpher <- R6::R6Class(
                         nrow(existing_member) == 1L &&
                         file.exists(path)
                 ) {
-                    rows[[length(rows) + 1L]] <- existing_member
+                    rows[[m_idx]] <- existing_member
                     next
                 }
                 if (file.exists(path) && !isTRUE(overwrite)) {
@@ -4301,9 +4745,13 @@ EpwMorpher <- R6::R6Class(
                 }
                 case_meta <- private$case_metadata_from_case(case, case_data)
                 for (name in names(case_meta)) {
-                    case_data[, (name) := case_meta[[name]]]
+                    data.table::set(
+                        case_data,
+                        j = name,
+                        value = case_meta[[name]]
+                    )
                 }
-                write_parquet_file(case_data, path)
+                morpher__parquet_write(private$store, case_data, path)
                 # Standard field roles supplement method-owned provenance so
                 # every output exposes the same comparison boundary.
                 provenance <- utils::modifyList(
@@ -4352,20 +4800,14 @@ EpwMorpher <- R6::R6Class(
                         path
                     )
                 }
-                rows[[length(rows) + 1L]] <- data.frame(
+                rows[[m_idx]] <- data.frame(
                     result_id = result_id,
                     morph_id = morph_id,
                     case_id = case_id,
                     artifact_id = artifact_id,
                     output_path = path_rel,
                     row_count = nrow(case_data),
-                    output_type = member$output_type,
-                    sequence_id = member$sequence_id,
-                    weather_year = member$weather_year,
-                    calendar = member$calendar,
-                    stochastic_seed = member$stochastic_seed,
-                    member_count = member_count,
-                    provenance_json = provenance_json,
+                    identity,
                     created_at = morpher__now(),
                     stringsAsFactors = FALSE
                 )
@@ -4407,27 +4849,21 @@ EpwMorpher <- R6::R6Class(
 
         # case_metadata_from_result {{{
         case_metadata_from_result = function(dt) {
-            list(
-                source_id = if ("source_id" %in% names(dt)) {
-                    store__chr1(dt$source_id[[1L]])
-                } else {
-                    NA_character_
-                },
-                experiment_id = if ("experiment_id" %in% names(dt)) {
-                    store__chr1(dt$experiment_id[[1L]])
-                } else {
-                    NA_character_
-                },
-                variant_label = if ("variant_label" %in% names(dt)) {
-                    store__chr1(dt$variant_label[[1L]])
-                } else {
-                    NA_character_
-                },
-                period = if ("period" %in% names(dt)) {
-                    store__chr1(dt$period[[1L]])
-                } else {
-                    NA_character_
-                }
+            fields <- c(
+                "source_id",
+                "experiment_id",
+                "variant_label",
+                "period"
+            )
+            stats::setNames(
+                lapply(fields, function(name) {
+                    if (name %in% names(dt)) {
+                        store__chr1(dt[[name]][[1L]])
+                    } else {
+                        NA_character_
+                    }
+                }),
+                fields
             )
         },
         # }}}

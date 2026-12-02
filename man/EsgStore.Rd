@@ -79,6 +79,7 @@ Hongyuan Jia
 \item \href{#method-EsgStore-summarise}{\code{EsgStore$summarise()}}
 \item \href{#method-EsgStore-coverage}{\code{EsgStore$coverage()}}
 \item \href{#method-EsgStore-assert_complete}{\code{EsgStore$assert_complete()}}
+\item \href{#method-EsgStore-print}{\code{EsgStore$print()}}
 \item \href{#method-EsgStore-clone}{\code{EsgStore$clone()}}
 }
 }
@@ -1441,6 +1442,15 @@ reuse its connection. With caching disabled, workers return one plan
 at a time to bound memory. Complete ordinary extraction caches are
 consumed directly without starting workers. Speedup depends on the
 number of independent tasks and the remote service.
+
+Ordinary and pooled extraction share source ownership and recovery checks.
+Complete outputs and extraction caches require matching saved acquisition
+lineage and local integrity evidence, which can support offline reuse.
+Missing evidence, source conflicts, and changed bytes identify the affected
+result without replacing its original source receipt. After checking the
+requested source, use \code{overwrite = TRUE} to recompute rejected results.
+Download byte continuation is qualified separately from output \code{resume};
+saved transfer settings and existing pool limits are preserved.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{EsgStore$extract(
@@ -1671,6 +1681,19 @@ Assert that selected extraction plans are complete.
 }
 \subsection{Returns}{
 The store object itself, invisibly.
+}
+}
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-EsgStore-print"></a>}}
+\if{latex}{\out{\hypertarget{method-EsgStore-print}{}}}
+\subsection{Method \code{print()}}{
+Print a concise summary of the local store.
+\subsection{Usage}{
+\if{html}{\out{<div class="r">}}\preformatted{EsgStore$print()}\if{html}{\out{</div>}}
+}
+
+\subsection{Returns}{
+The \code{EsgStore} object itself, invisibly.
 }
 }
 \if{html}{\out{<hr>}}

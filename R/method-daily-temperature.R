@@ -1,8 +1,15 @@
 # Daily temperature targets and constrained projection
-# Validate one long-form daily temperature source before climatology estimation.
-# Only tas, tasmax, and tasmin participate; unrelated variables are left out.
-# daily__temperature_source {{{
-daily__temperature_source <- function(data, name, by) {
+# Validate a non-empty tabular input, its required columns, and that grouping
+# keys do not collide with reserved input or output columns.
+# daily__assert_table {{{
+daily__assert_table <- function(
+    data,
+    name,
+    required,
+    by = character(),
+    reserved_by = character(),
+    reserved_label = "reserved"
+) {
     checkmate::assert_data_frame(data)
     checkmate::assert_string(name, min.chars = 1L)
     checkmate::assert_character(by, any.missing = FALSE, unique = TRUE)
@@ -10,11 +17,10 @@ daily__temperature_source <- function(data, name, by) {
     if (!nrow(data)) {
         cli::cli_abort("{.arg {name}} must contain at least one observation.")
     }
-    if (anyDuplicated(names(data))) {
+    if (collapse::any_duplicated(names(data))) {
         cli::cli_abort("{.arg {name}} must have unique column names.")
     }
 
-    required <- unique(c("variable_id", "annual_phase", "value", by))
     missing <- setdiff(required, names(data))
     if (length(missing)) {
         cli::cli_abort(
@@ -22,9 +28,26 @@ daily__temperature_source <- function(data, name, by) {
         )
     }
 
-    reserved_by <- intersect(
-        by,
-        c(
+    reserved <- intersect(by, reserved_by)
+    if (length(reserved)) {
+        cli::cli_abort(
+            "{.arg by} cannot use {reserved_label} column{?s}: {.val {reserved}}."
+        )
+    }
+    invisible(NULL)
+}
+# }}}
+
+# Validate one long-form daily temperature source before climatology estimation.
+# Only tas, tasmax, and tasmin participate; unrelated variables are left out.
+# daily__temperature_source {{{
+daily__temperature_source <- function(data, name, by) {
+    daily__assert_table(
+        data,
+        name = name,
+        required = unique(c("variable_id", "annual_phase", "value", by)),
+        by = by,
+        reserved_by = c(
             "variable_id",
             "annual_phase",
             "value",
@@ -49,13 +72,9 @@ daily__temperature_source <- function(data, name, by) {
             "maximum_delta",
             "dtr_delta",
             "dtr_status"
-        )
+        ),
+        reserved_label = "temperature input or output"
     )
-    if (length(reserved_by)) {
-        cli::cli_abort(
-            "{.arg by} cannot use temperature input or output column{?s}: {.val {reserved_by}}."
-        )
-    }
 
     checkmate::assert_character(
         data[["variable_id"]],
@@ -74,19 +93,18 @@ daily__temperature_source <- function(data, name, by) {
         .var.name = sprintf("%s[['value']]", name)
     )
 
-    # Work on a private table so callers retain the original extraction rows.
-    source <- data.table::as.data.table(data.table::copy(data))
-    data.table::set(source, j = "annual_phase", value = annual_phase)
-    data.table::set(source, j = "value", value = as.numeric(source[["value"]]))
-    temperature_rows <- source[["variable_id"]] %in%
-        c("tas", "tasmax", "tasmin")
-    source <- source[
-        temperature_rows,
+    # Filter target temperature variables before copying so unrelated variables
+    # are never duplicated in memory.
+    keep_idx <- data[["variable_id"]] %iin% c("tas", "tasmax", "tasmin")
+    source <- data.table::as.data.table(collapse::ss(
+        data,
+        keep_idx,
         c(by, "variable_id", "annual_phase", "value"),
-        with = FALSE
-    ]
-    mean_rows <- source[["variable_id"]] == "tas"
-    if (!any(mean_rows)) {
+        check = FALSE
+    ))
+    data.table::set(source, j = "annual_phase", value = annual_phase[keep_idx])
+    data.table::set(source, j = "value", value = as.numeric(source[["value"]]))
+    if (!collapse::anyv(source[["variable_id"]], "tas")) {
         cli::cli_abort("{.arg {name}} must contain {.val tas} observations.")
     }
 
@@ -123,13 +141,13 @@ daily__temperature_metric <- function(
     metric
 ) {
     keys <- c(by, "target_day", "annual_phase")
-    requested_variable <- variable
-    keep <- climatology[["variable_id"]] == requested_variable
-    out <- climatology[
-        keep,
+    keep_idx <- collapse::whichv(climatology[["variable_id"]], variable)
+    out <- data.table::as.data.table(collapse::ss(
+        climatology,
+        keep_idx,
         c(keys, "climatology", "n"),
-        with = FALSE
-    ]
+        check = FALSE
+    ))
     data.table::setnames(
         out,
         c("climatology", "n"),
@@ -166,12 +184,15 @@ daily__temperature_wide <- function(climatology, by, source) {
             unname(spec[["metric"]])
         )
         if (nrow(metric)) {
-            out <- merge(
+            out <- collapse::join(
                 out,
                 metric,
-                by = keys,
-                all.x = TRUE,
-                sort = FALSE
+                on = keys,
+                how = "left",
+                multiple = FALSE,
+                sort = FALSE,
+                verbose = 0L,
+                overid = 2L
             )
         } else {
             value_name <- sprintf("%s_%s", source, spec[["metric"]])
@@ -205,12 +226,15 @@ daily__temperature_target_changes <- function(
     )
 
     keys <- c(by, "target_day", "annual_phase")
-    targets <- merge(
+    targets <- collapse::join(
         future_wide,
         historical_wide,
-        by = keys,
-        all = TRUE,
-        sort = FALSE
+        on = keys,
+        how = "full",
+        multiple = FALSE,
+        sort = FALSE,
+        verbose = 0L,
+        overid = 2L
     )
     missing_mean <- (!is.finite(targets[["future_mean"]]) |
         !is.finite(targets[["historical_mean"]]) |
@@ -272,21 +296,13 @@ daily__temperature_target_changes <- function(
             targets[["future_mean"]] - targets[["historical_mean"]]
         )
     )
-    data.table::set(
-        targets,
-        j = "minimum_delta",
-        value = rep.int(NA_real_, nrow(targets))
-    )
-    data.table::set(
-        targets,
-        j = "maximum_delta",
-        value = rep.int(NA_real_, nrow(targets))
-    )
-    data.table::set(
-        targets,
-        j = "dtr_delta",
-        value = rep.int(NA_real_, nrow(targets))
-    )
+    for (column in c("minimum_delta", "maximum_delta", "dtr_delta")) {
+        data.table::set(
+            targets,
+            j = column,
+            value = rep.int(NA_real_, nrow(targets))
+        )
+    }
     data.table::set(
         targets,
         j = "dtr_status",
@@ -349,40 +365,6 @@ daily__temperature_target_changes <- function(
     data.table::setcolorder(targets, ordered)
     data.table::setorderv(targets, c(by, "target_day"))
     targets[]
-}
-# }}}
-
-# Build calendar-neutral daily temperature changes from matching future and
-# historical climatologies. Missing extrema retain the mean delta explicitly.
-# daily__temperature_targets {{{
-daily__temperature_targets <- function(
-    future,
-    historical,
-    by = character(),
-    window_days = 31L,
-    target_year_days = 365L
-) {
-    checkmate::assert_character(by, any.missing = FALSE, unique = TRUE)
-    future <- daily__temperature_source(future, "future", by)
-    historical <- daily__temperature_source(historical, "historical", by)
-
-    future_climatology <- daily__temperature_climatology(
-        future,
-        by,
-        window_days,
-        target_year_days
-    )
-    historical_climatology <- daily__temperature_climatology(
-        historical,
-        by,
-        window_days,
-        target_year_days
-    )
-    daily__temperature_target_changes(
-        future_climatology,
-        historical_climatology,
-        by
-    )
 }
 # }}}
 
@@ -560,20 +542,21 @@ daily__project_temperature <- function(
     tolerance = 1e-8,
     method = c("power", "btws")
 ) {
-    checkmate::assert_data_frame(template)
-    checkmate::assert_data_frame(targets)
     checkmate::assert_string(value, min.chars = 1L)
     checkmate::assert_string(day, min.chars = 1L)
     checkmate::assert_string(hour, min.chars = 1L)
-    checkmate::assert_character(by, any.missing = FALSE, unique = TRUE)
     checkmate::assert_number(tolerance, lower = 0, finite = TRUE)
     method <- match.arg(method)
     value_column <- value
     day_column <- day
     hour_column <- hour
-    reserved_by <- intersect(
-        by,
-        c(
+
+    daily__assert_table(
+        template,
+        name = "template",
+        required = unique(c(by, day_column, hour_column, value_column)),
+        by = by,
+        reserved_by = c(
             value_column,
             day_column,
             hour_column,
@@ -581,58 +564,29 @@ daily__project_temperature <- function(
             "minimum_delta",
             "maximum_delta",
             "dtr_status"
-        )
+        ),
+        reserved_label = "template, target, or output"
     )
-    if (length(reserved_by)) {
-        cli::cli_abort(
-            "{.arg by} cannot use template, target, or output column{?s}: {.val {reserved_by}}."
-        )
-    }
-
-    if (!nrow(template) || !nrow(targets)) {
-        cli::cli_abort(
-            "{.arg template} and {.arg targets} must both contain rows."
-        )
-    }
-    if (anyDuplicated(names(template)) || anyDuplicated(names(targets))) {
-        cli::cli_abort(
-            "{.arg template} and {.arg targets} must have unique column names."
-        )
-    }
-
-    template_required <- unique(c(by, day, hour, value))
-    target_required <- unique(c(
-        by,
-        day,
-        "mean_delta",
-        "minimum_delta",
-        "maximum_delta",
-        "dtr_status"
-    ))
-    missing_template <- setdiff(template_required, names(template))
-    missing_targets <- setdiff(target_required, names(targets))
-    if (length(missing_template)) {
-        cli::cli_abort(
-            "{.arg template} is missing required column{?s}: {.val {missing_template}}."
-        )
-    }
-    if (length(missing_targets)) {
-        cli::cli_abort(
-            "{.arg targets} is missing required column{?s}: {.val {missing_targets}}."
-        )
-    }
+    daily__assert_table(
+        targets,
+        name = "targets",
+        required = unique(c(
+            by,
+            day_column,
+            "mean_delta",
+            "minimum_delta",
+            "maximum_delta",
+            "dtr_status"
+        )),
+        by = by
+    )
 
     method_output_columns <- if (identical(method, "power")) {
         "shape_exponent"
     } else {
-        c(
-            "btws_scale",
-            "btws_m",
-            "btws_n",
-            "btws_fallback_reason"
-        )
+        c("btws_scale", "btws_m", "btws_n", "btws_fallback_reason")
     }
-    output_columns <- c(
+    projection_output_columns <- c(
         "temperature_projected",
         "target_mean",
         "target_minimum",
@@ -642,20 +596,23 @@ daily__project_temperature <- function(
         "projected_maximum",
         "dtr_status",
         "projection_status",
-        method_output_columns,
-        "boundary_jump",
-        "boundary_jump_change"
+        method_output_columns
     )
-    working_columns <- c(
+    target_drop_columns <- c(
         "mean_delta",
         "minimum_delta",
         "maximum_delta",
         "dtr_status",
-        ".daily_row",
         ".daily_target_found"
     )
     conflicts <- intersect(
-        c(output_columns, working_columns),
+        c(
+            projection_output_columns,
+            "boundary_jump",
+            "boundary_jump_change",
+            target_drop_columns,
+            ".daily_row"
+        ),
         names(template)
     )
     if (length(conflicts)) {
@@ -664,23 +621,19 @@ daily__project_temperature <- function(
         )
     }
 
-    checkmate::assert_numeric(
-        template[[value]],
-        finite = TRUE,
-        any.missing = FALSE,
-        .var.name = sprintf("template[['%s']]", value)
-    )
+    for (column in c(value_column, hour_column)) {
+        checkmate::assert_numeric(
+            template[[column]],
+            finite = TRUE,
+            any.missing = FALSE,
+            .var.name = sprintf("template[['%s']]", column)
+        )
+    }
     checkmate::assert_integerish(
-        template[[day]],
+        template[[day_column]],
         lower = 1L,
         any.missing = FALSE,
-        .var.name = sprintf("template[['%s']]", day)
-    )
-    checkmate::assert_numeric(
-        template[[hour]],
-        finite = TRUE,
-        any.missing = FALSE,
-        .var.name = sprintf("template[['%s']]", hour)
+        .var.name = sprintf("template[['%s']]", day_column)
     )
     checkmate::assert_numeric(
         targets[["mean_delta"]],
@@ -688,18 +641,14 @@ daily__project_temperature <- function(
         any.missing = FALSE,
         .var.name = "targets[['mean_delta']]"
     )
-    checkmate::assert_numeric(
-        targets[["minimum_delta"]],
-        finite = TRUE,
-        any.missing = TRUE,
-        .var.name = "targets[['minimum_delta']]"
-    )
-    checkmate::assert_numeric(
-        targets[["maximum_delta"]],
-        finite = TRUE,
-        any.missing = TRUE,
-        .var.name = "targets[['maximum_delta']]"
-    )
+    for (column in c("minimum_delta", "maximum_delta")) {
+        checkmate::assert_numeric(
+            targets[[column]],
+            finite = TRUE,
+            any.missing = TRUE,
+            .var.name = sprintf("targets[['%s']]", column)
+        )
+    }
     checkmate::assert_integerish(
         targets[[day_column]],
         lower = 1L,
@@ -712,7 +661,7 @@ daily__project_temperature <- function(
         .var.name = "targets[['dtr_status']]"
     )
     unknown_status <- setdiff(
-        unique(targets[["dtr_status"]]),
+        collapse::funique(targets[["dtr_status"]]),
         c("adjusted", "inherited_missing_extremes")
     )
     if (length(unknown_status)) {
@@ -721,176 +670,180 @@ daily__project_temperature <- function(
         )
     }
 
-    keys <- c(by, day)
-    target_work <- data.table::as.data.table(data.table::copy(targets))
-    if (anyDuplicated(target_work[, keys, with = FALSE])) {
+    keys <- c(by, day_column)
+    target_work <- data.table::as.data.table(collapse::ss(
+        targets,
+        j = c(
+            keys,
+            "mean_delta",
+            "minimum_delta",
+            "maximum_delta",
+            "dtr_status"
+        ),
+        check = FALSE
+    ))
+    if (
+        collapse::any_duplicated(collapse::ss(
+            target_work,
+            j = keys,
+            check = FALSE
+        ))
+    ) {
         cli::cli_abort(
             "{.arg targets} must contain one row per requested day and group."
         )
     }
-    data.table::set(
-        target_work,
-        j = ".daily_target_found",
-        value = rep.int(TRUE, nrow(target_work))
-    )
 
-    working <- data.table::as.data.table(data.table::copy(template))
-    data.table::set(
-        working,
-        j = ".daily_row",
-        value = seq_len(nrow(working))
-    )
-
-    # A left merge makes target coverage explicit while the private row index
-    # preserves the caller's original order through all grouped calculations.
-    target_join_columns <- c(
-        keys,
-        "mean_delta",
-        "minimum_delta",
-        "maximum_delta",
-        "dtr_status",
-        ".daily_target_found"
-    )
-    working <- merge(
-        working,
-        target_work[, target_join_columns, with = FALSE],
-        by = keys,
-        all.x = TRUE,
-        sort = FALSE
-    )
-    data.table::setorderv(working, ".daily_row")
-    if (any(!working[[".daily_target_found"]] %in% TRUE)) {
-        cli::cli_abort(
-            "{.arg targets} does not cover every template day and group."
-        )
-    }
-
-    group_columns <- c(by, day)
-    template_shape <- working[,
-        .(
-            rows = .N,
-            unique_hours = data.table::uniqueN(get(hour_column))
-        ),
-        by = group_columns
-    ]
-    if (any(template_shape$rows != 24L | template_shape$unique_hours != 24L)) {
+    # Build one grouping over (by, day_column) and match daily targets once per
+    # group, preserving template row order without repeated merges or sorts.
+    out <- data.table::as.data.table(data.table::copy(template))
+    n_rows <- nrow(out)
+    original_columns <- names(template)
+    day_grp <- collapse::GRP(out, keys, sort = FALSE)
+    n_days <- day_grp[["N.groups"]]
+    if (!collapse::allv(day_grp[["group.sizes"]], 24L)) {
         cli::cli_abort(
             "Each template day and group must contain exactly 24 unique hourly rows."
         )
     }
 
-    projection_input_columns <- c(
-        value_column,
-        ".daily_row",
-        "mean_delta",
-        "minimum_delta",
-        "maximum_delta",
-        "dtr_status"
-    )
-    projected <- working[,
-        {
-            # Both projectors exchange the same core daily statistics. Method-
-            # specific numerical parameters are appended without changing the
-            # established power-projection output schema.
-            projector <- if (identical(method, "power")) {
-                daily__project_temperature_day
-            } else {
-                btws__project_temperature_day
-            }
-            result <- projector(
-                value = as.numeric(.SD[[value_column]]),
-                mean_delta = unique(.SD[["mean_delta"]]),
-                minimum_delta = unique(.SD[["minimum_delta"]]),
-                maximum_delta = unique(.SD[["maximum_delta"]]),
-                dtr_status = unique(.SD[["dtr_status"]]),
-                tolerance = tolerance
-            )
-            row <- list(
-                .daily_row = .SD[[".daily_row"]],
-                temperature_projected = result$value,
-                target_mean = result$target_mean,
-                target_minimum = result$target_minimum,
-                target_maximum = result$target_maximum,
-                projected_mean = mean(result$value),
-                projected_minimum = min(result$value),
-                projected_maximum = max(result$value),
-                dtr_status = unique(.SD[["dtr_status"]]),
-                projection_status = result$status
-            )
-            if (identical(method, "power")) {
-                row$shape_exponent <- result$exponent
-            } else {
-                row$btws_scale <- result$scale
-                row$btws_m <- result$m
-                row$btws_n <- result$n
-                row$btws_fallback_reason <- result$fallback_reason
-            }
-            row
-        },
-        by = group_columns,
-        .SDcols = projection_input_columns
-    ]
-
-    original_columns <- names(template)
-    out <- data.table::as.data.table(data.table::copy(template))
-    data.table::set(out, j = ".daily_row", value = seq_len(nrow(out)))
-    projection_output_columns <- c(
-        ".daily_row",
-        "temperature_projected",
-        "target_mean",
-        "target_minimum",
-        "target_maximum",
-        "projected_mean",
-        "projected_minimum",
-        "projected_maximum",
-        "dtr_status",
-        "projection_status",
-        method_output_columns
-    )
-    out <- merge(
-        out,
-        projected[, projection_output_columns, with = FALSE],
-        by = ".daily_row",
-        all.x = TRUE,
-        sort = FALSE
-    )
-    data.table::setorderv(out, ".daily_row")
-
-    # Measure each boundary at the first chronological hour of a target day.
-    chronological <- out[,
-        .SD,
-        .SDcols = c(
-            by,
-            day_column,
-            hour_column,
-            value_column,
-            "temperature_projected"
+    day_groups <- data.table::as.data.table(data.table::copy(day_grp[[
+        "groups"
+    ]]))
+    target_pos <- if (length(keys) == 1L) {
+        collapse::fmatch(
+            day_groups[[keys]],
+            target_work[[keys]],
+            nomatch = NA_integer_
         )
-    ]
-    data.table::setorderv(
-        chronological,
-        c(by, day_column, hour_column)
-    )
-    boundary <- chronological[,
-        {
-            daily_hour <- .SD[[hour_column]]
-            source_temperature <- .SD[[value_column]]
-            projected_temperature <- .SD[["temperature_projected"]]
-            list(
-                source_first = source_temperature[which.min(daily_hour)],
-                source_last = source_temperature[which.max(daily_hour)],
-                projected_first = projected_temperature[which.min(daily_hour)],
-                projected_last = projected_temperature[which.max(daily_hour)]
-            )
-        },
-        by = group_columns,
-        .SDcols = c(
-            hour_column,
-            value_column,
-            "temperature_projected"
+    } else {
+        collapse::fmatch(
+            unname(as.list(collapse::ss(day_groups, j = keys, check = FALSE))),
+            unname(as.list(collapse::ss(target_work, j = keys, check = FALSE))),
+            nomatch = NA_integer_,
+            overid = 2L
         )
-    ]
-    data.table::setorderv(boundary, group_columns)
+    }
+    if (anyNA(target_pos)) {
+        cli::cli_abort(
+            "{.arg targets} does not cover every template day and group."
+        )
+    }
+
+    day_indices <- collapse::gsplit(seq_len(n_rows), day_grp)
+    val_all <- as.numeric(out[[value_column]])
+    hr_all <- as.numeric(out[[hour_column]])
+    mean_deltas <- target_work[["mean_delta"]][target_pos]
+    min_deltas <- target_work[["minimum_delta"]][target_pos]
+    max_deltas <- target_work[["maximum_delta"]][target_pos]
+    dtr_statuses <- target_work[["dtr_status"]][target_pos]
+
+    projector <- if (identical(method, "power")) {
+        daily__project_temperature_day
+    } else {
+        btws__project_temperature_day
+    }
+    is_power <- identical(method, "power")
+
+    out_projected <- numeric(n_rows)
+    out_target_mean <- numeric(n_rows)
+    out_target_min <- numeric(n_rows)
+    out_target_max <- numeric(n_rows)
+    out_proj_mean <- numeric(n_rows)
+    out_proj_min <- numeric(n_rows)
+    out_proj_max <- numeric(n_rows)
+    out_dtr_status <- character(n_rows)
+    out_proj_status <- character(n_rows)
+    if (is_power) {
+        out_exponent <- numeric(n_rows)
+    } else {
+        out_btws_scale <- numeric(n_rows)
+        out_btws_m <- numeric(n_rows)
+        out_btws_n <- numeric(n_rows)
+        out_btws_fallback <- character(n_rows)
+    }
+
+    source_first <- numeric(n_days)
+    source_last <- numeric(n_days)
+    projected_first <- numeric(n_days)
+    projected_last <- numeric(n_days)
+
+    for (d_i in seq_len(n_days)) {
+        idx <- day_indices[[d_i]]
+        hrs <- hr_all[idx]
+        if (collapse::fnunique(hrs) != 24L) {
+            cli::cli_abort(
+                "Each template day and group must contain exactly 24 unique hourly rows."
+            )
+        }
+        vals <- val_all[idx]
+        dtr_st <- dtr_statuses[[d_i]]
+        result <- projector(
+            value = vals,
+            mean_delta = mean_deltas[[d_i]],
+            minimum_delta = min_deltas[[d_i]],
+            maximum_delta = max_deltas[[d_i]],
+            dtr_status = dtr_st,
+            tolerance = tolerance
+        )
+        proj_vals <- result$value
+        out_projected[idx] <- proj_vals
+        out_target_mean[idx] <- result$target_mean
+        out_target_min[idx] <- result$target_minimum
+        out_target_max[idx] <- result$target_maximum
+        out_proj_mean[idx] <- mean(proj_vals)
+        out_proj_min[idx] <- min(proj_vals)
+        out_proj_max[idx] <- max(proj_vals)
+        out_dtr_status[idx] <- dtr_st
+        out_proj_status[idx] <- result$status
+        if (is_power) {
+            out_exponent[idx] <- result$exponent
+        } else {
+            out_btws_scale[idx] <- result$scale
+            out_btws_m[idx] <- result$m
+            out_btws_n[idx] <- result$n
+            out_btws_fallback[idx] <- result$fallback_reason
+        }
+        # Measure each boundary at the chronologically first and last hour.
+        h_min <- which.min(hrs)
+        h_max <- which.max(hrs)
+        source_first[[d_i]] <- vals[[h_min]]
+        source_last[[d_i]] <- vals[[h_max]]
+        projected_first[[d_i]] <- proj_vals[[h_min]]
+        projected_last[[d_i]] <- proj_vals[[h_max]]
+    }
+
+    data.table::set(out, j = "temperature_projected", value = out_projected)
+    data.table::set(out, j = "target_mean", value = out_target_mean)
+    data.table::set(out, j = "target_minimum", value = out_target_min)
+    data.table::set(out, j = "target_maximum", value = out_target_max)
+    data.table::set(out, j = "projected_mean", value = out_proj_mean)
+    data.table::set(out, j = "projected_minimum", value = out_proj_min)
+    data.table::set(out, j = "projected_maximum", value = out_proj_max)
+    data.table::set(out, j = "dtr_status", value = out_dtr_status)
+    data.table::set(out, j = "projection_status", value = out_proj_status)
+    if (is_power) {
+        data.table::set(out, j = "shape_exponent", value = out_exponent)
+    } else {
+        data.table::set(out, j = "btws_scale", value = out_btws_scale)
+        data.table::set(out, j = "btws_m", value = out_btws_m)
+        data.table::set(out, j = "btws_n", value = out_btws_n)
+        data.table::set(
+            out,
+            j = "btws_fallback_reason",
+            value = out_btws_fallback
+        )
+    }
+
+    # Compute cyclic boundary jumps on the small day-level table and map back
+    # to original row positions via day_grp[["group.id"]].
+    boundary <- day_groups
+    data.table::set(boundary, j = ".day_grp_id", value = seq_len(n_days))
+    data.table::set(boundary, j = "source_first", value = source_first)
+    data.table::set(boundary, j = "source_last", value = source_last)
+    data.table::set(boundary, j = "projected_first", value = projected_first)
+    data.table::set(boundary, j = "projected_last", value = projected_last)
+    data.table::setorderv(boundary, keys)
 
     previous_columns <- c(
         "previous_source_last",
@@ -924,31 +877,19 @@ daily__project_temperature <- function(
     source_jump <- abs(
         boundary[["source_first"]] - boundary[["previous_source_last"]]
     )
+    jump_by_grp <- numeric(n_days)
+    jump_chg_by_grp <- numeric(n_days)
+    grp_ord <- boundary[[".day_grp_id"]]
+    jump_by_grp[grp_ord] <- projected_jump
+    jump_chg_by_grp[grp_ord] <- projected_jump - source_jump
+    gid <- day_grp[["group.id"]]
+    data.table::set(out, j = "boundary_jump", value = jump_by_grp[gid])
     data.table::set(
-        boundary,
-        j = "boundary_jump",
-        value = projected_jump
-    )
-    data.table::set(
-        boundary,
-        j = "boundary_jump_change",
-        value = projected_jump - source_jump
-    )
-    boundary_output_columns <- c(
-        keys,
-        "boundary_jump",
-        "boundary_jump_change"
-    )
-    out <- merge(
         out,
-        boundary[, boundary_output_columns, with = FALSE],
-        by = keys,
-        all.x = TRUE,
-        sort = FALSE
+        j = "boundary_jump_change",
+        value = jump_chg_by_grp[gid]
     )
 
-    data.table::setorderv(out, ".daily_row")
-    data.table::set(out, j = ".daily_row", value = NULL)
     data.table::setcolorder(
         out,
         c(

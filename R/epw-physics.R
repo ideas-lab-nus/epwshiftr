@@ -1,5 +1,66 @@
-#' @include weather-solar.R
-NULL
+# Shared solar mathematical kernels
+# Convert angular degrees to radians for geographic and solar calculations.
+# solar__radians {{{
+solar__radians <- function(degree) {
+    degree * pi / 180
+}
+# }}}
+
+# Evaluate Spencer's Fourier-series solar declination from an annual day angle.
+# solar__spencer_declination {{{
+solar__spencer_declination <- function(day_angle) {
+    0.006918 -
+        0.399912 * cos(day_angle) +
+        0.070257 * sin(day_angle) -
+        0.006758 * cos(2 * day_angle) +
+        0.000907 * sin(2 * day_angle) -
+        0.002697 * cos(3 * day_angle) +
+        0.001480 * sin(3 * day_angle)
+}
+# }}}
+
+# Evaluate Spencer's equation of time in minutes from an annual day angle.
+# solar__spencer_equation_of_time {{{
+solar__spencer_equation_of_time <- function(day_angle) {
+    229.18 *
+        (0.000075 +
+            0.001868 * cos(day_angle) -
+            0.032077 * sin(day_angle) -
+            0.014615 * cos(2 * day_angle) -
+            0.040849 * sin(2 * day_angle))
+}
+# }}}
+
+# Calculate cosine of solar zenith from latitude, declination, and hour angle,
+# all expressed in radians, without applying a daylight or horizon policy.
+# solar__cos_zenith {{{
+solar__cos_zenith <- function(latitude, declination, hour_angle) {
+    sin(latitude) *
+        sin(declination) +
+        cos(latitude) * cos(declination) * cos(hour_angle)
+}
+# }}}
+
+# Preserve the baseline diffuse fraction after a method changes GHI. Zero-GHI
+# hours remain fully diffuse so no beam component is synthesized from darkness.
+# radiation__preserved_diffuse {{{
+radiation__preserved_diffuse <- function(data_epw, ghi) {
+    baseline_ghi <- pmax(
+        0,
+        as.numeric(data_epw[["global_horizontal_radiation"]])
+    )
+    baseline_dhi <- pmax(
+        0,
+        as.numeric(data_epw[["diffuse_horizontal_radiation"]])
+    )
+    fraction <- ifelse(
+        baseline_ghi > .Machine$double.eps,
+        pmin(1, baseline_dhi / baseline_ghi),
+        1
+    )
+    pmin(ghi, pmax(0, as.numeric(ghi) * fraction))
+}
+# }}}
 
 # The shared EPW physical layer separates method-defined target states from
 # field derivation, closure, bounding, and diagnostics applied to those states.
@@ -880,15 +941,6 @@ epwphys__inconsistency_state <- function(weather) {
 }
 # }}}
 
-# Count humidity inconsistencies through the shared row-level diagnostic so
-# existing callers retain the established scalar correction contract.
-# epwphys__humidity_inconsistent {{{
-epwphys__humidity_inconsistent <- function(weather) {
-    state <- epwphys__inconsistency_state(weather)
-    as.integer(sum(state$humidity))
-}
-# }}}
-
 # Convert eastward and northward wind components to scalar speed and the
 # meteorological direction from which the wind originates.
 # epwphys__wind_from_components {{{
@@ -1321,59 +1373,175 @@ solar__epw_interval_geometry <- function(
         )
     }
 
-    minute_midpoint <- (seq_len(60L) - 0.5) / 60
-    clock_hour <- outer(as.numeric(data$hour) - 1, rep(1, 60L)) +
-        matrix(rep(minute_midpoint, each = n), nrow = n)
-    day_of_year <- as.integer(format(
-        as.Date(sprintf(
-            "%04d-%02d-%02d",
-            as.integer(data$year),
-            as.integer(data$month),
-            as.integer(data$day)
-        )),
-        "%j"
-    ))
-    day_matrix <- matrix(rep(day_of_year, 60L), nrow = n)
+    year_i <- as.integer(data$year)
+    month_i <- as.integer(data$month)
+    day_i <- as.integer(data$day)
+    hour_num <- as.numeric(data$hour)
+
+    # Deduplicate (year, month, day, hour) before minute-midpoint integration so
+    # stacked multi-case EPW tables evaluate at most one calendar year instead
+    # of allocating N x 60 dense matrices across every case.
+    fast_key <- !anyNA(year_i) &&
+        !anyNA(month_i) &&
+        !anyNA(day_i) &&
+        !anyNA(hour_num) &&
+        min(year_i) >= 0L &&
+        max(year_i) <= 9999L &&
+        min(month_i) >= 1L &&
+        max(month_i) <= 12L &&
+        min(day_i) >= 1L &&
+        max(day_i) <= 31L
+    if (fast_key) {
+        hour_i <- as.integer(hour_num)
+        fast_key <- all(hour_i == hour_num) &&
+            min(hour_i) >= 0L &&
+            max(hour_i) <= 24L
+    }
+
+    if (fast_key) {
+        key <- ((year_i * 13L + month_i) * 32L + day_i) * 25L + hour_i
+    } else {
+        key <- sprintf("%s\r%s\r%s\r%.17g", year_i, month_i, day_i, hour_num)
+    }
+    uniq_pos <- which(!duplicated(key))
+    m <- length(uniq_pos)
+    expand_needed <- m < n
+    back_idx <- if (expand_needed) {
+        match(key, key[uniq_pos])
+    } else {
+        NULL
+    }
+
+    u_year <- year_i[uniq_pos]
+    u_month <- month_i[uniq_pos]
+    u_day <- day_i[uniq_pos]
+    u_hour <- hour_num[uniq_pos]
+
+    # Compute day-of-year arithmetically for valid Gregorian dates and fall back
+    # to as.Date() when any date is missing or outside calendar bounds.
+    regular_date <- !anyNA(u_year) &&
+        !anyNA(u_month) &&
+        !anyNA(u_day) &&
+        min(u_year) >= 1L &&
+        max(u_year) <= 9999L &&
+        min(u_month) >= 1L &&
+        max(u_month) <= 12L
+    if (regular_date) {
+        leap <- u_year %% 4L == 0L &
+            (u_year %% 100L != 0L | u_year %% 400L == 0L)
+        month_days <- c(
+            31L,
+            28L,
+            31L,
+            30L,
+            31L,
+            30L,
+            31L,
+            31L,
+            30L,
+            31L,
+            30L,
+            31L
+        )
+        regular_date <- all(
+            u_day >= 1L & u_day <= month_days[u_month] + (u_month == 2L & leap)
+        )
+    }
+    day_of_year <- if (regular_date) {
+        month_start <- c(
+            0L,
+            31L,
+            59L,
+            90L,
+            120L,
+            151L,
+            181L,
+            212L,
+            243L,
+            273L,
+            304L,
+            334L
+        )
+        month_start[u_month] + u_day + as.integer(u_month > 2L & leap)
+    } else {
+        as.integer(format(
+            as.Date(sprintf("%04d-%02d-%02d", u_year, u_month, u_day)),
+            "%j"
+        ))
+    }
 
     # Spencer's Fourier series supplies Earth-Sun distance, declination, and
     # equation of time at every minute midpoint without external dependencies.
-    gamma <- 2 * pi / 365 * (day_matrix - 1 + (clock_hour - 12) / 24)
-    eccentricity <- 1.000110 +
-        0.034221 * cos(gamma) +
-        0.001280 * sin(gamma) +
-        0.000719 * cos(2 * gamma) +
-        0.000077 * sin(2 * gamma)
-    declination <- solar__spencer_declination(gamma)
-    equation_of_time <- solar__spencer_equation_of_time(gamma)
-    apparent_solar_minutes <- clock_hour *
-        60 +
-        4 * (longitude - 15 * timezone) +
-        equation_of_time
-    hour_angle <- solar__radians(apparent_solar_minutes / 4 - 180)
+    minute_midpoint <- (seq_len(60L) - 0.5) / 60
+    base_hour <- u_hour - 1
+    day_minus_1 <- day_of_year - 1
+    two_pi_365 <- 2 * pi / 365
+    lon_tz_offset <- 4 * (longitude - 15 * timezone)
     latitude_radian <- solar__radians(latitude)
-    cos_zenith <- solar__cos_zenith(
-        latitude_radian,
-        declination,
-        hour_angle
-    )
-    daylight <- cos_zenith > 0
-    extraterrestrial_direct <- solar_constant * eccentricity
 
-    horizontal <- rowSums(extraterrestrial_direct * pmax(cos_zenith, 0)) / 60
-    direct_normal <- rowSums(extraterrestrial_direct * daylight) / 60
-    projection <- ifelse(
+    horizontal_sum <- numeric(m)
+    direct_normal_sum <- numeric(m)
+    apparent_sum <- numeric(m)
+
+    for (k in seq_len(60L)) {
+        clock_hour <- base_hour + minute_midpoint[[k]]
+        gamma <- two_pi_365 * (day_minus_1 + (clock_hour - 12) / 24)
+        eccentricity <- 1.000110 +
+            0.034221 * cos(gamma) +
+            0.001280 * sin(gamma) +
+            0.000719 * cos(2 * gamma) +
+            0.000077 * sin(2 * gamma)
+        declination <- solar__spencer_declination(gamma)
+        equation_of_time <- solar__spencer_equation_of_time(gamma)
+        apparent_solar_minutes <- clock_hour *
+            60 +
+            lon_tz_offset +
+            equation_of_time
+        hour_angle <- solar__radians(apparent_solar_minutes / 4 - 180)
+        cos_zenith <- solar__cos_zenith(
+            latitude_radian,
+            declination,
+            hour_angle
+        )
+        extraterrestrial_direct <- solar_constant * eccentricity
+        horizontal_sum <- horizontal_sum +
+            extraterrestrial_direct * pmax(cos_zenith, 0)
+        direct_normal_sum <- direct_normal_sum +
+            extraterrestrial_direct * (cos_zenith > 0)
+        apparent_sum <- apparent_sum + apparent_solar_minutes
+    }
+
+    horizontal <- horizontal_sum / 60
+    direct_normal <- direct_normal_sum / 60
+    projection <- data.table::fifelse(
         direct_normal > .Machine$double.eps,
         horizontal / direct_normal,
         0
     )
-    apparent_hour <- rowMeans(apparent_solar_minutes) / 60
+    apparent_hour <- (apparent_sum / 60) / 60
     apparent_hour <- apparent_hour %% 24
+
+    ext_hor <- pmax(0, horizontal)
+    ext_dni <- pmax(0, direct_normal)
+    eff_proj <- pmin(1, pmax(0, projection))
+    zenith <- acos(pmin(1, pmax(-1, projection)))
+    altitude <- asin(pmin(1, pmax(-1, projection))) * 180 / pi
+
+    if (expand_needed) {
+        ext_hor <- ext_hor[back_idx]
+        ext_dni <- ext_dni[back_idx]
+        eff_proj <- eff_proj[back_idx]
+        zenith <- zenith[back_idx]
+        altitude <- altitude[back_idx]
+        apparent_hour <- apparent_hour[back_idx]
+    }
+
     data.table::data.table(
-        extraterrestrial_horizontal_radiation = pmax(0, horizontal),
-        extraterrestrial_direct_normal_radiation = pmax(0, direct_normal),
-        effective_solar_projection = pmin(1, pmax(0, projection)),
-        solar_zenith = acos(pmin(1, pmax(-1, projection))),
-        solar_altitude = asin(pmin(1, pmax(-1, projection))) * 180 / pi,
+        extraterrestrial_horizontal_radiation = ext_hor,
+        extraterrestrial_direct_normal_radiation = ext_dni,
+        effective_solar_projection = eff_proj,
+        solar_zenith = zenith,
+        solar_altitude = altitude,
         apparent_solar_time = apparent_hour
     )
 }
