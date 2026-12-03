@@ -53,7 +53,7 @@ radiation__preserved_diffuse <- function(data_epw, ghi) {
         0,
         as.numeric(data_epw[["diffuse_horizontal_radiation"]])
     )
-    fraction <- ifelse(
+    fraction <- data.table::fifelse(
         baseline_ghi > .Machine$double.eps,
         pmin(1, baseline_dhi / baseline_ghi),
         1
@@ -623,7 +623,7 @@ epwphys__opaque_sky_cover <- function(
     checkmate::assert_flag(integer)
     lengths <- c(length(total), length(baseline_total), length(baseline_opaque))
     if (
-        length(unique(lengths)) != 1L ||
+        collapse::fnunique(lengths) != 1L ||
             any(is.infinite(c(total, baseline_total, baseline_opaque))) ||
             any(is.nan(c(total, baseline_total, baseline_opaque)))
     ) {
@@ -663,11 +663,11 @@ epwphys__close_specific_humidity <- function(
     pressure <- as.numeric(pressure)
     target <- as.numeric(target_specific_humidity)
     if (
-        length(unique(c(
+        collapse::fnunique(c(
             length(temperature),
             length(pressure),
             length(target)
-        ))) !=
+        )) !=
             1L
     ) {
         cli::cli_abort(
@@ -865,7 +865,7 @@ epwphys__close_shortwave <- function(
         projection <= .Machine$double.eps
     beam_horizontal[no_projection] <- 0
     closed_diffuse <- global - beam_horizontal
-    direct <- ifelse(
+    direct <- data.table::fifelse(
         no_projection,
         0,
         beam_horizontal / projection
@@ -1288,35 +1288,57 @@ epwphys__apply_groups <- function(
     weather <- data.table::as.data.table(data.table::copy(weather))
     checkmate::assert_subset(group_columns, names(weather))
     checkmate::assert_count(expected_rows, positive = TRUE, null.ok = TRUE)
+    n <- nrow(weather)
+    if (!n) {
+        return(list(weather = weather[], results = list()))
+    }
+    if (!length(group_columns)) {
+        if (!is.null(expected_rows) && n != expected_rows) {
+            cli::cli_abort(
+                "EPW physical case contains {n} rows; expected {expected_rows}."
+            )
+        }
+        res <- epwphys__apply(
+            EpwPhysicalRequest(template = weather),
+            policy
+        )
+        return(list(weather = res@weather, results = list(res)))
+    }
+    g <- collapse::GRP(
+        collapse::get_vars(weather, group_columns),
+        sort = FALSE,
+        return.groups = FALSE,
+        return.order = FALSE
+    )
+    if (g$N.groups == 1L) {
+        if (!is.null(expected_rows) && n != expected_rows) {
+            cli::cli_abort(
+                "EPW physical case contains {n} rows; expected {expected_rows}."
+            )
+        }
+        res <- epwphys__apply(
+            EpwPhysicalRequest(template = weather),
+            policy
+        )
+        return(list(weather = res@weather, results = list(res)))
+    }
     data.table::set(
         weather,
         j = ".epwphys_order",
-        value = seq_len(nrow(weather))
+        value = seq_len(n)
     )
-    indices <- if (length(group_columns)) {
-        # Use an explicit character-column selection so package checks do not
-        # depend on data.table's `..` lookup in this internal adapter.
-        interaction(
-            lapply(weather[, group_columns, with = FALSE], function(value) {
-                value <- as.character(value)
-                value[is.na(value)] <- "<NA>"
-                value
-            }),
-            drop = TRUE,
-            lex.order = TRUE
-        )
-    } else {
-        factor(rep.int("case", nrow(weather)))
-    }
-    rows <- split(seq_len(nrow(weather)), indices)
+    rows <- collapse::gsplit(seq_len(n), g, use.g.names = FALSE)
     results <- lapply(rows, function(index) {
         if (!is.null(expected_rows) && length(index) != expected_rows) {
             cli::cli_abort(
                 "EPW physical case contains {length(index)} rows; expected {expected_rows}."
             )
         }
+        subset_dt <- collapse::ss(weather, index, check = FALSE) |>
+            data.table::copy() |>
+            data.table::setDT()
         epwphys__apply(
-            EpwPhysicalRequest(template = weather[index]),
+            EpwPhysicalRequest(template = subset_dt),
             policy
         )
     })
@@ -1398,16 +1420,22 @@ solar__epw_interval_geometry <- function(
             max(hour_i) <= 24L
     }
 
-    if (fast_key) {
-        key <- ((year_i * 13L + month_i) * 32L + day_i) * 25L + hour_i
+    key_input <- if (fast_key) {
+        ((year_i * 13L + month_i) * 32L + day_i) * 25L + hour_i
     } else {
-        key <- sprintf("%s\r%s\r%s\r%.17g", year_i, month_i, day_i, hour_num)
+        list(year_i, month_i, day_i, hour_num)
     }
-    uniq_pos <- which(!duplicated(key))
-    m <- length(uniq_pos)
+    g_key <- collapse::GRP(
+        key_input,
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    uniq_pos <- g_key$group.starts
+    m <- g_key$N.groups
     expand_needed <- m < n
     back_idx <- if (expand_needed) {
-        match(key, key[uniq_pos])
+        g_key$group.id
     } else {
         NULL
     }

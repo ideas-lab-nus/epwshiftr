@@ -425,22 +425,50 @@ era__canonical_hourly <- function(raw, variables, step_seconds = 3600) {
             data.table::set(data, j = "utc_time", value = data$utc_time - 3600)
         }
         data.table::setnames(data, "value", variable)
-        data[, c("utc_time", variable), with = FALSE]
+        collapse::get_vars(data, c("utc_time", variable))
     })
     names(converted) <- names(raw)
-    common <- Reduce(
-        function(left, right) {
-            merge(
-                left,
-                right,
-                by = "utc_time",
-                all = FALSE,
-                sort = TRUE,
-                suffixes = c("", ".source")
+    common <- if (length(converted) == 1L) {
+        data.table::copy(converted[[1L]]) |> data.table::setDT()
+    } else if (
+        !collapse::any_duplicated(converted[[1L]]$utc_time) &&
+            all(vapply(
+                converted[-1L],
+                function(d) identical(d$utc_time, converted[[1L]]$utc_time),
+                logical(1L)
+            ))
+    ) {
+        out_dt <- do.call(
+            collapse::add_vars,
+            c(
+                list(converted[[1L]]),
+                unname(lapply(converted[-1L], collapse::get_vars, 2L))
             )
-        },
-        converted
-    )
+        ) |>
+            data.table::copy() |>
+            data.table::setDT()
+        data.table::setorderv(out_dt, "utc_time")
+        out_dt
+    } else {
+        out_dt <- Reduce(
+            function(left, right) {
+                collapse::join(
+                    left,
+                    right,
+                    on = "utc_time",
+                    how = "inner",
+                    multiple = TRUE,
+                    sort = FALSE,
+                    verbose = 0L
+                )
+            },
+            converted
+        ) |>
+            data.table::copy() |>
+            data.table::setDT()
+        data.table::setorderv(out_dt, "utc_time")
+        out_dt
+    }
     if (!nrow(common)) {
         cli::cli_abort("ERA source fields have no common timestamps.")
     }
@@ -466,14 +494,16 @@ era__canonical_hourly <- function(raw, variables, step_seconds = 3600) {
     }
 
     if ("hurs" %in% variables) {
-        common[,
-            hurs := 100 *
-                exp(
-                    epwphys__psychro_ln_pws(tdps - 273.15) -
-                        epwphys__psychro_ln_pws(tas - 273.15)
-                )
-        ]
-        common[, hurs := pmin(100, pmax(0, hurs))]
+        relative_hurs <- 100 *
+            exp(
+                epwphys__psychro_ln_pws(common$tdps - 273.15) -
+                    epwphys__psychro_ln_pws(common$tas - 273.15)
+            )
+        data.table::set(
+            common,
+            j = "hurs",
+            value = pmin(100, pmax(0, relative_hurs))
+        )
     }
     if ("huss" %in% variables) {
         relative <- 100 *
@@ -481,20 +511,26 @@ era__canonical_hourly <- function(raw, variables, step_seconds = 3600) {
                 epwphys__psychro_ln_pws(common$tdps - 273.15) -
                     epwphys__psychro_ln_pws(common$tas - 273.15)
             )
-        common[,
-            huss := epwphys__huss_from_rh_si(
-                tas - 273.15,
+        data.table::set(
+            common,
+            j = "huss",
+            value = epwphys__huss_from_rh_si(
+                common$tas - 273.15,
                 relative,
-                ps
+                common$ps
             )
-        ]
+        )
     }
     if ("sfcWind" %in% variables) {
-        common[, sfcWind := sqrt(uas^2 + vas^2)]
+        data.table::set(
+            common,
+            j = "sfcWind",
+            value = sqrt(common$uas^2 + common$vas^2)
+        )
     }
     # Daily extrema are derived later from the hourly temperature field.
     for (variable in intersect(c("tasmin", "tasmax"), variables)) {
-        common[[variable]] <- common$tas
+        data.table::set(common, j = variable, value = common$tas)
     }
     missing <- setdiff(variables, names(common))
     if (length(missing)) {
@@ -503,7 +539,9 @@ era__canonical_hourly <- function(raw, variables, step_seconds = 3600) {
         )
     }
     list(
-        data = common[, c("utc_time", variables), with = FALSE],
+        data = collapse::get_vars(common, c("utc_time", variables)) |>
+            data.table::copy() |>
+            data.table::setDT(),
         grid = list(
             lon = grid_lon,
             lat = grid_lat,
@@ -574,97 +612,115 @@ era__aggregate_variable <- function(
 ) {
     specification <- era__frequency_kind(frequency)
     local_seconds <- as.numeric(data$utc_time) + timezone * 3600
-    local_time <- as.POSIXct(local_seconds, origin = "1970-01-01", tz = "UTC")
     values <- data[[variable]]
-    table <- data.table::data.table(local_time = local_time, value = values)
-    aggregation <- if (identical(variable, "tasmin")) {
-        min
+    agg_fn <- if (identical(variable, "tasmin")) {
+        collapse::fmin
     } else if (identical(variable, "tasmax")) {
-        max
+        collapse::fmax
     } else {
-        mean
+        collapse::fmean
     }
 
-    if (identical(specification$kind, "subdaily")) {
-        hour <- as.POSIXlt(table$local_time, tz = "UTC")$hour
+    if (!length(local_seconds)) {
+        agg_sec <- numeric(0L)
+        agg_val <- numeric(0L)
+    } else if (identical(specification$kind, "subdaily")) {
         if (isTRUE(specification$point)) {
-            table <- table[hour %% specification$hours == 0L]
-            output <- table
+            hour <- as.integer((local_seconds %% 86400) %/% 3600)
+            keep_pt <- collapse::whichv(hour %% specification$hours, 0L)
+            agg_sec <- local_seconds[keep_pt]
+            agg_val <- values[keep_pt]
         } else {
             block_seconds <- specification$hours * 3600
-            table[, block := floor(as.numeric(local_time) / block_seconds)]
-            output <- table[,
-                .(
-                    local_time = as.POSIXct(
-                        min(as.numeric(local_time)),
-                        origin = "1970-01-01",
-                        tz = "UTC"
-                    ),
-                    value = aggregation(value, na.rm = TRUE)
-                ),
-                by = block
-            ]
-            output[, block := NULL]
+            block <- floor(local_seconds / block_seconds)
+            g <- collapse::GRP(
+                block,
+                sort = TRUE,
+                return.groups = FALSE,
+                return.order = FALSE
+            )
+            agg_sec <- collapse::fmin(
+                local_seconds,
+                g,
+                use.g.names = FALSE,
+                na.rm = FALSE
+            )
+            agg_val <- agg_fn(values, g, use.g.names = FALSE, na.rm = TRUE)
         }
     } else if (identical(specification$kind, "day")) {
-        table[, date := as.Date(local_time, tz = "UTC")]
-        output <- table[,
-            .(
-                local_time = as.POSIXct(
-                    paste(date[[1L]], "12:00:00"),
-                    tz = "UTC"
-                ),
-                value = aggregation(value, na.rm = TRUE)
-            ),
-            by = date
-        ]
-        output[, date := NULL]
+        day_id <- as.integer(floor(local_seconds / 86400))
+        g <- collapse::GRP(
+            day_id,
+            sort = TRUE,
+            return.groups = TRUE,
+            return.order = FALSE
+        )
+        agg_sec <- as.numeric(g$groups[[1L]]) * 86400 + 43200
+        agg_val <- agg_fn(values, g, use.g.names = FALSE, na.rm = TRUE)
     } else {
-        fields <- as.POSIXlt(table$local_time, tz = "UTC")
-        table[, `:=`(
-            year = fields$year + 1900L,
-            month = fields$mon + 1L
-        )]
-        output <- table[,
-            .(
-                local_time = as.POSIXct(
-                    sprintf("%04d-%02d-15 12:00:00", year[[1L]], month[[1L]]),
-                    tz = "UTC"
-                ),
-                value = aggregation(value, na.rm = TRUE)
-            ),
-            by = .(year, month)
-        ]
-        output[, c("year", "month") := NULL]
+        day_id <- as.integer(floor(local_seconds / 86400))
+        ym_parts <- cf_time_gregorian_offset2date(day_id + 719163L)
+        ym <- ym_parts$year * 12L + (ym_parts$month - 1L)
+        g <- collapse::GRP(
+            ym,
+            sort = TRUE,
+            return.groups = TRUE,
+            return.order = FALSE
+        )
+        ym_g <- g$groups[[1L]]
+        g_year <- ym_g %/% 12L
+        g_month <- ym_g %% 12L + 1L
+        agg_sec <- as.numeric(
+            cf_time_gregorian_date2offset(list(
+                year = g_year,
+                month = g_month,
+                day = rep.int(15L, length(g_year))
+            )) -
+                719163L
+        ) *
+            86400 +
+            43200
+        agg_val <- agg_fn(values, g, use.g.names = FALSE, na.rm = TRUE)
     }
-    year <- as.POSIXlt(output$local_time, tz = "UTC")$year + 1900L
-    output <- output[year %in% years & is.finite(value)]
-    fields <- as.POSIXlt(output$local_time, tz = "UTC")
-    calendar_fields <- data.frame(
+
+    if (length(agg_sec)) {
+        agg_year <- cf_time_gregorian_offset2date(
+            as.integer(floor(agg_sec / 86400)) + 719163L
+        )$year
+        keep <- agg_year %iin% as.integer(years)
+        keep <- keep[is.finite(agg_val[keep])]
+        agg_sec <- agg_sec[keep]
+        agg_val <- agg_val[keep]
+    }
+    output_time <- as.POSIXct(agg_sec, origin = "1970-01-01", tz = "UTC")
+    fields <- as.POSIXlt(output_time, tz = "UTC")
+    calendar_fields <- collapse::qDF(list(
         year = fields$year + 1900L,
         month = fields$mon + 1L,
         day = fields$mday,
         hour = fields$hour,
         minute = fields$min,
         second = fields$sec
-    )
+    ))
     coordinates <- cf_time__coordinates(calendar_fields, "standard")
-    output[, `:=`(
-        variable_id = variable,
-        frequency = specification$label,
-        time = local_time,
-        lon = lon,
-        lat = lat,
-        units = era5__variable_manifest()[
-            variable_id == variable,
-            units
-        ][[1L]],
-        time_basis = "epw_local_standard",
-        utc_offset_hours = timezone
-    )]
-    output[, local_time := NULL]
+    n_out <- length(output_time)
+    unit_val <- era5__variable_manifest()[
+        variable_id == variable,
+        units
+    ][[1L]]
+    output <- data.table::data.table(
+        variable_id = rep.int(variable, n_out),
+        frequency = rep.int(specification$label, n_out),
+        time = output_time,
+        lon = rep.int(lon, n_out),
+        lat = rep.int(lat, n_out),
+        units = rep.int(unit_val, n_out),
+        time_basis = rep.int("epw_local_standard", n_out),
+        utc_offset_hours = rep.int(timezone, n_out),
+        value = as.numeric(agg_val)
+    )
     for (name in names(coordinates)) {
-        output[[name]] <- coordinates[[name]]
+        data.table::set(output, j = name, value = coordinates[[name]])
     }
     data.table::setcolorder(
         output,

@@ -410,16 +410,19 @@ era_epw__normalize <- function(bundle) {
             "Local ERA5 data is missing required fields or unit declarations."
         )
     }
-    data <- data.table::as.data.table(data.table::copy(bundle$data))[,
-        required,
-        with = FALSE
-    ]
+    data <- collapse::get_vars(bundle$data, required) |>
+        data.table::copy() |>
+        data.table::as.data.table()
+    if (!inherits(data$utc_time, "POSIXct") || anyNA(data$utc_time)) {
+        cli::cli_abort(
+            "ERA5 validity times must be unique ordered UTC whole hours."
+        )
+    }
+    utc_sec <- as.numeric(data$utc_time)
     if (
-        !inherits(data$utc_time, "POSIXct") ||
-            anyNA(data$utc_time) ||
-            anyDuplicated(data$utc_time) ||
-            is.unsorted(data$utc_time) ||
-            any(as.numeric(data$utc_time) %% 3600 != 0)
+        collapse::any_duplicated(utc_sec) ||
+            is.unsorted(utc_sec) ||
+            any(utc_sec %% 3600 != 0)
     ) {
         cli::cli_abort(
             "ERA5 validity times must be unique ordered UTC whole hours."
@@ -431,16 +434,15 @@ era_epw__normalize <- function(bundle) {
         data,
         j = "utc_time",
         value = as.POSIXct(
-            as.numeric(data$utc_time),
+            utc_sec,
             origin = "1970-01-01",
             tz = "UTC"
         )
     )
     # Retain the actual input representation, not just its converted values:
     # changing units or the preprocessing provenance invalidates reuse.
-    native <- lapply(data, function(x) {
-        if (inherits(x, "POSIXct")) as.numeric(x) else x
-    })
+    native <- as.list(data)
+    native$utc_time <- utc_sec
     provenance <- if (is.null(bundle$provenance)) {
         NULL
     } else {
@@ -508,9 +510,8 @@ era_epw__normalize <- function(bundle) {
         }
         data.table::set(data, j = v, value = res$value)
     }
-    plain <- lapply(data, function(x) {
-        if (inherits(x, "POSIXct")) as.numeric(x) else x
-    })
+    plain <- as.list(data)
+    plain$utc_time <- utc_sec
     list(
         data = data,
         grid = grid,
@@ -801,20 +802,36 @@ era_epw__align_local <- function(data, calendar) {
     time <- as.numeric(calendar$utc_time)
     lower <- floor(time / 3600) * 3600
     weight <- (time - lower) / 3600
-    upper <- lower + data.table::fifelse(weight == 0, 0, 3600)
-    i <- match(lower, as.numeric(data$utc_time))
-    j <- match(upper, as.numeric(data$utc_time))
-    missing <- is.na(i) | is.na(j)
-    if (any(missing)) {
+    has_fractional <- any(weight != 0)
+    upper <- if (has_fractional) {
+        lower + data.table::fifelse(weight == 0, 0, 3600)
+    } else {
+        lower
+    }
+    utc_sec <- as.numeric(data$utc_time)
+    i <- collapse::fmatch(lower, utc_sec)
+    j <- if (has_fractional) collapse::fmatch(upper, utc_sec) else i
+    if (anyNA(i) || (has_fractional && anyNA(j))) {
+        missing <- is.na(i) | is.na(j)
         cli::cli_abort(
             "Missing {sum(missing)} required UTC hour(s) for local calendar."
         )
     }
-    era_epw__validate_hours(data[unique(c(i, j))])
-    aligned <- data.table::copy(data[i])
-    if (any(weight != 0)) {
+    val_idx <- if (has_fractional) {
+        collapse::funique(c(i, j))
+    } else {
+        collapse::funique(i)
+    }
+    era_epw__validate_hours(collapse::ss(data, val_idx, check = FALSE))
+    aligned <- collapse::ss(data, i, check = FALSE) |>
+        data.table::copy() |>
+        data.table::setDT()
+    if (has_fractional) {
+        w1 <- 1 - weight
         interpolate <- function(value) {
-            value[i] * (1 - weight) + value[j] * weight
+            collapse::ss(value, i, check = FALSE) *
+                w1 +
+                collapse::ss(value, j, check = FALSE) * weight
         }
         for (variable in setdiff(ERA_EPW_VARIABLES, "tdps")) {
             data.table::set(
@@ -828,7 +845,10 @@ era_epw__align_local <- function(data, calendar) {
         dewpoint <- (17.502 * 273.16 - q * 32.19) / (17.502 - q)
         # Exact saturation states retain Td=T; this removes inversion roundoff
         # only when the primary vapour pressure equals saturation exactly.
-        saturated <- which(vapour == era_epw__water_pressure(aligned$tas))
+        saturated <- collapse::whichv(
+            vapour == era_epw__water_pressure(aligned$tas),
+            TRUE
+        )
         dewpoint[saturated] <- aligned$tas[saturated]
         data.table::set(aligned, j = "tdps", value = dewpoint)
     }
@@ -854,13 +874,20 @@ era_epw__annual <- function(input, site, year, leap_day, precipitation) {
     calendar <- era_epw__calendar(year, site$timezone, leap_day)
     aligned <- era_epw__align_local(input$data, calendar)
     all <- aligned$data
-    omitted <- all[!calendar$retained]
-    data <- all[calendar$retained]
-    weather <- calendar[
-        which(calendar$retained),
+    keep_idx <- collapse::whichv(calendar$retained, TRUE)
+    omit_idx <- collapse::whichv(calendar$retained, FALSE)
+    omitted <- collapse::ss(all, omit_idx, check = FALSE) |>
+        data.table::copy() |>
+        data.table::setDT()
+    data <- collapse::ss(all, keep_idx, check = FALSE)
+    weather <- collapse::ss(
+        calendar,
+        keep_idx,
         c("year", "month", "day", "hour", "minute"),
-        with = FALSE
-    ]
+        check = FALSE
+    ) |>
+        data.table::copy() |>
+        data.table::setDT()
     for (field in setdiff(EPW_FILE_COLUMNS, names(weather))) {
         spec <- EPW_FILE_FIELD_SPECS[[field]]
         missing_value <- if (field == "data_source") {
@@ -993,8 +1020,9 @@ era_epw__annual <- function(input, site, year, leap_day, precipitation) {
         ),
         source_precipitation_water_equivalent_mm = data$pr
     )
+    data.table::setcolorder(weather, EPW_FILE_COLUMNS)
     list(
-        weather = weather[, EPW_FILE_COLUMNS, with = FALSE],
+        weather = weather[],
         diagnostics = diagnostics,
         omitted = omitted,
         fields = era_epw__fields(precipitation),

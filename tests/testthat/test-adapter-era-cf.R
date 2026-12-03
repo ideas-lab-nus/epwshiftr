@@ -339,4 +339,129 @@ test_that("era__convert_source requires explicit step_seconds and unit metadata 
     )
 })
 
+test_that("era__aggregate_variable handles mon, 3hr, 3hrPt, tasmax, leap day, fractional tz, and all-NA/partial-NA", {
+    # Span Feb 28 - Mar 2 of leap year 2020 (plus Jan-Dec 2020 for mon check)
+    utc_time <- seq(
+        as.POSIXct("2020-02-28 00:00:00", tz = "UTC"),
+        as.POSIXct("2020-03-02 23:00:00", tz = "UTC"),
+        by = 3600
+    )
+    dt <- data.table::data.table(
+        utc_time = utc_time,
+        tas = 290 + seq_along(utc_time) * 0.1,
+        tasmax = 295 + seq_along(utc_time) * 0.2
+    )
+    dt$tas[25:48] <- NA_real_
+
+    daily_max <- era__aggregate_variable(
+        dt,
+        "tasmax",
+        "day",
+        timezone = -5.5,
+        years = 2020L,
+        lon = -75,
+        lat = 40
+    )
+    expect_true(any(daily_max$cf_month == 2L & daily_max$cf_day == 29L))
+
+    daily_na <- era__aggregate_variable(
+        dt,
+        "tas",
+        "day",
+        timezone = 0,
+        years = 2020L,
+        lon = 0,
+        lat = 0
+    )
+    # 2020-02-29 is all NA (rows 25:48), so it is filtered out by is.finite()
+    expect_false(any(daily_na$cf_month == 2L & daily_na$cf_day == 29L))
+
+    sub_3hr <- era__aggregate_variable(
+        dt,
+        "tasmax",
+        "3hr",
+        timezone = 0,
+        years = 2020L,
+        lon = 0,
+        lat = 0
+    )
+    expect_equal(sub_3hr$value[[1L]], max(dt$tasmax[1:3]))
+
+    sub_3hrpt <- era__aggregate_variable(
+        dt,
+        "tas",
+        "3hrPt",
+        timezone = 0,
+        years = 2020L,
+        lon = 0,
+        lat = 0
+    )
+    expect_equal(sub_3hrpt$value[[1L]], dt$tas[[1L]])
+
+    mon <- era__aggregate_variable(
+        dt,
+        "tasmax",
+        "mon",
+        timezone = 0,
+        years = 2020L,
+        lon = 0,
+        lat = 0
+    )
+    expect_identical(sort(unique(mon$cf_month)), c(2L, 3L))
+})
+
+test_that("era__canonical_hourly inner-joins partial overlaps cleanly", {
+    t1 <- as.POSIXct("2020-01-01 00:00:00", tz = "UTC") + c(0, 3600, 7200)
+    t2 <- as.POSIXct("2020-01-01 00:00:00", tz = "UTC") + c(3600, 7200, 10800)
+    mk <- function(tm, val, u) {
+        list(
+            data = data.table::data.table(
+                utc_time = tm,
+                grid_lon = 100,
+                grid_lat = 1,
+                grid_distance_km = 0,
+                value = val
+            ),
+            units = u,
+            step_seconds = 3600
+        )
+    }
+    raw <- list(
+        tas = mk(t1, c(290, 291, 292), "K"),
+        ps = mk(t2, c(101000, 101100, 101200), "Pa")
+    )
+    out <- era__canonical_hourly(raw, c("tas", "ps"))
+    expect_identical(
+        out$data$utc_time,
+        as.POSIXct(c("2020-01-01 01:00:00", "2020-01-01 02:00:00"), tz = "UTC")
+    )
+    expect_equal(out$data$tas, c(291, 292))
+    expect_equal(out$data$ps, c(101000, 101100))
+})
+
+test_that("era__canonical_hourly falls back to Cartesian join when identical utc_time has duplicates", {
+    t_dup <- as.POSIXct("2020-01-01 00:00:00", tz = "UTC") + c(0, 0, 3600)
+    mk <- function(tm, val, u) {
+        list(
+            data = data.table::data.table(
+                utc_time = tm,
+                grid_lon = 100,
+                grid_lat = 1,
+                grid_dist_km = 0,
+                value = val
+            ),
+            units = u,
+            step_seconds = 3600
+        )
+    }
+    raw <- list(
+        tas = mk(t_dup, c(290, 295, 291), "K"),
+        ps = mk(t_dup, c(101000, 101500, 101100), "Pa")
+    )
+    out <- era__canonical_hourly(raw, c("tas", "ps"))
+    expect_identical(nrow(out$data), 5L)
+    expect_equal(out$data$tas, c(290, 290, 295, 295, 291))
+    expect_equal(out$data$ps, c(101000, 101500, 101000, 101500, 101100))
+})
+
 # vim: fdm=marker :

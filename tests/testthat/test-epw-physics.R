@@ -393,4 +393,52 @@ test_that("grouped physical execution preserves case and row order", {
     expect_length(result$results, 2L)
 })
 
+test_that("epwphys__apply_groups and solar__epw_interval_geometry handle 0-row, single-group, fractional hours, and NA dates", {
+    empty_weather <- epwphys_test__weather()[0L]
+    empty_weather[, case := character()]
+    empty_res <- epwphys__apply_groups(
+        empty_weather,
+        epwphys__policy("legacy_independent_fields"),
+        group_columns = "case",
+        expected_rows = 2L
+    )
+    expect_identical(nrow(empty_res$weather), 0L)
+    expect_identical(empty_res$results, list())
+
+    # Single-group fast path (N.groups == 1L with group_columns non-empty)
+    single_weather <- data.table::data.table(
+        case = "only",
+        epwphys_test__weather()
+    )
+    single_res <- epwphys__apply_groups(
+        single_weather,
+        epwphys__policy("legacy_independent_fields"),
+        group_columns = "case",
+        expected_rows = 2L
+    )
+    expect_identical(length(single_res$results), 1L)
+    expect_identical(single_res$weather$case, single_weather$case)
+
+    # solar__epw_interval_geometry 0-row
+    expect_identical(
+        nrow(solar__epw_interval_geometry(empty_weather, 1.37, 103.98, 8)),
+        0L
+    )
+
+    # Fractional hours & NA dates trigger !fast_key cleanly without crash
+    frac_tbl <- data.table::data.table(
+        year = c(2020L, 2020L, NA_integer_),
+        month = c(6L, 6L, 6L),
+        day = c(21L, 21L, 21L),
+        hour = c(12.5, 12.5, 12)
+    )
+    geom_frac <- solar__epw_interval_geometry(frac_tbl, 1.37, 103.98, 8)
+    expect_identical(nrow(geom_frac), 3L)
+    expect_identical(
+        geom_frac$solar_altitude[[1L]],
+        geom_frac$solar_altitude[[2L]]
+    )
+    expect_true(is.na(geom_frac$solar_altitude[[3L]]))
+})
+
 # vim: fdm=marker :

@@ -346,4 +346,65 @@ test_that("hourly kernel QDM rejects invalid numerical settings and retains subd
     )
 })
 
+test_that("hourly kernel QDM preserves chronological ordering for non-chronological and subset-of-months input", {
+    base <- kqdm_test__annual_values(2001L, "noleap")
+    obs <- kqdm_test__series("tas", 2001L, base)
+    hist <- kqdm_test__series("tas", 1991L, base)
+    fut <- kqdm_test__series("tas", 2061L, base + 2)
+
+    # Permute observed rows into reverse-month chronological order while keeping
+    # identical underlying samples: window pooling must sort indices chronologically
+    rev_idx <- rev(seq_len(nrow(obs)))
+    obs_perm <- obs[rev_idx, ]
+    res_ordered <- kqdm_test__execute("tas", obs, hist, fut)@values[[1L]]
+    res_perm <- kqdm_test__execute("tas", obs_perm, hist, fut)@values[[1L]]
+    expect_equal(res_perm@data$value, res_ordered@data$value, tolerance = 1e-12)
+
+    # Subset of months (e.g. Jan, Feb, Dec only -> 3 months)
+    keep_m <- obs$cf_month %in% c(1L, 2L, 12L)
+    res_sub <- kqdm_test__execute(
+        "tas",
+        obs[keep_m, ],
+        hist[keep_m, ],
+        fut[keep_m, ]
+    )@values[[1L]]
+    expect_identical(nrow(res_sub@data), sum(keep_m))
+    expect_true(all(is.finite(res_sub@data$value)))
+})
+
+test_that("kqdm__adjust_values handles 0-row model_future cleanly", {
+    mk_df <- function(n) {
+        data.frame(
+            variable_id = rep("tas", n),
+            cf_calendar = rep("noleap", n),
+            cf_year = rep(2000L, n),
+            cf_month = rep(1L, n),
+            cf_day = rep(1L, n),
+            cf_second_of_day = rep(0, n),
+            value = rep(290, n),
+            stringsAsFactors = FALSE
+        )
+    }
+    series0 <- list(
+        observed_reference = mk_df(10L),
+        model_historical = mk_df(10L),
+        model_future = mk_df(0L)
+    )
+    resolved <- kqdm__settings(stats::setNames(
+        list(signal__profiles(kqdm__profiles())$tas@settings),
+        "tas"
+    ))
+    out0 <- suppressWarnings(kqdm__adjust_values(series0, resolved))
+    expect_identical(out0$value, numeric(0))
+    expect_identical(nrow(out0$mapping$rows), 0L)
+    expect_identical(out0$diagnostics$clipped_values, 0L)
+    expect_identical(
+        out0$diagnostics$months,
+        list(
+            clipped_values = integer(),
+            maximum_bounds_correction = numeric()
+        )
+    )
+})
+
 # vim: fdm=marker :

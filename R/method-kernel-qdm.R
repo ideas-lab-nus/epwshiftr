@@ -206,7 +206,7 @@ kqdm__density_cdf <- function(values, resolved, label) {
             "Kernel-density Quantile Delta Mapping {.val {label}} has {sample_count} samples; at least {resolved$min_samples} are required."
         )
     }
-    if (length(unique(values)) < 2L) {
+    if (collapse::fnunique(values) < 2L) {
         cli::cli_abort(
             "Kernel-density Quantile Delta Mapping {.val {label}} requires at least two distinct values."
         )
@@ -246,7 +246,10 @@ kqdm__density_cdf <- function(values, resolved, label) {
         )
     }
     cumulative <- cumulative / total
-    inverse_index <- !duplicated(cumulative, fromLast = TRUE)
+    inverse_index <- c(
+        cumulative[-1L] != cumulative[-length(cumulative)],
+        TRUE
+    )
     if (sum(inverse_index) < 2L) {
         cli::cli_abort(
             "Kernel-density Quantile Delta Mapping produced fewer than two distinct CDF probabilities for {.val {label}}."
@@ -259,9 +262,9 @@ kqdm__density_cdf <- function(values, resolved, label) {
         inverse_x = estimate$x[inverse_index],
         summary = list(
             samples = sample_count,
-            sample_range = range(values),
+            sample_range = collapse::frange(values, na.rm = FALSE),
             bandwidth = bandwidth,
-            density_support = range(estimate$x)
+            density_support = collapse::frange(estimate$x, na.rm = FALSE)
         )
     )
 }
@@ -385,9 +388,10 @@ kqdm__adjust_values <- function(series, resolved) {
     observed <- series$observed_reference
     historical <- series$model_historical
     future <- series$model_future
-    adjusted <- rep.int(NA_real_, nrow(future))
-    diagnostics <- vector("list", length(unique(future[["cf_month"]])))
-    center_months <- sort(unique(future[["cf_month"]]))
+    n_future <- nrow(future)
+    adjusted <- collapse::alloc(NA_real_, n_future)
+    center_months <- collapse::funique(future[["cf_month"]], sort = TRUE)
+    diagnostics <- vector("list", length(center_months))
     fits <- vector("list", length(center_months))
     names(fits) <- as.character(center_months)
     # Row indices refer to the adjusted series in its original future order.
@@ -403,11 +407,10 @@ kqdm__adjust_values <- function(series, resolved) {
         ),
         names(future)
     )
-    mapping <- data.table::as.data.table(future)[,
-        coordinates,
-        with = FALSE
-    ]
-    data.table::set(mapping, j = "row_index", value = seq_len(nrow(future)))
+    mapping <- collapse::get_vars(future, coordinates) |>
+        data.table::copy() |>
+        data.table::setDT()
+    data.table::set(mapping, j = "row_index", value = seq_len(n_future))
     data.table::set(mapping, j = "input_value", value = future[["value"]])
     for (name in c(
         "probability",
@@ -415,24 +418,49 @@ kqdm__adjust_values <- function(series, resolved) {
         "historical_quantile",
         "change"
     )) {
-        data.table::set(mapping, j = name, value = rep(NA_real_, nrow(future)))
+        data.table::set(
+            mapping,
+            j = name,
+            value = collapse::alloc(NA_real_, n_future)
+        )
     }
     for (name in c("lower_tail", "upper_tail", "zero_denominator_used")) {
-        data.table::set(mapping, j = name, value = rep(FALSE, nrow(future)))
+        data.table::set(
+            mapping,
+            j = name,
+            value = collapse::alloc(FALSE, n_future)
+        )
     }
+
+    obs_idx_by_m <- collapse::gsplit(
+        seq_len(nrow(observed)),
+        factor(observed[["cf_month"]], levels = 1:12),
+        use.g.names = FALSE
+    )
+    hist_idx_by_m <- collapse::gsplit(
+        seq_len(nrow(historical)),
+        factor(historical[["cf_month"]], levels = 1:12),
+        use.g.names = FALSE
+    )
+    fut_idx_by_m <- collapse::gsplit(
+        seq_len(n_future),
+        factor(future[["cf_month"]], levels = 1:12),
+        use.g.names = FALSE
+    )
 
     for (month_index in seq_along(center_months)) {
         center_month <- center_months[[month_index]]
         window_months <- kqdm__window_months(center_month)
-        observed_values <- observed[["value"]][
-            observed[["cf_month"]] %in% window_months
-        ]
-        historical_values <- historical[["value"]][
-            historical[["cf_month"]] %in% window_months
-        ]
-        future_values <- future[["value"]][
-            future[["cf_month"]] %in% window_months
-        ]
+        obs_idx <- sort.int(unlist(obs_idx_by_m[window_months], FALSE, FALSE))
+        hist_idx <- sort.int(unlist(hist_idx_by_m[window_months], FALSE, FALSE))
+        fut_win_idx <- sort.int(unlist(
+            fut_idx_by_m[window_months],
+            FALSE,
+            FALSE
+        ))
+        observed_values <- observed[["value"]][obs_idx]
+        historical_values <- historical[["value"]][hist_idx]
+        future_values <- future[["value"]][fut_win_idx]
         observed_distribution <- kqdm__density_cdf(
             observed_values,
             resolved,
@@ -449,7 +477,7 @@ kqdm__adjust_values <- function(series, resolved) {
             sprintf("future-model month %d window", center_month)
         )
 
-        output_index <- which(future[["cf_month"]] == center_month)
+        output_index <- fut_idx_by_m[[center_month]]
         mapped <- kqdm__map_values(
             observed_distribution,
             historical_distribution,
@@ -516,23 +544,28 @@ kqdm__adjust_values <- function(series, resolved) {
         j = "bounds_correction",
         value = bounded - adjusted
     )
-    month_diagnostics <- do.call(rbind, diagnostics)
-    month_diagnostics$clipped_values <- vapply(
-        month_diagnostics$center_month,
-        function(center_month) {
-            index <- future[["cf_month"]] == center_month
-            sum(bounded[index] != adjusted[index])
-        },
-        integer(1L)
-    )
-    rownames(month_diagnostics) <- NULL
-    month_diagnostics$maximum_bounds_correction <- vapply(
-        month_diagnostics$center_month,
-        function(month) {
-            max(abs(mapping$bounds_correction[future[["cf_month"]] == month]))
-        },
-        numeric(1L)
-    )
+    if (length(diagnostics)) {
+        month_diagnostics <- collapse::rowbind(diagnostics)
+        fut_m_sorted <- collapse::qF(future[["cf_month"]], sort = TRUE)
+        month_diagnostics$clipped_values <- as.integer(collapse::fsum(
+            as.integer(bounded != adjusted),
+            fut_m_sorted,
+            use.g.names = FALSE,
+            na.rm = FALSE
+        ))
+        rownames(month_diagnostics) <- NULL
+        month_diagnostics$maximum_bounds_correction <- collapse::fmax(
+            abs(mapping$bounds_correction),
+            fut_m_sorted,
+            use.g.names = FALSE,
+            na.rm = FALSE
+        )
+    } else {
+        month_diagnostics <- list(
+            clipped_values = integer(),
+            maximum_bounds_correction = numeric()
+        )
+    }
     list(
         value = bounded,
         mapping = list(distributions = fits, rows = mapping),

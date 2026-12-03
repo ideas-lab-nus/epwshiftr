@@ -450,4 +450,78 @@ test_that("settings and input failures remain explicit", {
     )
 })
 
+test_that("ISIMIP3BASD handles 365-day full cycles, all_leap to 365, heavy ties, and all-NA prsnratio", {
+    # 2-year all_leap (366 days) with heavily tied precipitation quantiles
+    days_366 <- seq_len(732L)
+    obs <- signal_test__series(
+        "pr",
+        2000L,
+        ifelse(days_366 %% 5L == 0L, 1e-4, 0),
+        calendar = "all_leap"
+    )
+    hist <- signal_test__series(
+        "pr",
+        1990L,
+        ifelse(days_366 %% 4L == 0L, 0.8e-4, 0),
+        calendar = "all_leap"
+    )
+    fut <- signal_test__series(
+        "pr",
+        2060L,
+        ifelse(days_366 %% 4L == 0L, 1.2e-4, 0),
+        calendar = "all_leap"
+    )
+    res_pr <- signal_test__execute(
+        isimip__component(),
+        "pr",
+        obs,
+        hist,
+        fut
+    )@values[[1L]]
+    expect_identical(nrow(res_pr@data), 732L)
+    expect_true(all(is.finite(res_pr@data$value) & res_pr@data$value >= 0))
+
+    # Full 365-day production window on continuous tas (noleap -> 365 target days)
+    t_vals <- 290 + 3 * sin(2 * pi * seq_len(730L) / 365)
+    res_tas <- signal_test__execute(
+        isimip__component(),
+        "tas",
+        signal_test__series("tas", 2001L, t_vals, calendar = "noleap"),
+        signal_test__series("tas", 1991L, t_vals - 1, calendar = "noleap"),
+        signal_test__series("tas", 2061L, t_vals + 2, calendar = "noleap")
+    )@values[[1L]]
+    expect_identical(nrow(res_tas@data), 730L)
+    expect_true(all(is.finite(res_tas@data$value)))
+
+    # prsnratio constant/tied edge case
+    p_vals <- rep(0, 730L)
+    p_vals[c(10L, 40L)] <- 0.2
+    res_sn <- signal_test__execute(
+        isimip__component(),
+        "prsnratio",
+        signal_test__series(
+            "prsnratio",
+            2001L,
+            p_vals,
+            calendar = "noleap",
+            units = "1"
+        ),
+        signal_test__series(
+            "prsnratio",
+            1991L,
+            p_vals,
+            calendar = "noleap",
+            units = "1"
+        ),
+        signal_test__series(
+            "prsnratio",
+            2061L,
+            p_vals,
+            calendar = "noleap",
+            units = "1"
+        )
+    )@values[[1L]]
+    expect_true(all(res_sn@data$value >= 0 & res_sn@data$value <= 1))
+})
+
 # vim: fdm=marker :

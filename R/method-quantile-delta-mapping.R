@@ -270,9 +270,9 @@ qdm__map_value <- function(
         future_lower_tail = future_cdf$lower_tail,
         future_upper_tail = future_cdf$upper_tail,
         tied_observed_values = length(observed) -
-            length(unique(observed)),
+            collapse::fnunique(observed),
         tied_historical_values = length(historical) -
-            length(unique(historical)),
+            collapse::fnunique(historical),
         tied_future_values = future_cdf$tied_sample_values
     )
 }
@@ -372,51 +372,72 @@ qdm__adjust_values <- function(series, resolved, key, variable) {
     is_absolute <- identical(resolved$trend_preservation, "absolute")
     year_half_width <- resolved$future_window_years %/% 2L
 
+    obs_ord <- collapse::radixorder(observed_value)
+    obs_s_val <- observed_value[obs_ord]
+    obs_s_phase <- observed_phase[obs_ord]
+
+    hist_ord <- collapse::radixorder(historical_value)
+    hist_s_val <- historical_value[hist_ord]
+    hist_s_phase <- historical_phase[hist_ord]
+
+    fut_ord <- collapse::radixorder(future_value)
+    fut_s_val <- future_value[fut_ord]
+    fut_s_phase <- future_phase[fut_ord]
+    fut_s_years <- future_cf_year[fut_ord]
+
     if (is_full_cycle) {
         phase_groups <- list(seq_len(n_future))
         unique_phases <- future_phase[[1L]]
     } else {
-        unique_phases <- unique(future_phase)
-        phase_groups <- split(
-            seq_len(n_future),
-            match(future_phase, unique_phases)
+        phase_grp <- collapse::GRP(
+            future_phase,
+            sort = FALSE,
+            return.groups = TRUE,
+            return.order = FALSE
         )
+        unique_phases <- phase_grp$groups[[1L]]
+        phase_groups <- collapse::gsplit(
+            seq_len(n_future),
+            phase_grp,
+            use.g.names = FALSE
+        )
+        u_obs_phase <- collapse::funique(obs_s_phase)
+        obs_phase_id <- collapse::fmatch(obs_s_phase, u_obs_phase)
+        u_hist_phase <- collapse::funique(hist_s_phase)
+        hist_phase_id <- collapse::fmatch(hist_s_phase, u_hist_phase)
+        u_fut_phase <- collapse::funique(fut_s_phase)
+        fut_phase_id <- collapse::fmatch(fut_s_phase, u_fut_phase)
     }
 
     for (g in seq_along(phase_groups)) {
         idx_phase <- phase_groups[[g]]
         if (is_full_cycle) {
-            obs_vals <- observed_value
-            hist_vals <- historical_value
-            fs_vals <- future_value
-            fs_years <- future_cf_year
+            obs_sorted <- obs_s_val
+            hist_sorted <- hist_s_val
+            s_vals <- fut_s_val
+            s_years <- fut_s_years
         } else {
             center_phase <- unique_phases[[g]]
-            obs_window <- daily__phase_distance(observed_phase, center_phase) <=
-                half_width_tol
-            hist_window <- daily__phase_distance(
-                historical_phase,
-                center_phase
-            ) <=
-                half_width_tol
-            fut_season <- daily__phase_distance(future_phase, center_phase) <=
-                half_width_tol
-            obs_vals <- observed_value[obs_window]
-            hist_vals <- historical_value[hist_window]
-            fs_vals <- future_value[fut_season]
-            fs_years <- future_cf_year[fut_season]
+            obs_keep <- (daily__phase_distance(u_obs_phase, center_phase) <=
+                half_width_tol)[obs_phase_id]
+            hist_keep <- (daily__phase_distance(u_hist_phase, center_phase) <=
+                half_width_tol)[hist_phase_id]
+            fut_keep <- (daily__phase_distance(u_fut_phase, center_phase) <=
+                half_width_tol)[fut_phase_id]
+            obs_sorted <- obs_s_val[obs_keep]
+            hist_sorted <- hist_s_val[hist_keep]
+            s_vals <- fut_s_val[fut_keep]
+            s_years <- fut_s_years[fut_keep]
         }
 
-        n_obs <- length(obs_vals)
-        n_hist <- length(hist_vals)
+        n_obs <- length(obs_sorted)
+        n_hist <- length(hist_sorted)
         if (n_obs < resolved$min_samples || n_hist < resolved$min_samples) {
             cli::cli_abort(
                 "Quantile Delta Mapping future row {idx_phase[[1L]]} has fewer than {resolved$min_samples} observed, historical, or future values in its seasonal and future-period windows."
             )
         }
 
-        obs_sorted <- sort(obs_vals)
-        hist_sorted <- sort(hist_vals)
         tied_obs <- if (n_obs <= 1L) {
             0L
         } else {
@@ -428,33 +449,32 @@ qdm__adjust_values <- function(series, resolved, key, variable) {
             sum(hist_sorted[-1L] == hist_sorted[-n_hist])
         }
 
-        fs_ord <- order(fs_vals)
-        s_vals <- fs_vals[fs_ord]
-        s_years <- fs_years[fs_ord]
-        fs_present_years <- unique(fs_years)
-        min_fs_yr <- min(fs_present_years)
-        max_fs_yr <- max(fs_present_years)
+        fs_present_years <- collapse::funique(s_years)
+        yr_rng <- collapse::frange(fs_present_years, na.rm = FALSE)
+        min_fs_yr <- yr_rng[[1L]]
+        max_fs_yr <- yr_rng[[2L]]
         fs_has_ties <- length(s_vals) > 1L &&
             any(s_vals[-1L] == s_vals[-length(s_vals)])
 
         yr_phase <- future_cf_year[idx_phase]
         eff_lo <- pmax(min_fs_yr, yr_phase - year_half_width)
         eff_hi <- pmin(max_fs_yr, yr_phase + year_half_width)
-        win_key <- eff_lo * 1e6 + eff_hi
-        uniq_win <- unique(win_key)
         n_phase <- length(idx_phase)
         phase_prob <- numeric(n_phase)
         phase_fut_samples <- integer(n_phase)
         phase_fut_years <- integer(n_phase)
         phase_tied_fut <- integer(n_phase)
 
-        if (length(uniq_win) == 1L) {
-            win_groups <- list(seq_len(n_phase))
+        win_grp <- collapse::GRP(
+            list(eff_lo, eff_hi),
+            sort = FALSE,
+            return.groups = FALSE,
+            return.order = FALSE
+        )
+        win_groups <- if (win_grp$N.groups == 1L) {
+            list(seq_len(n_phase))
         } else {
-            win_groups <- split(
-                seq_len(n_phase),
-                match(win_key, uniq_win)
-            )
+            collapse::gsplit(seq_len(n_phase), win_grp, use.g.names = FALSE)
         }
 
         for (w in seq_along(win_groups)) {

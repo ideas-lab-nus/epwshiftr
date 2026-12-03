@@ -286,4 +286,28 @@ test_that("Quantile Mapping rejects insufficient circular-window samples", {
     )
 })
 
+test_that("QM handles all_leap 366-day full_cycle and heavily tied continuous/pr quantiles", {
+    tas_ties <- rep(c(290, 290, 292, 295, 295, 298), length.out = 366L)
+    res_tas <- signal_test__execute(
+        qm__component(),
+        "tas",
+        signal_test__series("tas", 2000L, tas_ties + 1, calendar = "all_leap"),
+        signal_test__series("tas", 1990L, tas_ties, calendar = "all_leap"),
+        signal_test__series("tas", 2060L, tas_ties + 2, calendar = "all_leap")
+    )@values[[1L]]
+    expect_identical(nrow(res_tas@data), 366L)
+    expect_true(all(is.finite(res_tas@data$value)))
+
+    pr_ties <- rep(c(0, 0, 0, 2e-4, 2e-4, 8e-4), length.out = 366L)
+    res_pr <- signal_test__execute(
+        qm__component(),
+        "pr",
+        signal_test__series("pr", 2000L, pr_ties, calendar = "all_leap"),
+        signal_test__series("pr", 1990L, pr_ties, calendar = "all_leap"),
+        signal_test__series("pr", 2060L, pr_ties * 1.2, calendar = "all_leap")
+    )@values[[1L]]
+    expect_identical(nrow(res_pr@data), 366L)
+    expect_true(all(is.finite(res_pr@data$value) & res_pr@data$value >= 0))
+})
+
 # vim: fdm=marker :
