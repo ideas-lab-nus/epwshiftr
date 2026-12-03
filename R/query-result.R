@@ -2702,7 +2702,11 @@ EsgResultFile <- R6::R6Class(
         #'   metadata-only success does not reopen all node slots. If every candidate is cooling,
         #'   the source remains incomplete for a later call.
         #' @param verified_replicas Optional table of verified alternate
-        #'   endpoints, as described in [resume_subsets()].
+        #'   endpoints with character columns `source_key`, `url`,
+        #'   `logical_version`, `physical_version`, `tracking_id`, `checksum`
+        #'   (SHA-256), `size`, and `receipt_sha256`. Persisted verified
+        #'   replicas are reloaded and checked automatically on [EsgStore]
+        #'   subset resume (`EsgStore$resume_subset()`).
         #' @return For fetch_subset(), a lightweight acquisition summary. `complete`
         #'   describes verified, committed native coverage of the selected Files.
         #'   A source attempt can report an error after all its blocks are committed.

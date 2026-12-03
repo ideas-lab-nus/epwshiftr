@@ -79,6 +79,7 @@ Hongyuan Jia
     \item \href{#method-EsgStore-summarise}{\code{EsgStore$summarise()}}
     \item \href{#method-EsgStore-coverage}{\code{EsgStore$coverage()}}
     \item \href{#method-EsgStore-assert_complete}{\code{EsgStore$assert_complete()}}
+    \item \href{#method-EsgStore-resume_subset}{\code{EsgStore$resume_subset()}}
     \item \href{#method-EsgStore-print}{\code{EsgStore$print()}}
     \item \href{#method-EsgStore-clone}{\code{EsgStore$clone()}}
   }
@@ -1662,6 +1663,79 @@ year.}
   }
   \subsection{Returns}{
     The store object itself, invisibly.
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-EsgStore-resume_subset"></a>}}
+\if{latex}{\out{\hypertarget{method-EsgStore-resume_subset}{}}}
+\subsection{\code{EsgStore$resume_subset()}}{
+  Resume an interrupted or partial OPeNDAP subset acquisition stored in
+this \code{EsgStore}. Pending verified block receipts are adopted,
+persisted \code{subset_verified_replicas} entries are reloaded and checked
+for conflicts, and missing native blocks or directory pages are
+acquired using the stored \code{subset_runs} inputs (or reconstructed
+from imported \verb{subset_*} catalog tables when no \code{subset_runs} row
+exists).
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgStore$resume_subset(
+  files = NULL,
+  requests = NULL,
+  workers = NULL,
+  resume = TRUE,
+  timeout = NULL,
+  retries = NULL,
+  discover = NULL,
+  network_id = NULL,
+  node_workers = NULL,
+  max_values = NULL,
+  replica_cooldown = NULL,
+  verified_replicas = NULL
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{files}}{Optional \link{EsgResultFile} catalog overriding the saved
+run catalog (or supplying one when resuming a store populated via
+\code{\link[=import_subset_blocks]{import_subset_blocks()}}).}
+      \item{\code{requests}}{Optional request table overriding the saved run
+requests (or supplying expanded requests after
+\code{\link[=import_subset_blocks]{import_subset_blocks()}}).}
+      \item{\code{workers}}{Optional number of persistent source readers.
+Defaults to the saved run configuration or \code{4L}.}
+      \item{\code{resume}}{Reuse locally verified native blocks. Default: \code{TRUE}.}
+      \item{\code{timeout}}{Optional maximum seconds without saved-block
+progress. Defaults to the saved run configuration or \code{180}.}
+      \item{\code{retries}}{Optional number of later rounds after the first
+candidate round. Defaults to the saved run configuration or \code{2L}.}
+      \item{\code{discover}}{Optional logical flag controlling replica and
+directory discovery. Defaults to the saved run configuration when
+an \link{EsgResultFile} catalog is available, or \code{FALSE} when resuming
+an imported catalog without \code{files}.}
+      \item{\code{network_id}}{Optional user-defined network identity for local
+timing history. Defaults to the saved run configuration or
+\code{"default"}.}
+      \item{\code{node_workers}}{Optional maximum simultaneous readers for one
+data node. Defaults to the saved run configuration or \code{2L}.}
+      \item{\code{max_values}}{Optional maximum native weather values per OPeNDAP
+request. Defaults to the saved run configuration or \code{8192L}.}
+      \item{\code{replica_cooldown}}{Optional seconds to defer a failed endpoint,
+from \code{0} to \code{3600}. Defaults to the saved run configuration or \code{0}.}
+      \item{\code{verified_replicas}}{Optional table of verified alternate
+endpoints with character columns \code{source_key}, \code{url},
+\code{logical_version}, \code{physical_version}, \code{tracking_id}, \code{checksum}
+(SHA-256), \code{size}, and \code{receipt_sha256}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A lightweight acquisition summary list (\code{dest}, \code{jobs},
+\code{unmatched_requests}, \code{directory_complete}, \code{complete}) matching
+\code{EsgResultFile$fetch_subset()}. \code{complete} reports verified native
+coverage only, independently of study-specific acceptance rules.
   }
 }
 

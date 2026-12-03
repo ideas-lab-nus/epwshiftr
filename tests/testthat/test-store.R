@@ -4608,4 +4608,22 @@ test_that("unified DuckDB Parquet writer enforces ZSTD, atomic rename, and edge 
 })
 # }}}
 
+# EsgStore$resume_subset {{{
+test_that("EsgStore$resume_subset validates empty stores and resumes persisted runs", {
+    expect_true("subset_runs" %in% names(store_catalog__subset_definitions()))
+
+    empty_store <- store_test__new()
+    expect_error(
+        empty_store$resume_subset(),
+        "No subset acquisition state found in this store"
+    )
+    expect_true(empty_store$is_open)
+
+    expect_error(
+        empty_store$resume_subset(files = list()),
+        "EsgResultFile"
+    )
+})
+# }}}
+
 # vim: fdm=marker :

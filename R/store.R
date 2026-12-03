@@ -1735,6 +1735,83 @@ EsgStore <- R6::R6Class(
             invisible(self)
         },
         # }}}
+        # resume_subset
+        #' @description
+        #' Resume an interrupted or partial OPeNDAP subset acquisition stored in
+        #' this `EsgStore`. Pending verified block receipts are adopted,
+        #' persisted `subset_verified_replicas` entries are reloaded and checked
+        #' for conflicts, and missing native blocks or directory pages are
+        #' acquired using the stored `subset_runs` inputs (or reconstructed
+        #' from imported `subset_*` catalog tables when no `subset_runs` row
+        #' exists).
+        #'
+        #' @param files Optional [EsgResultFile] catalog overriding the saved
+        #'   run catalog (or supplying one when resuming a store populated via
+        #'   [import_subset_blocks()]).
+        #' @param requests Optional request table overriding the saved run
+        #'   requests (or supplying expanded requests after
+        #'   [import_subset_blocks()]).
+        #' @param workers Optional number of persistent source readers.
+        #'   Defaults to the saved run configuration or `4L`.
+        #' @param resume Reuse locally verified native blocks. Default: `TRUE`.
+        #' @param timeout Optional maximum seconds without saved-block
+        #'   progress. Defaults to the saved run configuration or `180`.
+        #' @param retries Optional number of later rounds after the first
+        #'   candidate round. Defaults to the saved run configuration or `2L`.
+        #' @param discover Optional logical flag controlling replica and
+        #'   directory discovery. Defaults to the saved run configuration when
+        #'   an [EsgResultFile] catalog is available, or `FALSE` when resuming
+        #'   an imported catalog without `files`.
+        #' @param network_id Optional user-defined network identity for local
+        #'   timing history. Defaults to the saved run configuration or
+        #'   `"default"`.
+        #' @param node_workers Optional maximum simultaneous readers for one
+        #'   data node. Defaults to the saved run configuration or `2L`.
+        #' @param max_values Optional maximum native weather values per OPeNDAP
+        #'   request. Defaults to the saved run configuration or `8192L`.
+        #' @param replica_cooldown Optional seconds to defer a failed endpoint,
+        #'   from `0` to `3600`. Defaults to the saved run configuration or `0`.
+        #' @param verified_replicas Optional table of verified alternate
+        #'   endpoints with character columns `source_key`, `url`,
+        #'   `logical_version`, `physical_version`, `tracking_id`, `checksum`
+        #'   (SHA-256), `size`, and `receipt_sha256`.
+        #'
+        #' @return A lightweight acquisition summary list (`dest`, `jobs`,
+        #'   `unmatched_requests`, `directory_complete`, `complete`) matching
+        #'   `EsgResultFile$fetch_subset()`. `complete` reports verified native
+        #'   coverage only, independently of study-specific acceptance rules.
+        # resume_subset {{{
+        resume_subset = function(
+            files = NULL,
+            requests = NULL,
+            workers = NULL,
+            resume = TRUE,
+            timeout = NULL,
+            retries = NULL,
+            discover = NULL,
+            network_id = NULL,
+            node_workers = NULL,
+            max_values = NULL,
+            replica_cooldown = NULL,
+            verified_replicas = NULL
+        ) {
+            opendap__resume_store(
+                store = self,
+                files = files,
+                requests = requests,
+                workers = workers,
+                resume = resume,
+                timeout = timeout,
+                retries = retries,
+                discover = discover,
+                network_id = network_id,
+                node_workers = node_workers,
+                max_values = max_values,
+                replica_cooldown = replica_cooldown,
+                verified_replicas = verified_replicas
+            )
+        },
+        # }}}
         # print
         #' @description
         #' Print a concise summary of the local store.

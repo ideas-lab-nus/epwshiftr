@@ -330,81 +330,6 @@ qr_test__attempt_history <- function(
         ...
     )
 }
-
-qr_test__frozen_plan <- function(files, requests, key, root) {
-    plan <- file.path(root, "plan")
-    dir.create(plan, recursive = TRUE, showWarnings = FALSE)
-    catalogue <- files$save(file.path(plan, "catalogue.json"))
-    selection <- data.frame(
-        source_key = key,
-        owner = "pc",
-        batch = "pc-fixture",
-        catalogue = basename(catalogue),
-        catalogue_sha256 = checksum_file(catalogue),
-        record_indices = "[1]"
-    )
-    selected <- file.path(plan, "files.parquet")
-    requested <- file.path(plan, "requests.parquet")
-    write_parquet_file(selection, selected)
-    write_parquet_file(requests, requested)
-    meta <- list(
-        files_sha256 = checksum_file(selected),
-        requests_sha256 = checksum_file(requested),
-        capacities = list(pc = 1L)
-    )
-    jsonlite::write_json(
-        meta,
-        file.path(plan, "manifest.json"),
-        auto_unbox = TRUE
-    )
-    denom <- file.path(root, "denominator.rds")
-    saveRDS(
-        list(
-            source_files_sha256 = meta$files_sha256,
-            requests_sha256 = meta$requests_sha256,
-            demands = cbind(
-                requests,
-                selection[
-                    rep(1L, nrow(requests)),
-                    c("source_key", "owner", "batch")
-                ]
-            )
-        ),
-        denom
-    )
-    journal <- file.path(root, "journal")
-    dir.create(journal, recursive = TRUE, showWarnings = FALSE)
-    state <- opendap_recovery__persist(
-        list(
-            generation = 0L,
-            started = as.double(Sys.time()),
-            configuration = list(
-                version = 2L,
-                identity = list(
-                    node = "pc",
-                    files = meta$files_sha256,
-                    requests = meta$requests_sha256,
-                    denominator = checksum_file(denom)
-                ),
-                max_rounds = Inf,
-                max_wait = Inf,
-                max_elapsed = Inf
-            ),
-            phase = "blocked_error",
-            round = 1L,
-            admissions = 1L,
-            wait_seconds = 0,
-            attempted = c("pc-fixture" = FALSE),
-            in_flight = list(
-                batch = "pc-fixture",
-                source_keys = key,
-                started = as.double(Sys.time())
-            )
-        ),
-        journal
-    )
-    list(plan = plan, denominator = denom, journal = journal, state = state)
-}
 # }}}
 
 # G1. Candidate plans & replica switching {{{
@@ -2896,7 +2821,7 @@ test_that("CF offset rejection preserves healthy files, recovers later, and perm
     expect_true(all(subset_status(d, "coverage")$complete))
 })
 
-test_that("frozen recovery reuses imported blocks with verified routes", {
+test_that("store subset resume reuses imported blocks with verified replicas", {
     id_attr <- c(
         tracking_id = "hdl:21.14100/mock-file",
         source_id = "fixture",
@@ -2963,29 +2888,29 @@ test_that("frozen recovery reuses imported blocks with verified routes", {
     )
     expect_true(all(import_subset_blocks(orig_d, dest_d, key) == 0L))
 
-    frozen <- qr_test__frozen_plan(f, req, key, root)
-    old <- frozen$state
-    rec <- function(n) {
-        resume_subsets(
-            frozen$plan,
-            frozen$denominator,
-            frozen$journal,
-            dest_d,
-            verified_replicas = routes,
-            max_batches = n,
-            discover = FALSE
-        )
-    }
-    expect_identical(rec(0L), old)
+    dest_store <- EsgStore$new(dest_d)
+    on.exit(dest_store$close(), add = TRUE)
 
-    # Real filesystem collision preserves inherited admission and moved-aside payload
+    # Zero-arg resume on an imported-only store reuses imported blocks without DAP reads
+    imported_only <- dest_store$resume_subset(workers = 1L, retries = 0L)
+    expect_true(imported_only$complete)
+    expect_length(tr(), 1L)
+
+    # Real filesystem collision preserves imported payload without corrupting blocks
     subsets <- file.path(dest_d, "subsets")
     held <- file.path(dest_d, "held")
     stopifnot(file.rename(subsets, held), file.create(subsets))
-    failed <- suppressWarnings(rec(1L))
-    expect_identical(failed$phase, "blocked_error")
-    expect_identical(failed$in_flight, old$in_flight)
-    expect_identical(failed$admissions, old$admissions)
+    expect_error(
+        suppressWarnings(
+            dest_store$resume_subset(
+                files = f,
+                requests = req,
+                workers = 1L,
+                retries = 0L,
+                discover = FALSE
+            )
+        )
+    )
     expect_identical(
         checksum_file(file.path(held, basename(before$path))),
         before$sha256
@@ -2993,11 +2918,16 @@ test_that("frozen recovery reuses imported blocks with verified routes", {
     expect_length(tr(), 1L)
     stopifnot(unlink(subsets) == 0L, file.rename(held, subsets))
 
-    after <- rec(1L)
-    expect_identical(after$phase, "complete")
-    expect_identical(after$admissions, old$admissions)
-    expect_identical(after$started, old$started)
-    expect_null(after$in_flight)
+    # Resuming without re-passing verified_replicas automatically reuses saved
+    # subset_verified_replicas rows imported from orig_d
+    after <- dest_store$resume_subset(
+        files = f,
+        requests = req,
+        workers = 1L,
+        retries = 0L,
+        discover = FALSE
+    )
+    expect_true(after$complete)
     blocks <- subset_status(dest_d, "blocks")
     expect_identical(
         blocks$sha256[match(before$block_id, blocks$block_id)],
@@ -3009,7 +2939,7 @@ test_that("frozen recovery reuses imported blocks with verified routes", {
     sent <- tr()
     expect_length(sent, 1L + nrow(added))
     expect_true(all(grepl("tas%5b3(:3)?%5d", sent[-1L], ignore.case = TRUE)))
-    expect_identical(rec(1L)$phase, "complete")
+    expect_true(dest_store$resume_subset(discover = FALSE)$complete)
     expect_identical(tr(), sent)
     expect_identical(
         as.integer(qr_test__vals(dest_d, case_id = "fixture-case")),
@@ -3071,7 +3001,7 @@ test_that("native DAP slabs preserve their exact time indices", {
     expect_identical(normalize_cf_calendar("noleap"), "noleap")
 })
 
-test_that("fetch, read-back, status and frozen recovery agree on the missing corner", {
+test_that("fetch, read-back, status and store resume agree on the missing corner", {
     srv <- qr_test__dap_server(fail_last_corner = TRUE)
     d <- withr::local_tempdir()
     f <- qr_test__dap_files(
@@ -3146,12 +3076,6 @@ test_that("fetch, read-back, status and frozen recovery agree on the missing cor
     expect_equal(nrow(pr$values), 0)
     expect_identical(pr$gaps$incomplete_requests$request_id, "pending")
 
-    frozen <- qr_test__frozen_plan(
-        f,
-        req,
-        chk$source_key[[1L]],
-        withr::local_tempdir()
-    )
     qr_test__dap_control(srv, "recover")
     qr_test__dap_control(srv, "reset")
 
@@ -3164,25 +3088,10 @@ test_that("fetch, read-back, status and frozen recovery agree on the missing cor
         }
         changed
     })
-    resume_batch <- function() {
-        resume_subsets(
-            frozen$plan,
-            frozen$denominator,
-            frozen$journal,
-            d,
-            max_batches = 1L,
-            discover = FALSE
-        )
-    }
-    res <- resume_batch()
-    expect_equal(
-        c(
-            res$summary$files_complete,
-            res$summary$available_native_values_known_axes
-        ),
-        c(1, 8)
-    )
-    expect_identical(res$admissions, frozen$state$admissions)
+    store <- EsgStore$new(d)
+    on.exit(store$close(), add = TRUE)
+    res <- store$resume_subset(requests = req, discover = FALSE)
+    expect_true(res$complete)
     expect_identical(tools::sha256sum(names(old_hashes)), old_hashes)
 
     added <- subset_status(d, "blocks")[!block_id %in% before$block_id]
@@ -3216,7 +3125,7 @@ test_that("fetch, read-back, status and frozen recovery agree on the missing cor
     expect_equal(sort(raw$values$value), as.double(1:8))
     expect_equal(nrow(raw$gaps$incomplete_requests), 0)
     expect_true(fetch(req)$complete)
-    expect_identical(resume_batch()$phase, "complete")
+    expect_true(store$resume_subset(requests = req, discover = FALSE)$complete)
     expect_identical(qr_test__dap_traffic(srv, weather_only = TRUE), tr)
 
     # Still report verified coverage when the attempt failed after committing
@@ -3229,6 +3138,450 @@ test_that("fetch, read-back, status and frozen recovery agree on the missing cor
     qr_test__dap_control(srv, "fail")
     expect_false(fetch(req, resume = FALSE)$complete)
     expect_true(subset_status(d, "coverage")[request_id == "two-days"]$complete)
+})
+
+test_that("EsgStore$resume_subset recovers interrupted pending receipts and enforces shared lock", {
+    srv <- qr_test__dap_server()
+    f <- qr_test__dap_files(srv, "fast.nc")
+    req <- qr_test__dap_request("2060-01-01", "2060-01-02", request_id = "two")
+    d <- withr::local_tempdir()
+
+    qr_test__interrupt_pending(
+        qr_test__fetch(f, req, d),
+        "simulated pending crash"
+    )
+    pending <- list.files(
+        file.path(d, "subsets"),
+        pattern = "^pending-.*[.]rds$",
+        full.names = TRUE
+    )
+    expect_length(pending, 1L)
+    expect_equal(nrow(subset_status(d, "blocks")), 0L)
+
+    # Zero-arg EsgStore$resume_subset adopts pending-*.rds and finishes with zero new reads
+    qr_test__dap_control(srv, "reset")
+    store <- EsgStore$new(d)
+    on.exit(store$close(), add = TRUE)
+    runs_before <- store$query("SELECT * FROM subset_runs")
+    expect_identical(runs_before$status, "failed")
+
+    res <- store$resume_subset()
+    expect_true(res$complete)
+    expect_length(
+        list.files(file.path(d, "subsets"), pattern = "^pending-.*[.]rds$"),
+        0L
+    )
+    expect_length(qr_test__dap_traffic(srv, weather_only = TRUE), 0L)
+    expect_equal(qr_test__vals(d), 1:8)
+    runs_after <- store$query(
+        "SELECT * FROM subset_runs ORDER BY observed_at DESC, rowid DESC LIMIT 1"
+    )
+    expect_identical(runs_after$status, "complete")
+    expect_true(runs_after$complete)
+
+    # Corrupted saved File catalog in subset_runs fails closed
+    bad_files_path <- runs_after$files_path[[1L]]
+    orig_bytes <- readBin(bad_files_path, "raw", n = file.size(bad_files_path))
+    writeBin(as.raw(0), bad_files_path)
+    expect_error(
+        store$resume_subset(),
+        "Saved subset File catalog failed checksum verification"
+    )
+    writeBin(orig_bytes, bad_files_path)
+
+    # Shared manifest lock contention rejects concurrent writers and reclaims stale locks
+    lock_dir <- state__lock_path(file.path(d, "manifest.duckdb"))
+    dir.create(lock_dir, recursive = TRUE, showWarnings = FALSE)
+    jsonlite::write_json(
+        list(
+            pid = Sys.getpid(),
+            hostname = unname(Sys.info()[["nodename"]]),
+            token = "live-other",
+            created_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+        ),
+        file.path(lock_dir, "owner.json"),
+        auto_unbox = TRUE
+    )
+    expect_error(
+        state__with_lock(
+            file.path(d, "manifest.duckdb"),
+            NULL,
+            timeout = 0L
+        ),
+        "Manifest is locked by another process"
+    )
+    # A dead-PID lock is stale and reclaimed by EsgStore$resume_subset()
+    jsonlite::write_json(
+        list(
+            pid = 999999L,
+            hostname = unname(Sys.info()[["nodename"]]),
+            token = "dead-other",
+            created_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+        ),
+        file.path(lock_dir, "owner.json"),
+        auto_unbox = TRUE
+    )
+    expect_true(store$resume_subset()$complete)
+    expect_false(dir.exists(lock_dir))
+})
+
+test_that("persisted subset_verified_replicas enforces tracking_id and rejects conflicts across stores", {
+    id_attr <- c(
+        tracking_id = "hdl:21.14100/verified-1",
+        source_id = "fixture",
+        experiment_id = "ssp245",
+        table_id = "day"
+    )
+    srv <- qr_test__dap_server(global_attributes = id_attr)
+    docs <- qr_test__dap_docs(
+        srv,
+        "missing.nc",
+        suffix = "#show=url",
+        titles = "fast.nc",
+        source_id = "fixture",
+        experiment_id = "ssp245",
+        table_id = "day",
+        checksum = strrep("a", 64L),
+        tracking_id = "hdl:21.14100/verified-1"
+    )
+    f <- query_result_test_object("File", docs)
+    cat_plan <- f$access_plan(expand = FALSE)
+    key <- unique(cat_plan$source_key)
+    routes <- data.frame(
+        source_key = key,
+        url = paste0(srv$url(), "fast.nc#show=url"),
+        logical_version = cat_plan$version,
+        physical_version = "20260102",
+        tracking_id = docs$tracking_id,
+        checksum = docs$checksum,
+        size = as.character(docs$size),
+        receipt_sha256 = strrep("b", 64L)
+    )
+    req <- qr_test__dap_request(
+        c("2060-01-01", "2060-01-04"),
+        request_id = c("day1", "day4"),
+        source_id = docs$source_id,
+        experiment_id = docs$experiment_id,
+        table_id = docs$table_id,
+        variable_id = docs$variable_id
+    )
+    root <- withr::local_tempdir()
+    d1 <- file.path(root, "store1")
+    d2 <- file.path(root, "store2")
+
+    expect_true(
+        qr_test__fetch(f, req[1L, ], d1, verified_replicas = routes)$complete
+    )
+
+    # Conflicting verified_replicas on the same (source_key, url) is rejected
+    conflict_route <- transform(routes, physical_version = "20260109")
+    expect_error(
+        qr_test__fetch(f, req, d1, verified_replicas = conflict_route),
+        "Verified replica conflicts with saved verified replica"
+    )
+
+    # Persisted subset_verified_replicas is reused on resume even with verified_replicas = NULL,
+    # continuing to enforce NC_GLOBAL tracking_id identity at the endpoint
+    srv_dead <- qr_test__dap_server(fail_first = TRUE, shared = FALSE)
+    srv_mismatch <- qr_test__dap_server(
+        global_attributes = c(
+            tracking_id = "hdl:21.14100/wrong-endpoint",
+            source_id = "fixture",
+            experiment_id = "ssp245",
+            table_id = "day"
+        )
+    )
+    d3 <- file.path(root, "store3")
+    docs_mismatch <- qr_test__dap_docs(
+        srv_dead,
+        "missing.nc",
+        suffix = "#show=url",
+        titles = "fast.nc",
+        source_id = "fixture",
+        experiment_id = "ssp245",
+        table_id = "day",
+        checksum = strrep("a", 64L),
+        tracking_id = "hdl:21.14100/verified-1"
+    )
+    f_mismatch <- query_result_test_object("File", docs_mismatch)
+    plan_mismatch <- f_mismatch$access_plan(expand = FALSE)
+    routes_mismatch <- transform(
+        routes,
+        source_key = unique(plan_mismatch$source_key),
+        url = paste0(srv_mismatch$url(), "fast.nc#show=url")
+    )
+    expect_false(
+        qr_test__fetch(
+            f_mismatch,
+            req[1L, ],
+            d3,
+            verified_replicas = routes_mismatch
+        )$complete
+    )
+    att3 <- subset_status(d3, "attempts")
+    expect_true(any(grepl("tracking_id", att3$error)))
+
+    # import_subset_blocks rejects conflicting subset_verified_replicas between stores
+    expect_equal(import_subset_blocks(d1, d2, key)[["subset_blocks"]], 1L)
+    qr_test__ddb_exec(
+        d2,
+        "UPDATE subset_verified_replicas SET physical_version = '20269999'"
+    )
+    expect_error(
+        import_subset_blocks(d1, d2, key),
+        "Verified replica conflicts with saved verified replica"
+    )
+
+    # Cross-URL tracking_id / checksum / size conflict on the same source_key fails closed
+    alt_compatible <- transform(
+        routes,
+        url = paste0(srv$url(), "mirror/fast.nc#show=url"),
+        physical_version = "20260103",
+        receipt_sha256 = strrep("c", 64L)
+    )
+    expect_equal(
+        nrow(opendap_recovery__merge_replicas(routes, alt_compatible)),
+        2L
+    )
+    expect_error(
+        opendap_recovery__merge_replicas(
+            routes,
+            transform(alt_compatible, tracking_id = "hdl:21.14100/other-id")
+        ),
+        "Verified replica conflicts with saved verified replica"
+    )
+    expect_error(
+        opendap_recovery__merge_replicas(
+            routes,
+            transform(alt_compatible, checksum = strrep("d", 64L))
+        ),
+        "Verified replica conflicts with saved verified replica"
+    )
+    expect_error(
+        opendap_recovery__validate_replicas(rbind(
+            routes,
+            transform(alt_compatible, tracking_id = "hdl:21.14100/other-id")
+        )),
+        "conflicting identity"
+    )
+
+    # On d1 (already verified), reopening and resuming without verified_replicas
+    # still attaches replica_identity (split_dap_read + tracking_id check)
+    s1 <- EsgStore$new(d1)
+    on.exit(s1$close(), add = TRUE)
+    expect_true(s1$resume_subset(requests = req, discover = FALSE)$complete)
+    expect_equal(qr_test__vals(d1), c(1:4, 13:16))
+})
+
+test_that("EsgStore$resume_subset discovers alternate replicas and completes directories after failure", {
+    local_cache_mode("off")
+    srv <- qr_test__dap_server()
+    srv_dead <- qr_test__dap_server(fail_first = TRUE, shared = FALSE)
+    bad_docs <- qr_test__dap_docs(
+        srv_dead,
+        "missing.nc",
+        nodes = "dead-node",
+        ids = "rep-file",
+        checksum = strrep("a", 64L),
+        size = 32
+    )
+    good_docs <- qr_test__dap_docs(
+        srv,
+        "fast.nc",
+        nodes = "healthy-node",
+        ids = "rep-file",
+        checksum = strrep("a", 64L),
+        size = 32
+    )
+    conflict_docs <- good_docs
+    conflict_docs$checksum <- strrep("f", 64L)
+
+    idx <- qr_test__index_server(
+        good_docs,
+        conflict = conflict_docs,
+        paginate = FALSE
+    )
+    f_broken <- query_result__new(
+        EsgResultFile,
+        index_node = sub("/$", "", idx$url()),
+        params = query_result_test_params("File"),
+        result = esgf_test__response(bad_docs)
+    )
+    req <- qr_test__dap_request(
+        c("2060-01-01", "2060-01-04"),
+        request_id = c("day1", "day4")
+    )
+    d <- withr::local_tempdir()
+
+    # Without discovery, failing endpoint leaves store incomplete and retryable
+    first <- f_broken$fetch_subset(
+        req[1L, ],
+        d,
+        workers = 1L,
+        retries = 0L,
+        discover = FALSE
+    )
+    expect_false(first$complete)
+    expect_true(subset_status(d, "coverage")$retryable)
+
+    # Resume with discover = TRUE finds the healthy replica via ESGF index and succeeds
+    store <- EsgStore$new(d)
+    on.exit(store$close(), add = TRUE)
+    resumed <- store$resume_subset(discover = TRUE)
+    expect_true(resumed$complete)
+    expect_equal(qr_test__vals(d), 1:4)
+    q_count_after <- nrow(jsonlite::fromJSON(qr_test__dap_control(
+        idx,
+        "queries"
+    )))
+    expect_gte(q_count_after, 1L)
+
+    # Subsequent resume for day 4 with discover = FALSE reuses the discovered candidate
+    day4 <- store$resume_subset(requests = req, discover = FALSE)
+    expect_true(day4$complete)
+    expect_equal(qr_test__vals(d), c(1:4, 13:16))
+    expect_equal(
+        nrow(jsonlite::fromJSON(qr_test__dap_control(idx, "queries"))),
+        q_count_after
+    )
+
+    # Conflicting-checksum replica during discovery is rejected cleanly
+    qr_test__dap_control(idx, "conflict")
+    dc <- withr::local_tempdir()
+    expect_false(
+        f_broken$fetch_subset(
+            req[1L, ],
+            dc,
+            workers = 1L,
+            retries = 0L,
+            discover = FALSE
+        )$complete
+    )
+    sc <- EsgStore$new(dc)
+    on.exit(sc$close(), add = TRUE)
+    expect_error(
+        sc$resume_subset(discover = TRUE),
+        "Conflicting published content metadata"
+    )
+    expect_equal(nrow(read_subset(dc)$values), 0L)
+
+    # Directory completion via EsgStore$resume_subset(discover = TRUE) avoids lock deadlock
+    dir_docs <- qr_test__dap_docs(srv, c("fast.nc", "fast.nc"), distinct = TRUE)
+    idx_dir <- qr_test__index_server(dir_docs)
+    partial <- query_result__new(
+        EsgResultFile,
+        index_node = sub("/$", "", idx_dir$url()),
+        params = query_result_test_params("File"),
+        result = esgf_test__response(dir_docs[1L, ], num_found = 2L)
+    )
+    d_dir <- withr::local_tempdir()
+    p0 <- partial$fetch_subset(
+        req[1L, ],
+        d_dir,
+        workers = 1L,
+        retries = 0L,
+        discover = FALSE
+    )
+    expect_true(p0$complete)
+    expect_false(p0$directory_complete)
+
+    s_dir <- EsgStore$new(d_dir)
+    on.exit(s_dir$close(), add = TRUE)
+    p1 <- s_dir$resume_subset(discover = TRUE)
+    expect_true(p1$complete)
+    expect_true(p1$directory_complete)
+    expect_equal(length(unique(read_subset(d_dir)$links$source_key)), 2L)
+})
+
+test_that("EsgStore$resume_subset preserves multi-source links on import-only stores and fails closed on empty stores", {
+    srv <- qr_test__dap_server()
+    docs <- qr_test__dap_docs(
+        srv,
+        c("fast.nc", "fast.nc", "june.nc"),
+        ids = c("model-a-jan", "model-b-jan", "model-b-jun"),
+        titles = c(
+            "tas_206001-206001.nc",
+            "tas_206001-206001.nc",
+            "tas_206006-206006.nc"
+        ),
+        source_id = c("ModelA", "ModelB", "ModelB")
+    )
+    f <- query_result_test_object("File", docs)
+    req <- qr_test__dap_request(
+        time_start = c("2060-01-01", "2060-01-01"),
+        time_stop = c("2060-01-02", "2060-06-02"),
+        request_id = c("req-A", "req-B"),
+        case_id = c("case-A", "case-B"),
+        source_id = c("ModelA", "ModelB")
+    )
+    root <- withr::local_tempdir()
+    orig_d <- file.path(root, "orig")
+    dest_d <- file.path(root, "dest")
+    empty_d <- file.path(root, "empty")
+
+    orig_res <- f$fetch_subset(
+        req,
+        orig_d,
+        workers = 1L,
+        retries = 0L,
+        discover = FALSE
+    )
+    expect_true(orig_res$complete)
+    links_orig <- subset_status(orig_d, "links")
+    expect_equal(nrow(links_orig), 3L)
+
+    keys <- unique(f$access_plan(FALSE)$source_key)
+    expect_length(keys, 3L)
+    imported <- import_subset_blocks(orig_d, dest_d, keys)
+    expect_equal(imported[["subset_blocks"]], 3L)
+    expect_equal(imported[["subset_links"]], 3L)
+
+    # Zero-arg resume on multi-source import-only store must preserve exact 3 links
+    qr_test__dap_control(srv, "reset")
+    dest_store <- EsgStore$new(dest_d)
+    on.exit(dest_store$close(), add = TRUE)
+    res1 <- dest_store$resume_subset(workers = 1L, retries = 0L)
+    expect_true(res1$complete)
+    expect_length(qr_test__dap_traffic(srv, weather_only = TRUE), 0L)
+    links_after1 <- subset_status(dest_d, "links")
+    expect_equal(nrow(links_after1), 3L)
+    expect_identical(
+        links_after1[order(request_id, source_key)],
+        links_orig[order(request_id, source_key)]
+    )
+    expect_identical(
+        read_subset(dest_d, case_id = "case-A")$values$value,
+        read_subset(orig_d, case_id = "case-A")$values$value
+    )
+    expect_identical(
+        read_subset(dest_d, case_id = "case-B")$values$value,
+        read_subset(orig_d, case_id = "case-B")$values$value
+    )
+
+    # Second zero-arg resume (now backed by subset_runs requests-*.rds) also preserves exact 3 links
+    res2 <- dest_store$resume_subset(workers = 1L, retries = 0L)
+    expect_true(res2$complete)
+    links_after2 <- subset_status(dest_d, "links")
+    expect_equal(nrow(links_after2), 3L)
+    expect_identical(
+        links_after2[order(request_id, source_key)],
+        links_orig[order(request_id, source_key)]
+    )
+
+    # Empty store with explicit requests and files = NULL fails closed without writing state
+    empty_store <- EsgStore$new(empty_d)
+    on.exit(empty_store$close(), add = TRUE)
+    req_no_sel <- qr_test__dap_request(
+        "2060-01-01",
+        "2060-01-02",
+        request_id = "empty-req"
+    )
+    expect_error(
+        empty_store$resume_subset(requests = req_no_sel),
+        "No subset acquisition state found in this store"
+    )
+    expect_equal(nrow(empty_store$query("SELECT * FROM subset_runs")), 0L)
+    expect_equal(nrow(empty_store$query("SELECT * FROM subset_links")), 0L)
 })
 # }}}
 

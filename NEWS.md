@@ -29,6 +29,10 @@
 * Replaced the grid-extraction `nearest` count option with explicit spatial
   extraction methods: `"nearest"`, `"idw"`, `"bilinear"`, and `"mean"` (#123).
 
+* Folded dev-only `resume_subsets()` into `EsgStore$resume_subset()` and
+  standard `EsgResultFile$fetch_subset()` acquisition, removing the exported
+  `resume_subsets()` function and local study-harness configuration.
+
 ## New features
 
 ### High-level & staged future EPW workflows
@@ -130,8 +134,8 @@
 
 * Added raw native 2x2 neighborhood subset acquisition and recovery tools via
   `EsgResultFile$access_plan()`, `fetch_subset()`, `subset_status()`,
-  `read_subset()`, `resume_subsets()`, and `import_subset_blocks()` (#297,
-  #299, #305, #312, #321).
+  `read_subset()`, `import_subset_blocks()`, and `EsgStore$resume_subset()`
+  (#297, #299, #305, #312, #321).
 
 ### Command-line interface
 
