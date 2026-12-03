@@ -1203,9 +1203,9 @@ EsgDataset <- R6::R6Class(
             private$collect_async_task(task)
 
             # NOTE: Worker-owned handles cannot be transferred back to the
-            # caller, so a successful async probe must be followed by a local
+            # caller, so a successful async check must be followed by a local
             # handoff reopen to preserve the public `open()` post-condition.
-            # The async timeout only applies to the worker probe above; the
+            # The async timeout only applies to the worker check above; the
             # caller-owned reopen below intentionally runs outside that timeout.
             private$open_handles(progress = progress)
 
@@ -1274,39 +1274,39 @@ EsgDataset <- R6::R6Class(
         # }}}
         # reachable
         #' @description
-        #' Probe whether this dataset's current files or URLs are reachable.
+        #' Check whether this dataset's current files or URLs are reachable.
         #'
         #' `$reachable()` checks the actual URLs or local paths stored in the
         #' dataset. It does not reuse reachability checks from an `EsgResult`;
         #' opened datasets, fallback downloads, and manually created datasets
         #' are always evaluated from their current `url` values.
         #'
-        #' @param level Probe level. `"data_node"` probes the root URL of each
-        #'        remote data node; `"url"` probes the actual dataset URL.
+        #' @param level Check level. `"data_node"` checks the root URL of each
+        #'        remote data node; `"url"` checks the actual dataset URL.
         #'        Default: `"data_node"`.
-        #' @param probe Optional named list of probe settings. Supported fields
+        #' @param check Optional named list of check settings. Supported fields
         #'        are `timeout`, `concurrency`, `network_policy`,
         #'        `cache_seconds`, and `cache_failures_seconds`.
         #'
         #' @return A [data.table][data.table::data.table()] with columns
         #'        `file_index`, `source_index`, `data_node`, `service`, `url`,
-        #'        `reachable`, `latency_ms`, `error`, `probe_level`,
-        #'        `probe_url`, and `probe_cached`.
+        #'        `reachable`, `latency_ms`, `error`, `check_level`,
+        #'        `check_url`, and `check_cached`.
         # reachable {{{
-        reachable = function(level = c("data_node", "url"), probe = NULL) {
+        reachable = function(level = c("data_node", "url"), check = NULL) {
             level <- match.arg(level)
-            probe <- query_result__reach_config(probe)
+            check <- query_result__reach_config(check)
             urls <- private$urls
             data_node <- query_result__url_host(urls)
-            probes <- query_result__reach_targets(
+            checks <- query_result__reach_targets(
                 urls,
                 data_node = data_node,
                 level = level,
-                timeout = probe$timeout,
-                network_policy = probe$network_policy,
-                probe_concurrency = probe$concurrency,
-                cache_seconds = probe$cache_seconds,
-                cache_failures_seconds = probe$cache_failures_seconds
+                timeout = check$timeout,
+                network_policy = check$network_policy,
+                check_concurrency = check$concurrency,
+                cache_seconds = check$cache_seconds,
+                cache_failures_seconds = check$cache_failures_seconds
             )
             selection <- private$get_selection_context()
             source_index <- rep(NA_integer_, length(urls))
@@ -1324,12 +1324,12 @@ EsgDataset <- R6::R6Class(
                     NA_character_
                 ),
                 url = urls,
-                reachable = probes$reachable,
-                latency_ms = probes$latency_ms,
-                error = probes$error,
-                probe_level = probes$probe_level,
-                probe_url = probes$probe_url,
-                probe_cached = probes$probe_cached
+                reachable = checks$reachable,
+                latency_ms = checks$latency_ms,
+                error = checks$error,
+                check_level = checks$check_level,
+                check_url = checks$check_url,
+                check_cached = checks$check_cached
             )
         },
         # }}}

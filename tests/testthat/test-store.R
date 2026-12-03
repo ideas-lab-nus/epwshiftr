@@ -497,8 +497,8 @@ store_test__lock_check_downloader <- function(store) {
                 self$assert_unlocked("data_nodes")
                 NULL
             },
-            record_probes = function(plan, probed = TRUE) {
-                self$assert_unlocked("record_probes")
+            record_checks = function(plan, checked = TRUE) {
+                self$assert_unlocked("record_checks")
                 invisible(NULL)
             },
             enqueue = function(plan, session_label = NULL) {
@@ -1013,10 +1013,10 @@ test_that("EsgStore query update and download workflows release store lock aroun
                 enqueue = TRUE,
                 downloader = dl,
                 replica = "current",
-                probe = FALSE
+                check = FALSE
             )
         },
-        c("data_nodes", "record_probes", "enqueue")
+        c("data_nodes", "record_checks", "enqueue")
     )
     expect_equal(nrow(r1$res), 1L)
     expect_equal(r1$res$download_session_id, "session-lock-check")
@@ -1029,10 +1029,10 @@ test_that("EsgStore query update and download workflows release store lock aroun
                 downloader = dl,
                 replica = "current",
                 run = FALSE,
-                probe = FALSE
+                check = FALSE
             )
         },
-        c("data_nodes", "record_probes", "enqueue"),
+        c("data_nodes", "record_checks", "enqueue"),
         forbid_run = TRUE
     )
     expect_equal(r2$res, "session-lock-check")
@@ -1045,10 +1045,10 @@ test_that("EsgStore query update and download workflows release store lock aroun
                 downloader = dl,
                 replica = "current",
                 run = TRUE,
-                probe = FALSE
+                check = FALSE
             )
         },
-        c("record_probes", "enqueue", "run")
+        c("record_checks", "enqueue", "run")
     )
     expect_equal(r3$res, "session-lock-check")
 
@@ -1060,10 +1060,10 @@ test_that("EsgStore query update and download workflows release store lock aroun
                 replica = "current",
                 run = TRUE,
                 background = TRUE,
-                probe = FALSE
+                check = FALSE
             )
         },
-        c("record_probes", "enqueue", "start"),
+        c("record_checks", "enqueue", "start"),
         forbid_run = TRUE
     )
     expect_equal(r4$res$job_id, "job-lock-check")
@@ -1094,7 +1094,7 @@ test_that("EsgStore$download_preflight()", {
         query_id,
         downloader = dl,
         replica = "current",
-        probe = FALSE
+        check = FALSE
     )
     expect_named(preflight, c("summary", "changes", "files", "candidates"))
     expect_equal(preflight$summary$query_id, query_id)
@@ -1120,7 +1120,7 @@ test_that("EsgStore$download_preflight()", {
         downloader = dl,
         replica = "current",
         dry_run = TRUE,
-        probe = FALSE
+        check = FALSE
     )
     expect_equal(dry_run$summary$needs_download, 1L)
     expect_equal(nrow(dl$sessions()), 0L)
@@ -1145,7 +1145,7 @@ test_that("EsgStore download layout policy, DRS paths, and collision preflight",
         downloader = dl,
         replica = "current",
         run = FALSE,
-        probe = FALSE
+        check = FALSE
     )
     tasks <- dl$tasks(session_id = session_id)
     expect_equal(
@@ -1184,7 +1184,7 @@ test_that("EsgStore download layout policy, DRS paths, and collision preflight",
     preflight <- store$download_preflight(
         q2,
         replica = "current",
-        probe = FALSE
+        check = FALSE
     )
     expect_equal(preflight$summary$target_path_collision_count, 1L)
     expect_true(all(preflight$candidates$target_path_collision))
@@ -1199,7 +1199,7 @@ test_that("EsgStore download layout policy, DRS paths, and collision preflight",
     preflight <- store$download_preflight(
         q2,
         replica = "current",
-        probe = FALSE
+        check = FALSE
     )
     expect_equal(preflight$summary$missing_layout_field_count, 2L)
     expect_true(all(startsWith(preflight$candidates$subdir, "datasets/")))
@@ -1231,7 +1231,7 @@ test_that("EsgStore downloaded-query workflow, status, report, and retry", {
         query_id,
         downloader = dl,
         replica = "current",
-        probe = FALSE,
+        check = FALSE,
         progress = FALSE
     )
 
@@ -1712,7 +1712,7 @@ test_that("EsgStore$download_files() / sync_downloads() and catalog candidate se
         downloader = dl1,
         run = TRUE,
         session_label = "local-download",
-        probe = FALSE,
+        check = FALSE,
         progress = FALSE
     )
     expect_equal(dl1$tasks(session_id = sid1)$status, "done")
@@ -1772,7 +1772,7 @@ test_that("EsgStore$download_files() / sync_downloads() and catalog candidate se
         query_id = q2,
         downloader = dl2,
         run = FALSE,
-        probe = FALSE
+        check = FALSE
     )
     tasks2 <- dl2$tasks(session_id = sid2)
     expect_equal(nrow(plan), 1L)
@@ -1812,7 +1812,7 @@ test_that("EsgStore$download_files() / sync_downloads() and catalog candidate se
             query_id = q3,
             downloader = s3$downloader(n_workers = 0L),
             run = FALSE,
-            probe = FALSE
+            check = FALSE
         ),
         "different checksums"
     )
@@ -1834,12 +1834,12 @@ test_that("EsgStore$download_files() releases store lock around downloader work"
             replica = "current",
             downloader = dl_files,
             run = FALSE,
-            probe = FALSE
+            check = FALSE
         ),
         "session-lock-check"
     )
     expect_true(all(
-        c("data_nodes", "record_probes", "enqueue") %in% dl_files$calls
+        c("data_nodes", "record_checks", "enqueue") %in% dl_files$calls
     ))
     expect_false("run" %in% dl_files$calls)
 
@@ -1851,12 +1851,12 @@ test_that("EsgStore$download_files() releases store lock around downloader work"
             query_id = query_id,
             downloader = dl_catalog,
             run = TRUE,
-            probe = FALSE,
+            check = FALSE,
             progress = FALSE
         ),
         "session-lock-check"
     )
-    expect_true(all(c("record_probes", "enqueue", "run") %in% dl_catalog$calls))
+    expect_true(all(c("record_checks", "enqueue", "run") %in% dl_catalog$calls))
 })
 
 test_that("store download plan helpers and decoration preserve catalog identity", {
@@ -1888,7 +1888,7 @@ test_that("store download plan helpers and decoration preserve catalog identity"
     expect_identical(
         names(plan),
         strsplit(
-            "logical_file_id file_key esgf_id dataset_id filename subdir checksum checksum_type size url service data_node priority probe_latency probe_throughput",
+            "logical_file_id file_key esgf_id dataset_id filename subdir checksum checksum_type size url service data_node priority check_latency check_throughput",
             " ",
             fixed = TRUE
         )[[1L]]
@@ -1899,12 +1899,18 @@ test_that("store download plan helpers and decoration preserve catalog identity"
     expect_identical(plan$service, rep("HTTPServer", 3L))
     expect_identical(
         plan$data_node,
-        c("example.org", "example.org", NA_character_)
+        c("a.example.org", "b.example.org", NA_character_)
+    )
+    fallback_cat <- catalog[1L, ]
+    fallback_cat$data_node <- NA_character_
+    expect_identical(
+        store__download_plan_rows(fallback_cat)$data_node,
+        "example.org"
     )
     expect_true(all(
         is.na(plan$subdir) &
-            is.na(plan$probe_latency) &
-            is.na(plan$probe_throughput)
+            is.na(plan$check_latency) &
+            is.na(plan$check_throughput)
     ))
 
     store <- store_test__new()
@@ -4605,6 +4611,264 @@ test_that("unified DuckDB Parquet writer enforces ZSTD, atomic rename, and edge 
     ))
     expect_identical(morph_codec$compression, "ZSTD")
     expect_error(morpher__parquet_write(list(), dt1, morph_path), "EsgStore")
+})
+# }}}
+# catalog candidate ranking with node_stats and strategy {{{
+test_that("store catalog candidate selection honors node_stats and strategy without overriding metadata", {
+    make_cand <- function(path, tag, node, csum, ver, replica = TRUE) {
+        d <- store_test__file_docs(
+            path = path,
+            download_url = sprintf("https://%s/fileServer/%s", node, path)
+        )
+        d$master_id <- paste0(sub("[.]nc$", "", path), ".", tag)
+        d$tracking_id <- paste0(
+            "hdl:21.14100/",
+            sub("[.]nc$", "", path),
+            "-",
+            tag
+        )
+        d$checksum <- csum
+        d$version <- ver
+        d$data_node <- node
+        d$replica <- replica
+        d
+    }
+
+    s <- store_test__new()
+    q <- s$add_files(store_test__result(
+        docs = data.table::rbindlist(
+            list(
+                make_cand(
+                    "rep.nc",
+                    "slow",
+                    "slow.example.org",
+                    "same-csum",
+                    20260101L,
+                    replica = FALSE
+                ),
+                make_cand(
+                    "rep.nc",
+                    "fast",
+                    "fast.example.org",
+                    "same-csum",
+                    20260101L,
+                    replica = TRUE
+                ),
+                make_cand(
+                    "old.nc",
+                    "old-fast",
+                    "fast.example.org",
+                    "old-csum",
+                    20240101L,
+                    replica = FALSE
+                ),
+                make_cand(
+                    "old.nc",
+                    "new-slow",
+                    "slow.example.org",
+                    "new-csum",
+                    20260101L,
+                    replica = FALSE
+                )
+            ),
+            fill = TRUE
+        )
+    ))
+
+    dl <- s$downloader(n_workers = 0L)
+    conn <- ddb_connect(dl$manifest, read_only = FALSE)
+    on.exit(
+        if (!is.null(conn) && ddb_is_valid(conn)) {
+            ddb_disconnect(conn, shutdown = TRUE)
+        },
+        add = TRUE
+    )
+    now <- Sys.time()
+    ddb_append_table(
+        conn,
+        "download_node",
+        data.frame(
+            node_id = c("n-slow", "n-fast"),
+            data_node = c("slow.example.org", "fast.example.org"),
+            service = c("HTTPServer", "HTTPServer"),
+            success_count = c(1L, 10L),
+            failure_count = c(9L, 0L),
+            bytes_done = c(100, 10000),
+            avg_latency = c(5.0, 0.2),
+            avg_throughput = c(20, 50000),
+            check_success_count = c(0L, 0L),
+            check_failure_count = c(0L, 0L),
+            last_success_at = c(now, now),
+            last_failure_at = c(now, as.POSIXct(NA)),
+            last_check_at = c(as.POSIXct(NA), as.POSIXct(NA)),
+            cooldown_until = c(now + 3600, as.POSIXct(NA)),
+            updated_at = c(now, now),
+            stringsAsFactors = FALSE
+        )
+    )
+    ddb_disconnect(conn, shutdown = TRUE)
+    conn <- NULL
+
+    sid <- s$download_files(
+        query_id = q,
+        downloader = dl,
+        run = FALSE,
+        check = FALSE,
+        strategy = "fastest"
+    )
+    tasks <- dl$tasks(session_id = sid)
+    rm(dl)
+    gc()
+
+    ro_conn <- ddb_connect(
+        file.path(s$path, "downloads", "_downloader", "manifest.duckdb"),
+        read_only = TRUE
+    )
+    on.exit(
+        if (!is.null(ro_conn) && ddb_is_valid(ro_conn)) {
+            ddb_disconnect(ro_conn, shutdown = TRUE)
+        },
+        add = TRUE
+    )
+    cands <- ddb_read_table(ro_conn, "download_candidate")
+    ddb_disconnect(ro_conn, shutdown = TRUE)
+    ro_conn <- NULL
+
+    cands_rep <- cands[
+        cands$task_id == tasks$task_id[tasks$filename == "rep.nc"],
+    ]
+    expect_identical(cands_rep$data_node[[1L]], "fast.example.org")
+
+    cands_old <- cands[
+        cands$task_id == tasks$task_id[tasks$filename == "old.nc"],
+    ]
+    expect_identical(cands_old$data_node[[1L]], "slow.example.org")
+})
+
+test_that("EsgStore catalog ranking preserves catalog data_node when URL host differs and allows agreeing top candidates over older versions", {
+    make_cand <- function(path, tag, node, url_host, csum, ver, latest) {
+        d <- store_test__file_docs(
+            path = path,
+            download_url = sprintf(
+                "http://%s:18080/fileServer/%s/%s",
+                url_host,
+                tag,
+                path
+            )
+        )
+        d$master_id <- paste0(sub("[.]nc$", "", path), ".", tag)
+        d$tracking_id <- paste0(
+            "hdl:21.14100/",
+            sub("[.]nc$", "", path),
+            "-",
+            tag
+        )
+        d$checksum <- csum
+        d$version <- ver
+        d$latest <- latest
+        d$data_node <- node
+        d$replica <- FALSE
+        d
+    }
+
+    s <- store_test__new()
+    q <- s$add_files(store_test__result(
+        docs = data.table::rbindlist(
+            list(
+                make_cand(
+                    "tri.nc",
+                    "slow-top",
+                    "slow.esgf.test",
+                    "127.0.0.1",
+                    "cs_new",
+                    20260101L,
+                    TRUE
+                ),
+                make_cand(
+                    "tri.nc",
+                    "fast-top",
+                    "fast.esgf.test",
+                    "127.0.0.1",
+                    "cs_new",
+                    20260101L,
+                    TRUE
+                ),
+                make_cand(
+                    "tri.nc",
+                    "older",
+                    "old.esgf.test",
+                    "127.0.0.1",
+                    "cs_old",
+                    20240101L,
+                    FALSE
+                )
+            ),
+            fill = TRUE
+        )
+    ))
+
+    dl <- s$downloader(n_workers = 0L)
+    conn <- ddb_connect(dl$manifest, read_only = FALSE)
+    on.exit(
+        if (!is.null(conn) && ddb_is_valid(conn)) {
+            ddb_disconnect(conn, shutdown = TRUE)
+        },
+        add = TRUE
+    )
+    now <- Sys.time()
+    ddb_append_table(
+        conn,
+        "download_node",
+        data.frame(
+            node_id = c("n-slow", "n-fast"),
+            data_node = c("slow.esgf.test", "fast.esgf.test"),
+            service = c("HTTPServer", "HTTPServer"),
+            success_count = c(1L, 10L),
+            failure_count = c(4L, 0L),
+            bytes_done = c(100, 10000),
+            avg_latency = c(4.0, 0.1),
+            avg_throughput = c(50, 50000),
+            check_success_count = c(0L, 0L),
+            check_failure_count = c(0L, 0L),
+            last_success_at = c(now, now),
+            last_failure_at = c(now, as.POSIXct(NA)),
+            last_check_at = c(as.POSIXct(NA), as.POSIXct(NA)),
+            cooldown_until = c(now + 3600, as.POSIXct(NA)),
+            updated_at = c(now, now),
+            stringsAsFactors = FALSE
+        )
+    )
+    ddb_disconnect(conn, shutdown = TRUE)
+    conn <- NULL
+
+    sid <- s$download_files(
+        query_id = q,
+        downloader = dl,
+        run = FALSE,
+        check = FALSE,
+        strategy = "fastest"
+    )
+    tasks <- dl$tasks(session_id = sid)
+    rm(dl)
+    gc()
+
+    ro_conn <- ddb_connect(
+        file.path(s$path, "downloads", "_downloader", "manifest.duckdb"),
+        read_only = TRUE
+    )
+    on.exit(
+        if (!is.null(ro_conn) && ddb_is_valid(ro_conn)) {
+            ddb_disconnect(ro_conn, shutdown = TRUE)
+        },
+        add = TRUE
+    )
+    cands <- ddb_read_table(ro_conn, "download_candidate")
+    ddb_disconnect(ro_conn, shutdown = TRUE)
+    ro_conn <- NULL
+
+    cands_tri <- cands[cands$task_id == tasks$task_id[[1L]], ]
+    expect_identical(cands_tri$data_node[[1L]], "fast.esgf.test")
+    expect_match(cands_tri$url[[1L]], "fast-top")
 })
 # }}}
 

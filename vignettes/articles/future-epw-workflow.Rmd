@@ -867,7 +867,7 @@ downloads <- shift_download(
     replica = "current",
     service = "HTTPServer",
     strategy = "stable",
-    probe = FALSE,
+    check = FALSE,
     progress = FALSE
 )
 

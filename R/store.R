@@ -1,4 +1,4 @@
-#' @include state-primitives.R
+#' @include data-node-ranking.R state-primitives.R
 NULL
 
 STORE_SCHEMA_VERSION <- STATE_STORE_SCHEMA_VERSION
@@ -821,13 +821,14 @@ EsgStore <- R6::R6Class(
         #'        enqueuing.
         #' @param session_label Optional download session label.
         #' @param service ESGF URL service used for the download plan.
-        #' @param probe Whether to probe candidate URLs before ranking.
-        #' @param probe_concurrency Maximum concurrent URL probes when
-        #'        `probe = TRUE`. Default comes from the downloader worker count
+        #' @param check Whether to check candidate URLs before ranking.
+        #' @param check_concurrency Maximum concurrent URL checks when
+        #'        `check = TRUE`. Default comes from the downloader worker count
         #'        when `enqueue = TRUE`.
-        #' @param probe_cache_seconds Seconds to reuse fresh data-node probe
-        #'        history before probing a URL again. Default: `3600`.
-        #' @param strategy Candidate ranking strategy.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
+        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
+        #'        or `"stable"`).
         #' @param all,limit,fields Arguments passed to `EsgQuery$collect()`.
         #' @param ... Additional File query filters passed to `EsgQuery$collect()`.
         #'
@@ -843,10 +844,10 @@ EsgStore <- R6::R6Class(
             replica = "auto",
             session_label = NULL,
             service = "HTTPServer",
-            probe = TRUE,
-            probe_concurrency = NULL,
-            probe_cache_seconds = 3600L,
-            strategy = c("fastest", "first", "stable"),
+            check = TRUE,
+            check_concurrency = NULL,
+            check_cache_seconds = 3600L,
+            strategy = DATA_NODE_STRATEGIES,
             all = TRUE,
             limit = FALSE,
             fields = "*",
@@ -864,9 +865,9 @@ EsgStore <- R6::R6Class(
                 replica = replica,
                 session_label = session_label,
                 service = service,
-                probe = probe,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds,
+                check = check,
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds,
                 strategy = strategy,
                 all = all,
                 limit = limit,
@@ -883,11 +884,12 @@ EsgStore <- R6::R6Class(
         #' @param downloader Optional [Downloader] used only for node
         #'        history, network policy, and cooldown policy.
         #' @param replica Replica policy passed to `$download_plan()`.
-        #' @param service,probe,strategy Download plan arguments.
-        #' @param probe_concurrency Maximum concurrent URL probes when
-        #'        `probe = TRUE`. Default comes from `downloader` when supplied.
-        #' @param probe_cache_seconds Seconds to reuse fresh data-node probe
-        #'        history before probing a URL again. Default: `3600`.
+        #' @param service,check,strategy Download plan arguments (`strategy`:
+        #'        `"fastest"`, `"first"`, or `"stable"`).
+        #' @param check_concurrency Maximum concurrent URL checks when
+        #'        `check = TRUE`. Default comes from `downloader` when supplied.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
         #' @param all,limit,fields Arguments passed to `EsgQuery$collect()`.
         #' @param ... Additional File query filters passed to `EsgQuery$collect()`.
         #'
@@ -898,10 +900,10 @@ EsgStore <- R6::R6Class(
             downloader = NULL,
             replica = "auto",
             service = "HTTPServer",
-            probe = TRUE,
-            probe_concurrency = NULL,
-            probe_cache_seconds = 3600L,
-            strategy = c("fastest", "first", "stable"),
+            check = TRUE,
+            check_concurrency = NULL,
+            check_cache_seconds = 3600L,
+            strategy = DATA_NODE_STRATEGIES,
             all = TRUE,
             limit = FALSE,
             fields = "*",
@@ -914,9 +916,9 @@ EsgStore <- R6::R6Class(
                 downloader = downloader,
                 replica = replica,
                 service = service,
-                probe = probe,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds,
+                check = check,
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds,
                 strategy = strategy,
                 all = all,
                 limit = limit,
@@ -943,11 +945,12 @@ EsgStore <- R6::R6Class(
         #'        `Rscript`; `"daemon"` submits the job to a running downloader
         #'        daemon.
         #' @param session_label Optional download session label.
-        #' @param service,probe,strategy Download plan arguments.
-        #' @param probe_concurrency Maximum concurrent URL probes when
-        #'        `probe = TRUE`. Default comes from the downloader worker count.
-        #' @param probe_cache_seconds Seconds to reuse fresh data-node probe
-        #'        history before probing a URL again. Default: `3600`.
+        #' @param service,check,strategy Download plan arguments (`strategy`:
+        #'        `"fastest"`, `"first"`, or `"stable"`).
+        #' @param check_concurrency Maximum concurrent URL checks when
+        #'        `check = TRUE`. Default comes from the downloader worker count.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
         #' @param progress,overwrite,resume Run arguments.
         #' @param all,limit,fields Arguments passed to `EsgQuery$collect()`.
         #' @param ... Additional File query filters passed to `EsgQuery$collect()`.
@@ -966,10 +969,10 @@ EsgStore <- R6::R6Class(
             mode = c("process", "daemon"),
             session_label = NULL,
             service = "HTTPServer",
-            probe = TRUE,
-            probe_concurrency = NULL,
-            probe_cache_seconds = 3600L,
-            strategy = c("fastest", "first", "stable"),
+            check = TRUE,
+            check_concurrency = NULL,
+            check_cache_seconds = 3600L,
+            strategy = DATA_NODE_STRATEGIES,
             progress = TRUE,
             overwrite = FALSE,
             resume = TRUE,
@@ -990,9 +993,9 @@ EsgStore <- R6::R6Class(
                 mode = mode,
                 session_label = session_label,
                 service = service,
-                probe = probe,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds,
+                check = check,
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds,
                 strategy = strategy,
                 progress = progress,
                 overwrite = overwrite,
@@ -1358,12 +1361,13 @@ EsgStore <- R6::R6Class(
         #' @param session_label Optional download session label.
         #' @param service ESGF URL service to download from. Default:
         #'        `"HTTPServer"`.
-        #' @param probe Whether to lightly probe URLs before ranking them.
-        #' @param strategy Candidate ranking strategy.
-        #' @param probe_concurrency Maximum concurrent URL probes when
-        #'        `probe = TRUE`. Default comes from the downloader worker count.
-        #' @param probe_cache_seconds Seconds to reuse fresh data-node probe
-        #'        history before probing a URL again. Default: `3600`.
+        #' @param check Whether to lightly check URLs before ranking them.
+        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
+        #'        or `"stable"`).
+        #' @param check_concurrency Maximum concurrent URL checks when
+        #'        `check = TRUE`. Default comes from the downloader worker count.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
         #' @param progress Whether to show per-file download progress.
         #' @param overwrite Whether to overwrite existing final files.
         #' @param resume Whether to resume interrupted `.part` files.
@@ -1383,10 +1387,10 @@ EsgStore <- R6::R6Class(
             mode = c("process", "daemon"),
             session_label = NULL,
             service = "HTTPServer",
-            probe = TRUE,
-            probe_concurrency = NULL,
-            probe_cache_seconds = 3600L,
-            strategy = c("fastest", "first", "stable"),
+            check = TRUE,
+            check_concurrency = NULL,
+            check_cache_seconds = 3600L,
+            strategy = DATA_NODE_STRATEGIES,
             progress = TRUE,
             overwrite = FALSE,
             resume = TRUE,
@@ -1404,9 +1408,9 @@ EsgStore <- R6::R6Class(
                 mode = mode,
                 session_label = session_label,
                 service = service,
-                probe = probe,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds,
+                check = check,
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds,
                 strategy = strategy,
                 progress = progress,
                 overwrite = overwrite,
@@ -2035,8 +2039,20 @@ EsgStore <- R6::R6Class(
         },
         # }}}
         # catalog_download_plan {{{
-        catalog_download_plan = function(query_id = NULL) {
-            store_download__catalog_plan(self, private, query_id = query_id)
+        catalog_download_plan = function(
+            query_id = NULL,
+            node_stats = NULL,
+            strategy = DATA_NODE_STRATEGIES,
+            node_policy = NULL
+        ) {
+            store_download__catalog_plan(
+                self,
+                private,
+                query_id = query_id,
+                node_stats = node_stats,
+                strategy = strategy,
+                node_policy = node_policy
+            )
         },
         # }}}
         # decorate_download_plan {{{

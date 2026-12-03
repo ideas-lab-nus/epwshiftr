@@ -484,7 +484,7 @@ EsgQuery <- R6::R6Class(
         #'
         #' `$index_node()` returns the current normalized index node URL.
         #' `$index_node(value)` updates the index node after applying the same
-        #' normalization used by \href{#method-EsgQuery-new}{\code{EsgQuery$new()}}.
+        #' normalization used by \href{#method-EsgQuery-initialize}{\code{EsgQuery$new()}}.
         #' Existing query parameters are kept unchanged.
         #'
         #' @param value A string giving the new index node URL. If omitted, the

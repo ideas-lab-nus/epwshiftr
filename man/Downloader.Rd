@@ -177,7 +177,7 @@ manifest's \code{download_config} table.}
     \item \href{#method-Downloader-off}{\code{Downloader$off()}}
     \item \href{#method-Downloader-data_nodes}{\code{Downloader$data_nodes()}}
     \item \href{#method-Downloader-reset_data_nodes}{\code{Downloader$reset_data_nodes()}}
-    \item \href{#method-Downloader-record_probes}{\code{Downloader$record_probes()}}
+    \item \href{#method-Downloader-record_checks}{\code{Downloader$record_checks()}}
     \item \href{#method-Downloader-retry}{\code{Downloader$retry()}}
     \item \href{#method-Downloader-cancel}{\code{Downloader$cancel()}}
     \item \href{#method-Downloader-resume}{\code{Downloader$resume()}}
@@ -251,7 +251,7 @@ fields are \code{chunk_size}, \code{bandwidth_limit}, \code{low_speed_limit},
 and \code{low_speed_time}. Range fields are \code{range_mode}
 (\code{"off"}, \code{"single"}, \code{"multi"}, or \code{"auto"}), \code{piece_size},
 \code{piece_concurrency}, \code{max_sources},
-\code{require_checksum_for_multisource}, and \code{range_probe_timeout}.
+\code{require_checksum_for_multisource}, and \code{range_check_timeout}.
 The default \code{range_mode = "off"} keeps the existing streaming
 download behavior.}
       \item{\code{resource_policy}}{A list controlling local resource checks and
@@ -784,20 +784,20 @@ port is chosen.}
 }
 
 \if{html}{\out{<hr>}}
-\if{html}{\out{<a id="method-Downloader-record_probes"></a>}}
-\if{latex}{\out{\hypertarget{method-Downloader-record_probes}{}}}
-\subsection{\code{Downloader$record_probes()}}{
-  Record URL probe outcomes from a download plan into node history.
+\if{html}{\out{<a id="method-Downloader-record_checks"></a>}}
+\if{latex}{\out{\hypertarget{method-Downloader-record_checks}{}}}
+\subsection{\code{Downloader$record_checks()}}{
+  Record URL check outcomes from a download plan into node history.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
-    \preformatted{Downloader$record_probes(plan, probed = TRUE)}
+    \preformatted{Downloader$record_checks(plan, checked = TRUE)}
     \if{html}{\out{</div>}}
   }
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
       \item{\code{plan}}{A download plan returned by \verb{$download_plan()}.}
-      \item{\code{probed}}{Whether \code{probe = TRUE} was used to create the plan.}
+      \item{\code{checked}}{Whether \code{check = TRUE} was used to create the plan.}
     }
     \if{html}{\out{</div>}}
   }

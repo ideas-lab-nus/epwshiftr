@@ -460,7 +460,7 @@ q
 
 \verb{$index_node()} returns the current normalized index node URL.
 \verb{$index_node(value)} updates the index node after applying the same
-normalization used by \href{#method-EsgQuery-new}{\code{EsgQuery$new()}}.
+normalization used by \href{#method-EsgQuery-initialize}{\code{EsgQuery$new()}}.
 Existing query parameters are kept unchanged.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}

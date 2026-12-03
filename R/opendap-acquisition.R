@@ -1,3 +1,6 @@
+#' @include data-node-ranking.R
+NULL
+
 # Check both immutable artifacts without changing manifest or reader state.
 opendap__block_valid <- function(block) {
     opendap__file_verified(block$path, block$sha256) &&
@@ -1115,14 +1118,6 @@ opendap__read_source <- function(job) {
     )
 }
 
-opendap__recent_attempts <- function(attempts, client, now, upper = TRUE) {
-    keep <- attempts$client == client & attempts$observed_at >= now - 86400
-    if (upper) {
-        keep <- keep & attempts$observed_at <= now
-    }
-    attempts[keep, , drop = FALSE]
-}
-
 # Select candidates from recent actual demand reads on this client only.
 opendap__rank <- function(
     candidates,
@@ -1130,49 +1125,12 @@ opendap__rank <- function(
     client,
     now = as.double(Sys.time())
 ) {
-    recent <- opendap__recent_attempts(attempts, client, now, upper = FALSE)
-    if (nrow(recent)) {
-        recent <- recent[
-            recent$native_values > 0 |
-                (!is.na(recent$error_kind) & recent$error_kind == "transport"),
-            ,
-            drop = FALSE
-        ]
-    }
-    scores <- lapply(seq_len(nrow(candidates)), function(i) {
-        row <- candidates[i]
-        node <- recent[recent$data_node == row$data_node[[1L]], , drop = FALSE]
-        success <- node$success & node$native_values > 0
-        failed_file <- recent$source_key == row$source_key[[1L]] &
-            recent$url == row$url[[1L]] &
-            !recent$success
-        rate <- if (nrow(node)) {
-            sum(success) / max(1, sum(success) + sum(!node$success))
-        } else {
-            .5
-        }
-        speed <- if (any(success)) {
-            stats::median(
-                (node$elapsed_seconds[success] +
-                    node$open_seconds[success]) /
-                    node$native_values[success],
-                na.rm = TRUE
-            )
-        } else {
-            Inf
-        }
-        c(
-            failed = sum(failed_file, na.rm = TRUE),
-            reliability = -rate,
-            seconds_per_value = speed,
-            original = row$priority[[1L]]
-        )
-    })
-    if (!length(scores)) {
-        return(candidates)
-    }
-    score <- do.call(rbind, scores)
-    candidates[do.call(order, as.data.frame(score))]
+    data_node_ranking__rank_opendap_candidates(
+        candidates = candidates,
+        attempts = attempts,
+        client = client,
+        now = now
+    )
 }
 
 # Compute a finite deadline from actual failed reads after the last success.
@@ -1184,58 +1142,12 @@ opendap__cooldown_deadline <- function(
     node = FALSE,
     now = as.double(Sys.time())
 ) {
-    success <- rows$success & rows$native_values > 0
-    last_success <- max(c(-Inf, rows$observed_at[success]), na.rm = TRUE)
-    # Invalid native offsets can be retried at this endpoint, but they do not
-    # corroborate a node outage or restrict independent Files on that node.
-    kinds <- if (node) "transport" else c("transport", "source_coordinate")
-    failed <- !rows$success &
-        !is.na(rows$error_kind) &
-        rows$error_kind %in% kinds &
-        rows$observed_at > last_success
-    rows <- rows[failed]
-    if (!nrow(rows)) {
-        return(0)
-    }
-    # Protocol-version digits precede the status and must not hide a known
-    # File absence behind the generic DAP condition.
-    absent <- grepl(
-        "(HTTP(/[0-9]+([.][0-9]+)?)?[^0-9]*|status[=: ]+)(404|410)\\b|404 Not Found|410 Gone|file not found|no such file",
-        rows$error,
-        ignore.case = TRUE,
-        perl = TRUE
+    data_node_ranking__cooldown_deadline(
+        rows = rows,
+        seconds = seconds,
+        node = node,
+        now = now
     )
-    if (node) {
-        rows <- rows[
-            !absent &
-                grepl(
-                    "timed out|timeout|execution deadline|connection reset|could not connect|failed to connect|could not resolve|HTTP(/[0-9]+([.][0-9]+)?)?[^0-9]*5[0-9]{2}|NetCDF:[[:space:]]*(DAP|I/O) failure",
-                    rows$error,
-                    ignore.case = TRUE
-                )
-        ]
-        # Three slow failed jobs can span more than the fixed cooldown
-        # interval. Keep one corroboration cycle, bounded by the same one-day
-        # ledger horizon; missing/invalid timings retain the existing window.
-        durations <- rows$elapsed_seconds
-        durations <- durations[is.finite(durations) & durations >= 0]
-        evidence_seconds <- min(
-            86400,
-            max(300, seconds * 8, 3 * max(c(0, durations)))
-        )
-        rows <- rows[rows$observed_at >= now - evidence_seconds]
-        if (data.table::uniqueN(rows$source_key) < 3L) return(0)
-    }
-    latest <- which.max(rows$observed_at)
-    # Persisted failures increase recovery spacing without an unbounded sleep
-    # or permanent exclusion. Native success above resets both backoff scopes.
-    failures <- nrow(rows) - if (node) 3L else 1L
-    factor <- if (!node && absent[[latest]]) {
-        8
-    } else {
-        2^min(3L, failures)
-    }
-    rows$observed_at[[latest]] + seconds * factor
 }
 
 # Return one eligibility deadline per candidate in its original order. The
@@ -1248,40 +1160,13 @@ opendap__cooling_until <- function(
     seconds,
     now = as.double(Sys.time())
 ) {
-    until <- numeric(nrow(candidates))
-    if (!seconds || !nrow(candidates) || !nrow(attempts)) {
-        return(until)
-    }
-    recent <- data.table::as.data.table(opendap__recent_attempts(
-        attempts,
-        client,
-        now
-    ))
-    if (!nrow(recent)) {
-        return(until)
-    }
-    endpoints <- recent[,
-        list(deadline = opendap__cooldown_deadline(.SD, seconds)),
-        by = c("source_key", "url")
-    ]
-    until <- endpoints[candidates, on = c("source_key", "url")]$deadline
-    until[is.na(until)] <- 0
-    # Each node retains its own bounded failure-cycle evidence. A slow job
-    # on one node must not widen another node's corroboration window.
-    nodes <- recent[,
-        list(
-            deadline = opendap__cooldown_deadline(
-                .SD,
-                seconds,
-                node = TRUE,
-                now = now
-            )
-        ),
-        by = "data_node"
-    ]
-    node_until <- nodes[candidates, on = "data_node"]$deadline
-    node_until[is.na(node_until)] <- 0
-    pmax(until, node_until)
+    data_node_ranking__cooling_until(
+        candidates = candidates,
+        attempts = attempts,
+        client = client,
+        seconds = seconds,
+        now = now
+    )
 }
 
 # Allow one recovery read on a corroborated failed node until actual native
@@ -1295,37 +1180,14 @@ opendap__recovery_limits <- function(
     workers,
     now = as.double(Sys.time())
 ) {
-    limits <- rep.int(as.integer(workers), nrow(candidates))
-    if (!seconds || !nrow(attempts) || !nrow(candidates)) {
-        return(limits)
-    }
-    recent <- opendap__recent_attempts(attempts, client, now)
-    for (node in unique(candidates$data_node)) {
-        rows <- data.table::as.data.table(recent[
-            recent$data_node == node,
-            ,
-            drop = FALSE
-        ])
-        failed <- rows[
-            !rows$success &
-                !is.na(rows$error_kind) &
-                rows$error_kind == "transport"
-        ]
-        if (!nrow(failed)) {
-            next
-        }
-        latest <- max(failed$observed_at)
-        deadline <- opendap__cooldown_deadline(
-            rows,
-            seconds,
-            node = TRUE,
-            now = latest
-        )
-        if (deadline > 0) {
-            limits[candidates$data_node == node] <- 1L
-        }
-    }
-    limits
+    data_node_ranking__recovery_limits(
+        candidates = candidates,
+        attempts = attempts,
+        client = client,
+        seconds = seconds,
+        workers = workers,
+        now = now
+    )
 }
 
 # Separate transport failures from metadata conflicts and implementation errors.

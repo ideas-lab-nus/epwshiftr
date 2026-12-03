@@ -1218,7 +1218,7 @@ epwshiftr_cli_help_registry <- function() {
             "Usage: epwshiftr download <command> [options]",
             "",
             "Commands:",
-            "  epwshiftr download preflight <query_id> [--replica POLICY] [--strategy STRATEGY] [--no-probe]",
+            "  epwshiftr download preflight <query_id> [--replica POLICY] [--strategy STRATEGY] [--no-check]",
             "  epwshiftr download run <query_id> [--session-label LABEL] [--background] [--mode process|daemon] [--overwrite] [--no-resume] [--no-progress] [--reduced-motion] [--verbose|--debug]",
             "  epwshiftr download status [--query QUERY_ID] [--session SESSION_ID]",
             "  epwshiftr download sessions",
@@ -1239,7 +1239,7 @@ epwshiftr_cli_help_registry <- function() {
             "  epwshiftr download config set [--workers N] [--timeout SECONDS] [--bandwidth-limit BYTES|none]"
         ),
         "download preflight" = c(
-            "Usage: epwshiftr download preflight <query_id> [--replica POLICY] [--service SERVICE] [--strategy STRATEGY] [--probe|--no-probe]",
+            "Usage: epwshiftr download preflight <query_id> [--replica POLICY] [--service SERVICE] [--strategy STRATEGY] [--check|--no-check]",
             "",
             "Build a replica-aware download plan without enqueuing tasks."
         ),

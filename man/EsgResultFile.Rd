@@ -243,14 +243,14 @@ explicit directory gaps.
     \preformatted{EsgResultFile$download_plan(
   replica = c("auto", "current"),
   service = "HTTPServer",
-  probe = TRUE,
-  strategy = c("fastest", "first", "stable"),
+  check = TRUE,
+  strategy = DATA_NODE_STRATEGIES,
   all = TRUE,
   node_stats = NULL,
   network_policy = NULL,
   node_policy = NULL,
-  probe_concurrency = 1L,
-  probe_cache_seconds = 3600L
+  check_concurrency = 1L,
+  check_cache_seconds = 3600L
 )}
     \if{html}{\out{</div>}}
   }
@@ -259,8 +259,9 @@ explicit directory gaps.
     \describe{
       \item{\code{replica}}{Whether to use current records or expand known replicas.}
       \item{\code{service}}{ESGF URL service to download from. Default: \code{"HTTPServer"}.}
-      \item{\code{probe}}{Whether to lightly probe URLs before ranking them.}
-      \item{\code{strategy}}{Candidate ranking strategy.}
+      \item{\code{check}}{Whether to lightly check URLs before ranking them.}
+      \item{\code{strategy}}{Candidate ranking strategy (\code{"fastest"}, \code{"first"},
+or \code{"stable"}).}
       \item{\code{all}}{Whether replica expansion should retrieve all matching records.}
       \item{\code{node_stats}}{Optional data node history from
 \code{Downloader$data_nodes()}.}
@@ -268,9 +269,9 @@ explicit directory gaps.
 \code{Downloader$network_policy}.}
       \item{\code{node_policy}}{Optional data-node cooldown policy from
 \code{Downloader$node_policy}.}
-      \item{\code{probe_concurrency}}{Maximum concurrent URL probes. Default: \code{1}.}
-      \item{\code{probe_cache_seconds}}{Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: \code{3600}.}
+      \item{\code{check_concurrency}}{Maximum concurrent URL checks. Default: \code{1}.}
+      \item{\code{check_cache_seconds}}{Seconds to reuse fresh data-node check
+history before checking a URL again. Default: \code{3600}.}
     }
     \if{html}{\out{</div>}}
   }
@@ -324,7 +325,7 @@ the replica lookup query URL in \verb{$query_url("all")}.
     \preformatted{EsgResultFile$repair_urls(
   service = c("OPENDAP", "HTTPServer"),
   index_node = NULL,
-  probe = NULL
+  check = NULL
 )}
     \if{html}{\out{</div>}}
   }
@@ -335,7 +336,7 @@ the replica lookup query URL in \verb{$query_url("all")}.
 \code{"HTTPServer"}. Default: \code{"OPENDAP"}.}
       \item{\code{index_node}}{Optional ESGF search index node used to look up
 replicas. If \code{NULL}, the current result index node is used.}
-      \item{\code{probe}}{Optional named list of probe settings. Supported fields
+      \item{\code{check}}{Optional named list of check settings. Supported fields
 are \code{level}, \code{timeout}, \code{concurrency}, \code{network_policy},
 \code{cache_seconds}, and \code{cache_failures_seconds}. Default
 \code{level} is \code{"data_node"}.}
@@ -355,22 +356,23 @@ are \code{level}, \code{timeout}, \code{concurrency}, \code{network_policy},
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{EsgResultFile$select_replica(
-  strategy = c("fastest", "first", "stable"),
-  probe = TRUE,
+  strategy = DATA_NODE_STRATEGIES,
+  check = TRUE,
   service = "HTTPServer",
   node_stats = NULL,
   network_policy = NULL,
   node_policy = NULL,
-  probe_concurrency = 1L,
-  probe_cache_seconds = 3600L
+  check_concurrency = 1L,
+  check_cache_seconds = 3600L
 )}
     \if{html}{\out{</div>}}
   }
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{strategy}}{Candidate ranking strategy.}
-      \item{\code{probe}}{Whether to lightly probe URLs before ranking them.}
+      \item{\code{strategy}}{Candidate ranking strategy (\code{"fastest"}, \code{"first"},
+or \code{"stable"}).}
+      \item{\code{check}}{Whether to lightly check URLs before ranking them.}
       \item{\code{service}}{ESGF URL service to download from. Default:
 \code{"HTTPServer"}.}
       \item{\code{node_stats}}{Optional data node history from
@@ -379,9 +381,9 @@ are \code{level}, \code{timeout}, \code{concurrency}, \code{network_policy},
 \code{Downloader$network_policy}.}
       \item{\code{node_policy}}{Optional data-node cooldown policy from
 \code{Downloader$node_policy}.}
-      \item{\code{probe_concurrency}}{Maximum concurrent URL probes. Default: \code{1}.}
-      \item{\code{probe_cache_seconds}}{Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: \code{3600}.}
+      \item{\code{check_concurrency}}{Maximum concurrent URL checks. Default: \code{1}.}
+      \item{\code{check_cache_seconds}}{Seconds to reuse fresh data-node check
+history before checking a URL again. Default: \code{3600}.}
     }
     \if{html}{\out{</div>}}
   }
@@ -402,10 +404,10 @@ history before probing a URL again. Default: \code{3600}.}
   store = NULL,
   replica = c("auto", "current"),
   service = "HTTPServer",
-  probe = TRUE,
-  strategy = c("fastest", "first", "stable"),
-  probe_concurrency = NULL,
-  probe_cache_seconds = 3600L,
+  check = TRUE,
+  strategy = DATA_NODE_STRATEGIES,
+  check_concurrency = NULL,
+  check_cache_seconds = 3600L,
   session_label = NULL,
   run = TRUE,
   ...
@@ -422,12 +424,13 @@ history before probing a URL again. Default: \code{3600}.}
 replicas before downloading.}
       \item{\code{service}}{ESGF URL service to download from. Default:
 \code{"HTTPServer"}.}
-      \item{\code{probe}}{Whether to lightly probe URLs before ranking them.}
-      \item{\code{strategy}}{Candidate ranking strategy.}
-      \item{\code{probe_concurrency}}{Maximum concurrent URL probes when
-\code{probe = TRUE}. Default comes from the downloader worker count.}
-      \item{\code{probe_cache_seconds}}{Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: \code{3600}.}
+      \item{\code{check}}{Whether to lightly check URLs before ranking them.}
+      \item{\code{strategy}}{Candidate ranking strategy (\code{"fastest"}, \code{"first"},
+or \code{"stable"}).}
+      \item{\code{check_concurrency}}{Maximum concurrent URL checks when
+\code{check = TRUE}. Default comes from the downloader worker count.}
+      \item{\code{check_cache_seconds}}{Seconds to reuse fresh data-node check
+history before checking a URL again. Default: \code{3600}.}
       \item{\code{session_label}}{Optional download session label.}
       \item{\code{run}}{Whether to run the queued session immediately. Default:
 \code{TRUE}.}

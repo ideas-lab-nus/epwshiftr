@@ -344,7 +344,7 @@ be safely shared between dataset objects.}
 \if{html}{\out{<a id="method-EsgDataset-reachable"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDataset-reachable}{}}}
 \subsection{\code{EsgDataset$reachable()}}{
-  Probe whether this dataset's current files or URLs are reachable.
+  Check whether this dataset's current files or URLs are reachable.
 
 \verb{$reachable()} checks the actual URLs or local paths stored in the
 dataset. It does not reuse reachability checks from an \code{EsgResult};
@@ -352,16 +352,16 @@ opened datasets, fallback downloads, and manually created datasets
 are always evaluated from their current \code{url} values.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
-    \preformatted{EsgDataset$reachable(level = c("data_node", "url"), probe = NULL)}
+    \preformatted{EsgDataset$reachable(level = c("data_node", "url"), check = NULL)}
     \if{html}{\out{</div>}}
   }
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{level}}{Probe level. \code{"data_node"} probes the root URL of each
-remote data node; \code{"url"} probes the actual dataset URL.
+      \item{\code{level}}{Check level. \code{"data_node"} checks the root URL of each
+remote data node; \code{"url"} checks the actual dataset URL.
 Default: \code{"data_node"}.}
-      \item{\code{probe}}{Optional named list of probe settings. Supported fields
+      \item{\code{check}}{Optional named list of check settings. Supported fields
 are \code{timeout}, \code{concurrency}, \code{network_policy},
 \code{cache_seconds}, and \code{cache_failures_seconds}.}
     }
@@ -370,8 +370,8 @@ are \code{timeout}, \code{concurrency}, \code{network_policy},
   \subsection{Returns}{
     A \link[data.table:data.table]{data.table} with columns
 \code{file_index}, \code{source_index}, \code{data_node}, \code{service}, \code{url},
-\code{reachable}, \code{latency_ms}, \code{error}, \code{probe_level},
-\code{probe_url}, and \code{probe_cached}.
+\code{reachable}, \code{latency_ms}, \code{error}, \code{check_level},
+\code{check_url}, and \code{check_cached}.
   }
 }
 

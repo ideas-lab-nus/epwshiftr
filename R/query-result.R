@@ -1,3 +1,6 @@
+#' @include data-node-ranking.R
+NULL
+
 # EsgResult
 #' Base class for results for ESGF query
 #'
@@ -231,38 +234,38 @@ EsgResult <- R6::R6Class(
         #' @param level Check level. `"data_node"` checks the root URL of each
         #'        data node; `"url"` checks the actual service URL for each
         #'        record. Default: `"data_node"`.
-        #' @param probe Optional named list of probe settings. Supported fields
+        #' @param check Optional named list of check settings. Supported fields
         #'        are `timeout`, `concurrency`, `network_policy`,
         #'        `cache_seconds`, and `cache_failures_seconds`.
         #'
         #' @return A [data.table][data.table::data.table()] with columns
         #'        `record_index`, `id`, `data_node`, `service`, `url`,
-        #'        `reachable`, `latency_ms`, `error`, `probe_level`,
-        #'        `probe_url`, and `probe_cached`.
+        #'        `reachable`, `latency_ms`, `error`, `check_level`,
+        #'        `check_url`, and `check_cached`.
         # reachable {{{
         reachable = function(
             service = "OPENDAP",
             level = c("data_node", "url"),
-            probe = NULL
+            check = NULL
         ) {
             checkmate::assert_string(service)
             level <- match.arg(level)
-            probe <- query_result__reach_config(probe)
+            check <- query_result__reach_config(check)
 
             docs <- private$get_docs()
             n <- nrow(docs)
             urls <- private$get_url(service, service)
             data_node <- as.character(query_result__col(docs, "data_node"))
-            probes <- query_result__reach_targets(
+            checks <- query_result__reach_targets(
                 urls,
                 data_node = data_node,
                 service = service,
                 level = level,
-                timeout = probe$timeout,
-                network_policy = probe$network_policy,
-                probe_concurrency = probe$concurrency,
-                cache_seconds = probe$cache_seconds,
-                cache_failures_seconds = probe$cache_failures_seconds
+                timeout = check$timeout,
+                network_policy = check$network_policy,
+                check_concurrency = check$concurrency,
+                cache_seconds = check$cache_seconds,
+                cache_failures_seconds = check$cache_failures_seconds
             )
 
             data.table::data.table(
@@ -271,12 +274,12 @@ EsgResult <- R6::R6Class(
                 data_node = data_node,
                 service = rep(service, n),
                 url = urls,
-                reachable = probes$reachable,
-                latency_ms = probes$latency_ms,
-                error = probes$error,
-                probe_level = probes$probe_level,
-                probe_url = probes$probe_url,
-                probe_cached = probes$probe_cached
+                reachable = checks$reachable,
+                latency_ms = checks$latency_ms,
+                error = checks$error,
+                check_level = checks$check_level,
+                check_url = checks$check_url,
+                check_cached = checks$check_cached
             )
         },
         # }}}
@@ -2098,6 +2101,7 @@ query_result__merge_child_collects <- function(
     )
 }
 # }}}
+
 # EsgResultDataset
 #' ESGF Query results for `Dataset` type
 #'
@@ -2576,6 +2580,7 @@ EsgResultDataset <- R6::R6Class(
     )
 )
 # }}}
+
 # EsgResultFile
 #' ESGF Query results for `File` type
 #'
@@ -2751,8 +2756,9 @@ EsgResultFile <- R6::R6Class(
         #'
         #' @param replica Whether to use current records or expand known replicas.
         #' @param service ESGF URL service to download from. Default: `"HTTPServer"`.
-        #' @param probe Whether to lightly probe URLs before ranking them.
-        #' @param strategy Candidate ranking strategy.
+        #' @param check Whether to lightly check URLs before ranking them.
+        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
+        #'        or `"stable"`).
         #' @param all Whether replica expansion should retrieve all matching records.
         #' @param node_stats Optional data node history from
         #'        `Downloader$data_nodes()`.
@@ -2760,26 +2766,26 @@ EsgResultFile <- R6::R6Class(
         #'        `Downloader$network_policy`.
         #' @param node_policy Optional data-node cooldown policy from
         #'        `Downloader$node_policy`.
-        #' @param probe_concurrency Maximum concurrent URL probes. Default: `1`.
-        #' @param probe_cache_seconds Seconds to reuse fresh data-node probe
-        #'        history before probing a URL again. Default: `3600`.
+        #' @param check_concurrency Maximum concurrent URL checks. Default: `1`.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
         #'
         #' @return A data.table download plan.
         # download_plan {{{
         download_plan = function(
             replica = c("auto", "current"),
             service = "HTTPServer",
-            probe = TRUE,
-            strategy = c("fastest", "first", "stable"),
+            check = TRUE,
+            strategy = DATA_NODE_STRATEGIES,
             all = TRUE,
             node_stats = NULL,
             network_policy = NULL,
             node_policy = NULL,
-            probe_concurrency = 1L,
-            probe_cache_seconds = 3600L
+            check_concurrency = 1L,
+            check_cache_seconds = 3600L
         ) {
             replica <- match.arg(replica)
-            strategy <- match.arg(strategy)
+            strategy <- data_node_ranking__strategy(strategy)
             target <- if (identical(replica, "auto")) {
                 self$expand_replicas(service = service, all = all)
             } else {
@@ -2788,13 +2794,13 @@ EsgResultFile <- R6::R6Class(
             query_result__download_plan(
                 target,
                 service = service,
-                probe = probe,
+                check = check,
                 strategy = strategy,
                 node_stats = node_stats,
                 network_policy = network_policy,
                 node_policy = node_policy,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds
             )
         },
         # }}}
@@ -2831,7 +2837,7 @@ EsgResultFile <- R6::R6Class(
         #'        `"HTTPServer"`. Default: `"OPENDAP"`.
         #' @param index_node Optional ESGF search index node used to look up
         #'        replicas. If `NULL`, the current result index node is used.
-        #' @param probe Optional named list of probe settings. Supported fields
+        #' @param check Optional named list of check settings. Supported fields
         #'        are `level`, `timeout`, `concurrency`, `network_policy`,
         #'        `cache_seconds`, and `cache_failures_seconds`. Default
         #'        `level` is `"data_node"`.
@@ -2841,13 +2847,13 @@ EsgResultFile <- R6::R6Class(
         repair_urls = function(
             service = c("OPENDAP", "HTTPServer"),
             index_node = NULL,
-            probe = NULL
+            check = NULL
         ) {
             query_result__repair_urls(
                 self,
                 service = service,
                 index_node = index_node,
-                probe = probe
+                check = check
             )
         },
         # }}}
@@ -2855,8 +2861,9 @@ EsgResultFile <- R6::R6Class(
         #' @description
         #' Select the preferred candidate URL per logical file.
         #'
-        #' @param strategy Candidate ranking strategy.
-        #' @param probe Whether to lightly probe URLs before ranking them.
+        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
+        #'        or `"stable"`).
+        #' @param check Whether to lightly check URLs before ranking them.
         #' @param service ESGF URL service to download from. Default:
         #'        `"HTTPServer"`.
         #' @param node_stats Optional data node history from
@@ -2865,33 +2872,33 @@ EsgResultFile <- R6::R6Class(
         #'        `Downloader$network_policy`.
         #' @param node_policy Optional data-node cooldown policy from
         #'        `Downloader$node_policy`.
-        #' @param probe_concurrency Maximum concurrent URL probes. Default: `1`.
-        #' @param probe_cache_seconds Seconds to reuse fresh data-node probe
-        #'        history before probing a URL again. Default: `3600`.
+        #' @param check_concurrency Maximum concurrent URL checks. Default: `1`.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
         #'
         #' @return A data.table with one selected candidate per logical file.
         # select_replica {{{
         select_replica = function(
-            strategy = c("fastest", "first", "stable"),
-            probe = TRUE,
+            strategy = DATA_NODE_STRATEGIES,
+            check = TRUE,
             service = "HTTPServer",
             node_stats = NULL,
             network_policy = NULL,
             node_policy = NULL,
-            probe_concurrency = 1L,
-            probe_cache_seconds = 3600L
+            check_concurrency = 1L,
+            check_cache_seconds = 3600L
         ) {
-            strategy <- match.arg(strategy)
+            strategy <- data_node_ranking__strategy(strategy)
             plan <- self$download_plan(
                 replica = "auto",
                 service = service,
-                probe = probe,
+                check = check,
                 strategy = strategy,
                 node_stats = node_stats,
                 network_policy = network_policy,
                 node_policy = node_policy,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds
             )
             if (!nrow(plan)) {
                 return(plan)
@@ -2910,12 +2917,13 @@ EsgResultFile <- R6::R6Class(
         #'        replicas before downloading.
         #' @param service ESGF URL service to download from. Default:
         #'        `"HTTPServer"`.
-        #' @param probe Whether to lightly probe URLs before ranking them.
-        #' @param strategy Candidate ranking strategy.
-        #' @param probe_concurrency Maximum concurrent URL probes when
-        #'        `probe = TRUE`. Default comes from the downloader worker count.
-        #' @param probe_cache_seconds Seconds to reuse fresh data-node probe
-        #'        history before probing a URL again. Default: `3600`.
+        #' @param check Whether to lightly check URLs before ranking them.
+        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
+        #'        or `"stable"`).
+        #' @param check_concurrency Maximum concurrent URL checks when
+        #'        `check = TRUE`. Default comes from the downloader worker count.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
         #' @param session_label Optional download session label.
         #' @param run Whether to run the queued session immediately. Default:
         #'        `TRUE`.
@@ -2928,10 +2936,10 @@ EsgResultFile <- R6::R6Class(
             store = NULL,
             replica = c("auto", "current"),
             service = "HTTPServer",
-            probe = TRUE,
-            strategy = c("fastest", "first", "stable"),
-            probe_concurrency = NULL,
-            probe_cache_seconds = 3600L,
+            check = TRUE,
+            strategy = DATA_NODE_STRATEGIES,
+            check_concurrency = NULL,
+            check_cache_seconds = 3600L,
             session_label = NULL,
             run = TRUE,
             ...
@@ -2943,10 +2951,10 @@ EsgResultFile <- R6::R6Class(
                 store = store,
                 replica = replica,
                 service = service,
-                probe = probe,
+                check = check,
                 strategy = strategy,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds,
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds,
                 session_label = session_label,
                 run = run,
                 ...
@@ -3074,6 +3082,7 @@ EsgResultFile <- R6::R6Class(
     )
 )
 # }}}
+
 # EsgResultAggregation
 #' ESGF Query results for `Aggregation` type
 #'
@@ -3151,8 +3160,9 @@ EsgResultAggregation <- R6::R6Class(
         #'        current records.
         #' @param service ESGF URL service to download from. Default:
         #'        `"HTTPServer"`.
-        #' @param probe Whether to lightly probe URLs before ranking them.
-        #' @param strategy Candidate ranking strategy.
+        #' @param check Whether to lightly check URLs before ranking them.
+        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
+        #'        or `"stable"`).
         #' @param all Reserved for API symmetry with `EsgResultFile`.
         #' @param node_stats Optional data node history from
         #'        `Downloader$data_nodes()`.
@@ -3160,36 +3170,36 @@ EsgResultAggregation <- R6::R6Class(
         #'        `Downloader$network_policy`.
         #' @param node_policy Optional data-node cooldown policy from
         #'        `Downloader$node_policy`.
-        #' @param probe_concurrency Maximum concurrent URL probes. Default: `1`.
-        #' @param probe_cache_seconds Seconds to reuse fresh data-node probe
-        #'        history before probing a URL again. Default: `3600`.
+        #' @param check_concurrency Maximum concurrent URL checks. Default: `1`.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
         #'
         #' @return A data.table download plan.
         # download_plan {{{
         download_plan = function(
             replica = c("current", "auto"),
             service = "HTTPServer",
-            probe = TRUE,
-            strategy = c("fastest", "first", "stable"),
+            check = TRUE,
+            strategy = DATA_NODE_STRATEGIES,
             all = TRUE,
             node_stats = NULL,
             network_policy = NULL,
             node_policy = NULL,
-            probe_concurrency = 1L,
-            probe_cache_seconds = 3600L
+            check_concurrency = 1L,
+            check_cache_seconds = 3600L
         ) {
             replica <- match.arg(replica)
-            strategy <- match.arg(strategy)
+            strategy <- data_node_ranking__strategy(strategy)
             query_result__download_plan(
                 self,
                 service = service,
-                probe = probe,
+                check = check,
                 strategy = strategy,
                 node_stats = node_stats,
                 network_policy = network_policy,
                 node_policy = node_policy,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds
             )
         },
         # }}}
@@ -3211,7 +3221,7 @@ EsgResultAggregation <- R6::R6Class(
         #'        `"HTTPServer"`. Default: `"OPENDAP"`.
         #' @param index_node Optional ESGF search index node used to look up
         #'        replicas. If `NULL`, the current result index node is used.
-        #' @param probe Optional named list of probe settings. Supported fields
+        #' @param check Optional named list of check settings. Supported fields
         #'        are `level`, `timeout`, `concurrency`, `network_policy`,
         #'        `cache_seconds`, and `cache_failures_seconds`. Default
         #'        `level` is `"data_node"`.
@@ -3221,13 +3231,13 @@ EsgResultAggregation <- R6::R6Class(
         repair_urls = function(
             service = c("OPENDAP", "HTTPServer"),
             index_node = NULL,
-            probe = NULL
+            check = NULL
         ) {
             query_result__repair_urls(
                 self,
                 service = service,
                 index_node = index_node,
-                probe = probe
+                check = check
             )
         },
         # }}}
@@ -3242,12 +3252,13 @@ EsgResultAggregation <- R6::R6Class(
         #'        current records.
         #' @param service ESGF URL service to download from. Default:
         #'        `"HTTPServer"`.
-        #' @param probe Whether to lightly probe URLs before ranking them.
-        #' @param strategy Candidate ranking strategy.
-        #' @param probe_concurrency Maximum concurrent URL probes when
-        #'        `probe = TRUE`. Default comes from the downloader worker count.
-        #' @param probe_cache_seconds Seconds to reuse fresh data-node probe
-        #'        history before probing a URL again. Default: `3600`.
+        #' @param check Whether to lightly check URLs before ranking them.
+        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
+        #'        or `"stable"`).
+        #' @param check_concurrency Maximum concurrent URL checks when
+        #'        `check = TRUE`. Default comes from the downloader worker count.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
         #' @param session_label Optional download session label.
         #' @param run Whether to run the queued session immediately. Default:
         #'        `TRUE`.
@@ -3260,10 +3271,10 @@ EsgResultAggregation <- R6::R6Class(
             store = NULL,
             replica = c("current", "auto"),
             service = "HTTPServer",
-            probe = TRUE,
-            strategy = c("fastest", "first", "stable"),
-            probe_concurrency = NULL,
-            probe_cache_seconds = 3600L,
+            check = TRUE,
+            strategy = DATA_NODE_STRATEGIES,
+            check_concurrency = NULL,
+            check_cache_seconds = 3600L,
             session_label = NULL,
             run = TRUE,
             ...
@@ -3275,10 +3286,10 @@ EsgResultAggregation <- R6::R6Class(
                 store = store,
                 replica = replica,
                 service = service,
-                probe = probe,
+                check = check,
                 strategy = strategy,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds,
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds,
                 session_label = session_label,
                 run = run,
                 ...

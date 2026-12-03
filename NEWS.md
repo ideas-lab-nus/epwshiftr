@@ -161,6 +161,14 @@
   hardened async worker retirement and Store transaction publishing (#285, #324,
   #326, #331, #334).
 
+* Unified ESGF replica and data-node ranking across download plans, catalog
+  candidate selection, and OPeNDAP subsetting (`"fastest"`, `"first"`, and
+  `"stable"`), recording real HTTP transfer latency and throughput in
+  `Downloader` (`download_node` schema `1.3.0`) and renaming dev-only
+  check parameters, methods (`Downloader$record_checks()`), columns
+  (`check_*`), and CLI flags (`--check`/`--no-check`, `--check-concurrency`,
+  `--check-cache-seconds`) consistently.
+
 ## Documentation
 
 * Rewrote the README around the `shift_*()` workflow with a recorded multi-site

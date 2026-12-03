@@ -158,7 +158,7 @@
           "piece_concurrency",
           "max_sources",
           "require_checksum_for_multisource",
-          "range_probe_timeout"
+          "range_check_timeout"
         ]
       },
       "fields": {
@@ -251,7 +251,7 @@
             "kind": "flag"
           }
         },
-        "range_probe_timeout": {
+        "range_check_timeout": {
           "check": {
             "kind": "count",
             "positive": true

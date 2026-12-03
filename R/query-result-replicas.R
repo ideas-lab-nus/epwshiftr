@@ -1,4 +1,4 @@
-#' @include query-result.R
+#' @include data-node-ranking.R query-result.R
 NULL
 
 # Match source identities and repair service addresses using compatible replicas.
@@ -443,9 +443,9 @@ query_result__expand_datasets <- function(
 # }}}
 
 # query_result__repair_config {{{
-query_result__repair_config <- function(probe = NULL) {
+query_result__repair_config <- function(check = NULL) {
     query_result__reach_config(
-        probe,
+        check,
         include_level = TRUE,
         default_level = "data_node"
     )
@@ -521,10 +521,10 @@ query_result__repair_urls <- function(
     result,
     service = c("OPENDAP", "HTTPServer"),
     index_node = NULL,
-    probe = NULL
+    check = NULL
 ) {
     service <- match.arg(service)
-    probe <- query_result__repair_config(probe)
+    check <- query_result__repair_config(check)
     type <- query_result__type(
         query_result__result_type(result),
         choices = c("File", "Aggregation")
@@ -538,8 +538,8 @@ query_result__repair_urls <- function(
 
     reach <- result$reachable(
         service = service,
-        level = probe$level,
-        probe = probe[names(probe) != "level"]
+        level = check$level,
+        check = check[names(check) != "level"]
     )
     needs_repair <- !(reach$reachable %in% TRUE)
     if (!any(needs_repair)) {
@@ -588,9 +588,11 @@ query_result__repair_urls <- function(
             if (!length(rows)) {
                 next
             }
-            latency <- cand_reach$latency_ms[rows]
-            latency[is.na(latency)] <- Inf
-            chosen <- rows[order(latency, rows)[[1L]]]
+            pick <- data_node_ranking__pick_fastest_url(
+                cand_reach$latency_ms[rows],
+                tie_cols = rows
+            )
+            chosen <- rows[[pick]]
             # Repair only the requested service; the logical record and every
             # already-valid endpoint remain anchored to the original selection.
             out$url[i] <<- list(query_result__set_service_url(
@@ -631,8 +633,8 @@ query_result__repair_urls <- function(
         if (nrow(candidate_docs)) {
             candidate_reach <- candidates$reachable(
                 service = service,
-                level = probe$level,
-                probe = probe[names(probe) != "level"]
+                level = check$level,
+                check = check[names(check) != "level"]
             )
             apply_candidates(
                 external_targets,
@@ -696,9 +698,9 @@ query_result__deferred_service_rows <- function(result, service) {
         reachable = rep(NA, n),
         latency_ms = rep(NA_real_, n),
         error = rep(NA_character_, n),
-        probe_level = rep("deferred", n),
-        probe_url = rep(NA_character_, n),
-        probe_cached = rep(FALSE, n)
+        check_level = rep("deferred", n),
+        check_url = rep(NA_character_, n),
+        check_cached = rep(FALSE, n)
     )
 }
 # }}}
@@ -710,7 +712,7 @@ query_result__sample_service_nodes <- function(
     result,
     service = "OPENDAP",
     check = NULL,
-    sample_per_node = 3L
+    sample_per_node = DATA_NODE_TELEMETRY_DEFAULTS$sample_per_node
 ) {
     checkmate::assert_count(sample_per_node, positive = TRUE)
     config <- query_result__reach_config(check)
@@ -736,7 +738,7 @@ query_result__sample_service_nodes <- function(
         j = "error",
         value = data.table::fifelse(valid_url, NA_character_, "Missing URL.")
     )
-    data.table::set(out, j = "probe_level", value = "service_node_sample")
+    data.table::set(out, j = "check_level", value = "service_node_sample")
 
     nodes <- unique(node_key[valid_url & !is.na(node_key) & nzchar(node_key)])
     for (node in nodes) {
@@ -814,8 +816,8 @@ query_result__sample_service_nodes <- function(
             reachable = node_ok,
             latency_ms = latency,
             error = node_error,
-            probe_url = sampled_urls[[1L]],
-            probe_cached = all(checked$probe_cached %in% TRUE)
+            check_url = sampled_urls[[1L]],
+            check_cached = all(checked$check_cached %in% TRUE)
         )
         for (column in names(values)) {
             data.table::set(
@@ -868,12 +870,12 @@ query_result__resolve_file_services <- function(
                     result,
                     service = service,
                     index_node = index_node,
-                    probe = exact_check
+                    check = exact_check
                 )
                 diagnostics[[i]] <- data.table::as.data.table(current$reachable(
                     service = service,
                     level = "url",
-                    probe = exact_check[names(exact_check) != "level"]
+                    check = exact_check[names(exact_check) != "level"]
                 ))
             } else {
                 # Distributed File catalogs already contain compatible replica
@@ -939,9 +941,11 @@ query_result__resolve_file_services <- function(
             chosen_url <- NA_character_
             if (any(available)) {
                 choices <- which(available)
-                latency <- diagnostics[[i]]$latency_ms[check_rows[choices]]
-                latency[is.na(latency)] <- Inf
-                chosen_local <- choices[order(latency, members[choices])[[1L]]]
+                pick <- data_node_ranking__pick_fastest_url(
+                    diagnostics[[i]]$latency_ms[check_rows[choices]],
+                    tie_cols = members[choices]
+                )
+                chosen_local <- choices[[pick]]
                 chosen <- members[[chosen_local]]
                 chosen_url <- values[[chosen_local]]
                 diagnostic_row <- match(
@@ -1036,7 +1040,7 @@ query_result__http_fallback <- function(
     selected <- query_result__repair_urls(
         selected,
         service = "HTTPServer",
-        probe = list(
+        check = list(
             level = "url",
             concurrency = min(workers, 8L),
             network_policy = network_policy,
@@ -1046,7 +1050,7 @@ query_result__http_fallback <- function(
     plan <- selected$download_plan(
         replica = "current",
         service = "HTTPServer",
-        probe = FALSE
+        check = FALSE
     )
     if (!nrow(plan)) {
         cli::cli_abort(

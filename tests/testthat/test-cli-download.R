@@ -209,7 +209,7 @@ test_that("epwshiftr_cli_download() dispatches download workflows", {
         "--background",
         "--mode",
         "process",
-        "--no-probe",
+        "--no-check",
         "--no-progress"
     )
     expect_equal(background$status, 0L)

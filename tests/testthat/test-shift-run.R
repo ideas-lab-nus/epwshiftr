@@ -73,7 +73,7 @@ test_that("shift_* stages run through extract, relaxed morph, and EPW output", {
         shift_cancel(climate_resumed),
         ui = shift_ui("none")
     )
-    dl <- shift_download(files, run = FALSE, probe = FALSE)
+    dl <- shift_download(files, run = FALSE, check = FALSE)
     climate_after_download <- shift_extract(
         dl,
         site = site,

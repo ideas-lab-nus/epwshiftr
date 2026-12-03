@@ -72,6 +72,7 @@ Collate:
     'weather-transform.R'
     'backend-original-morphing.R'
     'state-primitives.R'
+    'data-node-ranking.R'
     'store.R'
     'epw-morpher.R'
     'query-result.R'
