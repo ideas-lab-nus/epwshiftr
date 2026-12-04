@@ -2413,6 +2413,7 @@ original_morphing__attach_reference <- function(
     reference,
     value_name = "reference_value"
 ) {
+    target <- data.table::copy(target)
     if (!nrow(target) || !nrow(reference)) {
         data.table::set(target, j = value_name, value = NA_real_)
         return(target)

@@ -2829,6 +2829,71 @@ test_that("Downloader$run() records finite transfer telemetry for multi-source s
         expect_true(all(is.finite(sub$bytes_done) & sub$bytes_done > 0))
     }
 })
+
+test_that("Downloader$new() upgrades pre-policy download_config rows without NA policy failures", {
+    root <- tempfile("downloader-prepolicy-")
+    on.exit(unlink(root, recursive = TRUE), add = TRUE)
+    dest <- file.path(root, "downloads")
+    manifest <- file.path(root, "_downloader", "manifest.duckdb")
+    dir.create(dirname(manifest), recursive = TRUE, showWarnings = FALSE)
+
+    conn <- ddb_connect(manifest, read_only = FALSE)
+    on.exit(
+        if (!is.null(conn) && ddb_is_valid(conn)) {
+            ddb_disconnect(conn, shutdown = TRUE)
+        },
+        add = TRUE
+    )
+    ddb_exec(
+        conn,
+        "CREATE TABLE download_meta (key VARCHAR PRIMARY KEY, value VARCHAR, updated_at TIMESTAMP)"
+    )
+    ddb_exec(
+        conn,
+        "INSERT INTO download_meta VALUES ('schema_version', '0.9.0', TIMESTAMP '2025-01-01 00:00:00')"
+    )
+    ddb_exec(
+        conn,
+        "CREATE TABLE download_config (config_id VARCHAR PRIMARY KEY, transfer_range_probe_timeout INTEGER)"
+    )
+    ddb_exec(conn, "INSERT INTO download_config VALUES ('default', 5)")
+    ddb_disconnect(conn, shutdown = TRUE)
+    conn <- NULL
+
+    expect_error(
+        Downloader$new(manifest = manifest, n_workers = 0L),
+        "Downloader manifest does not contain typed configuration"
+    )
+
+    dl <- Downloader$new(dest = dest, manifest = manifest, n_workers = 0L)
+    expect_identical(dl$node_policy, DOWNLOADER_NODE_POLICY_DEFAULT)
+    expect_identical(dl$resource_policy, DOWNLOADER_RESOURCE_POLICY_DEFAULT)
+    expect_identical(dl$transfer_policy$range_check_timeout, 5L)
+    expect_identical(dl$transfer_policy$range_mode, "off")
+    rm(dl)
+    gc()
+
+    conn <- ddb_connect(manifest, read_only = TRUE)
+    meta <- ddb_read_table(conn, "download_meta")
+    cfg <- ddb_read_table(conn, "download_config")
+    ddb_disconnect(conn, shutdown = TRUE)
+    conn <- NULL
+
+    expect_identical(
+        meta[meta$key == "schema_version", "value", drop = TRUE],
+        DOWNLOADER_SCHEMA_VERSION
+    )
+    expect_identical(cfg$transfer_range_check_timeout, 5L)
+    expect_identical(
+        cfg$node_cooldown_after_failures,
+        DOWNLOADER_NODE_POLICY_DEFAULT$cooldown_after_failures
+    )
+    expect_identical(
+        cfg$resource_min_free_space,
+        DOWNLOADER_RESOURCE_POLICY_DEFAULT$min_free_space
+    )
+    expect_true(isTRUE(cfg$resource_disk_preflight))
+})
 # }}}
 
 # vim: fdm=marker :

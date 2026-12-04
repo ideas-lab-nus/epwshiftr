@@ -973,13 +973,11 @@ downloader__config_validate <- function(config, name = "downloader config") {
         ),
         .var.name = name
     )
-    for (field in c("schema_version", "dest", "temp")) {
-        checkmate::assert_string(
-            config[[field]],
-            .var.name = paste0(name, "$", field)
-        )
-    }
-    for (field in c("manifest", "proxy", "useragent")) {
+    checkmate::assert_string(
+        config$schema_version,
+        .var.name = paste0(name, "$schema_version")
+    )
+    for (field in c("dest", "temp", "manifest", "proxy", "useragent")) {
         checkmate::assert_string(
             config[[field]],
             null.ok = TRUE,
@@ -1216,31 +1214,72 @@ downloader__config_unflatten <- function(row, manifest = NULL) {
         return(NULL)
     }
     row <- row[1L, , drop = FALSE]
+    # Older pre-policy download_config rows may lack columns added by migration
+    # (which arrive as SQL NULL / R NA); normalize every migrated or nullable
+    # column via downloader__config_null_if_na() before filling defaults.
+    schema_version <- downloader__config_null_if_na(
+        row$schema_version,
+        "character"
+    )
+    if (is.null(schema_version)) {
+        schema_version <- DOWNLOADER_SCHEMA_VERSION
+    }
+    retries <- downloader__config_null_if_na(row$retries, "integer")
+    if (is.null(retries)) {
+        retries <- 3L
+    }
+    timeout <- downloader__config_null_if_na(row$timeout, "integer")
+    if (is.null(timeout)) {
+        timeout <- 3600L
+    }
+    ssl_verifypeer <- downloader__config_null_if_na(
+        row$ssl_verifypeer,
+        "logical"
+    )
+    if (is.null(ssl_verifypeer)) {
+        ssl_verifypeer <- TRUE
+    }
+    cleanup <- downloader__config_null_if_na(row$cleanup, "logical")
+    if (is.null(cleanup)) {
+        cleanup <- TRUE
+    }
+    n_workers <- downloader__config_null_if_na(row$n_workers, "integer")
+    if (is.null(n_workers)) {
+        n_workers <- 4L
+    }
     config <- list(
-        schema_version = as.character(row$schema_version[[1L]]),
-        dest = as.character(row$dest[[1L]]),
-        temp = as.character(row$temp[[1L]]),
+        schema_version = schema_version,
+        dest = downloader__config_null_if_na(row$dest, "character"),
+        temp = downloader__config_null_if_na(row$temp, "character"),
         manifest = manifest,
-        retries = as.integer(row$retries[[1L]]),
-        timeout = as.integer(row$timeout[[1L]]),
-        ssl_verifypeer = isTRUE(row$ssl_verifypeer[[1L]]),
+        retries = retries,
+        timeout = timeout,
+        ssl_verifypeer = ssl_verifypeer,
         proxy = downloader__config_null_if_na(row$proxy, "character"),
         connect_timeout = downloader__config_null_if_na(
             row$connect_timeout,
             "integer"
         ),
         useragent = downloader__config_null_if_na(row$useragent, "character"),
-        cleanup = isTRUE(row$cleanup[[1L]]),
-        n_workers = as.integer(row$n_workers[[1L]]),
+        cleanup = cleanup,
+        n_workers = n_workers,
         node_policy = list(
-            cooldown_after_failures = as.integer(row$node_cooldown_after_failures[[
-                1L
-            ]]),
-            cooldown_seconds = as.integer(row$node_cooldown_seconds[[1L]]),
-            history_ttl_seconds = as.integer(row$node_history_ttl_seconds[[
-                1L
-            ]]),
-            min_attempts = as.integer(row$node_min_attempts[[1L]])
+            cooldown_after_failures = downloader__config_null_if_na(
+                row$node_cooldown_after_failures,
+                "integer"
+            ),
+            cooldown_seconds = downloader__config_null_if_na(
+                row$node_cooldown_seconds,
+                "integer"
+            ),
+            history_ttl_seconds = downloader__config_null_if_na(
+                row$node_history_ttl_seconds,
+                "integer"
+            ),
+            min_attempts = downloader__config_null_if_na(
+                row$node_min_attempts,
+                "integer"
+            )
         ),
         transfer_policy = list(
             chunk_size = downloader__config_null_if_na(
@@ -1293,8 +1332,14 @@ downloader__config_unflatten <- function(row, manifest = NULL) {
                 row$resource_host_concurrency,
                 "integer"
             ),
-            disk_preflight = isTRUE(row$resource_disk_preflight[[1L]]),
-            min_free_space = as.numeric(row$resource_min_free_space[[1L]])
+            disk_preflight = downloader__config_null_if_na(
+                row$resource_disk_preflight,
+                "logical"
+            ),
+            min_free_space = downloader__config_null_if_na(
+                row$resource_min_free_space,
+                "double"
+            )
         )
     )
     # Normalize each decoded policy once. The same functions validate
@@ -3941,6 +3986,12 @@ Downloader <- R6::R6Class(
                 manifest_config <- private$read_manifest_config()
                 if (!is.null(manifest_config)) {
                     if (missing(dest)) {
+                        if (is.null(manifest_config$dest)) {
+                            cli::cli_abort(c(
+                                "Downloader manifest does not contain typed configuration.",
+                                "i" = "Initialize it once with {.code Downloader$new(manifest = ..., dest = ...)}."
+                            ))
+                        }
                         dest <- manifest_config$dest
                     }
                     if (missing(temp)) {
@@ -6359,6 +6410,17 @@ Downloader <- R6::R6Class(
                     "cooldown_until TIMESTAMP"
                 ),
                 download_config = c(
+                    "schema_version VARCHAR",
+                    "dest VARCHAR",
+                    "temp VARCHAR",
+                    "retries INTEGER",
+                    "timeout INTEGER",
+                    "ssl_verifypeer BOOLEAN",
+                    "proxy VARCHAR",
+                    "connect_timeout INTEGER",
+                    "useragent VARCHAR",
+                    "cleanup BOOLEAN",
+                    "n_workers INTEGER",
                     "node_cooldown_after_failures INTEGER",
                     "node_cooldown_seconds INTEGER",
                     "node_history_ttl_seconds INTEGER",
@@ -6375,7 +6437,8 @@ Downloader <- R6::R6Class(
                     "transfer_range_check_timeout INTEGER",
                     "resource_host_concurrency INTEGER",
                     "resource_disk_preflight BOOLEAN",
-                    "resource_min_free_space DOUBLE"
+                    "resource_min_free_space DOUBLE",
+                    "updated_at TIMESTAMP"
                 ),
                 download_task = c(
                     "speed_bps DOUBLE",

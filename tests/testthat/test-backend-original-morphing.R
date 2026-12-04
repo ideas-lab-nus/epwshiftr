@@ -2359,4 +2359,41 @@ test_that("original morphing helpers handle 0-row, leap-only, and invalid-month 
     )
 })
 
+test_that("original_morphing__attach_reference does not mutate caller target data.table", {
+    target <- data.table::data.table(
+        source_id = "Model-A",
+        member_id = "r1i1p1f1",
+        month = c(1L, 2L),
+        value = c(25.0, 26.0)
+    )
+    target_snapshot <- data.table::copy(target)
+    target_addr <- data.table::address(target)
+
+    reference <- data.table::data.table(
+        source_id = "Model-A",
+        member_id = "r1i1p1f1",
+        month = c(1L, 1L, 2L),
+        value = c(20.0, 22.0, 24.0)
+    )
+
+    attached <- original_morphing__attach_reference(
+        target,
+        reference,
+        "ref_val"
+    )
+    expect_identical(target, target_snapshot)
+    expect_identical(data.table::address(target), target_addr)
+    expect_false("ref_val" %in% names(target))
+    expect_equal(attached$ref_val, c(21.0, 24.0))
+
+    empty_attached <- original_morphing__attach_reference(
+        target,
+        reference[0L],
+        "ref_val"
+    )
+    expect_identical(target, target_snapshot)
+    expect_false("ref_val" %in% names(target))
+    expect_true(all(is.na(empty_attached$ref_val)))
+})
+
 # vim: fdm=marker :
