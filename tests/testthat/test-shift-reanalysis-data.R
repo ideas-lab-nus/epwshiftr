@@ -1119,7 +1119,7 @@ test_that("raw corruption and foreign locks cannot create a successful reopening
         shift_plan_reanalysis(source, site)$requests$request_id
     )
     result <- shift_data_reanalysis(source, site, directory, data = files)
-    lock <- file.path(directory, ".data-lock")
+    lock <- state__lock_path(file.path(directory, ".data"))
     dir.create(lock)
     writeLines('{"nonce":"other-owner"}', file.path(lock, "owner.json"))
     expect_error(

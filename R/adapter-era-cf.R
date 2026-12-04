@@ -1172,7 +1172,7 @@ reanalysis__retrieve_cached <- function(
     ) {
         lock_timeout <- 86400
     }
-    retrieved <- manifest_with_lock(
+    retrieved <- state__with_lock(
         cache_target,
         {
             if (file.exists(cache_target) && !isTRUE(overwrite)) {

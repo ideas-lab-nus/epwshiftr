@@ -523,7 +523,7 @@ test_that("wait and total time budgets terminate without starting another job", 
 test_that("other owners and changed ledgers cannot be reused or overwritten", {
     case <- transfer_test__case()
     dir.create(case$dir)
-    lock <- file.path(case$dir, ".transfer-lock")
+    lock <- state__lock_path(file.path(case$dir, ".transfer"))
     dir.create(lock)
     writeLines('other-owner', file.path(lock, 'owner.json'))
     expect_error(shift_download_reanalysis(case$plan, case$dir), "locked")
@@ -730,6 +730,195 @@ test_that("CDS date-limited plans retain submission budgets across resume", {
     expect_equal(third$execution$submissions, 0)
     expect_equal(third$execution$bytes_received, 0)
     expect_equal(transfer_test__posts(case$server), 2)
+})
+
+test_that("shift_download_reanalysis cleans up .part files and handles 401/403/503 via unified adapter", {
+    # 1. Partial-stream .part cleanup on file_budget, download_timeout, HTTP_206, asset_size_mismatch
+    for (spec in list(
+        list(
+            mode = "chunked",
+            limits = list(max_file_bytes = 1024),
+            err = "file_budget"
+        ),
+        list(
+            mode = "slow",
+            limits = list(download_timeout = 0.1),
+            err = "download_timeout"
+        ),
+        list(mode = "partial_response", limits = list(), err = "HTTP_206"),
+        list(
+            mode = "wrong_length",
+            limits = list(),
+            err = "asset_size_mismatch"
+        )
+    )) {
+        case <- transfer_test__case(spec$mode)
+        result <- shift_download_reanalysis(
+            case$plan,
+            case$dir,
+            limits = spec$limits
+        )
+        expect_identical(result$requests[[1]]$error, spec$err, info = spec$mode)
+        expect_length(
+            list.files(case$dir, pattern = "\\.part$", recursive = TRUE),
+            0L
+        )
+        case$server$stop()
+    }
+
+    # 2. Auth 401, license 403, and transient 503 polling retry in shift_download_reanalysis
+    testthat::skip_if_not_installed("webfakes")
+    app <- webfakes::new_app()
+    app$locals$mode <- "auth_401"
+    app$locals$posts <- 0L
+    app$locals$polls <- 0L
+    app$post(
+        "/api/retrieve/v1/processes/:dataset/execution",
+        function(req, res, locals) {
+            locals$posts <- locals$posts + 1L
+            if (identical(locals$mode, "auth_401")) {
+                return(res$set_status(401L)$send_json(
+                    list(detail = "invalid token"),
+                    auto_unbox = TRUE
+                ))
+            }
+            if (identical(locals$mode, "license_403")) {
+                return(
+                    res$set_status(403L)$send_json(
+                        list(
+                            detail = "Not all required licences have been accepted"
+                        ),
+                        auto_unbox = TRUE
+                    )
+                )
+            }
+            res$set_status(201L)$send_json(
+                list(
+                    status = "accepted",
+                    links = list(list(
+                        rel = "monitor",
+                        href = "/api/retrieve/v1/jobs/job-1"
+                    ))
+                ),
+                auto_unbox = TRUE
+            )
+        }
+    )
+    app$get("/api/retrieve/v1/jobs/:job", function(req, res, locals) {
+        locals$polls <- locals$polls + 1L
+        if (identical(locals$mode, "poll_401")) {
+            return(res$set_status(401L)$send_json(
+                list(detail = "revoked"),
+                auto_unbox = TRUE
+            ))
+        }
+        if (identical(locals$mode, "poll_503_then_ok") && locals$polls == 1L) {
+            return(res$set_status(503L)$send_json(
+                list(detail = "busy"),
+                auto_unbox = TRUE
+            ))
+        }
+        res$send_json(list(status = "successful"), auto_unbox = TRUE)
+    })
+    app$get("/api/retrieve/v1/jobs/:job/results", function(req, res, locals) {
+        res$send_json(
+            list(
+                asset = list(value = list(href = "/asset", `file:size` = 12L))
+            ),
+            auto_unbox = TRUE
+        )
+    })
+    app$get("/asset", function(req, res, locals) {
+        res$send(as.raw(1:12))
+    })
+    app$post("/mode/:mode", function(req, res, locals) {
+        locals$mode <- req$params$mode
+        locals$posts <- 0L
+        locals$polls <- 0L
+        res$send_json(list(mode = locals$mode), auto_unbox = TRUE)
+    })
+    server <- webfakes::new_app_process(app)
+    withr::defer(server$stop())
+    withr::local_envvar(c(
+        ECMWF_DATASTORES_URL = paste0(sub("/$", "", server$url()), "/api"),
+        ECMWF_DATASTORES_KEY = "test-token"
+    ))
+    plan <- shift_plan_reanalysis(
+        shift_era5(
+            2001,
+            variables = "tas",
+            frequency = "hour",
+            access = "arco"
+        ),
+        shift_site("point", lat = 1.25, lon = 104)
+    )
+
+    dir_401 <- withr::local_tempdir()
+    res_401 <- shift_download_reanalysis(plan, dir_401)
+    expect_identical(res_401$status, "incomplete")
+    expect_identical(res_401$requests[[1]]$state, "failed")
+    expect_identical(res_401$requests[[1]]$error, "HTTP_401")
+    expect_null(res_401$requests[[1]]$locator)
+
+    curl::curl_fetch_memory(
+        paste0(server$url(), "mode/ok"),
+        handle = curl::new_handle(customrequest = "POST")
+    )
+    resumed_401 <- shift_download_reanalysis(
+        plan,
+        dir_401,
+        poll_interval = 0.01
+    )
+    expect_identical(resumed_401$status, "downloaded")
+    expect_identical(file.info(resumed_401$files)$size, 12)
+
+    curl::curl_fetch_memory(
+        paste0(server$url(), "mode/license_403"),
+        handle = curl::new_handle(customrequest = "POST")
+    )
+    dir_403 <- withr::local_tempdir()
+    res_403 <- shift_download_reanalysis(plan, dir_403)
+    expect_identical(res_403$status, "incomplete")
+    expect_identical(res_403$requests[[1]]$state, "failed")
+    expect_identical(res_403$requests[[1]]$error, "HTTP_403")
+    expect_null(res_403$requests[[1]]$locator)
+
+    curl::curl_fetch_memory(
+        paste0(server$url(), "mode/ok"),
+        handle = curl::new_handle(customrequest = "POST")
+    )
+    resumed_403 <- shift_download_reanalysis(
+        plan,
+        dir_403,
+        poll_interval = 0.01
+    )
+    expect_identical(resumed_403$status, "downloaded")
+    expect_identical(file.info(resumed_403$files)$size, 12)
+
+    curl::curl_fetch_memory(
+        paste0(server$url(), "mode/poll_401"),
+        handle = curl::new_handle(customrequest = "POST")
+    )
+    res_poll_401 <- shift_download_reanalysis(
+        plan,
+        withr::local_tempdir(),
+        poll_interval = 0.01
+    )
+    expect_identical(res_poll_401$status, "incomplete")
+    expect_identical(res_poll_401$requests[[1]]$state, "failed")
+    expect_identical(res_poll_401$requests[[1]]$error, "HTTP_401")
+
+    curl::curl_fetch_memory(
+        paste0(server$url(), "mode/poll_503_then_ok"),
+        handle = curl::new_handle(customrequest = "POST")
+    )
+    res_503 <- shift_download_reanalysis(
+        plan,
+        withr::local_tempdir(),
+        poll_interval = 0.01
+    )
+    expect_identical(res_503$status, "downloaded")
+    expect_identical(file.info(res_503$files)$size, 12)
 })
 
 # vim: fdm=marker :

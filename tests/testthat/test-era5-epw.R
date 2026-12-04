@@ -257,7 +257,7 @@ test_that("public reference conversion is offline, resumable and failure preserv
     expect_identical(failed$status, "failed")
     expect_true(is.na(failed$epw))
     expect_true(file.exists(failed$receipt))
-    expect_false(dir.exists(file.path(dir, ".reference-lock")))
+    expect_false(dir.exists(state__lock_path(file.path(dir, ".reference"))))
     expect_error(
         shift_epw_reanalysis(
             shift_era5(2001, product = "land"),
@@ -407,7 +407,7 @@ test_that("CDS interruption resumes the original job and validates cached bytes"
 
 test_that("batch results retain absent years and lock ownership is respected", {
     dir <- withr::local_tempdir()
-    lock <- file.path(dir, ".reference-lock")
+    lock <- state__lock_path(file.path(dir, ".reference"))
     dir.create(lock)
     writeLines("active test owner", file.path(lock, "owner.json"))
     expect_error(reference_test__run(dir), "locked")
