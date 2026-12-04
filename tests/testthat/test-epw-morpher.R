@@ -1691,4 +1691,41 @@ test_that("morpher__engine_complete_data() deduplicates parts with zero value co
     expect_identical(out_second, out_first)
 })
 
+test_that("EpwMorpher summary_rows() filters by stat without column shadowing", {
+    fx <- morpher_test__extracted_store()
+    morpher <- epw_morpher_test__from_recipe(
+        store = fx$store,
+        epw = get_cache_epw(),
+        site_id = "SIN",
+        recipe = suppressWarnings(epw_morph_recipe(
+            "original_morphing_absolute"
+        ))
+    )
+    climate <- morpher$summarise_climate(
+        fx$plan$plan_id,
+        epw_morph_periods(`2060s` = 2060L),
+        strict = FALSE
+    )
+    sum_id <- unique(climate$summary_id)
+    expect_gt(nrow(climate), 0L)
+    expect_true(all(c("mean", "min", "max") %in% climate$stat))
+
+    all_rows <- priv(morpher)$summary_rows(sum_id)
+    expect_identical(nrow(all_rows), nrow(climate))
+
+    mean_rows <- priv(morpher)$summary_rows(sum_id, stat = "mean")
+    expect_gt(nrow(mean_rows), 0L)
+    expect_lt(nrow(mean_rows), nrow(all_rows))
+    expect_identical(unique(mean_rows$stat), "mean")
+
+    expect_identical(
+        nrow(priv(morpher)$summary_rows(sum_id, stat = "NONEXISTENT")),
+        0L
+    )
+    expect_identical(
+        nrow(priv(morpher)$summary_rows(sum_id, stat = character(0))),
+        0L
+    )
+})
+
 # vim: fdm=marker :

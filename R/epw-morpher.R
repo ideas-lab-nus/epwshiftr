@@ -3134,13 +3134,19 @@ EpwMorpher <- R6::R6Class(
         },
         # }}}
 
+        # Filter climate summary rows for summary_id and optional stat outside
+        # data.table column scope so argument names cannot be shadowed by columns.
         # summary_rows {{{
         summary_rows = function(summary_id, stat = NULL) {
             climate <- morpher__read_table(private$store, "epw_climate_summary")
             target_summary_id <- summary_id
             climate <- climate[climate[["summary_id"]] == target_summary_id]
             if (!is.null(stat)) {
-                climate <- climate[climate[["stat"]] %in% stat]
+                target_stat <- as.character(stat)
+                if (!length(target_stat)) {
+                    return(climate[0L])
+                }
+                climate <- climate[climate[["stat"]] %in% target_stat]
             }
             climate[]
         },
