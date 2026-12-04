@@ -102,13 +102,13 @@ epwshiftr_cli_download <- function(
     if (identical(command, "preflight")) {
         parsed <- epwshiftr_cli_parse_command(
             args,
-            flags = c("--probe", "--no-probe"),
+            flags = c("--check", "--no-check"),
             options = c(
                 "--replica",
                 "--service",
                 "--strategy",
-                "--probe-concurrency",
-                "--probe-cache-seconds"
+                "--check-concurrency",
+                "--check-cache-seconds"
             )
         )
         return(do.call(
@@ -128,13 +128,13 @@ epwshiftr_cli_download <- function(
     if (identical(command, "run")) {
         parsed <- epwshiftr_cli_parse_command(
             args,
-            flags = c("--probe", "--no-probe", "--background", CLI_RUN_FLAGS),
+            flags = c("--check", "--no-check", "--background", CLI_RUN_FLAGS),
             options = c(
                 "--replica",
                 "--service",
                 "--strategy",
-                "--probe-concurrency",
-                "--probe-cache-seconds",
+                "--check-concurrency",
+                "--check-cache-seconds",
                 "--session-label",
                 "--mode"
             )
@@ -751,18 +751,18 @@ epwshiftr_cli_download_plan_args <- function(parsed) {
         }
     }
     if (
-        isTRUE(parsed$flags[["--probe"]]) &&
-            isTRUE(parsed$flags[["--no-probe"]])
+        isTRUE(parsed$flags[["--check"]]) &&
+            isTRUE(parsed$flags[["--no-check"]])
     ) {
-        epwshiftr_cli_usage_abort("Use only one of --probe or --no-probe.")
+        epwshiftr_cli_usage_abort("Use only one of --check or --no-check.")
     }
-    if (isTRUE(parsed$flags[["--probe"]])) {
-        args$probe <- TRUE
+    if (isTRUE(parsed$flags[["--check"]])) {
+        args$check <- TRUE
     }
-    if (isTRUE(parsed$flags[["--no-probe"]])) {
-        args$probe <- FALSE
+    if (isTRUE(parsed$flags[["--no-check"]])) {
+        args$check <- FALSE
     }
-    for (name in c("--probe-concurrency", "--probe-cache-seconds")) {
+    for (name in c("--check-concurrency", "--check-cache-seconds")) {
         if (!is.null(parsed$options[[name]])) {
             args[[gsub("-", "_", sub("^--", "", name))]] <- epwshiftr_cli_count(
                 parsed$options[[name]],

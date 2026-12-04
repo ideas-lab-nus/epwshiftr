@@ -1,3 +1,6 @@
+#' @include data-node-ranking.R
+NULL
+
 # Schema initialization, artifact registry, query registry/graph/updates, and
 # file catalog storage helpers for EsgStore.
 
@@ -1106,10 +1109,10 @@ store_catalog__update_queries <- function(
     replica = "auto",
     session_label = NULL,
     service = "HTTPServer",
-    probe = TRUE,
-    probe_concurrency = NULL,
-    probe_cache_seconds = 3600L,
-    strategy = c("fastest", "first", "stable"),
+    check = TRUE,
+    check_concurrency = NULL,
+    check_cache_seconds = 3600L,
+    strategy = DATA_NODE_STRATEGIES,
     all = TRUE,
     limit = FALSE,
     fields = "*",
@@ -1133,7 +1136,7 @@ store_catalog__update_queries <- function(
     )
     checkmate::assert_flag(children)
     checkmate::assert_flag(enqueue)
-    strategy <- match.arg(strategy)
+    strategy <- data_node_ranking__strategy(strategy)
     if (isTRUE(enqueue) && is.null(downloader)) {
         downloader <- self$downloader()
     }
@@ -1189,9 +1192,9 @@ store_catalog__update_queries <- function(
                 replica = replica,
                 session_label = session_label,
                 service = service,
-                probe = probe,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds,
+                check = check,
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds,
                 strategy = strategy,
                 error_if_empty = FALSE
             )

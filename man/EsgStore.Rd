@@ -642,10 +642,10 @@ when \code{detail = TRUE}.
   replica = "auto",
   session_label = NULL,
   service = "HTTPServer",
-  probe = TRUE,
-  probe_concurrency = NULL,
-  probe_cache_seconds = 3600L,
-  strategy = c("fastest", "first", "stable"),
+  check = TRUE,
+  check_concurrency = NULL,
+  check_cache_seconds = 3600L,
+  strategy = DATA_NODE_STRATEGIES,
   all = TRUE,
   limit = FALSE,
   fields = "*",
@@ -669,13 +669,14 @@ Default: \code{FALSE}.}
 enqueuing.}
       \item{\code{session_label}}{Optional download session label.}
       \item{\code{service}}{ESGF URL service used for the download plan.}
-      \item{\code{probe}}{Whether to probe candidate URLs before ranking.}
-      \item{\code{probe_concurrency}}{Maximum concurrent URL probes when
-\code{probe = TRUE}. Default comes from the downloader worker count
+      \item{\code{check}}{Whether to check candidate URLs before ranking.}
+      \item{\code{check_concurrency}}{Maximum concurrent URL checks when
+\code{check = TRUE}. Default comes from the downloader worker count
 when \code{enqueue = TRUE}.}
-      \item{\code{probe_cache_seconds}}{Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: \code{3600}.}
-      \item{\code{strategy}}{Candidate ranking strategy.}
+      \item{\code{check_cache_seconds}}{Seconds to reuse fresh data-node check
+history before checking a URL again. Default: \code{3600}.}
+      \item{\code{strategy}}{Candidate ranking strategy (\code{"fastest"}, \code{"first"},
+or \code{"stable"}).}
       \item{\code{all, limit, fields}}{Arguments passed to \code{EsgQuery$collect()}.}
       \item{\code{...}}{Additional File query filters passed to \code{EsgQuery$collect()}.}
     }
@@ -698,10 +699,10 @@ history before probing a URL again. Default: \code{3600}.}
   downloader = NULL,
   replica = "auto",
   service = "HTTPServer",
-  probe = TRUE,
-  probe_concurrency = NULL,
-  probe_cache_seconds = 3600L,
-  strategy = c("fastest", "first", "stable"),
+  check = TRUE,
+  check_concurrency = NULL,
+  check_cache_seconds = 3600L,
+  strategy = DATA_NODE_STRATEGIES,
   all = TRUE,
   limit = FALSE,
   fields = "*",
@@ -716,11 +717,12 @@ history before probing a URL again. Default: \code{3600}.}
       \item{\code{downloader}}{Optional \link{Downloader} used only for node
 history, network policy, and cooldown policy.}
       \item{\code{replica}}{Replica policy passed to \verb{$download_plan()}.}
-      \item{\code{service, probe, strategy}}{Download plan arguments.}
-      \item{\code{probe_concurrency}}{Maximum concurrent URL probes when
-\code{probe = TRUE}. Default comes from \code{downloader} when supplied.}
-      \item{\code{probe_cache_seconds}}{Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: \code{3600}.}
+      \item{\code{service, check, strategy}}{Download plan arguments (\code{strategy}:
+\code{"fastest"}, \code{"first"}, or \code{"stable"}).}
+      \item{\code{check_concurrency}}{Maximum concurrent URL checks when
+\code{check = TRUE}. Default comes from \code{downloader} when supplied.}
+      \item{\code{check_cache_seconds}}{Seconds to reuse fresh data-node check
+history before checking a URL again. Default: \code{3600}.}
       \item{\code{all, limit, fields}}{Arguments passed to \code{EsgQuery$collect()}.}
       \item{\code{...}}{Additional File query filters passed to \code{EsgQuery$collect()}.}
     }
@@ -748,10 +750,10 @@ history before probing a URL again. Default: \code{3600}.}
   mode = c("process", "daemon"),
   session_label = NULL,
   service = "HTTPServer",
-  probe = TRUE,
-  probe_concurrency = NULL,
-  probe_cache_seconds = 3600L,
-  strategy = c("fastest", "first", "stable"),
+  check = TRUE,
+  check_concurrency = NULL,
+  check_cache_seconds = 3600L,
+  strategy = DATA_NODE_STRATEGIES,
   progress = TRUE,
   overwrite = FALSE,
   resume = TRUE,
@@ -779,11 +781,12 @@ Default: \code{FALSE}.}
 \code{Rscript}; \code{"daemon"} submits the job to a running downloader
 daemon.}
       \item{\code{session_label}}{Optional download session label.}
-      \item{\code{service, probe, strategy}}{Download plan arguments.}
-      \item{\code{probe_concurrency}}{Maximum concurrent URL probes when
-\code{probe = TRUE}. Default comes from the downloader worker count.}
-      \item{\code{probe_cache_seconds}}{Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: \code{3600}.}
+      \item{\code{service, check, strategy}}{Download plan arguments (\code{strategy}:
+\code{"fastest"}, \code{"first"}, or \code{"stable"}).}
+      \item{\code{check_concurrency}}{Maximum concurrent URL checks when
+\code{check = TRUE}. Default comes from the downloader worker count.}
+      \item{\code{check_cache_seconds}}{Seconds to reuse fresh data-node check
+history before checking a URL again. Default: \code{3600}.}
       \item{\code{progress, overwrite, resume}}{Run arguments.}
       \item{\code{all, limit, fields}}{Arguments passed to \code{EsgQuery$collect()}.}
       \item{\code{...}}{Additional File query filters passed to \code{EsgQuery$collect()}.}
@@ -1218,10 +1221,10 @@ as an absolute mtime cutoff.}
   mode = c("process", "daemon"),
   session_label = NULL,
   service = "HTTPServer",
-  probe = TRUE,
-  probe_concurrency = NULL,
-  probe_cache_seconds = 3600L,
-  strategy = c("fastest", "first", "stable"),
+  check = TRUE,
+  check_concurrency = NULL,
+  check_cache_seconds = 3600L,
+  strategy = DATA_NODE_STRATEGIES,
   progress = TRUE,
   overwrite = FALSE,
   resume = TRUE,
@@ -1248,12 +1251,13 @@ daemon.}
       \item{\code{session_label}}{Optional download session label.}
       \item{\code{service}}{ESGF URL service to download from. Default:
 \code{"HTTPServer"}.}
-      \item{\code{probe}}{Whether to lightly probe URLs before ranking them.}
-      \item{\code{probe_concurrency}}{Maximum concurrent URL probes when
-\code{probe = TRUE}. Default comes from the downloader worker count.}
-      \item{\code{probe_cache_seconds}}{Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: \code{3600}.}
-      \item{\code{strategy}}{Candidate ranking strategy.}
+      \item{\code{check}}{Whether to lightly check URLs before ranking them.}
+      \item{\code{check_concurrency}}{Maximum concurrent URL checks when
+\code{check = TRUE}. Default comes from the downloader worker count.}
+      \item{\code{check_cache_seconds}}{Seconds to reuse fresh data-node check
+history before checking a URL again. Default: \code{3600}.}
+      \item{\code{strategy}}{Candidate ranking strategy (\code{"fastest"}, \code{"first"},
+or \code{"stable"}).}
       \item{\code{progress}}{Whether to show per-file download progress.}
       \item{\code{overwrite}}{Whether to overwrite existing final files.}
       \item{\code{resume}}{Whether to resume interrupted \code{.part} files.}

@@ -285,7 +285,7 @@ start_mirai_dataset_runtime <- function(workers) {
                 .compute = compute_profile
             ))
             if (!isTRUE(ready)) {
-                stop("mirai readiness probe returned a non-TRUE result.")
+                stop("mirai readiness check returned a non-TRUE result.")
             }
         },
         error = function(err) {
@@ -1340,9 +1340,9 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
             "reachable",
             "latency_ms",
             "error",
-            "probe_level",
-            "probe_url",
-            "probe_cached"
+            "check_level",
+            "check_url",
+            "check_cached"
         )
     )
     expect_equal(
@@ -1356,9 +1356,9 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
             reachable = c(TRUE, FALSE),
             latency_ms = c(0, 0),
             error = c(NA_character_, "File does not exist."),
-            probe_level = c("local", "local"),
-            probe_url = paths[c(3L, 2L)],
-            probe_cached = c(FALSE, FALSE)
+            check_level = c("local", "local"),
+            check_url = paths[c(3L, 2L)],
+            check_cached = c(FALSE, FALSE)
         )
     )
 
@@ -1371,7 +1371,7 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
     expect_true(query_result__url_local(win_path))
     win_diag <- EsgDataset$new(win_path)$reachable()
     expect_identical(
-        c(win_diag$service, win_diag$probe_level, win_diag$probe_url),
+        c(win_diag$service, win_diag$check_level, win_diag$check_url),
         c("local", "local", win_path)
     )
     expect_false(win_diag$reachable)
@@ -1398,7 +1398,7 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
             data_node,
             timeout = 5,
             network_policy = NULL,
-            probe_concurrency = 1L,
+            check_concurrency = 1L,
             cache_seconds = 3600L,
             cache_failures_seconds = 0L
         ) {
@@ -1406,7 +1406,7 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
                 data_node = data_node,
                 timeout = timeout,
                 useragent = network_policy$useragent,
-                probe_concurrency = probe_concurrency,
+                check_concurrency = check_concurrency,
                 cache_seconds = cache_seconds,
                 cache_failures_seconds = cache_failures_seconds
             )
@@ -1415,14 +1415,14 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
                 reachable = c(TRUE, FALSE),
                 latency_ms = c(12, NA_real_),
                 error = c(NA_character_, "remote boom"),
-                probe_url = paste0("https://", data_node, "/"),
-                probe_cached = FALSE
+                check_url = paste0("https://", data_node, "/"),
+                check_cached = FALSE
             )
         },
         .package = "epwshiftr"
     )
     rdiag <- ds$reachable(
-        probe = list(
+        check = list(
             timeout = 7,
             concurrency = 2L,
             network_policy = list(useragent = "dataset-agent")
@@ -1434,7 +1434,7 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
             data_node = c("ok.example.org", "bad.example.org"),
             timeout = 7,
             useragent = "dataset-agent",
-            probe_concurrency = 2L,
+            check_concurrency = 2L,
             cache_seconds = 3600L,
             cache_failures_seconds = 0L
         )
@@ -1444,8 +1444,8 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
     expect_identical(rdiag$reachable, c(TRUE, FALSE))
     expect_equal(rdiag$latency_ms, c(12, NA))
     expect_identical(rdiag$error, c(NA_character_, "remote boom"))
-    expect_identical(rdiag$probe_level, c("data_node", "data_node"))
-    expect_false(any(rdiag$probe_cached))
+    expect_identical(rdiag$check_level, c("data_node", "data_node"))
+    expect_false(any(rdiag$check_cached))
 })
 # }}}
 # EsgDataset async open / read parity and concurrency {{{

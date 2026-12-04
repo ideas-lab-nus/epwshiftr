@@ -182,7 +182,7 @@ test_that("Downloader$new()", {
         piece_concurrency = 2L,
         max_sources = 3L,
         require_checksum_for_multisource = FALSE,
-        range_probe_timeout = 11L
+        range_check_timeout = 11L
     )
     rp <- list(
         host_concurrency = 2L,
@@ -255,7 +255,7 @@ test_that("Downloader$enqueue() creates sessions and tasks", {
             piece_concurrency = 2L,
             max_sources = 2L,
             require_checksum_for_multisource = TRUE,
-            range_probe_timeout = 7L
+            range_check_timeout = 7L
         ),
         resource_policy = list(
             host_concurrency = 1L,
@@ -320,7 +320,7 @@ test_that("Downloader$run() manages sessions, tasks, status, verify, and persist
         piece_concurrency = 2L,
         max_sources = 2L,
         require_checksum_for_multisource = TRUE,
-        range_probe_timeout = 7L
+        range_check_timeout = 7L
     )
     rp <- list(
         host_concurrency = 1L,
@@ -591,37 +591,37 @@ test_that("serialized downloader worker dependencies support both worker algorit
     expect_identical(readBin(segmented$path, "raw", n = 64L), bytes)
 })
 # }}}
-# downloader__range_probe_url() {{{
-test_that("downloader__range_probe_url() checks local files and HTTP range metadata", {
+# downloader__range_check_url() {{{
+test_that("downloader__range_check_url() checks local files and HTTP range metadata", {
     root <- withr::local_tempdir("downloader-range-")
     src <- file.path(root, "source.bin")
     writeBin(as.raw(seq_len(64L) - 1L), src)
 
-    p1 <- downloader__range_probe_url(paste0(
+    p1 <- downloader__range_check_url(paste0(
         "file://",
         normalizePath(src, "/")
     ))
-    expect_true(p1$range_supported && is.na(p1$range_probe_error))
+    expect_true(p1$range_supported && is.na(p1$range_check_error))
     expect_equal(p1$range_size, 64)
-    p2 <- downloader__range_probe_url(paste0(
+    p2 <- downloader__range_check_url(paste0(
         "file://",
         file.path(root, "m.bin")
     ))
     expect_false(p2$range_supported)
-    expect_match(p2$range_probe_error, "does not exist")
+    expect_match(p2$range_check_error, "does not exist")
 
     skip_on_cran()
     skip_if_not_installed("webfakes")
     srv <- downloader_test__http_server()
-    p3 <- downloader__range_probe_url(srv$url("/files/range.bin"))
-    expect_true(p3$range_supported && is.na(p3$range_probe_error))
+    p3 <- downloader__range_check_url(srv$url("/files/range.bin"))
+    expect_true(p3$range_supported && is.na(p3$range_check_error))
     expect_equal(p3$range_size, 8193)
-    p4 <- downloader__range_probe_url(srv$url("/redirect/range.bin"))
+    p4 <- downloader__range_check_url(srv$url("/redirect/range.bin"))
     expect_true(p4$range_supported)
     expect_equal(p4$range_size, 8193)
-    p5 <- downloader__range_probe_url(srv$url("/files/missing.bin"))
+    p5 <- downloader__range_check_url(srv$url("/files/missing.bin"))
     expect_false(p5$range_supported)
-    expect_match(p5$range_probe_error, "206 Content-Range")
+    expect_match(p5$range_check_error, "206 Content-Range")
 })
 # }}}
 # Downloader$run() segmented pieces {{{
@@ -788,15 +788,19 @@ test_that("Downloader$new() migrates older manifests", {
     ddb_exec(conn, "DELETE FROM download_meta WHERE key = 'schema_version'")
     ddb_exec(
         conn,
-        "ALTER TABLE download_node DROP COLUMN IF EXISTS probe_success_count"
+        "ALTER TABLE download_node DROP COLUMN IF EXISTS avg_throughput"
     )
     ddb_exec(
         conn,
-        "ALTER TABLE download_node DROP COLUMN IF EXISTS probe_failure_count"
+        "ALTER TABLE download_node DROP COLUMN IF EXISTS check_success_count"
     )
     ddb_exec(
         conn,
-        "ALTER TABLE download_node DROP COLUMN IF EXISTS last_probe_at"
+        "ALTER TABLE download_node DROP COLUMN IF EXISTS check_failure_count"
+    )
+    ddb_exec(
+        conn,
+        "ALTER TABLE download_node DROP COLUMN IF EXISTS last_check_at"
     )
     ddb_exec(
         conn,
@@ -862,9 +866,10 @@ test_that("Downloader$new() migrates older manifests", {
     )
     expect_true(all(
         c(
-            "probe_success_count",
-            "probe_failure_count",
-            "last_probe_at",
+            "avg_throughput",
+            "check_success_count",
+            "check_failure_count",
+            "last_check_at",
             "cooldown_until"
         ) %in%
             names(nodes)
@@ -1227,31 +1232,31 @@ test_that("Downloader node tracking records, lists, and resets data_nodes", {
     fx <- downloader_test__fixture(node_policy = np)
     hosts <- c("ok.example.org", "fail.example.org")
     plan <- downloader_test_df(
-        logical_file_id = c("tracking:probe-ok", "tracking:probe-fail"),
+        logical_file_id = c("tracking:check-ok", "tracking:check-fail"),
         filename = c("ok.nc", "fail.nc"),
         url = paste0("https://", hosts, "/file.nc"),
         service = "HTTPServer",
         data_node = hosts,
         priority = c(1L, 1L),
-        probe_latency = c(0.2, NA_real_),
-        probe_throughput = NA_real_
+        check_latency = c(0.2, NA_real_),
+        check_throughput = NA_real_
     )
     row_for <- function(df, h) df[df$data_node == h, , drop = FALSE]
 
-    nodes <- fx$dl$record_probes(plan, probed = TRUE)
-    expect_equal(row_for(nodes, hosts[[1L]])$probe_success_count, 1L)
-    expect_equal(row_for(nodes, hosts[[2L]])$probe_failure_count, 1L)
+    nodes <- fx$dl$record_checks(plan, checked = TRUE)
+    expect_equal(row_for(nodes, hosts[[1L]])$check_success_count, 1L)
+    expect_equal(row_for(nodes, hosts[[2L]])$check_failure_count, 1L)
     expect_false(is.na(row_for(nodes, hosts[[2L]])$cooldown_until))
 
     cached <- plan[1L, , drop = FALSE]
-    cached$probe_cached <- TRUE
-    n2 <- fx$dl$record_probes(cached, probed = TRUE)
-    expect_equal(row_for(n2, hosts[[1L]])$probe_success_count, 1L)
+    cached$check_cached <- TRUE
+    n2 <- fx$dl$record_checks(cached, checked = TRUE)
+    expect_equal(row_for(n2, hosts[[1L]])$check_success_count, 1L)
 
     listed <- fx$dl$data_nodes()
     expect_true(all(hosts %in% listed$data_node))
-    expect_equal(row_for(listed, hosts[[1L]])$probe_success_count, 1L)
-    expect_equal(row_for(listed, hosts[[2L]])$probe_failure_count, 1L)
+    expect_equal(row_for(listed, hosts[[1L]])$check_success_count, 1L)
+    expect_equal(row_for(listed, hosts[[2L]])$check_failure_count, 1L)
 
     rem <- fx$dl$reset_data_nodes(data_node = hosts[[2L]])
     expect_false(hosts[[2L]] %in% rem$data_node)
@@ -2055,7 +2060,7 @@ live_esgf_files <- function() {
 
     plan <- files$download_plan(
         replica = "current",
-        probe = TRUE,
+        check = TRUE,
         strategy = "fastest"
     )
     plan <- plan[!is.na(url) & nzchar(url)]
@@ -2320,7 +2325,7 @@ test_that("Downloader$enqueue() / Downloader$run() / Downloader$verify() live ES
         downloader = store_dl,
         run = TRUE,
         session_label = "live-store-download",
-        probe = TRUE,
+        check = TRUE,
         progress = FALSE
     ))
     store_tasks <- store_dl$tasks(session_id = store_session)
@@ -2522,6 +2527,307 @@ test_that("Downloader recovers complete 200 responses during configured range do
         status$transfer_sha256[[1L]],
         checksum_bytes(app$locals$bytes, "sha256")
     )
+})
+# }}}
+# Downloader v1.2.0 schema migration and transfer telemetry {{{
+test_that("Downloader$new() migrates v1.2.0 manifest columns and preserves counters", {
+    root <- tempfile("downloader-v120-")
+    on.exit(unlink(root, recursive = TRUE), add = TRUE)
+    dest <- file.path(root, "downloads")
+    temp <- file.path(root, "tmp")
+    manifest <- file.path(root, "_downloader", "manifest.duckdb")
+    dir.create(dirname(manifest), recursive = TRUE, showWarnings = FALSE)
+    dir.create(dest, recursive = TRUE, showWarnings = FALSE)
+    dir.create(temp, recursive = TRUE, showWarnings = FALSE)
+
+    conn <- ddb_connect(manifest, read_only = FALSE)
+    on.exit(
+        if (!is.null(conn) && ddb_is_valid(conn)) {
+            ddb_disconnect(conn, shutdown = TRUE)
+        },
+        add = TRUE
+    )
+    now <- as.POSIXct("2026-12-01 00:00:00", tz = "UTC")
+    ddb_exec(
+        conn,
+        "CREATE TABLE download_config (
+            config_id VARCHAR PRIMARY KEY, schema_version VARCHAR,
+            dest VARCHAR, temp VARCHAR, retries INTEGER, timeout INTEGER,
+            ssl_verifypeer BOOLEAN, proxy VARCHAR,
+            connect_timeout INTEGER, useragent VARCHAR,
+            cleanup BOOLEAN, n_workers INTEGER,
+            node_cooldown_after_failures INTEGER, node_cooldown_seconds INTEGER,
+            node_history_ttl_seconds INTEGER, node_min_attempts INTEGER,
+            transfer_chunk_size DOUBLE, transfer_bandwidth_limit DOUBLE,
+            transfer_low_speed_limit DOUBLE, transfer_low_speed_time DOUBLE,
+            transfer_range_mode VARCHAR, transfer_piece_size INTEGER,
+            transfer_piece_concurrency INTEGER, transfer_max_sources INTEGER,
+            transfer_require_checksum_for_multisource BOOLEAN,
+            transfer_range_probe_timeout INTEGER,
+            resource_host_concurrency INTEGER, resource_disk_preflight BOOLEAN,
+            resource_min_free_space DOUBLE, updated_at TIMESTAMP
+        )"
+    )
+    ddb_exec(
+        conn,
+        "CREATE TABLE download_candidate (
+            candidate_id VARCHAR PRIMARY KEY, task_id VARCHAR, url VARCHAR,
+            service VARCHAR, data_node VARCHAR, priority INTEGER,
+            probe_latency DOUBLE, probe_throughput DOUBLE,
+            range_supported BOOLEAN, range_size DOUBLE,
+            range_etag VARCHAR, range_last_modified VARCHAR,
+            range_final_url VARCHAR, range_probe_error VARCHAR,
+            range_probed_at TIMESTAMP, failed_count INTEGER,
+            last_error VARCHAR, created_at TIMESTAMP, updated_at TIMESTAMP
+        )"
+    )
+    ddb_exec(
+        conn,
+        "CREATE TABLE download_node (
+            node_id VARCHAR PRIMARY KEY, data_node VARCHAR, service VARCHAR,
+            success_count INTEGER, failure_count INTEGER, bytes_done DOUBLE,
+            avg_latency DOUBLE, probe_success_count INTEGER,
+            probe_failure_count INTEGER, last_success_at TIMESTAMP,
+            last_failure_at TIMESTAMP, last_probe_at TIMESTAMP,
+            cooldown_until TIMESTAMP, updated_at TIMESTAMP
+        )"
+    )
+    ddb_exec(
+        conn,
+        "CREATE TABLE download_meta (key VARCHAR PRIMARY KEY, value VARCHAR, updated_at TIMESTAMP)"
+    )
+    ddb_append_table(
+        conn,
+        "download_meta",
+        data.frame(
+            key = "schema_version",
+            value = "1.2.0",
+            updated_at = now,
+            stringsAsFactors = FALSE
+        )
+    )
+    ddb_append_table(
+        conn,
+        "download_config",
+        data.frame(
+            config_id = "default",
+            schema_version = "1.2.0",
+            dest = dest,
+            temp = temp,
+            retries = 3L,
+            timeout = 60L,
+            ssl_verifypeer = TRUE,
+            proxy = NA_character_,
+            connect_timeout = NA_integer_,
+            useragent = NA_character_,
+            cleanup = TRUE,
+            n_workers = 0L,
+            node_cooldown_after_failures = 3L,
+            node_cooldown_seconds = 3600L,
+            node_history_ttl_seconds = 1209600L,
+            node_min_attempts = 2L,
+            transfer_chunk_size = NA_real_,
+            transfer_bandwidth_limit = NA_real_,
+            transfer_low_speed_limit = NA_real_,
+            transfer_low_speed_time = NA_real_,
+            transfer_range_mode = "off",
+            transfer_piece_size = 16777216L,
+            transfer_piece_concurrency = 4L,
+            transfer_max_sources = 4L,
+            transfer_require_checksum_for_multisource = TRUE,
+            transfer_range_probe_timeout = 19L,
+            resource_host_concurrency = NA_integer_,
+            resource_disk_preflight = TRUE,
+            resource_min_free_space = 0,
+            updated_at = now,
+            stringsAsFactors = FALSE
+        )
+    )
+    ddb_append_table(
+        conn,
+        "download_node",
+        data.frame(
+            node_id = "n1",
+            data_node = "legacy.example.org",
+            service = "HTTPServer",
+            success_count = 4L,
+            failure_count = 1L,
+            bytes_done = 4096,
+            avg_latency = 0.4,
+            probe_success_count = 3L,
+            probe_failure_count = 2L,
+            last_success_at = now,
+            last_failure_at = now,
+            last_probe_at = now,
+            cooldown_until = as.POSIXct(NA),
+            updated_at = now,
+            stringsAsFactors = FALSE
+        )
+    )
+    ddb_disconnect(conn, shutdown = TRUE)
+    conn <- NULL
+
+    dl <- Downloader$new(
+        dest = dest,
+        temp = temp,
+        manifest = manifest,
+        n_workers = 0L
+    )
+    expect_identical(dl$transfer_policy$range_check_timeout, 19L)
+    nodes <- dl$data_nodes()
+    expect_true(all(
+        c(
+            "avg_throughput",
+            "check_success_count",
+            "check_failure_count",
+            "last_check_at"
+        ) %in%
+            names(nodes)
+    ))
+    expect_equal(nodes$success_count, 4L)
+    expect_equal(nodes$check_success_count, 3L)
+    expect_equal(nodes$check_failure_count, 2L)
+    expect_true(is.na(nodes$avg_throughput))
+
+    plan <- downloader_test_df(
+        logical_file_id = "migrated:1",
+        filename = "m.nc",
+        url = "https://new-node.example.org/m.nc",
+        service = "HTTPServer",
+        data_node = "new-node.example.org",
+        priority = 1L,
+        check_latency = 0.15,
+        check_throughput = NA_real_
+    )
+    after <- dl$record_checks(plan, checked = TRUE)
+    expect_true("new-node.example.org" %in% after$data_node)
+})
+
+test_that("Downloader$run() records real transfer latency and throughput without conflating check counts", {
+    skip_on_cran()
+    skip_if_not_installed("webfakes")
+    srv <- downloader_test__http_server()
+    fx <- downloader_test__fixture(n_workers = 0L)
+
+    plan <- downloader_test_df(
+        logical_file_id = "telemetry:1",
+        filename = "range.bin",
+        url = srv$url("/files/range.bin"),
+        service = "HTTPServer",
+        data_node = "127.0.0.1",
+        priority = 1L,
+        check_latency = 0.25,
+        check_throughput = NA_real_
+    )
+    fx$dl$record_checks(plan, checked = TRUE)
+    before <- fx$dl$data_nodes()
+    expect_equal(before$check_success_count, 1L)
+    expect_equal(before$success_count, 0L)
+    expect_true(is.na(before$avg_throughput))
+
+    sid <- fx$dl$enqueue(plan, session_label = "telemetry-run")
+    res <- fx$dl$run(session_id = sid, progress = FALSE)
+    expect_identical(res$status, "done")
+
+    after <- fx$dl$data_nodes()
+    expect_equal(after$success_count, 1L)
+    expect_equal(after$check_success_count, 1L)
+    expect_true(is.finite(after$avg_latency) && after$avg_latency > 0)
+    expect_true(is.finite(after$avg_throughput) && after$avg_throughput > 0)
+    expect_equal(after$bytes_done, 8193)
+})
+
+test_that("Downloader$enqueue() and preflight() deduplicate multi-replica tasks with distinct esgf_id and dataset_id", {
+    skip_on_cran()
+    skip_if_not_installed("webfakes")
+    srv <- downloader_test__http_server()
+    fx <- downloader_test__fixture(n_workers = 0L, retries = 1L)
+
+    plan <- downloader_test_df(
+        logical_file_id = c("master:m1", "master:m1"),
+        file_key = c("fk-node1", "fk-node2"),
+        esgf_id = c("f1.nc|node1.esgf.test", "f1.nc|node2.esgf.test"),
+        dataset_id = c("ds1|node1.esgf.test", "ds1|node2.esgf.test"),
+        filename = c("range.bin", "range.bin"),
+        url = c(srv$url("/status/503"), srv$url("/files/range.bin")),
+        service = c("HTTPServer", "HTTPServer"),
+        data_node = c("node1.esgf.test", "node2.esgf.test"),
+        priority = c(1L, 2L)
+    )
+
+    pf <- fx$dl$preflight(plan = plan)
+    expect_identical(pf$task_count, 1L)
+    expect_identical(pf$needs_download, 1L)
+
+    sid <- fx$dl$enqueue(plan, session_label = "multi-replica-pk")
+    tasks <- fx$dl$tasks(session_id = sid)
+    expect_identical(nrow(tasks), 1L)
+    expect_identical(tasks$candidate_count, 2L)
+
+    res <- fx$dl$run(session_id = sid, progress = FALSE)
+    expect_identical(res$status, "done")
+    expect_true(file.exists(file.path(fx$dest, "range.bin")))
+
+    nodes <- fx$dl$data_nodes()
+    n1 <- nodes[nodes$data_node == "node1.esgf.test", , drop = FALSE]
+    n2 <- nodes[nodes$data_node == "node2.esgf.test", , drop = FALSE]
+    expect_identical(n1$failure_count, 1L)
+    expect_identical(n2$success_count, 1L)
+    expect_true(is.finite(n2$avg_throughput) && n2$avg_throughput > 0)
+})
+
+test_that("Downloader$run() records finite transfer telemetry for multi-source segmented Range downloads (sync and concurrent)", {
+    skip_on_cran()
+    skip_if_not_installed("webfakes")
+    srv <- downloader_test__http_server()
+    bytes <- downloader_http_bytes(8193L)
+    tp <- list(
+        range_mode = "multi",
+        piece_size = 2048L,
+        piece_concurrency = 2L,
+        max_sources = 2L
+    )
+
+    for (workers in c(0L, 2L)) {
+        fx <- downloader_test__fixture(
+            n_workers = workers,
+            transfer_policy = tp
+        )
+        plan <- downloader_test_df(
+            logical_file_id = rep("tracking:seg-telemetry", 2L),
+            esgf_id = c("f1|a", "f1|b"),
+            dataset_id = c("ds|a", "ds|b"),
+            filename = rep("multi.bin", 2L),
+            url = c(
+                srv$url("/files/range.bin"),
+                srv$url("/files/range-copy.bin")
+            ),
+            checksum = rep(checksum_bytes(bytes, "md5"), 2L),
+            checksum_type = rep("md5", 2L),
+            data_node = c("local-http-a", "local-http-b"),
+            priority = c(1L, 2L)
+        )
+        sid <- fx$dl$enqueue(plan, session_label = paste0("seg-", workers))
+        res <- fx$dl$run(session_id = sid, progress = FALSE)
+        expect_identical(res$status, "done")
+        expect_equal(
+            readBin(file.path(fx$dest, "multi.bin"), "raw", 8193L),
+            bytes
+        )
+
+        nodes <- fx$dl$data_nodes()
+        expect_true(all(c("local-http-a", "local-http-b") %in% nodes$data_node))
+        sub <- nodes[
+            nodes$data_node %in% c("local-http-a", "local-http-b"),
+            ,
+            drop = FALSE
+        ]
+        expect_identical(sub$success_count, c(1L, 1L))
+        expect_identical(sub$check_success_count, c(0L, 0L))
+        expect_true(all(is.finite(sub$avg_latency) & sub$avg_latency > 0))
+        expect_true(all(is.finite(sub$avg_throughput) & sub$avg_throughput > 0))
+        expect_true(all(is.finite(sub$bytes_done) & sub$bytes_done > 0))
+    }
 })
 # }}}
 

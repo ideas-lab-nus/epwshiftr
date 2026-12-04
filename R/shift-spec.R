@@ -1257,9 +1257,9 @@ shift_spec__plan <- function(
             "session_label",
             "replica",
             "service",
-            "probe",
-            "probe_concurrency",
-            "probe_cache_seconds",
+            "check",
+            "check_concurrency",
+            "check_cache_seconds",
             "strategy",
             "mode"
         )

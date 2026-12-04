@@ -250,7 +250,7 @@ uses HEAD with a minimal Range fallback.
     \preformatted{EsgResult$reachable(
   service = "OPENDAP",
   level = c("data_node", "url"),
-  probe = NULL
+  check = NULL
 )}
     \if{html}{\out{</div>}}
   }
@@ -261,7 +261,7 @@ uses HEAD with a minimal Range fallback.
       \item{\code{level}}{Check level. \code{"data_node"} checks the root URL of each
 data node; \code{"url"} checks the actual service URL for each
 record. Default: \code{"data_node"}.}
-      \item{\code{probe}}{Optional named list of probe settings. Supported fields
+      \item{\code{check}}{Optional named list of check settings. Supported fields
 are \code{timeout}, \code{concurrency}, \code{network_policy},
 \code{cache_seconds}, and \code{cache_failures_seconds}.}
     }
@@ -270,8 +270,8 @@ are \code{timeout}, \code{concurrency}, \code{network_policy},
   \subsection{Returns}{
     A \link[data.table:data.table]{data.table} with columns
 \code{record_index}, \code{id}, \code{data_node}, \code{service}, \code{url},
-\code{reachable}, \code{latency_ms}, \code{error}, \code{probe_level},
-\code{probe_url}, and \code{probe_cached}.
+\code{reachable}, \code{latency_ms}, \code{error}, \code{check_level},
+\code{check_url}, and \code{check_cached}.
   }
 }
 

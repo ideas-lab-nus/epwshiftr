@@ -253,7 +253,7 @@ test_that("shift_extract() fallback policy is available from collected files", {
         "OPeNDAP is not available"
     )
 
-    queued <- shift_download(files, run = FALSE, probe = FALSE)
+    queued <- shift_download(files, run = FALSE, check = FALSE)
     task <- data.table::as.data.table(queued)[1L]
     target <- task$target_path[[1L]]
     if (!shift_test__is_absolute_path(target)) {
@@ -665,7 +665,7 @@ test_that("ShiftRun handles continue directly across manual stage APIs", {
     files_dl <- shift_collect(req, store = store_dl, ui = shift_ui("none"))
     dl_run_id <- files_dl@ids$run_id
     dl <- shift_run_get(dl_run_id, store = store_dl) |>
-        shift_download(run = FALSE, probe = FALSE, ui = shift_ui("none"))
+        shift_download(run = FALSE, check = FALSE, ui = shift_ui("none"))
     expect_true(S7::S7_inherits(dl, ShiftDownload))
     expect_identical(dl@ids$run_id, dl_run_id)
     climate_dl <- shift_run_get(dl_run_id, store = store_dl) |>

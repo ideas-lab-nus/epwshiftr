@@ -578,7 +578,7 @@ test_that("shift_collect() uses Dataset collection before File collection", {
         "hurs_day.nc",
         variable_id = "hurs"
     )))
-    dl <- shift_download(files, run = FALSE, probe = FALSE)
+    dl <- shift_download(files, run = FALSE, check = FALSE)
     expect_equal(nrow(data.table::as.data.table(dl)), 1L)
     expect_equal(shift_datasets(dl)$count(), 1L)
     expect_equal(shift_files(dl)$filename, "tas_day.nc")

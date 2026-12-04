@@ -412,7 +412,7 @@ download_preview <- store$download_preflight(
     downloader = downloader,
     replica = "current",
     service = "HTTPServer",
-    probe = FALSE,
+    check = FALSE,
     fields = "*",
     all = FALSE,
     limit = TRUE
