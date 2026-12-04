@@ -339,4 +339,59 @@ test_that("era__convert_source requires explicit step_seconds and unit metadata 
     )
 })
 
+test_that("reanalysis__retrieve_cached respects state__with_lock and reclaims stale local locks", {
+    cache <- withr::local_tempdir()
+    withr::local_options(list(epwshiftr.dir_cache = cache))
+    spec <- shift_era5(2001)
+    request <- list(
+        product_type = "reanalysis",
+        variable = "2m_temperature",
+        year = "2001"
+    )
+    dataset_id <- "reanalysis-era5-single-levels"
+    cache_target <- reanalysis__cache_path(
+        dataset_id,
+        request,
+        spec,
+        "cds",
+        "tas",
+        2001
+    )
+    lock_dir <- state__lock_path(cache_target)
+    dir.create(lock_dir, recursive = TRUE, showWarnings = FALSE)
+    jsonlite::write_json(
+        list(
+            pid = 99999999L,
+            hostname = unname(Sys.info()[["nodename"]]),
+            token = "dead-process-token",
+            created_at = "2020-01-01T00:00:00Z"
+        ),
+        file.path(lock_dir, "owner.json"),
+        auto_unbox = TRUE
+    )
+    target <- file.path(withr::local_tempdir(), "tas.nc")
+    retrieve <- function(dataset_id, request, target, reporter = NULL, ...) {
+        dir.create(dirname(target), recursive = TRUE, showWarnings = FALSE)
+        writeBin(as.raw(1:10), target)
+        list(
+            path = target,
+            job = list(request_id = "reclaimed-job"),
+            reused = FALSE
+        )
+    }
+    res <- reanalysis__retrieve_cached(
+        retrieve,
+        dataset_id,
+        request,
+        target,
+        spec,
+        "cds",
+        "tas",
+        2001
+    )
+    expect_false(res$reused)
+    expect_true(file.exists(target))
+    expect_false(dir.exists(lock_dir))
+})
+
 # vim: fdm=marker :

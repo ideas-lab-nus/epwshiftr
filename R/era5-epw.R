@@ -1,4 +1,4 @@
-#' @include source-reanalysis.R adapter-era-cf.R epw-file.R epw-physics.R
+#' @include cds-adapter.R source-reanalysis.R adapter-era-cf.R epw-file.R epw-physics.R
 NULL
 
 # Primitive ERA5 single-level fields: FDIR is horizontal direct radiation,
@@ -594,7 +594,11 @@ era_epw__retrieve <- function(request, source, directory) {
     ) {
         return(target)
     }
-    if (!is.null(receipt) && is.null(receipt$job)) {
+    if (
+        !is.null(receipt) &&
+            is.null(receipt$job) &&
+            !identical(receipt$status, "failed")
+    ) {
         cli::cli_abort(
             "CDS submission needs review; no remote locator was recorded. Receipt: {.path {receipt_path}}."
         )
@@ -632,7 +636,10 @@ era_epw__retrieve <- function(request, source, directory) {
         add = TRUE
     )
     config <- cds__config()
-    if (is.null(receipt)) {
+    if (
+        is.null(receipt) ||
+            (identical(receipt$status, "failed") && is.null(receipt$job))
+    ) {
         receipt <- list(
             input_sha256 = identity,
             request = request,
@@ -640,10 +647,30 @@ era_epw__retrieve <- function(request, source, directory) {
             started_at = format(state__now_utc(), tz = "UTC", usetz = TRUE)
         )
         era_epw__json(receipt, receipt_path)
-        receipt$job <- cds__submit(
-            era5__dataset_id("single_levels", "cds"),
-            request,
-            config
+        receipt$job <- tryCatch(
+            cds__submit(
+                era5__dataset_id("single_levels", "cds"),
+                request,
+                config
+            ),
+            error = function(error) {
+                if (
+                    inherits(error, "epwshiftr_cds_license_error") ||
+                        inherits(error, "epwshiftr_cds_auth_error") ||
+                        (inherits(error, "epwshiftr_cds_request_error") &&
+                            !is.null(error$status_code) &&
+                            as.integer(error$status_code) %in%
+                                c(400L, 401L, 403L, 404L, 422L))
+                ) {
+                    receipt$status <- "failed"
+                    receipt$error <- cds__redact(
+                        conditionMessage(error),
+                        config$key
+                    )
+                    era_epw__json(receipt, receipt_path)
+                }
+                stop(error)
+            }
         )
         receipt$status <- "submitted"
         era_epw__json(receipt, receipt_path)
@@ -653,8 +680,8 @@ era_epw__retrieve <- function(request, source, directory) {
             completed <- cds__wait(
                 receipt$job,
                 config,
-                timeout = shift_stage__coalesce(source@options$timeout, 86400),
-                poll_interval = shift_stage__coalesce(
+                timeout = state__coalesce(source@options$timeout, 86400),
+                poll_interval = state__coalesce(
                     source@options$poll_interval,
                     5
                 )
@@ -1109,7 +1136,15 @@ era_epw__implementation <- function() {
         "solar__radians",
         "era_epw__site",
         "epw_file_normalize_weather",
-        "reanalysis__longitude"
+        "reanalysis__longitude",
+        "physical_units__convert_variable_checked",
+        "physical_units__convert_checked",
+        "physical_units__variable_spec",
+        "physical_units__temporal_kind",
+        "physical_units__validate_step",
+        "physical_units__alias",
+        "physical_units__chr1",
+        "physical_units__label"
     )
     env <- environment(era_epw__implementation)
     era_epw__hash(list(
@@ -1117,7 +1152,10 @@ era_epw__implementation <- function() {
             deparse(get(name, envir = env))
         }),
         field_specs = EPW_FILE_FIELD_SPECS,
-        columns = EPW_FILE_COLUMNS
+        columns = EPW_FILE_COLUMNS,
+        unit_aliases = PHYSICAL_UNITS_ALIASES,
+        unit_quantities = PHYSICAL_UNITS_QUANTITY_ALLOWED,
+        unit_variable_specs = PHYSICAL_UNITS_VARIABLE_SPECS
     ))
 }
 
@@ -1196,7 +1234,7 @@ era_epw__job <- function(
     if (!dir.create(attempt)) {
         cli::cli_abort("Cannot create a new reference-weather attempt.")
     }
-    started <- Sys.time()
+    started <- state__now_utc()
     receipt <- c(
         specification,
         list(
@@ -1274,7 +1312,7 @@ era_epw__job <- function(
         }
     )
     receipt$elapsed_seconds <- as.numeric(difftime(
-        Sys.time(),
+        state__now_utc(),
         started,
         units = "secs"
     ))
@@ -1285,9 +1323,9 @@ era_epw__job <- function(
         year = year,
         status = receipt$status,
         reused = FALSE,
-        epw = shift_stage__coalesce(receipt[["epw"]], NA_character_),
+        epw = state__coalesce(receipt[["epw"]], NA_character_),
         receipt = receipt_path,
-        error = shift_stage__coalesce(receipt$error, NA_character_)
+        error = state__coalesce(receipt$error, NA_character_)
     )
 }
 
@@ -1460,109 +1498,105 @@ shift_epw_reanalysis <- function(
     }
     dir.create(dir, recursive = TRUE, showWarnings = FALSE)
     directory <- normalizePath(dir, winslash = "/", mustWork = TRUE)
-    lock <- file.path(directory, ".reference-lock")
-    if (!dir.create(lock, showWarnings = FALSE)) {
-        cli::cli_abort(
-            "Reference directory is locked; inspect its owner before recovery: {.path {lock}}."
-        )
-    }
-    on.exit(unlink(lock, recursive = TRUE), add = TRUE)
-    era_epw__json(
-        list(
-            pid = Sys.getpid(),
-            started_at = format(Sys.time(), tz = "UTC", usetz = TRUE)
-        ),
-        file.path(lock, "owner.json")
-    )
-    options <- list(
-        leap_day = leap_day,
-        start_day = start_day,
-        precipitation = precipitation,
-        extraction_method = extraction_method
-    )
-    rows <- vector("list", length(sites) * length(source@years))
-    row_index <- 0L
-    for (i in seq_along(sites)) {
-        selected <- if (is.null(data)) {
-            NULL
-        } else if (is.character(data) || is_bundle) {
-            data
-        } else {
-            data[[ids[[i]]]]
-        }
-        input <- tryCatch(
-            {
-                if (is.null(selected) && !is.null(data)) {
-                    cli::cli_abort(
-                        "Local input is missing for site {.val {ids[[i]]}}."
-                    )
+    state__with_lock(
+        file.path(directory, ".reference"),
+        {
+            options <- list(
+                leap_day = leap_day,
+                start_day = start_day,
+                precipitation = precipitation,
+                extraction_method = extraction_method
+            )
+            rows <- vector("list", length(sites) * length(source@years))
+            row_index <- 0L
+            for (i in seq_along(sites)) {
+                selected <- if (is.null(data)) {
+                    NULL
+                } else if (is.character(data) || is_bundle) {
+                    data
+                } else {
+                    data[[ids[[i]]]]
                 }
-                if (is.null(selected)) {
-                    selected <- era_epw__download(
-                        source,
-                        sites[[i]],
-                        file.path(directory, "source")
-                    )
+                input <- tryCatch(
+                    {
+                        if (is.null(selected) && !is.null(data)) {
+                            cli::cli_abort(
+                                "Local input is missing for site {.val {ids[[i]]}}."
+                            )
+                        }
+                        if (is.null(selected)) {
+                            selected <- era_epw__download(
+                                source,
+                                sites[[i]],
+                                file.path(directory, "source")
+                            )
+                        }
+                        if (is.character(selected)) {
+                            selected <- era_epw__read_files(
+                                selected,
+                                sites[[i]],
+                                extraction_method
+                            )
+                        }
+                        era_epw__normalize(selected)
+                    },
+                    error = identity
+                )
+                for (year in source@years) {
+                    if (inherits(input, "error")) {
+                        failure <- list(
+                            site = ids[[i]],
+                            year = year,
+                            status = "failed",
+                            error = conditionMessage(input),
+                            stage = "source",
+                            time = format(
+                                state__now_utc(),
+                                tz = "UTC",
+                                usetz = TRUE
+                            )
+                        )
+                        receipt <- tempfile(
+                            "source-failure-",
+                            tmpdir = directory,
+                            fileext = ".json"
+                        )
+                        era_epw__json(failure, receipt)
+                        row <- data.table::data.table(
+                            site = ids[[i]],
+                            year = year,
+                            status = "failed",
+                            reused = FALSE,
+                            epw = NA_character_,
+                            receipt = receipt,
+                            error = failure$error
+                        )
+                    } else {
+                        row <- era_epw__job(
+                            input,
+                            metadata[[i]],
+                            source,
+                            year,
+                            options,
+                            directory,
+                            resume
+                        )
+                    }
+                    row_index <- row_index + 1L
+                    rows[[row_index]] <- row
                 }
-                if (is.character(selected)) {
-                    selected <- era_epw__read_files(
-                        selected,
-                        sites[[i]],
-                        extraction_method
-                    )
-                }
-                era_epw__normalize(selected)
-            },
-            error = identity
-        )
-        for (year in source@years) {
-            if (inherits(input, "error")) {
-                failure <- list(
-                    site = ids[[i]],
-                    year = year,
-                    status = "failed",
-                    error = conditionMessage(input),
-                    stage = "source",
-                    time = format(Sys.time(), tz = "UTC", usetz = TRUE)
-                )
-                receipt <- tempfile(
-                    "source-failure-",
-                    tmpdir = directory,
-                    fileext = ".json"
-                )
-                era_epw__json(failure, receipt)
-                row <- data.table::data.table(
-                    site = ids[[i]],
-                    year = year,
-                    status = "failed",
-                    reused = FALSE,
-                    epw = NA_character_,
-                    receipt = receipt,
-                    error = failure$error
-                )
-            } else {
-                row <- era_epw__job(
-                    input,
-                    metadata[[i]],
-                    source,
-                    year,
-                    options,
-                    directory,
-                    resume
+            }
+            result <- data.table::rbindlist(rows)
+            data.table::fwrite(result, file.path(directory, "last-run.csv"))
+            if (any(result$status != "complete")) {
+                cli::cli_warn(
+                    "{sum(result$status != 'complete')} reference EPW job(s) failed; inspect returned errors and receipts."
                 )
             }
-            row_index <- row_index + 1L
-            rows[[row_index]] <- row
-        }
-    }
-    result <- data.table::rbindlist(rows)
-    data.table::fwrite(result, file.path(directory, "last-run.csv"))
-    if (any(result$status != "complete")) {
-        cli::cli_warn(
-            "{sum(result$status != 'complete')} reference EPW job(s) failed; inspect returned errors and receipts."
-        )
-    }
-    result[]
+            result[]
+        },
+        timeout = 0
+    )
 }
 
 # vim: fdm=marker :

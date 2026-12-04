@@ -405,20 +405,12 @@ shift_data_reanalysis <- function(
         files <- normalizePath(data[plan$requests$request_id], mustWork = TRUE)
     } else {
         config <- cds__config(require_key = FALSE)
-        if (
-            !grepl("^https?://[^/@?#]+(/[^?#]*)?$", config$url) ||
-                (nzchar(config$key) &&
-                    grepl(config$key, config$url, fixed = TRUE))
-        ) {
-            cli::cli_abort(
-                "Provider URL must not contain credentials, queries or fragments."
-            )
-        }
+        cds__validate_origin(config)
         origin <- config$url
     }
     dir.create(dir, recursive = TRUE, showWarnings = FALSE)
     dir <- normalizePath(dir, mustWork = TRUE)
-    release <- reanalysis_data__lock(dir)
+    release <- state__acquire_lock(file.path(dir, ".data"), timeout = 0)
     on.exit(release(), add = TRUE)
     identity_path <- file.path(dir, "identity.rds")
     plan_id <- checksum_bytes(charToRaw(jsonlite::toJSON(
@@ -438,7 +430,7 @@ shift_data_reanalysis <- function(
         reanalysis_data__write(identity, identity_path)
     }
     started <- proc.time()[["elapsed"]]
-    started_at <- reanalysis_transfer__time()
+    started_at <- cds__timestamp()
     result <- list(
         schema_version = 1L,
         status = "running",
@@ -465,7 +457,7 @@ shift_data_reanalysis <- function(
             result$diagnostics <- c(result$diagnostics, list(list(code = code)))
         }
         result$execution$started_at <- started_at
-        result$execution$finished_at <- reanalysis_transfer__time()
+        result$execution$finished_at <- cds__timestamp()
         result$execution$package_version <- as.character(utils::packageVersion(
             "epwshiftr"
         ))
@@ -563,12 +555,16 @@ shift_data_reanalysis <- function(
                 }
             } else {
                 part <- paste0(owned[[i]], ".part")
-                if (
-                    !file.copy(files[[i]], part, overwrite = TRUE) ||
-                        !identical(checksum_file(part), hash) ||
-                        !identical(checksum_file(files[[i]]), hash) ||
-                        !file.rename(part, owned[[i]])
-                ) {
+                copied <- tryCatch(
+                    file.copy(files[[i]], part, overwrite = TRUE) &&
+                        identical(checksum_file(part), hash) &&
+                        identical(checksum_file(files[[i]]), hash) &&
+                        file.rename(part, owned[[i]]),
+                    finally = if (file.exists(part)) {
+                        unlink(part, force = TRUE)
+                    }
+                )
+                if (!isTRUE(copied)) {
                     return(finish("local_copy_failed"))
                 }
                 reanalysis_data__write(
@@ -636,7 +632,7 @@ shift_data_reanalysis <- function(
                     request_id = id,
                     origin = origin,
                     state = "validation_failed",
-                    updated_at = reanalysis_transfer__time(),
+                    updated_at = cds__timestamp(),
                     error = error,
                     artifact = artifact
                 ),
@@ -662,7 +658,7 @@ shift_data_reanalysis <- function(
                 request_id = id,
                 origin = origin,
                 state = "validated",
-                updated_at = reanalysis_transfer__time(),
+                updated_at = cds__timestamp(),
                 artifact = artifact,
                 normalization_version = "era5-point-1"
             ),
@@ -808,29 +804,6 @@ reanalysis_data__descriptor_valid <- function(x, dir) {
             x$path,
             file.path(dir, paste0("normalized-", x$normalization_id, ".rds"))
         )
-}
-
-# A separate orchestration lock spans raw transfer, validation and publication.
-# Only its recorded owner can remove it; orphan recovery remains explicit.
-reanalysis_data__lock <- function(dir) {
-    lock <- file.path(dir, ".data-lock")
-    if (!dir.create(lock, showWarnings = FALSE)) {
-        cli::cli_abort("Data directory is locked; verify its recorded owner.")
-    }
-    owner <- list(
-        pid = Sys.getpid(),
-        host = Sys.info()[["nodename"]],
-        nonce = basename(tempfile()),
-        started_at = reanalysis_transfer__time()
-    )
-    path <- file.path(lock, "owner.json")
-    reanalysis_transfer__write(owner, path)
-    function() {
-        current <- tryCatch(jsonlite::read_json(path), error = function(e) NULL)
-        if (identical(current$nonce, owner$nonce)) {
-            unlink(lock, recursive = TRUE)
-        }
-    }
 }
 
 # vim: fdm=marker :
