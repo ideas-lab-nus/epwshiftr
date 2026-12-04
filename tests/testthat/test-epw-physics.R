@@ -441,4 +441,47 @@ test_that("epwphys__apply_groups and solar__epw_interval_geometry handle 0-row, 
     expect_true(is.na(geom_frac$solar_altitude[[3L]]))
 })
 
+test_that("psychrometric saturation helpers and epwphys__hurs_from_huss_si handle NA and empty inputs", {
+    expect_identical(epwphys__psychro_ln_pws(NA_real_), NA_real_)
+    expect_identical(epwphys__psychro_d_ln_pws(NA_real_), NA_real_)
+    expect_identical(epwphys__psychro_ln_pws(numeric(0)), numeric(0))
+    expect_identical(epwphys__psychro_d_ln_pws(numeric(0)), numeric(0))
+
+    mixed_temps <- c(-5, NA_real_, 20)
+    ln_pws <- epwphys__psychro_ln_pws(mixed_temps)
+    d_ln_pws <- epwphys__psychro_d_ln_pws(mixed_temps)
+    expect_length(ln_pws, 3L)
+    expect_length(d_ln_pws, 3L)
+    expect_true(is.na(ln_pws[[2L]]))
+    expect_true(is.na(d_ln_pws[[2L]]))
+    expect_identical(
+        ln_pws[c(1L, 3L)],
+        c(epwphys__psychro_ln_pws(-5), epwphys__psychro_ln_pws(20))
+    )
+    expect_identical(
+        d_ln_pws[c(1L, 3L)],
+        c(epwphys__psychro_d_ln_pws(-5), epwphys__psychro_d_ln_pws(20))
+    )
+
+    rh <- epwphys__hurs_from_huss_si(
+        huss = c(0.01, 0.01, 0.002),
+        tas = c(295, NA_real_, 268.15),
+        ps = c(101325, 101325, 101325)
+    )
+    expect_length(rh, 3L)
+    expect_true(is.na(rh[[2L]]))
+    expect_identical(
+        rh[c(1L, 3L)],
+        epwphys__hurs_from_huss_si(
+            huss = c(0.01, 0.002),
+            tas = c(295, 268.15),
+            ps = c(101325, 101325)
+        )
+    )
+    expect_identical(
+        epwphys__hurs_from_huss_si(numeric(0), numeric(0), numeric(0)),
+        numeric(0)
+    )
+})
+
 # vim: fdm=marker :

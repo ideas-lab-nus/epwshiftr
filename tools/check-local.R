@@ -137,3 +137,5 @@ local_check__main <- function() {
 }
 
 local_check__main()
+
+# vim: fdm=marker :

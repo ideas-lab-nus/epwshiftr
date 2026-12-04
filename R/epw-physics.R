@@ -520,23 +520,31 @@ epwphys__recipe_policy <- function(recipe) {
 # epwphys__psychro_ln_pws {{{
 epwphys__psychro_ln_pws <- function(t_c) {
     t_k <- as.numeric(t_c) + 273.15
-    ice <- t_k <= 273.16
-    out <- numeric(length(t_k))
-    out[ice] <- -5.6745359e3 /
-        t_k[ice] +
-        6.3925247 -
-        9.677843e-3 * t_k[ice] +
-        6.2215701e-7 * t_k[ice]^2 +
-        2.0747825e-9 * t_k[ice]^3 -
-        9.484024e-13 * t_k[ice]^4 +
-        4.1635019 * log(t_k[ice])
-    out[!ice] <- -5.8002206e3 /
-        t_k[!ice] +
-        1.3914993 -
-        4.8640239e-2 * t_k[!ice] +
-        4.1764768e-5 * t_k[!ice]^2 -
-        1.4452093e-8 * t_k[!ice]^3 +
-        6.5459673 * log(t_k[!ice])
+    out <- rep(NA_real_, length(t_k))
+    # Guard missing temperatures before logical indexing so NA values propagate
+    # cleanly instead of raising subscripted-assignment errors.
+    valid <- !is.na(t_k)
+    ice <- valid & t_k <= 273.16
+    liquid <- valid & t_k > 273.16
+    if (any(ice)) {
+        out[ice] <- -5.6745359e3 /
+            t_k[ice] +
+            6.3925247 -
+            9.677843e-3 * t_k[ice] +
+            6.2215701e-7 * t_k[ice]^2 +
+            2.0747825e-9 * t_k[ice]^3 -
+            9.484024e-13 * t_k[ice]^4 +
+            4.1635019 * log(t_k[ice])
+    }
+    if (any(liquid)) {
+        out[liquid] <- -5.8002206e3 /
+            t_k[liquid] +
+            1.3914993 -
+            4.8640239e-2 * t_k[liquid] +
+            4.1764768e-5 * t_k[liquid]^2 -
+            1.4452093e-8 * t_k[liquid]^3 +
+            6.5459673 * log(t_k[liquid])
+    }
     out
 }
 # }}}
@@ -546,21 +554,29 @@ epwphys__psychro_ln_pws <- function(t_c) {
 # epwphys__psychro_d_ln_pws {{{
 epwphys__psychro_d_ln_pws <- function(t_c) {
     t_k <- as.numeric(t_c) + 273.15
-    ice <- t_k <= 273.16
-    out <- numeric(length(t_k))
-    out[ice] <- 5.6745359e3 /
-        t_k[ice]^2 -
-        9.677843e-3 +
-        2 * 6.2215701e-7 * t_k[ice] +
-        3 * 2.0747825e-9 * t_k[ice]^2 -
-        4 * 9.484024e-13 * t_k[ice]^3 +
-        4.1635019 / t_k[ice]
-    out[!ice] <- 5.8002206e3 /
-        t_k[!ice]^2 -
-        4.8640239e-2 +
-        2 * 4.1764768e-5 * t_k[!ice] -
-        3 * 1.4452093e-8 * t_k[!ice]^2 +
-        6.5459673 / t_k[!ice]
+    out <- rep(NA_real_, length(t_k))
+    # Guard missing temperatures before logical indexing so NA values propagate
+    # cleanly instead of raising subscripted-assignment errors.
+    valid <- !is.na(t_k)
+    ice <- valid & t_k <= 273.16
+    liquid <- valid & t_k > 273.16
+    if (any(ice)) {
+        out[ice] <- 5.6745359e3 /
+            t_k[ice]^2 -
+            9.677843e-3 +
+            2 * 6.2215701e-7 * t_k[ice] +
+            3 * 2.0747825e-9 * t_k[ice]^2 -
+            4 * 9.484024e-13 * t_k[ice]^3 +
+            4.1635019 / t_k[ice]
+    }
+    if (any(liquid)) {
+        out[liquid] <- 5.8002206e3 /
+            t_k[liquid]^2 -
+            4.8640239e-2 +
+            2 * 4.1764768e-5 * t_k[liquid] -
+            3 * 1.4452093e-8 * t_k[liquid]^2 +
+            6.5459673 / t_k[liquid]
+    }
     out
 }
 # }}}

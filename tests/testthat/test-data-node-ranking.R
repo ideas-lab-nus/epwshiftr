@@ -192,7 +192,7 @@ test_that("Downloader transfer telemetry feeds download_plan(check = FALSE, stra
     skip_if_not_installed("webfakes")
     app <- webfakes::new_app()
     app$get("/slow.bin", function(req, res) {
-        Sys.sleep(0.15)
+        Sys.sleep(0.75)
         res$set_status(200L)$send(paste(rep("a", 2048L), collapse = ""))
     })
     app$get("/fast.bin", function(req, res) {
@@ -224,6 +224,10 @@ test_that("Downloader transfer telemetry feeds download_plan(check = FALSE, stra
 
     node_stats <- dl$data_nodes(service = "HTTPServer")
     expect_true(all(c("avg_latency", "avg_throughput") %in% names(node_stats)))
+    expect_lt(
+        node_stats$avg_latency[node_stats$data_node == "fast.node.org"],
+        node_stats$avg_latency[node_stats$data_node == "slow.node.org"]
+    )
     expect_gt(
         node_stats$avg_throughput[node_stats$data_node == "fast.node.org"],
         node_stats$avg_throughput[node_stats$data_node == "slow.node.org"]
