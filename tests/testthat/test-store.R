@@ -4890,4 +4890,106 @@ test_that("EsgStore$resume_subset validates empty stores and resumes persisted r
 })
 # }}}
 
+# Edge cases: match_chr/time, decorate_plan, query_update_changes, >2000L delete_by_key {{{
+test_that("store matching, decoration, update diffing, and chunked deletes handle edge cases", {
+    expect_identical(
+        store__match_chr(character(), c("a", NA_character_)),
+        c(NA_character_, NA_character_)
+    )
+    vals <- stats::setNames(c("v1", "v2"), c("k1", NA_character_))
+    expect_identical(
+        store__match_chr(vals, c(NA_character_, "k1", "missing")),
+        c(NA_character_, "v1", NA_character_)
+    )
+
+    t0 <- as.POSIXct("2026-01-01 00:00:00", tz = "UTC")
+    t_vals <- stats::setNames(c(t0, t0 + 60), c("k1", NA_character_))
+    matched_t <- store__match_time(
+        t_vals,
+        c(NA_character_, "k1"),
+        default = t0 + 999
+    )
+    expect_identical(as.numeric(matched_t), as.numeric(c(t0 + 999, t0)))
+
+    # store_download__decorate_plan: 0-row and NA non-matching
+    s <- store_test__new()
+    plan <- data.table::data.table(
+        esgf_id = c(NA_character_, "id-1", NA_character_),
+        filename = c(NA_character_, "a.nc", "b.nc"),
+        checksum = c(NA_character_, "c1", "c2")
+    )
+    frows <- data.table::data.table(
+        file_key = c("fk-na", "fk-1", "fk-2"),
+        esgf_id = c(NA_character_, "id-1", "other"),
+        filename = c(NA_character_, "x.nc", "b.nc"),
+        checksum = c(NA_character_, "x", "c2")
+    )
+    dec <- store_download__decorate_plan(s, priv(s), plan, frows)
+    expect_identical(dec$file_key, c(NA_character_, "fk-1", "fk-2"))
+    expect_identical(
+        nrow(store_download__decorate_plan(s, priv(s), plan[0L], frows)),
+        0L
+    )
+
+    # store_catalog__query_update_changes: empty and mixed changes
+    now <- as.POSIXct("2026-01-01 00:00:00", tz = "UTC")
+    empty_dt <- data.table::data.table(
+        file_key = character(),
+        status = character(),
+        version = character(),
+        checksum = character(),
+        checksum_type = character(),
+        size = numeric(),
+        latest = logical(),
+        replica = logical(),
+        retracted = logical(),
+        deprecated = logical(),
+        local_path = character()
+    )
+    expect_identical(
+        nrow(store_catalog__query_update_changes(
+            "u0",
+            "q0",
+            empty_dt,
+            empty_dt,
+            empty_dt,
+            now
+        )),
+        0L
+    )
+
+    # >2000L delete_by_key chunking
+    conn <- priv(s)$conn
+    n <- 2205L
+    ids <- sprintf("dk-%04d", seq_len(n))
+    df <- data.frame(
+        file_key = ids,
+        query_id = rep("q-del", n),
+        esgf_id = paste0("esgf-", seq_len(n)),
+        dataset_id = paste0("ds-", seq_len(n)),
+        master_id = paste0("m-", seq_len(n)),
+        instance_id = paste0("inst-", seq_len(n)),
+        version = rep("1", n),
+        title = paste0("t-", seq_len(n)),
+        filename = paste0("f-", seq_len(n), ".nc"),
+        tracking_id = paste0("t-", seq_len(n)),
+        checksum = rep("abc", n),
+        checksum_type = rep("sha256", n),
+        size = rep(10, n),
+        latest = rep(TRUE, n),
+        replica = rep(FALSE, n),
+        retracted = rep(FALSE, n),
+        deprecated = rep(FALSE, n),
+        created_at = rep(now, n),
+        stringsAsFactors = FALSE
+    )
+    priv(s)$append_rows("file_catalog", df)
+    priv(s)$delete_by_key("file_catalog", "file_key", ids)
+    expect_identical(
+        nrow(ddb_query(conn, "SELECT file_key FROM file_catalog")),
+        0L
+    )
+})
+# }}}
+
 # vim: fdm=marker :

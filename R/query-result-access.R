@@ -654,7 +654,11 @@ query_result__reach_url <- function(url, timeout = 5, network_policy = NULL) {
 query_result__opendap_dds_url <- function(url) {
     url <- sub("[?#].*$", "", as.character(url))
     url <- sub("\\.html$", "", url, ignore.case = TRUE)
-    ifelse(grepl("\\.dds$", url, ignore.case = TRUE), url, paste0(url, ".dds"))
+    data.table::fifelse(
+        grepl("\\.dds$", url, ignore.case = TRUE),
+        url,
+        paste0(url, ".dds")
+    )
 }
 # }}}
 
@@ -832,18 +836,30 @@ query_result__reach_service_urls <- function(
         return(out)
     }
 
-    unique_urls <- unique(urls)
-    pending <- character()
+    g <- collapse::GRP(urls, sort = FALSE)
+    unique_urls <- g$groups[[1L]]
+    pos_list <- collapse::gsplit(seq_along(urls), g, use.g.names = FALSE)
+    pending <- character(length(unique_urls))
+    n_pending <- 0L
     cache_level <- paste0("url:", toupper(service))
-    for (url in unique_urls) {
+
+    reach_vec <- out$reachable
+    lat_vec <- out$latency_ms
+    err_vec <- out$error
+    chk_cached_vec <- out$check_cached
+
+    for (k in seq_along(unique_urls)) {
+        url <- unique_urls[[k]]
+        rows <- pos_list[[k]]
         if (is.na(url) || !nzchar(url) || !query_result__url_http(url)) {
             result <- query_result__reach_url(
                 url,
                 timeout = timeout,
                 network_policy = network_policy
             )
-            idx <- if (is.na(url)) is.na(out$url) else out$url == url
-            query_result__set_reach_rows(out, idx, result)
+            reach_vec[rows] <- as.logical(result$reachable)
+            lat_vec[rows] <- as.numeric(result$latency_ms)
+            err_vec[rows] <- as.character(result$error)
             next
         }
         cached <- query_result__reach_cache_get(
@@ -855,18 +871,18 @@ query_result__reach_service_urls <- function(
             cache_failures_seconds = cache_failures_seconds
         )
         if (is.null(cached)) {
-            pending <- c(pending, url)
+            n_pending <- n_pending + 1L
+            pending[[n_pending]] <- url
             next
         }
-        query_result__set_reach_rows(
-            out,
-            !is.na(out$url) & out$url == url,
-            cached,
-            list(check_cached = TRUE)
-        )
+        reach_vec[rows] <- as.logical(cached$reachable)
+        lat_vec[rows] <- as.numeric(cached$latency_ms)
+        err_vec[rows] <- as.character(cached$error)
+        chk_cached_vec[rows] <- TRUE
     }
 
-    if (length(pending)) {
+    if (n_pending > 0L) {
+        pending <- pending[seq_len(n_pending)]
         checked <- if (identical(toupper(service), "OPENDAP")) {
             query_result__check_opendap_urls(
                 pending,
@@ -882,8 +898,11 @@ query_result__reach_service_urls <- function(
                 check_concurrency = concurrency
             )
         }
-        for (url in names(checked)) {
-            result <- checked[[url]]
+        chk_names <- names(checked)
+        hit_k <- collapse::fmatch(chk_names, unique_urls)
+        for (j in seq_along(checked)) {
+            url <- chk_names[[j]]
+            result <- checked[[j]]
             result$check_url <- url
             query_result__reach_cache_set(
                 cache_level,
@@ -894,14 +913,21 @@ query_result__reach_service_urls <- function(
                 cache_seconds = cache_seconds,
                 cache_failures_seconds = cache_failures_seconds
             )
-            query_result__set_reach_rows(
-                out,
-                !is.na(out$url) & out$url == url,
-                result,
-                list(check_cached = FALSE)
-            )
+            gk <- hit_k[[j]]
+            if (!is.na(gk)) {
+                rows <- pos_list[[gk]]
+                reach_vec[rows] <- as.logical(result$reachable)
+                lat_vec[rows] <- as.numeric(result$latency_ms)
+                err_vec[rows] <- as.character(result$error)
+                chk_cached_vec[rows] <- FALSE
+            }
         }
     }
+
+    data.table::set(out, j = "reachable", value = reach_vec)
+    data.table::set(out, j = "latency_ms", value = lat_vec)
+    data.table::set(out, j = "error", value = err_vec)
+    data.table::set(out, j = "check_cached", value = chk_cached_vec)
     out[]
 }
 # }}}
@@ -932,9 +958,16 @@ query_result__reach_nodes <- function(
         return(out)
     }
 
-    unique_nodes <- unique(data_node)
+    g_nodes <- collapse::GRP(data_node, sort = FALSE)
+    unique_nodes <- g_nodes$groups[[1L]]
+    node_pos_list <- collapse::gsplit(
+        seq_along(data_node),
+        g_nodes,
+        use.g.names = FALSE
+    )
     checks <- vector("list", length(unique_nodes))
-    network_pos <- integer()
+    network_pos <- integer(length(unique_nodes))
+    n_net <- 0L
     for (k in seq_along(unique_nodes)) {
         node <- unique_nodes[[k]]
         if (is.na(node) || !nzchar(node)) {
@@ -957,8 +990,10 @@ query_result__reach_nodes <- function(
             next
         }
 
-        network_pos <- c(network_pos, k)
+        n_net <- n_net + 1L
+        network_pos[[n_net]] <- k
     }
+    network_pos <- network_pos[seq_len(n_net)]
 
     if (length(network_pos)) {
         node_values <- unique_nodes[network_pos]
@@ -1074,24 +1109,25 @@ query_result__reach_nodes <- function(
         }
     }
 
+    reach_vec <- out$reachable
+    lat_vec <- out$latency_ms
+    err_vec <- out$error
+    chk_url_vec <- out$check_url
+    chk_cached_vec <- out$check_cached
     for (k in seq_along(unique_nodes)) {
-        node <- unique_nodes[[k]]
         check <- checks[[k]]
-        idx <- if (is.na(node)) {
-            is.na(out$data_node)
-        } else {
-            !is.na(out$data_node) & out$data_node == node
-        }
-        query_result__set_reach_rows(
-            out,
-            idx,
-            check,
-            list(
-                check_url = as.character(check$check_url),
-                check_cached = isTRUE(check$check_cached)
-            )
-        )
+        rows <- node_pos_list[[k]]
+        reach_vec[rows] <- as.logical(check$reachable)
+        lat_vec[rows] <- as.numeric(check$latency_ms)
+        err_vec[rows] <- as.character(check$error)
+        chk_url_vec[rows] <- as.character(check$check_url)
+        chk_cached_vec[rows] <- isTRUE(check$check_cached)
     }
+    data.table::set(out, j = "reachable", value = reach_vec)
+    data.table::set(out, j = "latency_ms", value = lat_vec)
+    data.table::set(out, j = "error", value = err_vec)
+    data.table::set(out, j = "check_url", value = chk_url_vec)
+    data.table::set(out, j = "check_cached", value = chk_cached_vec)
 
     out[]
 }
@@ -1361,31 +1397,41 @@ query_result__latency_table <- function(
         }
     }
 
-    check_urls <- unique(out[!check_cached & !is.na(url) & nzchar(url), url])
-    checks <- query_result__latency_urls(
-        check_urls,
-        timeout = timeout,
-        network_policy = network_policy,
-        check_concurrency = as.integer(check_concurrency)
+    uncached_idx <- collapse::whichv(
+        !out$check_cached & !is.na(out$url) & nzchar(out$url),
+        TRUE
     )
-    if (length(checks)) {
-        for (url in names(checks)) {
-            chk <- checks[[url]]
-            idx <- which(out[["url"]] == url & !out[["check_cached"]])
-            if (length(idx)) {
-                data.table::set(
-                    out,
-                    i = idx,
-                    j = "check_latency",
-                    value = as.numeric(chk$latency)
-                )
-                data.table::set(
-                    out,
-                    i = idx,
-                    j = "check_throughput",
-                    value = as.numeric(chk$throughput)
-                )
+    if (length(uncached_idx)) {
+        check_urls <- collapse::funique(out$url[uncached_idx], sort = FALSE)
+        checks <- query_result__latency_urls(
+            check_urls,
+            timeout = timeout,
+            network_policy = network_policy,
+            check_concurrency = as.integer(check_concurrency)
+        )
+        if (length(checks)) {
+            g_u <- collapse::GRP(out$url[uncached_idx], sort = FALSE)
+            pos_list <- collapse::gsplit(
+                uncached_idx,
+                g_u,
+                use.g.names = FALSE
+            )
+            chk_names <- names(checks)
+            hit_g <- collapse::fmatch(chk_names, g_u$groups[[1L]])
+            lat_vec <- out$check_latency
+            thr_vec <- out$check_throughput
+            for (j in seq_along(checks)) {
+                gk <- hit_g[[j]]
+                if (is.na(gk)) {
+                    next
+                }
+                chk <- checks[[j]]
+                rows <- pos_list[[gk]]
+                lat_vec[rows] <- as.numeric(chk$latency)
+                thr_vec[rows] <- as.numeric(chk$throughput)
             }
+            data.table::set(out, j = "check_latency", value = lat_vec)
+            data.table::set(out, j = "check_throughput", value = thr_vec)
         }
     }
     out[]

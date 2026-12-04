@@ -1202,16 +1202,22 @@ store_download__layout_plan_candidates <- function(
             value = rep(NA_character_, nrow(plan))
         )
     } else {
-        subdirs <- vapply(
-            seq_len(nrow(plan)),
-            function(i) store_download__layout_subdir(plan[i], policy),
-            character(1L)
-        )
-        missing <- vapply(
-            seq_len(nrow(plan)),
-            function(i) store_download__layout_missing_fields(plan[i], policy),
-            character(1L)
-        )
+        n_plan <- nrow(plan)
+        plan_list <- as.list(plan)
+        plan_names <- names(plan_list)
+        subdirs <- character(n_plan)
+        missing <- character(n_plan)
+        for (i in seq_len(n_plan)) {
+            row_i <- stats::setNames(
+                lapply(plan_list, `[[`, i),
+                plan_names
+            )
+            subdirs[[i]] <- store_download__layout_subdir(row_i, policy)
+            missing[[i]] <- store_download__layout_missing_fields(
+                row_i,
+                policy
+            )
+        }
         data.table::set(plan, j = "subdir", value = subdirs)
         data.table::set(plan, j = "layout_missing_fields", value = missing)
     }
@@ -1699,45 +1705,72 @@ store_download__ambiguous_catalog_candidates <- function(plan) {
     if (!nrow(plan)) {
         return(data.table::data.table())
     }
-    data.table::set(
-        plan,
-        j = "rank_signature",
-        value = paste(
-            plan$retracted_order,
-            plan$deprecated_order,
-            plan$latest_order,
-            plan$version_missing,
-            plan$version_rank,
-            plan$replica_order,
-            plan$https_order,
-            sep = "\r"
-        )
+    sigs <- paste(
+        plan$retracted_order,
+        plan$deprecated_order,
+        plan$latest_order,
+        plan$version_missing,
+        plan$version_rank,
+        plan$replica_order,
+        plan$https_order,
+        sep = "\r"
     )
-    groups <- plan[,
-        {
-            top_idx <- which(.SD[["candidate_rank"]] == 1L)
-            top_sig <- if (length(top_idx)) {
-                .SD[["rank_signature"]][[top_idx[[1L]]]]
-            } else {
-                .SD[["rank_signature"]][[1L]]
-            }
-            top_rows <- .SD[["rank_signature"]] == top_sig
-            cs <- .SD[["checksum"]][top_rows]
-            cs <- cs[!is.na(cs) & nzchar(cs)]
-            list(
-                n = .N,
-                top_n = sum(top_rows),
-                checksum_count = data.table::uniqueN(cs)
-            )
-        },
-        by = "target_rel_path"
-    ]
-    data.table::set(plan, j = "rank_signature", value = NULL)
-    groups[
-        groups[["n"]] > 1L &
-            groups[["top_n"]] > 1L &
-            groups[["checksum_count"]] > 1L
-    ]
+    cand_rank <- plan[["candidate_rank"]]
+    csums <- plan[["checksum"]]
+    g <- collapse::GRP(plan[["target_rel_path"]], sort = FALSE)
+    splits <- collapse::gsplit(seq_len(nrow(plan)), g, use.g.names = FALSE)
+    u_paths <- g$groups[[1L]]
+
+    keep_path <- character(length(splits))
+    keep_n <- integer(length(splits))
+    keep_top <- integer(length(splits))
+    keep_csum <- integer(length(splits))
+    n_keep <- 0L
+
+    for (k in seq_along(splits)) {
+        rows <- splits[[k]]
+        n_grp <- length(rows)
+        if (n_grp <= 1L) {
+            next
+        }
+        top_idx <- collapse::whichv(cand_rank[rows], 1L)
+        top_sig <- if (length(top_idx)) {
+            sigs[[rows[[top_idx[[1L]]]]]]
+        } else {
+            sigs[[rows[[1L]]]]
+        }
+        top_mask <- sigs[rows] == top_sig
+        top_n <- sum(top_mask)
+        if (top_n <= 1L) {
+            next
+        }
+        cs <- csums[rows[top_mask]]
+        cs <- cs[!is.na(cs) & nzchar(cs)]
+        cs_cnt <- collapse::fnunique(cs)
+        if (cs_cnt > 1L) {
+            n_keep <- n_keep + 1L
+            keep_path[[n_keep]] <- u_paths[[k]]
+            keep_n[[n_keep]] <- n_grp
+            keep_top[[n_keep]] <- top_n
+            keep_csum[[n_keep]] <- cs_cnt
+        }
+    }
+
+    if (!n_keep) {
+        return(data.table::data.table(
+            target_rel_path = character(),
+            n = integer(),
+            top_n = integer(),
+            checksum_count = integer()
+        ))
+    }
+    idx <- seq_len(n_keep)
+    data.table::data.table(
+        target_rel_path = keep_path[idx],
+        n = keep_n[idx],
+        top_n = keep_top[idx],
+        checksum_count = keep_csum[idx]
+    )
 }
 # }}}
 
@@ -1756,25 +1789,47 @@ store_download__decorate_plan <- function(self, private, plan, file_rows) {
             value = rep(NA_character_, nrow(plan))
         )
     }
-    for (i in seq_len(nrow(plan))) {
-        if (!is.na(plan$file_key[[i]]) && nzchar(plan$file_key[[i]])) {
-            next
+    fk <- as.character(plan$file_key)
+    needs <- collapse::whichv(is.na(fk) | !nzchar(fk), TRUE)
+    if (length(needs)) {
+        # Mask NA keys before collapse::fmatch() so missing identifiers never
+        # match missing rows in file_rows.
+        p_eid <- plan$esgf_id[needs]
+        f_eid <- file_rows$esgf_id
+        p_ok1 <- collapse::whichNA(p_eid, invert = TRUE)
+        f_ok1 <- collapse::whichNA(f_eid, invert = TRUE)
+        if (length(p_ok1) && length(f_ok1)) {
+            m1 <- collapse::fmatch(p_eid[p_ok1], f_eid[f_ok1])
+            hit1 <- collapse::whichNA(m1, invert = TRUE)
+            if (length(hit1)) {
+                fk[needs[p_ok1[hit1]]] <- file_rows$file_key[f_ok1[m1[hit1]]]
+            }
         }
-        hit <- file_rows[file_rows[["esgf_id"]] == plan$esgf_id[[i]]]
-        if (!nrow(hit) && "checksum" %in% names(plan)) {
-            hit <- file_rows[
-                file_rows[["filename"]] == plan$filename[[i]] &
-                    file_rows[["checksum"]] == plan$checksum[[i]]
-            ]
-        }
-        if (nrow(hit)) {
-            data.table::set(
-                plan,
-                i = i,
-                j = "file_key",
-                value = hit$file_key[[1L]]
+
+        still <- needs[is.na(fk[needs]) | !nzchar(fk[needs])]
+        if (length(still) && "checksum" %in% names(plan)) {
+            p_fn <- plan$filename[still]
+            p_cs <- plan$checksum[still]
+            p_ok2 <- collapse::whichv(!is.na(p_fn) & !is.na(p_cs), TRUE)
+            f_ok2 <- collapse::whichv(
+                !is.na(file_rows$filename) & !is.na(file_rows$checksum),
+                TRUE
             )
+            if (length(p_ok2) && length(f_ok2)) {
+                m2 <- collapse::fmatch(
+                    list(p_fn[p_ok2], p_cs[p_ok2]),
+                    list(file_rows$filename[f_ok2], file_rows$checksum[f_ok2]),
+                    overid = 2L
+                )
+                hit2 <- collapse::whichNA(m2, invert = TRUE)
+                if (length(hit2)) {
+                    fk[still[p_ok2[hit2]]] <- file_rows$file_key[
+                        f_ok2[m2[hit2]]
+                    ]
+                }
+            }
         }
+        data.table::set(plan, j = "file_key", value = fk)
     }
     store_download__apply_layout(private, plan, file_rows)
 }
@@ -2271,19 +2326,24 @@ store_download__validate_artifact_rows <- function(
         unique(c(catalog$file_key, esg_files$file_key))
     path_matches <- rep(NA, nrow(artifacts))
     if (nrow(refs)) {
-        ref_split <- split(refs, refs$artifact_id)
-        for (i in seq_len(nrow(artifacts))) {
-            ref <- ref_split[[artifacts$artifact_id[[i]]]]
-            if (is.null(ref) || !nrow(ref)) {
-                next
-            }
-            ref_path <- ref$relative_path[
-                !is.na(ref$relative_path) & nzchar(ref$relative_path)
-            ]
-            if (length(ref_path)) {
-                path_matches[[i]] <- any(
-                    ref_path == artifacts$relative_path[[i]]
-                )
+        g_ref <- collapse::GRP(refs$artifact_id, sort = FALSE)
+        ref_splits <- collapse::gsplit(
+            seq_len(nrow(refs)),
+            g_ref,
+            use.g.names = FALSE
+        )
+        art_pos <- collapse::fmatch(
+            artifacts$artifact_id,
+            g_ref$groups[[1L]]
+        )
+        ref_rel <- refs$relative_path
+        art_rel <- artifacts$relative_path
+        for (i in collapse::whichNA(art_pos, invert = TRUE)) {
+            r_idx <- ref_splits[[art_pos[[i]]]]
+            rp <- ref_rel[r_idx]
+            rp <- rp[!is.na(rp) & nzchar(rp)]
+            if (length(rp)) {
+                path_matches[[i]] <- any(rp == art_rel[[i]])
             }
         }
     }
@@ -2447,22 +2507,23 @@ store_download__validate_issue_vector <- function(...) {
     if (!n) {
         return(character())
     }
-    vapply(
-        seq_len(n),
-        function(i) {
-            hit <- names(flags)[vapply(
-                flags,
-                function(x) x[[i]] %in% TRUE,
-                logical(1L)
-            )]
-            if (!length(hit)) {
-                NA_character_
-            } else {
-                paste(hit, collapse = ",")
+    out <- rep(NA_character_, n)
+    flag_names <- names(flags)
+    for (j in seq_along(flags)) {
+        hit <- collapse::whichv(flags[[j]] %in% TRUE, TRUE)
+        if (length(hit)) {
+            nm <- flag_names[[j]]
+            empty <- is.na(out[hit])
+            if (any(empty)) {
+                out[hit[empty]] <- nm
             }
-        },
-        character(1L)
-    )
+            if (any(!empty)) {
+                idx_ne <- hit[!empty]
+                out[idx_ne] <- paste0(out[idx_ne], ",", nm)
+            }
+        }
+    }
+    out
 }
 # }}}
 

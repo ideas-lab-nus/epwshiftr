@@ -3585,5 +3585,83 @@ test_that("EsgStore$resume_subset preserves multi-source links on import-only st
 })
 # }}}
 
+# Edge cases: 0-row, all-NA, and NA propagation in OPeNDAP acquisition helpers {{{
+test_that("opendap acquisition helpers handle 0-row and NA propagation edge cases", {
+    empty_links <- data.table::data.table(
+        request_id = character(),
+        case_id = character(),
+        source_key = character(),
+        site_id = character(),
+        lon = numeric(),
+        lat = numeric(),
+        time_start = character(),
+        time_stop = character()
+    )
+    expect_identical(opendap__demand_ids(empty_links), character())
+
+    empty_dt <- data.table::data.table()
+    cov_empty <- opendap__coverage(empty_links, empty_dt, empty_dt, empty_dt)
+    expect_identical(nrow(cov_empty), 0L)
+
+    req_one <- data.table::data.table(
+        request_id = "r1",
+        site_id = "city",
+        lon = 10.25,
+        lat = 0.25,
+        time_start = "2060-01-01",
+        time_stop = "2060-01-01",
+        case_id = NA_character_
+    )
+    empty_cands <- data.table::data.table(
+        source_key = character(),
+        file_start_key = character(),
+        file_stop_key = character()
+    )
+    unmatched <- opendap__requests(req_one, empty_cands)
+    expect_identical(unmatched$source_key, NA_character_)
+
+    s <- EsgStore$new(withr::local_tempdir("odap-edge-"))
+    withr::defer(s$close())
+    conn <- priv(s)$conn
+    store_catalog__init_subset_schema(conn)
+    expect_identical(nrow(opendap__timing_status(conn)), 0L)
+    expect_identical(nrow(opendap__coverage_status(conn)), 0L)
+
+    # Verify NA/NaN propagation in opendap__timing_status (na.rm = FALSE)
+    priv(s)$append_rows(
+        "subset_jobs",
+        data.frame(
+            source_key = "sk-na",
+            signature = "sig-1",
+            status = "done",
+            error = NA_character_,
+            contract = NA_character_,
+            expected_blocks = NA_character_,
+            stringsAsFactors = FALSE
+        )
+    )
+    priv(s)$append_rows(
+        "subset_attempts",
+        data.frame(
+            source_key = c("sk-na", "sk-na"),
+            url = c("https://node.test/a.nc", "https://node.test/a.nc"),
+            data_node = c("node.test", "node.test"),
+            client = c("c1", "c1"),
+            observed_at = c(100, 101),
+            open_seconds = c(0.1, 0.2),
+            elapsed_seconds = c(1.0, NA_real_),
+            native_values = c(4, 4),
+            success = c(TRUE, TRUE),
+            error = c(NA_character_, NA_character_),
+            error_kind = c("data", "data"),
+            stringsAsFactors = FALSE
+        )
+    )
+    ts <- opendap__timing_status(conn, "sk-na")
+    expect_true(is.na(ts$successful_read_seconds))
+    expect_identical(ts$successful_native_values, 8)
+})
+# }}}
+
 # }}}
 # vim: fdm=marker :

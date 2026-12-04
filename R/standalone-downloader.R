@@ -918,6 +918,117 @@ downloader__sql_in <- function(conn, column, values) {
 }
 # }}}
 
+# Base R ORDER BY restorer used when chunked IN (...) queries span batches.
+# Uses method = "radix" (C/UTF-8 byte order) and per-column decreasing flags so
+# multi-column ASC/DESC sorting matches DuckDB SQL ORDER BY across locales.
+# downloader__order_df {{{
+downloader__order_df <- function(df, order_by = NULL) {
+    if (is.null(order_by) || !nzchar(trimws(order_by)) || nrow(df) <= 1L) {
+        return(df)
+    }
+    terms <- trimws(strsplit(order_by, ",", fixed = TRUE)[[1L]])
+    keys <- vector("list", length(terms))
+    decreasing <- logical(length(terms))
+    for (i in seq_along(terms)) {
+        parts <- strsplit(terms[[i]], "[[:space:]]+")[[1L]]
+        col <- gsub('"', "", parts[[1L]], fixed = TRUE)
+        if (!col %in% names(df)) {
+            return(df)
+        }
+        decreasing[[i]] <- length(parts) >= 2L &&
+            toupper(parts[[2L]]) == "DESC"
+        v <- df[[col]]
+        if (inherits(v, c("POSIXt", "Date", "difftime"))) {
+            v <- as.numeric(v)
+        } else if (is.factor(v)) {
+            v <- enc2utf8(as.character(v))
+        } else if (is.character(v)) {
+            v <- enc2utf8(v)
+        }
+        keys[[i]] <- v
+    }
+    ord <- do.call(
+        order,
+        c(
+            keys,
+            list(decreasing = decreasing, na.last = TRUE, method = "radix")
+        )
+    )
+    out <- df[ord, , drop = FALSE]
+    rownames(out) <- NULL
+    out
+}
+# }}}
+
+# Chunked SELECT helper bounding IN (...) clauses to chunk_size = 500L in pure
+# Base R + duckdb, matching downloader__ddb_delete_by_key().
+# downloader__select_in_chunks {{{
+downloader__select_in_chunks <- function(
+    conn,
+    table,
+    eq = list(),
+    in_vals = list(),
+    order_by = NULL,
+    chunk_size = 500L
+) {
+    q_table <- downloader__ddb_ident(conn, table)
+    chunk_col <- NULL
+    chunk_vals <- NULL
+    for (col in names(in_vals)) {
+        vals <- in_vals[[col]]
+        if (!is.null(vals)) {
+            uvals <- unique(vals[!is.na(vals)])
+            if (!length(uvals)) {
+                chunk_col <- NULL
+                break
+            }
+            if (length(uvals) > chunk_size) {
+                chunk_col <- col
+                chunk_vals <- uvals
+                break
+            }
+        }
+    }
+    if (is.null(chunk_col)) {
+        where <- downloader__sql_where(conn, eq = eq, in_vals = in_vals)
+        sql <- paste(
+            "SELECT * FROM",
+            q_table,
+            where,
+            if (!is.null(order_by)) paste("ORDER BY", order_by) else ""
+        )
+        return(downloader__as_df(downloader__ddb_query(conn, sql)))
+    }
+
+    n <- length(chunk_vals)
+    starts <- seq.int(1L, n, by = chunk_size)
+    chunks <- lapply(starts, function(s) {
+        e <- min(s + chunk_size - 1L, n)
+        sub_in <- in_vals
+        sub_in[[chunk_col]] <- chunk_vals[s:e]
+        downloader__select_in_chunks(
+            conn = conn,
+            table = table,
+            eq = eq,
+            in_vals = sub_in,
+            order_by = NULL,
+            chunk_size = chunk_size
+        )
+    })
+    out <- downloader__rbind_fill(chunks)
+    if (!nrow(out)) {
+        for (chunk in chunks) {
+            if (is.data.frame(chunk) && ncol(chunk) > 0L) {
+                out <- chunk[0L, , drop = FALSE]
+                rownames(out) <- NULL
+                break
+            }
+        }
+    }
+    downloader__order_df(out, order_by)
+}
+# }}}
+
 # Chunked bulk DELETE by key to avoid per-row SQL round-trips while keeping
 # individual IN (...) statements bounded in size.
 # downloader__ddb_delete_by_key {{{
@@ -5036,32 +5147,11 @@ Downloader <- R6::R6Class(
                 any.missing = FALSE,
                 null.ok = TRUE
             )
-            events <- private$read_table("download_event")
-            if (!is.null(job_id) && nrow(events)) {
-                wanted_job_id <- job_id
-                events <- events[
-                    events[["job_id"]] %in% wanted_job_id,
-                    ,
-                    drop = FALSE
-                ]
-            }
-            if (!is.null(session_id) && nrow(events)) {
-                wanted_session_id <- session_id
-                events <- events[
-                    events[["session_id"]] %in% wanted_session_id,
-                    ,
-                    drop = FALSE
-                ]
-            }
-            if (!is.null(task_id) && nrow(events)) {
-                wanted_task_id <- task_id
-                events <- events[
-                    events[["task_id"]] %in% wanted_task_id,
-                    ,
-                    drop = FALSE
-                ]
-            }
-            events
+            private$select_rows(
+                "download_event",
+                eq = list(job_id = job_id, session_id = session_id),
+                in_vals = list(task_id = task_id)
+            )
         },
         # }}}
         # on
@@ -5286,17 +5376,13 @@ Downloader <- R6::R6Class(
                     as.data.frame(tasks),
                     "task_id"
                 )
-                for (i in seq_len(nrow(tasks))) {
-                    private$log_event(
-                        tasks$session_id[[i]],
-                        tasks$task_id[[i]],
-                        "cancelled",
-                        tasks$last_error[[i]]
-                    )
-                }
-                for (sid in unique(tasks$session_id)) {
-                    private$update_session_status(sid)
-                }
+                private$log_events(
+                    session_id = tasks$session_id,
+                    task_id = tasks$task_id,
+                    event = "cancelled",
+                    message = tasks$last_error
+                )
+                private$update_sessions_status(tasks$session_id)
                 private$decorate_task_status(private$select_tasks(
                     session_id = session_id,
                     task_id = tasks$task_id
@@ -5404,17 +5490,13 @@ Downloader <- R6::R6Class(
                         ],
                         "task_id"
                     )
-                    for (i in seq_len(nrow(failed))) {
-                        private$log_event(
-                            failed$session_id[[i]],
-                            failed$task_id[[i]],
-                            "verify_error",
-                            failed$last_error[[i]]
-                        )
-                    }
-                    for (sid in unique(failed$session_id)) {
-                        private$update_session_status(sid)
-                    }
+                    private$log_events(
+                        session_id = failed$session_id,
+                        task_id = failed$task_id,
+                        event = "verify_error",
+                        message = failed$last_error
+                    )
+                    private$update_sessions_status(failed$session_id)
                     tasks$status[!tasks$checksum_ok] <- "error"
                     tasks$last_error[
                         !tasks$checksum_ok
@@ -6543,18 +6625,14 @@ Downloader <- R6::R6Class(
             in_vals = list(),
             order_by = NULL
         ) {
-            where <- downloader__sql_where(
-                private$manifest_conn,
+            downloader__select_in_chunks(
+                conn = private$manifest_conn,
+                table = table,
                 eq = eq,
-                in_vals = in_vals
+                in_vals = in_vals,
+                order_by = order_by,
+                chunk_size = 500L
             )
-            sql <- paste(
-                "SELECT * FROM",
-                downloader__ddb_ident(private$manifest_conn, table),
-                where,
-                if (!is.null(order_by)) paste("ORDER BY", order_by) else ""
-            )
-            downloader__as_df(downloader__ddb_query(private$manifest_conn, sql))
         },
         # }}}
 
@@ -7259,40 +7337,107 @@ Downloader <- R6::R6Class(
             emit = TRUE,
             job_id = NULL
         ) {
+            private$log_events(
+                session_id = session_id,
+                task_id = task_id,
+                event = event,
+                message = message,
+                emit = emit,
+                job_id = job_id
+            )
+        },
+        # }}}
+
+        # Batched download_event writer avoiding N+1 lock/append calls.
+        # log_events {{{
+        log_events = function(
+            session_id,
+            task_id,
+            event,
+            message = NA_character_,
+            emit = TRUE,
+            job_id = NULL
+        ) {
+            n <- max(
+                length(session_id),
+                length(task_id),
+                length(event),
+                length(message),
+                if (is.null(job_id)) 0L else length(job_id)
+            )
+            if (!n) {
+                return(invisible(NULL))
+            }
+            norm_chr_vec <- function(x, len) {
+                if (is.null(x) || !length(x)) {
+                    return(rep(NA_character_, len))
+                }
+                v <- vapply(
+                    x,
+                    downloader__one_chr,
+                    character(1L),
+                    USE.NAMES = FALSE
+                )
+                if (length(v) == 1L && len > 1L) {
+                    rep(v, len)
+                } else {
+                    v
+                }
+            }
             if (is.null(job_id)) {
                 job_id <- private$current_job_id
             }
-            private$with_manifest_lock({
-                private$append_rows(
-                    "download_event",
-                    data.frame(
-                        event_id = downloader__hash(
-                            job_id,
-                            session_id,
-                            task_id,
-                            event,
-                            message,
-                            as.numeric(Sys.time()),
-                            stats::runif(1L)
-                        ),
-                        job_id = downloader__one_chr(job_id),
-                        session_id = downloader__one_chr(session_id),
-                        task_id = downloader__one_chr(task_id),
-                        event = event,
-                        message = downloader__one_chr(message),
-                        created_at = downloader__now(),
-                        stringsAsFactors = FALSE
-                    )
-                )
-            })
-            if (isTRUE(emit)) {
-                private$emit_callback_event(
-                    event,
-                    session_id = session_id,
-                    task_id = task_id,
-                    message = message
-                )
+            sids <- norm_chr_vec(session_id, n)
+            tids <- norm_chr_vec(task_id, n)
+            evts <- if (length(event) == 1L && n > 1L) {
+                rep(as.character(event), n)
+            } else {
+                as.character(event)
             }
+            msgs <- norm_chr_vec(message, n)
+            jids <- norm_chr_vec(job_id, n)
+            now <- downloader__now()
+            now_num <- as.numeric(now)
+            rands <- stats::runif(n)
+            event_ids <- vapply(
+                seq_len(n),
+                function(i) {
+                    downloader__hash(
+                        jids[[i]],
+                        sids[[i]],
+                        tids[[i]],
+                        evts[[i]],
+                        msgs[[i]],
+                        now_num,
+                        rands[[i]]
+                    )
+                },
+                character(1L)
+            )
+            df <- data.frame(
+                event_id = event_ids,
+                job_id = jids,
+                session_id = sids,
+                task_id = tids,
+                event = evts,
+                message = msgs,
+                created_at = rep(now, n),
+                stringsAsFactors = FALSE
+            )
+            private$with_manifest_lock({
+                private$append_rows("download_event", df)
+            })
+            if (isTRUE(emit) && length(private$callbacks)) {
+                for (i in seq_len(n)) {
+                    private$emit_callback_event(
+                        evts[[i]],
+                        session_id = sids[[i]],
+                        task_id = tids[[i]],
+                        message = msgs[[i]]
+                    )
+                }
+            }
+            invisible(NULL)
         },
         # }}}
         # callbacks
@@ -7864,42 +8009,53 @@ Downloader <- R6::R6Class(
                 tasks$selected_data_node <- character()
                 return(tasks)
             }
-            summary <- downloader__as_df(downloader__ddb_query(
-                private$manifest_conn,
-                sprintf(
-                    "SELECT task_id, COUNT(*)::INTEGER AS candidate_count, SUM(CASE WHEN COALESCE(failed_count, 0) > 0 THEN 1 ELSE 0 END)::INTEGER AS failed_candidate_count FROM %s WHERE %s GROUP BY task_id",
-                    downloader__ddb_ident(
-                        private$manifest_conn,
-                        "download_candidate"
-                    ),
-                    downloader__sql_in(
-                        private$manifest_conn,
-                        "task_id",
-                        tasks$task_id
-                    )
+            u_tids <- unique(tasks$task_id[!is.na(tasks$task_id)])
+            summary <- if (!length(u_tids)) {
+                data.frame()
+            } else {
+                q_cand <- downloader__ddb_ident(
+                    private$manifest_conn,
+                    "download_candidate"
                 )
-            ))
+                n_tids <- length(u_tids)
+                starts <- seq.int(1L, n_tids, by = 500L)
+                chunks <- lapply(starts, function(s) {
+                    e <- min(s + 499L, n_tids)
+                    downloader__as_df(downloader__ddb_query(
+                        private$manifest_conn,
+                        sprintf(
+                            "SELECT task_id, COUNT(*)::INTEGER AS candidate_count, SUM(CASE WHEN COALESCE(failed_count, 0) > 0 THEN 1 ELSE 0 END)::INTEGER AS failed_candidate_count FROM %s WHERE %s GROUP BY task_id",
+                            q_cand,
+                            downloader__sql_in(
+                                private$manifest_conn,
+                                "task_id",
+                                u_tids[s:e]
+                            )
+                        )
+                    ))
+                })
+                downloader__rbind_fill(chunks)
+            }
             if (!nrow(summary)) {
                 tasks$candidate_count <- 0L
                 tasks$failed_candidate_count <- 0L
                 tasks$selected_data_node <- tasks$data_node
                 return(tasks)
             }
-            original_order <- seq_len(nrow(tasks))
-            tasks$.downloader_order <- original_order
-            tasks <- merge(
-                tasks,
-                summary,
-                by = "task_id",
-                all.x = TRUE,
-                sort = FALSE
-            )
-            tasks <- tasks[order(tasks$.downloader_order), , drop = FALSE]
-            tasks$.downloader_order <- NULL
-            tasks$candidate_count[is.na(tasks$candidate_count)] <- 0L
-            tasks$failed_candidate_count[is.na(
-                tasks$failed_candidate_count
-            )] <- 0L
+            idx <- match(tasks$task_id, summary$task_id)
+            hit <- !is.na(idx)
+            cand_cnt <- integer(nrow(tasks))
+            fail_cnt <- integer(nrow(tasks))
+            if (any(hit)) {
+                cand_cnt[hit] <- as.integer(summary$candidate_count[idx[hit]])
+                fail_cnt[hit] <- as.integer(
+                    summary$failed_candidate_count[idx[hit]]
+                )
+                cand_cnt[is.na(cand_cnt)] <- 0L
+                fail_cnt[is.na(fail_cnt)] <- 0L
+            }
+            tasks$candidate_count <- cand_cnt
+            tasks$failed_candidate_count <- fail_cnt
             tasks$selected_data_node <- tasks$data_node
             rownames(tasks) <- NULL
             tasks
@@ -7941,15 +8097,13 @@ Downloader <- R6::R6Class(
                     as.data.frame(requeue),
                     "task_id"
                 )
-                for (i in seq_len(nrow(requeue))) {
-                    private$log_event(
-                        requeue$session_id[[i]],
-                        requeue$task_id[[i]],
-                        "stale_requeue",
-                        requeue$last_error[[i]],
-                        job_id = requeue$job_id[[i]]
-                    )
-                }
+                private$log_events(
+                    session_id = requeue$session_id,
+                    task_id = requeue$task_id,
+                    event = "stale_requeue",
+                    message = requeue$last_error,
+                    job_id = requeue$job_id
+                )
             }
 
             stale <- tasks[legacy_stale, , drop = FALSE]
@@ -7963,19 +8117,18 @@ Downloader <- R6::R6Class(
                     as.data.frame(stale),
                     "task_id"
                 )
-                for (i in seq_len(nrow(stale))) {
-                    private$log_event(
-                        stale$session_id[[i]],
-                        stale$task_id[[i]],
-                        "cancelled",
-                        stale$last_error[[i]],
-                        job_id = stale$job_id[[i]]
-                    )
-                }
+                private$log_events(
+                    session_id = stale$session_id,
+                    task_id = stale$task_id,
+                    event = "cancelled",
+                    message = stale$last_error,
+                    job_id = stale$job_id
+                )
             }
-            for (sid in unique(c(stale$session_id, requeue$session_id))) {
-                private$update_session_status(sid)
-            }
+            private$update_sessions_status(c(
+                stale$session_id,
+                requeue$session_id
+            ))
             invisible(downloader__rbind_fill(list(requeue, stale)))
         },
         # }}}
@@ -8168,52 +8321,85 @@ Downloader <- R6::R6Class(
             if (is.na(job_id)) {
                 return(invisible(NULL))
             }
-            jobs <- private$read_table("download_job")
-            idx <- match(job_id, jobs$job_id)
-            if (is.na(idx)) {
+            res <- private$update_jobs_progress(job_id)
+            if (is.null(res) || !nrow(res)) {
                 return(invisible(NULL))
             }
-            tasks <- private$select_tasks(job_id = job_id)
+            invisible(res[1L, , drop = FALSE])
+        },
+        # }}}
+
+        # Batched download_job progress updater avoiding full-table reads.
+        # update_jobs_progress {{{
+        update_jobs_progress = function(job_ids) {
+            job_ids <- unique(vapply(
+                job_ids,
+                downloader__one_chr,
+                character(1L),
+                USE.NAMES = FALSE
+            ))
+            job_ids <- job_ids[!is.na(job_ids) & nzchar(job_ids)]
+            if (!length(job_ids)) {
+                return(invisible(NULL))
+            }
+            jobs <- private$select_jobs(job_id = job_ids)
+            if (!nrow(jobs)) {
+                return(invisible(NULL))
+            }
+            all_tasks <- private$select_tasks(job_id = jobs$job_id)
+            task_idx_by_job <- if (nrow(all_tasks)) {
+                split(seq_len(nrow(all_tasks)), all_tasks$job_id)
+            } else {
+                list()
+            }
             now <- downloader__now()
-            bytes_done <- if (nrow(tasks)) {
-                sum(
-                    suppressWarnings(as.numeric(tasks$bytes_done)),
-                    na.rm = TRUE
-                )
-            } else {
-                0
+            for (idx in seq_len(nrow(jobs))) {
+                jid <- jobs$job_id[[idx]]
+                t_pos <- task_idx_by_job[[jid]]
+                tasks <- if (is.null(t_pos) || !length(t_pos)) {
+                    all_tasks[0L, , drop = FALSE]
+                } else {
+                    all_tasks[t_pos, , drop = FALSE]
+                }
+                bytes_done <- if (nrow(tasks)) {
+                    sum(
+                        suppressWarnings(as.numeric(tasks$bytes_done)),
+                        na.rm = TRUE
+                    )
+                } else {
+                    0
+                }
+                size <- if (nrow(tasks) && "size" %in% names(tasks)) {
+                    suppressWarnings(as.numeric(tasks$size))
+                } else {
+                    numeric()
+                }
+                valid_size <- !is.na(size) & size >= 0
+                active <- if (nrow(tasks)) {
+                    tasks$status %in% "downloading"
+                } else {
+                    logical()
+                }
+                jobs$bytes_done[[idx]] <- as.numeric(bytes_done)
+                jobs$bytes_total[[idx]] <- if (any(valid_size)) {
+                    sum(size[valid_size], na.rm = TRUE)
+                } else {
+                    NA_real_
+                }
+                jobs$speed_bps[[idx]] <- if (any(active)) {
+                    sum(
+                        suppressWarnings(as.numeric(tasks$speed_bps[active])),
+                        na.rm = TRUE
+                    )
+                } else {
+                    NA_real_
+                }
+                jobs$active_task_count[[idx]] <- as.integer(sum(active))
+                jobs$progress_updated_at[[idx]] <- now
+                jobs$updated_at[[idx]] <- now
             }
-            size <- if (nrow(tasks) && "size" %in% names(tasks)) {
-                suppressWarnings(as.numeric(tasks$size))
-            } else {
-                numeric()
-            }
-            valid_size <- !is.na(size) & size >= 0
-            active <- if (nrow(tasks)) {
-                tasks$status %in% "downloading"
-            } else {
-                logical()
-            }
-            jobs$bytes_done[[idx]] <- as.numeric(bytes_done)
-            jobs$bytes_total[[idx]] <- if (any(valid_size)) {
-                sum(size[valid_size], na.rm = TRUE)
-            } else {
-                NA_real_
-            }
-            jobs$speed_bps[[idx]] <- if (any(active)) {
-                sum(
-                    suppressWarnings(as.numeric(tasks$speed_bps[active])),
-                    na.rm = TRUE
-                )
-            } else {
-                NA_real_
-            }
-            jobs$active_task_count[[idx]] <- as.integer(sum(active))
-            jobs$progress_updated_at[[idx]] <- now
-            jobs$updated_at[[idx]] <- now
-            row <- jobs[idx, , drop = FALSE]
-            private$replace_rows("download_job", row, "job_id")
-            invisible(row)
+            private$replace_rows("download_job", as.data.frame(jobs), "job_id")
+            invisible(jobs)
         },
         # }}}
 
@@ -8453,69 +8639,308 @@ Downloader <- R6::R6Class(
             if (!nrow(plan) || !"check_latency" %in% names(plan)) {
                 return(invisible(NULL))
             }
-            for (i in seq_len(nrow(plan))) {
-                if (
-                    "check_cached" %in%
-                        names(plan) &&
-                        isTRUE(plan$check_cached[[i]])
-                ) {
+            uncached <- if ("check_cached" %in% names(plan)) {
+                !vapply(plan$check_cached, isTRUE, logical(1L))
+            } else {
+                rep(TRUE, nrow(plan))
+            }
+            idx_list <- which(uncached)
+            if (!length(idx_list)) {
+                return(invisible(NULL))
+            }
+
+            has_dn <- "data_node" %in% names(plan)
+            has_url <- "url" %in% names(plan)
+            has_svc <- "service" %in% names(plan)
+            has_tp <- "check_throughput" %in% names(plan)
+
+            n_upd <- length(idx_list)
+            node_ids <- rep(NA_character_, n_upd)
+            data_nodes <- rep(NA_character_, n_upd)
+            services <- rep("HTTPServer", n_upd)
+            for (k in seq_len(n_upd)) {
+                i <- idx_list[[k]]
+                dn <- if (has_dn) {
+                    downloader__one_chr(plan$data_node[[i]])
+                } else {
+                    NA_character_
+                }
+                if (is.na(dn) && has_url) {
+                    dn <- downloader__url_host(plan$url[[i]])
+                }
+                if (is.na(dn)) {
                     next
                 }
-                ok <- !is.na(suppressWarnings(as.numeric(plan$check_latency[[
-                    i
-                ]])))
-                private$update_node_check(plan[i, , drop = FALSE], ok = ok)
+                svc <- if (has_svc) {
+                    downloader__one_chr(plan$service[[i]])
+                } else {
+                    NA_character_
+                }
+                if (is.na(svc)) {
+                    svc <- "HTTPServer"
+                }
+                data_nodes[[k]] <- dn
+                services[[k]] <- svc
+                node_ids[[k]] <- downloader__hash(svc, dn)
             }
+            valid_k <- which(!is.na(node_ids))
+            if (!length(valid_k)) {
+                return(invisible(NULL))
+            }
+
+            unique_ids <- unique(node_ids[valid_k])
+            now <- downloader__now()
+            lat_vec <- suppressWarnings(as.numeric(plan$check_latency))
+            tp_vec <- if (has_tp) {
+                suppressWarnings(as.numeric(plan$check_throughput))
+            } else {
+                rep(NA_real_, nrow(plan))
+            }
+
+            private$with_manifest_lock({
+                existing <- private$select_rows(
+                    "download_node",
+                    in_vals = list(node_id = unique_ids)
+                )
+                node_map <- new.env(hash = TRUE, parent = emptyenv())
+                if (nrow(existing)) {
+                    for (r in seq_len(nrow(existing))) {
+                        row <- existing[r, , drop = FALSE]
+                        for (col in c(
+                            "check_success_count",
+                            "check_failure_count"
+                        )) {
+                            if (
+                                !col %in% names(row) ||
+                                    is.na(suppressWarnings(as.integer(
+                                        row[[col]][[1L]]
+                                    )))
+                            ) {
+                                row[[col]] <- 0L
+                            }
+                        }
+                        if (!"avg_throughput" %in% names(row)) {
+                            row$avg_throughput <- NA_real_
+                        }
+                        for (col in c("last_check_at", "cooldown_until")) {
+                            if (!col %in% names(row)) {
+                                row[[col]] <- as.POSIXct(NA)
+                            }
+                        }
+                        node_map[[row$node_id[[1L]]]] <- row
+                    }
+                }
+
+                touched <- character(length(unique_ids))
+                n_touched <- 0L
+                for (k in valid_k) {
+                    nid <- node_ids[[k]]
+                    row <- node_map[[nid]]
+                    if (is.null(row)) {
+                        row <- downloader__df(
+                            node_id = nid,
+                            data_node = data_nodes[[k]],
+                            service = services[[k]],
+                            success_count = 0L,
+                            failure_count = 0L,
+                            bytes_done = 0,
+                            avg_latency = NA_real_,
+                            avg_throughput = NA_real_,
+                            check_success_count = 0L,
+                            check_failure_count = 0L,
+                            last_success_at = as.POSIXct(NA),
+                            last_failure_at = as.POSIXct(NA),
+                            last_check_at = as.POSIXct(NA),
+                            cooldown_until = as.POSIXct(NA),
+                            updated_at = now
+                        )
+                    }
+                    i <- idx_list[[k]]
+                    latency <- lat_vec[[i]]
+                    ok <- !is.na(latency)
+                    prev_transfer_ok <- downloader__int0(row$success_count)
+                    prev_check_ok <- downloader__int0(row$check_success_count)
+                    if (ok) {
+                        row$check_success_count <- prev_check_ok + 1L
+                        if (is.finite(latency)) {
+                            prev_latency <- suppressWarnings(as.numeric(
+                                row$avg_latency[[1L]]
+                            ))
+                            prev_latency_n <- prev_transfer_ok + prev_check_ok
+                            row$avg_latency <- if (
+                                is.na(prev_latency) || prev_latency_n <= 0L
+                            ) {
+                                latency
+                            } else {
+                                ((prev_latency * prev_latency_n) + latency) /
+                                    (prev_latency_n + 1L)
+                            }
+                        }
+                        throughput <- tp_vec[[i]]
+                        if (
+                            !is.na(throughput) &&
+                                is.finite(throughput) &&
+                                throughput > 0
+                        ) {
+                            prev_tp <- suppressWarnings(as.numeric(
+                                row$avg_throughput[[1L]]
+                            ))
+                            prev_tp_n <- prev_transfer_ok + prev_check_ok
+                            row$avg_throughput <- if (
+                                is.na(prev_tp) || prev_tp_n <= 0L
+                            ) {
+                                throughput
+                            } else {
+                                ((prev_tp * prev_tp_n) + throughput) /
+                                    (prev_tp_n + 1L)
+                            }
+                        }
+                    } else {
+                        check_fails <- downloader__int0(
+                            row$check_failure_count
+                        ) +
+                            1L
+                        row$check_failure_count <- check_fails
+                        fail_count <- downloader__int0(row$failure_count) +
+                            check_fails
+                        attempts <- prev_transfer_ok +
+                            downloader__int0(row$failure_count) +
+                            prev_check_ok +
+                            check_fails
+                        if (
+                            fail_count >=
+                                private$node_policy_config$cooldown_after_failures &&
+                                attempts >=
+                                    private$node_policy_config$min_attempts
+                        ) {
+                            row$cooldown_until <- now +
+                                private$node_policy_config$cooldown_seconds
+                        }
+                    }
+                    row$last_check_at <- now
+                    row$updated_at <- now
+                    if (
+                        !exists(nid, envir = node_map, inherits = FALSE) ||
+                            !nid %in% touched[seq_len(n_touched)]
+                    ) {
+                        n_touched <- n_touched + 1L
+                        touched[[n_touched]] <- nid
+                    }
+                    node_map[[nid]] <- row
+                }
+
+                if (n_touched > 0L) {
+                    out_rows <- lapply(
+                        touched[seq_len(n_touched)],
+                        function(nid) node_map[[nid]]
+                    )
+                    private$replace_rows(
+                        "download_node",
+                        downloader__rbind_fill(out_rows),
+                        "node_id"
+                    )
+                }
+            })
             invisible(NULL)
         },
         # }}}
 
         # update_session_status {{{
         update_session_status = function(session_id) {
+            res <- private$update_sessions_status(session_id)
+            if (is.null(res) || !length(res)) {
+                return(invisible(NULL))
+            }
+            invisible(res[[1L]])
+        },
+        # }}}
+
+        # Batched session status updater avoiding N+1 read_table/log_event calls.
+        # update_sessions_status {{{
+        update_sessions_status = function(session_ids) {
+            session_ids <- unique(vapply(
+                session_ids,
+                downloader__one_chr,
+                character(1L),
+                USE.NAMES = FALSE
+            ))
+            session_ids <- session_ids[
+                !is.na(session_ids) & nzchar(session_ids)
+            ]
+            if (!length(session_ids)) {
+                return(invisible(character()))
+            }
             private$with_manifest_lock({
-                sessions <- private$read_table("download_session")
-                idx <- match(session_id, sessions$session_id)
-                if (is.na(idx)) {
-                    return(invisible(NULL))
+                sessions <- private$select_rows(
+                    "download_session",
+                    in_vals = list(session_id = session_ids)
+                )
+                if (!nrow(sessions)) {
+                    return(invisible(character()))
                 }
-                tasks <- private$select_tasks(session_id = session_id)
-                was_complete <- !is.na(sessions$completed_at[idx])
-                status <- if (!nrow(tasks)) {
-                    "queued"
-                } else if (all(tasks$status %in% c("done", "skipped"))) {
-                    "done"
-                } else if (any(tasks$status == "error")) {
-                    "error"
-                } else if (any(tasks$status == "cancelled")) {
-                    "cancelled"
-                } else if (any(tasks$status == "downloading")) {
-                    "downloading"
+                all_tasks <- private$select_tasks(
+                    session_id = sessions$session_id
+                )
+                task_idx_by_sid <- if (nrow(all_tasks)) {
+                    split(seq_len(nrow(all_tasks)), all_tasks$session_id)
                 } else {
-                    "queued"
+                    list()
                 }
-                sessions$status[idx] <- status
-                sessions$updated_at[idx] <- downloader__now()
-                if (status %in% c("done", "error", "cancelled")) {
-                    sessions$completed_at[idx] <- downloader__now()
+                now <- downloader__now()
+                n_s <- nrow(sessions)
+                statuses <- character(n_s)
+                done_sids <- character(n_s)
+                done_statuses <- character(n_s)
+                n_done <- 0L
+                for (idx in seq_len(n_s)) {
+                    sid <- sessions$session_id[[idx]]
+                    t_pos <- task_idx_by_sid[[sid]]
+                    t_status <- if (is.null(t_pos) || !length(t_pos)) {
+                        character()
+                    } else {
+                        all_tasks$status[t_pos]
+                    }
+                    was_complete <- !is.na(sessions$completed_at[[idx]])
+                    status <- if (!length(t_status)) {
+                        "queued"
+                    } else if (all(t_status %in% c("done", "skipped"))) {
+                        "done"
+                    } else if (any(t_status == "error")) {
+                        "error"
+                    } else if (any(t_status == "cancelled")) {
+                        "cancelled"
+                    } else if (any(t_status == "downloading")) {
+                        "downloading"
+                    } else {
+                        "queued"
+                    }
+                    statuses[[idx]] <- status
+                    sessions$status[[idx]] <- status
+                    sessions$updated_at[[idx]] <- now
+                    if (status %in% c("done", "error", "cancelled")) {
+                        sessions$completed_at[[idx]] <- now
+                        if (!isTRUE(was_complete)) {
+                            n_done <- n_done + 1L
+                            done_sids[[n_done]] <- sid
+                            done_statuses[[n_done]] <- status
+                        }
+                    }
                 }
                 private$replace_rows(
                     "download_session",
-                    sessions[idx, , drop = FALSE],
+                    as.data.frame(sessions),
                     "session_id"
                 )
-                if (
-                    status %in%
-                        c("done", "error", "cancelled") &&
-                        !isTRUE(was_complete)
-                ) {
-                    private$log_event(
-                        session_id,
-                        NA_character_,
-                        "session_done",
-                        status
+                if (n_done > 0L) {
+                    k <- seq_len(n_done)
+                    private$log_events(
+                        session_id = done_sids[k],
+                        task_id = rep(NA_character_, n_done),
+                        event = "session_done",
+                        message = done_statuses[k]
                     )
                 }
-                invisible(status)
+                invisible(statuses)
             })
         },
         # }}}
@@ -8543,34 +8968,45 @@ Downloader <- R6::R6Class(
                 as.data.frame(tasks),
                 "task_id"
             )
-            for (sid in unique(tasks$session_id)) {
-                private$update_session_status(sid)
-                private$log_event(
-                    sid,
-                    NA_character_,
-                    "retry",
-                    sprintf(
-                        "Requeued %d task(s).",
-                        sum(tasks$session_id == sid)
-                    )
-                )
-            }
+            sids <- unique(tasks$session_id)
+            private$update_sessions_status(sids)
+            counts <- as.integer(table(tasks$session_id)[sids])
+            private$log_events(
+                session_id = sids,
+                task_id = rep(NA_character_, length(sids)),
+                event = "retry",
+                message = sprintf("Requeued %d task(s).", counts)
+            )
             private$select_tasks(session_id = session_id, task_id = task_id)
         },
         # }}}
 
         # select_pieces {{{
         select_pieces = function(task_id) {
-            sql <- sprintf(
-                "SELECT * FROM %s WHERE %s = %s ORDER BY piece_index ASC",
-                downloader__ddb_ident(private$manifest_conn, "download_piece"),
-                downloader__ddb_ident(private$manifest_conn, "task_id"),
-                downloader__ddb_literal(
-                    private$manifest_conn,
-                    downloader__one_chr(task_id)
-                )
+            if (is.null(task_id)) {
+                task_id <- character()
+            }
+            task_id <- as.character(task_id)
+            task_id <- task_id[!is.na(task_id)]
+            if (!length(task_id)) {
+                return(private$select_rows(
+                    "download_piece",
+                    in_vals = list(task_id = character()),
+                    order_by = "piece_index ASC"
+                ))
+            }
+            if (length(task_id) == 1L) {
+                return(private$select_rows(
+                    "download_piece",
+                    eq = list(task_id = task_id),
+                    order_by = "piece_index ASC"
+                ))
+            }
+            private$select_rows(
+                "download_piece",
+                in_vals = list(task_id = task_id),
+                order_by = "task_id ASC, piece_index ASC"
             )
-            downloader__as_df(downloader__ddb_query(private$manifest_conn, sql))
         },
         # }}}
 
@@ -8618,6 +9054,7 @@ Downloader <- R6::R6Class(
 
         # update_piece_results {{{
         update_piece_results = function(pieces) {
+            updated_tasks <- NULL
             private$with_manifest_lock({
                 pieces <- downloader__as_df(pieces)
                 if (!nrow(pieces)) {
@@ -8630,24 +9067,97 @@ Downloader <- R6::R6Class(
                 }
                 pieces$completed_at[pieces$status %in% "done"] <- now
                 private$replace_rows("download_piece", pieces, "piece_id")
-                for (task_id in unique(pieces$task_id)) {
-                    task <- private$select_tasks(task_id = task_id)
-                    if (!nrow(task)) {
-                        next
+
+                task_ids <- unique(pieces$task_id[
+                    !is.na(pieces$task_id) & nzchar(pieces$task_id)
+                ])
+                if (length(task_ids)) {
+                    tasks <- private$select_tasks(task_id = task_ids)
+                    if (nrow(tasks)) {
+                        q_piece <- downloader__ddb_ident(
+                            private$manifest_conn,
+                            "download_piece"
+                        )
+                        u_tids <- tasks$task_id
+                        n_t <- length(u_tids)
+                        starts <- seq.int(1L, n_t, by = 500L)
+                        byte_chunks <- lapply(starts, function(s) {
+                            e <- min(s + 499L, n_t)
+                            downloader__as_df(downloader__ddb_query(
+                                private$manifest_conn,
+                                sprintf(
+                                    "SELECT task_id, SUM(COALESCE(bytes_done, 0)) AS done_bytes FROM %s WHERE %s GROUP BY task_id",
+                                    q_piece,
+                                    downloader__sql_in(
+                                        private$manifest_conn,
+                                        "task_id",
+                                        u_tids[s:e]
+                                    )
+                                )
+                            ))
+                        })
+                        byte_sums <- downloader__rbind_fill(byte_chunks)
+                        b_idx <- if (nrow(byte_sums)) {
+                            match(tasks$task_id, byte_sums$task_id)
+                        } else {
+                            rep(NA_integer_, nrow(tasks))
+                        }
+                        done_vec <- numeric(nrow(tasks))
+                        b_hit <- !is.na(b_idx)
+                        if (any(b_hit)) {
+                            done_vec[b_hit] <- as.numeric(
+                                byte_sums$done_bytes[b_idx[b_hit]]
+                            )
+                        }
+
+                        tasks$bytes_done <- done_vec
+                        tasks$speed_bps <- NA_real_
+                        tasks$eta_seconds <- NA_real_
+                        tasks$progress_updated_at <- now
+                        tasks$heartbeat_at <- now
+                        dl_mask <- !is.na(tasks$status) &
+                            tasks$status == "downloading"
+                        if (any(dl_mask)) {
+                            tasks$lease_until[dl_mask] <- now +
+                                DOWNLOADER_JOB_LEASE_SECONDS
+                            if (!is.null(private$current_job_id)) {
+                                tasks$job_id[dl_mask] <- private$current_job_id
+                            }
+                            if (!is.null(private$current_owner_id)) {
+                                tasks$owner_id[
+                                    dl_mask
+                                ] <- private$current_owner_id
+                            }
+                        }
+                        private$replace_rows(
+                            "download_task",
+                            as.data.frame(tasks),
+                            "task_id"
+                        )
+                        job_ids <- unique(tasks$job_id[
+                            !is.na(tasks$job_id) & nzchar(tasks$job_id)
+                        ])
+                        if (length(job_ids)) {
+                            private$update_jobs_progress(job_ids)
+                        }
+                        updated_tasks <- tasks
                     }
-                    all_pieces <- private$select_pieces(task_id)
-                    done_bytes <- sum(
-                        suppressWarnings(as.numeric(all_pieces$bytes_done)),
-                        na.rm = TRUE
-                    )
-                    private$update_task_progress(
-                        task_id,
-                        done_bytes,
-                        current_url = task$current_url[[1L]]
+                }
+            })
+            if (
+                !is.null(updated_tasks) &&
+                    nrow(updated_tasks) &&
+                    length(private$callbacks)
+            ) {
+                for (i in seq_len(nrow(updated_tasks))) {
+                    private$emit_callback_event(
+                        "progress",
+                        session_id = updated_tasks$session_id[[i]],
+                        task_id = updated_tasks$task_id[[i]]
                     )
                 }
-                invisible(pieces)
-            })
+            }
+            invisible(pieces)
         },
         # }}}
 

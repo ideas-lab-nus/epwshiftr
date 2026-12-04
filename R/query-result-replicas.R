@@ -145,61 +145,121 @@ query_result__compatible_content <- function(target, candidates) {
 }
 # }}}
 
+# Vectorized pairwise content compatibility check across pre-extracted
+# metadata columns so large replica partitions avoid per-row data.frame slices.
+# query_result__compatible_vecs {{{
+query_result__compatible_vecs <- function(
+    i,
+    members,
+    t_ver,
+    t_csum,
+    t_calgo,
+    t_sz,
+    c_ver = t_ver,
+    c_csum = t_csum,
+    c_calgo = t_calgo,
+    c_sz = t_sz
+) {
+    if (!length(members)) {
+        return(logical())
+    }
+    compatible <- rep(TRUE, length(members))
+
+    tv <- t_ver[[i]]
+    if (!is.na(tv) && nzchar(tv)) {
+        mv <- c_ver[members]
+        cmp <- !is.na(mv) & nzchar(mv)
+        if (any(cmp)) {
+            compatible[cmp] <- mv[cmp] == tv
+        }
+    }
+
+    tc <- t_csum[[i]]
+    if (!is.na(tc) && nzchar(tc)) {
+        mc <- c_csum[members]
+        cmp <- !is.na(mc) & nzchar(mc)
+        if (any(cmp)) {
+            ta <- t_calgo[[i]]
+            if (!is.na(ta) && nzchar(ta)) {
+                ma <- c_calgo[members]
+                cmp <- cmp & !(!is.na(ma) & nzchar(ma) & ma != ta)
+            }
+            if (any(cmp)) {
+                compatible[cmp] <- compatible[cmp] & mc[cmp] == tc
+            }
+        }
+    }
+
+    ts <- t_sz[[i]]
+    if (is.finite(ts)) {
+        ms <- c_sz[members]
+        cmp <- is.finite(ms)
+        if (any(cmp)) {
+            compatible[cmp] <- compatible[cmp] & ms[cmp] == ts
+        }
+    }
+
+    compatible
+}
+# }}}
+
 # Assign File rows to logical-content groups without merging replicas whose
 # known version, checksum, or size disagree. Pairwise compatibility prevents a
 # metadata-sparse row from bridging two replicas that prove different content.
 # query_result__compatible_file_groups {{{
 query_result__compatible_file_groups <- function(docs) {
-    if (!nrow(docs)) {
+    n <- nrow(docs)
+    if (!n) {
         return(integer())
     }
     logical_id <- tryCatch(
         query_result__file_key(data.table::as.data.table(docs)),
-        error = function(error) paste0("row:", seq_len(nrow(docs)))
+        error = function(error) paste0("row:", seq_len(n))
     )
-    # Independent files can never share content groups. Partition once before
-    # the order-dependent pairwise checks, avoiding a scan of every earlier
-    # file for each new catalog row. Only replicas of one logical file need
-    # the conservative all-members comparison that prevents sparse bridges.
-    partitions <- split(
-        seq_len(nrow(docs)),
-        match(logical_id, unique(logical_id))
-    )
-    groups <- integer(nrow(docs))
+    # Pre-extract compatibility columns once and partition by logical_id with
+    # collapse::GRP()/gsplit(). Compatibility is strictly symmetric, so one
+    # forward pass against each existing group's members suffices.
+    ver <- as.character(query_result__col(docs, "version"))
+    csum <- tolower(as.character(query_result__col(docs, "checksum")))
+    calgo <- tolower(as.character(query_result__col(docs, "checksum_type")))
+    sz <- suppressWarnings(as.numeric(query_result__col(docs, "size")))
+
+    g_log <- collapse::GRP(logical_id, sort = FALSE)
+    partitions <- collapse::gsplit(seq_len(n), g_log, use.g.names = FALSE)
+    groups <- integer(n)
     group_count <- 0L
     for (rows in partitions) {
+        if (length(rows) == 1L) {
+            group_count <- group_count + 1L
+            groups[[rows]] <- group_count
+            next
+        }
         first_group <- group_count
+        local_groups <- vector("list", length(rows))
+        local_count <- 0L
         for (i in rows) {
             assigned <- FALSE
-            for (group in first_group + seq_len(group_count - first_group)) {
-                members <- rows[groups[rows] == group]
+            for (g_idx in seq_len(local_count)) {
+                members <- local_groups[[g_idx]]
                 if (
-                    !length(members) ||
-                        !all(logical_id[members] == logical_id[[i]])
+                    all(query_result__compatible_vecs(
+                        i,
+                        members,
+                        ver,
+                        csum,
+                        calgo,
+                        sz
+                    ))
                 ) {
-                    next
-                }
-                forward <- query_result__compatible_content(
-                    docs[i, , drop = FALSE],
-                    docs[members, , drop = FALSE]
-                )
-                reverse <- vapply(
-                    members,
-                    function(member) {
-                        query_result__compatible_content(
-                            docs[member, , drop = FALSE],
-                            docs[i, , drop = FALSE]
-                        )[[1L]]
-                    },
-                    logical(1L)
-                )
-                if (all(forward) && all(reverse)) {
-                    groups[[i]] <- group
+                    local_groups[[g_idx]] <- c(members, i)
+                    groups[[i]] <- first_group + g_idx
                     assigned <- TRUE
                     break
                 }
             }
             if (!assigned) {
+                local_count <- local_count + 1L
+                local_groups[[local_count]] <- i
                 group_count <- group_count + 1L
                 groups[[i]] <- group_count
             }
@@ -207,18 +267,64 @@ query_result__compatible_file_groups <- function(docs) {
     }
     # Partition traversal can visit a later replica before another file's first
     # row. Restore the exact global first-appearance numbering for callers.
-    match(groups, unique(groups))
+    collapse::GRP(
+        groups,
+        sort = FALSE,
+        return.groups = FALSE,
+        return.order = FALSE
+    )$group.id
 }
 # }}}
 
 # query_result__identity_in {{{
 query_result__identity_in <- function(candidates, targets) {
-    keep <- rep(FALSE, nrow(candidates))
-    for (i in seq_len(nrow(targets))) {
-        keep[query_result__identity_match(
-            targets[i, , drop = FALSE],
-            candidates
-        )] <- TRUE
+    nc <- nrow(candidates)
+    nt <- nrow(targets)
+    keep <- rep(FALSE, nc)
+    if (!nc || !nt) {
+        return(keep)
+    }
+
+    # Filter NA keys before fmatch() because collapse::fmatch() matches NA to NA
+    # whereas identity matching requires non-missing identifiers.
+    t_inst <- targets$has_instance %in% TRUE & !is.na(targets$instance_id)
+    c_inst <- candidates$has_instance %in% TRUE & !is.na(candidates$instance_id)
+    if (any(t_inst) && any(c_inst)) {
+        c_idx <- collapse::whichv(c_inst, TRUE)
+        hits <- !is.na(collapse::fmatch(
+            candidates$instance_id[c_idx],
+            targets$instance_id[t_inst]
+        ))
+        keep[c_idx[hits]] <- TRUE
+    }
+
+    # Tier 2 matches any candidate with non-missing master_id + version, even
+    # when the candidate also carries an instance_id.
+    t_mv <- targets$has_master_version %in%
+        TRUE &
+        !is.na(targets$master_id) &
+        !is.na(targets$version)
+    c_mv <- !is.na(candidates$master_id) & !is.na(candidates$version)
+    if (any(t_mv) && any(c_mv)) {
+        c_idx <- collapse::whichv(c_mv, TRUE)
+        t_idx <- collapse::whichv(t_mv, TRUE)
+        hits <- !is.na(collapse::fmatch(
+            list(candidates$master_id[c_idx], candidates$version[c_idx]),
+            list(targets$master_id[t_idx], targets$version[t_idx]),
+            overid = 2L
+        ))
+        keep[c_idx[hits]] <- TRUE
+    }
+
+    t_log <- targets$has_logical %in% TRUE & !is.na(targets$logical_id)
+    c_log <- candidates$has_logical %in% TRUE & !is.na(candidates$logical_id)
+    if (any(t_log) && any(c_log)) {
+        c_idx <- collapse::whichv(c_log, TRUE)
+        hits <- !is.na(collapse::fmatch(
+            candidates$logical_id[c_idx],
+            targets$logical_id[t_log]
+        ))
+        keep[c_idx[hits]] <- TRUE
     }
 
     keep
@@ -562,8 +668,15 @@ query_result__repair_urls <- function(
         return(query_result__with_docs(result, docs))
     }
 
-    out <- data.table::as.data.table(docs)
+    out <- data.table::copy(data.table::as.data.table(docs))
+    url_col <- if (is.null(out$url)) vector("list", n) else out$url
     repaired <- rep(FALSE, n)
+
+    # Pre-extract target compatibility vectors once across repair attempts.
+    t_ver <- as.character(query_result__col(docs, "version"))
+    t_csum <- tolower(as.character(query_result__col(docs, "checksum")))
+    t_calgo <- tolower(as.character(query_result__col(docs, "checksum_type")))
+    t_sz <- suppressWarnings(as.numeric(query_result__col(docs, "size")))
 
     apply_candidates <- function(
         target_rows,
@@ -572,34 +685,142 @@ query_result__repair_urls <- function(
         cand_reach,
         exclude_self = FALSE
     ) {
-        for (i in target_rows) {
-            rows <- query_result__identity_match(
-                identity[i, , drop = FALSE],
-                cand_id
+        cand_ok <- collapse::whichv(cand_reach$reachable %in% TRUE, TRUE)
+        if (!length(cand_ok) || !length(target_rows)) {
+            return(invisible(NULL))
+        }
+
+        c_ver <- as.character(query_result__col(cand_docs, "version"))
+        c_csum <- tolower(as.character(query_result__col(
+            cand_docs,
+            "checksum"
+        )))
+        c_calgo <- tolower(as.character(query_result__col(
+            cand_docs,
+            "checksum_type"
+        )))
+        c_sz <- suppressWarnings(as.numeric(query_result__col(
+            cand_docs,
+            "size"
+        )))
+        c_lat <- cand_reach$latency_ms
+        c_url <- cand_reach$url
+
+        # Index reachable candidates by all 3 identity tiers once via GRP+gsplit.
+        inst_ok <- cand_ok[
+            cand_id$has_instance[cand_ok] %in%
+                TRUE &
+                !is.na(cand_id$instance_id[cand_ok])
+        ]
+        inst_splits <- list()
+        inst_pos <- rep(NA_integer_, length(target_rows))
+        t_is_inst <- identity$has_instance[target_rows] %in%
+            TRUE &
+            !is.na(identity$instance_id[target_rows])
+        if (length(inst_ok) && any(t_is_inst)) {
+            g_inst <- collapse::GRP(cand_id$instance_id[inst_ok], sort = FALSE)
+            inst_splits <- collapse::gsplit(
+                inst_ok,
+                g_inst,
+                use.g.names = FALSE
             )
-            if (isTRUE(exclude_self)) {
-                rows <- setdiff(rows, i)
+            inst_pos[t_is_inst] <- collapse::fmatch(
+                identity$instance_id[target_rows[t_is_inst]],
+                g_inst$groups[[1L]]
+            )
+        }
+
+        # Tier 2 matches any reachable candidate with non-missing master_id +
+        # version (not gated on cand_id$has_master_version).
+        mv_ok <- cand_ok[
+            !is.na(cand_id$master_id[cand_ok]) &
+                !is.na(cand_id$version[cand_ok])
+        ]
+        mv_splits <- list()
+        mv_pos <- rep(NA_integer_, length(target_rows))
+        t_is_mv <- !t_is_inst &
+            (identity$has_master_version[target_rows] %in% TRUE) &
+            !is.na(identity$master_id[target_rows]) &
+            !is.na(identity$version[target_rows])
+        if (length(mv_ok) && any(t_is_mv)) {
+            g_mv <- collapse::GRP(
+                list(cand_id$master_id[mv_ok], cand_id$version[mv_ok]),
+                sort = FALSE
+            )
+            mv_splits <- collapse::gsplit(mv_ok, g_mv, use.g.names = FALSE)
+            ti <- target_rows[t_is_mv]
+            mv_pos[t_is_mv] <- collapse::fmatch(
+                list(identity$master_id[ti], identity$version[ti]),
+                g_mv$groups,
+                overid = 2L
+            )
+        }
+
+        log_ok <- cand_ok[
+            cand_id$has_logical[cand_ok] %in%
+                TRUE &
+                !is.na(cand_id$logical_id[cand_ok])
+        ]
+        log_splits <- list()
+        log_pos <- rep(NA_integer_, length(target_rows))
+        t_is_log <- !t_is_inst &
+            !t_is_mv &
+            (identity$has_logical[target_rows] %in% TRUE) &
+            !is.na(identity$logical_id[target_rows])
+        if (length(log_ok) && any(t_is_log)) {
+            g_log <- collapse::GRP(cand_id$logical_id[log_ok], sort = FALSE)
+            log_splits <- collapse::gsplit(log_ok, g_log, use.g.names = FALSE)
+            log_pos[t_is_log] <- collapse::fmatch(
+                identity$logical_id[target_rows[t_is_log]],
+                g_log$groups[[1L]]
+            )
+        }
+
+        for (k in seq_along(target_rows)) {
+            i <- target_rows[[k]]
+            rows <- if (!is.na(inst_pos[[k]])) {
+                inst_splits[[inst_pos[[k]]]]
+            } else if (!is.na(mv_pos[[k]])) {
+                mv_splits[[mv_pos[[k]]]]
+            } else if (!is.na(log_pos[[k]])) {
+                log_splits[[log_pos[[k]]]]
+            } else {
+                integer()
             }
-            rows <- rows[query_result__compatible_content(
-                docs[i, , drop = FALSE],
-                cand_docs[rows, , drop = FALSE]
-            )]
-            rows <- rows[cand_reach$reachable[rows] %in% TRUE]
+            if (isTRUE(exclude_self) && length(rows)) {
+                rows <- rows[rows != i]
+            }
+            if (!length(rows)) {
+                next
+            }
+            compat <- query_result__compatible_vecs(
+                i,
+                rows,
+                t_ver,
+                t_csum,
+                t_calgo,
+                t_sz,
+                c_ver,
+                c_csum,
+                c_calgo,
+                c_sz
+            )
+            rows <- rows[compat]
             if (!length(rows)) {
                 next
             }
             pick <- data_node_ranking__pick_fastest_url(
-                cand_reach$latency_ms[rows],
+                c_lat[rows],
                 tie_cols = rows
             )
             chosen <- rows[[pick]]
             # Repair only the requested service; the logical record and every
             # already-valid endpoint remain anchored to the original selection.
-            out$url[i] <<- list(query_result__set_service_url(
-                out$url[[i]],
+            url_col[[i]] <<- query_result__set_service_url(
+                url_col[[i]],
                 service,
-                cand_reach$url[[chosen]]
-            ))
+                c_url[[chosen]]
+            )
             repaired[[i]] <<- TRUE
         }
     }
@@ -643,6 +864,10 @@ query_result__repair_urls <- function(
                 candidate_reach
             )
         }
+    }
+
+    if (any(repaired)) {
+        data.table::set(out, j = "url", value = url_col)
     }
 
     unrepaired <- repair_targets[!repaired[repair_targets]]
@@ -740,93 +965,117 @@ query_result__sample_service_nodes <- function(
     )
     data.table::set(out, j = "check_level", value = "service_node_sample")
 
-    nodes <- unique(node_key[valid_url & !is.na(node_key) & nzchar(node_key)])
-    for (node in nodes) {
-        members <- which(valid_url & !is.na(node_key) & node_key == node)
-        candidates <- unique(urls[members])
-        variables <- unique(variable_id[members])
-        variables <- variables[!is.na(variables) & nzchar(variables)]
-        if (length(variables)) {
-            variable_count <- min(
-                as.integer(sample_per_node),
-                length(variables)
-            )
-            variable_positions <- unique(as.integer(round(seq(
-                1,
-                length(variables),
-                length.out = variable_count
-            ))))
-            selected_variables <- variables[variable_positions]
-            # Use the middle catalog file for each selected variable so the
-            # sample is not concentrated at only the first scenario or year.
-            sampled_urls <- vapply(
-                selected_variables,
-                function(variable) {
-                    variable_members <- members[which(
-                        variable_id[members] == variable
-                    )]
-                    choices <- unique(urls[variable_members])
-                    choices[[ceiling(length(choices) / 2)]]
-                },
-                character(1L)
-            )
-        } else {
-            sample_count <- min(as.integer(sample_per_node), length(candidates))
-            sample_positions <- unique(as.integer(round(seq(
-                1,
-                length(candidates),
-                length.out = sample_count
-            ))))
-            sampled_urls <- candidates[sample_positions]
-        }
-        checked <- query_result__reach_service_urls(
-            sampled_urls,
-            service = service,
-            timeout = config$timeout,
-            network_policy = config$network_policy,
-            concurrency = config$concurrency,
-            cache_seconds = config$cache_seconds,
-            cache_failures_seconds = config$cache_failures_seconds
+    valid_idx <- collapse::whichv(
+        valid_url & !is.na(node_key) & nzchar(node_key),
+        TRUE
+    )
+    if (length(valid_idx)) {
+        n_rows <- nrow(docs)
+        reach_vec <- out$reachable
+        lat_vec <- out$latency_ms
+        err_vec <- out$error
+        chk_url_vec <- out$check_url
+        chk_cached_vec <- out$check_cached
+
+        node_grp <- collapse::GRP(node_key[valid_idx], sort = FALSE)
+        node_members <- collapse::gsplit(
+            valid_idx,
+            node_grp,
+            use.g.names = FALSE
         )
-        successes <- checked$reachable %in% TRUE
-        # Every sampled variable must pass before a node can supply the full
-        # catalog; exhaustive file validation follows during point extraction.
-        required <- length(successes)
-        node_ok <- required == length(sampled_urls) &&
-            required > 0L &&
-            all(successes)
-        latency <- if (any(successes)) {
-            stats::median(checked$latency_ms[successes], na.rm = TRUE)
-        } else {
-            NA_real_
-        }
-        if (!is.finite(latency)) {
-            latency <- NA_real_
-        }
-        errors <- unique(checked$error[!successes])
-        errors <- errors[!is.na(errors) & nzchar(errors)]
-        node_error <- if (isTRUE(node_ok)) {
-            NA_character_
-        } else if (length(errors)) {
-            errors[[1L]]
-        } else {
-            "Representative service checks failed."
-        }
-        values <- list(
-            reachable = node_ok,
-            latency_ms = latency,
-            error = node_error,
-            check_url = sampled_urls[[1L]],
-            check_cached = all(checked$check_cached %in% TRUE)
-        )
-        for (column in names(values)) {
-            data.table::set(
-                out,
-                i = members,
-                j = column,
-                value = values[[column]]
+
+        for (members in node_members) {
+            m_vars <- variable_id[members]
+            has_var <- !is.na(m_vars) & nzchar(m_vars)
+            if (any(has_var)) {
+                var_idx <- members[has_var]
+                var_grp <- collapse::GRP(m_vars[has_var], sort = FALSE)
+                variables <- var_grp$groups[[1L]]
+                var_member_list <- collapse::gsplit(
+                    var_idx,
+                    var_grp,
+                    use.g.names = FALSE
+                )
+                variable_count <- min(
+                    as.integer(sample_per_node),
+                    length(variables)
+                )
+                variable_positions <- unique(as.integer(round(seq(
+                    1,
+                    length(variables),
+                    length.out = variable_count
+                ))))
+                # Use the middle catalog file for each selected variable so the
+                # sample is not concentrated at only the first scenario or year.
+                sampled_urls <- vapply(
+                    variable_positions,
+                    function(pos) {
+                        choices <- collapse::funique(
+                            urls[var_member_list[[pos]]],
+                            sort = FALSE
+                        )
+                        choices[[ceiling(length(choices) / 2)]]
+                    },
+                    character(1L)
+                )
+            } else {
+                candidates <- collapse::funique(urls[members], sort = FALSE)
+                sample_count <- min(
+                    as.integer(sample_per_node),
+                    length(candidates)
+                )
+                sample_positions <- unique(as.integer(round(seq(
+                    1,
+                    length(candidates),
+                    length.out = sample_count
+                ))))
+                sampled_urls <- candidates[sample_positions]
+            }
+            checked <- query_result__reach_service_urls(
+                sampled_urls,
+                service = service,
+                timeout = config$timeout,
+                network_policy = config$network_policy,
+                concurrency = config$concurrency,
+                cache_seconds = config$cache_seconds,
+                cache_failures_seconds = config$cache_failures_seconds
             )
+            successes <- checked$reachable %in% TRUE
+            # Every sampled variable must pass before a node can supply the full
+            # catalog; exhaustive file validation follows during point extraction.
+            required <- length(successes)
+            node_ok <- required == length(sampled_urls) &&
+                required > 0L &&
+                all(successes)
+            latency <- if (any(successes)) {
+                stats::median(checked$latency_ms[successes], na.rm = TRUE)
+            } else {
+                NA_real_
+            }
+            if (!is.finite(latency)) {
+                latency <- NA_real_
+            }
+            errors <- unique(checked$error[!successes])
+            errors <- errors[!is.na(errors) & nzchar(errors)]
+            node_error <- if (isTRUE(node_ok)) {
+                NA_character_
+            } else if (length(errors)) {
+                errors[[1L]]
+            } else {
+                "Representative service checks failed."
+            }
+            reach_vec[members] <- node_ok
+            lat_vec[members] <- latency
+            err_vec[members] <- node_error
+            chk_url_vec[members] <- sampled_urls[[1L]]
+            chk_cached_vec[members] <- all(checked$check_cached %in% TRUE)
         }
+
+        data.table::set(out, j = "reachable", value = reach_vec)
+        data.table::set(out, j = "latency_ms", value = lat_vec)
+        data.table::set(out, j = "error", value = err_vec)
+        data.table::set(out, j = "check_url", value = chk_url_vec)
+        data.table::set(out, j = "check_cached", value = chk_cached_vec)
     }
     out[]
 }
@@ -905,84 +1154,124 @@ query_result__resolve_file_services <- function(
         contexts[[length(contexts) + 1L]] <- query_result__raw_context(current)
     }
 
+    n_orig <- nrow(original_docs)
     groups <- query_result__compatible_file_groups(original_docs)
-    for (i in seq_along(services)) {
-        diagnostics[[i]][, `:=`(
-            selected = FALSE,
-            selected_url = NA_character_
-        )]
-    }
-    docs <- list()
-    for (group in unique(groups)) {
-        members <- which(groups == group)
-        replica <- as.logical(query_result__col(
-            original_docs[members, , drop = FALSE],
-            "replica"
-        ))
-        replica[is.na(replica)] <- TRUE
-        base <- members[order(replica, members)[[1L]]]
-        row <- original_docs[base, , drop = FALSE]
-        if (is.null(row$url)) {
-            row$url <- I(list(character()))
-        }
-        has_service <- FALSE
-        for (i in seq_along(services)) {
-            service <- services[[i]]
-            check_rows <- match(
-                members,
-                diagnostics[[i]]$record_index
-            )
-            values <- resolved_urls[[service]][members]
-            available <- !is.na(check_rows) & !is.na(values) & nzchar(values)
-            if (identical(service, "OPENDAP")) {
-                available <- available &
-                    diagnostics[[i]]$reachable[check_rows] %in% TRUE
-            }
-            chosen_url <- NA_character_
-            if (any(available)) {
-                choices <- which(available)
-                pick <- data_node_ranking__pick_fastest_url(
-                    diagnostics[[i]]$latency_ms[check_rows[choices]],
-                    tie_cols = members[choices]
-                )
-                chosen_local <- choices[[pick]]
-                chosen <- members[[chosen_local]]
-                chosen_url <- values[[chosen_local]]
-                diagnostic_row <- match(
-                    chosen,
-                    diagnostics[[i]]$record_index
-                )
-                diagnostics[[i]][
-                    diagnostic_row,
-                    `:=`(
-                        selected = TRUE,
-                        selected_url = chosen_url
-                    )
-                ]
-                has_service <- TRUE
-            }
-            row$url[1L] <- list(query_result__set_service_url(
-                row$url[[1L]],
-                service,
-                chosen_url
-            ))
-        }
-        if (has_service) {
-            docs[[length(docs) + 1L]] <- row
-        }
-    }
+    diag_selected <- lapply(diagnostics, function(d) rep(FALSE, nrow(d)))
+    diag_selected_url <- lapply(diagnostics, function(d) {
+        rep(NA_character_, nrow(d))
+    })
 
-    docs <- if (length(docs)) {
-        as.data.frame(
-            data.table::rbindlist(
-                lapply(docs, data.table::as.data.table),
-                use.names = TRUE,
-                fill = TRUE
-            ),
-            stringsAsFactors = FALSE
+    docs <- if (n_orig > 0L) {
+        grp <- collapse::GRP(groups, sort = FALSE)
+        member_list <- collapse::gsplit(
+            seq_len(n_orig),
+            grp,
+            use.g.names = FALSE
         )
+        n_groups <- length(member_list)
+        replica_all <- as.logical(query_result__col(original_docs, "replica"))
+        replica_all[is.na(replica_all)] <- TRUE
+        diag_pos <- lapply(diagnostics, function(d) {
+            collapse::fmatch(seq_len(n_orig), d$record_index)
+        })
+        diag_reach <- lapply(diagnostics, `[[`, "reachable")
+        diag_lat <- lapply(diagnostics, `[[`, "latency_ms")
+        orig_urls <- if (is.null(original_docs$url)) {
+            rep(list(character()), n_orig)
+        } else {
+            original_docs$url
+        }
+
+        keep_base <- integer(n_groups)
+        keep_urls <- vector("list", n_groups)
+        keep_count <- 0L
+
+        for (members in member_list) {
+            non_rep <- collapse::whichv(replica_all[members], FALSE)
+            base <- if (length(non_rep)) {
+                members[[non_rep[[1L]]]]
+            } else {
+                members[[1L]]
+            }
+            row_url <- orig_urls[[base]]
+            if (is.null(row_url)) {
+                row_url <- character()
+            }
+            has_service <- FALSE
+            for (i in seq_along(services)) {
+                service <- services[[i]]
+                check_rows <- diag_pos[[i]][members]
+                values <- resolved_urls[[service]][members]
+                available <- !is.na(check_rows) &
+                    !is.na(values) &
+                    nzchar(values)
+                if (identical(service, "OPENDAP")) {
+                    available <- available &
+                        (diag_reach[[i]][check_rows] %in% TRUE)
+                }
+                chosen_url <- NA_character_
+                if (any(available)) {
+                    choices <- collapse::whichv(available, TRUE)
+                    pick <- data_node_ranking__pick_fastest_url(
+                        diag_lat[[i]][check_rows[choices]],
+                        tie_cols = members[choices]
+                    )
+                    chosen_local <- choices[[pick]]
+                    chosen_url <- values[[chosen_local]]
+                    diagnostic_row <- check_rows[[chosen_local]]
+                    diag_selected[[i]][[diagnostic_row]] <- TRUE
+                    diag_selected_url[[i]][[diagnostic_row]] <- chosen_url
+                    has_service <- TRUE
+                }
+                row_url <- query_result__set_service_url(
+                    row_url,
+                    service,
+                    chosen_url
+                )
+            }
+            if (has_service) {
+                keep_count <- keep_count + 1L
+                keep_base[[keep_count]] <- base
+                keep_urls[[keep_count]] <- row_url
+            }
+        }
+
+        if (keep_count > 0L) {
+            idx <- keep_base[seq_len(keep_count)]
+            docs_dt <- data.table::as.data.table(data.table::copy(
+                collapse::ss(original_docs, idx, check = FALSE)
+            ))
+            url_val <- keep_urls[seq_len(keep_count)]
+            if (
+                is.null(original_docs$url) ||
+                    inherits(original_docs$url, "AsIs")
+            ) {
+                url_val <- I(url_val)
+            }
+            data.table::set(
+                docs_dt,
+                j = "url",
+                value = url_val
+            )
+            as.data.frame(docs_dt, stringsAsFactors = FALSE)
+        } else {
+            original_docs[0L, , drop = FALSE]
+        }
     } else {
         original_docs[0L, , drop = FALSE]
+    }
+
+    for (i in seq_along(services)) {
+        data.table::set(
+            diagnostics[[i]],
+            j = "selected",
+            value = diag_selected[[i]]
+        )
+        data.table::set(
+            diagnostics[[i]],
+            j = "selected_url",
+            value = diag_selected_url[[i]]
+        )
     }
     context_urls <- unique(unlist(
         lapply(contexts, function(context) {
@@ -1080,26 +1369,26 @@ query_result__http_fallback <- function(
         )
     }
 
-    by_logical_file <- stats::setNames(tasks$target_path, tasks$logical_file_id)
-    paths <- vapply(
-        selected_indices,
-        function(index) {
-            row <- plan[record_index == index][1L]
-            path <- by_logical_file[[row$logical_file_id[[1L]]]]
-            if (
-                is.null(path) ||
-                    is.na(path) ||
-                    !nzchar(path) ||
-                    !file.exists(path)
-            ) {
-                cli::cli_abort(
-                    "HTTP fallback completed but the downloaded file cannot be found for record {index}."
-                )
-            }
-            path
-        },
-        character(1L)
-    )
+    plan_pos <- collapse::fmatch(selected_indices, plan$record_index)
+    lfi <- plan$logical_file_id[plan_pos]
+    task_pos <- rep(NA_integer_, length(lfi))
+    ok_lfi <- !is.na(lfi)
+    ok_tasks <- !is.na(tasks$logical_file_id)
+    if (any(ok_lfi) && any(ok_tasks)) {
+        t_idx <- collapse::whichv(ok_tasks, TRUE)
+        task_pos[ok_lfi] <- t_idx[collapse::fmatch(
+            lfi[ok_lfi],
+            tasks$logical_file_id[t_idx]
+        )]
+    }
+    paths <- tasks$target_path[task_pos]
+    bad <- is.na(task_pos) | is.na(paths) | !nzchar(paths) | !file.exists(paths)
+    if (any(bad)) {
+        index <- selected_indices[[collapse::whichv(bad, TRUE)[[1L]]]]
+        cli::cli_abort(
+            "HTTP fallback completed but the downloaded file cannot be found for record {index}."
+        )
+    }
     unname(paths)
 }
 # }}}

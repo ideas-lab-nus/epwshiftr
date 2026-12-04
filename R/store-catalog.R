@@ -458,6 +458,68 @@ store_catalog__init_shift_run_schema <- function(exec) {
 # Read one explicitly requested artifact set with a single manifest query.
 # NULL preserves the complete-table behavior; an empty selection still keeps
 # the manifest schema, and missing IDs fail before any artifact file is read.
+# Chunked IN (...) reader avoiding full-table DuckDB scans and unbounded SQL literals.
+# store_catalog__read_in {{{
+store_catalog__read_in <- function(
+    conn,
+    table,
+    column,
+    values,
+    extra_where = NULL
+) {
+    conn <- store_catalog__resolve_conn(conn)
+    q_table <- ddb_ident(conn, table)
+    q_col <- ddb_ident(conn, column)
+    values <- collapse::funique(values[!is.na(values)], sort = FALSE)
+    n <- length(values)
+    suffix <- if (!is.null(extra_where) && nzchar(extra_where)) {
+        paste0(" AND ", extra_where)
+    } else {
+        ""
+    }
+    if (!n) {
+        return(data.table::as.data.table(ddb_query(
+            conn,
+            paste0("SELECT * FROM ", q_table, " WHERE FALSE")
+        )))
+    }
+    chunk_size <- 2000L
+    if (n <= chunk_size) {
+        return(data.table::as.data.table(ddb_query(
+            conn,
+            paste0(
+                "SELECT * FROM ",
+                q_table,
+                " WHERE ",
+                q_col,
+                " IN (",
+                paste(ddb_literal(conn, values), collapse = ","),
+                ")",
+                suffix
+            )
+        )))
+    }
+    starts <- seq.int(1L, n, by = chunk_size)
+    chunks <- lapply(starts, function(s) {
+        e <- min(s + chunk_size - 1L, n)
+        ddb_query(
+            conn,
+            paste0(
+                "SELECT * FROM ",
+                q_table,
+                " WHERE ",
+                q_col,
+                " IN (",
+                paste(ddb_literal(conn, values[s:e]), collapse = ","),
+                ")",
+                suffix
+            )
+        )
+    })
+    data.table::rbindlist(chunks, use.names = TRUE)
+}
+# }}}
+
 # store_catalog__artifact_rows {{{
 store_catalog__artifact_rows <- function(conn, artifact_id = NULL) {
     if (is.null(artifact_id)) {
@@ -468,24 +530,20 @@ store_catalog__artifact_rows <- function(conn, artifact_id = NULL) {
         any.missing = FALSE,
         min.chars = 1L
     )
-    ids <- unique(artifact_id)
-    predicate <- if (length(ids)) {
-        paste0(
-            "artifact_id IN (",
-            paste(ddb_literal(conn, ids), collapse = ","),
-            ")"
-        )
-    } else {
-        "FALSE"
-    }
-    rows <- ddb_query(conn, paste0("SELECT * FROM artifact WHERE ", predicate))
+    ids <- collapse::funique(artifact_id, sort = FALSE)
+    rows <- as.data.frame(store_catalog__read_in(
+        conn,
+        "artifact",
+        "artifact_id",
+        ids
+    ))
     missing <- setdiff(ids, rows$artifact_id)
     if (length(missing)) {
         cli::cli_abort(
             "Artifact ID(s) {.val {missing}} were not found in the store manifest."
         )
     }
-    rows[match(ids, rows$artifact_id), , drop = FALSE]
+    rows[collapse::fmatch(ids, rows$artifact_id), , drop = FALSE]
 }
 # }}}
 
@@ -663,50 +721,44 @@ store_catalog__validate <- function(self, private, artifact_id = NULL) {
             USE.NAMES = FALSE
         )
     )
-    data.table::set(
-        artifacts,
-        j = "exists",
-        value = file.exists(artifacts$expected_path)
+    exists <- file.exists(artifacts$expected_path)
+    data.table::set(artifacts, j = "exists", value = exists)
+    checksum_ok <- rep(NA, nrow(artifacts))
+    need_hash <- collapse::whichv(
+        exists & !is.na(artifacts$checksum) & nzchar(artifacts$checksum),
+        TRUE
     )
-    data.table::set(
-        artifacts,
-        j = "checksum_ok",
-        value = mapply(
-            function(path, ok, checksum, checksum_type) {
-                if (!isTRUE(ok) || is.na(checksum) || !nzchar(checksum)) {
-                    return(NA)
-                }
+    if (length(need_hash)) {
+        checksum_ok[need_hash] <- vapply(
+            need_hash,
+            function(i) {
                 identical(
-                    tolower(store_hash_file(path, checksum_type)),
-                    tolower(checksum)
+                    tolower(store_hash_file(
+                        artifacts$expected_path[[i]],
+                        artifacts$checksum_type[[i]]
+                    )),
+                    tolower(artifacts$checksum[[i]])
                 )
             },
-            artifacts$expected_path,
-            artifacts$exists,
-            artifacts$checksum,
-            artifacts$checksum_type,
-            USE.NAMES = FALSE
+            logical(1L)
         )
-    )
-    data.table::set(
-        artifacts,
-        j = "size_ok",
-        value = mapply(
-            function(path, ok, size) {
-                if (!isTRUE(ok) || is.na(size)) {
-                    return(NA)
-                }
-                identical(
-                    as.numeric(file.info(path, extra_cols = FALSE)$size),
-                    as.numeric(size)
-                )
-            },
-            artifacts$expected_path,
-            artifacts$exists,
-            artifacts$size,
-            USE.NAMES = FALSE
+    }
+    data.table::set(artifacts, j = "checksum_ok", value = checksum_ok)
+
+    size_ok <- rep(NA, nrow(artifacts))
+    need_size <- collapse::whichv(exists & !is.na(artifacts$size), TRUE)
+    if (length(need_size)) {
+        actual_sizes <- as.numeric(
+            file.info(
+                artifacts$expected_path[need_size],
+                extra_cols = FALSE
+            )$size
         )
-    )
+        expected_sizes <- as.numeric(artifacts$size[need_size])
+        size_ok[need_size] <- !is.na(actual_sizes) &
+            actual_sizes == expected_sizes
+    }
+    data.table::set(artifacts, j = "size_ok", value = size_ok)
     artifacts[,
         .SD,
         .SDcols = c(
@@ -1281,7 +1333,13 @@ store_catalog__query_updates <- function(
             updates,
             c("query_id", "completed_at", "started_at")
         )
-        updates <- updates[, .SD[.N], by = "query_id"]
+        keep <- collapse::whichv(
+            rev(collapse::fduplicated(rev(updates$query_id))),
+            FALSE
+        )
+        updates <- data.table::as.data.table(data.table::copy(
+            collapse::ss(updates, keep, check = FALSE)
+        ))
     }
     updates[]
 }
@@ -1583,15 +1641,19 @@ store_catalog__remove_query <- function(
     }
 
     private$with_store_lock({
-        links <- private$read_table("esg_query_file")
-        wanted_query_id <- query_id
-        touched <- links[links[["query_id"]] %in% wanted_query_id]
-        artifacts <- private$read_table("artifact")
-        query_artifacts <- artifacts[
-            artifacts[["query_id"]] %in%
-                wanted_query_id &
-                artifacts[["kind"]] == "query"
-        ]
+        touched <- store_catalog__read_in(
+            private$conn,
+            "esg_query_file",
+            "query_id",
+            query_id
+        )
+        query_artifacts <- store_catalog__read_in(
+            private$conn,
+            "artifact",
+            "query_id",
+            query_id,
+            extra_where = "kind = 'query'"
+        )
 
         private$delete_by_key("esg_query_file", "query_id", query_id)
         private$delete_by_key("esg_query_tag", "query_id", query_id)
@@ -1621,11 +1683,18 @@ store_catalog__remove_query <- function(
             )
         }
 
-        remaining_links <- private$read_table("esg_query_file")
-        orphan_keys <- setdiff(
-            unique(touched$file_key),
-            remaining_links$file_key
+        touched_keys <- if (nrow(touched)) {
+            collapse::funique(touched$file_key, sort = FALSE)
+        } else {
+            character()
+        }
+        remaining_links <- store_catalog__read_in(
+            private$conn,
+            "esg_query_file",
+            "file_key",
+            touched_keys
         )
+        orphan_keys <- setdiff(touched_keys, remaining_links$file_key)
         pruned <- if (identical(delete, "orphaned") && length(orphan_keys)) {
             store_catalog__remove_file_records(
                 private,
@@ -1639,14 +1708,22 @@ store_catalog__remove_query <- function(
         }
 
         out <- data.table::as.data.table(rows)
+        removed_cnt <- if (nrow(touched)) {
+            tabulate(
+                collapse::fmatch(
+                    touched$query_id,
+                    out$query_id,
+                    nomatch = 0L
+                ),
+                nbins = nrow(out)
+            )
+        } else {
+            integer(nrow(out))
+        }
         data.table::set(
             out,
             j = "removed_file_links",
-            value = vapply(
-                out$query_id,
-                function(id) sum(touched$query_id == id),
-                integer(1L)
-            )
+            value = as.integer(removed_cnt)
         )
         data.table::set(out, j = "orphaned_file_count", value = nrow(pruned))
         out[]
@@ -2058,6 +2135,22 @@ store_catalog__summarise_query_status <- function(
         }
     }
 
+    file_exists_flag <- if (has_files && !is.null(file_local_path)) {
+        ok_p <- rep(FALSE, nrow(files))
+        has_p <- !is.na(file_local_path) & nzchar(file_local_path)
+        if (any(has_p)) {
+            ok_p[has_p] <- file.exists(vapply(
+                file_local_path[has_p],
+                store_abs_path,
+                character(1L),
+                root = private$store_path
+            ))
+        }
+        ok_p
+    } else {
+        logical()
+    }
+
     dl_bad_idx <- collapse::fmatch(
         c("downloading", STATE_DOWNLOAD_RETRYABLE_STATUSES),
         DOWNLOADER_TASK_STATUS
@@ -2068,9 +2161,28 @@ store_catalog__summarise_query_status <- function(
     q_last_checked <- queries[["last_checked_at"]]
     q_updated <- queries[["updated_at"]]
 
-    rows <- vector("list", n_queries)
+    v_label <- vapply(
+        seq_len(n_queries),
+        function(i) store__chr1(q_labels[[i]]),
+        character(1L)
+    )
+    v_tracked <- vapply(
+        seq_len(n_queries),
+        function(i) store__flag(q_tracked[[i]]),
+        logical(1L)
+    )
+    v_file_total <- integer(n_queries)
+    v_file_current <- integer(n_queries)
+    v_file_missing <- integer(n_queries)
+    v_file_retracted <- integer(n_queries)
+    v_file_deprecated <- integer(n_queries)
+    status_mat <- matrix(0L, nrow = n_queries, ncol = n_statuses)
+    v_local_available <- integer(n_queries)
+    v_bytes_total <- numeric(n_queries)
+    v_bytes_done <- numeric(n_queries)
+    v_complete <- logical(n_queries)
+
     for (i in seq_len(n_queries)) {
-        qid <- q_ids[[i]]
         l_pos <- q_link_pos[[i]]
         q_idx <- if (!is.na(l_pos)) link_idx_list[[l_pos]] else integer()
         n_q_links <- length(q_idx)
@@ -2094,17 +2206,8 @@ store_catalog__summarise_query_status <- function(
                 f_pos <- link_file_pos[q_idx[cur_sub]]
                 matched_f <- collapse::na_rm(f_pos)
                 if (length(matched_f)) {
-                    if (!is.null(file_local_path)) {
-                        local_paths <- file_local_path[matched_f]
-                        has_path <- !is.na(local_paths) & nzchar(local_paths)
-                        if (any(has_path)) {
-                            local_available <- sum(file.exists(vapply(
-                                local_paths[has_path],
-                                store_abs_path,
-                                character(1L),
-                                root = private$store_path
-                            )))
-                        }
+                    if (length(file_exists_flag)) {
+                        local_available <- sum(file_exists_flag[matched_f])
                     }
                     if (!is.null(file_size_num)) {
                         bytes_total <- sum(
@@ -2116,7 +2219,6 @@ store_catalog__summarise_query_status <- function(
             }
         }
 
-        task_counts <- empty_counts
         bytes_done <- 0
         bad_tasks <- 0L
         if (n_q_links && length(latest_task_keys)) {
@@ -2131,10 +2233,7 @@ store_catalog__summarise_query_status <- function(
                     latest_task_status_idx[t_pos],
                     nbins = n_statuses
                 )
-                task_counts <- stats::setNames(
-                    as.list(as.integer(counted)),
-                    status_names
-                )
+                status_mat[i, ] <- as.integer(counted)
                 bad_tasks <- sum(counted[dl_bad_idx])
                 if (has_task_bytes) {
                     bytes_done <- sum(latest_task_done_bytes[t_pos])
@@ -2142,34 +2241,46 @@ store_catalog__summarise_query_status <- function(
             }
         }
 
-        complete <- current_count > 0L &&
-            local_available >= current_count &&
-            bad_tasks == 0L
-
-        rows[[i]] <- data.table::as.data.table(c(
-            list(
-                query_id = qid,
-                label = store__chr1(q_labels[[i]]),
-                tracked = store__flag(q_tracked[[i]]),
-                file_total = n_q_links,
-                file_current = current_count,
-                file_missing = missing_count,
-                file_retracted = retracted_count,
-                file_deprecated = deprecated_count
-            ),
-            task_counts,
-            list(
-                local_available = as.integer(local_available),
-                bytes_total = as.numeric(bytes_total),
-                bytes_done = as.numeric(bytes_done),
-                complete = isTRUE(complete),
-                last_checked_at = q_last_checked[[i]],
-                updated_at = q_updated[[i]]
-            )
-        ))
+        v_file_total[[i]] <- n_q_links
+        v_file_current[[i]] <- current_count
+        v_file_missing[[i]] <- missing_count
+        v_file_retracted[[i]] <- retracted_count
+        v_file_deprecated[[i]] <- deprecated_count
+        v_local_available[[i]] <- as.integer(local_available)
+        v_bytes_total[[i]] <- as.numeric(bytes_total)
+        v_bytes_done[[i]] <- as.numeric(bytes_done)
+        v_complete[[i]] <- isTRUE(
+            current_count > 0L &&
+                local_available >= current_count &&
+                bad_tasks == 0L
+        )
     }
 
-    data.table::rbindlist(rows, fill = TRUE)
+    status_cols <- stats::setNames(
+        lapply(seq_len(n_statuses), function(j) status_mat[, j]),
+        status_names
+    )
+    data.table::as.data.table(c(
+        list(
+            query_id = q_ids,
+            label = v_label,
+            tracked = v_tracked,
+            file_total = v_file_total,
+            file_current = v_file_current,
+            file_missing = v_file_missing,
+            file_retracted = v_file_retracted,
+            file_deprecated = v_file_deprecated
+        ),
+        status_cols,
+        list(
+            local_available = v_local_available,
+            bytes_total = v_bytes_total,
+            bytes_done = v_bytes_done,
+            complete = v_complete,
+            last_checked_at = q_last_checked,
+            updated_at = q_updated
+        )
+    ))
 }
 # }}}
 
@@ -2218,7 +2329,13 @@ store_catalog__workflow_downloads <- function(private, query_id, downloader) {
     if (length(order_cols)) {
         data.table::setorderv(tasks, order_cols)
     }
-    tasks[, .SD[.N], by = "file_key"][]
+    keep <- collapse::whichv(
+        rev(collapse::fduplicated(rev(tasks$file_key))),
+        FALSE
+    )
+    data.table::as.data.table(data.table::copy(
+        collapse::ss(tasks, keep, check = FALSE)
+    ))[]
 }
 # }}}
 
@@ -2240,15 +2357,18 @@ store_catalog__prepare_query_update <- function(
 ) {
     store__result_type(files)
     dt <- store__file_table(files)
-    existing_links <- private$read_table("esg_query_file")
-    wanted_query_id <- query_id
-    existing_links <- existing_links[
-        existing_links[["query_id"]] == wanted_query_id
-    ]
-    existing_files <- private$read_table("esg_file")
-    existing_files <- existing_files[
-        existing_files[["file_key"]] %in% existing_links$file_key
-    ]
+    existing_links <- store_catalog__read_in(
+        private$conn,
+        "esg_query_file",
+        "query_id",
+        query_id
+    )
+    existing_files <- store_catalog__read_in(
+        private$conn,
+        "esg_file",
+        "file_key",
+        existing_links$file_key
+    )
     file_rows <- store_catalog__file_rows(private, dt, now)
     update_id <- if (isTRUE(preview)) {
         store__hash(
@@ -2433,136 +2553,167 @@ store_catalog__query_update_changes <- function(
     now
 ) {
     current_keys <- if (nrow(file_rows)) {
-        unique(file_rows$file_key)
+        collapse::funique(file_rows$file_key, sort = FALSE)
     } else {
         character()
     }
     previous_keys <- if (nrow(existing_links)) {
-        unique(existing_links$file_key)
+        collapse::funique(existing_links$file_key, sort = FALSE)
     } else {
         character()
     }
-    keys <- unique(c(previous_keys, current_keys))
-    if (!length(keys)) {
+    keys <- collapse::funique(c(previous_keys, current_keys), sort = FALSE)
+    n <- length(keys)
+    if (!n) {
         return(data.table::data.table())
     }
-    rows <- vector("list", length(keys))
-    for (i in seq_along(keys)) {
-        key <- keys[[i]]
-        previous_link <- existing_links[
-            existing_links[["file_key"]] == key
-        ][1L]
-        previous_file <- existing_files[
-            existing_files[["file_key"]] == key
-        ][1L]
-        current_file <- if (nrow(file_rows)) {
-            file_rows[file_rows[["file_key"]] == key][1L]
-        } else {
-            file_rows
-        }
-        has_previous <- nrow(previous_link) &&
-            !is.na(previous_link$file_key[[1L]])
-        has_current <- nrow(current_file) &&
-            !is.na(current_file$file_key[[1L]])
-        previous_status <- if (has_previous) {
-            previous_link$status[[1L]]
-        } else {
-            NA_character_
-        }
-        current_status <- if (has_current) {
-            store_catalog__file_link_status(current_file)[[1L]]
-        } else {
-            "missing"
-        }
 
-        version_changed <- store_catalog__query_update_changed(
-            previous_file,
-            current_file,
-            "version"
-        )
-        checksum_changed <- store_catalog__query_update_changed(
-            previous_file,
-            current_file,
-            "checksum"
-        )
-        size_changed <- store_catalog__query_update_changed(
-            previous_file,
-            current_file,
-            "size"
-        )
-        url_changed <- store_catalog__query_update_changed(
-            previous_file,
-            current_file,
-            "url_download"
-        )
-        data_node_changed <- store_catalog__query_update_changed(
-            previous_file,
-            current_file,
-            "data_node"
-        )
-        changed <- any(
-            c(
-                version_changed,
-                checksum_changed,
-                size_changed,
-                url_changed,
-                data_node_changed
-            ),
-            na.rm = TRUE
-        )
-        change_type <- if (!has_previous && has_current) {
-            "new"
-        } else if (has_previous && !has_current) {
-            "stale"
-        } else if (isTRUE(changed)) {
-            "changed"
-        } else {
-            "current"
+    match_non_na <- function(target, tbl) {
+        out_idx <- rep(NA_integer_, length(target))
+        if (is.null(tbl) || !nrow(tbl) || !"file_key" %in% names(tbl)) {
+            return(out_idx)
         }
-
-        rows[[i]] <- data.table::data.table(
-            update_file_id = store__hash(update_id, key),
-            update_id = update_id,
-            query_id = query_id,
-            file_key = key,
-            change_type = change_type,
-            previous_status = previous_status,
-            current_status = current_status,
-            previous_version = store_catalog__query_update_value(
-                previous_file,
-                "version"
-            ),
-            current_version = store_catalog__query_update_value(
-                current_file,
-                "version"
-            ),
-            previous_checksum = store_catalog__query_update_value(
-                previous_file,
-                "checksum"
-            ),
-            current_checksum = store_catalog__query_update_value(
-                current_file,
-                "checksum"
-            ),
-            previous_size = suppressWarnings(as.numeric(
-                store_catalog__query_update_value(previous_file, "size")
-            )),
-            current_size = suppressWarnings(as.numeric(
-                store_catalog__query_update_value(current_file, "size")
-            )),
-            version_changed = isTRUE(version_changed),
-            checksum_changed = isTRUE(checksum_changed),
-            size_changed = isTRUE(size_changed),
-            url_changed = isTRUE(url_changed),
-            data_node_changed = isTRUE(data_node_changed),
-            deprecated = has_current &&
-                store__flag(current_file$deprecated[[1L]]),
-            retracted = has_current &&
-                store__flag(current_file$retracted[[1L]]),
-            created_at = now
-        )
+        t_ok <- collapse::whichNA(target, invert = TRUE)
+        s_ok <- collapse::whichNA(tbl[["file_key"]], invert = TRUE)
+        if (length(t_ok) && length(s_ok)) {
+            out_idx[t_ok] <- s_ok[collapse::fmatch(
+                target[t_ok],
+                tbl[["file_key"]][s_ok]
+            )]
+        }
+        out_idx
     }
-    data.table::rbindlist(rows, fill = TRUE)
+
+    pl_idx <- match_non_na(keys, existing_links)
+    pf_idx <- match_non_na(keys, existing_files)
+    cf_idx <- match_non_na(keys, file_rows)
+
+    has_previous <- !is.na(pl_idx)
+    has_current <- !is.na(cf_idx)
+    previous_status <- data.table::fifelse(
+        has_previous,
+        as.character(existing_links$status[pl_idx]),
+        NA_character_
+    )
+    current_status <- rep("missing", n)
+    if (any(has_current)) {
+        cur_sub <- collapse::ss(
+            file_rows,
+            cf_idx[has_current],
+            check = FALSE
+        )
+        current_status[has_current] <- store_catalog__file_link_status(cur_sub)
+    }
+
+    extract_col <- function(tbl, idx, col) {
+        out <- rep(NA_character_, n)
+        if (is.null(tbl) || !nrow(tbl) || !col %in% names(tbl)) {
+            return(out)
+        }
+        ok <- !is.na(idx)
+        if (!any(ok)) {
+            return(out)
+        }
+        raw <- tbl[[col]][idx[ok]]
+        vals <- if (is.list(raw)) {
+            vapply(raw, store__chr1, character(1L))
+        } else {
+            v <- as.character(raw)
+            v[is.na(v)] <- NA_character_
+            v
+        }
+        out[ok] <- vals
+        out
+    }
+
+    both_present <- !is.na(pf_idx) & !is.na(cf_idx)
+    col_changed <- function(prev_v, curr_v) {
+        both_present &
+            !(is.na(prev_v) & is.na(curr_v)) &
+            (is.na(prev_v) | is.na(curr_v) | prev_v != curr_v)
+    }
+
+    prev_ver <- extract_col(existing_files, pf_idx, "version")
+    curr_ver <- extract_col(file_rows, cf_idx, "version")
+    prev_csum <- extract_col(existing_files, pf_idx, "checksum")
+    curr_csum <- extract_col(file_rows, cf_idx, "checksum")
+    prev_sz <- extract_col(existing_files, pf_idx, "size")
+    curr_sz <- extract_col(file_rows, cf_idx, "size")
+    prev_url <- extract_col(existing_files, pf_idx, "url_download")
+    curr_url <- extract_col(file_rows, cf_idx, "url_download")
+    prev_dn <- extract_col(existing_files, pf_idx, "data_node")
+    curr_dn <- extract_col(file_rows, cf_idx, "data_node")
+
+    version_changed <- col_changed(prev_ver, curr_ver)
+    checksum_changed <- col_changed(prev_csum, curr_csum)
+    size_changed <- col_changed(prev_sz, curr_sz)
+    url_changed <- col_changed(prev_url, curr_url)
+    data_node_changed <- col_changed(prev_dn, curr_dn)
+    changed <- version_changed |
+        checksum_changed |
+        size_changed |
+        url_changed |
+        data_node_changed
+
+    change_type <- data.table::fcase(
+        !has_previous & has_current ,
+        "new"                       ,
+        has_previous & !has_current ,
+        "stale"                     ,
+        changed                     ,
+        "changed"                   ,
+        default = "current"
+    )
+
+    update_file_id <- vapply(
+        keys,
+        function(k) store__hash(update_id, k),
+        character(1L),
+        USE.NAMES = FALSE
+    )
+
+    dep_flag <- rep(FALSE, n)
+    ret_flag <- rep(FALSE, n)
+    if (any(has_current)) {
+        if ("deprecated" %in% names(file_rows)) {
+            dep_flag[has_current] <- vapply(
+                file_rows$deprecated[cf_idx[has_current]],
+                store__flag,
+                logical(1L)
+            )
+        }
+        if ("retracted" %in% names(file_rows)) {
+            ret_flag[has_current] <- vapply(
+                file_rows$retracted[cf_idx[has_current]],
+                store__flag,
+                logical(1L)
+            )
+        }
+    }
+
+    data.table::data.table(
+        update_file_id = update_file_id,
+        update_id = rep(update_id, n),
+        query_id = rep(query_id, n),
+        file_key = keys,
+        change_type = change_type,
+        previous_status = previous_status,
+        current_status = current_status,
+        previous_version = prev_ver,
+        current_version = curr_ver,
+        previous_checksum = prev_csum,
+        current_checksum = curr_csum,
+        previous_size = suppressWarnings(as.numeric(prev_sz)),
+        current_size = suppressWarnings(as.numeric(curr_sz)),
+        version_changed = version_changed,
+        checksum_changed = checksum_changed,
+        size_changed = size_changed,
+        url_changed = url_changed,
+        data_node_changed = data_node_changed,
+        deprecated = dep_flag,
+        retracted = ret_flag,
+        created_at = rep(now, n)
+    )
 }
 # }}}
 
@@ -2697,8 +2848,12 @@ store_catalog__file_rows <- function(private, dt, now) {
     # A previously downloaded candidate outranks a fresh remote
     # replica of the same logical file. Remaining ties prefer current,
     # authoritative, newest records with both service URLs available.
-    existing <- private$read_table("esg_file")
-    existing <- existing[existing[["file_key"]] %in% dt$file_key]
+    existing <- store_catalog__read_in(
+        private$conn,
+        "esg_file",
+        "file_key",
+        dt$file_key
+    )
     existing_created <- stats::setNames(existing$created_at, existing$file_key)
     existing_local_path <- stats::setNames(
         existing$local_path,
@@ -2830,8 +2985,12 @@ store_catalog__sync_query_file_links <- function(
     } else {
         character()
     }
-    links <- private$read_table("esg_query_file")
-    existing <- links[links[["query_id"]] == qid]
+    existing <- store_catalog__read_in(
+        private$conn,
+        "esg_query_file",
+        "query_id",
+        qid
+    )
 
     if (nrow(existing)) {
         missing <- existing[!existing[["file_key"]] %in% current_keys]
@@ -3050,30 +3209,38 @@ store_catalog__remove_file_records <- function(
     delete_local = FALSE,
     force = FALSE
 ) {
-    keys <- unique(file_key)
-    files <- private$read_table("esg_file")
-    rows <- files[files[["file_key"]] %in% keys]
+    keys <- collapse::funique(file_key, sort = FALSE)
+    rows <- store_catalog__read_in(private$conn, "esg_file", "file_key", keys)
     missing <- setdiff(keys, rows$file_key)
     if (length(missing)) {
         cli::cli_abort("ESGF file key(s) not found: {.val {missing}}.")
     }
 
-    links <- private$read_table("esg_query_file")
-    linked <- links[links[["file_key"]] %in% keys]
+    linked <- store_catalog__read_in(
+        private$conn,
+        "esg_query_file",
+        "file_key",
+        keys
+    )
     if (nrow(linked) && !isTRUE(force)) {
         cli::cli_abort(
             "Cannot remove file(s) still linked to stored queries. Use {.code force = TRUE} to remove links first."
         )
     }
 
-    catalog <- private$read_table("file_catalog")
-    catalog <- catalog[catalog[["file_key"]] %in% keys]
-    artifacts <- private$read_table("artifact")
-    artifacts <- artifacts[
-        artifacts[["file_key"]] %in%
-            keys &
-            artifacts[["kind"]] == "netcdf"
-    ]
+    catalog <- store_catalog__read_in(
+        private$conn,
+        "file_catalog",
+        "file_key",
+        keys
+    )
+    artifacts <- store_catalog__read_in(
+        private$conn,
+        "artifact",
+        "file_key",
+        keys,
+        extra_where = "kind = 'netcdf'"
+    )
 
     local_path <- stats::setNames(rows$local_path, rows$file_key)
     if (nrow(catalog)) {
@@ -3121,15 +3288,19 @@ store_catalog__remove_file_records <- function(
     private$delete_by_key("file_catalog", "file_key", keys)
     private$delete_by_key("esg_file", "file_key", keys)
 
+    removed_cnt <- if (nrow(linked)) {
+        tabulate(
+            collapse::fmatch(linked$file_key, keys, nomatch = 0L),
+            nbins = length(keys)
+        )
+    } else {
+        integer(length(keys))
+    }
     data.table::data.table(
         file_key = keys,
         local_file = unname(local_file),
         deleted_local = deleted_local,
-        removed_links = vapply(
-            keys,
-            function(key) sum(linked$file_key == key),
-            integer(1L)
-        )
+        removed_links = as.integer(removed_cnt)
     )
 }
 # }}}
@@ -3362,22 +3533,7 @@ store_catalog__delete_in <- function(conn, table, column, values) {
 # Restrict source-local subset rows in DuckDB before materializing in R.
 # store_catalog__subset_source_rows {{{
 store_catalog__subset_source_rows <- function(conn, table, source_key) {
-    conn <- store_catalog__resolve_conn(conn)
-    data.table::as.data.table(ddb_query(
-        conn,
-        sprintf(
-            "SELECT * FROM %s WHERE %s",
-            ddb_ident(conn, table),
-            if (length(source_key)) {
-                sprintf(
-                    "source_key IN (%s)",
-                    paste(ddb_literal(conn, source_key), collapse = ",")
-                )
-            } else {
-                "FALSE"
-            }
-        )
-    ))
+    store_catalog__read_in(conn, table, "source_key", source_key)
 }
 # }}}
 

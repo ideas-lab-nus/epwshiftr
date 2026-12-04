@@ -596,4 +596,76 @@ test_that("store_download__ambiguous_catalog_candidates() scopes checksum confli
 })
 # }}}
 
+# Edge cases: empty inputs, all-NA keys, and NA data_node guards {{{
+test_that("data_node_ranking helpers guard 0-row, all-NA, and NA keys", {
+    empty_plan <- data.table::data.table(
+        logical_file_id = character(),
+        data_node = character(),
+        url = character()
+    )
+    expect_identical(
+        nrow(data_node_ranking__apply_http_stats(empty_plan)),
+        0L
+    )
+
+    # NA data_node or service MUST NOT match NA in node_stats
+    plan_na <- data.table::data.table(
+        logical_file_id = c("f1", "f2", "f3"),
+        data_node = c(NA_character_, "fast.org", "fast.org"),
+        url = c("https://a/1", "https://fast.org/2", "https://fast.org/2b")
+    )
+    stats_na <- data.table::data.table(
+        data_node = c(NA_character_, "fast.org"),
+        service = c("HTTPServer", "HTTPServer"),
+        success_count = c(99L, 5L),
+        failure_count = c(0L, 1L),
+        avg_latency = c(0.01, 0.12),
+        avg_throughput = c(1e7, 2e6)
+    )
+    applied <- data_node_ranking__apply_http_stats(
+        plan_na,
+        node_stats = stats_na
+    )
+    expect_identical(applied$node_success_count, c(NA_integer_, 5L, 5L))
+
+    cands_na <- data.table::data.table(
+        source_key = c("sk1", "sk2"),
+        data_node = c(NA_character_, "node.org"),
+        url = c("https://a/1.nc", "https://node.org/2.nc")
+    )
+    attempts_na <- data.table::data.table(
+        source_key = c("sk-a", "sk-a", "sk-b", "sk-c"),
+        data_node = c(NA_character_, "node.org", "node.org", "node.org"),
+        client = c("c1", "c1", "c1", "c1"),
+        observed_at = c(100, 100, 100, 100),
+        elapsed_seconds = c(1, 1, 1, 1),
+        native_values = c(10, 0, 0, 0),
+        success = c(TRUE, FALSE, FALSE, FALSE),
+        error_kind = c("data", "transport", "transport", "transport"),
+        error = c(NA_character_, "timed out", "timed out", "timed out")
+    )
+    expect_identical(
+        data_node_ranking__recovery_limits(
+            cands_na[0L],
+            attempts_na[0L],
+            client = "c1",
+            seconds = 60,
+            workers = 4L
+        ),
+        integer()
+    )
+    expect_identical(
+        data_node_ranking__recovery_limits(
+            cands_na,
+            attempts_na,
+            client = "c1",
+            seconds = 60,
+            workers = 4L,
+            now = 110
+        ),
+        c(4L, 1L)
+    )
+})
+# }}}
+
 # vim: fdm=marker :

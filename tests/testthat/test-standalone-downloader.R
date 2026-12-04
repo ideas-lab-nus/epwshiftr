@@ -2896,4 +2896,198 @@ test_that("Downloader$new() upgrades pre-policy download_config rows without NA 
 })
 # }}}
 
+# Standalone isolation + >500L chunking and batched SQL edge cases {{{
+test_that("standalone-downloader remains strictly self-contained without collapse/data.table/DBI", {
+    src_path <- system.file(
+        "R",
+        "standalone-downloader.R",
+        package = "epwshiftr"
+    )
+    if (!nzchar(src_path)) {
+        src_path <- testthat::test_path(
+            "..",
+            "..",
+            "R",
+            "standalone-downloader.R"
+        )
+    }
+    skip_if_not(file.exists(src_path))
+    env <- new.env(parent = baseenv())
+    sys.source(src_path, envir = env)
+    expect_gt(length(ls(env)), 50L)
+    txt <- readLines(src_path, warn = FALSE)
+    expect_false(any(grepl(
+        "collapse::|data\\.table::|DBI::|@importFrom collapse",
+        txt
+    )))
+})
+
+test_that("standalone-downloader batches >500L SQL IN chunks, piece updates, and NA log_events", {
+    fx <- downloader_test__fixture()
+    n <- 620L
+    src_files <- file.path(fx$root, sprintf("chunk-%03d.txt", seq_len(n)))
+    for (p in src_files) {
+        writeLines("x", p)
+    }
+    plan <- data.frame(
+        logical_file_id = sprintf("lf-%03d", seq_len(n)),
+        url = paste0("file://", src_files),
+        filename = sprintf("chunk-%03d.txt", seq_len(n)),
+        target_rel_path = sprintf("chunk-%03d.txt", seq_len(n)),
+        data_node = rep(c("node-a.test", "node-b.test"), length.out = n),
+        stringsAsFactors = FALSE
+    )
+    sid <- fx$dl$enqueue(plan, session_label = "large-chunk")
+    tasks <- fx$dl$tasks(session_id = sid)
+    expect_identical(nrow(tasks), n)
+    expect_true(all(
+        c(
+            "bytes_done",
+            "candidate_count",
+            "failed_candidate_count",
+            "selected_data_node"
+        ) %in%
+            names(tasks)
+    ))
+    expect_identical(tasks$candidate_count, rep(1L, n))
+
+    # Exercise >500L select_rows, select_pieces, log_events with NA job_id, and events()
+    p <- priv(fx$dl)
+    sub_rows <- p$select_rows(
+        "download_task",
+        in_vals = list(task_id = tasks$task_id)
+    )
+    expect_identical(nrow(sub_rows), n)
+    expect_identical(nrow(p$select_pieces(tasks$task_id)), 0L)
+
+    p$log_events(
+        session_id = rep(sid, n),
+        task_id = tasks$task_id,
+        event = "check",
+        message = rep(c(NA_character_, "ok"), length.out = n),
+        emit = FALSE,
+        job_id = rep(NA_character_, n)
+    )
+    ev <- fx$dl$events(session_id = sid)
+    expect_gte(nrow(ev), n)
+})
+# }}}
+
+# downloader__order_df & >500L select_pieces DuckDB byte-order parity {{{
+test_that("select_pieces(>500) and downloader__order_df match DuckDB UTF-8/ASCII byte order", {
+    fx <- downloader_test__fixture()
+    p <- priv(fx$dl)
+    conn <- p$manifest_conn
+
+    # Mix uppercase, lowercase, and >500 IDs to cross chunk_size = 500L
+    # and distinguish C/UTF-8 byte order ("B_1", "C_1", "a_1") from locale order.
+    tids <- c("B_1", "a_1", "C_1", sprintf("z_%04d", 1:510))
+    piece_rows <- data.frame(
+        piece_id = c(
+            "p_a_2",
+            "p_B_2",
+            "p_C_1",
+            "p_a_1",
+            "p_B_1",
+            sprintf("p_z_%04d", rev(seq_len(510L)))
+        ),
+        task_id = c(
+            "a_1",
+            "B_1",
+            "C_1",
+            "a_1",
+            "B_1",
+            sprintf("z_%04d", rev(seq_len(510L)))
+        ),
+        piece_index = c(1L, 1L, 0L, 0L, 0L, rep(0L, 510L)),
+        start_byte = 0,
+        end_byte = 9,
+        byte_count = 10,
+        path = "tmp.part",
+        status = "pending",
+        candidate_id = "cand-1",
+        attempts = 0L,
+        bytes_done = 0,
+        last_error = NA_character_,
+        created_at = as.POSIXct("2026-01-01 00:00:00", tz = "UTC"),
+        updated_at = as.POSIXct("2026-01-01 00:00:00", tz = "UTC"),
+        completed_at = as.POSIXct(NA_character_, tz = "UTC"),
+        stringsAsFactors = FALSE
+    )
+    ddb_append_table(conn, "download_piece", piece_rows)
+
+    sql_res <- ddb_query(
+        conn,
+        "SELECT * FROM download_piece ORDER BY task_id ASC, piece_index ASC"
+    )
+    chunk_res <- p$select_pieces(tids)
+    expect_identical(chunk_res$task_id, sql_res$task_id)
+    expect_identical(chunk_res$piece_index, sql_res$piece_index)
+    expect_identical(chunk_res$piece_id, sql_res$piece_id)
+    expect_identical(
+        chunk_res$task_id[1:5],
+        c("B_1", "B_1", "C_1", "a_1", "a_1")
+    )
+
+    # Also verify multi-column mixed ASC/DESC + NA ordering parity with DuckDB
+    mix_df <- data.frame(
+        grp = c("a", "B", NA_character_, "a", "B", NA_character_),
+        score = c(1L, 2L, 3L, 5L, NA_integer_, 1L),
+        label = c("z", "A", "b", "Z", "a", "B"),
+        stringsAsFactors = FALSE
+    )
+    ddb_write_table(conn, "order_mix_check", mix_df, overwrite = TRUE)
+    sql_mix <- ddb_query(
+        conn,
+        "SELECT * FROM order_mix_check ORDER BY grp ASC NULLS LAST, score DESC, label ASC"
+    )
+    r_mix <- downloader__order_df(
+        mix_df,
+        "grp ASC NULLS LAST, score DESC, label ASC"
+    )
+    expect_identical(r_mix, sql_mix)
+})
+# }}}
+
+# >500L empty-match schema parity {{{
+test_that("downloader__select_in_chunks preserves typed 0-row schema across >500L boundary", {
+    fx <- downloader_test__fixture()
+    p <- priv(fx$dl)
+    miss_499 <- sprintf("missing_%04d", seq_len(499L))
+    miss_510 <- sprintf("missing_%04d", seq_len(510L))
+
+    st_499 <- fx$dl$status(task_id = miss_499)
+    st_510 <- fx$dl$status(task_id = miss_510)
+    expect_identical(nrow(st_510), 0L)
+    expect_identical(st_510, st_499)
+
+    ev_499 <- fx$dl$events(task_id = miss_499)
+    ev_510 <- fx$dl$events(task_id = miss_510)
+    expect_identical(nrow(ev_510), 0L)
+    expect_identical(ev_510, ev_499)
+
+    pc_499 <- p$select_pieces(miss_499)
+    pc_510 <- p$select_pieces(miss_510)
+    expect_identical(nrow(pc_510), 0L)
+    expect_identical(pc_510, pc_499)
+
+    expect_identical(
+        p$select_jobs(job_id = miss_510),
+        p$select_jobs(job_id = miss_499)
+    )
+    expect_identical(
+        p$select_daemons(daemon_id = miss_510),
+        p$select_daemons(daemon_id = miss_499)
+    )
+    expect_identical(
+        p$queue_tasks(task_id = miss_510),
+        p$queue_tasks(task_id = miss_499)
+    )
+    expect_identical(
+        fx$dl$cancel(task_id = miss_510),
+        fx$dl$cancel(task_id = miss_499)
+    )
+})
+# }}}
+
 # vim: fdm=marker :
