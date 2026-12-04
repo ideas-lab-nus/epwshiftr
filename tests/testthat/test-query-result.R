@@ -2633,5 +2633,111 @@ test_that("live ESGF HTTP recovery downloads one bounded real file", {
 })
 # }}}
 
+# Edge cases: empty inputs, all-NA, and NA non-matching {{{
+test_that("query_result replica and plan helpers handle 0-row and NA-key edges", {
+    empty_docs <- query_result_test_file_docs()[0L, , drop = FALSE]
+    expect_identical(
+        query_result__compatible_file_groups(empty_docs),
+        integer()
+    )
+
+    na_docs <- data.table::data.table(
+        master_id = c(NA_character_, NA_character_),
+        dataset_id = c(NA_character_, NA_character_),
+        filename = c(NA_character_, NA_character_),
+        tracking_id = c(NA_character_, NA_character_),
+        version = c(NA_character_, NA_character_),
+        checksum = c(NA_character_, NA_character_),
+        checksum_type = c(NA_character_, NA_character_),
+        size = c(NA_real_, NA_real_)
+    )
+    expect_length(query_result__compatible_file_groups(na_docs), 2L)
+
+    # NA keys MUST NOT match NA keys in query_result__identity_in()
+    cands <- data.frame(
+        instance_id = c(NA_character_, "inst-1", "inst-2"),
+        master_id = c(NA_character_, "m-1", "m-2"),
+        version = c(NA_character_, "1", "1"),
+        logical_id = c(NA_character_, "drs:1", "drs:2"),
+        has_instance = c(TRUE, TRUE, TRUE),
+        has_master_version = c(TRUE, FALSE, FALSE),
+        has_logical = c(TRUE, FALSE, FALSE),
+        stringsAsFactors = FALSE
+    )
+    targs <- data.frame(
+        instance_id = c(NA_character_, "inst-2"),
+        master_id = c(NA_character_, "m-other"),
+        version = c(NA_character_, "9"),
+        logical_id = c(NA_character_, "drs:other"),
+        has_instance = c(TRUE, TRUE),
+        has_master_version = c(TRUE, FALSE),
+        has_logical = c(TRUE, FALSE),
+        stringsAsFactors = FALSE
+    )
+    expect_identical(
+        query_result__identity_in(cands, targs),
+        c(FALSE, FALSE, TRUE)
+    )
+    expect_identical(query_result__identity_in(cands[0L, ], targs), logical())
+    expect_identical(
+        query_result__identity_in(cands, targs[0L, ]),
+        rep(FALSE, 3L)
+    )
+
+    empty_res <- query_result_test_object("File", empty_docs)
+    expect_identical(
+        nrow(query_result__download_plan(empty_res, service = "HTTPServer")),
+        0L
+    )
+    expect_identical(
+        query_result__repair_urls(
+            empty_res,
+            service = "OPENDAP"
+        )$count(),
+        0L
+    )
+    expect_identical(
+        nrow(query_result__sample_service_nodes(
+            empty_res,
+            service = "OPENDAP"
+        )),
+        0L
+    )
+})
+# }}}
+
+# EsgResult$get_url empty/missing/factor type regression {{{
+test_that("EsgResult$get_url handles NULL, character(0), NA, empty string, and factor inputs", {
+    docs <- data.frame(
+        id = c("d1", "d2"),
+        url = I(list(
+            "https://a.org/1.nc|application/netcdf|HTTPServer",
+            "https://a.org/2.nc|application/netcdf|OPENDAP"
+        )),
+        stringsAsFactors = FALSE
+    )
+    er <- query_result_test_object("File", docs)
+    p <- priv(er)
+    expected <- c(NA_character_, NA_character_)
+    expect_identical(p$get_url(NULL), expected)
+    expect_identical(p$get_url(character(0)), expected)
+    expect_identical(p$get_url(NA_character_), expected)
+    expect_identical(p$get_url(""), expected)
+    expect_identical(p$get_url(c("HTTPServer", "OPENDAP")), expected)
+    expect_identical(
+        p$get_url(factor("HTTPServer")),
+        c("https://a.org/1.nc", NA_character_)
+    )
+    expect_identical(p$get_url(factor(NA_character_)), expected)
+    expect_identical(p$get_url(factor("")), expected)
+    expect_identical(p$get_url(factor(c("HTTPServer", "OPENDAP"))), expected)
+
+    empty_er <- query_result_test_object("File", docs[0L, , drop = FALSE])
+    expect_identical(priv(empty_er)$get_url(NULL), character())
+    expect_identical(priv(empty_er)$get_url(character(0)), character())
+    expect_identical(priv(empty_er)$get_url(factor("HTTPServer")), character())
+})
+# }}}
+
 # }}}
 # vim: fdm=marker :

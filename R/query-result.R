@@ -1001,41 +1001,78 @@ EsgResult <- R6::R6Class(
         # get_url
         # get_url {{{
         get_url = function(type, name = type) {
-            urls <- self$url
-            if (is.null(urls)) {
-                return(rep(NA_character_, self$count()))
+            raw <- private$get_field("url")
+            n <- self$count()
+            if (!length(raw)) {
+                return(rep(NA_character_, n))
+            }
+            if (is.factor(type)) {
+                type <- as.character(type)
+            }
+            if (
+                is.null(type) ||
+                    length(type) != 1L ||
+                    is.na(type) ||
+                    !nzchar(type)
+            ) {
+                return(rep(NA_character_, length(raw)))
             }
 
-            vapply(
-                seq_along(urls),
-                function(i) {
-                    dt_url <- urls[[i]]
-                    # nocov start
-                    if (!length(dt_url)) {
-                        return(NA_character_)
-                    }
-                    # nocov end
+            if (is.list(raw)) {
+                lens <- lengths(raw)
+                flat <- as.character(unlist(
+                    raw,
+                    recursive = FALSE,
+                    use.names = FALSE
+                ))
+            } else {
+                lens <- rep.int(1L, length(raw))
+                flat <- as.character(raw)
+            }
+            out <- rep(NA_character_, length(raw))
+            if (!length(flat)) {
+                return(out)
+            }
 
-                    res <- dt_url$url[dt_url$service == type]
-                    if (!length(res)) {
-                        return(NA_character_)
-                    }
-                    # nocov start
-                    if (length(res) > 1L) {
-                        warning(sprintf(
-                            "Multiple %s URLs found for record %d%s. Only the first is returned.",
-                            name,
-                            i,
-                            private$record_context(i)
-                        ))
-                        res <- res[[1L]]
-                    }
-                    # nocov end
-
-                    res
-                },
-                character(1L)
+            # Match only the requested service suffix directly on raw entries
+            # instead of constructing per-row data.tables via self$url.
+            row_id <- rep.int(seq_along(raw), lens)
+            suffix <- paste0("|", type)
+            cand <- collapse::whichv(
+                !is.na(flat) & endsWith(flat, suffix),
+                TRUE
             )
+            if (length(cand)) {
+                s <- strsplit(flat[cand], "|", fixed = TRUE)
+                valid <- lengths(s) == 3L
+                if (any(valid)) {
+                    s_valid <- s[valid]
+                    svc_match <- vapply(s_valid, `[[`, character(1L), 3L) ==
+                        type
+                    if (any(svc_match)) {
+                        s_hit <- s_valid[svc_match]
+                        urls_hit <- vapply(s_hit, `[[`, character(1L), 1L)
+                        rows_hit <- row_id[cand[valid][svc_match]]
+                        dup <- collapse::fduplicated(rows_hit)
+                        if (any(dup)) {
+                            for (i in collapse::funique(
+                                rows_hit[dup],
+                                sort = FALSE
+                            )) {
+                                warning(sprintf(
+                                    "Multiple %s URLs found for record %d%s. Only the first is returned.",
+                                    name,
+                                    i,
+                                    private$record_context(i)
+                                ))
+                            }
+                        }
+                        first_idx <- collapse::whichv(dup, FALSE)
+                        out[rows_hit[first_idx]] <- urls_hit[first_idx]
+                    }
+                }
+            }
+            out
         },
         # }}}
         # get_opendap_url {{{
@@ -2907,7 +2944,21 @@ EsgResultFile <- R6::R6Class(
             if (!nrow(plan)) {
                 return(plan)
             }
-            plan[, .SD[which.min(priority)], by = "logical_file_id"]
+            g <- collapse::GRP(plan$logical_file_id, sort = FALSE)
+            min_p <- collapse::fmin(
+                plan$priority,
+                g = g,
+                TRA = "fill",
+                na.rm = TRUE
+            )
+            cand <- collapse::whichv(plan$priority == min_p, TRUE)
+            pick <- cand[!collapse::fduplicated(g$group.id[cand])]
+            if (length(pick) > 1L) {
+                pick <- pick[collapse::radixorder(g$group.id[pick])]
+            }
+            data.table::as.data.table(data.table::copy(
+                collapse::ss(plan, pick, check = FALSE)
+            ))
         },
         # }}}
         # download

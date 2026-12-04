@@ -245,14 +245,37 @@ data_node_ranking__apply_http_stats <- function(
         return(out[])
     }
 
-    stats <- stats[!duplicated(stats, by = c("data_node", "service"))]
-    idx <- if ("service" %in% names(out)) {
-        match(
-            paste(out$data_node, out$service, sep = "\r"),
-            paste(stats$data_node, stats$service, sep = "\r")
+    stats <- collapse::funique(
+        stats,
+        cols = c("data_node", "service"),
+        sort = FALSE
+    )
+    idx <- rep(NA_integer_, n)
+    if ("service" %in% names(out)) {
+        out_ok <- collapse::whichv(
+            !is.na(out$data_node) & !is.na(out$service),
+            TRUE
         )
+        stat_ok <- collapse::whichv(
+            !is.na(stats$data_node) & !is.na(stats$service),
+            TRUE
+        )
+        if (length(out_ok) && length(stat_ok)) {
+            idx[out_ok] <- stat_ok[collapse::fmatch(
+                list(out$data_node[out_ok], out$service[out_ok]),
+                list(stats$data_node[stat_ok], stats$service[stat_ok]),
+                overid = 2L
+            )]
+        }
     } else {
-        match(out$data_node, stats$data_node)
+        out_ok <- collapse::whichNA(out$data_node, invert = TRUE)
+        stat_ok <- collapse::whichNA(stats$data_node, invert = TRUE)
+        if (length(out_ok) && length(stat_ok)) {
+            idx[out_ok] <- stat_ok[collapse::fmatch(
+                out$data_node[out_ok],
+                stats$data_node[stat_ok]
+            )]
+        }
     }
 
     stat_cols <- setdiff(names(stats), c("data_node", "service"))
@@ -821,66 +844,80 @@ data_node_ranking__rank_opendap_candidates <- function(
     }
 
     recent_dt <- data.table::as.data.table(recent)
-    failed_dt <- recent_dt[!is.na(recent_dt$success) & !recent_dt$success]
-    failed_file <- if (nrow(failed_dt)) {
-        ep_stats <- failed_dt[,
-            list(failed_file = .N),
-            by = c("source_key", "url")
-        ]
-        ep_idx <- match(
-            paste(candidates$source_key, candidates$url, sep = "\r"),
-            paste(ep_stats$source_key, ep_stats$url, sep = "\r")
+    failed_idx <- collapse::whichv(
+        !is.na(recent_dt$success) & !recent_dt$success,
+        TRUE
+    )
+    failed_file <- if (length(failed_idx)) {
+        g_ep <- collapse::GRP(
+            list(
+                recent_dt$source_key[failed_idx],
+                recent_dt$url[failed_idx]
+            ),
+            sort = FALSE,
+            return.order = FALSE
+        )
+        ep_idx <- collapse::fmatch(
+            list(candidates$source_key, candidates$url),
+            g_ep$groups,
+            overid = 2L
         )
         data.table::fifelse(
             is.na(ep_idx),
             0,
-            as.numeric(ep_stats$failed_file[ep_idx])
+            as.numeric(g_ep$group.sizes[ep_idx])
         )
     } else {
         numeric(nrow(candidates))
     }
 
-    data.table::set(
-        recent_dt,
-        j = ".dn_succ",
-        value = as.logical(recent_dt$success & recent_dt$native_values > 0)
+    dn_succ <- recent_dt$success %in%
+        TRUE &
+        !is.na(recent_dt$native_values) &
+        recent_dt$native_values > 0
+    dn_fail <- recent_dt$success %in% FALSE
+    g_dn <- collapse::GRP(
+        recent_dt$data_node,
+        sort = FALSE,
+        return.order = FALSE
     )
-    data.table::set(
-        recent_dt,
-        j = ".dn_fail",
-        value = as.logical(!recent_dt$success)
+    n_succ <- collapse::fsum(
+        as.integer(dn_succ),
+        g = g_dn,
+        na.rm = FALSE,
+        use.g.names = FALSE
     )
-    data.table::set(
-        recent_dt,
-        j = ".dn_spv",
-        value = data.table::fifelse(
-            recent_dt$.dn_succ,
-            (recent_dt$elapsed_seconds + recent_dt$open_seconds) /
-                recent_dt$native_values,
-            NA_real_
+    n_fail <- collapse::fsum(
+        as.integer(dn_fail),
+        g = g_dn,
+        na.rm = FALSE,
+        use.g.names = FALSE
+    )
+    node_speed <- rep(Inf, g_dn$N.groups)
+    succ_rows <- collapse::whichv(dn_succ, TRUE)
+    if (length(succ_rows)) {
+        spv <- (recent_dt$elapsed_seconds[succ_rows] +
+            recent_dt$open_seconds[succ_rows]) /
+            recent_dt$native_values[succ_rows]
+        g_succ <- collapse::GRP(
+            recent_dt$data_node[succ_rows],
+            sort = FALSE,
+            return.order = FALSE
         )
-    )
-    node_stats <- recent_dt[,
-        list(
-            n_succ = sum(.SD[[".dn_succ"]], na.rm = TRUE),
-            n_fail = sum(.SD[[".dn_fail"]], na.rm = TRUE),
-            speed = if (any(.SD[[".dn_succ"]] %in% TRUE)) {
-                stats::median(
-                    .SD[[".dn_spv"]][.SD[[".dn_succ"]] %in% TRUE],
-                    na.rm = TRUE
-                )
-            } else {
-                Inf
-            }
-        ),
-        by = "data_node"
-    ]
-    node_rate <- node_stats$n_succ /
-        pmax(1, node_stats$n_succ + node_stats$n_fail)
-    n_idx <- match(candidates$data_node, node_stats$data_node)
+        med_spv <- collapse::fmedian(
+            spv,
+            g = g_succ,
+            na.rm = TRUE,
+            use.g.names = FALSE
+        )
+        s_pos <- collapse::fmatch(g_succ$groups[[1L]], g_dn$groups[[1L]])
+        node_speed[s_pos] <- med_spv
+    }
+    node_rate <- n_succ / pmax(1, n_succ + n_fail)
+    n_idx <- collapse::fmatch(candidates$data_node, g_dn$groups[[1L]])
     prior_rate <- DATA_NODE_TELEMETRY_DEFAULTS$opendap_unobserved_prior_rate
     rate <- data.table::fifelse(is.na(n_idx), prior_rate, node_rate[n_idx])
-    speed <- data.table::fifelse(is.na(n_idx), Inf, node_stats$speed[n_idx])
+    speed <- data.table::fifelse(is.na(n_idx), Inf, node_speed[n_idx])
 
     ord <- order(failed_file, -rate, speed, candidates$priority)
     if (data.table::is.data.table(candidates)) {
@@ -1020,31 +1057,52 @@ data_node_ranking__recovery_limits <- function(
         return(limits)
     }
     recent <- data_node_ranking__recent_attempts(attempts, client, now)
-    for (node in unique(candidates$data_node)) {
-        rows <- data.table::as.data.table(recent[
-            !is.na(recent$data_node) & recent$data_node == node,
-            ,
-            drop = FALSE
-        ])
-        failed <- rows[
-            !is.na(rows$success) &
-                !rows$success &
-                !is.na(rows$error_kind) &
-                rows$error_kind == "transport"
-        ]
-        if (!nrow(failed)) {
+    rec_ok <- collapse::whichv(!is.na(recent$data_node), TRUE)
+    if (!length(rec_ok)) {
+        return(limits)
+    }
+    cand_dn <- candidates$data_node
+    cand_valid <- collapse::whichv(!is.na(cand_dn), TRUE)
+    if (!length(cand_valid)) {
+        return(limits)
+    }
+
+    # Group recent attempts once by data_node so cooldown evaluation runs at
+    # most once per observed candidate node instead of rescanning recent rows.
+    g_rec <- collapse::GRP(recent$data_node[rec_ok], sort = FALSE)
+    rec_nodes <- g_rec$groups[[1L]]
+    c_match <- collapse::fmatch(cand_dn[cand_valid], rec_nodes)
+    matched_pos <- collapse::whichNA(c_match, invert = TRUE)
+    if (!length(matched_pos)) {
+        return(limits)
+    }
+
+    rec_splits <- collapse::gsplit(rec_ok, g_rec, use.g.names = FALSE)
+    is_tfail <- !is.na(recent$success) &
+        !recent$success &
+        !is.na(recent$error_kind) &
+        recent$error_kind == "transport"
+    capped_nodes <- logical(length(rec_nodes))
+    for (gk in collapse::funique(c_match[matched_pos], sort = FALSE)) {
+        r_idx <- rec_splits[[gk]]
+        f_idx <- r_idx[is_tfail[r_idx]]
+        if (!length(f_idx)) {
             next
         }
-        latest <- max(failed$observed_at)
+        latest <- max(recent$observed_at[f_idx])
         deadline <- data_node_ranking__cooldown_deadline(
-            rows,
+            collapse::ss(recent, r_idx, check = FALSE),
             seconds,
             node = TRUE,
             now = latest
         )
         if (deadline > 0) {
-            limits[candidates$data_node == node] <- 1L
+            capped_nodes[[gk]] <- TRUE
         }
+    }
+    hit <- cand_valid[matched_pos[capped_nodes[c_match[matched_pos]]]]
+    if (length(hit)) {
+        limits[hit] <- 1L
     }
     limits
 }

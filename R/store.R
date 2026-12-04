@@ -2070,27 +2070,32 @@ EsgStore <- R6::R6Class(
         delete_by_key = function(table, key, values) {
             checkmate::assert_string(table)
             checkmate::assert_string(key)
-            values <- unique(as.character(values))
+            values <- collapse::funique(as.character(values), sort = FALSE)
             values <- values[!is.na(values)]
-            if (!length(values)) {
+            n <- length(values)
+            if (!n) {
                 return(invisible(NULL))
             }
 
             q_table <- ddb_ident(private$conn, table)
             q_key <- ddb_ident(private$conn, key)
-            q_values <- paste(
-                ddb_literal(private$conn, values),
-                collapse = ", "
-            )
-            ddb_exec(
-                private$conn,
-                sprintf(
-                    "DELETE FROM %s WHERE %s IN (%s)",
-                    q_table,
-                    q_key,
-                    q_values
+            chunk_size <- 2000L
+            for (start in seq.int(1L, n, by = chunk_size)) {
+                end <- min(start + chunk_size - 1L, n)
+                q_values <- paste(
+                    ddb_literal(private$conn, values[start:end]),
+                    collapse = ", "
                 )
-            )
+                ddb_exec(
+                    private$conn,
+                    sprintf(
+                        "DELETE FROM %s WHERE %s IN (%s)",
+                        q_table,
+                        q_key,
+                        q_values
+                    )
+                )
+            }
             invisible(NULL)
         },
         # }}}
@@ -2628,10 +2633,18 @@ store__version_rank <- function(x) {
 
 # store__match_chr {{{
 store__match_chr <- function(values, keys) {
-    if (!length(values)) {
+    nm <- names(values)
+    if (!length(values) || is.null(nm)) {
         return(rep(NA_character_, length(keys)))
     }
-    out <- unname(values[as.character(keys)])
+    k_chr <- as.character(keys)
+    idx <- rep(NA_integer_, length(k_chr))
+    k_ok <- collapse::whichNA(k_chr, invert = TRUE)
+    nm_ok <- collapse::whichNA(nm, invert = TRUE)
+    if (length(k_ok) && length(nm_ok)) {
+        idx[k_ok] <- nm_ok[collapse::fmatch(k_chr[k_ok], nm[nm_ok])]
+    }
+    out <- unname(values[idx])
     out[is.na(out)] <- NA_character_
     as.character(out)
 }
@@ -2639,10 +2652,18 @@ store__match_chr <- function(values, keys) {
 
 # store__match_time {{{
 store__match_time <- function(values, keys, default) {
-    if (!length(values)) {
+    nm <- names(values)
+    if (!length(values) || is.null(nm)) {
         return(rep(default, length(keys)))
     }
-    out <- unname(values[as.character(keys)])
+    k_chr <- as.character(keys)
+    idx <- rep(NA_integer_, length(k_chr))
+    k_ok <- collapse::whichNA(k_chr, invert = TRUE)
+    nm_ok <- collapse::whichNA(nm, invert = TRUE)
+    if (length(k_ok) && length(nm_ok)) {
+        idx[k_ok] <- nm_ok[collapse::fmatch(k_chr[k_ok], nm[nm_ok])]
+    }
+    out <- unname(values[idx])
     out[is.na(out)] <- default
     out
 }
@@ -2706,86 +2727,116 @@ store__file_table <- function(files) {
 # with the filename so separate native time slices cannot share one store key.
 # store__file_keys {{{
 store__file_keys <- function(dt) {
-    if (!nrow(dt)) {
+    n <- nrow(dt)
+    if (!n) {
         return(character())
     }
 
-    vapply(
-        seq_len(nrow(dt)),
-        function(i) {
-            master_id <- store__cell(dt, "master_id", i)
-            dataset_id <- store__cell(dt, "dataset_id", i)
-            dataset_master <- sub(
-                "\\.v[0-9]+$",
-                "",
-                sub("\\|.*$", "", dataset_id)
+    master_id <- store__col(dt, "master_id", n)
+    dataset_id <- store__col(dt, "dataset_id", n)
+    filename_raw <- store__col(dt, "filename", n)
+    title <- store__col(dt, "title", n)
+    tracking_id <- store__col(dt, "tracking_id", n)
+    checksum <- store__col(dt, "checksum", n)
+    size <- store__col(dt, "size", n)
+    id <- store__col(dt, "id", n)
+    esgf_id <- store__col(dt, "esgf_id", n)
+    file_key <- store__col(dt, "file_key", n)
+
+    # Some ESGF bridges return the dataset's master_id on every File record.
+    # Qualify with filename (or title fallback) only in that case; checksum tier
+    # below retains raw filename without title fallback.
+    dataset_master <- sub("\\.v[0-9]+$", "", sub("\\|.*$", "", dataset_id))
+    needs_qual <- !is.na(master_id) &
+        nzchar(master_id) &
+        !is.na(dataset_master) &
+        master_id == dataset_master
+    if (any(needs_qual)) {
+        q_idx <- collapse::whichv(needs_qual, TRUE)
+        q_fn <- filename_raw[q_idx]
+        q_title <- title[q_idx]
+        qual_name <- data.table::fifelse(
+            !is.na(q_fn) & nzchar(q_fn),
+            q_fn,
+            q_title
+        )
+        master_id[q_idx] <- data.table::fifelse(
+            !is.na(qual_name) & nzchar(qual_name),
+            paste0(master_id[q_idx], ".", qual_name),
+            NA_character_
+        )
+    }
+
+    out <- rep(NA_character_, n)
+    m1 <- collapse::whichv(!is.na(master_id) & nzchar(master_id), TRUE)
+    if (length(m1)) {
+        out[m1] <- paste0("master:", master_id[m1])
+    }
+
+    rem <- collapse::whichNA(out)
+    if (length(rem)) {
+        m2 <- rem[!is.na(tracking_id[rem]) & nzchar(tracking_id[rem])]
+        if (length(m2)) {
+            out[m2] <- paste0("tracking:", tracking_id[m2])
+        }
+    }
+
+    rem <- collapse::whichNA(out)
+    if (length(rem)) {
+        m3 <- rem[
+            !is.na(checksum[rem]) &
+                nzchar(checksum[rem]) &
+                !is.na(filename_raw[rem]) &
+                nzchar(filename_raw[rem])
+        ]
+        if (length(m3)) {
+            out[m3] <- paste(
+                "checksum",
+                checksum[m3],
+                size[m3],
+                filename_raw[m3],
+                sep = ":"
             )
-            if (
-                !is.na(master_id) &&
-                    nzchar(master_id) &&
-                    identical(master_id, dataset_master)
-            ) {
-                # Some ESGF bridges return the dataset's master_id on every
-                # File record. Keep the raw metadata, but restore file scope
-                # for storage. Without a filename, use the existing fallbacks.
-                filename <- store__cell(dt, "filename", i)
-                if (is.na(filename) || !nzchar(filename)) {
-                    filename <- store__cell(dt, "title", i)
-                }
-                master_id <- if (!is.na(filename) && nzchar(filename)) {
-                    paste0(master_id, ".", filename)
-                } else {
-                    NA_character_
-                }
-            }
-            if (!is.na(master_id) && nzchar(master_id)) {
-                return(paste0("master:", master_id))
-            }
+        }
+    }
 
-            tracking_id <- store__cell(dt, "tracking_id", i)
-            if (!is.na(tracking_id) && nzchar(tracking_id)) {
-                return(paste0("tracking:", tracking_id))
-            }
+    rem <- collapse::whichNA(out)
+    if (length(rem)) {
+        id_val <- data.table::fifelse(
+            !is.na(id[rem]) & nzchar(id[rem]),
+            id[rem],
+            esgf_id[rem]
+        )
+        ok4 <- !is.na(id_val) & nzchar(id_val)
+        if (any(ok4)) {
+            out[rem[ok4]] <- paste0("id:", id_val[ok4])
+        }
+    }
 
-            checksum <- store__cell(dt, "checksum", i)
-            size <- store__cell(dt, "size", i)
-            filename <- store__cell(dt, "filename", i)
-            if (
-                !is.na(checksum) &&
-                    nzchar(checksum) &&
-                    !is.na(filename) &&
-                    nzchar(filename)
-            ) {
-                return(paste("checksum", checksum, size, filename, sep = ":"))
-            }
+    rem <- collapse::whichNA(out)
+    if (length(rem)) {
+        m5 <- rem[!is.na(file_key[rem]) & nzchar(file_key[rem])]
+        if (length(m5)) {
+            out[m5] <- paste0("file-key:", file_key[m5])
+        }
+    }
 
-            id <- store__cell(dt, "id", i)
-            if (is.na(id) || !nzchar(id)) {
-                id <- store__cell(dt, "esgf_id", i)
-            }
-            if (!is.na(id) && nzchar(id)) {
-                return(paste0("id:", id))
-            }
-
-            file_key <- store__cell(dt, "file_key", i)
-            if (!is.na(file_key) && nzchar(file_key)) {
-                return(paste0("file-key:", file_key))
-            }
-
-            pieces <- c(
-                store__cell(dt, "url_opendap", i),
-                store__cell(dt, "url_download", i),
-                store__cell(dt, "title", i)
-            )
+    rem <- collapse::whichNA(out)
+    if (length(rem)) {
+        url_opendap <- store__col(dt, "url_opendap", n)
+        url_download <- store__col(dt, "url_download", n)
+        for (i in rem) {
+            pieces <- c(url_opendap[[i]], url_download[[i]], title[[i]])
             if (all(is.na(pieces) | !nzchar(pieces))) {
                 cli::cli_abort(
                     "Cannot create a stable file key because file record {i} has no master ID, tracking ID, checksum, ID, URL, or title."
                 )
             }
-            paste0("fallback:", store__hash(pieces))
-        },
-        character(1L)
-    )
+            out[[i]] <- paste0("fallback:", store__hash(pieces))
+        }
+    }
+
+    out
 }
 # }}}
 
@@ -2826,8 +2877,11 @@ store__logical_file_id <- function(catalog) {
     use_drs <- !is.na(drs) & nzchar(drs)
     identity <- rep(NA_character_, nrow(catalog))
     identity[use_drs] <- paste0("drs:", drs[use_drs])
-    if (any(!use_drs)) {
-        identity[!use_drs] <- store__file_keys(catalog[!use_drs])
+    non_drs <- collapse::whichv(use_drs, FALSE)
+    if (length(non_drs)) {
+        identity[non_drs] <- store__file_keys(
+            collapse::ss(catalog, non_drs, check = FALSE)
+        )
     }
     identity
 }

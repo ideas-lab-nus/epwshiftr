@@ -59,9 +59,14 @@ query_result__download_plan <- function(
         check_throughput = NA_real_,
         check_cached = FALSE
     )
-    plan <- plan[!is.na(url) & nzchar(url)]
-    if (!nrow(plan)) {
-        return(plan)
+    keep_idx <- collapse::whichv(!is.na(plan$url) & nzchar(plan$url), TRUE)
+    if (!length(keep_idx)) {
+        return(plan[0L])
+    }
+    if (length(keep_idx) < nrow(plan)) {
+        plan <- data.table::as.data.table(data.table::copy(
+            collapse::ss(plan, keep_idx, check = FALSE)
+        ))
     }
     checks <- NULL
     if (check) {

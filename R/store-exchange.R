@@ -76,20 +76,48 @@ store_exchange__assert_no_local_cache <- function(dt, message) {
 
 # Select exact identifiers through bound SQL literals, preserving empty schemas.
 store_exchange__rows <- function(conn, table, column, ids) {
-    predicate <- if (length(ids)) {
-        paste0(
-            ddb_ident(conn, column),
-            " IN (",
-            paste(ddb_literal(conn, ids), collapse = ","),
-            ")"
-        )
-    } else {
-        "FALSE"
+    q_table <- ddb_ident(conn, table)
+    q_col <- ddb_ident(conn, column)
+    ids <- collapse::funique(ids[!is.na(ids)], sort = FALSE)
+    n <- length(ids)
+    if (!n) {
+        return(data.table::as.data.table(ddb_query(
+            conn,
+            paste0("SELECT * FROM ", q_table, " WHERE FALSE")
+        )))
     }
-    data.table::as.data.table(ddb_query(
-        conn,
-        paste0("SELECT * FROM ", ddb_ident(conn, table), " WHERE ", predicate)
-    ))
+    chunk_size <- 2000L
+    if (n <= chunk_size) {
+        return(data.table::as.data.table(ddb_query(
+            conn,
+            paste0(
+                "SELECT * FROM ",
+                q_table,
+                " WHERE ",
+                q_col,
+                " IN (",
+                paste(ddb_literal(conn, ids), collapse = ","),
+                ")"
+            )
+        )))
+    }
+    starts <- seq.int(1L, n, by = chunk_size)
+    chunks <- lapply(starts, function(s) {
+        e <- min(s + chunk_size - 1L, n)
+        ddb_query(
+            conn,
+            paste0(
+                "SELECT * FROM ",
+                q_table,
+                " WHERE ",
+                q_col,
+                " IN (",
+                paste(ddb_literal(conn, ids[s:e]), collapse = ","),
+                ")"
+            )
+        )
+    })
+    data.table::rbindlist(chunks, use.names = TRUE)
 }
 
 # Encode timestamps as numeric seconds explicitly. The destination's own schema,
@@ -413,86 +441,213 @@ store_exchange__import <- function(
             )
         }
         artifact_paths <- artifact_paths[artifacts$artifact_id]
+        n_art <- nrow(artifacts)
         # Validate every byte before starting the manifest transaction. Failed or
         # lagging Drive transfers leave the destination entirely untouched.
-        result_idx_by_artifact <- split(
-            seq_len(nrow(results)),
-            results$artifact_id
-        )
-        plan_pos <- stats::setNames(seq_len(nrow(plans)), plans$plan_id)
-        for (i in seq_len(nrow(artifacts))) {
-            a <- artifacts[i]
-            f <- artifact_paths[[i]]
-            store_rel_path(f, root = private$store_path)
-            if (
-                !file.exists(f) ||
-                    file.info(f)$size != a$size ||
-                    store_hash_file(f, a$checksum_type) != a$checksum
-            ) {
-                cli::cli_abort(
-                    "An extraction artifact is missing or has changed.",
-                    class = "epwshiftr_store_receipt_bytes_unavailable"
-                )
-            }
-            linked_idx <- result_idx_by_artifact[[a$artifact_id]]
-            if (length(linked_idx) != 1L) {
-                cli::cli_abort(
-                    "An extraction artifact must belong to exactly one result."
-                )
-            }
-            linked <- results[linked_idx]
-            # Verify the Parquet's own identifiers and coverage in one scan
-            # rather than trusting its path or reading the file twice.
-            summary <- ddb_query(
-                private$conn,
-                paste0(
-                    "SELECT plan_id,file_key,query_id,site_id,variable_id,",
-                    "COUNT(*) AS row_count,",
-                    "COUNT(DISTINCT time) AS unique_time_count,",
-                    "MIN(time) AS time_min,",
-                    "MAX(time) AS time_max,",
-                    "MIN(year) AS first_year,",
-                    "MAX(year) AS last_year ",
-                    "FROM read_parquet(",
-                    ddb_literal(private$conn, f),
-                    ") GROUP BY plan_id,file_key,query_id,site_id,variable_id"
-                )
+        if (n_art > 0L) {
+            res_grp <- collapse::GRP(results$artifact_id, sort = FALSE)
+            res_splits <- collapse::gsplit(
+                seq_len(nrow(results)),
+                res_grp,
+                use.g.names = FALSE
             )
-            expected <- plans[unname(plan_pos[linked$plan_id])]
-            store_exchange__identity(
-                data.table::as.data.table(summary[,
-                    c(
-                        "plan_id",
-                        "file_key",
-                        "query_id",
-                        "site_id",
-                        "variable_id"
-                    ),
-                    drop = FALSE
-                ]),
-                expected,
-                c("plan_id", "file_key", "query_id", "site_id", "variable_id"),
-                "plan_id"
+            art_res_pos <- collapse::fmatch(
+                artifacts$artifact_id,
+                res_grp$groups[[1L]]
             )
-            if (
-                nrow(summary) != 1L ||
-                    summary$row_count != linked$row_count ||
-                    summary$unique_time_count != linked$unique_time_count ||
-                    !identical(
-                        as.double(summary$time_min),
-                        as.double(linked$time_min)
-                    ) ||
-                    !identical(
-                        as.double(summary$time_max),
-                        as.double(linked$time_max)
-                    ) ||
-                    summary$first_year != linked$year ||
-                    summary$last_year != linked$year
-            ) {
-                cli::cli_abort(
-                    "Extraction Parquet coverage disagrees with its receipt."
+            plan_pos <- collapse::fmatch(results$plan_id, plans$plan_id)
+
+            rel_paths <- vapply(
+                artifact_paths,
+                store_rel_path,
+                character(1L),
+                root = private$store_path,
+                USE.NAMES = FALSE
+            )
+            art_exists <- file.exists(artifact_paths)
+            art_sizes <- rep(NA_real_, n_art)
+            if (any(art_exists)) {
+                art_sizes[art_exists] <- as.numeric(
+                    file.info(
+                        artifact_paths[art_exists],
+                        extra_cols = FALSE
+                    )$size
                 )
             }
+
+            linked_indices <- integer(n_art)
+            for (i in seq_len(n_art)) {
+                if (
+                    !art_exists[[i]] ||
+                        is.na(art_sizes[[i]]) ||
+                        art_sizes[[i]] != as.numeric(artifacts$size[[i]]) ||
+                        store_hash_file(
+                            artifact_paths[[i]],
+                            artifacts$checksum_type[[i]]
+                        ) !=
+                            artifacts$checksum[[i]]
+                ) {
+                    cli::cli_abort(
+                        "An extraction artifact is missing or has changed.",
+                        class = "epwshiftr_store_receipt_bytes_unavailable"
+                    )
+                }
+                ap <- art_res_pos[[i]]
+                linked_idx <- if (is.na(ap)) integer() else res_splits[[ap]]
+                if (length(linked_idx) != 1L) {
+                    cli::cli_abort(
+                        "An extraction artifact must belong to exactly one result."
+                    )
+                }
+                linked_indices[[i]] <- linked_idx
+            }
+
+            # Batch Parquet coverage verification across unique artifact paths
+            # using DuckDB filename = true, falling back if any Parquet already
+            # declares a user column named `filename`.
+            unique_paths <- collapse::funique(
+                unname(artifact_paths),
+                sort = FALSE
+            )
+            scan_parquet_batch <- function(paths_chunk) {
+                path_lits <- paste(
+                    ddb_literal(private$conn, paths_chunk),
+                    collapse = ","
+                )
+                has_filename_col <- tryCatch(
+                    {
+                        sc <- ddb_query(
+                            private$conn,
+                            sprintf(
+                                "SELECT name FROM parquet_schema([%s]) WHERE name = 'filename' LIMIT 1",
+                                path_lits
+                            )
+                        )
+                        nrow(sc) > 0L
+                    },
+                    error = function(e) TRUE
+                )
+                if (has_filename_col) {
+                    parts <- lapply(paths_chunk, function(p) {
+                        df <- ddb_query(
+                            private$conn,
+                            paste0(
+                                "SELECT plan_id,file_key,query_id,site_id,variable_id,",
+                                "COUNT(*) AS row_count,",
+                                "COUNT(DISTINCT time) AS unique_time_count,",
+                                "MIN(time) AS time_min,",
+                                "MAX(time) AS time_max,",
+                                "MIN(year) AS first_year,",
+                                "MAX(year) AS last_year ",
+                                "FROM read_parquet(",
+                                ddb_literal(private$conn, p),
+                                ") GROUP BY plan_id,file_key,query_id,site_id,variable_id"
+                            )
+                        )
+                        df[["__source_file"]] <- rep(p, nrow(df))
+                        df
+                    })
+                    return(data.table::rbindlist(
+                        parts,
+                        use.names = TRUE,
+                        fill = TRUE
+                    ))
+                }
+                data.table::as.data.table(ddb_query(
+                    private$conn,
+                    paste0(
+                        "SELECT filename AS __source_file,",
+                        "plan_id,file_key,query_id,site_id,variable_id,",
+                        "COUNT(*) AS row_count,",
+                        "COUNT(DISTINCT time) AS unique_time_count,",
+                        "MIN(time) AS time_min,",
+                        "MAX(time) AS time_max,",
+                        "MIN(year) AS first_year,",
+                        "MAX(year) AS last_year ",
+                        "FROM read_parquet([",
+                        path_lits,
+                        "], filename = true, union_by_name = true) ",
+                        "GROUP BY filename,plan_id,file_key,query_id,site_id,variable_id"
+                    )
+                ))
+            }
+            n_up <- length(unique_paths)
+            summaries <- if (n_up <= 1000L) {
+                scan_parquet_batch(unique_paths)
+            } else {
+                data.table::rbindlist(
+                    lapply(seq.int(1L, n_up, by = 1000L), function(s) {
+                        scan_parquet_batch(unique_paths[
+                            s:min(s + 999L, n_up)
+                        ])
+                    }),
+                    use.names = TRUE,
+                    fill = TRUE
+                )
+            }
+            sum_splits <- list()
+            sum_pos <- rep(NA_integer_, n_art)
+            if (nrow(summaries)) {
+                g_sum <- collapse::GRP(
+                    summaries[["__source_file"]],
+                    sort = FALSE
+                )
+                sum_splits <- collapse::gsplit(
+                    seq_len(nrow(summaries)),
+                    g_sum,
+                    use.g.names = FALSE
+                )
+                sum_pos <- collapse::fmatch(
+                    unname(artifact_paths),
+                    g_sum$groups[[1L]]
+                )
+            }
+
+            id_cols <- c(
+                "plan_id",
+                "file_key",
+                "query_id",
+                "site_id",
+                "variable_id"
+            )
+            for (i in seq_len(n_art)) {
+                linked_idx <- linked_indices[[i]]
+                sp <- sum_pos[[i]]
+                summary <- if (is.na(sp)) {
+                    summaries[0L]
+                } else {
+                    collapse::ss(summaries, sum_splits[[sp]], check = FALSE)
+                }
+                expected <- plans[plan_pos[[linked_idx]]]
+                store_exchange__identity(
+                    collapse::ss(summary, j = id_cols, check = FALSE),
+                    expected,
+                    id_cols,
+                    "plan_id"
+                )
+                if (
+                    nrow(summary) != 1L ||
+                        summary$row_count != results$row_count[[linked_idx]] ||
+                        summary$unique_time_count !=
+                            results$unique_time_count[[linked_idx]] ||
+                        !identical(
+                            as.double(summary$time_min),
+                            as.double(results$time_min[[linked_idx]])
+                        ) ||
+                        !identical(
+                            as.double(summary$time_max),
+                            as.double(results$time_max[[linked_idx]])
+                        ) ||
+                        summary$first_year != results$year[[linked_idx]] ||
+                        summary$last_year != results$year[[linked_idx]]
+                ) {
+                    cli::cli_abort(
+                        "Extraction Parquet coverage disagrees with its receipt."
+                    )
+                }
+            }
+        } else {
+            rel_paths <- character()
         }
         # Exact result coverage above already restricts results to done plans.
         # Grid sources are optional, but every supplied row must belong to one.
@@ -524,32 +679,101 @@ store_exchange__import <- function(
             store_exchange__rows(private$conn, tbl, col, ids)
         }
         reused <- local$plan_id[local$status %in% c("done", "empty")]
-        for (id in reused) {
-            old <- fetch("extraction_result", "plan_id", id)
-            incoming <- results[results$plan_id == id]
-            old_artifacts <- fetch("artifact", "artifact_id", old$artifact_id)
-            expected_hash <- artifacts$checksum[match(
-                incoming$artifact_id,
-                artifacts$artifact_id
-            )]
-            if (
-                !identical(
-                    local$status[match(id, local$plan_id)],
-                    plans$status[match(id, plans$plan_id)]
-                ) ||
-                    !identical(
-                        sort(old_artifacts$checksum),
-                        sort(expected_hash)
-                    )
-            ) {
-                cli::cli_abort(
-                    "Existing completed extraction conflicts with the receipt.",
-                    class = "epwshiftr_store_extract_conflict"
+        if (length(reused)) {
+            old_results_all <- fetch("extraction_result", "plan_id", reused)
+            old_art_ids_unique <- if (nrow(old_results_all)) {
+                collapse::funique(old_results_all$artifact_id, sort = FALSE)
+            } else {
+                character()
+            }
+            old_artifacts_all <- fetch(
+                "artifact",
+                "artifact_id",
+                old_art_ids_unique
+            )
+            valid_all <- if (nrow(old_artifacts_all)) {
+                store$validate(collapse::funique(
+                    old_artifacts_all$artifact_id,
+                    sort = FALSE
+                ))
+            } else {
+                data.table::data.table(
+                    artifact_id = character(),
+                    exists = logical(),
+                    size_ok = logical(),
+                    checksum_ok = logical()
                 )
             }
-            valid <- store$validate(old_artifacts$artifact_id)
-            if (!all(valid$exists & valid$size_ok & valid$checksum_ok)) {
-                cli::cli_abort("Existing extraction is no longer valid.")
+            old_res_splits <- list()
+            old_res_keys <- character()
+            if (nrow(old_results_all)) {
+                g_old <- collapse::GRP(old_results_all$plan_id, sort = FALSE)
+                old_res_splits <- collapse::gsplit(
+                    seq_len(nrow(old_results_all)),
+                    g_old,
+                    use.g.names = FALSE
+                )
+                old_res_keys <- g_old$groups[[1L]]
+            }
+            inc_res_splits <- list()
+            inc_res_keys <- character()
+            if (nrow(results)) {
+                g_inc <- collapse::GRP(results$plan_id, sort = FALSE)
+                inc_res_splits <- collapse::gsplit(
+                    seq_len(nrow(results)),
+                    g_inc,
+                    use.g.names = FALSE
+                )
+                inc_res_keys <- g_inc$groups[[1L]]
+            }
+            reused_old_pos <- collapse::fmatch(reused, old_res_keys)
+            reused_inc_pos <- collapse::fmatch(reused, inc_res_keys)
+            reused_loc_pos <- collapse::fmatch(reused, local$plan_id)
+            reused_pln_pos <- collapse::fmatch(reused, plans$plan_id)
+            inc_art_pos <- collapse::fmatch(
+                results$artifact_id,
+                artifacts$artifact_id
+            )
+            old_art_tbl_pos <- collapse::fmatch(
+                old_artifacts_all$artifact_id,
+                valid_all$artifact_id
+            )
+            old_art_ok <- valid_all$exists[old_art_tbl_pos] &
+                valid_all$size_ok[old_art_tbl_pos] &
+                valid_all$checksum_ok[old_art_tbl_pos]
+
+            for (k in seq_along(reused)) {
+                op <- reused_old_pos[[k]]
+                old_idx <- if (is.na(op)) integer() else old_res_splits[[op]]
+                ip <- reused_inc_pos[[k]]
+                inc_idx <- if (is.na(ip)) integer() else inc_res_splits[[ip]]
+                old_art_ids <- collapse::funique(
+                    old_results_all$artifact_id[old_idx],
+                    sort = FALSE
+                )
+                oa_idx <- collapse::na_rm(collapse::fmatch(
+                    old_art_ids,
+                    old_artifacts_all$artifact_id
+                ))
+                expected_hash <- artifacts$checksum[inc_art_pos[inc_idx]]
+                if (
+                    !identical(
+                        local$status[reused_loc_pos[[k]]],
+                        plans$status[reused_pln_pos[[k]]]
+                    ) ||
+                        !identical(
+                            sort(old_artifacts_all$checksum[oa_idx]),
+                            sort(expected_hash)
+                        )
+                ) {
+                    cli::cli_abort(
+                        "Existing completed extraction conflicts with the receipt.",
+                        class = "epwshiftr_store_extract_conflict"
+                    )
+                }
+                if (length(oa_idx) && !all(old_art_ok[oa_idx])) {
+                    cli::cli_abort("Existing extraction is no longer valid.")
+                }
             }
         }
         pending <- setdiff(plans$plan_id, reused)
@@ -570,38 +794,106 @@ store_exchange__import <- function(
                 class = "epwshiftr_store_extract_conflict"
             )
         }
-        inserted <- results[results$plan_id %in% pending]
+        ins_idx <- results$plan_id %iin% pending
+        inserted <- if (length(ins_idx)) {
+            data.table::as.data.table(data.table::copy(
+                collapse::ss(results, ins_idx, check = FALSE)
+            ))
+        } else {
+            results[0L]
+        }
         grid <- data$extraction_grid_source
-        incoming <- plans[match(pending, plans$plan_id)]
+        grid_idx <- grid$plan_id %iin% pending
+        grid_pending <- if (length(grid_idx)) {
+            collapse::ss(grid, grid_idx, check = FALSE)
+        } else {
+            grid[0L]
+        }
+        pend_loc <- collapse::fmatch(pending, local$plan_id)
+        pend_pln <- collapse::fmatch(pending, plans$plan_id)
+        incoming <- collapse::ss(plans, pend_pln, check = FALSE)
         private$publish_extract(
-            local[match(pending, local$plan_id)],
+            collapse::ss(local, pend_loc, check = FALSE),
             status = incoming$status,
             available_time_count = incoming$available_time_count,
             prepare = {
-                # Use local artifact IDs and paths for the pending plans. A
-                # receipt can reference one artifact from several result rows.
+                # Batch artifact registration in one replace_rows call inside
+                # the active publication transaction.
+                reg_idx <- collapse::whichv(
+                    artifacts$artifact_id %in% inserted$artifact_id,
+                    TRUE
+                )
                 new_ids <- character(nrow(artifacts))
-                for (i in which(
-                    artifacts$artifact_id %in% inserted$artifact_id
-                )) {
-                    a <- artifacts[i]
-                    new_ids[[i]] <- store$register_artifact(
-                        "extract",
-                        artifact_paths[[i]],
-                        role = a$role,
-                        project = a$project,
-                        checksum = a$checksum,
-                        checksum_type = a$checksum_type,
-                        size = a$size,
-                        query_id = a$query_id,
-                        file_key = a$file_key,
-                        metadata = list(
-                            extraction_receipt_sha256 = checksum,
-                            original_artifact_id = a$artifact_id
-                        )
+                if (length(reg_idx)) {
+                    now_reg <- store__now()
+                    art_rel <- rel_paths[reg_idx]
+                    art_csum <- artifacts$checksum[reg_idx]
+                    art_fk <- artifacts$file_key[reg_idx]
+                    art_orig <- artifacts$artifact_id[reg_idx]
+                    new_art_ids <- vapply(
+                        seq_along(reg_idx),
+                        function(j) {
+                            store__hash(
+                                "extract",
+                                art_rel[[j]],
+                                art_csum[[j]],
+                                art_fk[[j]],
+                                NULL,
+                                NULL
+                            )
+                        },
+                        character(1L)
                     )
+                    new_ids[reg_idx] <- new_art_ids
+                    meta_jsons <- vapply(
+                        art_orig,
+                        function(oid) {
+                            as.character(jsonlite::toJSON(
+                                list(
+                                    extraction_receipt_sha256 = checksum,
+                                    original_artifact_id = oid
+                                ),
+                                auto_unbox = TRUE,
+                                null = "null"
+                            ))
+                        },
+                        character(1L)
+                    )
+                    artifact_df <- data.frame(
+                        artifact_id = new_art_ids,
+                        kind = rep("extract", length(reg_idx)),
+                        role = as.character(artifacts$role[reg_idx]),
+                        project = as.character(artifacts$project[reg_idx]),
+                        relative_path = art_rel,
+                        checksum = as.character(art_csum),
+                        checksum_type = as.character(
+                            artifacts$checksum_type[reg_idx]
+                        ),
+                        size = as.numeric(artifacts$size[reg_idx]),
+                        status = rep("available", length(reg_idx)),
+                        query_id = as.character(artifacts$query_id[reg_idx]),
+                        file_key = as.character(art_fk),
+                        dict_id = rep(NA_character_, length(reg_idx)),
+                        source_url = rep(NA_character_, length(reg_idx)),
+                        source_repo = rep(NA_character_, length(reg_idx)),
+                        source_tag = rep(NA_character_, length(reg_idx)),
+                        source_commit = rep(NA_character_, length(reg_idx)),
+                        metadata_json = meta_jsons,
+                        created_at = rep(now_reg, length(reg_idx)),
+                        updated_at = rep(now_reg, length(reg_idx)),
+                        stringsAsFactors = FALSE
+                    )
+                    artifact_df <- artifact_df[
+                        !duplicated(artifact_df$artifact_id, fromLast = TRUE),
+                        ,
+                        drop = FALSE
+                    ]
+                    private$replace_rows("artifact", artifact_df, "artifact_id")
                 }
-                index <- match(inserted$artifact_id, artifacts$artifact_id)
+                index <- collapse::fmatch(
+                    inserted$artifact_id,
+                    artifacts$artifact_id
+                )
                 data.table::set(
                     inserted,
                     j = "artifact_id",
@@ -610,17 +902,11 @@ store_exchange__import <- function(
                 data.table::set(
                     inserted,
                     j = "output_path",
-                    value = vapply(
-                        artifact_paths[index],
-                        store_rel_path,
-                        character(1L),
-                        root = private$store_path,
-                        USE.NAMES = FALSE
-                    )
+                    value = rel_paths[index]
                 )
                 list(
                     results = inserted,
-                    grid_sources = grid[grid$plan_id %in% pending]
+                    grid_sources = grid_pending
                 )
             }
         )
@@ -743,20 +1029,28 @@ store_exchange__validate_plans <- function(plans, files, queries, links) {
     ) {
         cli::cli_abort("Plan receipt relationships or coordinates are invalid.")
     }
+    p_qid <- plans$query_id
+    p_fkey <- plans$file_key
+    p_site <- plans$site_id
+    p_var <- plans$variable_id
+    p_lon <- plans$lon
+    p_lat <- plans$lat
+    p_meth <- plans$method
+    p_t0 <- plans$time_start
+    p_t1 <- plans$time_stop
     ids <- vapply(
         seq_len(nrow(plans)),
         function(i) {
-            p <- plans[i]
             store__hash(
-                p$query_id,
-                p$file_key,
-                p$site_id,
-                p$variable_id,
-                p$lon,
-                p$lat,
-                p$method,
-                p$time_start,
-                p$time_stop
+                p_qid[[i]],
+                p_fkey[[i]],
+                p_site[[i]],
+                p_var[[i]],
+                p_lon[[i]],
+                p_lat[[i]],
+                p_meth[[i]],
+                p_t0[[i]],
+                p_t1[[i]]
             )
         },
         character(1L)
@@ -866,10 +1160,10 @@ store_exchange__import_plans <- function(
                 key,
                 incoming[[key]]
             )
-            same <- incoming[incoming[[key]] %in% existing[[table]][[key]]]
-            if (nrow(same)) {
+            same_idx <- incoming[[key]] %iin% existing[[table]][[key]]
+            if (length(same_idx)) {
                 store_exchange__identity(
-                    same,
+                    collapse::ss(incoming, same_idx, check = FALSE),
                     existing[[table]],
                     columns[[table]],
                     key
@@ -908,11 +1202,20 @@ store_exchange__import_plans <- function(
             },
             add = TRUE
         )
+        prior_pos <- collapse::fmatch(
+            queries$query_id,
+            existing$query_run$query_id
+        )
+        rel_query_files <- character(nrow(queries))
         for (i in seq_len(nrow(queries))) {
             id <- queries$query_id[[i]]
-            prior <- existing$query_run[existing$query_run$query_id == id]
-            dest <- if (nrow(prior)) {
-                store_abs_path(prior$query_file[[1L]], private$store_path)
+            pp <- prior_pos[[i]]
+            has_prior <- !is.na(pp)
+            dest <- if (has_prior) {
+                store_abs_path(
+                    existing$query_run$query_file[[pp]],
+                    private$store_path
+                )
             } else {
                 file.path(private$query_dir, paste0("plans-", id, ".json"))
             }
@@ -924,7 +1227,7 @@ store_exchange__import_plans <- function(
                     )
                 }
             } else {
-                if (nrow(prior)) {
+                if (has_prior) {
                     cli::cli_abort("Existing query metadata is missing.")
                 }
                 if (!file.copy(query_paths[[id]], dest)) {
@@ -935,22 +1238,26 @@ store_exchange__import_plans <- function(
                     cli::cli_abort("Copied query metadata checksum mismatch.")
                 }
             }
-            data.table::set(
-                data$query_run,
-                i = i,
-                j = "query_file",
-                value = store_rel_path(dest, private$store_path)
-            )
+            rel_query_files[[i]] <- store_rel_path(dest, private$store_path)
         }
+        data.table::set(
+            data$query_run,
+            j = "query_file",
+            value = rel_query_files
+        )
         ddb_exec(private$conn, "BEGIN TRANSACTION")
         on.exit(if (!committed) ddb_exec(private$conn, "ROLLBACK"), add = TRUE)
         for (table in tables) {
             incoming <- data[[table]]
-            fresh <- incoming[
-                !incoming[[keys[[table]]]] %in%
-                    existing[[table]][[keys[[table]]]]
-            ]
-            if (nrow(fresh)) ddb_append_table(private$conn, table, fresh)
+            fresh_idx <- incoming[[keys[[table]]]] %!iin%
+                existing[[table]][[keys[[table]]]]
+            if (length(fresh_idx)) {
+                ddb_append_table(
+                    private$conn,
+                    table,
+                    collapse::ss(incoming, fresh_idx, check = FALSE)
+                )
+            }
         }
         ddb_exec(private$conn, "COMMIT")
         committed <- TRUE

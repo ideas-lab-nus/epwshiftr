@@ -1901,7 +1901,8 @@ EsgDataset <- R6::R6Class(
 
             time <- private$normalize_region_time(time)
 
-            pieces <- list()
+            pieces <- vector("list", length(private$urls) * length(variable))
+            n_pieces <- 0L
             found <- stats::setNames(rep(FALSE, length(variable)), variable)
 
             for (i in seq_along(private$urls)) {
@@ -1919,9 +1920,11 @@ EsgDataset <- R6::R6Class(
                         timeout = timeout
                     )
                     found[[var]] <- TRUE
-                    pieces[[length(pieces) + 1L]] <- chunk
+                    n_pieces <- n_pieces + 1L
+                    pieces[[n_pieces]] <- chunk
                 }
             }
+            pieces <- pieces[seq_len(n_pieces)]
 
             missing <- names(found)[!found]
             if (length(missing) == length(found)) {
@@ -2253,14 +2256,11 @@ EsgDataset <- R6::R6Class(
 
             vinfo <- self$var_inq(variable, index = index)
             dimids <- vinfo$dimids
-            dnames <- vapply(
-                dimids,
-                function(id) self$dim_inq(id, index = index)$name,
-                character(1L)
-            )
+            dim_info <- lapply(dimids, self$dim_inq, index = index)
+            dnames <- vapply(dim_info, `[[`, character(1L), "name")
             dlens <- vapply(
-                dimids,
-                function(id) as.integer(self$dim_inq(id, index = index)$length),
+                dim_info,
+                function(d) as.integer(d$length),
                 integer(1L)
             )
 
@@ -2912,15 +2912,18 @@ EsgDataset <- R6::R6Class(
                 grid_dist_km,
                 weight
             )]
-            dt <- merge(
+            dt <- collapse::join(
                 dt,
                 coords_keep,
-                by = c("lat", "lon"),
-                all = FALSE,
+                on = c("lat", "lon"),
+                how = "inner",
+                overid = 2L,
+                verbose = 0L,
+                multiple = TRUE,
                 sort = FALSE
             )
-            dt <- dt[time %in% time_axis[time_idx]]
-            if (!nrow(dt)) {
+            time_keep <- dt$time %iin% time_axis[time_idx]
+            if (!length(time_keep)) {
                 empty <- private$empty_region_data_table()
                 attr(
                     empty,
@@ -2928,6 +2931,7 @@ EsgDataset <- R6::R6Class(
                 ) <- private$empty_grid_sources_data_table()
                 return(empty)
             }
+            dt <- collapse::ss(dt, time_keep, check = FALSE)
 
             value_col <- if (variable %in% names(dt)) {
                 variable
@@ -2943,24 +2947,23 @@ EsgDataset <- R6::R6Class(
                     call. = FALSE
                 )
             }
-            data.table::setnames(dt, value_col, "value")
-            out <- dt[,
-                .(
-                    value = if (anyNA(value)) {
-                        NA_real_
-                    } else {
-                        sum(value * weight)
-                    }
-                ),
-                by = .(time)
-            ]
-            out[, `:=`(
+            # Preserve NA propagation across each time step via na.rm = FALSE.
+            t_grp <- collapse::GRP(dt$time, sort = FALSE, return.order = FALSE)
+            agg_val <- collapse::fsum(
+                as.numeric(dt[[value_col]]) * as.numeric(dt$weight),
+                g = t_grp,
+                na.rm = FALSE,
+                use.g.names = FALSE
+            )
+            out <- data.table::data.table(
+                time = t_grp$groups[[1L]],
+                value = agg_val,
                 file_index = index,
                 variable = variable,
                 lon = lon,
                 lat = lat,
                 method = method
-            )]
+            )
             coordinate_idx <- match(as.numeric(out$time), as.numeric(time_axis))
             if (anyNA(coordinate_idx)) {
                 stop(
@@ -3130,10 +3133,14 @@ EsgDataset <- R6::R6Class(
                 if (
                     !is.null(coord) && length(coord) == as.integer(arr_dim[[j]])
                 ) {
-                    dt[[col]] <- coord[idx_mat[, j]]
+                    data.table::set(dt, j = col, value = coord[idx_mat[, j]])
                 } else {
                     # Fallback to 1-based indices in original NetCDF space
-                    dt[[col]] <- as.integer(dt[[col]]) + starts_arr[[j]] - 1L
+                    data.table::set(
+                        dt,
+                        j = col,
+                        value = as.integer(dt[[col]]) + starts_arr[[j]] - 1L
+                    )
                 }
             }
 

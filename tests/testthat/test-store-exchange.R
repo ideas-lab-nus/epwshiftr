@@ -639,4 +639,114 @@ test_that("file identity only qualifies a confirmed dataset-scoped master ID", {
     expect_identical(store__file_keys(rows[5L]), "tracking:fallback-file")
 })
 
+# Edge cases: >2000L SQL chunking, missing columns, and Parquet filename collision {{{
+test_that("store_exchange__rows and store_catalog__read_in handle >2000L IDs", {
+    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    s <- EsgStore$new(withr::local_tempdir())
+    on.exit(s$close(), add = TRUE)
+    conn <- priv(s)$conn
+
+    n <- 2505L
+    ids <- sprintf("fk-%04d", seq_len(n))
+    df <- data.frame(
+        file_key = ids,
+        query_id = rep("q-chunk", n),
+        esgf_id = paste0("esgf-", seq_len(n)),
+        dataset_id = paste0("ds-", seq_len(n)),
+        master_id = paste0("m-", seq_len(n)),
+        instance_id = paste0("inst-", seq_len(n)),
+        version = rep("1", n),
+        title = paste0("t-", seq_len(n)),
+        filename = paste0("f-", seq_len(n), ".nc"),
+        tracking_id = paste0("t-", seq_len(n)),
+        checksum = rep("abc", n),
+        checksum_type = rep("sha256", n),
+        size = rep(10, n),
+        latest = rep(TRUE, n),
+        replica = rep(FALSE, n),
+        retracted = rep(FALSE, n),
+        deprecated = rep(FALSE, n),
+        created_at = rep(as.POSIXct("2026-01-01 00:00:00", tz = "UTC"), n),
+        stringsAsFactors = FALSE
+    )
+    priv(s)$append_rows("file_catalog", df)
+
+    res1 <- store_exchange__rows(
+        conn,
+        "file_catalog",
+        "file_key",
+        c(ids, ids[1:10], NA_character_)
+    )
+    expect_identical(nrow(res1), n)
+    expect_setequal(res1$file_key, ids)
+    expect_identical(
+        nrow(store_exchange__rows(
+            conn,
+            "file_catalog",
+            "file_key",
+            character()
+        )),
+        0L
+    )
+
+    res2 <- store_catalog__read_in(conn, "file_catalog", "file_key", ids)
+    expect_identical(nrow(res2), n)
+    expect_setequal(res2$file_key, ids)
+    expect_identical(
+        nrow(store_catalog__read_in(
+            conn,
+            "file_catalog",
+            "file_key",
+            character()
+        )),
+        0L
+    )
+})
+
+test_that("store__file_keys handles NULL and missing optional identity columns", {
+    sparse <- data.table::data.table(
+        tracking_id = c("tr-1", NA_character_),
+        title = c(NA_character_, "fallback.nc")
+    )
+    keys <- store__file_keys(sparse)
+    expect_identical(keys[[1L]], "tracking:tr-1")
+    expect_match(keys[[2L]], "^fallback:")
+    expect_error(
+        store__file_keys(data.table::data.table(tracking_id = NA_character_)),
+        "Cannot create a stable file key"
+    )
+})
+
+test_that("store_exchange__import handles Parquet files with a pre-existing filename column", {
+    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    f <- ex__setup()
+    private <- priv(f$source)
+    unlockBinding("write_parquet", private)
+    orig_wp <- private$write_parquet
+    private$write_parquet <- function(dt, path, overwrite = FALSE) {
+        dt_copy <- data.table::copy(data.table::as.data.table(dt))
+        data.table::set(dt_copy, j = "filename", value = "user-col")
+        orig_wp(dt_copy, path, overwrite = overwrite)
+    }
+    lockBinding("write_parquet", private)
+
+    id <- f$plans$plan_id[[1L]]
+    expect_identical(f$source$extract(id, fallback = "error")$status, "done")
+    r <- f$source$export_extracts(
+        id,
+        file.path(f$root, "with-filename-col.json")
+    )
+    f$source$close()
+
+    res <- ex__ext(f$owner, r)
+    expect_identical(res$plan_id, id)
+    expect_identical(res$status, "done")
+    ext_res <- f$owner$query(sprintf(
+        "SELECT row_count FROM extraction_result WHERE plan_id = '%s'",
+        id
+    ))
+    expect_gt(ext_res$row_count[[1L]], 0L)
+})
+# }}}
+
 # vim: fdm=marker :

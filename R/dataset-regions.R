@@ -1449,7 +1449,13 @@ dataset__read_neighborhood <- function(
                         bounds = if (first_block) {
                             native_bounds
                         } else {
-                            native_bounds[native_bounds$time_index %in% run]
+                            data.table::as.data.table(data.table::copy(
+                                collapse::ss(
+                                    native_bounds,
+                                    native_bounds$time_index %iin% run,
+                                    check = FALSE
+                                )
+                            ))
                         },
                         values = values,
                         neighborhoods = source,
