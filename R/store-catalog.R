@@ -3213,6 +3213,13 @@ store_catalog__subset_definitions <- function() {
             "physical_version VARCHAR, tracking_id VARCHAR,",
             "checksum VARCHAR, size VARCHAR, receipt_sha256 VARCHAR"
         ),
+        subset_runs = paste(
+            "run_id VARCHAR PRIMARY KEY, observed_at DOUBLE,",
+            "files_path VARCHAR, files_sha256 VARCHAR,",
+            "requests_path VARCHAR, requests_sha256 VARCHAR,",
+            "config_json VARCHAR, status VARCHAR,",
+            "complete BOOLEAN, directory_complete BOOLEAN"
+        ),
         subset_schema = "version INTEGER"
     )
 }

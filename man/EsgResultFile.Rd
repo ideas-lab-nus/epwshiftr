@@ -215,7 +215,11 @@ only one recovery read is admitted until real native values succeed;
 metadata-only success does not reopen all node slots. If every candidate is cooling,
 the source remains incomplete for a later call.}
       \item{\code{verified_replicas}}{Optional table of verified alternate
-endpoints, as described in \code{\link[=resume_subsets]{resume_subsets()}}.}
+endpoints with character columns \code{source_key}, \code{url},
+\code{logical_version}, \code{physical_version}, \code{tracking_id}, \code{checksum}
+(SHA-256), \code{size}, and \code{receipt_sha256}. Persisted verified
+replicas are reloaded and checked automatically on \link{EsgStore}
+subset resume (\code{EsgStore$resume_subset()}).}
     }
     \if{html}{\out{</div>}}
   }
