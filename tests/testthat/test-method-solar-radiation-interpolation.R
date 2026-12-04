@@ -285,13 +285,108 @@ test_that("shared solar kernels preserve vector and matrix geometry", {
     expect_true(all(is.finite(equation_of_time)))
 })
 
-test_that("Original morphing declination delegates without changing its day convention", {
-    day <- c(1, 32, 183, 365)
+test_that("Shared solar geometry helpers handle vectors, leap days, NAs, and zero-length inputs", {
+    day <- c(1, 32, 183, 365, 366, NA_real_)
+    day_angle <- solar__day_angle(day)
+    expect_equal(
+        day_angle[1:5],
+        2 * pi * (c(1, 32, 183, 365, 366) - 1) / 365,
+        tolerance = 0
+    )
+    expect_true(is.na(day_angle[[6L]]))
+    expect_identical(solar__day_angle(numeric()), numeric())
+
+    day_angle_midnight <- solar__day_angle(1, hour = 0)
+    expect_equal(day_angle_midnight, -pi / 365, tolerance = 1e-15)
+
+    declination <- solar__spencer_declination(day_angle)
+    expect_length(declination, length(day))
+    expect_true(all(is.finite(declination[1:5])))
+    expect_true(is.na(declination[[6L]]))
+    expect_identical(solar__spencer_declination(numeric()), numeric())
+
+    eot_two_term <- solar__two_term_equation_of_time(day_angle)
+    expect_equal(
+        eot_two_term[1:5],
+        -7.659 *
+            sin(day_angle[1:5]) +
+            9.863 * sin(2 * day_angle[1:5] + 3.5932),
+        tolerance = 0
+    )
+    expect_true(is.na(eot_two_term[[6L]]))
+    expect_identical(solar__two_term_equation_of_time(numeric()), numeric())
+
+    hours <- 1:24
+    day_80 <- solar__day_angle(rep(80, length(hours)))
+    ast_spencer <- solar__apparent_solar_time(
+        day_80,
+        hours,
+        longitude = 77.2,
+        timezone = 5.5
+    )
+    ast_two_term <- solar__apparent_solar_time(
+        day_80,
+        hours,
+        longitude = 77.2,
+        timezone = 5.5,
+        equation_of_time = "two_term"
+    )
+    expect_length(ast_spencer, 24L)
+    expect_equal(
+        ast_spencer - ast_two_term,
+        (solar__spencer_equation_of_time(day_80) -
+            solar__two_term_equation_of_time(day_80)) /
+            60,
+        tolerance = 1e-13
+    )
+    expect_true(is.na(solar__apparent_solar_time(
+        NA_real_,
+        12,
+        longitude = 0,
+        timezone = 0
+    )))
+    expect_identical(
+        solar__apparent_solar_time(numeric(), numeric(), 0, 0),
+        numeric()
+    )
 
     expect_equal(
-        original_morphing__declination(day),
-        solar__spencer_declination(original_morphing__day_angle(day)),
-        tolerance = 0
+        solar__hour_angle(c(6, 12, 18, NA_real_)),
+        c(-pi / 2, 0, pi / 2, NA_real_),
+        tolerance = 1e-15
+    )
+    expect_identical(solar__hour_angle(numeric()), numeric())
+
+    cosz_spencer <- solar__midpoint_cos_zenith(
+        latitude = rep(28.6, length(hours)),
+        longitude = rep(77.2, length(hours)),
+        day_of_year = rep(366L, length(hours)),
+        hour = hours,
+        timezone = 5.5
+    )
+    cosz_two_term <- solar__midpoint_cos_zenith(
+        latitude = rep(28.6, length(hours)),
+        longitude = rep(77.2, length(hours)),
+        day_of_year = rep(366L, length(hours)),
+        hour = hours,
+        timezone = 5.5,
+        equation_of_time = "two_term"
+    )
+    expect_length(cosz_spencer, 24L)
+    expect_true(all(cosz_spencer >= -1 & cosz_spencer <= 1))
+    expect_true(max(cosz_spencer) > 0.5)
+    expect_true(min(cosz_spencer) < 0)
+    expect_true(max(abs(cosz_spencer - cosz_two_term)) > 0)
+    expect_true(is.na(solar__midpoint_cos_zenith(0, 0, NA_real_, 12, 0)))
+    expect_identical(
+        solar__midpoint_cos_zenith(
+            numeric(),
+            numeric(),
+            integer(),
+            numeric(),
+            0
+        ),
+        numeric()
     )
 })
 

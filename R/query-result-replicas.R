@@ -59,33 +59,6 @@ query_result__identity <- function(docs) {
 }
 # }}}
 
-# query_result__identity_match {{{
-query_result__identity_match <- function(target, candidates) {
-    if (isTRUE(target$has_instance)) {
-        return(which(
-            candidates$has_instance &
-                candidates$instance_id == target$instance_id
-        ))
-    }
-    if (isTRUE(target$has_master_version)) {
-        return(which(
-            !is.na(candidates$master_id) &
-                !is.na(candidates$version) &
-                candidates$master_id == target$master_id &
-                candidates$version == target$version
-        ))
-    }
-    if (isTRUE(target$has_logical)) {
-        return(which(
-            candidates$has_logical &
-                candidates$logical_id == target$logical_id
-        ))
-    }
-
-    integer()
-}
-# }}}
-
 # Reject replica rows whose available version, checksum, or size metadata
 # proves they are not the same file content as the selected catalog record.
 # query_result__compatible_content {{{

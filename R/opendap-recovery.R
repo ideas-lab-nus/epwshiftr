@@ -404,11 +404,11 @@ import_subset_blocks <- function(
                     names(tables)
             ))
             incoming <- lapply(names(tables), function(table) {
-                opendap__source_rows(source, table, source_keys)
+                store_catalog__subset_source_rows(source, table, source_keys)
             })
             names(incoming) <- names(tables)
             prior <- lapply(names(tables), function(table) {
-                opendap__source_rows(target, table, source_keys)
+                store_catalog__subset_source_rows(target, table, source_keys)
             })
             names(prior) <- names(tables)
             counts <- stats::setNames(integer(length(tables)), names(tables))
@@ -475,7 +475,7 @@ import_subset_blocks <- function(
                     )
                 }
                 if ("subset_verified_replicas" %in% source_tables) {
-                    incoming_replicas <- opendap__source_rows(
+                    incoming_replicas <- store_catalog__subset_source_rows(
                         source,
                         "subset_verified_replicas",
                         source_keys

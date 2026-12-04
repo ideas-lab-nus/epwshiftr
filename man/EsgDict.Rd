@@ -557,7 +557,6 @@ returned unchanged.
   force = FALSE,
   cv_tag = NULL,
   request_tag = NULL,
-  dreq_tag = NULL,
   use_cache = TRUE,
   source_dir = dict__source_dir(project = private$m_project)
 )}
@@ -574,7 +573,6 @@ data and bypass the parsed dictionary cache.}
 project default ref or latest tagged source is used.}
       \item{\code{request_tag}}{Optional request-table source tag. Used by projects
 that define a request source, currently CMIP6.}
-      \item{\code{dreq_tag}}{Deprecated alias for \code{request_tag}.}
       \item{\code{use_cache}}{If \code{TRUE}, use the parsed dictionary cache when
 available. Raw source files may still be reused from \code{source_dir}.}
       \item{\code{source_dir}}{Directory used to read and write raw source files.

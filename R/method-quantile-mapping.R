@@ -204,7 +204,8 @@ qm__empirical_cdf_sorted <- function(sorted_sample, values) {
 # }}}
 
 # Sorted-input fast paths for qm__adjust_values() matching qm__map_continuous()
-# and qm__map_precipitation() without re-sorting within each circular phase.
+# and the mixed-hurdle precipitation mapping without re-sorting within each
+# circular phase.
 # qm__map_continuous_sorted {{{
 qm__map_continuous_sorted <- function(
     historical_sorted,
@@ -308,80 +309,6 @@ qm__map_precipitation_sorted <- function(
         upper_tail = upper_tail,
         tied_historical_values = tied_historical,
         tied_observed_values = tied_obs,
-        historical_dry_probability = historical_dry_probability,
-        observed_dry_probability = observed_dry_probability,
-        randomized_dry_values = sum(future_dry)
-    )
-}
-# }}}
-
-# Map a mixed precipitation distribution: values at or below the trace
-# threshold are randomized uniformly across the historical dry-day mass, while
-# positive amounts use empirical conditional CDFs on both sides of the hurdle.
-# qm__map_precipitation {{{
-qm__map_precipitation <- function(
-    historical,
-    observed,
-    future,
-    uniform,
-    dry_threshold
-) {
-    historical_dry <- historical <= dry_threshold
-    observed_dry <- observed <= dry_threshold
-    future_dry <- future <= dry_threshold
-    historical_dry_probability <- mean(historical_dry)
-    observed_dry_probability <- mean(observed_dry)
-    historical_positive <- historical[!historical_dry]
-    observed_positive <- observed[!observed_dry]
-
-    probability <- numeric(length(future))
-    probability[future_dry] <- (uniform[future_dry] *
-        historical_dry_probability)
-    positive <- !future_dry
-    lower_tail <- upper_tail <- rep.int(FALSE, length(future))
-    tied_historical <- 0L
-    if (any(positive)) {
-        if (!length(historical_positive)) {
-            cli::cli_abort(
-                "A precipitation window has positive future values but no positive historical-model calibration values."
-            )
-        }
-        positive_cdf <- quantile__empirical_cdf(
-            historical_positive,
-            future[positive]
-        )
-        probability[positive] <- historical_dry_probability +
-            (1 - historical_dry_probability) *
-                positive_cdf$probability
-        lower_tail[positive] <- positive_cdf$lower_tail
-        upper_tail[positive] <- positive_cdf$upper_tail
-        tied_historical <- positive_cdf$tied_sample_values
-    }
-
-    mapped <- numeric(length(future))
-    output_positive <- probability > observed_dry_probability
-    if (any(output_positive)) {
-        if (!length(observed_positive)) {
-            cli::cli_abort(
-                "A precipitation window requires positive output amounts but has no positive observed-reference calibration values."
-            )
-        }
-        conditional_probability <- (probability[output_positive] -
-            observed_dry_probability) /
-            (1 - observed_dry_probability)
-        mapped[output_positive] <- quantile__inverse_cdf(
-            observed_positive,
-            conditional_probability
-        )
-    }
-    list(
-        value = mapped,
-        probability = probability,
-        lower_tail = lower_tail,
-        upper_tail = upper_tail,
-        tied_historical_values = tied_historical,
-        tied_observed_values = length(observed_positive) -
-            collapse::fnunique(observed_positive),
         historical_dry_probability = historical_dry_probability,
         observed_dry_probability = observed_dry_probability,
         randomized_dry_values = sum(future_dry)

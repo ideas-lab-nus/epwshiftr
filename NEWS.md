@@ -33,6 +33,10 @@
   standard `EsgResultFile$fetch_subset()` acquisition, removing the exported
   `resume_subsets()` function and local study-harness configuration.
 
+* Removed the dev-only `EsgDict$build(dreq_tag)` parameter alias (use
+  `request_tag` instead) and consolidated internal morphing, UI, and solar
+  geometry helpers without changing published APIs.
+
 ## New features
 
 ### High-level & staged future EPW workflows

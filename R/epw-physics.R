@@ -41,6 +41,79 @@ solar__cos_zenith <- function(latitude, declination, hour_angle) {
 }
 # }}}
 
+# Compute the annual Earth orbital day angle in radians using a 365-day year.
+# Default `hour = 12` gives the daily midpoint convention used by legacy morphing.
+# solar__day_angle {{{
+solar__day_angle <- function(day_of_year, hour = 12) {
+    2 * pi * ((day_of_year - 1) + (hour - 12) / 24) / 365
+}
+# }}}
+
+# Evaluate the legacy two-term equation-of-time approximation in minutes.
+# Preserved alongside `solar__spencer_equation_of_time()` so `legacy` EPW
+# morphing reproduces its historical direct-normal radiation outputs.
+# solar__two_term_equation_of_time {{{
+solar__two_term_equation_of_time <- function(day_angle) {
+    -7.659 * sin(day_angle) + 9.863 * sin(2 * day_angle + 3.5932)
+}
+# }}}
+
+# Compute apparent solar time in hours at the midpoint of each EPW interval
+# (`hour - 0.5` modulo 24) without wrapping the resulting solar time modulo 24
+# so hour angles around midnight remain continuous.
+# solar__apparent_solar_time {{{
+solar__apparent_solar_time <- function(
+    day_angle,
+    hour,
+    longitude,
+    timezone,
+    equation_of_time = c("spencer", "two_term")
+) {
+    equation_of_time <- match.arg(equation_of_time)
+    eot_minutes <- if (identical(equation_of_time, "spencer")) {
+        solar__spencer_equation_of_time(day_angle)
+    } else {
+        solar__two_term_equation_of_time(day_angle)
+    }
+    local_standard_time <- (hour - 0.5) %% 24
+    local_standard_time + (longitude - timezone * 15) / 15 + eot_minutes / 60
+}
+# }}}
+
+# Convert apparent solar time in hours to solar hour angle in radians
+# (negative before solar noon, zero at solar noon, positive in the afternoon).
+# solar__hour_angle {{{
+solar__hour_angle <- function(apparent_solar_time) {
+    solar__radians(15 * (apparent_solar_time - 12))
+}
+# }}}
+
+# Evaluate cosine of solar zenith angle at each EPW hour midpoint from
+# location coordinates, day of year, EPW hour (1-24), and time zone offset.
+# solar__midpoint_cos_zenith {{{
+solar__midpoint_cos_zenith <- function(
+    latitude,
+    longitude,
+    day_of_year,
+    hour,
+    timezone,
+    equation_of_time = c("spencer", "two_term")
+) {
+    equation_of_time <- match.arg(equation_of_time)
+    day_angle <- solar__day_angle(day_of_year)
+    declination <- solar__spencer_declination(day_angle)
+    apparent_solar_time <- solar__apparent_solar_time(
+        day_angle,
+        hour,
+        longitude,
+        timezone,
+        equation_of_time = equation_of_time
+    )
+    hour_angle <- solar__hour_angle(apparent_solar_time)
+    solar__cos_zenith(solar__radians(latitude), declination, hour_angle)
+}
+# }}}
+
 # Preserve the baseline diffuse fraction after a method changes GHI. Zero-GHI
 # hours remain fully diffuse so no beam component is synthesized from darkness.
 # radiation__preserved_diffuse {{{

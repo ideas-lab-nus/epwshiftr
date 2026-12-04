@@ -1355,11 +1355,11 @@ test_that("Original morphing change-factor and solar radiation helpers follow re
         value = 300,
         interval = "reference"
     )]
-    shifted <- original_morphing__from_monthly_change(
+    shifted <- original_morphing__from_monthly(
         "dry_bulb_temperature",
         data_epw,
         future,
-        reference,
+        reference_mean = reference,
         type = "shift"
     )
     expect_equal(shifted$dry_bulb_temperature, c(25, 35), tolerance = 1e-8)
@@ -1377,11 +1377,11 @@ test_that("Original morphing change-factor and solar radiation helpers follow re
     reference_min[, value := 295]
     combined_epw <- data.table::copy(data_epw)
     combined_epw[, day := 15L]
-    combined <- original_morphing__from_monthly_change_enhanced(
+    combined <- original_morphing__from_monthly_enhanced(
         "dry_bulb_temperature",
         combined_epw,
         future,
-        reference,
+        reference_mean = reference,
         data_max = future_max,
         data_min = future_min,
         reference_max = reference_max,
@@ -1632,16 +1632,16 @@ test_that("Original morphing combined temperature uses average daily EPW range",
     reference_max[, table_id := "AmonReferenceExtrema"]
     reference_min[, table_id := "AmonReferenceExtrema"]
 
-    morphed <- original_morphing__from_monthly_change(
+    morphed <- original_morphing__from_monthly(
         "dry_bulb_temperature",
         data_epw,
         future_mean,
-        reference_mean,
-        future_max,
-        future_min,
-        reference_max,
-        reference_min,
-        type = "combined"
+        data_max = future_max,
+        data_min = future_min,
+        type = "combined",
+        reference_mean = reference_mean,
+        reference_max = reference_max,
+        reference_min = reference_min
     )
 
     # The two daily ranges are 10 and 30 degrees, so equation (4) uses their
@@ -1994,7 +1994,7 @@ test_that("enhanced stretch fallbacks apply the recorded additive method", {
                     fun <- original_morphing__from_monthly_enhanced
                     baseline_mean <- mean(epw$wind_speed[january])
                 } else {
-                    fun <- original_morphing__from_monthly_change_enhanced
+                    fun <- original_morphing__from_monthly_enhanced
                     args$reference_mean <- reference
                     baseline_mean <- reference$value[1L]
                 }

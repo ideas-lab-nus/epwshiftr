@@ -1020,12 +1020,6 @@ opendap__requests <- function(requests, candidates) {
     out[]
 }
 
-# Restrict source-local history in DuckDB before materializing it in R. A resumed
-# File must not copy every unrelated File's accumulated blocks or receipts.
-opendap__source_rows <- function(conn, table, source_key) {
-    store_catalog__subset_source_rows(conn, table, source_key)
-}
-
 # Keep scientific identity independent of reusable weather coverage. A damaged
 # Parquet file invalidates its values, but its committed contract and any still
 # verified metadata remain evidence for checking a replacement endpoint.

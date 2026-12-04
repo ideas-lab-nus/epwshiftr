@@ -64,7 +64,6 @@
 
 # package internal environment
 this <- new.env(parent = emptyenv())
-this$index_db <- NULL
 this$dicts <- new.env(parent = emptyenv())
 this$data_max_limit <- 10000L
 

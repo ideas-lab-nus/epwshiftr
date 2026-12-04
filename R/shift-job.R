@@ -407,17 +407,17 @@ shift_watch <- function(
         render_view = function(snapshot, motion, frame) {
             shift_ui_view__ui_run_view(
                 snapshot,
-                width = shift_ui__ui_width(),
+                width = shift_ui_render__width(),
                 detail = ui@detail,
                 motion = motion,
                 frame = frame
             )
         },
         print_view = function(snapshot, final = FALSE) {
-            shift_ui_view__ui_print_view(
+            shift_ui_render__print_view(
                 shift_ui_view__ui_run_view(
                     snapshot,
-                    width = shift_ui__ui_width(),
+                    width = shift_ui_render__width(),
                     detail = ui@detail,
                     motion = "none"
                 ),

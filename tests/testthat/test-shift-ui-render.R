@@ -278,7 +278,7 @@ test_that("ShiftRun print refreshes state and reuses the static dashboard", {
         motion = "none"
     )
     direct <- capture.output(
-        shift_ui_view__ui_print_view(view, include_tables = TRUE),
+        shift_ui_render__print_view(view, include_tables = TRUE),
         type = "message"
     )
     expect_identical(printed, direct)
@@ -358,12 +358,15 @@ test_that("ShiftRun print falls back to a cached static snapshot", {
 })
 
 test_that("shift_ui() maps presentation modes without changing scientific intent", {
-    expect_equal(shift_ui__ui_mode(shift_ui("none")), "none")
+    expect_equal(shift_ui_render__mode(shift_ui("none")), "none")
     expect_equal(
-        shift_ui__ui_motion(shift_ui("dynamic", motion = "auto")),
+        shift_ui_render__motion(shift_ui("dynamic", motion = "auto")),
         "full"
     )
-    expect_equal(shift_ui__ui_motion(shift_ui("log", motion = "full")), "none")
+    expect_equal(
+        shift_ui_render__motion(shift_ui("log", motion = "full")),
+        "none"
+    )
 
     store <- tempfile("shift-ui-store-")
     output <- tempfile("shift-ui-output-")
@@ -631,19 +634,19 @@ test_that("compact renderer, backend detection, and auto UI mode follow terminal
 
     withr::local_envvar(c(CI = NA_character_, TERM = "xterm-256color"))
     expect_identical(shift_tui__ui_renderer_backend(output), "compact")
-    expect_identical(shift_ui__ui_mode(shift_ui("auto")), "dynamic")
+    expect_identical(shift_ui_render__mode(shift_ui("auto")), "dynamic")
 
     testthat::local_mocked_bindings(
         is_dynamic_tty = function(...) FALSE,
         .package = "cli"
     )
     expect_identical(shift_tui__ui_renderer_backend(output), "log")
-    expect_identical(shift_ui__ui_mode(shift_ui("auto")), "log")
+    expect_identical(shift_ui_render__mode(shift_ui("auto")), "log")
 
     withr::local_envvar(c(CI = "true", TERM = "xterm-256color"))
-    expect_identical(shift_ui__ui_mode(shift_ui("auto")), "log")
+    expect_identical(shift_ui_render__mode(shift_ui("auto")), "log")
     withr::local_envvar(c(CI = NA_character_, TERM = "dumb"))
-    expect_identical(shift_ui__ui_mode(shift_ui("auto")), "log")
+    expect_identical(shift_ui_render__mode(shift_ui("auto")), "log")
 })
 
 test_that("reporter retains recent milestones without clobbering last completed event", {

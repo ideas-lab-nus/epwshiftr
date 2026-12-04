@@ -1364,4 +1364,160 @@ bias__mean_change_apply_group <- function(
 }
 # }}}
 
+# Delta Change defaults follow the published monthly additive-temperature and
+# multiplicative-precipitation change-factor formulation.
+BIAS_DELTA_CHANGE_REFERENCES <- c(
+    "https://doi.org/10.5194/hess-16-4343-2012"
+)
+
+# Validate and normalize Delta Change settings through the same method
+# contract used immediately before the numerical kernel.
+# bias__delta_change_settings {{{
+bias__delta_change_settings <- function(settings) {
+    bias__mean_change_settings(settings, "Delta Change")
+}
+# }}}
+
+# Define published Delta Change defaults for additive temperature changes and
+# multiplicative precipitation changes on the observed-reference backbone.
+# bias__delta_change_profiles {{{
+bias__delta_change_profiles <- function() {
+    bias__mean_change_profiles(
+        method_id = "delta_change",
+        output_role = "observed_reference",
+        references = BIAS_DELTA_CHANGE_REFERENCES
+    )
+}
+# }}}
+
+# Apply published monthly Delta Change equations to the observed daily series
+# and retain that series as the typed temporal backbone of the result.
+# bias__delta_change_apply_group {{{
+bias__delta_change_apply_group <- function(inputs, settings, key) {
+    bias__mean_change_apply_group(
+        inputs = inputs,
+        settings = settings,
+        key = key,
+        method_id = "delta_change",
+        method_label = "Delta Change",
+        output_role = "observed_reference",
+        numerator_column = "future_mean",
+        delta_column = "change",
+        provenance_key = "monthly_changes",
+        references = BIAS_DELTA_CHANGE_REFERENCES
+    )
+}
+# }}}
+
+# Construct the package-native Delta Change signal with explicit three-role
+# inputs and an observed-reference daily output.
+# bias__delta_change_component {{{
+bias__delta_change_component <- function() {
+    signal__three_role_component(
+        name = "delta_change_daily",
+        label = "Daily Delta Change",
+        variables = c("tas", "tasmin", "tasmax", "pr"),
+        profiles = bias__delta_change_profiles(),
+        apply_group = bias__delta_change_apply_group,
+        validate_options = bias__delta_change_settings,
+        method_label = "Delta Change",
+        output_role = "observed_reference",
+        metadata = list(
+            method_family = "bias_adjustment",
+            output_contract = "daily_adjusted_series",
+            grouping = "calendar_month",
+            statistic = "mean",
+            references = BIAS_DELTA_CHANGE_REFERENCES
+        )
+    )
+}
+# }}}
+
+# Register Delta Change once so it is discoverable alongside Linear Scaling
+# through the process-local component registry.
+# bias__register_delta_change_component {{{
+bias__register_delta_change_component <- function() {
+    component__register_builtin(bias__delta_change_component())
+    invisible(NULL)
+}
+# }}}
+
+# Linear Scaling defaults cite the review in which the monthly additive
+# temperature and multiplicative precipitation transformations are defined.
+BIAS_LINEAR_SCALING_REFERENCES <- c(
+    "https://doi.org/10.1016/j.jhydrol.2012.05.052"
+)
+
+# Validate and normalize Linear Scaling settings through the same method
+# contract used immediately before the numerical kernel.
+# bias__linear_scaling_settings {{{
+bias__linear_scaling_settings <- function(settings) {
+    bias__mean_change_settings(settings, "Linear Scaling")
+}
+# }}}
+
+# Define the published monthly-mean defaults separately for temperature and
+# precipitation while retaining their evidence and source in signal profiles.
+# bias__linear_scaling_profiles {{{
+bias__linear_scaling_profiles <- function() {
+    bias__mean_change_profiles(
+        method_id = "linear_scaling",
+        output_role = "model_future",
+        references = BIAS_LINEAR_SCALING_REFERENCES
+    )
+}
+# }}}
+
+# Apply the published monthly additive or multiplicative Linear Scaling
+# equation and return a typed daily model-future series.
+# bias__linear_scaling_apply_group {{{
+bias__linear_scaling_apply_group <- function(inputs, settings, key) {
+    bias__mean_change_apply_group(
+        inputs = inputs,
+        settings = settings,
+        key = key,
+        method_id = "linear_scaling",
+        method_label = "Linear Scaling",
+        output_role = "model_future",
+        numerator_column = "observed_mean",
+        delta_column = "correction",
+        provenance_key = "monthly_corrections",
+        references = BIAS_LINEAR_SCALING_REFERENCES
+    )
+}
+# }}}
+
+# Construct the package-native Linear Scaling signal component with three
+# explicit input roles and alternative supported univariate variables.
+# bias__linear_scaling_component {{{
+bias__linear_scaling_component <- function() {
+    signal__three_role_component(
+        name = "linear_scaling_daily",
+        label = "Daily Linear Scaling",
+        variables = c("tas", "tasmin", "tasmax", "pr"),
+        profiles = bias__linear_scaling_profiles(),
+        apply_group = bias__linear_scaling_apply_group,
+        validate_options = bias__linear_scaling_settings,
+        method_label = "Linear Scaling",
+        output_role = "model_future",
+        metadata = list(
+            method_family = "bias_adjustment",
+            output_contract = "daily_adjusted_series",
+            grouping = "calendar_month",
+            statistic = "mean",
+            references = BIAS_LINEAR_SCALING_REFERENCES
+        )
+    )
+}
+# }}}
+
+# Register the Linear Scaling signal component once so it is discoverable
+# through the same process-local component registry as complete recipes.
+# bias__register_linear_scaling_component {{{
+bias__register_linear_scaling_component <- function() {
+    component__register_builtin(bias__linear_scaling_component())
+    invisible(NULL)
+}
+# }}}
+
 # vim: fdm=marker :
