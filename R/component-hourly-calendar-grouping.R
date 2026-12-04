@@ -68,7 +68,10 @@ hourly_calendar__role_data <- function(input, role) {
     if (!nrow(data)) {
         cli::cli_abort("Role {.val {role}} must contain hourly samples.")
     }
-    variables <- sort(unique(as.character(data[["variable_id"]])))
+    variables <- collapse::funique(
+        as.character(data[["variable_id"]]),
+        sort = TRUE
+    )
     if (anyNA(variables) || any(!nzchar(variables))) {
         cli::cli_abort(
             "Role {.val {role}} contains a missing or empty `variable_id`."
@@ -83,7 +86,10 @@ hourly_calendar__role_data <- function(input, role) {
         )
     }
     if (
-        !identical(unique(as.character(data[["frequency"]])), "hour") ||
+        !identical(
+            collapse::funique(as.character(data[["frequency"]])),
+            "hour"
+        ) ||
             (length(input@frequencies) &&
                 !identical(input@frequencies, "hour"))
     ) {
@@ -102,8 +108,8 @@ hourly_calendar__site_values <- function(data, role) {
     if (!"site_id" %in% names(data)) {
         return(character())
     }
-    values <- as.character(data[["site_id"]])
-    missing <- is.na(values) | !nzchar(values)
+    u <- collapse::funique(as.character(data[["site_id"]]), sort = TRUE)
+    missing <- is.na(u) | !nzchar(u)
     if (any(missing) && !all(missing)) {
         cli::cli_abort(
             "Role {.val {role}} mixes labelled and unlabelled `site_id` values."
@@ -112,7 +118,7 @@ hourly_calendar__site_values <- function(data, role) {
     if (all(missing)) {
         return(character())
     }
-    sort(unique(values))
+    u
 }
 # }}}
 
@@ -151,11 +157,11 @@ hourly_calendar__site_rows <- function(data, site) {
         return(data)
     }
     values <- as.character(data[["site_id"]])
-    labelled <- !is.na(values) & nzchar(values)
-    if (!any(labelled)) {
+    u <- collapse::funique(values)
+    if (all(is.na(u) | !nzchar(u))) {
         return(data)
     }
-    data[values == site]
+    collapse::ss(data, collapse::whichv(values, site), check = FALSE)
 }
 # }}}
 
@@ -166,7 +172,7 @@ hourly_calendar__series_identity <- function(data, role, variable, site) {
     columns <- intersect(HOURLY_CALENDAR_SERIES_ID_COLUMNS, names(data))
     identity <- list()
     for (column in columns) {
-        values <- unique(data[[column]])
+        values <- collapse::funique(data[[column]])
         present <- !is.na(values)
         if (is.character(values)) {
             present <- present & nzchar(values)
@@ -226,13 +232,13 @@ hourly_calendar__series <- function(data, role, variable, site) {
         sep = "/"
     )
     canonical <- bias__subdaily_table(
-        as.data.frame(data, stringsAsFactors = FALSE),
+        collapse::qDF(data),
         frequency = "hour",
         time_step_seconds = 3600,
         name = label
     )
-    calendars <- unique(as.character(canonical[["cf_calendar"]]))
-    units <- unique(as.character(canonical[["units"]]))
+    calendars <- collapse::funique(as.character(canonical[["cf_calendar"]]))
+    units <- collapse::funique(as.character(canonical[["units"]]))
     if (length(calendars) != 1L) {
         cli::cli_abort(
             "Hourly series {.val {label}} must contain one native CF calendar."
@@ -253,20 +259,26 @@ hourly_calendar__series <- function(data, role, variable, site) {
             "Hourly series {.val {label}} must use all 24 positions of one regular hourly daily lattice."
         )
     }
-    day_key <- paste(
-        canonical[["cf_year"]],
-        canonical[["cf_day_of_year"]],
-        sep = "\r"
+    n_offsets <- length(offsets)
+    day_grp <- collapse::GRP(
+        canonical,
+        c("cf_year", "cf_day_of_year"),
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
     )
-    day_offsets <- split(canonical[["cf_second_of_day"]], day_key)
-    complete_days <- vapply(
-        day_offsets,
-        function(value) {
-            identical(sort(as.numeric(value)), offsets)
-        },
-        logical(1L)
-    )
-    if (!all(complete_days)) {
+    if (
+        !all(day_grp$group.sizes == n_offsets) ||
+            !all(
+                collapse::fndistinct(
+                    canonical[["cf_second_of_day"]],
+                    day_grp,
+                    use.g.names = FALSE,
+                    na.rm = FALSE
+                ) ==
+                    n_offsets
+            )
+    ) {
         cli::cli_abort(
             "Hourly series {.val {label}} contains incomplete native-calendar day(s)."
         )
@@ -274,23 +286,29 @@ hourly_calendar__series <- function(data, role, variable, site) {
 
     # Full-year coverage is required here because later direct-model sequence
     # output cannot reconstruct a missing day without changing chronology.
-    years <- sort(unique(as.integer(canonical[["cf_year"]])))
-    for (year in years) {
-        rows <- canonical[["cf_year"]] == year
-        observed_days <- sort(unique(as.integer(
-            canonical[["cf_day_of_year"]][rows]
-        )))
-        expected_days <- unique(as.integer(
-            canonical[["cf_year_days"]][rows]
-        ))
-        if (
-            length(expected_days) != 1L ||
-                !identical(observed_days, seq_len(expected_days))
-        ) {
-            cli::cli_abort(
-                "Hourly series {.val {label}} must cover every native-calendar day in year {year}."
-            )
-        }
+    day_groups <- day_grp$groups
+    year_grp <- collapse::GRP(
+        as.integer(day_groups[["cf_year"]]),
+        sort = TRUE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    years <- as.integer(year_grp$groups[[1L]])
+    expected_days <- cf_time__year_days(years, calendars)
+    doy_vals <- as.integer(day_groups[["cf_day_of_year"]])
+    min_doy <- collapse::fmin(doy_vals, year_grp, use.g.names = FALSE)
+    max_doy <- collapse::fmax(doy_vals, year_grp, use.g.names = FALSE)
+    bad_years <- collapse::whichv(
+        year_grp$group.sizes == expected_days &
+            min_doy == 1L &
+            max_doy == expected_days,
+        FALSE
+    )
+    if (length(bad_years)) {
+        year <- years[[bad_years[[1L]]]]
+        cli::cli_abort(
+            "Hourly series {.val {label}} must cover every native-calendar day in year {year}."
+        )
     }
 
     canonical <- data.table::as.data.table(canonical)
@@ -298,8 +316,9 @@ hourly_calendar__series <- function(data, role, variable, site) {
         canonical,
         c("cf_year", "cf_day_of_year", "cf_second_of_day")
     )
+    canonical_df <- collapse::qDF(canonical)
     list(
-        data = as.data.frame(canonical, stringsAsFactors = FALSE),
+        data = canonical_df,
         identity = hourly_calendar__series_identity(
             canonical,
             role,
@@ -312,10 +331,10 @@ hourly_calendar__series <- function(data, role, variable, site) {
             variable_id = variable,
             units = units,
             cf_calendar = calendars,
-            first_year = min(years),
-            last_year = max(years),
+            first_year = years[[1L]],
+            last_year = years[[length(years)]],
             complete_years = length(years),
-            complete_days = length(day_offsets),
+            complete_days = day_grp$N.groups,
             samples = nrow(canonical),
             hour_phase_seconds = offsets[[1L]]
         )
@@ -383,7 +402,7 @@ hourly_calendar__apply <- function(data, inputs, context, options) {
     })
     names(role_data) <- HOURLY_CALENDAR_ROLES
     variable_sets <- lapply(role_data, function(value) {
-        sort(unique(as.character(value[["variable_id"]])))
+        collapse::funique(as.character(value[["variable_id"]]), sort = TRUE)
     })
     if (
         !all(vapply(
@@ -406,23 +425,38 @@ hourly_calendar__apply <- function(data, inputs, context, options) {
         )
     }
 
-    groups <- list()
-    diagnostics <- list()
     sites <- hourly_calendar__sites(role_data)
     variables <- variable_sets[[1L]]
+    n_groups <- length(sites) * length(variables)
+    groups <- vector("list", n_groups)
+    diagnostics <- vector("list", n_groups * length(HOURLY_CALENDAR_ROLES))
+    group_pos <- 0L
+    diag_pos <- 0L
     for (site in sites) {
         site_data <- lapply(role_data, hourly_calendar__site_rows, site = site)
+        role_var_idx <- lapply(site_data, function(dt) {
+            vg <- collapse::GRP(
+                dt[["variable_id"]],
+                sort = FALSE,
+                return.groups = TRUE,
+                return.order = FALSE
+            )
+            stats::setNames(
+                collapse::gsplit(seq_len(nrow(dt)), vg, use.g.names = FALSE),
+                as.character(vg$groups[[1L]])
+            )
+        })
         for (variable in variables) {
             series <- lapply(names(site_data), function(role) {
-                rows <- site_data[[role]][["variable_id"]] == variable
-                if (!any(rows)) {
+                idx <- role_var_idx[[role]][[variable]]
+                if (is.null(idx) || !length(idx)) {
                     site_label <- if (is.null(site)) "<implicit>" else site
                     cli::cli_abort(
                         "Role {.val {role}} has no hourly {.val {variable}} series for site {.val {site_label}}."
                     )
                 }
                 hourly_calendar__series(
-                    site_data[[role]][rows],
+                    collapse::ss(site_data[[role]], idx, check = FALSE),
                     role,
                     variable,
                     site
@@ -431,10 +465,10 @@ hourly_calendar__apply <- function(data, inputs, context, options) {
             names(series) <- names(site_data)
             units <- vapply(
                 series,
-                function(value) unique(value$data[["units"]]),
+                function(value) collapse::funique(value$data[["units"]]),
                 character(1L)
             )
-            if (length(unique(units)) != 1L) {
+            if (length(collapse::funique(units)) != 1L) {
                 cli::cli_abort(
                     "Hourly signal roles for variable {.val {variable}} must use identical units."
                 )
@@ -449,15 +483,16 @@ hourly_calendar__apply <- function(data, inputs, context, options) {
                 series$model_future$identity,
                 site
             )
-            groups[[length(groups) + 1L]] <- signal__group(
+            group_pos <- group_pos + 1L
+            groups[[group_pos]] <- signal__group(
                 key = key,
                 inputs = lapply(series, `[[`, "data"),
                 variables = variable
             )
-            diagnostics <- c(
-                diagnostics,
-                lapply(series, `[[`, "diagnostic")
-            )
+            for (role_series in series) {
+                diag_pos <- diag_pos + 1L
+                diagnostics[[diag_pos]] <- role_series$diagnostic
+            }
         }
     }
     diagnostic_table <- data.table::rbindlist(

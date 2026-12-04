@@ -269,7 +269,7 @@ cf_time_parse_definition <- function(units, calendar) {
 # cf_time_gregorian_date2offset {{{
 cf_time_gregorian_date2offset <- function(parts) {
     year1 <- parts$year - 1L
-    corr <- ifelse(
+    corr <- data.table::fifelse(
         parts$month <= 2L,
         0L,
         as.integer(cf_time_is_leap_gregorian(parts$year)) - 2L
@@ -296,27 +296,27 @@ cf_time_gregorian_offset2date <- function(offsets) {
     d3 <- d2 %% 1461L
     n1 <- d3 %/% 365L
     year <- 400L * n400 + 100L * n100 + 4L * n4 + n1
-    year <- ifelse(n100 == 4L | n1 == 4L, year, year + 1L)
+    year <- data.table::fifelse(n100 == 4L | n1 == 4L, year, year + 1L)
     year1 <- year - 1L
     leap <- cf_time_is_leap_gregorian(year)
     jan1 <- 365L * year1 + year1 %/% 4L - year1 %/% 100L + year1 %/% 400L + 1L
     prior_days <- offsets -
         jan1 +
-        ifelse(
+        data.table::fifelse(
             offsets < jan1 + 59L + as.integer(leap),
             0L,
             2L - as.integer(leap)
         )
     month <- (12L * prior_days + 373L) %/% 367L
     day <- offsets -
-        cf_time_gregorian_date2offset(data.frame(
+        cf_time_gregorian_date2offset(list(
             year = year,
             month = month,
-            day = 1L
+            day = rep.int(1L, length(year))
         )) +
         1L
 
-    data.frame(year = year, month = month, day = day)
+    collapse::qDF(list(year = year, month = month, day = day))
 }
 # }}}
 
@@ -330,7 +330,7 @@ cf_time__fixed_date2offset <- function(parts, year_days) {
     # calendars, so it determines the correction applied from March onward.
     february_days <- year_days - 337L
     post_february_correction <- 30L - february_days
-    correction <- ifelse(
+    correction <- data.table::fifelse(
         parts$month <= 2L,
         0L,
         -post_february_correction
@@ -358,7 +358,7 @@ cf_time__fixed_offset2date <- function(offsets, year_days) {
     february_days <- year_days - 337L
     days_before_march <- 31L + february_days
     post_february_correction <- 30L - february_days
-    correction <- ifelse(
+    correction <- data.table::fifelse(
         day_index < days_before_march,
         0L,
         post_february_correction
@@ -366,7 +366,7 @@ cf_time__fixed_offset2date <- function(offsets, year_days) {
     month <- (12L * (day_index + correction) + 373L) %/% 367L
     day <- day_index - (367L * month - 362L) %/% 12L + correction + 1L
 
-    data.frame(year = year, month = month, day = day)
+    collapse::qDF(list(year = year, month = month, day = day))
 }
 # }}}
 
@@ -404,13 +404,13 @@ cf_time__julian_offset2date <- function(offsets) {
         data.table::fifelse(offsets < jan1 + 59L + leap, 0L, 2L - leap)
     month <- (12L * prior + 373L) %/% 367L
     day <- offsets -
-        cf_time__julian_date2offset(data.frame(
+        cf_time__julian_date2offset(list(
             year = year,
             month = month,
-            day = 1L
+            day = rep.int(1L, length(year))
         )) +
         1L
-    data.frame(year = year, month = month, day = day)
+    collapse::qDF(list(year = year, month = month, day = day))
 }
 # }}}
 
@@ -642,10 +642,11 @@ cf_time__year_days <- function(year, calendar) {
 # phase used by daily methods across every supported calendar.
 # cf_time__coordinates {{{
 cf_time__coordinates <- function(fields, calendar) {
-    year_start <- data.frame(
+    n <- length(fields$year)
+    year_start <- list(
         year = as.integer(fields$year),
-        month = rep.int(1L, nrow(fields)),
-        day = rep.int(1L, nrow(fields))
+        month = rep.int(1L, n),
+        day = rep.int(1L, n)
     )
     day_of_year <- as.integer(
         cf_time_date2offset(fields, year_start, calendar) + 1L
@@ -659,17 +660,16 @@ cf_time__coordinates <- function(fields, calendar) {
         as.numeric(fields$second))
     day_fraction <- second_of_day / 86400
 
-    data.frame(
-        cf_calendar = rep.int(calendar, nrow(fields)),
+    collapse::qDF(list(
+        cf_calendar = rep.int(calendar, n),
         cf_year = as.integer(fields$year),
         cf_month = as.integer(fields$month),
         cf_day = as.integer(fields$day),
         cf_day_of_year = day_of_year,
         cf_year_days = as.integer(year_days),
         cf_second_of_day = second_of_day,
-        annual_phase = (day_of_year - 1 + day_fraction) / year_days,
-        stringsAsFactors = FALSE
-    )
+        annual_phase = (day_of_year - 1 + day_fraction) / year_days
+    ))
 }
 # }}}
 
@@ -704,14 +704,14 @@ cf_time__range_indices <- function(time, coordinates, range) {
         )
     }
     parts <- as.POSIXlt(range, tz = "UTC")
-    boundary <- data.frame(
+    boundary <- list(
         year = parts$year + 1900L,
         month = parts$mon + 1L,
         day = parts$mday,
         second_of_day = parts$hour * 3600 + parts$min * 60 + parts$sec
     )
     selected <- cf_time__tuple_indices(coordinates, boundary)
-    selected[!is.na(time[selected])]
+    selected[collapse::whichNA(time[selected], invert = TRUE)]
 }
 # }}}
 

@@ -593,4 +593,63 @@ test_that("CF normalization preserves submillisecond precision and midnight carr
     }
 })
 
+test_that("CF time helpers and range indexing handle empty and NA inputs safely", {
+    expect_identical(
+        cf_time_gregorian_date2offset(list(
+            year = integer(),
+            month = integer(),
+            day = integer()
+        )),
+        integer()
+    )
+    empty_dt <- cf_time_gregorian_offset2date(integer())
+    expect_identical(empty_dt$year, integer())
+    expect_identical(empty_dt$month, integer())
+    expect_identical(empty_dt$day, integer())
+
+    na_dates <- cf_time_gregorian_offset2date(c(1L, NA_integer_))
+    expect_identical(na_dates$year[[1L]], 1L)
+    expect_true(is.na(na_dates$year[[2L]]))
+    expect_true(is.na(na_dates$month[[2L]]))
+    expect_true(is.na(na_dates$day[[2L]]))
+
+    # Fixed 365-day empty/NA offsets
+    expect_identical(
+        cf_time__fixed_offset2date(integer(), 365L)$year,
+        integer()
+    )
+    na_fixed <- cf_time__fixed_offset2date(c(1L, NA_integer_), 365L)
+    expect_identical(na_fixed$year[[1L]], 1L)
+    expect_true(is.na(na_fixed$year[[2L]]))
+
+    # cf_time__range_indices with partial NA and all-NA time
+    coords_part <- cf_time__coordinates(
+        list(
+            year = c(2020L, 2020L),
+            month = c(1L, 1L),
+            day = c(1L, 2L),
+            hour = c(0, 0),
+            minute = c(0, 0),
+            second = c(0, 0)
+        ),
+        "proleptic_gregorian"
+    )
+    expect_identical(
+        cf_time__range_indices(
+            c(NA_real_, 1),
+            coords_part,
+            as.POSIXct(c("2020-01-01", "2020-01-03"), tz = "UTC")
+        ),
+        2L
+    )
+    expect_identical(
+        cf_time__range_indices(
+            c(NA_real_, NA_real_),
+            coords_part,
+            as.POSIXct(c("2020-01-01", "2020-01-03"), tz = "UTC")
+        ),
+        integer()
+    )
+})
+
 # vim: fdm=marker :

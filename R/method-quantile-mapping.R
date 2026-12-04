@@ -153,7 +153,164 @@ qm__map_continuous <- function(historical, observed, future) {
         upper_tail = cdf$upper_tail,
         tied_historical_values = cdf$tied_sample_values,
         tied_observed_values = length(observed) -
-            length(unique(observed))
+            collapse::fnunique(observed)
+    )
+}
+# }}}
+
+# Evaluate the empirical CDF directly from a pre-sorted finite sample.
+# qm__empirical_cdf_sorted {{{
+qm__empirical_cdf_sorted <- function(sorted_sample, values) {
+    n <- length(sorted_sample)
+    if (n == 1L) {
+        anchor_vals <- sorted_sample
+        anchor_probs <- 0.5
+    } else {
+        is_new <- c(TRUE, sorted_sample[-1L] != sorted_sample[-n])
+        if (all(is_new)) {
+            anchor_vals <- sorted_sample
+            anchor_probs <- (seq_len(n) - 1) / (n - 1)
+        } else {
+            start_rank <- collapse::whichv(is_new, TRUE)
+            end_rank <- c(start_rank[-1L] - 1L, n)
+            anchor_vals <- sorted_sample[start_rank]
+            anchor_probs <- ((start_rank + end_rank) / 2 - 1) / (n - 1)
+        }
+    }
+    n_anchors <- length(anchor_vals)
+    probability <- if (n_anchors == 1L) {
+        rep.int(anchor_probs[[1L]], length(values))
+    } else {
+        stats::approx(
+            x = anchor_vals,
+            y = anchor_probs,
+            xout = values,
+            method = "linear",
+            rule = 2,
+            ties = "ordered"
+        )$y
+    }
+    lower_tail <- values < anchor_vals[[1L]]
+    upper_tail <- values > anchor_vals[[n_anchors]]
+    probability[lower_tail] <- 0
+    probability[upper_tail] <- 1
+    list(
+        probability = probability,
+        lower_tail = lower_tail,
+        upper_tail = upper_tail,
+        tied_sample_values = n - n_anchors
+    )
+}
+# }}}
+
+# Sorted-input fast paths for qm__adjust_values() matching qm__map_continuous()
+# and qm__map_precipitation() without re-sorting within each circular phase.
+# qm__map_continuous_sorted {{{
+qm__map_continuous_sorted <- function(
+    historical_sorted,
+    observed_sorted,
+    future
+) {
+    cdf <- qm__empirical_cdf_sorted(historical_sorted, future)
+    n_obs <- length(observed_sorted)
+    tied_obs <- if (n_obs <= 1L) {
+        0L
+    } else {
+        sum(observed_sorted[-1L] == observed_sorted[-n_obs])
+    }
+    list(
+        value = qdm__inverse_cdf_sorted(observed_sorted, cdf$probability),
+        probability = cdf$probability,
+        lower_tail = cdf$lower_tail,
+        upper_tail = cdf$upper_tail,
+        tied_historical_values = cdf$tied_sample_values,
+        tied_observed_values = tied_obs
+    )
+}
+# }}}
+
+# qm__map_precipitation_sorted {{{
+qm__map_precipitation_sorted <- function(
+    historical_sorted,
+    observed_sorted,
+    future,
+    uniform,
+    dry_threshold
+) {
+    n_hist <- length(historical_sorted)
+    n_obs <- length(observed_sorted)
+    hist_split <- findInterval(dry_threshold, historical_sorted)
+    obs_split <- findInterval(dry_threshold, observed_sorted)
+    historical_dry_probability <- hist_split / n_hist
+    observed_dry_probability <- obs_split / n_obs
+    historical_positive <- if (hist_split < n_hist) {
+        historical_sorted[seq.int(hist_split + 1L, n_hist)]
+    } else {
+        numeric(0L)
+    }
+    observed_positive <- if (obs_split < n_obs) {
+        observed_sorted[seq.int(obs_split + 1L, n_obs)]
+    } else {
+        numeric(0L)
+    }
+
+    future_dry <- future <= dry_threshold
+    probability <- numeric(length(future))
+    probability[future_dry] <- uniform[future_dry] *
+        historical_dry_probability
+    positive <- !future_dry
+    lower_tail <- upper_tail <- rep.int(FALSE, length(future))
+    tied_historical <- 0L
+    if (any(positive)) {
+        if (!length(historical_positive)) {
+            cli::cli_abort(
+                "A precipitation window has positive future values but no positive historical-model calibration values."
+            )
+        }
+        positive_cdf <- qm__empirical_cdf_sorted(
+            historical_positive,
+            future[positive]
+        )
+        probability[positive] <- historical_dry_probability +
+            (1 - historical_dry_probability) *
+                positive_cdf$probability
+        lower_tail[positive] <- positive_cdf$lower_tail
+        upper_tail[positive] <- positive_cdf$upper_tail
+        tied_historical <- positive_cdf$tied_sample_values
+    }
+
+    mapped <- numeric(length(future))
+    output_positive <- probability > observed_dry_probability
+    if (any(output_positive)) {
+        if (!length(observed_positive)) {
+            cli::cli_abort(
+                "A precipitation window requires positive output amounts but has no positive observed-reference calibration values."
+            )
+        }
+        conditional_probability <- (probability[output_positive] -
+            observed_dry_probability) /
+            (1 - observed_dry_probability)
+        mapped[output_positive] <- qdm__inverse_cdf_sorted(
+            observed_positive,
+            conditional_probability
+        )
+    }
+    n_obs_pos <- length(observed_positive)
+    tied_obs <- if (n_obs_pos <= 1L) {
+        0L
+    } else {
+        sum(observed_positive[-1L] == observed_positive[-n_obs_pos])
+    }
+    list(
+        value = mapped,
+        probability = probability,
+        lower_tail = lower_tail,
+        upper_tail = upper_tail,
+        tied_historical_values = tied_historical,
+        tied_observed_values = tied_obs,
+        historical_dry_probability = historical_dry_probability,
+        observed_dry_probability = observed_dry_probability,
+        randomized_dry_values = sum(future_dry)
     )
 }
 # }}}
@@ -224,7 +381,7 @@ qm__map_precipitation <- function(
         upper_tail = upper_tail,
         tied_historical_values = tied_historical,
         tied_observed_values = length(observed_positive) -
-            length(unique(observed_positive)),
+            collapse::fnunique(observed_positive),
         historical_dry_probability = historical_dry_probability,
         observed_dry_probability = observed_dry_probability,
         randomized_dry_values = sum(future_dry)
@@ -318,39 +475,52 @@ qm__adjust_values <- function(series, resolved, key, variable) {
         "precipitation_hurdle"
     )
 
+    obs_ord <- collapse::radixorder(observed_value)
+    obs_s_val <- observed_value[obs_ord]
+    obs_s_phase <- observed_phase[obs_ord]
+
+    hist_ord <- collapse::radixorder(historical_value)
+    hist_s_val <- historical_value[hist_ord]
+    hist_s_phase <- historical_phase[hist_ord]
+
     if (is_full_cycle) {
         phase_groups <- list(seq_len(n_future))
         unique_phases <- future_phase[[1L]]
     } else {
-        unique_phases <- unique(future_phase)
-        phase_groups <- split(
-            seq_len(n_future),
-            match(future_phase, unique_phases)
+        phase_grp <- collapse::GRP(
+            future_phase,
+            sort = FALSE,
+            return.groups = TRUE,
+            return.order = FALSE
         )
+        unique_phases <- phase_grp$groups[[1L]]
+        phase_groups <- collapse::gsplit(
+            seq_len(n_future),
+            phase_grp,
+            use.g.names = FALSE
+        )
+        u_obs_phase <- collapse::funique(obs_s_phase)
+        obs_phase_id <- collapse::fmatch(obs_s_phase, u_obs_phase)
+        u_hist_phase <- collapse::funique(hist_s_phase)
+        hist_phase_id <- collapse::fmatch(hist_s_phase, u_hist_phase)
     }
 
     for (g in seq_along(phase_groups)) {
         idx <- phase_groups[[g]]
         if (is_full_cycle) {
-            observed_values <- observed_value
-            historical_values <- historical_value
+            observed_sorted <- obs_s_val
+            historical_sorted <- hist_s_val
         } else {
             center <- unique_phases[[g]]
-            observed_window <- daily__phase_distance(
-                observed_phase,
-                center
-            ) <=
-                half_width_tol
-            historical_window <- daily__phase_distance(
-                historical_phase,
-                center
-            ) <=
-                half_width_tol
-            observed_values <- observed_value[observed_window]
-            historical_values <- historical_value[historical_window]
+            obs_keep <- (daily__phase_distance(u_obs_phase, center) <=
+                half_width_tol)[obs_phase_id]
+            hist_keep <- (daily__phase_distance(u_hist_phase, center) <=
+                half_width_tol)[hist_phase_id]
+            observed_sorted <- obs_s_val[obs_keep]
+            historical_sorted <- hist_s_val[hist_keep]
         }
-        n_obs <- length(observed_values)
-        n_hist <- length(historical_values)
+        n_obs <- length(observed_sorted)
+        n_hist <- length(historical_sorted)
         if (n_obs < resolved$min_samples || n_hist < resolved$min_samples) {
             cli::cli_abort(
                 "Quantile Mapping future row {idx[[1L]]} has fewer than {resolved$min_samples} observed or historical calibration values in its circular window."
@@ -359,17 +529,17 @@ qm__adjust_values <- function(series, resolved, key, variable) {
 
         future_vals <- future_value[idx]
         mapped <- if (is_hurdle) {
-            qm__map_precipitation(
-                historical_values,
-                observed_values,
+            qm__map_precipitation_sorted(
+                historical_sorted,
+                observed_sorted,
                 future_vals,
                 uniform[idx],
                 resolved$dry_threshold
             )
         } else {
-            qm__map_continuous(
-                historical_values,
-                observed_values,
+            qm__map_continuous_sorted(
+                historical_sorted,
+                observed_sorted,
                 future_vals
             )
         }

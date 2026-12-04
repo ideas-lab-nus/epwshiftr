@@ -358,4 +358,25 @@ test_that("QDM rejects invalid window, zero quantile, and zero dry threshold", {
     )
 })
 
+test_that("QDM handles all_leap 366-day full_cycle and heavily tied precipitation quantiles", {
+    pr_ties <- rep(c(0, 0, 0, 1e-4, 1e-4, 5e-4), length.out = 366L)
+    obs <- signal_test__series("pr", 2000L, pr_ties, calendar = "all_leap")
+    hist <- signal_test__series("pr", 1990L, pr_ties, calendar = "all_leap")
+    fut <- signal_test__series(
+        "pr",
+        2060L,
+        pr_ties * 1.5,
+        calendar = "all_leap"
+    )
+    res <- signal_test__execute(
+        qdm__component(),
+        "pr",
+        obs,
+        hist,
+        fut
+    )@values[[1L]]
+    expect_identical(nrow(res@data), 366L)
+    expect_true(all(is.finite(res@data$value) & res@data$value >= 0))
+})
+
 # vim: fdm=marker :

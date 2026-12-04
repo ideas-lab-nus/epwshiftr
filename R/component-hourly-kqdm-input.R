@@ -54,7 +54,11 @@ HOURLY_KQDM_CANONICAL_UNITS <- c(
 # hourly_kqdm_input__canonical_units {{{
 hourly_kqdm_input__canonical_units <- function(data, role, expected) {
     data <- data.table::as.data.table(data.table::copy(data))
-    present <- sort(unique(as.character(data[["variable_id"]])))
+    present <- collapse::funique(
+        as.character(data[["variable_id"]]),
+        sort = TRUE
+    ) |>
+        collapse::na_rm()
     if (!setequal(present, expected)) {
         missing <- setdiff(expected, present)
         unexpected <- setdiff(present, expected)
@@ -65,8 +69,9 @@ hourly_kqdm_input__canonical_units <- function(data, role, expected) {
         ))
     }
     for (variable in expected) {
-        rows <- which(data[["variable_id"]] == variable)
-        aliases <- unique(physical_units__alias(data[["units"]][rows]))
+        rows <- collapse::whichv(data[["variable_id"]], variable)
+        raw_units <- collapse::funique(data[["units"]][rows])
+        aliases <- collapse::funique(physical_units__alias(raw_units))
         if (length(aliases) != 1L || is.na(aliases)) {
             cli::cli_abort(
                 "Role {.val {role}} variable {.val {variable}} must use one supported unit."
@@ -122,28 +127,51 @@ hourly_kqdm_input__wind_rows <- function(data, role) {
     # Duplicate rows from overlapping source files are harmless only when
     # their component values agree exactly at the same identity and time.
     prepare <- function(variable) {
-        rows <- data[data[["variable_id"]] == variable]
-        conflicts <- rows[,
-            list(values = data.table::uniqueN(get("value"))),
-            by = key
-        ][get("values") > 1L]
-        if (nrow(conflicts)) {
-            cli::cli_abort(
-                "Role {.val {role}} variable {.val {variable}} has conflicting aligned wind values."
+        idx <- collapse::whichv(data[["variable_id"]], variable)
+        rows <- collapse::ss(data, idx, check = FALSE)
+        key_df <- collapse::get_vars(rows, key)
+        if (collapse::any_duplicated(key_df)) {
+            g <- collapse::GRP(
+                key_df,
+                sort = FALSE,
+                return.groups = FALSE,
+                return.order = FALSE
             )
+            counts <- collapse::fndistinct(
+                rows[["value"]],
+                g,
+                use.g.names = FALSE,
+                na.rm = FALSE
+            )
+            if (any(counts > 1L)) {
+                cli::cli_abort(
+                    "Role {.val {role}} variable {.val {variable}} has conflicting aligned wind values."
+                )
+            }
+            keep <- collapse::whichv(
+                collapse::fduplicated(key_df),
+                FALSE
+            )
+            rows <- collapse::ss(rows, keep, check = FALSE)
         }
-        rows[!duplicated(rows, by = key)]
+        rows
     }
     eastward <- prepare("uas")
-    northward <- prepare("vas")[, c(key, "value"), with = FALSE]
-    data.table::setnames(northward, "value", ".northward")
-    out <- merge(
+    northward <- prepare("vas") |>
+        collapse::get_vars(c(key, "value")) |>
+        collapse::frename(.northward = value)
+    out <- collapse::join(
         eastward,
         northward,
-        by = key,
-        all.x = TRUE,
-        sort = FALSE
-    )
+        on = key,
+        how = "left",
+        multiple = FALSE,
+        sort = FALSE,
+        verbose = 0L,
+        overid = 2L
+    ) |>
+        data.table::copy() |>
+        data.table::setDT()
     if (nrow(out) != nrow(eastward) || anyNA(out[[".northward"]])) {
         cli::cli_abort(
             "Role {.val {role}} requires fully aligned `uas` and `vas` timestamps."
@@ -166,7 +194,7 @@ hourly_kqdm_input__wind_rows <- function(data, role) {
         j = "derivation",
         value = "vector magnitude and meteorological direction"
     )
-    out[, ".northward" := NULL]
+    data.table::set(out, j = ".northward", value = NULL)
     out[]
 }
 # }}}
@@ -197,9 +225,11 @@ hourly_kqdm_input__model_role <- function(
     humidity_raw <- as.numeric(humidity[["value"]])
     humidity_bounded <- pmin(100, pmax(0, humidity_raw))
     data.table::set(humidity, j = "value", value = humidity_bounded)
-    retained <- data[
-        get("variable_id") %in% c("tas", "ps", "rsds", "rsdsdiff", "rlds")
-    ]
+    retained <- collapse::ss(
+        data,
+        data[["variable_id"]] %iin% c("tas", "ps", "rsds", "rsdsdiff", "rlds"),
+        check = FALSE
+    )
     output <- data.table::rbindlist(
         list(retained, humidity, wind),
         use.names = TRUE,
@@ -215,11 +245,11 @@ hourly_kqdm_input__model_role <- function(
     data.table::setorderv(output, order_columns)
     transformed <- weather__new_input(
         role,
-        as.data.frame(output, stringsAsFactors = FALSE),
+        collapse::qDF(output),
         representation = "series",
         variables = signal_variables,
         frequencies = "hour",
-        calendars = unique(as.character(output[["cf_calendar"]])),
+        calendars = collapse::funique(as.character(output[["cf_calendar"]])),
         provenance = utils::modifyList(
             input@provenance,
             list(
@@ -265,11 +295,11 @@ hourly_kqdm_input__observed_role <- function(
     list(
         input = weather__new_input(
             role,
-            as.data.frame(data, stringsAsFactors = FALSE),
+            collapse::qDF(data),
             representation = "series",
             variables = signal_variables,
             frequencies = "hour",
-            calendars = unique(as.character(data[["cf_calendar"]])),
+            calendars = collapse::funique(as.character(data[["cf_calendar"]])),
             provenance = input@provenance,
             metadata = input@metadata
         ),
