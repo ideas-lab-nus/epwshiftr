@@ -2717,33 +2717,6 @@ store_catalog__query_update_changes <- function(
 }
 # }}}
 
-# store_catalog__query_update_value {{{
-store_catalog__query_update_value <- function(row, column) {
-    if (!nrow(row) || !column %in% names(row)) {
-        return(NA_character_)
-    }
-    store__chr1(row[[column]][[1L]])
-}
-# }}}
-
-# store_catalog__query_update_changed {{{
-store_catalog__query_update_changed <- function(
-    previous_row,
-    current_row,
-    column
-) {
-    if (!nrow(previous_row) || !nrow(current_row)) {
-        return(FALSE)
-    }
-    previous <- store_catalog__query_update_value(previous_row, column)
-    current <- store_catalog__query_update_value(current_row, column)
-    if (is.na(previous) && is.na(current)) {
-        return(FALSE)
-    }
-    !identical(as.character(previous), as.character(current))
-}
-# }}}
-
 # store_catalog__record_query_update {{{
 store_catalog__record_query_update <- function(
     private,

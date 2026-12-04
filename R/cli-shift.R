@@ -2004,7 +2004,7 @@ epwshiftr_cli_shift_watch_follow <- function(
                     detail = detail,
                     motion = motion,
                     frame = frame,
-                    height = shift_ui__ui_height()
+                    height = shift_ui_render__height()
                 ))
             }
             view_events <- shift_stage__coalesce(

@@ -620,80 +620,6 @@ original_morphing__by_case <- function(data, fn) {
 }
 # }}}
 
-# original_morphing__day_angle {{{
-original_morphing__day_angle <- function(day_of_year) {
-    2.0 * pi * (day_of_year - 1.0) / 365.0
-}
-# }}}
-
-# original_morphing__equation_of_time {{{
-original_morphing__equation_of_time <- function(day_of_year) {
-    d <- original_morphing__day_angle(day_of_year)
-    (-7.659 * sin(d) + 9.863 * sin(2.0 * d + 3.5932)) / 60.0
-}
-# }}}
-
-# original_morphing__solar_time {{{
-original_morphing__solar_time <- function(
-    longitude,
-    day_of_year,
-    hour,
-    timezone
-) {
-    local_standard_time <- (hour - 0.5) %% 24.0
-    local_standard_time +
-        (longitude - timezone * 15.0) / 15.0 +
-        original_morphing__equation_of_time(day_of_year)
-}
-# }}}
-
-# original_morphing__hour_angle {{{
-original_morphing__hour_angle <- function(
-    longitude,
-    day_of_year,
-    hour,
-    timezone
-) {
-    solar_time <- original_morphing__solar_time(
-        longitude,
-        day_of_year,
-        hour,
-        timezone
-    )
-    360 / 24 * (solar_time - 12)
-}
-# }}}
-
-# original_morphing__declination {{{
-original_morphing__declination <- function(day_of_year) {
-    d <- original_morphing__day_angle(day_of_year)
-    solar__spencer_declination(d)
-}
-# }}}
-
-# original_morphing__solar_angle {{{
-original_morphing__solar_angle <- function(
-    latitude,
-    longitude,
-    day_of_year,
-    hour,
-    timezone
-) {
-    declination <- original_morphing__declination(day_of_year)
-    hour_angle <- original_morphing__hour_angle(
-        longitude,
-        day_of_year,
-        hour,
-        timezone
-    )
-    solar__cos_zenith(
-        solar__radians(latitude),
-        declination,
-        solar__radians(hour_angle)
-    )
-}
-# }}}
-
 # Check completeness at the month/case level. The selector is deliberately
 # case-wide: future and historical periods may not switch humidity source in
 # individual months.
@@ -1080,12 +1006,13 @@ original_morphing__direct_normal_radiation <- function(
         return.order = FALSE
     )
     sg <- g_sol$groups
-    u_ang <- original_morphing__solar_angle(
+    u_ang <- solar__midpoint_cos_zenith(
         sg[[1L]],
         sg[[2L]],
         sg[[3L]],
         sg[[4L]],
-        timezone
+        timezone,
+        equation_of_time = "two_term"
     )
     sin_altitude <- if (g_sol$N.groups < nrow(norm_rad)) {
         u_ang[g_sol$group.id]
@@ -2469,34 +2396,6 @@ original_morphing__handle_missing_reference <- function(
 }
 # }}}
 
-# original_morphing__from_monthly_change {{{
-original_morphing__from_monthly_change <- function(
-    var,
-    data_epw,
-    data_mean,
-    reference_mean,
-    data_max = NULL,
-    data_min = NULL,
-    reference_max = NULL,
-    reference_min = NULL,
-    type = c("shift", "stretch", "combined"),
-    strict = TRUE
-) {
-    original_morphing__from_monthly(
-        var = var,
-        data_epw = data_epw,
-        data_mean = data_mean,
-        data_max = data_max,
-        data_min = data_min,
-        type = type,
-        reference_mean = reference_mean,
-        reference_max = reference_max,
-        reference_min = reference_min,
-        strict = strict
-    )
-}
-# }}}
-
 # Attach historical extrema across experiments and variable-specific tables,
 # retaining model/member/month as the scientific case identity.
 # morpher__attach_reference_extreme {{{
@@ -2507,36 +2406,6 @@ morpher__attach_reference_extreme <- function(target, reference, value_name) {
         value_name,
         identity_columns = ORIGINAL_MORPHING_REFERENCE_EXTREME_IDENTITY_COLUMNS,
         missing_month_message = "Cannot align historical monthly extrema without a month column."
-    )
-}
-# }}}
-
-# original_morphing__from_monthly_change_enhanced {{{
-original_morphing__from_monthly_change_enhanced <- function(
-    var,
-    data_epw,
-    data_mean,
-    reference_mean,
-    data_max = NULL,
-    data_min = NULL,
-    reference_max = NULL,
-    reference_min = NULL,
-    type = c("shift", "stretch", "combined", "auto"),
-    strict = TRUE,
-    transition_hours = 72L
-) {
-    original_morphing__from_monthly_enhanced(
-        var = var,
-        data_epw = data_epw,
-        data_mean = data_mean,
-        data_max = data_max,
-        data_min = data_min,
-        type = type,
-        transition_hours = transition_hours,
-        reference_mean = reference_mean,
-        reference_max = reference_max,
-        reference_min = reference_min,
-        strict = strict
     )
 }
 # }}}

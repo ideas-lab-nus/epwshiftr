@@ -2443,14 +2443,6 @@ shift_resolve__resolve_file_services <- function(
 }
 # }}}
 
-# Render a stable node name inside messages. Debug renderers obtain the full URL
-# from structured event details, avoiding duplicated label-plus-URL text.
-# shift_resolve__report_node {{{
-shift_resolve__report_node <- function(reporter, node) {
-    shift_ui_view__node_label(node)
-}
-# }}}
-
 # Install a query callback only for the duration of one catalog collection.
 # This keeps low-level EsgQuery APIs independent of workflow reporter classes.
 # shift_resolve__with_query_reporter {{{

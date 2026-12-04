@@ -2501,12 +2501,6 @@ store__hash <- function(...) {
 }
 # }}}
 
-# store__hash_piece {{{
-store__hash_piece <- function(x) {
-    state__hash_piece(x)
-}
-# }}}
-
 # store__chr1 {{{
 store__chr1 <- function(x) {
     state__chr1(x)
@@ -2589,16 +2583,6 @@ store__col <- function(dt, name, n = nrow(dt)) {
     }
 
     value
-}
-# }}}
-
-# store__cell {{{
-store__cell <- function(dt, name, i) {
-    if (!name %in% names(dt)) {
-        return(NA_character_)
-    }
-
-    store__chr1(dt[[name]][[i]])
 }
 # }}}
 

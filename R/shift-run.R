@@ -2400,8 +2400,7 @@ shift_run__plan_phase_resolve <- function(ctx) {
     )
     shift_job__run_cases_write(ctx$store, ctx$run_id, cases)
     ctx$reporter$cases_updated(cases)
-    resolved_node_label <- shift_resolve__report_node(
-        ctx$reporter,
+    resolved_node_label <- shift_ui_view__node_label(
         resolved_inputs$index_node
     )
     ctx$reporter$stage_completed(

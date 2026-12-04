@@ -2050,25 +2050,6 @@ store_download__enqueue_query <- function(
 }
 # }}}
 
-# store_download__match_task {{{
-store_download__match_task <- function(task, catalog) {
-    file_key <- store__chr1(task$file_key[[1L]])
-    if (!is.na(file_key) && file_key %in% catalog$file_key) {
-        return(file_key)
-    }
-    esgf_id <- store__chr1(task$esgf_id[[1L]])
-    if (!is.na(esgf_id)) {
-        hit <- catalog[catalog[["esgf_id"]] == esgf_id]
-        if (nrow(hit)) return(hit$file_key[[1L]])
-    }
-    hit <- catalog[
-        catalog[["filename"]] == task$filename[[1L]] &
-            catalog[["checksum"]] == task$checksum[[1L]]
-    ]
-    if (nrow(hit)) hit$file_key[[1L]] else NA_character_
-}
-# }}}
-
 # Download validation, repair, storage report, and cleanup helpers
 
 # store_download__validate_file_rows {{{

@@ -2,9 +2,6 @@
 #' @include source-reanalysis.R
 NULL
 
-# shift diagnostics
-SHIFT_DIAGNOSTIC_COLUMNS <- STATE_SHIFT_DIAGNOSTIC_COLUMNS
-
 # shift_stage__diagnostics_empty {{{
 shift_stage__diagnostics_empty <- function() {
     state__diagnostics_empty(STATE_SHIFT_DIAGNOSTIC_SCHEMA)

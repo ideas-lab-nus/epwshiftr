@@ -668,19 +668,6 @@ shift_ui_render__print_view <- function(view, include_tables = TRUE) {
 }
 # }}}
 
-# Back-compatible primitive aliases preserved for external callers.
-shift_ui__ui_width <- shift_ui_render__width
-shift_ui__ui_dashboard_width <- shift_ui_render__dashboard_width
-shift_ui__ui_height <- shift_ui_render__height
-shift_ui__ui_mode <- shift_ui_render__mode
-shift_ui__ui_motion <- shift_ui_render__motion
-shift_ui_view__ui_fit <- shift_ui_render__fit
-shift_ui_view__ui_wrap_lines <- shift_ui_render__wrap_lines
-shift_ui_view__ui_prefixed_lines <- shift_ui_render__prefixed_lines
-shift_ui_view__ui_labeled_lines <- shift_ui_render__labeled_lines
-shift_ui_view__ui_print_view <- shift_ui_render__print_view
-shift_print__print_use_width <- shift_ui_render__use_width
-
 # }}}
 
 # Live ANSI Framebuffer & Watch Loop {{{

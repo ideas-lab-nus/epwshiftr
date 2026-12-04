@@ -1804,7 +1804,10 @@ shift_data <- function(
                 columns = child_columns,
                 refresh = FALSE
             )
-            value <- shift_batch__decorate(value, x@meta$manifest[index])
+            value <- shift_batch__attach_identity_cols(
+                value,
+                x@meta$manifest[index]
+            )
             if (nrow(value) && !is.null(columns)) {
                 value <- value[,
                     intersect(c(identity, columns), names(value)),

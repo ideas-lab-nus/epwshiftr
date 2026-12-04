@@ -1674,11 +1674,6 @@ shift_batch__attach_identity_cols <- function(data, row) {
 }
 # }}}
 
-# Preserve cross-file inspector compatibility (`R/shift-inspect.R`).
-# shift_batch__decorate {{{
-shift_batch__decorate <- shift_batch__attach_identity_cols
-# }}}
-
 # Run one inspector for every child and combine only non-empty tabular results.
 # shift_batch__inspect {{{
 shift_batch__inspect <- function(children, manifest, fun) {
@@ -2100,7 +2095,7 @@ shift_batch__cancel <- function(x, force = FALSE) {
 # S7::method(print, ShiftBatch) {{{
 S7::method(print, ShiftBatch) <- function(x, ...) {
     opts <- shift_print__print_options(list(...))
-    shift_print__print_use_width(opts$width)
+    shift_ui_render__use_width(opts$width)
     manifest <- data.table::copy(x@meta$manifest)
     data.table::set(
         manifest,
