@@ -645,18 +645,39 @@ epwphys__saturation_huss_si <- function(t_c, ps) {
 # epwphys__dew_point_from_rh {{{
 epwphys__dew_point_from_rh <- function(t_c, rh) {
     t_c <- as.numeric(t_c)
-    rh <- pmin(1, pmax(as.numeric(rh), .Machine$double.eps))
-    target <- log(rh) + epwphys__psychro_ln_pws(t_c)
-    dew <- pmin(t_c, 100)
-    for (i in seq_len(20L)) {
-        step <- (epwphys__psychro_ln_pws(dew) - target) /
-            epwphys__psychro_d_ln_pws(dew)
-        updated <- pmin(t_c, pmax(-100, pmin(200, dew - step)))
-        if (all(abs(updated - dew) <= 1e-9)) {
-            dew <- updated
-            break
+    rh <- as.numeric(rh)
+    if (!length(t_c) || !length(rh)) {
+        return(numeric(0))
+    }
+    n <- max(length(t_c), length(rh))
+    if (length(t_c) != n) {
+        t_c <- rep_len(t_c, n)
+    }
+    if (length(rh) != n) {
+        rh <- rep_len(rh, n)
+    }
+
+    dew <- rep(NA_real_, n)
+    # Restrict Newton iteration to finite inputs so NA, NaN, Inf, and -Inf
+    # propagate as NA_real_ without missing-value convergence errors or warnings.
+    valid <- is.finite(t_c) & is.finite(rh)
+    if (any(valid)) {
+        t_v <- t_c[valid]
+        rh_v <- pmin(1, pmax(rh[valid], .Machine$double.eps))
+        target_v <- log(rh_v) + epwphys__psychro_ln_pws(t_v)
+        dew_v <- pmin(t_v, 100)
+        for (i in seq_len(20L)) {
+            step <- (epwphys__psychro_ln_pws(dew_v) - target_v) /
+                epwphys__psychro_d_ln_pws(dew_v)
+            updated <- pmin(t_v, pmax(-100, pmin(200, dew_v - step)))
+            diff <- abs(updated - dew_v)
+            if (all(is.finite(diff) & diff <= 1e-9)) {
+                dew_v <- updated
+                break
+            }
+            dew_v <- updated
         }
-        dew <- updated
+        dew[valid] <- dew_v
     }
     dew
 }
@@ -961,6 +982,7 @@ epwphys__close_shortwave <- function(
     )
     direct <- pmin(ext_direct, pmax(0, direct))
     closure_error <- global - (closed_diffuse + direct * pmax(projection, 0))
+    finite_error <- is.finite(closure_error)
     list(
         ghi = global,
         dhi = closed_diffuse,
@@ -979,7 +1001,11 @@ epwphys__close_shortwave <- function(
             closed_diffuse - constrained_diffuse > 1e-9,
             na.rm = TRUE
         )),
-        maximum_closure_error = max(abs(closure_error), na.rm = TRUE)
+        maximum_closure_error = if (any(finite_error)) {
+            max(abs(closure_error[finite_error]))
+        } else {
+            0
+        }
     )
 }
 # }}}

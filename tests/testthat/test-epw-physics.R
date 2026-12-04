@@ -484,4 +484,150 @@ test_that("psychrometric saturation helpers and epwphys__hurs_from_huss_si handl
     )
 })
 
+test_that("dew_point_from_rh, close_relative_humidity, and absolute policy handle non-finite and empty inputs", {
+    expect_no_warning({
+        expect_identical(epwphys__dew_point_from_rh(NA_real_, 0.5), NA_real_)
+        expect_identical(epwphys__dew_point_from_rh(NaN, 0.5), NA_real_)
+        expect_identical(epwphys__dew_point_from_rh(Inf, 0.5), NA_real_)
+        expect_identical(epwphys__dew_point_from_rh(-Inf, 0.5), NA_real_)
+        expect_identical(epwphys__dew_point_from_rh(20, NA_real_), NA_real_)
+        expect_identical(epwphys__dew_point_from_rh(20, NaN), NA_real_)
+        expect_identical(epwphys__dew_point_from_rh(20, Inf), NA_real_)
+        expect_identical(epwphys__dew_point_from_rh(20, -Inf), NA_real_)
+        expect_identical(
+            epwphys__dew_point_from_rh(numeric(0), numeric(0)),
+            numeric(0)
+        )
+        expect_identical(epwphys__dew_point_from_rh(20, numeric(0)), numeric(0))
+        expect_identical(
+            epwphys__dew_point_from_rh(numeric(0), 0.5),
+            numeric(0)
+        )
+    })
+
+    mixed_t <- c(-5, NA_real_, 0.01, NaN, Inf, -Inf, 20)
+    mixed_rh <- c(0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5)
+    expect_no_warning(
+        dew_mixed <- epwphys__dew_point_from_rh(mixed_t, mixed_rh)
+    )
+    expect_length(dew_mixed, length(mixed_t))
+    expect_true(all(is.na(dew_mixed[c(2L, 4L, 5L, 6L)])))
+    expect_identical(
+        dew_mixed[c(1L, 3L, 7L)],
+        epwphys__dew_point_from_rh(c(-5, 0.01, 20), 0.5)
+    )
+
+    expect_no_warning(
+        dew_rh_mixed <- epwphys__dew_point_from_rh(
+            20,
+            c(0.5, NA_real_, NaN, Inf, -Inf, 0.8)
+        )
+    )
+    expect_length(dew_rh_mixed, 6L)
+    expect_true(all(is.na(dew_rh_mixed[2:5])))
+    expect_identical(
+        dew_rh_mixed[c(1L, 6L)],
+        epwphys__dew_point_from_rh(c(20, 20), c(0.5, 0.8))
+    )
+
+    for (clip in c(FALSE, TRUE)) {
+        expect_no_warning(
+            closed_t <- epwphys__close_relative_humidity(
+                c(-5, NA_real_, 0.01, NaN, Inf, -Inf, 20),
+                rep(50, 7L),
+                clip_relative = clip,
+                bound_dew_point = clip
+            )
+        )
+        expect_true(all(is.na(closed_t$dew_point_temperature[c(
+            2L,
+            4L,
+            5L,
+            6L
+        )])))
+        expect_true(all(is.finite(closed_t$dew_point_temperature[c(
+            1L,
+            3L,
+            7L
+        )])))
+
+        expect_no_warning(
+            closed_rh <- epwphys__close_relative_humidity(
+                rep(20, 4L),
+                c(50, NA_real_, NaN, Inf),
+                clip_relative = clip,
+                bound_dew_point = clip
+            )
+        )
+        expect_true(all(is.na(closed_rh$dew_point_temperature[c(2L, 3L)])))
+        if (clip) {
+            expect_true(is.finite(closed_rh$dew_point_temperature[[4L]]))
+        } else {
+            expect_true(is.na(closed_rh$dew_point_temperature[[4L]]))
+        }
+
+        expect_no_warning(
+            closed_empty <- epwphys__close_relative_humidity(
+                numeric(0),
+                numeric(0),
+                clip_relative = clip,
+                bound_dew_point = clip
+            )
+        )
+        expect_identical(closed_empty$dew_point_temperature, numeric(0))
+        expect_identical(closed_empty$dew_point_clipped, 0L)
+    }
+
+    template <- epwphys_test__weather(3L)
+    expect_no_warning(
+        applied <- epwphys__apply(
+            EpwPhysicalRequest(
+                template = template,
+                fields = list(
+                    dry_bulb_temperature = c(20, NA_real_, 25),
+                    atmospheric_pressure = c(101325, 101325, 101325)
+                ),
+                humidity = list(relative_humidity = c(50, 60, NA_real_)),
+                wind = list(speed = c(2, 2, 2)),
+                shortwave = list(
+                    global_horizontal = c(100, 200, 300),
+                    diffuse_horizontal = c(50, 100, 150)
+                ),
+                geometry = epwphys_test__geometry(c(0, 0.5, 0.5))
+            ),
+            epwphys__policy("absolute_model_fields")
+        )
+    )
+    expect_true(is.finite(applied@weather$dew_point_temperature[[1L]]))
+    expect_true(all(is.na(applied@weather$dew_point_temperature[c(2L, 3L)])))
+})
+
+test_that("epwphys__close_shortwave handles empty and all-NA inputs without -Inf warnings", {
+    empty_geom <- epwphys_test__geometry(numeric(0))
+    expect_no_warning(
+        res_empty <- epwphys__close_shortwave(
+            numeric(0),
+            numeric(0),
+            empty_geom
+        )
+    )
+    expect_identical(res_empty$ghi, numeric(0))
+    expect_identical(res_empty$dhi, numeric(0))
+    expect_identical(res_empty$dni, numeric(0))
+    expect_identical(res_empty$maximum_closure_error, 0)
+
+    na_geom <- epwphys_test__geometry(c(0.5, 0.5))
+    for (zn in c(FALSE, TRUE)) {
+        expect_no_warning(
+            res_na <- epwphys__close_shortwave(
+                c(NA_real_, NA_real_),
+                c(NA_real_, NA_real_),
+                na_geom,
+                zero_night = zn
+            )
+        )
+        expect_identical(res_na$maximum_closure_error, 0)
+    }
+})
+
 # vim: fdm=marker :

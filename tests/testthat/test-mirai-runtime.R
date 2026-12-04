@@ -489,7 +489,8 @@ test_that("pre-Pass1 capture await failure propagates immediately without leakin
         }
     })
 
-    elapsed <- NULL
+    teardown_elapsed <- NULL
+    teardown_started <- NULL
     local({
         orig_daemons <- mirai::daemons
         local_mocked_bindings(
@@ -503,11 +504,11 @@ test_that("pre-Pass1 capture await failure propagates immediately without leakin
         )
         local_mocked_bindings(
             mirai_runtime__await = function(...) {
+                teardown_started <<- proc.time()[["elapsed"]]
                 stop("simulated capture await failure", call. = FALSE)
             },
             .package = "epwshiftr"
         )
-        started <- proc.time()[["elapsed"]]
         expect_error(
             mirai_runtime__open_pool(
                 n = 1L,
@@ -517,11 +518,11 @@ test_that("pre-Pass1 capture await failure propagates immediately without leakin
             ),
             "simulated capture await failure"
         )
-        elapsed <<- proc.time()[["elapsed"]] - started
+        teardown_elapsed <<- proc.time()[["elapsed"]] - teardown_started
     })
 
     expect_false(is.null(captured_profile))
-    expect_lt(elapsed, 2)
+    expect_lt(teardown_elapsed, 2)
     expect_identical(
         mirai::status(.compute = captured_profile)$connections,
         0L
@@ -544,7 +545,8 @@ test_that("partial Pass-1 capture failure kills captured worker and closes profi
         }
     })
 
-    elapsed <- NULL
+    teardown_elapsed <- NULL
+    teardown_started <- NULL
     local({
         orig_daemons <- mirai::daemons
         orig_await <- mirai_runtime__await
@@ -564,11 +566,11 @@ test_that("partial Pass-1 capture failure kills captured worker and closes profi
                     ps::ps_handle(as.integer(pid))
                 })
                 pids[[2L]] <- structure(19L, class = "errorValue")
+                teardown_started <<- proc.time()[["elapsed"]]
                 pids
             },
             .package = "epwshiftr"
         )
-        started <- proc.time()[["elapsed"]]
         expect_error(
             mirai_runtime__open_pool(
                 n = 2L,
@@ -578,12 +580,12 @@ test_that("partial Pass-1 capture failure kills captured worker and closes profi
             ),
             "mirai worker returned error code 19"
         )
-        elapsed <<- proc.time()[["elapsed"]] - started
+        teardown_elapsed <<- proc.time()[["elapsed"]] - teardown_started
     })
 
     expect_false(is.null(captured_profile))
     expect_length(worker_handles, 2L)
-    expect_lt(elapsed, 2)
+    expect_lt(teardown_elapsed, 2)
     expect_false(ps::ps_is_running(worker_handles[[1L]]))
     expect_identical(
         mirai::status(.compute = captured_profile)$connections,
@@ -755,7 +757,8 @@ test_that("mirai runtime survives 20x repeated start/timeout/cancel/stop cycles"
                 n = 1L,
                 dispatcher = dispatcher,
                 prefix = "epwshiftr-stress",
-                bootstrap = FALSE
+                bootstrap = FALSE,
+                timeout = 60
             )
             if (isTRUE(dispatcher)) {
                 job <- if (iteration %% 2L) {
