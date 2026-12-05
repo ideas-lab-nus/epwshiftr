@@ -92,6 +92,7 @@ DatasetAsyncTask <- R6::R6Class(
         compute_profile = NULL,
         worker_process = NULL,
         runtime_pool = NULL,
+        owns_pool = TRUE,
         started_at = NULL,
         completed_at = NULL,
         result = NULL,
@@ -106,10 +107,13 @@ DatasetAsyncTask <- R6::R6Class(
             compute_profile,
             timeout_ms = NULL,
             worker_process = NULL,
-            runtime_pool = NULL
+            runtime_pool = NULL,
+            owns_pool = TRUE
         ) {
+            checkmate::assert_flag(owns_pool)
             self$worker_process <- worker_process
             self$runtime_pool <- runtime_pool
+            self$owns_pool <- owns_pool
             self$operation <- operation
             self$mirai_obj <- mirai_obj
             self$compute_profile <- compute_profile
@@ -122,24 +126,26 @@ DatasetAsyncTask <- R6::R6Class(
         # release_backend {{{
         release_backend = function() {
             if (!isTRUE(self$backend_released)) {
-                force <- self$status %in% c("cancelled", "timed_out")
-                if (!is.null(self$runtime_pool)) {
-                    mirai_runtime__close_pool(
-                        self$runtime_pool,
-                        force = force,
-                        quiet = TRUE
-                    )
-                } else if (!is.null(self$compute_profile)) {
-                    mirai_runtime__retire_workers(
-                        if (is.null(self$worker_process)) {
-                            list()
-                        } else {
-                            list(self$worker_process)
-                        },
-                        self$compute_profile,
-                        force = force,
-                        quiet = TRUE
-                    )
+                if (isTRUE(self$owns_pool)) {
+                    force <- self$status %in% c("cancelled", "timed_out")
+                    if (!is.null(self$runtime_pool)) {
+                        mirai_runtime__close_pool(
+                            self$runtime_pool,
+                            force = force,
+                            quiet = TRUE
+                        )
+                    } else if (!is.null(self$compute_profile)) {
+                        mirai_runtime__retire_workers(
+                            if (is.null(self$worker_process)) {
+                                list()
+                            } else {
+                                list(self$worker_process)
+                            },
+                            self$compute_profile,
+                            force = force,
+                            quiet = TRUE
+                        )
+                    }
                 }
                 self$backend_released <- TRUE
             }
@@ -304,48 +310,58 @@ DatasetAsyncTask <- R6::R6Class(
     )
 )
 # }}}
-# Missing optional metadata is different from an unreadable declared attribute.
-# Check native attribute names after a failed/empty read instead of hiding an
-# I/O or representation error behind an ordinary-axis fallback.
-dataset__optional_attribute <- function(dataset, variable, attribute, index) {
-    failure <- NULL
-    value <- tryCatch(
-        dataset$att_get(variable, attribute, index),
-        error = function(e) {
-            failure <<- e
-            NULL
+# Build the narrow callback reader that bridges one open EsgDataset file handle
+# to the pure CF time/bounds semantics in R/cf-dataset-time.R.
+# dataset__cf_time_reader {{{
+dataset__cf_time_reader <- function(dataset, index = 1L) {
+    cf_dataset_time__reader(
+        att_get = function(variable, attribute) {
+            dataset$att_get(variable, attribute, index)
+        },
+        att_names = function(variable) {
+            dataset__var_att_names(dataset, variable, index)
+        },
+        var_inq = function(variable) {
+            dataset$var_inq(variable, index)
+        },
+        dim_inq = function(dim) {
+            dataset$dim_inq(dim, index)
+        },
+        var_get = function(
+            variable,
+            start = NULL,
+            count = NULL,
+            collapse = FALSE
+        ) {
+            dataset$var_get(
+                variable,
+                start = start,
+                count = count,
+                index = index,
+                collapse = collapse
+            )
+        },
+        var_dim_meta = function(variable) {
+            dataset__var_dim_meta(dataset, variable, index)
         }
     )
-    if (is.null(failure) && !is.null(value)) {
-        return(value)
-    }
-    info <- dataset$var_inq(variable, index)
-    handle <- dataset__private(dataset)$nc_handles[[index]]
-    names <- vapply(
-        seq_len(info$natts) - 1L,
-        function(id) {
-            RNetCDF::att.inq.nc(handle, variable, id)$name
-        },
-        character(1L)
-    )
-    if (!attribute %in% names) {
-        return(NULL)
-    }
-    if (!is.null(failure)) {
-        stop(failure)
-    }
-    stop(
-        sprintf(
-            "Declared CF attribute '%s:%s' has no value.",
-            variable,
-            attribute
-        ),
-        call. = FALSE
+}
+# }}}
+
+# Read an optional CF attribute on a dataset file while propagating I/O or
+# representation failures for declared attributes.
+# dataset__optional_attribute {{{
+dataset__optional_attribute <- function(dataset, variable, attribute, index) {
+    cf_dataset_time__optional_attribute(
+        dataset__cf_time_reader(dataset, index),
+        variable,
+        attribute
     )
 }
+# }}}
 
-# Classify the native axis from its declared boundary attribute, rejecting an
-# ambiguous mixture before any ordinary or climatological interpretation.
+# Classify and cache a file's CF time axis kind ("ordinary" or "climatology").
+# dataset__time_kind {{{
 dataset__time_kind <- function(dataset, index) {
     private <- dataset__private(dataset)
     key <- sprintf("time_kind_%d", index)
@@ -353,197 +369,36 @@ dataset__time_kind <- function(dataset, index) {
     if (!is.null(cached)) {
         return(cached)
     }
-    attributes <- lapply(c("bounds", "climatology"), function(name) {
-        value <- dataset__optional_attribute(dataset, "time", name, index)
-        if (
-            !is.null(value) &&
-                (!is.character(value) ||
-                    length(value) != 1L ||
-                    is.na(value) ||
-                    !nzchar(trimws(value)))
-        ) {
-            stop(
-                sprintf(
-                    "The CF `time:%s` attribute must name one non-empty boundary variable.",
-                    name
-                ),
-                call. = FALSE
-            )
-        }
-        value
-    })
-    if (!is.null(attributes[[1L]]) && !is.null(attributes[[2L]])) {
-        stop(
-            "A CF time axis cannot declare both bounds and climatology.",
-            call. = FALSE
-        )
-    }
-    kind <- if (!is.null(attributes[[2L]])) "climatology" else "ordinary"
+    kind <- cf_dataset_time__time_kind(dataset__cf_time_reader(dataset, index))
     private$metadata_cache[[key]] <- kind
     kind
 }
+# }}}
 
-# Read complete grouped axis identifiers, including NetCDF punctuation,
-# without changing their case. Method keywords are normalized only after
-# extraction, and bare leading tokens cannot
-# disappear behind the first recognizable header.
+# Delegate CF time cell_methods clause extraction to R/cf-dataset-time.R.
+# dataset__time_method_clauses {{{
 dataset__time_method_clauses <- function(method) {
-    if (
-        is.null(method) ||
-            length(method) != 1L ||
-            is.na(method) ||
-            !nzchar(trimws(method))
-    ) {
-        return(character())
-    }
-    text <- gsub("\\([^()]*\\)", " ", as.character(method))
-    if (grepl("[()]", text)) {
-        stop("Invalid parentheses in time cell_methods.", call. = FALSE)
-    }
-    headers <- gregexpr(
-        "(?<!\\S)(?:[^\\s:]+\\s*:\\s*)+",
-        text,
-        perl = TRUE
-    )[[1L]]
-    if (headers[[1L]] == -1L) {
-        return(character())
-    }
-    if (nzchar(trimws(substr(text, 1L, headers[[1L]] - 1L)))) {
-        stop("Invalid leading tokens in time cell_methods.", call. = FALSE)
-    }
-    lengths <- attr(headers, "match.length")
-    clauses <- character(length(headers))
-    count <- 0L
-    for (i in seq_along(headers)) {
-        header <- substr(text, headers[[i]], headers[[i]] + lengths[[i]] - 1L)
-        axes <- strsplit(gsub("\\s", "", header), ":", fixed = TRUE)[[1L]]
-        if (!"time" %in% axes) {
-            next
-        }
-        end <- if (i < length(headers)) headers[[i + 1L]] - 1L else nchar(text)
-        count <- count + 1L
-        clauses[[count]] <- trimws(substr(
-            text,
-            headers[[i]] + lengths[[i]],
-            end
-        ))
-    }
-    clauses[seq_len(count)]
+    cf_dataset_time__method_clauses(method)
 }
+# }}}
 
-# Parse only the ordered time clauses, retaining the exact source string and
-# ignoring parenthesized comments and other dimensions' statistical operations.
+# Delegate CF temporal cell_methods statistics parsing to R/cf-dataset-time.R.
+# dataset__parse_time_statistics {{{
 dataset__parse_time_statistics <- function(
     method,
     kind = "ordinary",
     has_bounds = FALSE
 ) {
-    if (
-        is.null(method) ||
-            length(method) != 1L ||
-            is.na(method) ||
-            !nzchar(trimws(method))
-    ) {
-        if (kind == "climatology") {
-            stop(
-                "CF climatology requires explicit time cell_methods statistics.",
-                call. = FALSE
-            )
-        }
-        return(NULL)
-    }
-    raw <- as.character(method)
-    text <- tolower(gsub("\\([^()]*\\)", " ", raw))
-    if (
-        kind != "climatology" &&
-            !grepl("\\b(within|over)\\s+(years|days)\\b", text, perl = TRUE)
-    ) {
-        return(NULL)
-    }
-    clauses <- dataset__time_method_clauses(raw)
-    operations <- vector("list", length(clauses))
-    for (i in seq_along(clauses)) {
-        parts <- regmatches(
-            tolower(clauses[[i]]),
-            regexec(
-                "^([a-z_]+)\\s+(within|over)\\s+(years|days)$",
-                tolower(clauses[[i]]),
-                perl = TRUE
-            )
-        )[[1L]]
-        if (length(parts) != 4L) {
-            stop(
-                "Invalid climatological time cell_methods clause.",
-                call. = FALSE
-            )
-        }
-        operations[[i]] <- data.frame(
-            method = parts[[2L]],
-            scope = paste(parts[[3L]], parts[[4L]])
-        )
-    }
-    if (!length(operations)) {
-        stop(
-            "CF climatology requires explicit time cell_methods statistics.",
-            call. = FALSE
-        )
-    }
-    operations <- do.call(rbind, operations)
-    methods <- c(
-        "point",
-        "sum",
-        "maximum",
-        "maximum_absolute_value",
-        "median",
-        "mid_range",
-        "minimum",
-        "minimum_absolute_value",
-        "mean",
-        "mean_absolute_value",
-        "mean_of_upper_decile",
-        "mode",
-        "range",
-        "root_mean_square",
-        "standard_deviation",
-        "sum_of_squares",
-        "variance"
+    cf_dataset_time__parse_statistics(
+        method,
+        kind = kind,
+        has_bounds = has_bounds
     )
-    forms <- list(
-        c("within years", "over years"),
-        c("within days", "over days"),
-        c("within days", "over days", "over years")
-    )
-    if (
-        any(!operations$method %in% methods) ||
-            !any(vapply(forms, identical, logical(1L), operations$scope))
-    ) {
-        stop(
-            "Unsupported or incorrectly ordered climatological cell_methods statistics.",
-            call. = FALSE
-        )
-    }
-    # CMIP6 Amon extrema summarize daily extrema inside ordinary monthly
-    # bounds. The daily qualifiers alone do not declare a cyclic climatology;
-    # year aggregation still requires an explicit climatology boundary.
-    if (
-        kind != "climatology" &&
-            !identical(operations$scope, c("within days", "over days"))
-    ) {
-        stop(
-            "Climatological cell_methods require a time:climatology boundary declaration.",
-            call. = FALSE
-        )
-    }
-    if (kind != "climatology" && !isTRUE(has_bounds)) {
-        stop(
-            "Compound ordinary time statistics require explicit time bounds.",
-            call. = FALSE
-        )
-    }
-    list(raw = raw, operations = operations)
 }
+# }}}
 
-# Temporal statistics belong to the data variable, never to a shared axis cache.
+# Read, validate, and cache variable-specific temporal cell_methods statistics.
+# dataset__time_statistics {{{
 dataset__time_statistics <- function(dataset, index, variable, axis) {
     private <- dataset__private(dataset)
     key <- sprintf("time_statistics_%d_%s", index, variable)
@@ -551,74 +406,36 @@ dataset__time_statistics <- function(dataset, index, variable, axis) {
     if (!is.null(cached)) {
         return(cached$value)
     }
-    dataset$var_inq(variable, index)
-    method <- dataset__optional_attribute(
-        dataset,
+    value <- cf_dataset_time__statistics(
+        dataset__cf_time_reader(dataset, index),
         variable,
-        "cell_methods",
-        index
-    )
-    value <- dataset__parse_time_statistics(
-        method,
-        if (identical(axis$kind, "climatology")) "climatology" else "ordinary",
-        has_bounds = !is.null(dataset__optional_attribute(
-            dataset,
-            "time",
-            "bounds",
-            index
-        ))
+        kind = if (identical(axis$kind, "climatology")) {
+            "climatology"
+        } else {
+            "ordinary"
+        }
     )
     private$metadata_cache[[key]] <- list(value = value)
     value
 }
+# }}}
 
-# Decompose the declared first/last native endpoints without filling unobserved
-# subintervals. Daily equal clock endpoints denote a full day by CF section 7.4.
+# Delegate climatology endpoint interpretation to R/cf-dataset-time.R.
+# dataset__climatology_interpretation {{{
 dataset__climatology_interpretation <- function(bounds, statistics) {
-    first <- bounds$start_coordinates
-    last <- bounds$end_coordinates
-    start_day <- first$cf_month * 32L + first$cf_day
-    end_day <- last$cf_month * 32L + last$cf_day
-    yearly <- "over years" %in% statistics$operations$scope
-    daily <- "within days" %in% statistics$operations$scope
-    # Three-stage seasonal spans use month/day; their clock range belongs to
-    # the separate within-days operation.
-    annual_clock_wrap <- !daily &
-        end_day == start_day &
-        last$cf_second_of_day < first$cf_second_of_day
-    data.frame(
-        wraps_year = if (yearly) {
-            end_day < start_day | annual_clock_wrap
-        } else {
-            rep(NA, nrow(first))
-        },
-        wraps_day = if (daily) {
-            last$cf_second_of_day < first$cf_second_of_day
-        } else {
-            rep(NA, nrow(first))
-        },
-        full_day = if (daily) {
-            last$cf_second_of_day == first$cf_second_of_day
-        } else {
-            rep(NA, nrow(first))
-        }
-    )
+    cf_dataset_time__climatology_interpretation(bounds, statistics)
 }
+# }}}
 
-# Ordinary weather operations cannot turn precomputed multi-year statistics
-# into a physical time series. Raw neighborhood APIs retain their own semantics.
+# Reject climatological axes in ordinary weather series operations.
+# dataset__require_ordinary_time {{{
 dataset__require_ordinary_time <- function(axis) {
-    if (identical(axis$kind, "climatology")) {
-        stop(
-            "CF climatology is not an ordinary weather time series; use get_time_axis(variable=) and raw read_neighborhood() with its statistical metadata.",
-            call. = FALSE
-        )
-    }
-    invisible(NULL)
+    cf_dataset_time__require_ordinary(axis)
 }
+# }}}
 
-# Decorate reader-owned raw corner clocks with explicit climatological bounds,
-# native endpoint fields and ordered statistics, preserving all original numbers.
+# Decorate a reader-owned clock table with climatological metadata.
+# dataset__climatology_clock {{{
 dataset__climatology_clock <- function(
     clock,
     statistics,
@@ -626,96 +443,24 @@ dataset__climatology_clock <- function(
     positions,
     variable = NULL
 ) {
-    dimensions <- bounds$dimensions
-    time_dimension <- bounds$time_dimension
-    if (
-        !is.character(dimensions) ||
-            length(dimensions) != 2L ||
-            anyNA(dimensions) ||
-            any(!nzchar(dimensions)) ||
-            anyDuplicated(dimensions) ||
-            length(time_dimension) != 1L ||
-            is.na(time_dimension) ||
-            !time_dimension %in% 1:2 ||
-            !identical(match("time", dimensions), as.integer(time_dimension))
-    ) {
-        stop(
-            "Invalid climatology boundary dimension provenance.",
-            call. = FALSE
-        )
-    }
-    data.table::set(
+    cf_dataset_time__climatology_clock(
         clock,
-        j = "climatology_bounds_time_dimension",
-        value = as.integer(time_dimension)
+        statistics,
+        bounds,
+        positions,
+        variable = variable
     )
-    data.table::set(
-        clock,
-        j = "climatology_bounds_dimensions",
-        value = as.character(jsonlite::toJSON(dimensions, auto_unbox = FALSE))
-    )
-    if (!is.null(variable)) {
-        data.table::set(clock, j = "variable", value = variable)
-    }
-    native <- if (bounds$time_dimension == 1L) {
-        bounds$raw_values
-    } else {
-        t(bounds$raw_values)
-    }
-    data.table::set(clock, j = "time_kind", value = "climatology")
-    data.table::set(clock, j = "climatology_bounds_name", value = bounds$name)
-    data.table::set(
-        clock,
-        j = "climatology_cell_methods",
-        value = statistics$raw
-    )
-    data.table::set(
-        clock,
-        j = "climatology_methods",
-        value = as.character(jsonlite::toJSON(
-            statistics$operations,
-            auto_unbox = TRUE
-        ))
-    )
-    for (i in seq_along(c("start", "end"))) {
-        side <- c("start", "end")[[i]]
-        prefix <- paste0("climatology_bound_", side)
-        data.table::set(
-            clock,
-            j = paste0(prefix, "_value"),
-            value = native[positions, i]
-        )
-        data.table::set(clock, j = prefix, value = bounds[[side]][positions])
-        coordinates <- bounds[[paste0(side, "_coordinates")]]
-        for (field in c("year", "month", "day", "second_of_day")) {
-            data.table::set(
-                clock,
-                j = paste0("climatology_", side, "_", field),
-                value = coordinates[[paste0("cf_", field)]][positions]
-            )
-        }
-    }
-    interpretation <- dataset__climatology_interpretation(bounds, statistics)
-    for (field in names(interpretation)) {
-        data.table::set(
-            clock,
-            j = paste0("climatology_", field),
-            value = interpretation[[field]][positions]
-        )
-    }
-    clock
 }
+# }}}
 
-# Accept the CF synonyms only when comparing boundary attributes.
-# Preserve the originally declared calendar in all saved native identities.
+# Normalize CF boundary calendar synonyms for attribute comparison.
+# dataset__boundary_calendar {{{
 dataset__boundary_calendar <- function(calendar) {
-    value <- normalize_cf_calendar(calendar)
-    if (identical(value, "noleap")) "365_day" else value
+    cf_dataset_time__boundary_calendar(calendar)
 }
+# }}}
 
-# Bounds remain paired with their native-calendar POSIX surrogate so interval
-# semantics survive spatial extraction without assigning Gregorian dates to
-# non-Gregorian calendars.
+# Read and validate CF time or climatology bounds for full or selected indices.
 # dataset__time_bounds {{{
 dataset__time_bounds <- function(
     dataset,
@@ -726,224 +471,28 @@ dataset__time_bounds <- function(
     indices = NULL
 ) {
     kind <- dataset__time_kind(dataset, index)
-    attribute <- if (kind == "climatology") "climatology" else "bounds"
-    full_axis <- is.null(indices)
-    if (full_axis) {
-        indices <- seq_len(time_length)
-    }
-    if (!length(indices) && kind != "climatology") {
-        return(NULL)
-    }
-    if (length(indices)) {
-        checkmate::assert_integerish(
-            indices,
-            lower = 1L,
-            upper = time_length,
-            any.missing = FALSE,
-            min.len = 1L,
-            unique = TRUE
-        )
-    }
-    indices <- as.integer(indices)
-    bounds_name <- dataset__optional_attribute(
-        dataset,
-        "time",
-        attribute,
-        index
+    cf_dataset_time__bounds(
+        reader = dataset__cf_time_reader(dataset, index),
+        units = units,
+        calendar = calendar,
+        time_length = time_length,
+        indices = indices,
+        kind = kind
     )
-    if (is.null(bounds_name)) {
-        return(NULL)
-    }
-    bounds_name <- as.character(bounds_name[[1L]])
-    if (!nzchar(bounds_name)) {
-        stop("The CF `time:bounds` attribute cannot be empty.", call. = FALSE)
-    }
-
-    info <- tryCatch(
-        dataset$var_inq(bounds_name, index),
-        error = function(error) {
-            stop(
-                sprintf(
-                    "The CF time bounds variable '%s' cannot be read: %s",
-                    bounds_name,
-                    conditionMessage(error)
-                ),
-                call. = FALSE
-            )
-        }
-    )
-    dimension_info <- lapply(info$dimids, function(id) {
-        dataset$dim_inq(id, index)
-    })
-    dimension_names <- vapply(
-        dimension_info,
-        function(dimension) dimension$name,
-        character(1L)
-    )
-    dimension_lengths <- vapply(
-        dimension_info,
-        function(dimension) as.integer(dimension$length),
-        integer(1L)
-    )
-    time_dimension <- match("time", dimension_names)
-    bound_dimension <- setdiff(seq_along(dimension_names), time_dimension)
-    if (
-        length(dimension_names) != 2L ||
-            is.na(time_dimension) ||
-            length(bound_dimension) != 1L ||
-            dimension_lengths[[time_dimension]] != time_length ||
-            dimension_lengths[[bound_dimension]] != 2L
-    ) {
-        stop(
-            sprintf(
-                "The CF time bounds variable '%s' must have one time dimension of length %d and one bounds dimension of length 2.",
-                bounds_name,
-                time_length
-            ),
-            call. = FALSE
-        )
-    }
-
-    # Read only contiguous requested native positions. Each bounded I/O run
-    # retains the original dimension order, including bounds-first files.
-    # Full metadata inspection needs the same bounded requests as a selected
-    # weather window. A full axis must not bypass the transport-size budget.
-    runs <- dataset__region_runs(
-        indices,
-        max_time = DATASET_REQUEST_MAX_VALUES %/% 2L
-    )
-    ordered <- matrix(NA_real_, nrow = length(indices), ncol = 2L)
-    offset <- 0L
-    for (run in runs) {
-        start <- rep.int(1L, 2L)
-        count <- dimension_lengths
-        start[[time_dimension]] <- run[[1L]]
-        count[[time_dimension]] <- length(run)
-        raw <- dataset$var_get(
-            bounds_name,
-            start = start,
-            count = count,
-            index = index,
-            collapse = FALSE
-        )
-        if (!identical(as.integer(dim(raw)), as.integer(count))) {
-            cli::cli_abort(
-                "The CF time bounds variable '{bounds_name}' has dimensions inconsistent with its metadata.",
-                call = NULL
-            )
-        }
-        rows <- seq.int(offset + 1L, length.out = length(run))
-        ordered[rows, ] <- matrix(
-            aperm(raw, c(time_dimension, bound_dimension)),
-            nrow = length(run),
-            ncol = 2L
-        )
-        offset <- offset + length(run)
-    }
-
-    # Boundary attributes inherit the parent's units/calendar when omitted;
-    # a contradictory declaration cannot be silently decoded with parent units.
-    for (name in c("units", "calendar")) {
-        declared <- dataset__optional_attribute(
-            dataset,
-            bounds_name,
-            name,
-            index
-        )
-        if (!is.null(declared)) {
-            actual <- if (name == "calendar") {
-                dataset__boundary_calendar(declared)
-            } else {
-                as.character(declared)
-            }
-            required <- if (name == "calendar") {
-                dataset__boundary_calendar(calendar)
-            } else {
-                as.character(units)
-            }
-            if (!identical(actual, required)) {
-                stop(
-                    "CF time boundary units or calendar contradict the time coordinate.",
-                    call. = FALSE
-                )
-            }
-        }
-    }
-    # Parse both endpoints with the parent's native units and calendar.
-    start <- parse_cf_time(ordered[, 1L], units, calendar)
-    end <- parse_cf_time(ordered[, 2L], units, calendar)
-    if (any(!is.finite(ordered)) || any(ordered[, 2L] < ordered[, 1L])) {
-        stop(
-            sprintf(
-                "The CF time bounds variable '%s' must contain non-decreasing finite intervals.",
-                bounds_name
-            ),
-            call. = FALSE
-        )
-    }
-
-    result <- list(
-        name = bounds_name,
-        # Keep the actual native values in their declared dimension order so
-        # metadata consumers do not request the same remote bounds again.
-        raw_values = if (time_dimension == 1L) ordered else t(ordered),
-        start = start,
-        end = end,
-        start_coordinates = attr(start, "cf_coordinates", exact = TRUE),
-        end_coordinates = attr(end, "cf_coordinates", exact = TRUE)
-    )
-    if (kind == "climatology") {
-        result$kind <- kind
-        result$time_dimension <- time_dimension
-        result$dimensions <- dimension_names
-    }
-    result
 }
 # }}}
 
-# Read a one-dimensional native coordinate in bounded contiguous requests.
-# The caller still receives its complete original axis; only transport chunks
-# change, without reconstructing raw values from parsed dates or spacing.
+# Read a 1D native coordinate in bounded contiguous chunks.
 # dataset__coordinate_values {{{
 dataset__coordinate_values <- function(dataset, variable, index = 1L) {
-    info <- dataset$var_inq(variable, index)
-    if (length(info$dimids) != 1L) {
-        stop(
-            "A native coordinate must have exactly one dimension.",
-            call. = FALSE
-        )
-    }
-    size <- as.integer(dataset$dim_inq(info$dimids[[1L]], index)$length)
-    if (!size) {
-        return(numeric())
-    }
-    values <- numeric(size)
-    # External I/O requires separate requests; preallocation avoids growing
-    # the axis while keeping each request below the existing native budget.
-    for (start in seq.int(1L, size, by = DATASET_REQUEST_MAX_VALUES)) {
-        count <- min(DATASET_REQUEST_MAX_VALUES, size - start + 1L)
-        chunk <- dataset$var_get(
-            variable,
-            start = start,
-            count = count,
-            index = index,
-            collapse = FALSE
-        )
-        if (length(chunk) != count) {
-            stop(
-                "A native coordinate read returned an incomplete chunk.",
-                call. = FALSE
-            )
-        }
-        values[seq.int(start, length.out = count)] <- as.double(chunk)
-    }
-    values
+    cf_dataset_time__coordinate_values(
+        dataset__cf_time_reader(dataset, index),
+        variable
+    )
 }
 # }}}
 
 # Cache the complete native time coordinates independently of interval bounds.
-# Shared readers can select indices before fetching bounds; get_time_axis()
-# still returns the full bounds required by its existing public contract.
 # dataset__time_axis {{{
 dataset__time_axis <- function(dataset, index = 1L) {
     private <- dataset__private(dataset)
@@ -959,32 +508,16 @@ dataset__time_axis <- function(dataset, index = 1L) {
         return(cached)
     }
     kind <- dataset__time_kind(dataset, index)
-    units <- dataset$att_get("time", "units", index)
-    calendar <- dataset__optional_attribute(dataset, "time", "calendar", index)
-    if (is.null(calendar)) {
-        calendar <- "standard"
-    }
-    raw_values <- dataset__coordinate_values(dataset, "time", index)
-    values <- parse_cf_time(raw_values, units, calendar)
-    result <- list(
-        values = values,
-        raw_values = raw_values,
-        units = units,
-        calendar = normalize_cf_calendar(calendar),
-        coordinates = attr(values, "cf_coordinates", exact = TRUE),
-        bounds = NULL,
-        kind = kind,
-        climatology = NULL,
-        length = dataset$dim_inq("time", index)$length
+    result <- cf_dataset_time__axis(
+        dataset__cf_time_reader(dataset, index),
+        kind = kind
     )
     private$metadata_cache[[key]] <- result
     result
 }
 # }}}
 
-# Zero-width native bounds describe an instant only when every declared time
-# operation is point. Missing or interval-valued semantics cannot manufacture a
-# duration. This check is per variable even when the time-axis cache is shared.
+# Validate zero-width ordinary CF time bounds against variable cell_methods.
 # dataset__validate_time_intervals {{{
 dataset__validate_time_intervals <- function(
     dataset,
@@ -994,41 +527,18 @@ dataset__validate_time_intervals <- function(
     name,
     coordinate
 ) {
-    if (is.null(variable) || !any(native[, 2L] == native[, 1L])) {
-        return(invisible(NULL))
-    }
-    method <- dataset__optional_attribute(
-        dataset,
+    cf_dataset_time__validate_intervals(
+        dataset__cf_time_reader(dataset, index),
         variable,
-        "cell_methods",
-        index
+        native,
+        name,
+        coordinate
     )
-    clauses <- dataset__time_method_clauses(method)
-    operations <- sub("[[:space:]].*$", "", tolower(clauses))
-    if (!length(operations) || any(operations != "point")) {
-        stop(
-            sprintf(
-                "The CF time bounds variable '%s' must contain positive intervals for variable '%s' unless its time cell method is point.",
-                name,
-                variable
-            ),
-            call. = FALSE
-        )
-    }
-    zero <- native[, 2L] == native[, 1L]
-    if (any(native[zero, 1L] != coordinate[zero])) {
-        stop(
-            "Instantaneous CF bounds must equal their native time coordinate.",
-            call. = FALSE
-        )
-    }
-    invisible(NULL)
 }
 # }}}
 
-# Read actual bounds only for selected native positions and reuse the last
-# selection within this open dataset. Keep one bounded entry rather than grow
-# a cache for every region; a previously loaded full axis also serves subsets.
+# Resolve parsed start/end bounds for selected native time indices with per-file
+# cache reuse inside an open EsgDataset.
 # dataset__selected_bounds {{{
 dataset__selected_bounds <- function(
     dataset,
@@ -1043,55 +553,33 @@ dataset__selected_bounds <- function(
     private <- dataset__private(dataset)
     key <- sprintf("time_bounds_%d", index)
     cached <- private$metadata_cache[[key]]
-    position <- match(indices, cached$indices)
     full <- if (identical(axis$kind, "climatology")) {
         axis$climatology
     } else {
         axis$bounds
     }
-    if (!is.null(variable)) {
-        dataset__time_statistics(dataset, index, variable, axis)
-    }
-    if (!is.null(full)) {
-        bounds <- full
-        position <- indices
-    } else if (!is.null(cached) && !anyNA(position)) {
-        bounds <- cached$bounds
+    position <- match(indices, cached$indices)
+    kind <- if (is.null(full) && (is.null(cached) || anyNA(position))) {
+        dataset__time_kind(dataset, index)
     } else {
-        bounds <- dataset__time_bounds(
-            dataset,
-            index,
-            axis$units,
-            axis$calendar,
-            axis$length,
-            indices
-        )
-        private$metadata_cache[[key]] <- list(
-            indices = indices,
-            bounds = bounds
-        )
-        position <- seq_along(indices)
+        axis$kind
     }
-    if (is.null(bounds)) {
-        return(NULL)
-    }
-    meta <- private$get_var_dim_meta(bounds$name, index)
-    native <- if (match("time", meta$names) == 1L) {
-        bounds$raw_values
-    } else {
-        t(bounds$raw_values)
-    }
-    if (!identical(axis$kind, "climatology")) {
-        dataset__validate_time_intervals(
-            dataset,
-            index,
-            variable,
-            native[position, , drop = FALSE],
-            bounds$name,
-            axis$raw_values[indices]
-        )
-    }
-    list(start = bounds$start[position], end = bounds$end[position])
+    cf_dataset_time__selected_bounds(
+        reader = dataset__cf_time_reader(dataset, index),
+        axis = axis,
+        indices = indices,
+        variable = variable,
+        cached = cached,
+        on_cache = function(entry) {
+            private$metadata_cache[[key]] <- entry
+        },
+        validate_statistics = if (!is.null(variable)) {
+            function() {
+                dataset__time_statistics(dataset, index, variable, axis)
+            }
+        },
+        kind = kind
+    )
 }
 # }}}
 
@@ -2093,6 +1581,7 @@ EsgDataset <- R6::R6Class(
         context = list(),
         async_task = NULL,
         async_state = "idle",
+        runtime_pool = NULL,
 
         # get_selection_context
         # get_selection_context {{{
@@ -2403,7 +1892,8 @@ EsgDataset <- R6::R6Class(
             handler_args = list(),
             timeout = NULL,
             urls = private$urls,
-            spec = NULL
+            spec = NULL,
+            runtime_pool = private$runtime_pool
         ) {
             if (
                 !is.null(private$async_task) &&
@@ -2413,20 +1903,25 @@ EsgDataset <- R6::R6Class(
             }
 
             timeout_ms <- private$normalize_async_timeout(timeout)
+            if (!is.null(runtime_pool)) {
+                dataset__validate_runtime_pool(runtime_pool)
+            }
             worker_urls <- as.character(urls)
+            owns_pool <- is.null(runtime_pool)
             # Worker setup is an optional liveness enhancement for workflow
             # callers. Classify launch failures distinctly so a caller can
             # continue synchronously without hiding an actual NetCDF error.
-            runtime_pool <- NULL
             mirai_obj <- tryCatch(
                 {
-                    runtime_pool <- mirai_runtime__open_pool(
-                        n = 1L,
-                        dispatcher = TRUE,
-                        prefix = "epwshiftr.esgdataset",
-                        bootstrap = FALSE,
-                        output = FALSE
-                    )
+                    if (owns_pool) {
+                        runtime_pool <- mirai_runtime__open_pool(
+                            n = 1L,
+                            dispatcher = TRUE,
+                            prefix = "epwshiftr.esgdataset",
+                            bootstrap = FALSE,
+                            output = FALSE
+                        )
+                    }
                     compute_profile <- runtime_pool$profile
                     if (!is.null(spec)) {
                         mirai::mirai(
@@ -2551,26 +2046,34 @@ EsgDataset <- R6::R6Class(
                 },
                 error = function(e) {
                     # Bootstrap cleanup retains the original launch error and
-                    # touches only this frame's captured worker/profile.
-                    try(
-                        mirai_runtime__close_pool(
-                            runtime_pool,
-                            force = TRUE,
-                            quiet = TRUE
-                        ),
-                        silent = TRUE
-                    )
+                    # touches only an owned worker/profile opened in this frame.
+                    if (owns_pool) {
+                        try(
+                            mirai_runtime__close_pool(
+                                runtime_pool,
+                                force = TRUE,
+                                quiet = TRUE
+                            ),
+                            silent = TRUE
+                        )
+                    }
                     stop(dataset__async_unavailable(operation, e))
                 }
             )
 
+            worker_process <- if (length(runtime_pool$workers)) {
+                runtime_pool$workers[[1L]]
+            } else {
+                NULL
+            }
             task <- DatasetAsyncTask$new(
                 operation = operation,
                 mirai_obj = mirai_obj,
                 compute_profile = runtime_pool$profile,
                 timeout_ms = timeout_ms,
-                worker_process = runtime_pool$workers[[1L]],
-                runtime_pool = runtime_pool
+                worker_process = worker_process,
+                runtime_pool = runtime_pool,
+                owns_pool = owns_pool
             )
             private$async_task <- task
             private$async_state <- "running"
@@ -2740,17 +2243,7 @@ EsgDataset <- R6::R6Class(
         # normalize_lon_for_grid
         # normalize_lon_for_grid {{{
         normalize_lon_for_grid = function(lon, grid_lon) {
-            grid_lon <- grid_lon[!is.na(grid_lon)]
-            if (!length(grid_lon)) {
-                return(lon)
-            }
-            if (min(grid_lon) >= 0 && lon < 0) {
-                return((lon + 360) %% 360)
-            }
-            if (max(grid_lon) <= 180 && lon > 180) {
-                return(((lon + 180) %% 360) - 180)
-            }
-            lon
+            dataset__normalize_lon_for_grid(lon, grid_lon)
         },
         # }}}
         # read_region_one
@@ -2765,56 +2258,18 @@ EsgDataset <- R6::R6Class(
             async = FALSE,
             timeout = NULL
         ) {
-            meta <- private$get_var_dim_meta(variable, index = index)
-
-            required_dims <- c("time", "lat", "lon")
-            missing_dims <- setdiff(required_dims, meta$names)
-            if (length(missing_dims)) {
-                stop(
-                    sprintf(
-                        "Variable '%s' in file index %d is missing required dimension(s): [%s].",
-                        variable,
-                        index,
-                        paste(sprintf("'%s'", missing_dims), collapse = ", ")
-                    ),
-                    call. = FALSE
-                )
-            }
-
-            extra_dims <- setdiff(meta$names, required_dims)
-            if (length(extra_dims)) {
-                extra_lengths <- meta$lengths[match(extra_dims, meta$names)]
-                if (any(extra_lengths != 1L)) {
-                    stop(
-                        sprintf(
-                            "Variable '%s' in file index %d has unsupported non-spatiotemporal dimension(s): [%s].",
-                            variable,
-                            index,
-                            paste(
-                                sprintf(
-                                    "'%s'",
-                                    extra_dims[extra_lengths != 1L]
-                                ),
-                                collapse = ", "
-                            )
-                        ),
-                        call. = FALSE
-                    )
-                }
-            }
-
-            time_info <- dataset__time_axis(self, index)
-            dataset__require_ordinary_time(time_info)
-            dataset__time_statistics(self, index, variable, time_info)
-            time_axis <- time_info$values
-            time_coordinates <- time_info$coordinates
-            # Calendar-native range matching is required for 360-day and other
-            # non-Gregorian axes whose POSIXct values are only surrogates.
-            time_idx <- cf_time__range_indices(
-                time_axis,
-                time_coordinates,
+            slice <- dataset__validate_region_slice(
+                self,
+                variable,
+                index,
                 time
             )
+            meta <- slice$meta
+            extra_dims <- slice$extra_dims
+            time_info <- slice$time_info
+            time_axis <- time_info$values
+            time_coordinates <- time_info$coordinates
+            time_idx <- slice$time_idx
             if (!length(time_idx)) {
                 empty <- private$empty_region_data_table()
                 attr(
@@ -3331,6 +2786,206 @@ dataset__set_context <- function(dataset, context = NULL) {
     invisible(dataset)
 }
 # }}}
+# Verify that a caller-supplied mirai runtime pool is an open pool object
+# before borrowing it for async dataset operations.
+# dataset__validate_runtime_pool {{{
+dataset__validate_runtime_pool <- function(runtime_pool) {
+    if (
+        !inherits(runtime_pool, "epwshiftr_mirai_pool") ||
+            !is.character(runtime_pool$profile) ||
+            length(runtime_pool$profile) != 1L ||
+            is.na(runtime_pool$profile) ||
+            !nzchar(runtime_pool$profile)
+    ) {
+        stop(
+            "`runtime_pool` must be an open mirai runtime pool.",
+            call. = FALSE
+        )
+    }
+    if (isTRUE(runtime_pool$closed)) {
+        stop("Cannot borrow a closed mirai runtime pool.", call. = FALSE)
+    }
+    invisible(runtime_pool)
+}
+# }}}
+
+# Temporarily bind a caller-owned mirai runtime pool to an EsgDataset so async
+# reads within `expr` reuse that pool without spawning per-slice dispatchers.
+# dataset__with_async_pool {{{
+dataset__with_async_pool <- function(dataset, runtime_pool, expr) {
+    if (!is.null(runtime_pool)) {
+        dataset__validate_runtime_pool(runtime_pool)
+    }
+    private <- dataset__private(dataset)
+    previous <- private$runtime_pool
+    private$runtime_pool <- runtime_pool
+    on.exit(
+        {
+            private$runtime_pool <- previous
+        },
+        add = TRUE
+    )
+    force(expr)
+}
+# }}}
+
+# Normalize a target longitude into the coordinate convention ([0, 360) or
+# [-180, 180]) used by `grid_lon`.
+# dataset__normalize_lon_for_grid {{{
+dataset__normalize_lon_for_grid <- function(lon, grid_lon) {
+    grid_lon <- grid_lon[!is.na(grid_lon)]
+    if (!length(grid_lon)) {
+        return(lon)
+    }
+    if (min(grid_lon) >= 0 && lon < 0) {
+        return((lon + 360) %% 360)
+    }
+    if (max(grid_lon) <= 180 && lon > 180) {
+        return(((lon + 180) %% 360) - 180)
+    }
+    lon
+}
+# }}}
+
+# Assert that `dataset` currently holds open NetCDF handles.
+# dataset__check_open {{{
+dataset__check_open <- function(dataset) {
+    dataset__private(dataset)$check_open()
+}
+# }}}
+
+# Validate `async` and `timeout` arguments using the dataset's async contract.
+# dataset__validate_async_request {{{
+dataset__validate_async_request <- function(dataset, async, timeout) {
+    dataset__private(dataset)$validate_async_request(async, timeout)
+}
+# }}}
+
+# Normalize a region time range against the dataset's recorded time filter.
+# dataset__normalize_region_time {{{
+dataset__normalize_region_time <- function(dataset, time) {
+    dataset__private(dataset)$normalize_region_time(time)
+}
+# }}}
+
+# Return cached NetCDF dimension metadata (ids, names, lengths) for `variable`.
+# dataset__var_dim_meta {{{
+dataset__var_dim_meta <- function(dataset, variable, index = 1L) {
+    dataset__private(dataset)$get_var_dim_meta(variable, index = index)
+}
+# }}}
+
+# Return the declared NetCDF attribute names for `variable` in file `index`.
+# dataset__var_att_names {{{
+dataset__var_att_names <- function(dataset, variable, index = 1L) {
+    info <- dataset$var_inq(variable, index)
+    handle <- dataset__private(dataset)$nc_handles[[index]]
+    vapply(
+        seq_len(info$natts) - 1L,
+        function(id) {
+            RNetCDF::att.inq.nc(handle, variable, id)$name
+        },
+        character(1L)
+    )
+}
+# }}}
+
+# Read the cached selected CF time bounds entry for file `index`, if present.
+# dataset__cached_time_bounds {{{
+dataset__cached_time_bounds <- function(dataset, index = 1L) {
+    dataset__private(dataset)$metadata_cache[[sprintf("time_bounds_%d", index)]]
+}
+# }}}
+
+# Store a verified CF time bounds selection in the dataset's per-file cache.
+# dataset__cache_time_bounds {{{
+dataset__cache_time_bounds <- function(dataset, index, indices, bounds) {
+    private <- dataset__private(dataset)
+    private$metadata_cache[[sprintf("time_bounds_%d", index)]] <- list(
+        indices = indices,
+        bounds = bounds
+    )
+    invisible(bounds)
+}
+# }}}
+
+# Pre-fetch CF time bounds for a selected native index set and cache them on
+# `dataset` so subsequent window reads reuse the fetched intervals.
+# dataset__prime_time_bounds {{{
+dataset__prime_time_bounds <- function(dataset, index = 1L, axis, indices) {
+    bounds <- dataset__time_bounds(
+        dataset,
+        index,
+        axis$units,
+        axis$calendar,
+        axis$length,
+        indices
+    )
+    dataset__cache_time_bounds(dataset, index, indices, bounds)
+}
+# }}}
+
+# Validate spatiotemporal dimensions, ordinary CF time axis semantics, and
+# variable cell_methods statistics shared by single-site and multi-site reads.
+# dataset__validate_region_slice {{{
+dataset__validate_region_slice <- function(dataset, variable, index, time) {
+    meta <- dataset__var_dim_meta(dataset, variable, index = index)
+    required_dims <- c("time", "lat", "lon")
+    missing_dims <- setdiff(required_dims, meta$names)
+    if (length(missing_dims)) {
+        stop(
+            sprintf(
+                "Variable '%s' in file index %d is missing required dimension(s): [%s].",
+                variable,
+                index,
+                paste(sprintf("'%s'", missing_dims), collapse = ", ")
+            ),
+            call. = FALSE
+        )
+    }
+
+    extra_dims <- setdiff(meta$names, required_dims)
+    if (length(extra_dims)) {
+        extra_lengths <- meta$lengths[match(extra_dims, meta$names)]
+        if (any(extra_lengths != 1L)) {
+            stop(
+                sprintf(
+                    "Variable '%s' in file index %d has unsupported non-spatiotemporal dimension(s): [%s].",
+                    variable,
+                    index,
+                    paste(
+                        sprintf(
+                            "'%s'",
+                            extra_dims[extra_lengths != 1L]
+                        ),
+                        collapse = ", "
+                    )
+                ),
+                call. = FALSE
+            )
+        }
+    }
+
+    time_info <- dataset__time_axis(dataset, index)
+    dataset__require_ordinary_time(time_info)
+    dataset__time_statistics(dataset, index, variable, time_info)
+    # Calendar-native range matching is required for 360-day and other
+    # non-Gregorian axes whose POSIXct values are only surrogates.
+    time_idx <- cf_time__range_indices(
+        time_info$values,
+        time_info$coordinates,
+        time
+    )
+
+    list(
+        meta = meta,
+        extra_dims = extra_dims,
+        time_info = time_info,
+        time_idx = time_idx
+    )
+}
+# }}}
+
 # dataset__close_handles
 # dataset__close_handles {{{
 dataset__close_handles <- function(urls, handles) {

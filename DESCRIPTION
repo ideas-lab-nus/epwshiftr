@@ -92,6 +92,7 @@ Collate:
     'backend-ek-daily-temperature.R'
     'backend-quantile-mapping-morphing.R'
     'backend-sobie-curry.R'
+    'cf-dataset-time.R'
     'cli-download.R'
     'cli-morph.R'
     'cli-query.R'

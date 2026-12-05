@@ -772,17 +772,11 @@ shift_batch_window__prefetch_acquisition <- function(
             source$axis$coordinates,
             c(acquisition$time_start[[1L]], acquisition$time_stop[[1L]])
         )
-        private <- dataset__private(dataset)
-        private$metadata_cache$time_bounds_1 <- list(
-            indices = selected,
-            bounds = dataset__time_bounds(
-                dataset,
-                1L,
-                source$axis$units,
-                source$axis$calendar,
-                source$axis$length,
-                selected
-            )
+        dataset__prime_time_bounds(
+            dataset,
+            index = 1L,
+            axis = source$axis,
+            indices = selected
         )
     }
     dataset <- source$dataset

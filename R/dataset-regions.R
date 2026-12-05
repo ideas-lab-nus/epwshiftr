@@ -212,24 +212,23 @@ dataset__read_slice <- function(
 }
 
 dataset__native_bounds_rows <- function(
-    private,
+    dataset,
     index,
     full_bounds,
     run,
     transpose = TRUE
 ) {
-    cached <- private$metadata_cache[[sprintf("time_bounds_%d", index)]]
+    cached <- dataset__cached_time_bounds(dataset, index)
     raw_bounds <- if (!is.null(full_bounds)) full_bounds else cached$bounds
     rows <- if (!is.null(full_bounds)) run else match(run, cached$indices)
     if (!transpose) {
         return(list(bounds = raw_bounds, positions = rows))
     }
-    bound_meta <- private$get_var_dim_meta(raw_bounds$name, index)
-    native <- if (match("time", bound_meta$names) == 1L) {
-        raw_bounds$raw_values
-    } else {
-        t(raw_bounds$raw_values)
-    }
+    bound_meta <- dataset__var_dim_meta(dataset, raw_bounds$name, index)
+    native <- cf_dataset_time__orient_bounds(
+        raw_bounds$raw_values,
+        bound_meta$names
+    )
     native[rows, , drop = FALSE]
 }
 
@@ -246,39 +245,12 @@ dataset__read_regions_one <- function(
     async,
     timeout
 ) {
-    private <- dataset__private(dataset)
     # Variable presence is checked by the caller; metadata or transport errors
     # must reach the caller instead of being reported as an absent variable.
-    meta <- private$get_var_dim_meta(variable, index)
-    required_dims <- c("time", "lat", "lon")
-    if (!all(required_dims %in% meta$names)) {
-        stop(
-            sprintf(
-                "Variable '%s' is missing a required time or spatial dimension.",
-                variable
-            ),
-            call. = FALSE
-        )
-    }
-    extra <- setdiff(meta$names, required_dims)
-    if (length(extra) && any(meta$lengths[match(extra, meta$names)] != 1L)) {
-        stop(
-            sprintf(
-                "Variable '%s' has an unsupported non-spatiotemporal dimension.",
-                variable
-            ),
-            call. = FALSE
-        )
-    }
-
-    time_info <- dataset__time_axis(dataset, index)
-    dataset__require_ordinary_time(time_info)
-    dataset__time_statistics(dataset, index, variable, time_info)
-    base_selected <- cf_time__range_indices(
-        time_info$values,
-        time_info$coordinates,
-        time
-    )
+    slice <- dataset__validate_region_slice(dataset, variable, index, time)
+    meta <- slice$meta
+    time_info <- slice$time_info
+    base_selected <- slice$time_idx
     site_times <- if ("time_start" %in% names(sites)) {
         # Many consumers share the same period; group numeric endpoints once
         # via GRP() instead of formatting string keys for every site.
@@ -345,7 +317,10 @@ dataset__read_regions_one <- function(
     sources <- vector("list", nrow(sites))
     for (site_index in seq_len(nrow(sites))) {
         site <- sites[site_index]
-        target_lon <- private$normalize_lon_for_grid(site$lon[[1L]], grid_lon)
+        target_lon <- dataset__normalize_lon_for_grid(
+            site$lon[[1L]],
+            grid_lon
+        )
         source <- spatial__region_grid_sources(
             site$method[[1L]],
             grid_lat,
@@ -610,15 +585,15 @@ dataset__read_regions <- function(
         unique = TRUE
     )
     sites <- dataset__region_sites(sites)
-    private <- dataset__private(dataset)
-    private$validate_async_request(async, timeout)
-    private$check_open()
-    time <- private$normalize_region_time(time)
-    pieces <- vector("list", length(private$urls) * length(variable))
+    dataset__validate_async_request(dataset, async, timeout)
+    dataset__check_open(dataset)
+    time <- dataset__normalize_region_time(dataset, time)
+    file_count <- dataset$file_count
+    pieces <- vector("list", file_count * length(variable))
     piece_index <- 0L
     output_rows <- 0L
     found <- stats::setNames(rep.int(FALSE, length(variable)), variable)
-    for (index in seq_along(private$urls)) {
+    for (index in seq_len(file_count)) {
         for (name in intersect(variable, dataset$get_variables(index))) {
             piece <- dataset__read_regions_one(
                 dataset,
@@ -791,13 +766,8 @@ dataset__neighborhood_bounds <- function(
         bound_end_value = rep.int(NA_real_, length(indices))
     )
     if (!is.null(bounds)) {
-        private <- dataset__private(dataset)
-        meta <- private$get_var_dim_meta(bounds$name, index)
-        native <- if (match("time", meta$names) == 1L) {
-            bounds$raw_values
-        } else {
-            t(bounds$raw_values)
-        }
+        meta <- dataset__var_dim_meta(dataset, bounds$name, index)
+        native <- cf_dataset_time__orient_bounds(bounds$raw_values, meta$names)
         if (!is.null(full_bounds)) {
             native <- native[indices, , drop = FALSE]
         }
@@ -811,31 +781,14 @@ dataset__neighborhood_bounds <- function(
                 axis$raw_values[indices]
             )
         }
-        for (attribute in c("units", "calendar")) {
-            declared <- tryCatch(
-                dataset$att_get(bounds$name, attribute, index),
-                error = function(e) NULL
-            )
-            if (is.null(declared)) {
-                next
-            }
-            actual <- if (attribute == "calendar") {
-                dataset__boundary_calendar(declared)
-            } else {
-                as.character(declared)
-            }
-            required <- if (attribute == "calendar") {
-                dataset__boundary_calendar(axis$calendar)
-            } else {
-                as.character(axis$units)
-            }
-            if (!identical(actual, required)) {
-                stop(
-                    "Replica CF time bounds units or calendar contradict the time coordinate.",
-                    call. = FALSE
-                )
-            }
-        }
+        cf_dataset_time__validate_boundary_attrs(
+            dataset__cf_time_reader(dataset, index),
+            bounds$name,
+            axis$units,
+            axis$calendar,
+            error_message = "Replica CF time bounds units or calendar contradict the time coordinate.",
+            ignore_read_error = TRUE
+        )
         dataset__set_cols(
             values,
             list(
@@ -845,10 +798,7 @@ dataset__neighborhood_bounds <- function(
         )
         # The normal clock writer can reuse these exact values without fetching
         # each weather chunk's interval metadata for a second time.
-        private$metadata_cache[[sprintf("time_bounds_%d", index)]] <- list(
-            indices = indices,
-            bounds = bounds
-        )
+        dataset__cache_time_bounds(dataset, index, indices, bounds)
     }
     if (identical(axis$kind, "climatology")) {
         dataset__set_cols(
@@ -1093,8 +1043,7 @@ dataset__read_neighborhood <- function(
     sites <- data.table::as.data.table(data.table::copy(sites))
     data.table::set(sites, j = "method", value = "mean")
     sites <- dataset__region_sites(sites)
-    private <- dataset__private(dataset)
-    private$check_open()
+    dataset__check_open(dataset)
     windows <- if (is.list(time) && !inherits(time, "POSIXt")) {
         time
     } else {
@@ -1104,7 +1053,7 @@ dataset__read_neighborhood <- function(
         if (is.character(window) && length(window) == 2L) {
             window
         } else {
-            private$normalize_region_time(window)
+            dataset__normalize_region_time(dataset, window)
         }
     })
     coverage <- if (inherits(completed, "esg_native_coverage")) {
@@ -1154,7 +1103,7 @@ dataset__read_neighborhood <- function(
                     call. = FALSE
                 )
             }
-            meta <- private$get_var_dim_meta(name, index)
+            meta <- dataset__var_dim_meta(dataset, name, index)
             positions <- match(c("time", "lat", "lon"), meta$names)
             if (anyNA(positions) || any(meta$lengths[-positions] != 1L)) {
                 stop(
@@ -1170,7 +1119,10 @@ dataset__read_neighborhood <- function(
                         grid$lat,
                         grid$lon,
                         sites$lat[[i]],
-                        private$normalize_lon_for_grid(sites$lon[[i]], grid$lon)
+                        dataset__normalize_lon_for_grid(
+                            sites$lon[[i]],
+                            grid$lon
+                        )
                     )
                     data.table::set(
                         corners,
@@ -1263,7 +1215,8 @@ dataset__read_neighborhood <- function(
                     "climatology",
                     index
                 ))
-                contract_definition$climatology_dimensions <- private$get_var_dim_meta(
+                contract_definition$climatology_dimensions <- dataset__var_dim_meta(
+                    dataset,
                     contract_definition$climatology,
                     index
                 )$names
@@ -1399,7 +1352,7 @@ dataset__read_neighborhood <- function(
                         !is.null(bounds) && identical(axis$kind, "climatology")
                     ) {
                         clim <- dataset__native_bounds_rows(
-                            private,
+                            dataset,
                             index,
                             axis$climatology,
                             run,
@@ -1417,7 +1370,7 @@ dataset__read_neighborhood <- function(
                         # returns only parsed endpoints. Recover native values
                         # from its verified cache, without a second DAP read.
                         native <- dataset__native_bounds_rows(
-                            private,
+                            dataset,
                             index,
                             axis$bounds,
                             run

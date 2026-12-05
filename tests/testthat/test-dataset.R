@@ -239,7 +239,9 @@ mirai_dataset_symbols <- c(
     "EsgDataset",
     "DatasetAsyncTask",
     "dataset__async_condition",
+    "dataset__async_unavailable",
     "dataset__async_error",
+    "dataset__validate_runtime_pool",
     "dataset__progress_bar",
     "dataset__progress_update",
     "dataset__progress_done"
@@ -325,7 +327,10 @@ mirai_dataset_lapply <- function(X, FUN, ..., workers = min(2L, length(X))) {
     on.exit(stop_mirai_dataset_runtime(runtime), add = TRUE)
 
     worker_symbols <- mget(
-        mirai_dataset_symbols,
+        unique(c(
+            mirai_dataset_symbols,
+            ls(asNamespace("epwshiftr"), pattern = "^mirai_runtime__")
+        )),
         envir = asNamespace("epwshiftr"),
         inherits = FALSE
     )
@@ -1851,6 +1856,119 @@ test_that("DatasetAsyncTask$release_backend() fallback retires legacy compute pr
     expect_identical(mirai::status(.compute = pool$profile)$connections, 0L)
     expect_identical(mirai::status(.compute = pool$profile)$daemons, 0L)
 })
+
+test_that("start_async_operation() can borrow a caller-owned mirai_runtime pool across operations", {
+    skip_on_cran()
+    path <- dataset_test__shared_table_pair()[[1L]]
+
+    pool <- mirai_runtime__open_pool(
+        n = 1L,
+        dispatcher = TRUE,
+        prefix = "epwshiftr-borrowed-pool",
+        bootstrap = FALSE,
+        output = FALSE
+    )
+    on.exit(
+        mirai_runtime__close_pool(pool, force = TRUE, quiet = TRUE),
+        add = TRUE
+    )
+    pool_pid <- mirai_runtime__pool_pids(pool)[[1L]]
+
+    ds <- EsgDataset$new(path)
+    ds$open()
+    on.exit(ds$close(), add = TRUE)
+    private <- ds$.__enclos_env__$private
+
+    open_calls <- 0L
+    original_open <- mirai_runtime__open_pool
+    testthat::local_mocked_bindings(
+        mirai_runtime__open_pool = function(...) {
+            open_calls <<- open_calls + 1L
+            original_open(...)
+        }
+    )
+
+    task1 <- private$start_async_operation(
+        operation = "borrowed pid check 1",
+        handler = function(urls, nc_handles) Sys.getpid(),
+        timeout = 30,
+        runtime_pool = pool
+    )
+    expect_false(task1$owns_pool)
+    expect_identical(task1$compute_profile, pool$profile)
+    expect_identical(private$collect_async_task(task1), pool_pid)
+    expect_true(task1$backend_released)
+    expect_false(isTRUE(pool$closed))
+    expect_true(ps::ps_is_running(pool$workers[[1L]]$handle))
+
+    # A failing task on a borrowed pool leaves the pool open for subsequent work.
+    task_fail <- private$start_async_operation(
+        operation = "borrowed failure check",
+        handler = function(urls, nc_handles) stop("worker boom", call. = FALSE),
+        timeout = 30,
+        runtime_pool = pool
+    )
+    expect_error(private$collect_async_task(task_fail), "worker boom")
+    expect_true(task_fail$backend_released)
+    expect_false(isTRUE(pool$closed))
+
+    # A second task reuses the exact same worker PID without opening a new pool.
+    task2 <- private$start_async_operation(
+        operation = "borrowed pid check 2",
+        handler = function(urls, nc_handles) Sys.getpid(),
+        timeout = 30,
+        runtime_pool = pool
+    )
+    expect_identical(private$collect_async_task(task2), pool_pid)
+    expect_identical(open_calls, 0L)
+    expect_false(isTRUE(pool$closed))
+
+    # dataset__with_async_pool() reuses the borrowed pool across public async reads.
+    vals <- dataset__with_async_pool(ds, pool, {
+        list(
+            first = as.numeric(ds$var_get(
+                "tas",
+                start = c(1L, 1L, 1L),
+                count = c(2L, 1L, 1L),
+                collapse = TRUE,
+                async = TRUE,
+                timeout = 30
+            )),
+            second = as.numeric(ds$var_get(
+                "tas",
+                start = c(2L, 1L, 1L),
+                count = c(2L, 1L, 1L),
+                collapse = TRUE,
+                async = TRUE,
+                timeout = 30
+            ))
+        )
+    })
+    expect_equal(vals$first, c(11, 12))
+    expect_equal(vals$second, c(12, 13))
+    expect_identical(open_calls, 0L)
+    expect_null(private$runtime_pool)
+    expect_false(isTRUE(pool$closed))
+
+    # Invalid and closed runtime_pool arguments are rejected loudly.
+    expect_error(
+        private$start_async_operation(
+            operation = "invalid pool check",
+            spec = list(kind = "open"),
+            runtime_pool = list(profile = "fake")
+        ),
+        "open mirai runtime pool"
+    )
+    mirai_runtime__close_pool(pool, quiet = TRUE)
+    expect_error(
+        private$start_async_operation(
+            operation = "closed pool check",
+            spec = list(kind = "open"),
+            runtime_pool = pool
+        ),
+        "closed mirai runtime pool"
+    )
+})
 # }}}
 # EsgDataset closed-dataset guards {{{
 test_that("EsgDataset inquiry and read methods reject closed datasets", {
@@ -3218,6 +3336,102 @@ test_that("EsgDataset$new() / EsgDataset$open() / EsgDataset$get_time_axis() / E
     expect_true("file_index" %in% names(dt_all))
     expect_equal(sort(unique(dt_all$file_index)), c(1L, 2L))
     expect_equal(nrow(dt_all), 8L)
+})
+# }}}
+
+# Sealed capability helpers and unified slice validation {{{
+test_that("dataset__validate_region_slice() enforces identical checks across single-site and multi-site reads", {
+    path <- withr::local_tempfile(fileext = ".nc")
+    nc <- RNetCDF::create.nc(path)
+    RNetCDF::dim.def.nc(nc, "time", 2L)
+    RNetCDF::dim.def.nc(nc, "lat", 1L)
+    RNetCDF::dim.def.nc(nc, "lon", 1L)
+    RNetCDF::dim.def.nc(nc, "plev", 2L)
+    RNetCDF::var.def.nc(nc, "time", "NC_DOUBLE", "time")
+    RNetCDF::att.put.nc(
+        nc,
+        "time",
+        "units",
+        "NC_CHAR",
+        "days since 2060-01-01"
+    )
+    RNetCDF::var.put.nc(nc, "time", c(0, 1))
+    RNetCDF::var.def.nc(nc, "lat", "NC_DOUBLE", "lat")
+    RNetCDF::var.put.nc(nc, "lat", 1.0)
+    RNetCDF::var.def.nc(nc, "lon", "NC_DOUBLE", "lon")
+    RNetCDF::var.put.nc(nc, "lon", 104.0)
+    RNetCDF::var.def.nc(nc, "no_lon", "NC_DOUBLE", c("time", "lat"))
+    RNetCDF::var.put.nc(nc, "no_lon", matrix(c(1, 2), nrow = 2L, ncol = 1L))
+    RNetCDF::var.def.nc(
+        nc,
+        "multi_plev",
+        "NC_DOUBLE",
+        c("time", "lat", "lon", "plev")
+    )
+    RNetCDF::var.put.nc(
+        nc,
+        "multi_plev",
+        array(1:4, dim = c(2L, 1L, 1L, 2L))
+    )
+    RNetCDF::close.nc(nc)
+
+    ds <- EsgDataset$new(path)
+    expect_error(dataset__check_open(ds), "not open")
+    ds$open()
+    on.exit(ds$close(), add = TRUE)
+
+    sites <- data.table::data.table(
+        site_id = "s1",
+        lon = 104.0,
+        lat = 1.0,
+        method = "nearest"
+    )
+    expect_error(
+        ds$read_region("no_lon", lon = 104.0, lat = 1.0, time = NULL),
+        "missing required dimension\\(s\\): \\['lon'\\]"
+    )
+    expect_error(
+        dataset__read_regions(ds, "no_lon", sites, time = NULL),
+        "missing required dimension\\(s\\): \\['lon'\\]"
+    )
+    expect_error(
+        ds$read_region("multi_plev", lon = 104.0, lat = 1.0, time = NULL),
+        "unsupported non-spatiotemporal dimension\\(s\\): \\['plev'\\]"
+    )
+    expect_error(
+        dataset__read_regions(ds, "multi_plev", sites, time = NULL),
+        "unsupported non-spatiotemporal dimension\\(s\\): \\['plev'\\]"
+    )
+})
+
+test_that("dataset__prime_time_bounds() caches selected bounds for reuse without extra reads", {
+    path <- withr::local_tempfile(fileext = ".nc")
+    write_local_cmip6_netcdf_fixture(path, 2060L, calendar = "365_day")
+    ds <- EsgDataset$new(path)
+    ds$open()
+    on.exit(ds$close(), add = TRUE)
+
+    axis <- dataset__time_axis(ds, 1L)
+    selected <- c(1L, 2L, 3L)
+    primed <- dataset__prime_time_bounds(ds, 1L, axis, selected)
+    expect_identical(dataset__cached_time_bounds(ds, 1L)$indices, selected)
+    expect_identical(dataset__cached_time_bounds(ds, 1L)$bounds, primed)
+
+    reads <- 0L
+    original <- RNetCDF::var.get.nc
+    testthat::local_mocked_bindings(
+        .package = "RNetCDF",
+        var.get.nc = function(ncfile, variable, ...) {
+            if (identical(variable, "time_bnds")) {
+                reads <<- reads + 1L
+            }
+            original(ncfile, variable, ...)
+        }
+    )
+    reused <- dataset__selected_bounds(ds, 1L, axis, c(1L, 3L), "tas")
+    expect_identical(reads, 0L)
+    expect_equal(reused$start, primed$start[c(1L, 3L)])
+    expect_equal(reused$end, primed$end[c(1L, 3L)])
 })
 # }}}
 
