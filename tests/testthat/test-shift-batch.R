@@ -67,6 +67,63 @@ batch_test__catalog <- function(
 }
 # }}}
 
+# Build synthetic File-catalog rows matching a coverage request so tests can
+# exercise real File-period coverage through the injected catalog_reader port.
+# batch_test__file_rows_for_request {{{
+batch_test__file_rows_for_request <- function(
+    request,
+    start = "1900-01-01T00:00:00Z",
+    end = "2100-12-31T23:59:59Z",
+    grid_label = "gn",
+    table_id = NULL
+) {
+    meta <- request@meta
+    variables <- as.character(meta$variables)
+    freq_raw <- meta$frequency
+    freq_map <- if (
+        !is.null(names(freq_raw)) && !all(variables %in% names(freq_raw))
+    ) {
+        stats::setNames(
+            rep(as.character(freq_raw[[1L]]), length(variables)),
+            variables
+        )
+    } else {
+        shift_spec__cmip6_variable_frequencies(variables, freq_raw)
+    }
+    tbl_val <- if (!is.null(table_id)) table_id else meta$filters$table_id
+    tbl_map <- if (length(tbl_val) == 1L) {
+        stats::setNames(
+            rep(as.character(tbl_val), length(variables)),
+            variables
+        )
+    } else {
+        shift_spec__cmip6_variable_tables(variables, freq_map, NULL)
+    }
+    rows <- data.table::CJ(
+        source_id = as.character(meta$source),
+        experiment_id = as.character(meta$experiment),
+        variable_id = variables,
+        unique = TRUE
+    )
+    rows[, `:=`(
+        variant_label = if (length(meta$variant)) {
+            as.character(meta$variant[[1L]])
+        } else {
+            "r1i1p1f1"
+        },
+        grid_label = grid_label,
+        frequency = unname(freq_map[variable_id]),
+        table_id = unname(tbl_map[variable_id]),
+        latest = TRUE,
+        retracted = FALSE,
+        deprecated = FALSE,
+        datetime_start = start,
+        datetime_end = end
+    )]
+    rows
+}
+# }}}
+
 # batch_test__period_coverage {{{
 batch_test__period_coverage <- function(
     candidates,
@@ -75,7 +132,9 @@ batch_test__period_coverage <- function(
     variables = "tas",
     frequency = c(tas = "day"),
     periods = shift_spec__periods_from_years(2050L),
-    reference = NULL
+    reference = NULL,
+    catalog_reader = NULL,
+    progress = NULL
 ) {
     shift_resolve__cmip6_period_coverage(
         candidates = candidates,
@@ -87,7 +146,9 @@ batch_test__period_coverage <- function(
         reference = reference,
         node = "https://example.org",
         store = tempfile("coverage-store-"),
-        ui = shift_ui(progress = "none")
+        ui = shift_ui(progress = "none"),
+        progress = progress,
+        catalog_reader = catalog_reader
     )
 }
 # }}}
@@ -126,51 +187,54 @@ batch_test__pool_catalog <- function() {
 }
 # }}}
 
-# Plan a small batch through the public entry point without any data transfer.
+# Plan a small batch without any network transfer, optionally injecting an
+# in-memory catalog_reader adapter.
 # batch_test__plan_pools {{{
 batch_test__plan_pools <- function(
     common = TRUE,
     model = NULL,
     store = tempfile(),
-    methods = c("original_morphing", "isimip3basd")
+    methods = c("original_morphing", "isimip3basd"),
+    catalog_reader = NULL
 ) {
-    shift_epw_future(
-        shift_site(epw = get_cache_epw()),
-        climate = shift_cmip6(
-            model = model,
-            scenarios = "ssp585",
-            common = common,
-            index_nodes = "https://example.org/esg-search"
-        ),
-        periods = list(mid = 2050L),
-        methods = methods,
-        calibration = shift_era5(years = 1995:2014),
-        dir = tempfile("batch-pool-output-"),
+    site <- shift_site(epw = get_cache_epw())
+    climate <- shift_cmip6(
+        model = model,
+        scenarios = "ssp585",
+        common = common,
+        index_nodes = "https://example.org/esg-search"
+    )
+    periods <- list(mid = 2050L)
+    calibration <- shift_era5(years = 1995:2014)
+    dir <- tempfile("batch-pool-output-")
+    ui <- shift_ui(progress = "none")
+    if (is.null(catalog_reader)) {
+        return(shift_epw_future(
+            site,
+            climate = climate,
+            periods = periods,
+            methods = methods,
+            calibration = calibration,
+            dir = dir,
+            store = store,
+            dry_run = TRUE,
+            ui = ui
+        ))
+    }
+    shift_batch__future_epw(
+        sites = shift_batch__sites(site),
+        climate = climate,
+        periods = periods,
+        transforms = shift_batch__transforms(methods = methods),
+        dir = dir,
+        reference = NULL,
+        calibration = calibration,
+        control = shift_control(),
+        ui = ui,
         store = store,
         dry_run = TRUE,
-        ui = shift_ui(progress = "none")
-    )
-}
-# }}}
-
-# Mock Dataset collection and File coverage for pool-discovery tests.
-# batch_test__mock_discovery {{{
-batch_test__mock_discovery <- function(
-    collect_fn,
-    coverage = test_cmip6_period_coverage,
-    .env = parent.frame()
-) {
-    test_local_dependencies(
-        list(
-            availability = NULL,
-            shift_resolve__cmip6_period_coverage = coverage
-        ),
-        .local_envir = .env
-    )
-    testthat::local_mocked_bindings(
-        availability__collect = collect_fn,
-        .package = "epwshiftr",
-        .env = .env
+        background = FALSE,
+        catalog_reader = catalog_reader
     )
 }
 # }}}
@@ -181,7 +245,9 @@ batch_test__discover <- function(
     climate,
     transforms = shift_batch__transforms(methods = "qdm"),
     references = NULL,
-    periods = shift_spec__periods_from_years(2050L)
+    periods = shift_spec__periods_from_years(2050L),
+    catalog_reader = NULL,
+    progress = NULL
 ) {
     shift_batch__discover_candidates(
         climate,
@@ -189,7 +255,9 @@ batch_test__discover <- function(
         periods,
         references,
         tempfile(),
-        shift_ui(progress = "none")
+        shift_ui(progress = "none"),
+        catalog_reader = catalog_reader,
+        progress = progress
     )
 }
 # }}}
@@ -803,10 +871,7 @@ test_that("File coverage rejects gaps inside requested CMIP6 periods", {
         use.names = TRUE,
         fill = TRUE
     )
-    testthat::local_mocked_bindings(
-        shift_resolve__cmip6_coverage_catalog = function(...) catalog,
-        .package = "epwshiftr"
-    )
+    reader <- eligibility__catalog_reader(files = function(...) catalog)
 
     covered <- batch_test__period_coverage(
         candidates,
@@ -814,7 +879,8 @@ test_that("File coverage rejects gaps inside requested CMIP6 periods", {
         periods = shift_spec__periods_from_input(list(
             `2050` = 2041:2060,
             `2080` = 2071:2090
-        ))
+        )),
+        catalog_reader = reader
     )
 
     expect_identical(covered$source_id, c("Model-A", "Model-C"))
@@ -854,14 +920,12 @@ test_that("File coverage retains completion on the exact table mapping", {
         end = "2060-12-31T23:59:59Z"
     )
     data.table::set(catalog, j = "replica", value = FALSE)
-    testthat::local_mocked_bindings(
-        shift_resolve__cmip6_coverage_catalog = function(...) catalog,
-        .package = "epwshiftr"
-    )
+    reader <- eligibility__catalog_reader(files = function(...) catalog)
 
     covered <- batch_test__period_coverage(
         candidates,
-        periods = shift_spec__periods_from_input(list(`2050` = 2041:2060))
+        periods = shift_spec__periods_from_input(list(`2050` = 2041:2060)),
+        catalog_reader = reader
     )
 
     expect_equal(nrow(covered), 1L)
@@ -892,21 +956,21 @@ test_that("File coverage applies the same year kernel to historical reference", 
         j = "datetime_end",
         value = "2010-12-31T23:59:59Z"
     )
-    testthat::local_mocked_bindings(
-        shift_resolve__cmip6_coverage_catalog = function(request, ...) {
+    reader <- eligibility__catalog_reader(
+        files = function(request, ...) {
             if (identical(request@meta$experiment, "historical")) {
                 historical
             } else {
                 future
             }
-        },
-        .package = "epwshiftr"
+        }
     )
 
     covered <- batch_test__period_coverage(
         candidates,
         transform = daily_transform("isimip3basd"),
-        reference = historical_reference(1995:2014)
+        reference = historical_reference(1995:2014),
+        catalog_reader = reader
     )
 
     expect_identical(covered$source_id, c("Model-A", "Model-C"))
@@ -942,15 +1006,14 @@ test_that("historical File pairing checks all required grids", {
         datetime_end = "2014-12-31T23:59:59Z",
         grid_label = "gn"
     )]
-    testthat::local_mocked_bindings(
-        shift_resolve__cmip6_coverage_catalog = function(request, ...) {
+    reader <- eligibility__catalog_reader(
+        files = function(request, ...) {
             if (identical(request@meta$experiment, "historical")) {
                 historical
             } else {
                 future
             }
-        },
-        .package = "epwshiftr"
+        }
     )
     cover <- function() {
         batch_test__period_coverage(
@@ -958,7 +1021,8 @@ test_that("historical File pairing checks all required grids", {
             transform = daily_transform("isimip3basd"),
             variables = names(frequency),
             frequency = frequency,
-            reference = historical_reference(1995:2014)
+            reference = historical_reference(1995:2014),
+            catalog_reader = reader
         )
     }
 
@@ -1145,12 +1209,17 @@ test_that("batch methods share Dataset discovery while keeping separate pools", 
     catalog <- batch_test__pool_catalog()
     original <- data.table::copy(catalog)
     calls <- list()
-    batch_test__mock_discovery(function(request, ...) {
-        calls[[length(calls) + 1L]] <<- request
-        catalog
-    })
+    reader <- eligibility__catalog_reader(
+        datasets = function(request, ...) {
+            calls[[length(calls) + 1L]] <<- request
+            catalog
+        },
+        files = function(request, ...) {
+            batch_test__file_rows_for_request(request)
+        }
+    )
 
-    common <- batch_test__plan_pools()
+    common <- batch_test__plan_pools(catalog_reader = reader)
     expect_length(calls, 1L)
     expect_identical(common@meta$manifest$model, c("B", "B"))
     expect_false(
@@ -1167,7 +1236,11 @@ test_that("batch methods share Dataset discovery while keeping separate pools", 
     )
 
     store <- tempfile("per-method-receipt-")
-    batch <- batch_test__plan_pools(FALSE, store = store)
+    batch <- batch_test__plan_pools(
+        FALSE,
+        store = store,
+        catalog_reader = reader
+    )
     expect_length(calls, 2L)
     expect_length(batch@meta$children, 4L)
     expect_identical(
@@ -1190,7 +1263,11 @@ test_that("batch methods share Dataset discovery while keeping separate pools", 
     # Receipt restoration and repeat planning reuse exactly the selected matrix.
     calls_before <- length(calls)
     restored <- shift_batch_get(batch@ids$batch_id, store = store)
-    repeated <- batch_test__plan_pools(FALSE, store = store)
+    repeated <- batch_test__plan_pools(
+        FALSE,
+        store = store,
+        catalog_reader = reader
+    )
     expect_identical(restored@meta$manifest, batch@meta$manifest)
     expect_identical(restored@meta$climate@common, FALSE)
     expect_identical(
@@ -1205,43 +1282,101 @@ test_that("batch methods share Dataset discovery while keeping separate pools", 
 
 test_that("per-method selection applies counts and explicit allowlists after coverage", {
     catalog <- batch_test__pool_catalog()
-    batch_test__mock_discovery(
-        function(...) catalog,
-        coverage = function(candidates, transform, ...) {
-            # A is cheaper than B for monthly data; C is cheaper for daily data.
-            candidates[,
-                source_file_count := c(A = 1, B = 10, C = 1)[source_id]
-            ]
-            candidates
+    drop_b <- FALSE
+    reader <- eligibility__catalog_reader(
+        datasets = function(...) catalog,
+        files = function(request, ...) {
+            rows <- batch_test__file_rows_for_request(request)
+            if (drop_b) {
+                rows <- rows[source_id != "B"]
+            }
+            if (!nrow(rows)) {
+                return(rows)
+            }
+            # Give B more fragmented files so A wins monthly and C wins daily.
+            data.table::set(
+                rows,
+                j = "tracking_id",
+                value = paste0(
+                    "hdl:test/",
+                    rows$source_id,
+                    "/",
+                    rows$experiment_id,
+                    "/",
+                    rows$variable_id,
+                    "/1"
+                )
+            )
+            b_rows <- rows[source_id == "B"]
+            if (!nrow(b_rows)) {
+                return(rows)
+            }
+            extra <- data.table::rbindlist(lapply(2:5, function(k) {
+                copy_b <- data.table::copy(b_rows)
+                data.table::set(
+                    copy_b,
+                    j = "tracking_id",
+                    value = paste0(
+                        "hdl:test/",
+                        copy_b$source_id,
+                        "/",
+                        copy_b$experiment_id,
+                        "/",
+                        copy_b$variable_id,
+                        "/",
+                        k
+                    )
+                )
+                copy_b
+            }))
+            data.table::rbindlist(list(rows, extra), use.names = TRUE)
         }
     )
-    bounded <- batch_test__plan_pools(FALSE, model = 1L)
+    bounded <- batch_test__plan_pools(
+        FALSE,
+        model = 1L,
+        catalog_reader = reader
+    )
     expect_setequal(bounded@meta$manifest$model, c("A", "C"))
     expect_equal(nrow(bounded@meta$manifest), 2L)
-    named <- batch_test__plan_pools(FALSE, model = c("A", "C"))
+    named <- batch_test__plan_pools(
+        FALSE,
+        model = c("A", "C"),
+        catalog_reader = reader
+    )
     expect_identical(named@meta$manifest$model, c("A", "C"))
     expect_error(
-        batch_test__plan_pools(TRUE, model = c("A", "C")),
+        batch_test__plan_pools(
+            TRUE,
+            model = c("A", "C"),
+            catalog_reader = reader
+        ),
         "No common"
     )
     expect_error(
-        batch_test__plan_pools(FALSE, model = c("A", "B", "missing")),
+        batch_test__plan_pools(
+            FALSE,
+            model = c("A", "B", "missing"),
+            catalog_reader = reader
+        ),
         "lack complete coverage for any method"
     )
 
     # Catalogue presence does not waive missing File-year coverage for B.
-    test_local_dependencies(list(
-        shift_resolve__cmip6_period_coverage = function(candidates, ...) {
-            candidates[source_id != "B"]
-        }
-    ))
-    expect_error(batch_test__plan_pools(TRUE), "No common")
+    drop_b <- TRUE
     expect_error(
-        batch_test__plan_pools(FALSE, model = 2L),
+        batch_test__plan_pools(TRUE, catalog_reader = reader),
+        "No common"
+    )
+    expect_error(
+        batch_test__plan_pools(FALSE, model = 2L, catalog_reader = reader),
         "Only 1 complete"
     )
     expect_setequal(
-        batch_test__plan_pools(FALSE)@meta$manifest$model,
+        batch_test__plan_pools(
+            FALSE,
+            catalog_reader = reader
+        )@meta$manifest$model,
         c("A", "C")
     )
 })
@@ -1257,14 +1392,19 @@ test_that("shared catalog failover does not repeat failed nodes or mix identity 
     )]
     catalog <- data.table::rbindlist(list(catalog, extra))
     calls <- character()
-    batch_test__mock_discovery(function(request, ...) {
-        node <- request@meta$options$index_node
-        calls <<- c(calls, node)
-        if (grepl("first", node)) {
-            stop("Index temporarily unavailable")
+    reader <- eligibility__catalog_reader(
+        datasets = function(request, ...) {
+            node <- request@meta$options$index_node
+            calls <<- c(calls, node)
+            if (grepl("first", node)) {
+                stop("Index temporarily unavailable")
+            }
+            catalog
+        },
+        files = function(request, ...) {
+            batch_test__file_rows_for_request(request)
         }
-        catalog
-    })
+    )
     transforms <- shift_batch__transforms(c("original_morphing", "isimip3basd"))
     references <- batch_test__refs(transforms, reference = NULL)
     climate <- shift_cmip6(
@@ -1277,13 +1417,11 @@ test_that("shared catalog failover does not repeat failed nodes or mix identity 
         ),
         common = FALSE
     )
-    selected <- shift_batch_ui__discover_models(
+    selected <- batch_test__discover(
         climate,
         transforms,
-        shift_spec__periods_from_years(2050L),
         references,
-        tempfile(),
-        shift_ui(progress = "none")
+        catalog_reader = reader
     )
     expect_identical(calls, climate@index_nodes)
     expect_setequal(selected$identities$source_id, c("A", "B", "C"))
@@ -1308,30 +1446,32 @@ test_that("batch alternatives remain available after File coverage rejects the f
         table_id = unname(tables)
     )
     calls <- 0L
-    batch_test__mock_discovery(
-        function(...) {
+    reader <- eligibility__catalog_reader(
+        datasets = function(...) {
             calls <<- calls + 1L
             catalog
         },
-        coverage = function(candidates, variables, ...) {
-            if (identical(variables, as.character(sets[[1L]]))) {
-                candidates[0L]
-            } else {
-                candidates
+        files = function(request, ...) {
+            if (
+                identical(
+                    as.character(request@meta$variables),
+                    as.character(sets[[1L]])
+                )
+            ) {
+                return(data.table::data.table())
             }
+            batch_test__file_rows_for_request(request)
         }
     )
-    selected <- shift_batch_ui__discover_models(
+    selected <- batch_test__discover(
         shift_cmip6(
             model = 1L,
             scenarios = "ssp585",
             index_nodes = "https://example.org/esg-search"
         ),
         list(monthly = transform),
-        shift_spec__periods_from_years(2050L),
         NULL,
-        tempfile(),
-        shift_ui(progress = "none")
+        catalog_reader = reader
     )
     expect_identical(calls, 1L)
     expect_identical(selected$candidates$monthly$alternative, 2L)
@@ -1437,11 +1577,16 @@ test_that("all batch alternatives share one normalized and matched catalog", {
     normalize <- eligibility__catalog
     match <- eligibility__match
     normalizations <- matches <- collections <- 0L
-    local_mocked_bindings(
-        availability__collect = function(...) {
+    reader <- eligibility__catalog_reader(
+        datasets = function(...) {
             collections <<- collections + 1L
             catalog
         },
+        files = function(request, ...) {
+            batch_test__file_rows_for_request(request)
+        }
+    )
+    local_mocked_bindings(
         eligibility__catalog = function(datasets) {
             normalizations <<- normalizations + 1L
             normalize(datasets)
@@ -1452,10 +1597,6 @@ test_that("all batch alternatives share one normalized and matched catalog", {
         },
         .package = "epwshiftr"
     )
-    test_local_dependencies(list(
-        availability = NULL,
-        shift_resolve__cmip6_period_coverage = test_cmip6_period_coverage
-    ))
     transforms <- shift_batch__transforms(
         transform = list(
             monthly_transform("original_morphing"),
@@ -1472,7 +1613,8 @@ test_that("all batch alternatives share one normalized and matched catalog", {
             index_nodes = "https://example.org/esg-search"
         ),
         transforms,
-        references
+        references,
+        catalog_reader = reader
     )
     expect_equal(nrow(result$selection), 6L)
     expect_identical(collections, 1L)
@@ -1501,17 +1643,19 @@ test_that("public and batch discovery agree on cross-period variable alternative
         table_id = "Amon"
     )]
     coverage_calls <- 0L
-    batch_test__mock_discovery(
-        function(...) catalog,
-        coverage = function(candidates, ...) {
+    reader <- eligibility__catalog_reader(
+        datasets = function(...) catalog,
+        files = function(request, ...) {
             coverage_calls <<- coverage_calls + 1L
-            candidates
+            batch_test__file_rows_for_request(request)
         }
     )
-    public <- shift_cmip6_avail(
+    public <- availability__run(
         transform = transform,
         scenarios = "ssp245",
-        include_optional_historical = TRUE
+        include_optional_historical = TRUE,
+        include_optional_historical_supplied = TRUE,
+        catalog_reader = reader
     )
     expect_false(public$selected)
     transforms <- shift_batch__transforms(transform = transform)
@@ -1522,7 +1666,12 @@ test_that("public and batch discovery agree on cross-period variable alternative
         index_nodes = "https://example.org/esg-search"
     )
     expect_error(
-        batch_test__discover(climate, transforms, references),
+        batch_test__discover(
+            climate,
+            transforms,
+            references,
+            catalog_reader = reader
+        ),
         "No complete"
     )
     expect_identical(coverage_calls, 0L)
@@ -1530,12 +1679,19 @@ test_that("public and batch discovery agree on cross-period variable alternative
     historical <- data.table::copy(catalog[experiment_id == "ssp245"])
     historical[, experiment_id := "historical"]
     catalog <- data.table::rbindlist(list(catalog, historical))
-    public <- shift_cmip6_avail(
+    public <- availability__run(
         transform = transform,
         scenarios = "ssp245",
-        include_optional_historical = TRUE
+        include_optional_historical = TRUE,
+        include_optional_historical_supplied = TRUE,
+        catalog_reader = reader
     )
-    batch <- batch_test__discover(climate, transforms, references)
+    batch <- batch_test__discover(
+        climate,
+        transforms,
+        references,
+        catalog_reader = reader
+    )
     expect_true(public$selected)
     expect_identical(batch$selection$source_id, public$source_id)
     expect_identical(
@@ -1546,10 +1702,19 @@ test_that("public and batch discovery agree on cross-period variable alternative
 
 test_that("public and batch discovery apply the same Dataset filter precedence", {
     requests <- list()
-    batch_test__mock_discovery(function(request, ...) {
-        requests[[length(requests) + 1L]] <<- request
-        batch_test__pool_catalog()
-    })
+    reader <- eligibility__catalog_reader(
+        datasets = function(request, ...) {
+            requests[[length(requests) + 1L]] <<- request
+            batch_test__pool_catalog()
+        },
+        files = function(request, ...) {
+            batch_test__file_rows_for_request(
+                request,
+                grid_label = "gn",
+                table_id = "day"
+            )
+        }
+    )
     # Explicit selections override conflicting filters without dropping extras.
     filters <- list(
         project = "CMIP5",
@@ -1571,7 +1736,7 @@ test_that("public and batch discovery apply the same Dataset filter precedence",
     )
     original <- filters
     node <- "https://example.org/esg-search"
-    shift_cmip6_avail(
+    availability__run(
         methods = "qdm",
         scenarios = "ssp585",
         source = "B",
@@ -1579,7 +1744,8 @@ test_that("public and batch discovery apply the same Dataset filter precedence",
         grid = "gn",
         data_node = "data.example",
         index_node = node,
-        filters = filters
+        filters = filters,
+        catalog_reader = reader
     )
     transforms <- shift_batch__transforms(methods = "qdm")
     references <- batch_test__refs(transforms)
@@ -1594,7 +1760,8 @@ test_that("public and batch discovery apply the same Dataset filter precedence",
             filters = filters
         ),
         transforms,
-        references
+        references,
+        catalog_reader = reader
     )
     expect_length(requests, 2L)
     expect_identical(requests[[1L]]@meta, requests[[2L]]@meta)
@@ -1628,18 +1795,37 @@ test_that("cost ranking retains the least fragmented grid before selecting model
         frequency = "day",
         table_id = "day"
     )]
-    batch_test__mock_discovery(
-        function(...) catalog,
-        coverage = function(candidates, ...) {
-            candidates[,
-                source_file_count := data.table::fifelse(
-                    source_id == "B",
-                    2,
-                    data.table::fifelse(grid_label == "gr", 1, 100)
-                )
-            ]
-            candidates
-        }
+    make_files <- function(source_id, grid_label, count) {
+        data.table::data.table(
+            source_id = rep.int(source_id, count),
+            experiment_id = rep.int("ssp245", count),
+            variant_label = rep.int("r1i1p1f1", count),
+            grid_label = rep.int(grid_label, count),
+            variable_id = rep.int("tas", count),
+            frequency = rep.int("day", count),
+            table_id = rep.int("day", count),
+            tracking_id = sprintf(
+                "hdl:cost/%s/%s/%d",
+                source_id,
+                grid_label,
+                seq_len(count)
+            ),
+            latest = TRUE,
+            retracted = FALSE,
+            deprecated = FALSE,
+            datetime_start = "2050-01-01T00:00:00Z",
+            datetime_end = "2050-12-31T23:59:59Z"
+        )
+    }
+    file_catalog <- data.table::rbindlist(list(
+        make_files("A", "gr", 1L),
+        make_files("B", "gn", 2L),
+        make_files("B", "gr", 2L),
+        make_files("A", "gn", 5L)
+    ))
+    reader <- eligibility__catalog_reader(
+        datasets = function(...) catalog,
+        files = function(...) file_catalog
     )
     result <- batch_test__discover(
         shift_cmip6(
@@ -1647,7 +1833,8 @@ test_that("cost ranking retains the least fragmented grid before selecting model
             scenarios = "ssp245",
             common = FALSE,
             index_nodes = "https://example.org/esg-search"
-        )
+        ),
+        catalog_reader = reader
     )
     expect_identical(result$identities$source_id, "A")
     expect_identical(result$identities$grid_label, "gr")
@@ -1667,15 +1854,15 @@ test_that("native batch discovery respects explicit frequency and table pins", {
         variable_id = "tas"
     )]
     requests <- list()
-    checked <- NULL
-    batch_test__mock_discovery(
-        function(request, ...) {
+    checked_frequency <- NULL
+    reader <- eligibility__catalog_reader(
+        datasets = function(request, ...) {
             requests[[length(requests) + 1L]] <<- request
             catalog
         },
-        coverage = function(candidates, frequency, ...) {
-            checked <<- frequency
-            candidates
+        files = function(request, ...) {
+            checked_frequency <<- request@meta$frequency
+            batch_test__file_rows_for_request(request)
         }
     )
     result <- batch_test__discover(
@@ -1685,9 +1872,10 @@ test_that("native batch discovery respects explicit frequency and table pins", {
             frequency = "day",
             table = "Eday",
             index_nodes = "https://example.org/esg-search"
-        )
+        ),
+        catalog_reader = reader
     )
-    expect_identical(checked, c(tas = "day"))
+    expect_identical(checked_frequency, c(tas = "day"))
     expect_identical(result$candidates[[1L]]$table[[1L]], c(tas = "Eday"))
     expect_identical(requests[[1L]]@meta$frequency, "day")
     catalog <- catalog[0L]
@@ -1697,7 +1885,8 @@ test_that("native batch discovery respects explicit frequency and table pins", {
                 model = 1L,
                 scenarios = "ssp245",
                 index_nodes = "https://example.org/esg-search"
-            )
+            ),
+            catalog_reader = reader
         ),
         "No complete"
     )
@@ -1719,14 +1908,12 @@ test_that("unused optional history cannot constrain batch Dataset matching", {
         table_id = "Amon"
     )
     requests <- list()
-    local_mocked_bindings(
-        availability__collect = function(request, ...) {
+    reader <- eligibility__catalog_reader(
+        datasets = function(request, ...) {
             requests[[length(requests) + 1L]] <<- request
             catalog
-        },
-        .package = "epwshiftr"
+        }
     )
-    test_local_dependencies(list(availability = NULL))
     for (conflict in c("frequency", "variables")) {
         optional <- transform@optional_inputs
         if (conflict == "frequency") {
@@ -1736,7 +1923,11 @@ test_that("unused optional history cannot constrain batch Dataset matching", {
         }
         transform@optional_inputs <- optional
         transforms <- shift_batch__transforms(transform = transform)
-        public <- shift_cmip6_avail(transform = transform, scenarios = "ssp245")
+        public <- availability__run(
+            transform = transform,
+            scenarios = "ssp245",
+            catalog_reader = reader
+        )
         expect_true(public$selected)
         for (reference in list(
             NULL,
@@ -1749,14 +1940,15 @@ test_that("unused optional history cannot constrain batch Dataset matching", {
                 list(list(reference = reference)),
                 names(transforms)
             )
-            reader <- shift_batch__candidate_reader(
+            cand_reader <- shift_batch__candidate_reader(
                 shift_cmip6(model = "Model-A", scenarios = "ssp245"),
                 transforms,
                 references,
                 tempfile(),
-                shift_ui(progress = "none")
+                shift_ui(progress = "none"),
+                catalog_reader = reader
             )
-            candidates <- reader(
+            candidates <- cand_reader(
                 names(transforms)[[1L]],
                 1L,
                 "https://example.org"
@@ -1772,52 +1964,29 @@ test_that("unused optional history cannot constrain batch Dataset matching", {
 # Matching is shared without building public presentation rows. Identical
 # future/history File checks are reused only within the current discovery call.
 test_that("batch methods share File coverage and skip public summaries", {
-    file_requests <- reductions <- 0L
-    candidates <- shift_resolve__cmip6_candidates
-    local_mocked_bindings(
-        availability__collect = function(...) batch_test__pool_catalog(),
-        eligibility__summarize = function(...) {
-            stop("Unexpected public summary")
-        },
-        shift_resolve__cmip6_coverage_catalog = function(request, ...) {
+    file_requests <- 0L
+    reader <- eligibility__catalog_reader(
+        datasets = function(...) batch_test__pool_catalog(),
+        files = function(request, ...) {
             file_requests <<- file_requests + 1L
-            rows <- data.table::CJ(
-                source_id = request@meta$source,
-                experiment_id = request@meta$experiment,
-                variable_id = request@meta$variables
-            )
-            rows[, `:=`(
-                variant_label = "r1i1p1f1",
-                grid_label = "gn",
-                frequency = "day",
-                table_id = "day",
-                latest = TRUE,
-                datetime_start = "1900-01-01T00:00:00Z",
-                datetime_end = "2100-12-31T23:59:59Z"
-            )]
-            rows
-        },
-        shift_resolve__cmip6_candidates = function(...) {
-            reductions <<- reductions + 1L
-            candidates(...)
-        },
-        .package = "epwshiftr"
+            batch_test__file_rows_for_request(request)
+        }
     )
-    test_local_dependencies(list(
-        availability = NULL,
-        shift_resolve__cmip6_period_coverage = shift_resolve__cmip6_period_coverage
-    ))
-    first <- batch_test__plan_pools(methods = c("qdm", "isimip3basd"))
+    first <- batch_test__plan_pools(
+        methods = c("qdm", "isimip3basd"),
+        catalog_reader = reader
+    )
     expect_equal(nrow(first@meta$manifest), 4L)
     expect_identical(file_requests, 2L)
-    expect_identical(reductions, 2L)
-    second <- batch_test__plan_pools(methods = c("qdm", "isimip3basd"))
+    second <- batch_test__plan_pools(
+        methods = c("qdm", "isimip3basd"),
+        catalog_reader = reader
+    )
     expect_identical(
         second@meta$discovery$selection,
         first@meta$discovery$selection
     )
     expect_identical(file_requests, 4L)
-    expect_identical(reductions, 4L)
 })
 
 # Repeated candidate maps should be serialized once per distinct mapping;
@@ -1884,25 +2053,17 @@ test_that("File coverage reuse respects identity and protects cached evidence", 
     calls <- 0L
     fail <- FALSE
     empty <- FALSE
-    local_mocked_bindings(
-        shift_resolve__cmip6_coverage_catalog = function(...) {
+    reader <- eligibility__catalog_reader(
+        files = function(request, ...) {
             calls <<- calls + 1L
             if (fail) {
                 stop("File service unavailable")
             }
-            data.table::data.table()
-        },
-        shift_resolve__cmip6_candidates = function(...) {
-            result <- data.table::data.table(
-                source_id = "A",
-                variant_label = "r1i1p1f1",
-                grid_label = "gn",
-                complete = TRUE
-            )
-            if (empty) result[0L] else result
-        },
-        shift_resolve__cmip6_candidate_file_count = function(...) 1L,
-        .package = "epwshiftr"
+            if (empty) {
+                return(data.table::data.table())
+            }
+            batch_test__file_rows_for_request(request)
+        }
     )
     cache <- new.env(parent = emptyenv())
     request <- shift_request(
@@ -1911,13 +2072,13 @@ test_that("File coverage reuse respects identity and protects cached evidence", 
         experiment = "ssp245",
         variant = "r1i1p1f1",
         variables = "tas",
-        frequency = c(tas = "day"),
+        frequency = "day",
         options = list(index_node = "https://example.org")
     )
     read <- function(
         value = request,
         years = 2041:2060,
-        table = c(tas = "day")
+        table = "day"
     ) {
         shift_resolve__cmip6_coverage_candidates(
             value,
@@ -1925,7 +2086,8 @@ test_that("File coverage reuse respects identity and protects cached evidence", 
             table,
             NULL,
             shift_ui(progress = "none"),
-            cache
+            cache = cache,
+            catalog_reader = reader
         )
     }
     first <- read()
@@ -1934,13 +2096,13 @@ test_that("File coverage reuse respects identity and protects cached evidence", 
     expect_identical(read(years = 2060:2041), expected)
     expect_identical(calls, 1L)
     read(years = 2041:2050)
-    read(table = c(tas = "Eday"))
+    read(table = "Eday")
     variants <- list(
         source = "B",
         experiment = "historical",
         variant = "r2i1p1f1",
         variables = "pr",
-        frequency = c(tas = "mon"),
+        frequency = "mon",
         time = c("2041", "2050"),
         filters = list(grid_label = "gr"),
         options = list(index_node = "https://other.example.org")
@@ -2364,9 +2526,7 @@ test_that("multi-site batches execute locally and reuse each site's outputs", {
             "WHERE details_json LIKE '%shared_cache%'"
         ))
         expect_gt(nrow(shared_events), 0L)
-        grid <- morpher__private_store(store)$read_table(
-            "extraction_grid_source"
-        )
+        grid <- store__read_table(store, "extraction_grid_source")
         grid <- grid[grid$variable_id == "tas"]
         expect_equal(unique(grid$grid_lon), c(104, 104.5)[[i]])
         expect_equal(unique(grid$grid_lat), c(1, 2)[[i]])

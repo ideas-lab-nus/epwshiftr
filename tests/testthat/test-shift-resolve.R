@@ -1466,4 +1466,71 @@ test_that("public workflow keeps pre-service candidates and service outcomes", {
     expect_true(any(read$attempts[[1L]]$checks[[1L]]$future$selected))
 })
 
+test_that("period coverage accepts neutral progress and catalog_reader ports without UI calls", {
+    candidates <- data.table::data.table(
+        source_id = "Model-A",
+        variant_label = "r1i1p1f1",
+        grid_label = "gn",
+        table = list(c(tas = "day"))
+    )
+    events <- list()
+    reader <- eligibility__catalog_reader(
+        files = function(request, ...) {
+            exp_id <- request@meta$experiment[[1L]]
+            data.table::data.table(
+                source_id = "Model-A",
+                variant_label = "r1i1p1f1",
+                experiment_id = exp_id,
+                variable_id = "tas",
+                frequency = "day",
+                table_id = "day",
+                grid_label = "gn",
+                latest = TRUE,
+                datetime_start = if (identical(exp_id, "historical")) {
+                    "1995-01-01T00:00:00Z"
+                } else {
+                    "2050-01-01T00:00:00Z"
+                },
+                datetime_end = if (identical(exp_id, "historical")) {
+                    "2014-12-31T23:59:59Z"
+                } else {
+                    "2050-12-31T23:59:59Z"
+                }
+            )
+        }
+    )
+    covered <- test_dependency_originals$shift_resolve__cmip6_period_coverage(
+        candidates = candidates,
+        climate = shift_cmip6(model = NULL, scenarios = "ssp585"),
+        transform = daily_transform("isimip3basd"),
+        variables = "tas",
+        frequency = c(tas = "day"),
+        periods = shift_spec__periods_from_years(2050L),
+        reference = historical_reference(1995:2014),
+        node = "https://example.org",
+        store = tempfile("coverage-port-"),
+        ui = shift_ui(progress = "none"),
+        progress = function(scope, scope_periods) {
+            events[[length(events) + 1L]] <<- list(
+                scope = scope,
+                years = sort(unique(scope_periods$year))
+            )
+        },
+        catalog_reader = reader
+    )
+    expect_equal(nrow(covered), 1L)
+    expect_identical(covered$source_file_count, 2L)
+    expect_identical(
+        vapply(events, `[[`, character(1L), "scope"),
+        c("Future coverage", "Historical coverage")
+    )
+    expect_identical(events[[1L]]$years, 2050L)
+    expect_identical(events[[2L]]$years, 1995:2014)
+    expect_identical(
+        shift_resolve__error_summary("! First failure line\nDetails"),
+        "First failure line"
+    )
+    expect_identical(shift_resolve__error_summary(NULL), "Unknown error.")
+})
+
 # vim: fdm=marker :

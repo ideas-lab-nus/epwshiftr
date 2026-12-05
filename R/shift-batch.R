@@ -290,7 +290,7 @@ shift_batch__receipt_write <- function(x) {
             child_key = child_key,
             store_path = child@store_path,
             run_id = if (S7::S7_inherits(child, ShiftRun)) {
-                store__chr1(child@ids$run_id)
+                state__chr1(child@ids$run_id)
             } else {
                 NA_character_
             },
@@ -371,7 +371,7 @@ shift_batch_get <- function(batch_id, store = NULL) {
         )
     }
     children <- lapply(receipt$children, function(child) {
-        if (!is.na(store__chr1(child$run_id))) {
+        if (!is.na(state__chr1(child$run_id))) {
             run <- shift_run_get(child$run_id, store = child$store_path)
             run@meta$shared_inputs <- child$shared_inputs
             return(run)
@@ -424,8 +424,8 @@ shift_batch_get <- function(batch_id, store = NULL) {
 # output instead of trusting a stale terminal status.
 # shift_batch__restore_child {{{
 shift_batch__restore_child <- function(reference) {
-    run_id <- store__chr1(reference$run_id)
-    store_path <- store__chr1(reference$store_path)
+    run_id <- state__chr1(reference$run_id)
+    store_path <- state__chr1(reference$store_path)
     if (
         is.na(run_id) ||
             !nzchar(run_id) ||
@@ -439,7 +439,7 @@ shift_batch__restore_child <- function(reference) {
     # A completed receipt is only a hint that makes one authoritative store
     # connection safe to attempt. The run status is still read from DuckDB and
     # the same connection verifies every required persisted and exported file.
-    if (identical(store__chr1(reference$status), "completed")) {
+    if (identical(state__chr1(reference$status), "completed")) {
         opened <- tryCatch(
             shift_inspect__store(store_path, create = FALSE),
             error = identity
@@ -554,6 +554,20 @@ shift_batch__table_spec <- function(table, variables) {
 }
 # }}}
 
+# Translate neutral coverage progress updates into discovery UI context events
+# so shift-resolve.R stays decoupled from shift-ui-render.R.
+# shift_batch__coverage_progress {{{
+shift_batch__coverage_progress <- function(scope, periods) {
+    shift_batch_ui__discovery_update(
+        list(
+            scope = scope,
+            scope_periods = shift_ui_view__ui_periods(periods)
+        ),
+        reset = TRUE
+    )
+}
+# }}}
+
 # Build a call-scoped reader of method/alternative candidates. Each native
 # node is collected, normalized and matched once; custom adapters retain their
 # existing variable-query interface.
@@ -563,7 +577,8 @@ shift_batch__candidate_reader <- function(
     transforms,
     references,
     store,
-    ui
+    ui,
+    catalog_reader = NULL
 ) {
     member <- shift_stage__coalesce(climate@member, "r1i1p1f1")
     if (
@@ -647,7 +662,12 @@ shift_batch__candidate_reader <- function(
                         options = list(index_node = index_node)
                     )
                     catalog <- eligibility__catalog(
-                        availability__collect(request, store = store, ui = ui)
+                        eligibility__read_datasets(
+                            request,
+                            store = store,
+                            ui = ui,
+                            catalog_reader = catalog_reader
+                        )
                     )
                     catalog <- catalog[variant_label %in% member]
                     if (!is.null(climate@model)) {
@@ -733,7 +753,9 @@ shift_batch__available_alternative <- function(
     ui,
     read_candidates,
     coverage_cache = NULL,
-    record = NULL
+    record = NULL,
+    progress = NULL,
+    catalog_reader = NULL
 ) {
     frequency <- shift_spec__transform_cmip6_frequencies(
         transform,
@@ -816,14 +838,17 @@ shift_batch__available_alternative <- function(
                                 store = store,
                                 ui = ui
                             )
-                            if (
-                                identical(
-                                    coverage,
-                                    shift_resolve__cmip6_period_coverage
-                                )
-                            ) {
+                            if (!is.null(coverage_cache)) {
                                 args$cache <- coverage_cache
+                            }
+                            if (!is.null(record)) {
                                 args$record <- record
+                            }
+                            if (!is.null(progress)) {
+                                args$progress <- progress
+                            }
+                            if (!is.null(catalog_reader)) {
+                                args$catalog_reader <- catalog_reader
                             }
                             do.call(coverage, args)
                         }),
@@ -887,7 +912,9 @@ shift_batch__discover_candidates <- function(
     periods,
     references,
     store,
-    ui
+    ui,
+    catalog_reader = NULL,
+    progress = NULL
 ) {
     if (is.null(references)) {
         references <- stats::setNames(
@@ -895,13 +922,29 @@ shift_batch__discover_candidates <- function(
             names(transforms)
         )
     }
-    read_candidates <- shift_batch__candidate_reader(
-        climate,
-        transforms,
-        references,
-        store,
-        ui
-    )
+    read_candidates <- if (is.null(catalog_reader)) {
+        shift_batch__candidate_reader(
+            climate,
+            transforms,
+            references,
+            store,
+            ui
+        )
+    } else {
+        shift_batch__candidate_reader(
+            climate,
+            transforms,
+            references,
+            store,
+            ui,
+            catalog_reader = catalog_reader
+        )
+    }
+    coverage_progress <- if (is.null(progress)) {
+        shift_batch__coverage_progress
+    } else {
+        progress
+    }
     # Reuse exact File requests and their coverage reductions across methods.
     # The cache exists only for this discovery call, never across stores/runs.
     coverage_cache <- new.env(parent = emptyenv())
@@ -956,7 +999,9 @@ shift_batch__discover_candidates <- function(
                         ) {
                             rejected_coverage[[transform_key]] <<- diagnostic
                         }
-                    }
+                    },
+                    progress = coverage_progress,
+                    catalog_reader = catalog_reader
                 )
                 if (nrow(result)) {
                     data.table::set(
@@ -1367,7 +1412,7 @@ shift_batch__sites <- function(sites) {
         component = paste0(
             shift_batch__path_component(ids),
             "-",
-            substr(vapply(ids, store__hash, character(1L)), 1L, 12L)
+            substr(vapply(ids, state__hash, character(1L)), 1L, 12L)
         )
     )
     # Digest suffixes prevent collisions when site IDs are sanitized for paths.
@@ -1391,7 +1436,8 @@ shift_batch__future_epw <- function(
     ui,
     store,
     dry_run,
-    background
+    background,
+    catalog_reader = NULL
 ) {
     call_started <- Sys.time()
     if (!S7::S7_inherits(climate, ShiftCmip6Spec)) {
@@ -1434,7 +1480,7 @@ shift_batch__future_epw <- function(
     })
     # Result-affecting controls and acceptance/delivery policies must not reuse
     # an older, differently configured batch. Runtime/UI switches stay outside.
-    batch_id <- store__hash(
+    batch_id <- state__hash(
         "shift-batch-sites-v2",
         site_identity,
         shift_persist__climate_spec_value(climate),
@@ -1491,6 +1537,16 @@ shift_batch__future_epw <- function(
     }
     discovery <- if (!is.null(receipt)) {
         receipt$discovery
+    } else if (!is.null(catalog_reader)) {
+        shift_batch__discover_candidates(
+            climate,
+            transforms,
+            periods = periods,
+            references = references,
+            store = file.path(batch_root, "discovery"),
+            ui = ui,
+            catalog_reader = catalog_reader
+        )
     } else {
         shift_batch_ui__discover_models(
             climate,

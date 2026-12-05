@@ -1614,4 +1614,72 @@ test_that("eligibility summaries preserve matched evidence by reference", {
     expect_true(result$matrix$selected)
 })
 
+test_that("unified File year indexing handles multi-file spans, disjoint periods, and gaps", {
+    rows <- data.table::data.table(
+        source_id = c("Split-OK", "Split-OK", "Gap", "Gap", "Full"),
+        variant_label = "r1i1p1f1",
+        experiment_id = "ssp585",
+        variable_id = "tas",
+        frequency = "day",
+        table_id = "day",
+        grid_label = "gn",
+        datetime_start = c(
+            "2041-01-01T00:00:00Z",
+            "2071-01-01T00:00:00Z",
+            "2041-01-01T00:00:00Z",
+            "2052-01-01T00:00:00Z",
+            "2040-01-01T00:00:00Z"
+        ),
+        datetime_end = c(
+            "2060-12-31T23:59:59Z",
+            "2090-12-31T23:59:59Z",
+            "2050-12-31T23:59:59Z",
+            "2090-12-31T23:59:59Z",
+            "2100-12-31T23:59:59Z"
+        )
+    )
+    indexed <- eligibility__file_year_index(rows, c(2041:2060, 2071:2090))
+    status <- stats::setNames(indexed$complete, indexed$source_id)
+    expect_identical(
+        status[c("Split-OK", "Gap", "Full")],
+        c(`Split-OK` = TRUE, Gap = FALSE, Full = TRUE)
+    )
+    expect_identical(
+        indexed$missing_years[[which(indexed$source_id == "Gap")]],
+        2051L
+    )
+    expect_length(
+        indexed$missing_years[[which(indexed$source_id == "Split-OK")]],
+        0L
+    )
+
+    # Catalog-reader port routes Dataset and File adapters without global mocks.
+    seen <- character()
+    reader <- eligibility__catalog_reader(
+        datasets = function(request, ...) {
+            seen <<- c(seen, "datasets")
+            eligibility_test__catalog()
+        },
+        files = function(request, ...) {
+            seen <<- c(seen, "files")
+            rows
+        }
+    )
+    ds <- availability__run(
+        methods = "qdm",
+        scenarios = "ssp245",
+        catalog_reader = reader
+    )
+    expect_true(all(ds$selected))
+    fl <- eligibility__read_files(
+        shift_request(project = "CMIP6", variables = "tas"),
+        store = NULL,
+        ui = shift_ui("none"),
+        label = "test",
+        catalog_reader = reader
+    )
+    expect_equal(nrow(fl), nrow(rows))
+    expect_identical(seen, c("datasets", "files"))
+})
+
 # vim: fdm=marker :
