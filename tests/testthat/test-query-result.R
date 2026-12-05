@@ -1036,11 +1036,31 @@ test_that("File service resolution composes compatible replicas, collapses dupli
 
     incompat <- data.table::as.data.table(cands)
     data.table::set(incompat, i = 2L, j = "checksum", value = "different")
-    expect_identical(
-        query_result__compatible_content(orig, incompat),
-        c(TRUE, FALSE)
-    )
     expect_identical(query_result__compatible_file_groups(incompat), c(1L, 2L))
+    expect_identical(
+        query_result__compatible_file_groups(data.table::rbindlist(
+            list(orig, incompat),
+            use.names = TRUE,
+            fill = TRUE
+        )),
+        c(1L, 1L, 2L)
+    )
+    testthat::local_mocked_bindings(
+        query__collect = qr_test__mock_collect(incompat[2L, , drop = FALSE]),
+        .package = "epwshiftr"
+    )
+    expect_warning(
+        unrepaired <- query_result_test_object("File", orig)$repair_urls(
+            service = "HTTPServer",
+            check = chk
+        ),
+        "No reachable HTTPServer replica"
+    )
+    expect_identical(unrepaired$url_download, "https://bad.example.org/file.nc")
+    testthat::local_mocked_bindings(
+        query__collect = qr_test__mock_collect(cands),
+        .package = "epwshiftr"
+    )
 
     # Collapses compatible distributed replicas and retains unchecked HTTP recovery candidates
     testthat::local_mocked_bindings(
@@ -1252,6 +1272,26 @@ test_that("EsgResult$fields, $to_data_table(), and empty Dataset/File/Aggregatio
     aggs <- query_result_test_object("Aggregation", docs)
     expect_identical(aggs$fields, c(names(docs), "url_opendap", "url_download"))
     expect_identical(names(aggs$to_data_table(aggs$fields)), aggs$fields)
+    expect_identical(class(files), c("EsgResultFile", "EsgResult", "R6"))
+    expect_identical(class(aggs), c("EsgResultAggregation", "EsgResult", "R6"))
+    expect_identical(
+        eval(formals(EsgResultFile$public_methods$download_plan)$replica),
+        c("auto", "current")
+    )
+    expect_identical(
+        eval(formals(EsgResultFile$public_methods$download)$replica),
+        c("auto", "current")
+    )
+    expect_identical(
+        eval(
+            formals(EsgResultAggregation$public_methods$download_plan)$replica
+        ),
+        c("current", "auto")
+    )
+    expect_identical(
+        eval(formals(EsgResultAggregation$public_methods$download)$replica),
+        c("current", "auto")
+    )
 
     empty_ds <- query_result_test_object(
         "Dataset",

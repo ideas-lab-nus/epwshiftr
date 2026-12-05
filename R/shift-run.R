@@ -1,4 +1,4 @@
-#' @include shift-stage.R
+#' @include shift-stage.R shift-run-store.R
 NULL
 
 # Execute workflow stages and coordinate their source, transformation and output work.
@@ -58,40 +58,52 @@ shift_run__task_label <- function(task) {
 }
 # }}}
 
-# A private dynamic stack transports the one active reporter through S7 dispatch
-# and nested stage calls without exposing an implementation parameter publicly.
-# Unlike the removed workflow-session scope, this stack lives only for the
-# duration of one synchronous operation and never identifies scientific state.
-SHIFT_REPORTER_STACK <- new.env(parent = emptyenv())
+# A single scoped execution context transports transient call-scoped runtime
+# state through S7 dispatch and nested stage calls without exposing internal
+# parameters publicly:
+# - reporter: the active progress reporter for the current synchronous call
+# - catalog_unit_total: the catalog-unit scale owned by a composite collect call
+# - run_override: a short-lived resume target run_id while rebuilding a step
+# None of these fields identify scientific state; every scoped call restores the
+# exact previous snapshot on exit (normal return, error, or interrupt).
+SHIFT_RUN_SCOPE <- new.env(parent = emptyenv())
+SHIFT_RUN_SCOPE$current <- list(
+    reporter = NULL,
+    catalog_unit_total = NULL,
+    run_override = NULL
+)
 
-SHIFT_REPORTER_STACK$values <- list()
-
-# A second private stack carries the number of catalog units owned by a nested
-# collect operation. This prevents Dataset helpers from guessing the parent
-# task name when they run inside resolve, morph, or another composite stage.
-SHIFT_CATALOG_UNIT_TOTAL_STACK <- new.env(parent = emptyenv())
-
-SHIFT_CATALOG_UNIT_TOTAL_STACK$values <- integer()
-
-# Return the most recently scoped value without assigning a global default.
-# shift_run__stack_current {{{
-shift_run__stack_current <- function(stack, empty = NULL) {
-    values <- stack$values
-    if (!length(values)) {
-        return(empty)
+# Read the active scoped execution context or one named field from it.
+# shift_run__scope_get {{{
+shift_run__scope_get <- function(field = NULL, default = NULL) {
+    current <- SHIFT_RUN_SCOPE$current
+    if (is.null(field)) {
+        return(current)
     }
-    values[[length(values)]]
+    value <- current[[field]]
+    if (is.null(value)) default else value
 }
 # }}}
 
-# Evaluate one expression with a temporary value appended to a dynamic stack.
-# shift_run__with_stack {{{
-shift_run__with_stack <- function(stack, value, code) {
-    previous <- stack$values
-    stack$values <- c(previous, list(value))
-    # Restore the exact preceding container, including its atomic or list type,
-    # after normal returns, errors, and nested non-local exits.
-    on.exit(stack$values <- previous, add = TRUE)
+# Evaluate an expression with one or more scoped execution context fields
+# overridden, restoring the exact previous scope on every exit path.
+# shift_run__with_scope {{{
+shift_run__with_scope <- function(updates, code) {
+    checkmate::assert_list(updates, names = "unique")
+    allowed <- c("reporter", "catalog_unit_total", "run_override")
+    unknown <- setdiff(names(updates), allowed)
+    if (length(unknown)) {
+        cli::cli_abort(
+            "Unknown shift execution scope field(s): {.field {unknown}}."
+        )
+    }
+    previous <- SHIFT_RUN_SCOPE$current
+    next_scope <- previous
+    for (name in names(updates)) {
+        next_scope[name] <- list(updates[[name]])
+    }
+    SHIFT_RUN_SCOPE$current <- next_scope
+    on.exit(SHIFT_RUN_SCOPE$current <- previous, add = TRUE)
     force(code)
 }
 # }}}
@@ -99,7 +111,7 @@ shift_run__with_stack <- function(stack, value, code) {
 # Return the reporter owned by the current operation, if one exists.
 # shift_run__current_reporter {{{
 shift_run__current_reporter <- function() {
-    shift_run__stack_current(SHIFT_REPORTER_STACK)
+    shift_run__scope_get("reporter")
 }
 # }}}
 
@@ -107,17 +119,14 @@ shift_run__current_reporter <- function() {
 # Nested calls restore the preceding reporter deterministically on every exit.
 # shift_run__with_reporter {{{
 shift_run__with_reporter <- function(reporter, code) {
-    shift_run__with_stack(SHIFT_REPORTER_STACK, reporter, code)
+    shift_run__with_scope(list(reporter = reporter), code)
 }
 # }}}
 
 # Return the catalog-unit scale selected by the nearest composite operation.
 # shift_run__catalog_unit_total {{{
 shift_run__catalog_unit_total <- function(default = 1L) {
-    as.integer(shift_run__stack_current(
-        SHIFT_CATALOG_UNIT_TOTAL_STACK,
-        empty = default
-    ))
+    as.integer(shift_run__scope_get("catalog_unit_total", default = default))
 }
 # }}}
 
@@ -125,7 +134,7 @@ shift_run__catalog_unit_total <- function(default = 1L) {
 # shift_run__with_catalog_unit_total {{{
 shift_run__with_catalog_unit_total <- function(total, code) {
     checkmate::assert_int(total, lower = 1L)
-    shift_run__with_stack(SHIFT_CATALOG_UNIT_TOTAL_STACK, total, code)
+    shift_run__with_scope(list(catalog_unit_total = as.integer(total)), code)
 }
 # }}}
 
@@ -137,17 +146,10 @@ shift_run__do_call_with_reporter <- function(reporter, what, args) {
 }
 # }}}
 
-# Resume uses a short-lived internal override to append a new attempt to the
-# same failed run. This is not ambient user state: it exists only while one
-# public stage call is synchronously rebuilt from its persisted step spec.
-SHIFT_RUN_OVERRIDE_STACK <- new.env(parent = emptyenv())
-
-SHIFT_RUN_OVERRIDE_STACK$values <- list()
-
 # Return the run selected by the active resume operation, if any.
 # shift_run__current_run_override {{{
 shift_run__current_run_override <- function() {
-    shift_run__stack_current(SHIFT_RUN_OVERRIDE_STACK)
+    shift_run__scope_get("run_override")
 }
 # }}}
 
@@ -155,7 +157,7 @@ shift_run__current_run_override <- function() {
 # shift_run__with_run_override {{{
 shift_run__with_run_override <- function(run_id, code) {
     checkmate::assert_string(run_id, min.chars = 1L)
-    shift_run__with_stack(SHIFT_RUN_OVERRIDE_STACK, run_id, code)
+    shift_run__with_scope(list(run_override = run_id), code)
 }
 # }}}
 
@@ -208,20 +210,14 @@ shift_run__run_task_history <- function(store, run_id, seen = character()) {
     ) {
         return(character())
     }
-    wanted_run_id <- run_id
-    row <- shift_inspect__rows(store, "shift_run", "run_id", wanted_run_id)
+    row <- shift_run_store__read_run(store, run_id)
     if (!nrow(row)) {
         return(character())
     }
-    spec <- shift_job__decode_json(row$spec_json, default = list())
-    parent <- store__chr1(spec$parent_run_id)
+    spec <- shift_run_store__decode_json(row$spec_json, default = list())
+    parent <- state__chr1(spec$parent_run_id)
     inherited <- shift_run__run_task_history(store, parent, c(seen, run_id))
-    steps <- shift_inspect__rows(
-        store,
-        "shift_run_step",
-        "run_id",
-        wanted_run_id
-    )
+    steps <- shift_run_store__run_steps(store, run_id)
     completed <- as.character(
         steps[
             steps[["status"]] %in%
@@ -250,8 +246,8 @@ shift_run__task_sequence <- function(store, run_id, task) {
 # shift_run__task_run_context {{{
 shift_run__task_run_context <- function(x, store) {
     ids <- if (S7::S7_inherits(x, ShiftStage)) x@ids else list()
-    input_run_id <- store__chr1(ids$run_id)
-    input_step_id <- store__chr1(ids$step_id)
+    input_run_id <- state__chr1(ids$run_id)
+    input_step_id <- state__chr1(ids$step_id)
     if (is.na(input_run_id) || !nzchar(input_run_id)) {
         return(list(
             run_id = NULL,
@@ -261,21 +257,21 @@ shift_run__task_run_context <- function(x, store) {
         ))
     }
 
-    row <- shift_inspect__rows(store, "shift_run", "run_id", input_run_id)
+    row <- shift_run_store__read_run(store, input_run_id)
     if (!nrow(row)) {
         cli::cli_abort(c(
             "Input stage refers to an unknown shift run {.val {input_run_id}}.",
             "i" = "Use the store that created the stage or recreate the upstream stage."
         ))
     }
-    latest <- shift_job__latest_step(store, input_run_id)
+    latest <- shift_run_store__latest_step(store, input_run_id)
     can_continue <- identical(row$status[[1L]], "waiting") &&
         nrow(latest) &&
         !is.na(input_step_id) &&
         nzchar(input_step_id) &&
         identical(latest$step_id[[1L]], input_step_id) &&
         latest$status[[1L]] %in% c("completed", "partial")
-    spec <- shift_job__decode_json(row$spec_json, default = list())
+    spec <- shift_run_store__decode_json(row$spec_json, default = list())
     lineage_id <- as.character(shift_stage__coalesce(
         spec$lineage_id,
         input_run_id
@@ -427,8 +423,8 @@ shift_run__task_execute <- function(
     }
     run_id <- context$run_id
     if (!is.null(override_run_id)) {
-        override_run <- shift_job__run_handle(opened, override_run_id)
-        override_status <- shift_status(override_run, refresh = FALSE)
+        override_run <- shift_run_store__run_handle(opened, override_run_id)
+        override_status <- shift_run_store__run_status(override_run)
         if (!identical(override_status, "waiting")) {
             cli::cli_abort(
                 "Resume target {.val {override_run_id}} is not waiting."
@@ -444,14 +440,14 @@ shift_run__task_execute <- function(
                 lineage_id = shift_stage__coalesce(context$lineage_id, NULL)
             )
         )
-        run_id <- shift_job__task_run_register(
+        run_id <- shift_run_store__task_run_register(
             opened,
             task,
             spec = run_spec,
             status = "queued"
         )
     }
-    step <- shift_job__step_create(
+    step <- shift_run_store__step_create(
         opened,
         run_id,
         task,
@@ -461,7 +457,7 @@ shift_run__task_execute <- function(
         nonresumable_reason = nonresumable_reason
     )
     step_id <- step$step_id[[1L]]
-    job <- shift_job__job_create(
+    job <- shift_run_store__job_create(
         opened,
         run_id,
         mode = "foreground",
@@ -487,7 +483,7 @@ shift_run__task_execute <- function(
         stage_sequence = sequence$sequence,
         completed_stages = sequence$completed
     )
-    shift_job__run_update(
+    shift_run_store__run_update(
         opened,
         run_id,
         status = "running",
@@ -517,7 +513,7 @@ shift_run__task_execute <- function(
             details$cause <- message
         }
         try(
-            shift_job__publish_result(
+            shift_run_store__publish_result(
                 opened,
                 run_id,
                 run = list(
@@ -567,7 +563,7 @@ shift_run__task_execute <- function(
                 } else {
                     "completed"
                 }
-                session_id <- store__chr1(result@ids$session_id)
+                session_id <- state__chr1(result@ids$session_id)
                 detached <- identical(task, "download") &&
                     isTRUE(spec$background) &&
                     !is.na(session_id) &&
@@ -578,17 +574,17 @@ shift_run__task_execute <- function(
                 # written by upstream steps instead of replacing them with missing
                 # fields from the current result object.
                 if (!is.null(ids$query_id)) {
-                    run_updates$query_id <- store__chr1(ids$query_id)
+                    run_updates$query_id <- state__chr1(ids$query_id)
                 }
                 if (!is.null(ids$plan_id)) {
                     run_updates$plan_ids_json <-
                         shift_persist__spec_json(as.character(ids$plan_id))
                 }
                 if (!is.null(ids$morph_id)) {
-                    run_updates$morph_id <- store__chr1(ids$morph_id)
+                    run_updates$morph_id <- state__chr1(ids$morph_id)
                 }
                 if (!is.null(result@meta$export_dir)) {
-                    run_updates$output_dir <- store__chr1(
+                    run_updates$output_dir <- state__chr1(
                         result@meta$export_dir
                     )
                 }
@@ -611,7 +607,7 @@ shift_run__task_execute <- function(
                     if (identical(step_status, "partial")) {
                         "partial"
                     } else {
-                        shift_job__run_completion_status(opened, run_id)
+                        shift_run_store__run_completion_status(opened, run_id)
                     }
                 } else {
                     "waiting"
@@ -625,7 +621,7 @@ shift_run__task_execute <- function(
                 } else {
                     "waiting"
                 }
-                shift_job__publish_result(
+                shift_run_store__publish_result(
                     opened,
                     run_id,
                     run = c(
@@ -694,23 +690,13 @@ shift_run__task_execute <- function(
 # or manually removed from either the store or the delivery directory.
 # shift_run__run_artifacts_complete {{{
 shift_run__run_artifacts_complete <- function(store, run_id) {
-    wanted_run_id <- run_id
-    private <- morpher__private_store(store)
-    runs <- private$read_table("shift_run")
-    run <- runs[
-        runs[["run_id"]] == wanted_run_id &
-            runs[["status"]] == "completed"
-    ]
+    run <- shift_run_store__read_run(store, run_id)
+    run <- run[run[["status"]] == "completed"]
     if (nrow(run) != 1L) {
         return(FALSE)
     }
 
-    cases <- shift_inspect__rows(
-        store,
-        "shift_run_case",
-        "run_id",
-        wanted_run_id
-    )
+    cases <- shift_run_store__cases_read(store, run_id)
     required <- cases[cases[["required"]] %in% TRUE]
     if (
         !nrow(required) ||
@@ -726,11 +712,16 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
         return(FALSE)
     }
 
-    morph_id <- store__chr1(run[["morph_id"]][[1L]])
+    morph_id <- state__chr1(run[["morph_id"]][[1L]])
     if (is.na(morph_id) || !nzchar(morph_id)) {
         return(FALSE)
     }
-    outputs <- shift_inspect__rows(store, "epw_output", "morph_id", morph_id)
+    outputs <- store_catalog__read_in(
+        store__conn(store),
+        "epw_output",
+        "morph_id",
+        morph_id
+    )
     outputs <- outputs[outputs[["output_id"]] %in% required[["output_id"]]]
     if (
         nrow(outputs) != data.table::uniqueN(required[["output_id"]]) ||
@@ -754,10 +745,10 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
 # remain resumable under their original run ID and resolved input selection.
 # shift_run__run_existing {{{
 shift_run__run_existing <- function(plan) {
-    store <- shift_inspect__store(plan, create = TRUE)
+    store <- shift_run_store__open(plan, create = TRUE)
     on.exit(try(store$close(), silent = TRUE), add = TRUE)
     spec <- shift_persist__plan_spec(plan)
-    spec_hashes <- store__hash(shift_persist__spec_json(spec))
+    spec_hashes <- state__hash(shift_persist__spec_json(spec))
     if (identical(spec$control$refresh, FALSE)) {
         # Runs written before explicit catalog refresh was introduced encode
         # the same default behavior by omitting the field altogether.
@@ -765,30 +756,25 @@ shift_run__run_existing <- function(plan) {
         legacy_spec$control$refresh <- NULL
         spec_hashes <- unique(c(
             spec_hashes,
-            store__hash(shift_persist__spec_json(legacy_spec))
+            state__hash(shift_persist__spec_json(legacy_spec))
         ))
     }
-    runs <- morpher__private_store(store)$read_table("shift_run")
-    runs <- runs[
-        runs[["task"]] == "future_epw" &
-            runs[["spec_hash"]] %in% spec_hashes
-    ]
+    runs <- shift_run_store__find_runs_by_spec(store, "future_epw", spec_hashes)
     if (!nrow(runs)) {
         return(NULL)
     }
-    data.table::setorderv(runs, "updated_at", order = -1L, na.last = TRUE)
 
     complete <- runs[runs[["status"]] == "completed"]
     for (run_id in complete[["run_id"]]) {
         if (shift_run__run_artifacts_complete(store, run_id)) {
-            return(shift_job__run_handle(store, run_id, plan = plan))
+            return(shift_run_store__run_handle(store, run_id, plan = plan))
         }
     }
     resumable <- runs[!runs[["status"]] %in% "completed"]
     if (!nrow(resumable)) {
         return(NULL)
     }
-    shift_job__run_handle(store, resumable[["run_id"]][[1L]], plan = plan)
+    shift_run_store__run_handle(store, resumable[["run_id"]][[1L]], plan = plan)
 }
 # }}}
 
@@ -849,8 +835,8 @@ shift_run__run_one <- function(
             ))
         }
     }
-    run_id <- shift_job__run_register(x)
-    store <- shift_inspect__store(x, create = TRUE)
+    run_id <- shift_run_store__run_register(x)
+    store <- shift_run_store__open(x, create = TRUE)
     on.exit(try(store$close(), silent = TRUE), add = TRUE)
     shift_run__start_plan(x, store, run_id, background, ui, execution, ...)
 }
@@ -868,7 +854,7 @@ shift_run__start_plan <- function(
     execution = NULL,
     ...
 ) {
-    job <- shift_job__job_create(
+    job <- shift_run_store__job_create(
         store,
         run_id,
         mode = if (background) "process" else "foreground",
@@ -889,7 +875,7 @@ shift_run__start_plan <- function(
     if (background) {
         # Capture the handle before releasing DuckDB; reopening it after launch
         # would race the detached worker's exclusive process lock.
-        handle <- shift_job__run_handle(store, run_id)
+        handle <- shift_run_store__run_handle(store, run_id)
         store_path <- store$path
         store$close()
         shift_job__launch_job(
@@ -933,7 +919,7 @@ shift_run__datasets_stage <- function(result, request, store) {
         parameter = query_result__parameter(result)$serialize(null = TRUE),
         records = result$to_data_table()
     )
-    result_id <- store__hash(payload)
+    result_id <- state__hash(payload)
     path <- file.path(
         store$path,
         "queries",
@@ -989,8 +975,8 @@ shift_run__datasets_result <- function(x) {
 # the store remains authoritative.
 # shift_run__datasets_attach_run {{{
 shift_run__datasets_attach_run <- function(result, stage) {
-    attr(result, "epwshiftr.run_id") <- store__chr1(stage@ids$run_id)
-    attr(result, "epwshiftr.step_id") <- store__chr1(stage@ids$step_id)
+    attr(result, "epwshiftr.run_id") <- state__chr1(stage@ids$run_id)
+    attr(result, "epwshiftr.step_id") <- state__chr1(stage@ids$step_id)
     attr(result, "epwshiftr.store") <- stage@store_path
     result
 }
@@ -1551,7 +1537,7 @@ S7::method(shift_download, ShiftFiles) <- function(
         # create a second, competing live region.
         dots$progress <- FALSE
     }
-    session_id <- store__chr1(x@ids$session_id)
+    session_id <- state__chr1(x@ids$session_id)
     continuing <- !is.na(session_id) && nzchar(session_id)
     if (continuing) {
         sessions <- downloader$sessions()
@@ -1599,12 +1585,7 @@ S7::method(shift_download, ShiftFiles) <- function(
         # Only the actual download step receives this restart checkpoint.
         step_id <- if (is.null(reporter)) NULL else reporter$step_id()
         if (!is.null(step_id) && !is.na(step_id) && nzchar(step_id)) {
-            step <- shift_inspect__rows(
-                store,
-                "shift_run_step",
-                "step_id",
-                step_id
-            )
+            step <- shift_run_store__step_read(store, step_id)
             if (nrow(step) && identical(step$task[[1L]], "download")) {
                 # A hard interruption can leave this as the final stage record;
                 # attribute it to this download, not the upstream collection.
@@ -1612,7 +1593,7 @@ S7::method(shift_download, ShiftFiles) <- function(
                     checkpoint@ids,
                     list(run_id = step$run_id[[1L]], step_id = step_id)
                 )
-                shift_job__step_update(
+                shift_run_store__step_update(
                     store,
                     step_id,
                     output_stage_json = shift_persist__spec_json(
@@ -2202,7 +2183,7 @@ shift_run__run_transition <- function(
     current = NULL,
     total = NULL
 ) {
-    shift_job__run_update(
+    shift_run_store__run_update(
         store,
         run_id,
         status = "running",
@@ -2212,7 +2193,7 @@ shift_run__run_transition <- function(
     if (!is.null(reporter)) {
         reporter$stage_started(stage, message, current = current, total = total)
     } else {
-        shift_job__run_event(store, run_id, stage, "running", message)
+        shift_run_store__event_append(store, run_id, stage, "running", message)
     }
     invisible(stage)
 }
@@ -2243,7 +2224,7 @@ shift_run__plan_handle_failure <- function(e, ctx) {
     requested <- interrupted &&
         !is.null(ctx$job_id) &&
         tryCatch(
-            shift_job__job_cancel_requested(ctx$store, ctx$job_id),
+            shift_run_store__job_cancel_requested(ctx$store, ctx$job_id),
             error = function(err) FALSE
         )
     message <- if (requested) {
@@ -2280,7 +2261,7 @@ shift_run__plan_handle_failure <- function(e, ctx) {
         )
     )
     try(
-        shift_job__publish_result(
+        shift_run_store__publish_result(
             ctx$store,
             ctx$run_id,
             run = list(
@@ -2387,7 +2368,7 @@ shift_run__plan_phase_resolve <- function(ctx) {
     )
     ctx$plan@meta$resolved <- resolved
     reference_files <- resolved_inputs$reference_files
-    shift_job__run_update(
+    shift_run_store__run_update(
         ctx$store,
         ctx$run_id,
         resolved_spec_json = shift_persist__spec_json(resolved),
@@ -2398,7 +2379,7 @@ shift_run__plan_phase_resolve <- function(ctx) {
             reference_files@ids$query_id
         }
     )
-    shift_job__run_cases_write(ctx$store, ctx$run_id, cases)
+    shift_run_store__cases_write(ctx$store, ctx$run_id, cases)
     ctx$reporter$cases_updated(cases)
     resolved_node_label <- shift_ui_view__node_label(
         resolved_inputs$index_node
@@ -2602,7 +2583,7 @@ shift_run__plan_phase_coverage <- function(
         requires_reference = !is.null(method_reference),
         requirements = morpher__variable_requirements(ctx$meta$recipe)
     )
-    shift_job__run_cases_write(ctx$store, ctx$run_id, cases)
+    shift_run_store__cases_write(ctx$store, ctx$run_id, cases)
     ready <- cases[status == "ready"]
     missing <- cases[status == "missing"]
     if (nrow(missing)) {
@@ -2668,7 +2649,7 @@ shift_run__plan_phase_coverage <- function(
             reference = TRUE
         )
     }
-    shift_job__run_update(
+    shift_run_store__run_update(
         ctx$store,
         ctx$run_id,
         plan_ids_json = shift_persist__spec_json(climate@ids$plan_id),
@@ -2707,14 +2688,14 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
         shift_morph,
         c(list(checked$climate), morph_args)
     )
-    shift_job__run_update(
+    shift_run_store__run_update(
         ctx$store,
         ctx$run_id,
         morph_id = morphed@ids$morph_id
     )
     # Scientific warnings belong to the completed run receipt, not only to
     # the transient ShiftMorphed object returned inside this process.
-    shift_job__run_diagnostics_record(
+    shift_run_store__diagnostics_record(
         ctx$store,
         ctx$run_id,
         morphed@diagnostics
@@ -2723,7 +2704,7 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
         checked$cases,
         morphed@meta$cases
     )
-    shift_job__run_cases_write(ctx$store, ctx$run_id, cases)
+    shift_run_store__cases_write(ctx$store, ctx$run_id, cases)
     show_detail <- shift_ui__ui_at_least(ctx$reporter$ui(), "detail")
     ctx$reporter$cases_updated(cases, show = show_detail)
     morphed_count <- sum(cases$status == "ready")
@@ -2755,7 +2736,7 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
     )
     output_rows <- shift_outputs(outputs_stage)
     cases <- shift_run__complete_output_cases(cases, output_rows)
-    shift_job__run_cases_write(ctx$store, ctx$run_id, cases)
+    shift_run_store__cases_write(ctx$store, ctx$run_id, cases)
     ctx$reporter$cases_updated(cases, show = show_detail)
     output_count <- nrow(output_rows)
     if (!output_count) {
@@ -2770,7 +2751,7 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
     } else {
         "partial"
     }
-    shift_job__publish_result(
+    shift_run_store__publish_result(
         ctx$store,
         ctx$run_id,
         run = list(
@@ -2784,7 +2765,7 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
             message = sprintf("Produced %d final EPW file(s).", output_count)
         )
     )
-    run <- shift_job__run_handle(
+    run <- shift_run_store__run_handle(
         ctx$store,
         ctx$run_id,
         output_stage = outputs_stage,
@@ -2851,7 +2832,7 @@ shift_run__plan_run <- function(
     }
     # Reopen the elapsed-time clock for a resumed attempt while preserving the
     # original run start and all prior immutable scientific selections.
-    shift_job__run_update(
+    shift_run_store__run_update(
         store,
         run_id,
         status = "running",
@@ -3158,7 +3139,7 @@ S7::method(shift_epw_write, ShiftOutputs) <- function(
 shift_run__unwrap_stage <- function(x, expected, fn) {
     run <- shift_inspect__refresh(x)
     status <- shift_status(run, refresh = FALSE)
-    current_stage <- store__chr1(run@meta$run$current_stage[[1L]])
+    current_stage <- state__chr1(run@meta$run$current_stage[[1L]])
     if (is.na(current_stage) || !nzchar(current_stage)) {
         current_stage <- "unknown"
     }

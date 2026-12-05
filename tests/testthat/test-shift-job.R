@@ -177,18 +177,16 @@ test_that("foreground interrupts persist one meaningful cancelled state", {
 test_that("background live sidecars carry transient reporter state without events", {
     plan <- job_test__plan(tempfile("shift-live-ui-store-"))
     store_path <- plan@store_path
-    run_id <- shift_job__run_register(plan)
-    store <- shift_inspect__store(plan)
+    run_id <- shift_run_store__run_register(plan)
+    store <- shift_run_store__open(plan)
     on.exit(store$close(), add = TRUE)
-    job <- shift_job__job_create(
+    job <- shift_run_store__job_create(
         store,
         run_id,
         mode = "foreground",
         ui = shift_ui("none", heartbeat = 0)
     )
-    initial_events <- nrow(morpher__private_store(store)$read_table(
-        "shift_run_event"
-    ))
+    initial_events <- nrow(store__read_table(store, "shift_run_event"))
     reporter <- shift_reporter__reporter(
         shift_ui("none", heartbeat = 0),
         store = store,
@@ -208,7 +206,7 @@ test_that("background live sidecars carry transient reporter state without event
         force = TRUE
     )
 
-    live <- shift_job__live_run_get(run_id, store_path)
+    live <- shift_run_store__live_run_get(run_id, store_path)
     expect_s7_class(live, ShiftRun)
     expect_identical(live@meta$ui_state$current_details$variable, "tas")
     expect_identical(
@@ -216,7 +214,7 @@ test_that("background live sidecars carry transient reporter state without event
         "OPeNDAP"
     )
     expect_equal(
-        nrow(morpher__private_store(store)$read_table("shift_run_event")),
+        nrow(store__read_table(store, "shift_run_event")),
         initial_events
     )
 })
@@ -228,8 +226,8 @@ test_that("durable and live run reads agree on recorded diagnostics", {
         periods = list(`2050` = 2050L)
     )
     store_path <- plan@store_path
-    run_id <- shift_job__run_register(plan)
-    store <- shift_inspect__store(plan)
+    run_id <- shift_run_store__run_register(plan)
+    store <- shift_run_store__open(plan)
     on.exit(store$close(), add = TRUE)
     diagnostic <- shift_stage__diagnostic(
         "plan",
@@ -243,8 +241,8 @@ test_that("durable and live run reads agree on recorded diagnostics", {
         action = "Keep the dry baseline month."
     )
 
-    shift_job__run_diagnostics_record(store, run_id, diagnostic)
-    shift_job__run_diagnostics_record(store, run_id, diagnostic)
+    shift_run_store__diagnostics_record(store, run_id, diagnostic)
+    shift_run_store__diagnostics_record(store, run_id, diagnostic)
     refreshed <- shift_run_get(run_id, store = store)
     actual <- shift_diagnostics(refreshed, refresh = FALSE)
 
@@ -253,8 +251,20 @@ test_that("durable and live run reads agree on recorded diagnostics", {
     expect_identical(actual$variable_id, "pr")
     expect_equal(nrow(refreshed@meta$events[status == "diagnostic"]), 1L)
 
-    shift_job__run_event(store, run_id, "extract", "running", "Working")
-    shift_job__run_event(store, run_id, "extract", "failed", "Read failed")
+    shift_run_store__event_append(
+        store,
+        run_id,
+        "extract",
+        "running",
+        "Working"
+    )
+    shift_run_store__event_append(
+        store,
+        run_id,
+        "extract",
+        "failed",
+        "Read failed"
+    )
     durable <- shift_diagnostics(
         shift_run_get(run_id, store = store),
         refresh = FALSE
@@ -262,8 +272,8 @@ test_that("durable and live run reads agree on recorded diagnostics", {
     expect_identical(durable$code, c("dry_baseline_precip", "shift_run_error"))
 
     # Force the public reader down its lock fallback using a real live snapshot.
-    shift_job__live_snapshot(store, run_id, urgent = TRUE)
-    local_mocked_bindings(shift_inspect__store = function(...) {
+    shift_run_store__live_snapshot(store, run_id, urgent = TRUE)
+    local_mocked_bindings(shift_run_store__open = function(...) {
         stop("IO Error: Could not set lock on file 'manifest.duckdb'.")
     })
     live <- shift_run_get(run_id, store = store_path)
@@ -329,7 +339,7 @@ test_that("live sidecars keep background handles readable while DuckDB is locked
 
     cancelled <- shift_cancel(run)
     expect_equal(shift_status(cancelled), "stopping")
-    expect_true(file.exists(shift_job__live_path(
+    expect_true(file.exists(shift_run_store__live_path(
         store_path,
         shift_inspect__ids(run, refresh = FALSE)$run_id,
         "cancel.json"
@@ -354,8 +364,8 @@ test_that("run readers distinguish Windows sharing violations from IO errors", {
     # Force the manifest-open path, as when a batch child has no active process
     # job of its own. A standalone queued job otherwise uses its startup grace.
     local_mocked_bindings(
-        shift_job__live_process_is_active = function(...) FALSE,
-        shift_inspect__store = function(...) stop(failure)
+        shift_run_store__live_process_is_active = function(...) FALSE,
+        shift_run_store__open = function(...) stop(failure)
     )
     restored <- shift_run_get(run_id, store = run@store_path)
     expect_s7_class(restored, ShiftRun)
@@ -406,7 +416,7 @@ test_that("background workers retry transient DuckDB launch locks", {
 
     # This call represents the detached worker starting while a short-lived
     # status reader still owns the manifest.
-    worker_store <- shift_job__job_store_open(
+    worker_store <- shift_run_store__open_with_retry(
         store_path,
         timeout = 3,
         interval = 0.02
@@ -418,18 +428,18 @@ test_that("background workers retry transient DuckDB launch locks", {
 # Exercise persisted updates against DuckDB, including SQL quoting and NULLs,
 # so an unrelated run cannot be changed by a lifecycle state transition.
 test_that("run updates preserve other runs and explicit nullable fields", {
-    store <- shift_inspect__store(tempfile("run-update-"), create = TRUE)
+    store <- shift_run_store__open(tempfile("run-update-"), create = TRUE)
     on.exit(store$close(), add = TRUE)
-    first <- shift_job__task_run_register(store, "collect")
-    second <- shift_job__task_run_register(store, "collect")
-    before <- shift_inspect__runs(store)
-    shift_job__run_update(
+    first <- shift_run_store__task_run_register(store, "collect")
+    second <- shift_run_store__task_run_register(store, "collect")
+    before <- shift_run_store__runs(store)
+    shift_run_store__run_update(
         store,
         first,
         status = "failed",
         last_error = "can't read 'tas'"
     )
-    after <- shift_inspect__runs(store)
+    after <- shift_run_store__runs(store)
     expect_identical(
         after[after$run_id == second],
         before[before$run_id == second]
@@ -438,8 +448,8 @@ test_that("run updates preserve other runs and explicit nullable fields", {
         after$last_error[after$run_id == first],
         "can't read 'tas'"
     )
-    shift_job__run_update(store, first, last_error = NA_character_)
-    cleared <- shift_inspect__runs(store)
+    shift_run_store__run_update(store, first, last_error = NA_character_)
+    cleared <- shift_run_store__runs(store)
     expect_true(is.na(cleared$last_error[cleared$run_id == first]))
 })
 
@@ -471,21 +481,21 @@ test_that("foreground owner death is reconciled without touching live or remote 
     owner <- shift_download_test__exited_owner(root)
     for (kind in c("dead", "live", "remote")) {
         path <- file.path(root, kind)
-        store <- shift_inspect__store(path, create = TRUE)
-        run_id <- shift_job__task_run_register(
+        store <- shift_run_store__open(path, create = TRUE)
+        run_id <- shift_run_store__task_run_register(
             store,
             "collect",
             spec = list(),
             status = "queued"
         )
-        shift_job__run_update(store, run_id, status = "running")
-        job <- shift_job__job_create(
+        shift_run_store__run_update(store, run_id, status = "running")
+        job <- shift_run_store__job_create(
             store,
             run_id,
             mode = "foreground",
             ui = shift_ui("none")
         )
-        shift_job__job_update(
+        shift_run_store__job_update(
             store,
             job$job_id,
             pid = if (kind == "live") Sys.getpid() else owner$pid,
@@ -794,13 +804,13 @@ test_that("an interrupted background download publication reopens the original r
     fixture <- shift_job_test__finished_background_download()
     ids <- fixture$ids
     path <- fixture$path
-    write_snapshot <- shift_job__live_snapshot_write
+    write_snapshot <- shift_run_store__live_snapshot_write
     snapshots <- 0L
 
-    update_row <- shift_job__update_row
+    update_row <- shift_run_store__update_row
     interrupted <- FALSE
     testthat::local_mocked_bindings(
-        shift_job__update_row = function(store, table, key, row, fields) {
+        shift_run_store__update_row = function(store, table, key, row, fields) {
             if (
                 !interrupted &&
                     identical(table, "shift_run") &&
@@ -811,7 +821,7 @@ test_that("an interrupted background download publication reopens the original r
             }
             update_row(store, table, key, row, fields)
         },
-        shift_job__live_snapshot_write = function(store, run_id, ...) {
+        shift_run_store__live_snapshot_write = function(store, run_id, ...) {
             snapshots <<- snapshots + 1L
             write_snapshot(store, run_id, ...)
         },
@@ -823,10 +833,10 @@ test_that("an interrupted background download publication reopens the original r
     )
     expect_true(interrupted)
     expect_identical(snapshots, 0L)
-    store <- shift_inspect__store(path)
+    store <- shift_run_store__open(path)
     on.exit(store$close(), add = TRUE)
     expect_identical(
-        shift_job__latest_step(store, ids$run_id)$status,
+        shift_run_store__latest_step(store, ids$run_id)$status,
         "running"
     )
     store$close()
@@ -860,10 +870,10 @@ test_that("an interrupted background download publication reopens the original r
 test_that("reopening a legacy download commit repairs the waiting run once", {
     fixture <- shift_job_test__finished_background_download()
     ids <- fixture$ids
-    store <- shift_inspect__store(fixture$path)
+    store <- shift_run_store__open(fixture$path)
     on.exit(store$close(), add = TRUE)
-    shift_job__step_finish(store, ids$step_id, "completed")
-    step <- shift_job__latest_step(store, ids$run_id)
+    shift_run_store__step_finish(store, ids$step_id, "completed")
+    step <- shift_run_store__latest_step(store, ids$run_id)
     expect_identical(step$status, "completed")
     store$close()
 
@@ -881,9 +891,9 @@ test_that("reopening a legacy download commit repairs the waiting run once", {
         ),
         1L
     )
-    store <- shift_inspect__store(fixture$path)
+    store <- shift_run_store__open(fixture$path)
     expect_identical(
-        shift_job__latest_step(store, ids$run_id)$completed_at,
+        shift_run_store__latest_step(store, ids$run_id)$completed_at,
         step$completed_at
     )
 })
@@ -894,17 +904,17 @@ test_that("reopening a legacy download commit repairs the waiting run once", {
 # job_test__live_snapshot_run {{{
 job_test__live_snapshot_run <- function(env = parent.frame()) {
     plan <- job_test__plan(tempfile("shift-snapshot-store-"))
-    run_id <- shift_job__run_register(plan)
-    store <- shift_inspect__store(plan)
+    run_id <- shift_run_store__run_register(plan)
+    store <- shift_run_store__open(plan)
     withr::defer(store$close(), envir = env)
-    shift_job__job_create(
+    shift_run_store__job_create(
         store,
         run_id,
         mode = "foreground",
         ui = shift_ui("none", heartbeat = 0)
     )
     for (i in 1:3) {
-        shift_job__run_event(
+        shift_run_store__event_append(
             store,
             run_id,
             stage = "extract",
@@ -959,18 +969,18 @@ job_test__live_snapshot_coalesce <- function(
 ) {
     withr::defer(
         rm(
-            list = ls(shift_job__snapshot_state, all.names = TRUE),
-            envir = shift_job__snapshot_state
+            list = ls(shift_run_store__snapshot_state, all.names = TRUE),
+            envir = shift_run_store__snapshot_state
         ),
         envir = env
     )
     interval_fn <- if (is.function(interval)) interval else function() interval
-    bindings <- list(shift_job__snapshot_interval = interval_fn)
+    bindings <- list(shift_run_store__snapshot_interval = interval_fn)
     writes <- NULL
     if (isTRUE(record)) {
         writes <- new.env(parent = emptyenv())
         writes$ui <- list()
-        bindings$shift_job__live_snapshot_write <- function(
+        bindings$shift_run_store__live_snapshot_write <- function(
             store,
             run_id,
             event_limit = 200L,
@@ -997,7 +1007,7 @@ test_that("live snapshot payload matches per-table reads", {
 
     for (limit in c(200L, 2L, 0L)) {
         expected <- job_test__live_snapshot_oracle(store, run_id, limit)
-        payload <- shift_job__live_snapshot_write(
+        payload <- shift_run_store__live_snapshot_write(
             store,
             run_id,
             event_limit = limit
@@ -1011,7 +1021,7 @@ test_that("live snapshot payload matches per-table reads", {
     # The event tail is bounded by event_limit and keeps the newest rows.
     all_events <- job_test__live_snapshot_oracle(store, run_id, 1000L)$events
     expect_gte(nrow(all_events), 3L)
-    tail_events <- shift_job__live_snapshot_write(
+    tail_events <- shift_run_store__live_snapshot_write(
         store,
         run_id,
         event_limit = 2L
@@ -1026,13 +1036,16 @@ test_that("live snapshot payload matches per-table reads", {
 test_that("live snapshot of an unknown run writes nothing and a closed store errors", {
     fixture <- job_test__live_snapshot_run()
     store <- fixture$store
-    expect_null(shift_job__live_snapshot_write(store, "no-such-run"))
-    expect_false(file.exists(shift_job__live_path(store$path, "no-such-run")))
+    expect_null(shift_run_store__live_snapshot_write(store, "no-such-run"))
+    expect_false(file.exists(shift_run_store__live_path(
+        store$path,
+        "no-such-run"
+    )))
 
     closed <- EsgStore$new(tempfile("shift-snapshot-closed-"))
     closed$close()
     expect_error(
-        shift_job__live_snapshot_write(closed, fixture$run_id),
+        shift_run_store__live_snapshot_write(closed, fixture$run_id),
         "closed"
     )
 })
@@ -1042,20 +1055,20 @@ test_that("non-urgent snapshots coalesce inside the interval and urgent ones do 
     writes <- job_test__live_snapshot_coalesce()
     key <- "run-coalesce"
 
-    expect_true(shift_job__live_snapshot(store, key))
+    expect_true(shift_run_store__live_snapshot(store, key))
     # Inside the interval a burst of ordinary changes is deferred.
     for (i in 1:5) {
-        expect_false(shift_job__live_snapshot(store, key))
+        expect_false(shift_run_store__live_snapshot(store, key))
     }
     expect_length(writes$ui, 1L)
     # An urgent change writes immediately, even inside the interval.
-    expect_true(shift_job__live_snapshot(store, key, urgent = TRUE))
+    expect_true(shift_run_store__live_snapshot(store, key, urgent = TRUE))
     expect_length(writes$ui, 2L)
-    expect_true(shift_job__live_snapshot(store, key, urgent = TRUE))
+    expect_true(shift_run_store__live_snapshot(store, key, urgent = TRUE))
     expect_length(writes$ui, 3L)
     # Different runs and different stores never share an interval.
-    expect_true(shift_job__live_snapshot(store, "other-run"))
-    expect_true(shift_job__live_snapshot(list(path = "elsewhere"), key))
+    expect_true(shift_run_store__live_snapshot(store, "other-run"))
+    expect_true(shift_run_store__live_snapshot(list(path = "elsewhere"), key))
     expect_length(writes$ui, 5L)
 })
 
@@ -1066,18 +1079,18 @@ test_that("deferred snapshots are delivered once the interval has passed", {
     key <- "run-flush"
 
     # Nothing is pending before the first write, and an unknown run is a no-op.
-    expect_false(shift_job__live_snapshot_flush(store, key))
-    shift_job__live_snapshot(store, key)
-    expect_false(shift_job__live_snapshot_flush(store, key))
-    shift_job__live_snapshot(store, key)
+    expect_false(shift_run_store__live_snapshot_flush(store, key))
+    shift_run_store__live_snapshot(store, key)
+    expect_false(shift_run_store__live_snapshot_flush(store, key))
+    shift_run_store__live_snapshot(store, key)
     # Pending, but the interval has not passed yet.
-    expect_false(shift_job__live_snapshot_flush(store, key))
+    expect_false(shift_run_store__live_snapshot_flush(store, key))
     expect_length(writes$ui, 1L)
     # Once the interval passes, flush writes exactly once and clears the flag.
     interval <- 0
-    expect_true(shift_job__live_snapshot_flush(store, key))
+    expect_true(shift_run_store__live_snapshot_flush(store, key))
     expect_length(writes$ui, 2L)
-    expect_false(shift_job__live_snapshot_flush(store, key))
+    expect_false(shift_run_store__live_snapshot_flush(store, key))
     expect_length(writes$ui, 2L)
 })
 
@@ -1086,17 +1099,17 @@ test_that("a deferred snapshot keeps the last reporter state and a failed write 
     writes <- job_test__live_snapshot_coalesce()
     key <- "run-ui"
 
-    shift_job__live_snapshot(store, key, ui_state = list(unit = "first"))
+    shift_run_store__live_snapshot(store, key, ui_state = list(unit = "first"))
     # A later change that carries no reporter state keeps the last one.
-    shift_job__live_snapshot(store, key, ui_state = list(unit = "second"))
-    shift_job__live_snapshot(store, key, urgent = TRUE)
+    shift_run_store__live_snapshot(store, key, ui_state = list(unit = "second"))
+    shift_run_store__live_snapshot(store, key, urgent = TRUE)
     expect_identical(writes$ui[[1L]][[1L]], list(unit = "first"))
     expect_identical(writes$ui[[2L]][[1L]], list(unit = "second"))
 
     # A write that fails is not recorded, so the next call tries again.
     attempts <- 0L
     local_mocked_bindings(
-        shift_job__live_snapshot_write = function(store, run_id, ...) {
+        shift_run_store__live_snapshot_write = function(store, run_id, ...) {
             attempts <<- attempts + 1L
             if (attempts == 1L) {
                 stop("disk full")
@@ -1106,10 +1119,10 @@ test_that("a deferred snapshot keeps the last reporter state and a failed write 
         .package = "epwshiftr"
     )
     expect_error(
-        shift_job__live_snapshot(store, "run-fails", urgent = TRUE),
+        shift_run_store__live_snapshot(store, "run-fails", urgent = TRUE),
         "disk full"
     )
-    expect_true(shift_job__live_snapshot(store, "run-fails"))
+    expect_true(shift_run_store__live_snapshot(store, "run-fails"))
     expect_identical(attempts, 2L)
 })
 
@@ -1118,14 +1131,14 @@ test_that("resetting a run forgets its interval and its reporter state", {
     writes <- job_test__live_snapshot_coalesce()
     key <- "run-reset"
 
-    shift_job__live_snapshot(store, key, ui_state = list(unit = "old"))
-    expect_false(shift_job__live_snapshot(store, key))
-    shift_job__snapshot_reset(store, key)
+    shift_run_store__live_snapshot(store, key, ui_state = list(unit = "old"))
+    expect_false(shift_run_store__live_snapshot(store, key))
+    shift_run_store__snapshot_reset(store, key)
     # The next write is immediate again and carries no stale reporter state.
-    expect_true(shift_job__live_snapshot(store, key))
+    expect_true(shift_run_store__live_snapshot(store, key))
     expect_null(writes$ui[[2L]][[1L]])
     # Resetting an unknown run is harmless.
-    expect_silent(shift_job__snapshot_reset(store, "never-written"))
+    expect_silent(shift_run_store__snapshot_reset(store, "never-written"))
 })
 
 test_that("terminal changes write a snapshot immediately and ordinary ones coalesce", {
@@ -1133,24 +1146,30 @@ test_that("terminal changes write a snapshot immediately and ordinary ones coale
     store <- fixture$store
     run_id <- fixture$run_id
     job_test__live_snapshot_coalesce(record = FALSE)
-    path <- shift_job__live_path(store$path, run_id)
+    path <- shift_run_store__live_path(store$path, run_id)
     live_status <- function() {
-        shift_job__live_run_get(run_id, store$path)@meta$run$status
+        shift_run_store__live_run_get(run_id, store$path)@meta$run$status
     }
 
-    shift_job__run_event(store, run_id, "extract", "running", "go")
+    shift_run_store__event_append(store, run_id, "extract", "running", "go")
     first <- file.mtime(path)
     expect_false(is.na(first))
     # Ordinary events inside the interval leave the sidecar as it was.
     for (i in 1:3) {
-        shift_job__run_event(store, run_id, "extract", "running", "again")
+        shift_run_store__event_append(
+            store,
+            run_id,
+            "extract",
+            "running",
+            "again"
+        )
     }
     expect_identical(file.mtime(path), first)
     # A terminal run update is written at once and shows the new status.
-    shift_job__run_finish(store, run_id, "failed", last_error = "boom")
+    shift_run_store__run_finish(store, run_id, "failed", last_error = "boom")
     expect_identical(live_status(), "failed")
     # The terminal snapshot carries the events deferred before it.
-    events <- shift_job__live_run_get(run_id, store$path)@meta$events
+    events <- shift_run_store__live_run_get(run_id, store$path)@meta$events
     expect_gte(sum(events$message == "again"), 3L)
 })
 
