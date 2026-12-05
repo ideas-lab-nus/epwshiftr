@@ -269,11 +269,32 @@ downloader__checksum_bytes <- function(bytes, algo = "sha256") {
 # Download-local ddb connect; kept here so the module can be copied alone.
 # downloader__ddb_connect {{{
 downloader__ddb_connect <- function(dbdir, read_only = FALSE, ...) {
-    duckdb::dbConnect(
-        duckdb::duckdb(),
-        dbdir = dbdir,
-        read_only = read_only,
-        ...
+    if (!isTRUE(read_only)) {
+        return(duckdb::dbConnect(duckdb::duckdb(), dbdir = dbdir, ...))
+    }
+    tryCatch(
+        duckdb::dbConnect(
+            duckdb::duckdb(),
+            dbdir = dbdir,
+            read_only = TRUE,
+            ...
+        ),
+        error = function(e) {
+            msg <- conditionMessage(e)
+            if (
+                grepl("read_only", msg, fixed = TRUE) &&
+                    grepl("already exists", msg, fixed = TRUE)
+            ) {
+                conn <- duckdb::dbConnect(
+                    duckdb::duckdb(),
+                    dbdir = dbdir,
+                    ...
+                )
+                attr(conn, "epwshiftr_borrowed_instance") <- TRUE
+                return(conn)
+            }
+            stop(e)
+        }
     )
 }
 # }}}
@@ -281,6 +302,9 @@ downloader__ddb_connect <- function(dbdir, read_only = FALSE, ...) {
 # Download-local ddb disconnect; kept here so the module can be copied alone.
 # downloader__ddb_disconnect {{{
 downloader__ddb_disconnect <- function(conn, shutdown = TRUE) {
+    if (isTRUE(attr(conn, "epwshiftr_borrowed_instance", exact = TRUE))) {
+        shutdown <- FALSE
+    }
     duckdb::dbDisconnect(conn, shutdown = shutdown)
 }
 # }}}

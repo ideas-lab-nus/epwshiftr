@@ -413,4 +413,39 @@ test_that("subset sessions reject busy reuse and replace only timed out readers"
     expect_identical(session$acquire(2L, .15), pool)
 })
 
+test_that("ddb_connect borrows existing in-process RW instance without shutting it down", {
+    calls <- list()
+    shutdown_seen <- NULL
+    fake_conn <- structure(list(id = 1L), class = "fake_duckdb_conn")
+    local_mocked_bindings(
+        duckdb = function(...) structure(list(), class = "fake_duckdb_drv"),
+        dbConnect = function(drv, dbdir, read_only = FALSE, ...) {
+            calls[[length(calls) + 1L]] <<- list(
+                dbdir = dbdir,
+                has_read_only = !missing(read_only),
+                read_only = read_only
+            )
+            if (isTRUE(read_only)) {
+                stop(
+                    "`read_only` can't be applied to the database instance for `manifest.duckdb`, which already exists.",
+                    call. = FALSE
+                )
+            }
+            fake_conn
+        },
+        dbDisconnect = function(conn, shutdown = TRUE, ...) {
+            shutdown_seen <<- shutdown
+            TRUE
+        },
+        .package = "duckdb"
+    )
+    conn <- ddb_connect("manifest.duckdb", read_only = TRUE)
+    expect_true(isTRUE(attr(conn, "epwshiftr_borrowed_instance", exact = TRUE)))
+    expect_length(calls, 2L)
+    expect_true(calls[[1L]]$read_only)
+    expect_false(calls[[2L]]$has_read_only)
+    ddb_disconnect(conn, shutdown = TRUE)
+    expect_false(shutdown_seen)
+})
+
 # vim: fdm=marker :

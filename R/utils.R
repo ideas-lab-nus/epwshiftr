@@ -677,17 +677,45 @@ checksum_bytes <- function(bytes, algo = "sha256") {
 # duckdb helpers
 # ddb_connect {{{
 ddb_connect <- function(dbdir, read_only = FALSE, ...) {
-    duckdb::dbConnect(
-        duckdb::duckdb(),
-        dbdir = dbdir,
-        read_only = read_only,
-        ...
+    if (!isTRUE(read_only)) {
+        return(duckdb::dbConnect(duckdb::duckdb(), dbdir = dbdir, ...))
+    }
+    tryCatch(
+        duckdb::dbConnect(
+            duckdb::duckdb(),
+            dbdir = dbdir,
+            read_only = TRUE,
+            ...
+        ),
+        error = function(e) {
+            msg <- conditionMessage(e)
+            # DuckDB >= 1.5.6 rejects read_only = TRUE when an in-process
+            # read-write instance already exists for the same dbdir (e.g. a
+            # live EsgStore). Borrow a connection to that instance and mark it
+            # so ddb_disconnect() does not shut down the owner's instance.
+            if (
+                grepl("read_only", msg, fixed = TRUE) &&
+                    grepl("already exists", msg, fixed = TRUE)
+            ) {
+                conn <- duckdb::dbConnect(
+                    duckdb::duckdb(),
+                    dbdir = dbdir,
+                    ...
+                )
+                attr(conn, "epwshiftr_borrowed_instance") <- TRUE
+                return(conn)
+            }
+            stop(e)
+        }
     )
 }
 # }}}
 
 # ddb_disconnect {{{
 ddb_disconnect <- function(conn, shutdown = TRUE) {
+    if (isTRUE(attr(conn, "epwshiftr_borrowed_instance", exact = TRUE))) {
+        shutdown <- FALSE
+    }
     duckdb::dbDisconnect(conn, shutdown = shutdown)
 }
 # }}}

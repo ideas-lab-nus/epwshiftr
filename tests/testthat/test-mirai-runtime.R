@@ -610,11 +610,24 @@ test_that("forced teardown kills recursive child process trees and drains connec
     child_pid_file <- withr::local_tempfile(fileext = ".pid")
     task <- mirai::mirai(
         {
+            # R CMD check exports R_TESTS=startup.Rs relative to tests/; unset it
+            # so the child Rscript does not abort immediately from tests/testthat/.
+            Sys.unsetenv("R_TESTS")
+            rscript <- file.path(
+                R.home("bin"),
+                if (identical(.Platform$OS.type, "windows")) {
+                    "Rscript.exe"
+                } else {
+                    "Rscript"
+                }
+            )
             proc <- processx::process$new(
-                "Rscript",
+                rscript,
                 c("--vanilla", "-e", "Sys.sleep(30)")
             )
-            writeLines(as.character(proc$get_pid()), child_pid_file)
+            tmp_pid <- paste0(child_pid_file, ".tmp")
+            writeLines(as.character(proc$get_pid()), tmp_pid)
+            file.rename(tmp_pid, child_pid_file)
             Sys.sleep(30)
         },
         child_pid_file = child_pid_file,
