@@ -17,7 +17,7 @@
   are now parsed and written directly (objects inheriting from `Epw` remain
   accepted via a dependency-free conversion), ASHRAE saturation-pressure and
   dew-point equations are implemented internally, and climate unit conversions
-  use explicit supported unit pairs (#110, #126).
+  use explicit supported unit pairs (#110, #126, #335).
 
 * Updated the canonical Belcher monthly morphing implementation
   (`monthly_transform("original_morphing")`) to apply the published combined
@@ -31,11 +31,11 @@
 
 * Folded dev-only `resume_subsets()` into `EsgStore$resume_subset()` and
   standard `EsgResultFile$fetch_subset()` acquisition, removing the exported
-  `resume_subsets()` function and local study-harness configuration.
+  `resume_subsets()` function and local study-harness configuration (#335).
 
 * Removed the dev-only `EsgDict$build(dreq_tag)` parameter alias (use
   `request_tag` instead) and consolidated internal morphing, UI, and solar
-  geometry helpers without changing published APIs.
+  geometry helpers without changing published APIs (#335).
 
 ## New features
 
@@ -76,7 +76,7 @@
   data into annual reference EPW files without a baseline EPW. Supports both
   CDS and ERA5 ARCO sources, diffuse shortwave radiation and total cloud cover,
   fractional fixed UTC offsets, multi-site/multi-year requests, and durable
-  resumable downloads (#283, #319, #334).
+  resumable downloads (#283, #319, #334, #335).
 
 ### Weather generation methods & physical closure
 
@@ -139,7 +139,7 @@
 * Added raw native 2x2 neighborhood subset acquisition and recovery tools via
   `EsgResultFile$access_plan()`, `fetch_subset()`, `subset_status()`,
   `read_subset()`, `import_subset_blocks()`, and `EsgStore$resume_subset()`
-  (#297, #299, #305, #312, #321).
+  (#297, #299, #305, #312, #321, #335).
 
 ### Command-line interface
 
@@ -154,7 +154,8 @@
 * Adopted `collapse` utilities across core hourly weather interpolation, daily
   temperature projection, Sobie-Curry alignment, CMIP6 availability/resolution,
   store catalog aggregation, and sparse region slicing, alongside vectorized
-  QDM/QM and solar-geometry kernels and compiled schema reuse (#295, #334).
+  QDM/QM, solar-geometry, replica/OPeNDAP/exchange, and batched SQL kernels
+  with compiled schema reuse (#295, #334, #335).
 
 * Shared physical NetCDF reads across sites in bounded native-time windows and
   added locked, content-addressed extraction and ERA5 caches across child
@@ -167,7 +168,7 @@
 
 * Standardized local `mirai` worker pools on loopback TCP across platforms and
   hardened async worker retirement and Store transaction publishing (#285, #324,
-  #326, #331, #334).
+  #326, #331, #334, #335).
 
 * Unified ESGF replica and data-node ranking across download plans, catalog
   candidate selection, and OPeNDAP subsetting (`"fastest"`, `"first"`, and
@@ -175,7 +176,7 @@
   `Downloader` (`download_node` schema `1.3.0`) and renaming dev-only
   check parameters, methods (`Downloader$record_checks()`), columns
   (`check_*`), and CLI flags (`--check`/`--no-check`, `--check-concurrency`,
-  `--check-cache-seconds`) consistently.
+  `--check-cache-seconds`) consistently (#335).
 
 ## Documentation
 
@@ -185,7 +186,7 @@
 * Added a dedicated `v0.1.4` migration guide and split vignettes covering ESGF
   queries, dictionaries, stores, downloader usage, OPeNDAP acquisition, ERA5
   reference EPWs, EPW morphing, future EPW workflows, troubleshooting, and the
-  CLI (#108, #121, #286).
+  CLI (#108, #121, #286, #335).
 
 # epwshiftr 0.1.4
 
