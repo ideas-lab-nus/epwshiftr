@@ -680,109 +680,93 @@ reanalysis_transfer__process_request <- function(e, i, dir, poll_interval) {
     pre_job_rejected <- FALSE
     failure <- tryCatch(
         {
-            if (is.null(row$locator)) {
-                if (
-                    e$prior$submissions + e$execution$submissions >=
-                        settings$max_submissions
-                ) {
-                    reanalysis_transfer__abort("submission_budget")
-                }
-                if (!nzchar(config$key)) {
-                    reanalysis_transfer__abort("missing_credentials")
-                }
-                reanalysis_transfer__remaining(e)
-                reanalysis_transfer__budget(e)
-                e$execution$submissions <- e$execution$submissions + 1
-                e$ledger$requests[[i]]$submission_attempted <- TRUE
-                e$ledger$requests[[i]]$state <- "submitting"
-                reanalysis_transfer__save(e)
-                submitted <- cds__submit(
-                    row$dataset,
-                    row$request,
-                    config = config,
-                    timeout = settings$wait_timeout,
-                    http_options = reanalysis_transfer__http_options(
-                        e,
-                        i,
-                        "submit"
+            existing_job <- if (is.null(row$locator)) {
+                NULL
+            } else {
+                list(
+                    dataset_id = row$dataset,
+                    request_id = row$locator,
+                    monitor_url = paste0(
+                        config$url,
+                        "/retrieve/v1/jobs/",
+                        row$locator
                     )
                 )
-                prefix <- paste0(config$url, "/retrieve/v1/jobs/")
-                if (
-                    !startsWith(submitted$monitor_url, prefix) ||
-                        !grepl("^[A-Za-z0-9_-]+$", submitted$request_id)
-                ) {
-                    reanalysis_transfer__abort("invalid_locator")
-                }
-                e$ledger$requests[[i]]$locator <- submitted$request_id
-                e$ledger$requests[[i]]$state <- "submitted"
-                reanalysis_transfer__save(e)
             }
-            job <- list(
+            cds__execute_job(
                 dataset_id = row$dataset,
-                request_id = e$ledger$requests[[i]]$locator,
-                monitor_url = paste0(
-                    config$url,
-                    "/retrieve/v1/jobs/",
-                    e$ledger$requests[[i]]$locator
-                )
-            )
-            completed <- cds__wait(
-                job,
+                request = row$request,
+                target = target,
                 config = config,
-                timeout = settings$wait_timeout,
+                job = existing_job,
+                submit_timeout = settings$wait_timeout,
+                wait_timeout = settings$wait_timeout,
+                result_timeout = settings$wait_timeout,
+                download_timeout = settings$download_timeout,
                 poll_interval = poll_interval,
                 backoff = FALSE,
-                remaining_fn = function() reanalysis_transfer__remaining(e),
-                http_options = reanalysis_transfer__http_options(e, i, "poll")
-            )
-            asset <- cds__result(
-                completed,
-                config = config,
-                timeout = settings$wait_timeout,
-                http_options = reanalysis_transfer__http_options(e, i, "result")
-            )
-            e$ledger$requests[[i]]$state <- "downloading"
-            reanalysis_transfer__save(e)
-            part <- paste0(target, ".part")
-            on.exit(
-                if (file.exists(part)) unlink(part, force = TRUE),
-                add = TRUE
-            )
-            cds__download(
-                asset,
-                target,
-                config = config,
-                timeout = settings$download_timeout,
                 extract_zip = FALSE,
-                part_path = part,
-                http_options = reanalysis_transfer__http_options(
-                    e,
-                    i,
-                    "download"
+                part_path = paste0(target, ".part"),
+                max_control_bytes = 1024^2,
+                max_file_bytes = settings$max_file_bytes,
+                remaining_fn = function() reanalysis_transfer__remaining(e),
+                observer_factory = function(phase) {
+                    reanalysis_transfer__observer(e, i, phase)
+                },
+                hooks = list(
+                    before_submit = function() {
+                        if (
+                            e$prior$submissions + e$execution$submissions >=
+                                settings$max_submissions
+                        ) {
+                            reanalysis_transfer__abort("submission_budget")
+                        }
+                        if (!nzchar(config$key)) {
+                            reanalysis_transfer__abort("missing_credentials")
+                        }
+                        reanalysis_transfer__remaining(e)
+                        reanalysis_transfer__budget(e)
+                        e$execution$submissions <- e$execution$submissions + 1
+                        e$ledger$requests[[i]]$submission_attempted <- TRUE
+                        e$ledger$requests[[i]]$state <- "submitting"
+                        reanalysis_transfer__save(e)
+                    },
+                    on_submitted = function(submitted) {
+                        prefix <- paste0(config$url, "/retrieve/v1/jobs/")
+                        if (
+                            !startsWith(submitted$monitor_url, prefix) ||
+                                !grepl("^[A-Za-z0-9_-]+$", submitted$request_id)
+                        ) {
+                            reanalysis_transfer__abort("invalid_locator")
+                        }
+                        e$ledger$requests[[i]]$locator <- submitted$request_id
+                        e$ledger$requests[[i]]$state <- "submitted"
+                        reanalysis_transfer__save(e)
+                        list(
+                            dataset_id = row$dataset,
+                            request_id = submitted$request_id,
+                            monitor_url = paste0(prefix, submitted$request_id)
+                        )
+                    },
+                    before_download = function(asset) {
+                        e$ledger$requests[[i]]$state <- "downloading"
+                        reanalysis_transfer__save(e)
+                    },
+                    on_downloaded = function(result) {
+                        e$ledger$requests[[i]]$raw_asset <- list(
+                            bytes = result$bytes,
+                            sha256 = result$sha256
+                        )
+                        e$ledger$requests[[i]]$state <- "downloaded"
+                        e$ledger$requests[[i]]$error <- NULL
+                        reanalysis_transfer__save(e)
+                    }
                 )
             )
-            size <- file.info(target)$size
-            hash <- checksum_file(target)
-            e$ledger$requests[[i]]$raw_asset <- list(
-                bytes = size,
-                sha256 = hash
-            )
-            e$ledger$requests[[i]]$state <- "downloaded"
-            e$ledger$requests[[i]]$error <- NULL
-            reanalysis_transfer__save(e)
             NULL
         },
         error = function(error) {
-            pre_job_rejected <<- inherits(
-                error,
-                "epwshiftr_cds_license_error"
-            ) ||
-                inherits(error, "epwshiftr_cds_auth_error") ||
-                (inherits(error, "epwshiftr_cds_request_error") &&
-                    !is.null(error$status_code) &&
-                    as.integer(error$status_code) %in%
-                        c(400L, 401L, 403L, 404L, 422L))
+            pre_job_rejected <<- cds__is_pre_job_rejection(error)
             if (inherits(error, "epwshiftr_transfer_error")) {
                 error$code
             } else if (
@@ -901,22 +885,11 @@ reanalysis_transfer__remaining <- function(e) {
     remaining
 }
 
-# Build streaming observer callbacks so unified cds__http() updates per-attempt
-# transfer.json accounting and cumulative byte budgets atomically.
-reanalysis_transfer__http_options <- function(
-    e,
-    i,
-    phase,
-    max_bytes = if (identical(phase, "download")) {
-        e$limits$max_file_bytes
-    } else {
-        1024^2
-    }
-) {
+# Build streaming observer callbacks so CDS transport operations update
+# per-attempt transfer.json accounting and cumulative byte budgets atomically.
+reanalysis_transfer__observer <- function(e, i, phase) {
     attempt_index <- NULL
     list(
-        max_bytes = max_bytes,
-        remaining_fn = function() reanalysis_transfer__remaining(e),
         on_start = function() {
             reanalysis_transfer__budget(e)
             index <- length(e$ledger$requests[[i]]$attempts) + 1L

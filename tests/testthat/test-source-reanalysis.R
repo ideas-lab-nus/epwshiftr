@@ -93,8 +93,15 @@ test_that("CDS HTTP failures distinguish authentication and licences", {
 
 test_that("CDS authentication check uses the profile endpoint only", {
     call <- NULL
-    testthat::local_mocked_bindings(
-        cds__http = function(method, url, key, body = NULL, timeout = 120) {
+    transport <- cds__transport_port(
+        request_json = function(
+            method,
+            url,
+            key = "",
+            body = NULL,
+            timeout = 120,
+            ...
+        ) {
             call <<- list(
                 method = method,
                 url = url,
@@ -104,11 +111,17 @@ test_that("CDS authentication check uses the profile endpoint only", {
             )
             list(status_code = 200L)
         },
-        .package = "epwshiftr"
+        download_stream = function(...) {
+            stop("unexpected download_stream call")
+        }
     )
     config <- list(url = "https://example.test/api", key = "secret")
 
-    expect_true(cds__check_authentication(config, timeout = 30))
+    expect_true(cds__check_authentication(
+        config,
+        timeout = 30,
+        transport = transport
+    ))
     expect_identical(call$method, "POST")
     expect_identical(
         call$url,
@@ -119,8 +132,8 @@ test_that("CDS authentication check uses the profile endpoint only", {
 })
 
 test_that("CDS submission reports dataset-specific licence recovery", {
-    testthat::local_mocked_bindings(
-        cds__http = function(...) {
+    transport <- cds__transport_port(
+        request_json = function(...) {
             cli::cli_abort(
                 "CDS returned HTTP 403.",
                 class = c(
@@ -131,14 +144,17 @@ test_that("CDS submission reports dataset-specific licence recovery", {
                 provider_message = "licence not accepted"
             )
         },
-        .package = "epwshiftr"
+        download_stream = function(...) {
+            stop("unexpected download_stream call")
+        }
     )
     config <- list(url = "https://example.test/api", key = "secret")
     condition <- tryCatch(
         cds__submit(
             "reanalysis-era5-single-levels-timeseries",
             list(variable = "2m_temperature"),
-            config
+            config,
+            transport = transport
         ),
         epwshiftr_cds_license_error = identity
     )
@@ -181,22 +197,35 @@ test_that("CDS job helpers follow the OGC async link contract", {
             url = "https://example.test/api/retrieve/v1/jobs/job-1/results"
         )
     )
-    fake_http <- function(method, url, key, body = NULL, timeout = 120) {
-        calls[[length(calls) + 1L]] <<- list(
-            method = method,
-            url = url,
-            key = key,
-            body = body
-        )
-        replies[[length(calls)]]
-    }
-    testthat::local_mocked_bindings(
-        cds__http = fake_http,
-        .package = "epwshiftr"
+    transport <- cds__transport_port(
+        request_json = function(
+            method,
+            url,
+            key = "",
+            body = NULL,
+            timeout = 120,
+            ...
+        ) {
+            calls[[length(calls) + 1L]] <<- list(
+                method = method,
+                url = url,
+                key = key,
+                body = body
+            )
+            replies[[length(calls)]]
+        },
+        download_stream = function(...) {
+            stop("unexpected download_stream call")
+        }
     )
     config <- list(url = "https://example.test/api", key = "secret")
 
-    job <- cds__submit("data", list(variable = "2m_temperature"), config)
+    job <- cds__submit(
+        "data",
+        list(variable = "2m_temperature"),
+        config,
+        transport = transport
+    )
     expect_identical(job$request_id, "job-1")
     expect_identical(
         job$monitor_url,
@@ -220,7 +249,7 @@ test_that("CDS job helpers follow the OGC async link contract", {
             ))
         )
     )
-    asset <- cds__result(successful, config)
+    asset <- cds__result(successful, config, transport = transport)
     expect_identical(
         asset$url,
         "https://example.test/api/retrieve/v1/files/result.nc"
@@ -230,20 +259,22 @@ test_that("CDS job helpers follow the OGC async link contract", {
 
 test_that("CDS polling recognizes success, failure, and secret redaction", {
     index <- 0L
-    fake_status <- function(job, config) {
-        index <<- index + 1L
-        list(
-            dataset_id = job$dataset_id,
-            request_id = job$request_id,
-            monitor_url = job$monitor_url,
-            status = c("running", "successful")[[index]],
-            links = list(),
-            message = NULL
-        )
-    }
-    testthat::local_mocked_bindings(
-        cds__status = fake_status,
-        .package = "epwshiftr"
+    transport <- cds__transport_port(
+        request_json = function(method, url, ...) {
+            index <<- index + 1L
+            list(
+                status_code = 200L,
+                body = list(
+                    status = c("running", "successful")[[index]],
+                    links = list(),
+                    message = NULL
+                ),
+                url = url
+            )
+        },
+        download_stream = function(...) {
+            stop("unexpected download_stream call")
+        }
     )
     job <- list(
         dataset_id = "data",
@@ -252,28 +283,39 @@ test_that("CDS polling recognizes success, failure, and secret redaction", {
     )
     config <- list(url = "https://example.test/api", key = "private-token")
 
-    result <- cds__wait(job, config, timeout = 5, poll_interval = 0)
+    result <- cds__wait(
+        job,
+        config,
+        timeout = 5,
+        poll_interval = 0,
+        transport = transport
+    )
     expect_identical(result$status, "successful")
     expect_identical(
         cds__redact("request private-token failed", config$key),
         "request <redacted> failed"
     )
 
-    testthat::local_mocked_bindings(
-        cds__status = function(job, config) {
+    malformed_transport <- cds__transport_port(
+        request_json = function(method, url, ...) {
             list(
-                dataset_id = job$dataset_id,
-                request_id = job$request_id,
-                monitor_url = job$monitor_url,
-                status = character(),
-                links = list(),
-                message = NULL
+                status_code = 200L,
+                body = list(status = character(), links = list()),
+                url = url
             )
         },
-        .package = "epwshiftr"
+        download_stream = function(...) {
+            stop("unexpected download_stream call")
+        }
     )
     expect_error(
-        cds__wait(job, config, timeout = 5, poll_interval = 0),
+        cds__wait(
+            job,
+            config,
+            timeout = 5,
+            poll_interval = 0,
+            transport = malformed_transport
+        ),
         class = "epwshiftr_cds_response_error"
     )
 })
@@ -324,33 +366,55 @@ test_that("CDS retrieval reuses files unless overwrite is explicit", {
     expect_true(reused$reused)
 
     downloaded <- 0L
-    testthat::local_mocked_bindings(
-        cds__submit = function(dataset_id, request, config) {
+    transport <- cds__transport_port(
+        request_json = function(method, url, ...) {
+            if (identical(method, "POST")) {
+                return(list(
+                    status_code = 201L,
+                    body = list(
+                        status = "accepted",
+                        links = list(list(
+                            rel = "monitor",
+                            href = "/api/retrieve/v1/jobs/job-1"
+                        ))
+                    ),
+                    url = url
+                ))
+            }
+            if (endsWith(url, "/results")) {
+                return(list(
+                    status_code = 200L,
+                    body = list(
+                        asset = list(
+                            value = list(
+                                href = "https://example.test/result.nc",
+                                `file:size` = 4
+                            )
+                        )
+                    ),
+                    url = url
+                ))
+            }
             list(
-                dataset_id = dataset_id,
-                request_id = "job-1",
-                monitor_url = "https://example.test/jobs/job-1"
+                status_code = 200L,
+                body = list(status = "successful", links = list()),
+                url = url
             )
         },
-        cds__wait = function(job, config, timeout, poll_interval, reporter) {
-            c(job, list(status = "successful", links = list()))
-        },
-        cds__result = function(job, config) {
-            list(url = "https://example.test/result.nc", size = 4)
-        },
-        cds__download = function(asset, target, config) {
+        download_stream = function(url, target, ...) {
             downloaded <<- downloaded + 1L
             writeBin(as.raw(1:4), target)
-            target
-        },
-        .package = "epwshiftr"
+            list(status_code = 200L, headers = raw(), url = url)
+        }
     )
     replaced <- cds__retrieve(
         "data",
         list(variable = "2m_temperature"),
         target,
         config = config,
-        overwrite = TRUE
+        poll_interval = 0,
+        overwrite = TRUE,
+        transport = transport
     )
 
     expect_false(replaced$reused)

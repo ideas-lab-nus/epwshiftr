@@ -1,4 +1,4 @@
-# Build a local OGC-shaped webfakes server for testing cds__http() streaming,
+# Build a local OGC-shaped webfakes server for testing CDS transport streaming,
 # auth scoping, redirects, license errors, polling retries, and partial streams.
 cds_test__server <- function(handler_state = NULL) {
     testthat::skip_if_not_installed("webfakes")
@@ -225,7 +225,7 @@ cds_test__stats <- function(server) {
     )
 }
 
-test_that("cds__http enforces host-scoped auth, non-redirect, and redaction", {
+test_that("CDS curl transport enforces host-scoped auth, non-redirect, and redaction", {
     server <- cds_test__server()
     withr::defer(server$stop())
     base <- paste0(sub("/$", "", server$url()), "/api")
@@ -249,9 +249,9 @@ test_that("cds__http enforces host-scoped auth, non-redirect, and redaction", {
 
     # Missing credentials abort before any HTTP call.
     expect_error(
-        cds__http(
-            "GET",
-            paste0(base, "/retrieve/v1/jobs/1"),
+        cds__default_transport()$request_json(
+            method = "GET",
+            url = paste0(base, "/retrieve/v1/jobs/1"),
             key = "",
             base_url = base
         ),
@@ -259,7 +259,7 @@ test_that("cds__http enforces host-scoped auth, non-redirect, and redaction", {
     )
 })
 
-test_that("cds__http rejects redirects and cleans up .part files on stream failures", {
+test_that("CDS curl transport rejects redirects and cleans up .part files on stream failures", {
     for (mode in c(
         "redirect_asset",
         "partial_206",
@@ -280,7 +280,7 @@ test_that("cds__http rejects redirects and cleans up .part files on stream failu
             },
             size = if (mode == "size_mismatch") 999 else 16
         )
-        http_opts <- if (mode == "large_asset") list(max_bytes = 64) else NULL
+        max_bytes <- if (mode == "large_asset") 64 else Inf
         dl_timeout <- if (mode == "slow_asset") 0.1 else Inf
         expect_error(
             cds__download(
@@ -288,7 +288,7 @@ test_that("cds__http rejects redirects and cleans up .part files on stream failu
                 target,
                 config = config,
                 timeout = dl_timeout,
-                http_options = http_opts
+                max_bytes = max_bytes
             ),
             info = mode
         )
@@ -301,7 +301,7 @@ test_that("cds__http rejects redirects and cleans up .part files on stream failu
     }
 })
 
-test_that("cds__http and shift_check distinguish 401 auth errors and 403 non-license errors", {
+test_that("CDS curl transport and shift_check distinguish 401 auth errors and 403 non-license errors", {
     server_401 <- cds_test__server(list(mode = "auth_401"))
     withr::defer(server_401$stop())
     withr::local_envvar(c(
@@ -543,15 +543,8 @@ test_that("cds__wait retries transient polling errors and stops on auth or termi
 
 test_that("cds__retrieve cancels remote job on epwshiftr_shift_cancelled", {
     methods <- character()
-    testthat::local_mocked_bindings(
-        cds__http = function(
-            method,
-            url,
-            key = "",
-            body = NULL,
-            timeout = 120,
-            ...
-        ) {
+    transport <- cds__transport_port(
+        request_json = function(method, url, ...) {
             methods <<- c(methods, method)
             if (identical(method, "POST")) {
                 return(list(
@@ -575,7 +568,9 @@ test_that("cds__retrieve cancels remote job on epwshiftr_shift_cancelled", {
             }
             list(status_code = 200L, body = list(), url = url)
         },
-        .package = "epwshiftr"
+        download_stream = function(...) {
+            stop("unexpected download_stream call")
+        }
     )
     reporter <- list(
         heartbeat = function(...) NULL,
@@ -590,14 +585,15 @@ test_that("cds__retrieve cancels remote job on epwshiftr_shift_cancelled", {
             tempfile(fileext = ".nc"),
             config = list(url = "https://example.test/api", key = "secret"),
             reporter = reporter,
-            poll_interval = 0
+            poll_interval = 0,
+            transport = transport
         ),
         class = "epwshiftr_shift_cancelled"
     )
     expect_identical(methods, c("POST", "GET", "DELETE"))
 })
 
-test_that("era_epw__retrieve resumes from receipt.json through the single cds__http seam", {
+test_that("era_epw__retrieve resumes from receipt.json through the CDS transport port", {
     work <- withr::local_tempdir()
     request <- list(variable = "2m_temperature")
     calls <- character()
@@ -606,17 +602,8 @@ test_that("era_epw__retrieve resumes from receipt.json through the single cds__h
         ECMWF_DATASTORES_URL = "https://example.test/api",
         ECMWF_DATASTORES_KEY = "secret-epw-token"
     ))
-    testthat::local_mocked_bindings(
-        cds__http = function(
-            method,
-            url,
-            key = "",
-            body = NULL,
-            timeout = 120,
-            target = NULL,
-            base_url = NULL,
-            ...
-        ) {
+    fake_transport <- cds__transport_port(
+        request_json = function(method, url, ...) {
             calls <<- c(calls, paste(method, url))
             if (identical(method, "POST")) {
                 return(list(
@@ -630,17 +617,6 @@ test_that("era_epw__retrieve resumes from receipt.json through the single cds__h
                     ),
                     url = url
                 ))
-            }
-            if (!is.null(target)) {
-                if (isTRUE(fail_download)) {
-                    writeBin(as.raw(1:4), target)
-                    cli::cli_abort(
-                        "download failed secret-epw-token",
-                        class = "epwshiftr_cds_request_error"
-                    )
-                }
-                writeBin(as.raw(1:8), target)
-                return(list(status_code = 200L, headers = raw(), url = url))
             }
             if (endsWith(url, "/results")) {
                 return(list(
@@ -662,6 +638,21 @@ test_that("era_epw__retrieve resumes from receipt.json through the single cds__h
                 url = url
             )
         },
+        download_stream = function(url, target, ...) {
+            calls <<- c(calls, paste("DOWNLOAD", url))
+            if (isTRUE(fail_download)) {
+                writeBin(as.raw(1:4), target)
+                cli::cli_abort(
+                    "download failed secret-epw-token",
+                    class = "epwshiftr_cds_request_error"
+                )
+            }
+            writeBin(as.raw(1:8), target)
+            list(status_code = 200L, headers = raw(), url = url)
+        }
+    )
+    testthat::local_mocked_bindings(
+        cds__default_transport = function() fake_transport,
         .package = "epwshiftr"
     )
 
@@ -683,6 +674,7 @@ test_that("era_epw__retrieve resumes from receipt.json through the single cds__h
     expect_identical(readBin(out, "raw", n = 10L), as.raw(1:8))
     # Only 1 POST total across both invocations
     expect_identical(sum(startsWith(calls, "POST ")), 1L)
+    expect_identical(sum(startsWith(calls, "DOWNLOAD ")), 2L)
 })
 
 test_that("era_epw__implementation tracks physical_units helpers and constants", {
@@ -927,7 +919,7 @@ test_that("era_epw__retrieve recovers cleanly after pre-job 403 license and 401 
     expect_identical(readBin(out_401, "raw", n = 10L), as.raw(1:8))
 })
 
-test_that("cds__http, cds__submit, cds__wait, and shift_check never evaluate glue braces in provider payloads", {
+test_that("CDS curl transport, cds__submit, cds__wait, and shift_check never evaluate glue braces in provider payloads", {
     testthat::skip_if_not_installed("webfakes")
     app <- webfakes::new_app()
     app$locals$mode <- "http_403_braces"
@@ -1049,6 +1041,225 @@ test_that("cds__http, cds__submit, cds__wait, and shift_check never evaluate glu
     expect_identical(diag_403$code, "cds_auth_invalid")
     expect_match(diag_403$message, "{stop('glue_eval')}", fixed = TRUE)
     expect_false(grepl("secret-pat-xyz", diag_403$message, fixed = TRUE))
+})
+
+test_that("cds__transport_port validates transport contract and cds__is_pre_job_rejection classifies errors", {
+    expect_error(cds__assert_transport(list()), "request_json")
+    expect_error(
+        cds__assert_transport(list(request_json = function(...) NULL)),
+        "download_stream"
+    )
+    port <- cds__transport_port(
+        request_json = function(...) NULL,
+        download_stream = function(...) NULL
+    )
+    expect_s3_class(port, "epwshiftr_cds_transport")
+    expect_identical(cds__assert_transport(port), port)
+
+    make_cond <- function(classes, status_code = NULL) {
+        structure(
+            list(message = "err", status_code = status_code),
+            class = c(classes, "error", "condition")
+        )
+    }
+    expect_true(cds__is_pre_job_rejection(make_cond(
+        "epwshiftr_cds_license_error"
+    )))
+    expect_true(cds__is_pre_job_rejection(make_cond(
+        "epwshiftr_cds_auth_error"
+    )))
+    for (code in c(400L, 401L, 403L, 404L, 422L)) {
+        expect_true(
+            cds__is_pre_job_rejection(make_cond(
+                "epwshiftr_cds_request_error",
+                status_code = code
+            )),
+            info = paste("status", code)
+        )
+    }
+    for (code in c(408L, 429L, 500L, 503L)) {
+        expect_false(
+            cds__is_pre_job_rejection(make_cond(
+                "epwshiftr_cds_request_error",
+                status_code = code
+            )),
+            info = paste("status", code)
+        )
+    }
+    expect_false(cds__is_pre_job_rejection(make_cond(
+        c("epwshiftr_cds_timeout", "epwshiftr_cds_request_error")
+    )))
+    expect_false(cds__is_pre_job_rejection(make_cond(
+        "epwshiftr_cds_processing_error"
+    )))
+    expect_false(cds__is_pre_job_rejection("not a condition"))
+})
+
+test_that("cds__execute_job runs hooks in lifecycle order, supports locator resume, and validates hooks", {
+    work <- withr::local_tempdir()
+    target <- file.path(work, "asset.nc")
+    config <- list(url = "https://example.test/api", key = "secret")
+    events <- character()
+    posts <- 0L
+    transport <- cds__transport_port(
+        request_json = function(method, url, ...) {
+            if (identical(method, "POST")) {
+                posts <<- posts + 1L
+                return(list(
+                    status_code = 201L,
+                    body = list(
+                        status = "accepted",
+                        links = list(list(
+                            rel = "monitor",
+                            href = "/api/retrieve/v1/jobs/job-hook-1"
+                        ))
+                    ),
+                    url = url
+                ))
+            }
+            if (endsWith(url, "/results")) {
+                return(list(
+                    status_code = 200L,
+                    body = list(
+                        asset = list(
+                            value = list(
+                                href = "https://cdn.example/file.nc",
+                                `file:size` = 6
+                            )
+                        )
+                    ),
+                    url = url
+                ))
+            }
+            list(
+                status_code = 200L,
+                body = list(status = "successful", links = list()),
+                url = url
+            )
+        },
+        download_stream = function(url, target, ...) {
+            writeBin(as.raw(11:16), target)
+            list(status_code = 200L, headers = raw(), url = url)
+        }
+    )
+
+    expect_error(
+        cds__execute_job(
+            "era5",
+            list(variable = "tas"),
+            target,
+            config = config,
+            hooks = list(not_a_hook = function() NULL),
+            transport = transport
+        ),
+        "Unknown CDS job lifecycle hook"
+    )
+
+    persisted_job <- NULL
+    out <- cds__execute_job(
+        "era5",
+        list(variable = "tas"),
+        target,
+        config = config,
+        poll_interval = 0,
+        hooks = list(
+            before_submit = function() events <<- c(events, "before_submit"),
+            on_submitted = function(submitted) {
+                events <<- c(events, "on_submitted")
+                persisted_job <<- submitted
+                NULL
+            },
+            on_completed = function(completed) {
+                events <<- c(events, "on_completed")
+            },
+            before_download = function(asset) {
+                events <<- c(events, "before_download")
+            },
+            on_downloaded = function(result) {
+                events <<- c(events, "on_downloaded")
+            }
+        ),
+        transport = transport
+    )
+    expect_identical(
+        events,
+        c(
+            "before_submit",
+            "on_submitted",
+            "on_completed",
+            "before_download",
+            "on_downloaded"
+        )
+    )
+    expect_identical(posts, 1L)
+    expect_equal(out$bytes, 6)
+    expect_identical(out$sha256, checksum_file(target))
+
+    # Resuming with an already persisted job skips submit entirely.
+    events <- character()
+    resumed <- cds__execute_job(
+        "era5",
+        list(variable = "tas"),
+        target,
+        config = config,
+        job = persisted_job,
+        poll_interval = 0,
+        hooks = list(
+            before_submit = function() events <<- c(events, "before_submit"),
+            on_completed = function(completed) {
+                events <<- c(events, "on_completed")
+            },
+            on_downloaded = function(result) {
+                events <<- c(events, "on_downloaded")
+            }
+        ),
+        transport = transport
+    )
+    expect_identical(events, c("on_completed", "on_downloaded"))
+    expect_identical(posts, 1L)
+    expect_identical(resumed$sha256, out$sha256)
+})
+
+test_that("cds__download preserves existing target on failure and replaces atomically on success", {
+    work <- withr::local_tempdir()
+    target <- file.path(work, "existing.nc")
+    writeBin(as.raw(101:108), target)
+    config <- list(url = "https://example.test/api", key = "secret")
+
+    failing_transport <- cds__transport_port(
+        request_json = function(...) stop("unexpected request_json"),
+        download_stream = function(url, target, ...) {
+            writeBin(as.raw(1:3), target)
+            list(status_code = 200L, headers = raw(), url = url)
+        }
+    )
+    expect_error(
+        cds__download(
+            list(url = "https://cdn.example/data.nc", size = 8),
+            target,
+            config = config,
+            transport = failing_transport
+        ),
+        class = "epwshiftr_cds_download_error"
+    )
+    expect_identical(readBin(target, "raw", n = 16L), as.raw(101:108))
+    expect_length(list.files(work, pattern = "\\.part$"), 0L)
+
+    ok_transport <- cds__transport_port(
+        request_json = function(...) stop("unexpected request_json"),
+        download_stream = function(url, target, ...) {
+            writeBin(as.raw(1:8), target)
+            list(status_code = 200L, headers = raw(), url = url)
+        }
+    )
+    published <- cds__download(
+        list(url = "https://cdn.example/data.nc", size = 8),
+        target,
+        config = config,
+        transport = ok_transport
+    )
+    expect_identical(readBin(published, "raw", n = 16L), as.raw(1:8))
+    expect_length(list.files(work, pattern = "\\.part$"), 0L)
 })
 
 # vim: fdm=marker :

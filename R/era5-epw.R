@@ -637,77 +637,78 @@ era_epw__retrieve <- function(request, source, directory) {
         add = TRUE
     )
     config <- cds__config()
-    if (
+    existing_job <- if (
         is.null(receipt) ||
             (identical(receipt$status, "failed") && is.null(receipt$job))
     ) {
-        receipt <- list(
-            input_sha256 = identity,
-            request = request,
-            status = "submitting",
-            started_at = format(state__now_utc(), tz = "UTC", usetz = TRUE)
-        )
-        era_epw__json(receipt, receipt_path)
-        receipt$job <- tryCatch(
-            cds__submit(
-                era5__dataset_id("single_levels", "cds"),
-                request,
-                config
-            ),
-            error = function(error) {
-                if (
-                    inherits(error, "epwshiftr_cds_license_error") ||
-                        inherits(error, "epwshiftr_cds_auth_error") ||
-                        (inherits(error, "epwshiftr_cds_request_error") &&
-                            !is.null(error$status_code) &&
-                            as.integer(error$status_code) %in%
-                                c(400L, 401L, 403L, 404L, 422L))
-                ) {
-                    receipt$status <- "failed"
-                    receipt$error <- cds__redact(
+        NULL
+    } else {
+        receipt$job
+    }
+    cds__execute_job(
+        dataset_id = era5__dataset_id("single_levels", "cds"),
+        request = request,
+        target = target,
+        config = config,
+        job = existing_job,
+        wait_timeout = state__coalesce(source@options$timeout, 86400),
+        poll_interval = state__coalesce(source@options$poll_interval, 5),
+        hooks = list(
+            before_submit = function() {
+                receipt <<- list(
+                    input_sha256 = identity,
+                    request = request,
+                    status = "submitting",
+                    started_at = format(
+                        state__now_utc(),
+                        tz = "UTC",
+                        usetz = TRUE
+                    )
+                )
+                era_epw__json(receipt, receipt_path)
+            },
+            on_submit_error = function(error, is_pre_job) {
+                if (isTRUE(is_pre_job)) {
+                    receipt$status <<- "failed"
+                    receipt$error <<- cds__redact(
                         conditionMessage(error),
                         config$key
                     )
                     era_epw__json(receipt, receipt_path)
                 }
-                stop(error)
+            },
+            on_submitted = function(submitted) {
+                receipt$job <<- submitted
+                receipt$status <<- "submitted"
+                era_epw__json(receipt, receipt_path)
+                NULL
+            },
+            on_completed = function(completed) {
+                receipt$job <<- completed[c(
+                    "dataset_id",
+                    "request_id",
+                    "monitor_url",
+                    "status"
+                )]
+                receipt$status <<- "successful"
+                era_epw__json(receipt, receipt_path)
+            },
+            on_downloaded = function(result) {
+                receipt$status <<- "downloaded"
+                receipt$output_sha256 <<- result$sha256
+                era_epw__json(receipt, receipt_path)
+            },
+            on_retrieval_error = function(error) {
+                receipt$status <<- "retrieval_error"
+                receipt$error <<- cds__redact(
+                    conditionMessage(error),
+                    config$key
+                )
+                era_epw__json(receipt, receipt_path)
             }
         )
-        receipt$status <- "submitted"
-        era_epw__json(receipt, receipt_path)
-    }
-    tryCatch(
-        {
-            completed <- cds__wait(
-                receipt$job,
-                config,
-                timeout = state__coalesce(source@options$timeout, 86400),
-                poll_interval = state__coalesce(
-                    source@options$poll_interval,
-                    5
-                )
-            )
-            receipt$job <- completed[c(
-                "dataset_id",
-                "request_id",
-                "monitor_url",
-                "status"
-            )]
-            receipt$status <- "successful"
-            era_epw__json(receipt, receipt_path)
-            cds__download(cds__result(completed, config), target, config)
-            receipt$status <- "downloaded"
-            receipt$output_sha256 <- checksum_file(target)
-            era_epw__json(receipt, receipt_path)
-            target
-        },
-        error = function(error) {
-            receipt$status <- "retrieval_error"
-            receipt$error <- cds__redact(conditionMessage(error), config$key)
-            era_epw__json(receipt, receipt_path)
-            stop(error)
-        }
     )
+    target
 }
 
 # Use the existing CDS transport with separate reference-weather receipts.
