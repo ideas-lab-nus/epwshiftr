@@ -293,8 +293,7 @@ and all query parameters.</p></li>
 
 <div class="section">
 <h3 id="public-methods">Public methods<a class="anchor" aria-label="anchor" href="#public-methods"></a></h3>
-
-<ul><li><p><a href="#method-EsgQuery-new"><code>EsgQuery$new()</code></a></p></li>
+<p></p><ul><li><p><a href="#method-EsgQuery-initialize"><code>EsgQuery$new()</code></a></p></li>
 <li><p><a href="#method-EsgQuery-index_node"><code>EsgQuery$index_node()</code></a></p></li>
 <li><p><a href="#method-EsgQuery-list_facets"><code>EsgQuery$list_facets()</code></a></p></li>
 <li><p><a href="#method-EsgQuery-list_fields"><code>EsgQuery$list_fields()</code></a></p></li>
@@ -330,14 +329,12 @@ and all query parameters.</p></li>
 <li><p><a href="#method-EsgQuery-load"><code>EsgQuery$load()</code></a></p></li>
 <li><p><a href="#method-EsgQuery-print"><code>EsgQuery$print()</code></a></p></li>
 <li><p><a href="#method-EsgQuery-clone"><code>EsgQuery$clone()</code></a></p></li>
-</ul></div><p></p><hr><a id="method-EsgQuery-new"></a><div class="section">
-<h3 id="method-new-">Method <code>new()</code><a class="anchor" aria-label="anchor" href="#method-new-"></a></h3>
+</ul></div><p></p><hr><a id="method-EsgQuery-initialize"></a><div class="section">
+<h3 id="esgquery-new-"><code>EsgQuery$new()</code><a class="anchor" aria-label="anchor" href="#esgquery-new-"></a></h3>
 <p>Create a new EsgQuery object</p><div class="section">
 <h4 id="usage">Usage<a class="anchor" aria-label="anchor" href="#usage"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va"><a href="../reference/EsgQuery.html">EsgQuery</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>index_node <span class="op">=</span> <span class="st">"https://esgf-node.ornl.gov"</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments">Arguments<a class="anchor" aria-label="anchor" href="#arguments"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>index_node</code></dt>
 <dd><p>The URL to the ESGF Index Node. Default is to use the
@@ -360,33 +357,27 @@ Index Node. Current possible values could be:</p><ul><li><p>ORNL (Oak Ridge Nati
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns">Returns<a class="anchor" aria-label="anchor" href="#returns"></a></h4>
 <p>An <code>EsgQuery</code> object.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples">Examples<a class="anchor" aria-label="anchor" href="#examples"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-q &lt;- EsgQuery$new(index_node = "https://esgf-node.ornl.gov")
-q
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">q</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgQuery.html">EsgQuery</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>index_node <span class="op">=</span> <span class="st">"https://esgf-node.ornl.gov"</span><span class="op">)</span></span>
+<span><span class="va">q</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-index_node"></a><div class="section">
-<h3 id="method-index-node-">Method <code>index_node()</code><a class="anchor" aria-label="anchor" href="#method-index-node-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-index_node"></a><div class="section">
+<h3 id="esgquery-index-node-"><code>EsgQuery$index_node()</code><a class="anchor" aria-label="anchor" href="#esgquery-index-node-"></a></h3>
 <p>Get or set the ESGF index node.</p>
 <p><code>$index_node()</code> returns the current normalized index node URL.
 <code>$index_node(value)</code> updates the index node after applying the same
-normalization used by <a href="#method-EsgQuery-new"><code>EsgQuery$new()</code></a>.
+normalization used by <a href="#method-EsgQuery-initialize"><code>EsgQuery$new()</code></a>.
 Existing query parameters are kept unchanged.</p><div class="section">
 <h4 id="usage-1">Usage<a class="anchor" aria-label="anchor" href="#usage-1"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">index_node</span><span class="op">(</span><span class="va">value</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-1">Arguments<a class="anchor" aria-label="anchor" href="#arguments-1"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A string giving the new index node URL. If omitted, the
@@ -394,30 +385,24 @@ current index node is returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-1">Returns<a class="anchor" aria-label="anchor" href="#returns-1"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a string.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-1">Examples<a class="anchor" aria-label="anchor" href="#examples-1"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-q$index_node()
-q$index_node("https://esgf.ceda.ac.uk")
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">q</span><span class="op">$</span><span class="fu">index_node</span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="va">q</span><span class="op">$</span><span class="fu">index_node</span><span class="op">(</span><span class="st">"https://esgf.ceda.ac.uk"</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-list_facets"></a><div class="section">
-<h3 id="method-list-facets-">Method <code>list_facets()</code><a class="anchor" aria-label="anchor" href="#method-list-facets-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-list_facets"></a><div class="section">
+<h3 id="esgquery-list-facets-"><code>EsgQuery$list_facets()</code><a class="anchor" aria-label="anchor" href="#esgquery-list-facets-"></a></h3>
 <p>List all available facet names</p><div class="section">
 <h4 id="usage-2">Usage<a class="anchor" aria-label="anchor" href="#usage-2"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">list_facets</span><span class="op">(</span>force <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-2">Arguments<a class="anchor" aria-label="anchor" href="#arguments-2"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>force</code></dt>
 <dd><p>By default, every facet listing query is cached and
@@ -427,28 +412,22 @@ abandoned and a new query is re-sent and cached. Default:
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-2">Returns<a class="anchor" aria-label="anchor" href="#returns-2"></a></h4>
 <p>A character vector.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-2">Examples<a class="anchor" aria-label="anchor" href="#examples-2"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-q$list_facets()
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">q</span><span class="op">$</span><span class="fu">list_facets</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-list_fields"></a><div class="section">
-<h3 id="method-list-fields-">Method <code>list_fields()</code><a class="anchor" aria-label="anchor" href="#method-list-fields-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-list_fields"></a><div class="section">
+<h3 id="esgquery-list-fields-"><code>EsgQuery$list_fields()</code><a class="anchor" aria-label="anchor" href="#esgquery-list-fields-"></a></h3>
 <p>List all available field names</p><div class="section">
 <h4 id="usage-3">Usage<a class="anchor" aria-label="anchor" href="#usage-3"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">list_fields</span><span class="op">(</span>force <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-3">Arguments<a class="anchor" aria-label="anchor" href="#arguments-3"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>force</code></dt>
 <dd><p>By default, every field listing query is cached and
@@ -458,28 +437,22 @@ abandoned and a new query is re-sent and cached. Default:
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-3">Returns<a class="anchor" aria-label="anchor" href="#returns-3"></a></h4>
 <p>A character vector or <code>NULL</code> if no facet listing is found.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-3">Examples<a class="anchor" aria-label="anchor" href="#examples-3"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-q$list_fields()
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">q</span><span class="op">$</span><span class="fu">list_fields</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-list_shards"></a><div class="section">
-<h3 id="method-list-shards-">Method <code>list_shards()</code><a class="anchor" aria-label="anchor" href="#method-list-shards-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-list_shards"></a><div class="section">
+<h3 id="esgquery-list-shards-"><code>EsgQuery$list_shards()</code><a class="anchor" aria-label="anchor" href="#esgquery-list-shards-"></a></h3>
 <p>List all available shards.</p><div class="section">
 <h4 id="usage-4">Usage<a class="anchor" aria-label="anchor" href="#usage-4"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">list_shards</span><span class="op">(</span>force <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-4">Arguments<a class="anchor" aria-label="anchor" href="#arguments-4"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>force</code></dt>
 <dd><p>By default, every shard listing query is cached and
@@ -489,34 +462,27 @@ abandoned and a new query is re-sent and cached. Default:
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-4">Returns<a class="anchor" aria-label="anchor" href="#returns-4"></a></h4>
 <p>A character vector or <code>NULL</code> if no shard listing is found.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-4">Examples<a class="anchor" aria-label="anchor" href="#examples-4"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-q$list_shards()
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">q</span><span class="op">$</span><span class="fu">list_shards</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-list_values"></a><div class="section">
-<h3 id="method-list-values-">Method <code>list_values()</code><a class="anchor" aria-label="anchor" href="#method-list-values-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-list_values"></a><div class="section">
+<h3 id="esgquery-list-values-"><code>EsgQuery$list_values()</code><a class="anchor" aria-label="anchor" href="#esgquery-list-values-"></a></h3>
 <p>List all available values of specific facets.</p><div class="section">
 <h4 id="usage-5">Usage<a class="anchor" aria-label="anchor" href="#usage-5"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">list_values</span><span class="op">(</span><span class="va">facets</span>, force <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-5">Arguments<a class="anchor" aria-label="anchor" href="#arguments-5"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>facets</code></dt>
 <dd><p>A character vector giving the facet names.</p></dd>
 
-
-<dt><code>force</code></dt>
+      <dt><code>force</code></dt>
 <dd><p>By default, every value listing query is cached and
 reused when possible. If <code>TRUE</code>, the previous cache is
 abandoned and a new query is re-sent and cached. Default:
@@ -524,30 +490,24 @@ abandoned and a new query is re-sent and cached. Default:
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-5">Returns<a class="anchor" aria-label="anchor" href="#returns-5"></a></h4>
 <p>If <code>length(facets) == 1</code>, a named integer vector giving
 the facet value counts. Otherwise, a list of named integer
 vectors of the same length as <code>facets</code>.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-5">Examples<a class="anchor" aria-label="anchor" href="#examples-5"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-q$list_values(c("activity_id", "experiment_id"))
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">q</span><span class="op">$</span><span class="fu">list_values</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"activity_id"</span>, <span class="st">"experiment_id"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-project"></a><div class="section">
-<h3 id="method-project-">Method <code>project()</code><a class="anchor" aria-label="anchor" href="#method-project-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-project"></a><div class="section">
+<h3 id="esgquery-project-"><code>EsgQuery$project()</code><a class="anchor" aria-label="anchor" href="#esgquery-project-"></a></h3>
 <p>Get or set the <code>project</code> facet parameter.</p><div class="section">
 <h4 id="usage-6">Usage<a class="anchor" aria-label="anchor" href="#usage-6"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">project</span><span class="op">(</span>value <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-6">Arguments<a class="anchor" aria-label="anchor" href="#arguments-6"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A character vector, <code>NULL</code>, or a negated character
@@ -557,21 +517,20 @@ returned. Default when setting without an explicit value:
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-6">Returns<a class="anchor" aria-label="anchor" href="#returns-6"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-activity_id"></a><div class="section">
-<h3 id="method-activity-id-">Method <code>activity_id()</code><a class="anchor" aria-label="anchor" href="#method-activity-id-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-activity_id"></a><div class="section">
+<h3 id="esgquery-activity-id-"><code>EsgQuery$activity_id()</code><a class="anchor" aria-label="anchor" href="#esgquery-activity-id-"></a></h3>
 <p>Get or set the <code>activity_id</code> facet parameter.</p><div class="section">
 <h4 id="usage-7">Usage<a class="anchor" aria-label="anchor" href="#usage-7"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">activity_id</span><span class="op">(</span><span class="va">value</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-7">Arguments<a class="anchor" aria-label="anchor" href="#arguments-7"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A character vector, <code>NULL</code>, or a negated character
@@ -580,21 +539,20 @@ the current value is returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-7">Returns<a class="anchor" aria-label="anchor" href="#returns-7"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-experiment_id"></a><div class="section">
-<h3 id="method-experiment-id-">Method <code>experiment_id()</code><a class="anchor" aria-label="anchor" href="#method-experiment-id-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-experiment_id"></a><div class="section">
+<h3 id="esgquery-experiment-id-"><code>EsgQuery$experiment_id()</code><a class="anchor" aria-label="anchor" href="#esgquery-experiment-id-"></a></h3>
 <p>Get or set the <code>experiment_id</code> facet parameter.</p><div class="section">
 <h4 id="usage-8">Usage<a class="anchor" aria-label="anchor" href="#usage-8"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">experiment_id</span><span class="op">(</span><span class="va">value</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-8">Arguments<a class="anchor" aria-label="anchor" href="#arguments-8"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A character vector, <code>NULL</code>, or a negated character
@@ -603,21 +561,20 @@ current value is returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-8">Returns<a class="anchor" aria-label="anchor" href="#returns-8"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-source_id"></a><div class="section">
-<h3 id="method-source-id-">Method <code>source_id()</code><a class="anchor" aria-label="anchor" href="#method-source-id-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-source_id"></a><div class="section">
+<h3 id="esgquery-source-id-"><code>EsgQuery$source_id()</code><a class="anchor" aria-label="anchor" href="#esgquery-source-id-"></a></h3>
 <p>Get or set the <code>source_id</code> facet parameter.</p><div class="section">
 <h4 id="usage-9">Usage<a class="anchor" aria-label="anchor" href="#usage-9"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">source_id</span><span class="op">(</span><span class="va">value</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-9">Arguments<a class="anchor" aria-label="anchor" href="#arguments-9"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A character vector, <code>NULL</code>, or a negated character
@@ -625,21 +582,20 @@ expression. If omitted, the current value is returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-9">Returns<a class="anchor" aria-label="anchor" href="#returns-9"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-variable_id"></a><div class="section">
-<h3 id="method-variable-id-">Method <code>variable_id()</code><a class="anchor" aria-label="anchor" href="#method-variable-id-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-variable_id"></a><div class="section">
+<h3 id="esgquery-variable-id-"><code>EsgQuery$variable_id()</code><a class="anchor" aria-label="anchor" href="#esgquery-variable-id-"></a></h3>
 <p>Get or set the <code>variable_id</code> facet parameter.</p><div class="section">
 <h4 id="usage-10">Usage<a class="anchor" aria-label="anchor" href="#usage-10"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">variable_id</span><span class="op">(</span><span class="va">value</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-10">Arguments<a class="anchor" aria-label="anchor" href="#arguments-10"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A character vector, <code>NULL</code>, or a negated character
@@ -647,21 +603,20 @@ expression. If omitted, the current value is returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-10">Returns<a class="anchor" aria-label="anchor" href="#returns-10"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-frequency"></a><div class="section">
-<h3 id="method-frequency-">Method <code><a href="https://rdrr.io/r/stats/time.html" class="external-link">frequency()</a></code><a class="anchor" aria-label="anchor" href="#method-frequency-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-frequency"></a><div class="section">
+<h3 id="esgquery-frequency-"><code>EsgQuery$frequency()</code><a class="anchor" aria-label="anchor" href="#esgquery-frequency-"></a></h3>
 <p>Get or set the <code>frequency</code> facet parameter.</p><div class="section">
 <h4 id="usage-11">Usage<a class="anchor" aria-label="anchor" href="#usage-11"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">frequency</span><span class="op">(</span><span class="va">value</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-11">Arguments<a class="anchor" aria-label="anchor" href="#arguments-11"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A character vector, <code>NULL</code>, or a negated character
@@ -669,21 +624,20 @@ expression. If omitted, the current value is returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-11">Returns<a class="anchor" aria-label="anchor" href="#returns-11"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-variant_label"></a><div class="section">
-<h3 id="method-variant-label-">Method <code>variant_label()</code><a class="anchor" aria-label="anchor" href="#method-variant-label-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-variant_label"></a><div class="section">
+<h3 id="esgquery-variant-label-"><code>EsgQuery$variant_label()</code><a class="anchor" aria-label="anchor" href="#esgquery-variant-label-"></a></h3>
 <p>Get or set the <code>variant_label</code> facet parameter.</p><div class="section">
 <h4 id="usage-12">Usage<a class="anchor" aria-label="anchor" href="#usage-12"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">variant_label</span><span class="op">(</span><span class="va">value</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-12">Arguments<a class="anchor" aria-label="anchor" href="#arguments-12"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A character vector, <code>NULL</code>, or a negated character
@@ -691,21 +645,20 @@ expression. If omitted, the current value is returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-12">Returns<a class="anchor" aria-label="anchor" href="#returns-12"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-nominal_resolution"></a><div class="section">
-<h3 id="method-nominal-resolution-">Method <code>nominal_resolution()</code><a class="anchor" aria-label="anchor" href="#method-nominal-resolution-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-nominal_resolution"></a><div class="section">
+<h3 id="esgquery-nominal-resolution-"><code>EsgQuery$nominal_resolution()</code><a class="anchor" aria-label="anchor" href="#esgquery-nominal-resolution-"></a></h3>
 <p>Get or set the <code>nominal_resolution</code> facet parameter.</p><div class="section">
 <h4 id="usage-13">Usage<a class="anchor" aria-label="anchor" href="#usage-13"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">nominal_resolution</span><span class="op">(</span><span class="va">value</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-13">Arguments<a class="anchor" aria-label="anchor" href="#arguments-13"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A character vector, <code>NULL</code>, or a negated character
@@ -713,21 +666,20 @@ expression. If omitted, the current value is returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-13">Returns<a class="anchor" aria-label="anchor" href="#returns-13"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-data_node"></a><div class="section">
-<h3 id="method-data-node-">Method <code>data_node()</code><a class="anchor" aria-label="anchor" href="#method-data-node-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-data_node"></a><div class="section">
+<h3 id="esgquery-data-node-"><code>EsgQuery$data_node()</code><a class="anchor" aria-label="anchor" href="#esgquery-data-node-"></a></h3>
 <p>Get or set the <code>data_node</code> facet parameter.</p><div class="section">
 <h4 id="usage-14">Usage<a class="anchor" aria-label="anchor" href="#usage-14"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">data_node</span><span class="op">(</span><span class="va">value</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-14">Arguments<a class="anchor" aria-label="anchor" href="#arguments-14"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A character vector, <code>NULL</code>, or a negated character
@@ -735,21 +687,20 @@ expression. If omitted, the current value is returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-14">Returns<a class="anchor" aria-label="anchor" href="#returns-14"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-facets"></a><div class="section">
-<h3 id="method-facets-">Method <code>facets()</code><a class="anchor" aria-label="anchor" href="#method-facets-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-facets"></a><div class="section">
+<h3 id="esgquery-facets-"><code>EsgQuery$facets()</code><a class="anchor" aria-label="anchor" href="#esgquery-facets-"></a></h3>
 <p>Get or set the <code>facets</code> parameter used by <code>$count()</code>.</p><div class="section">
 <h4 id="usage-15">Usage<a class="anchor" aria-label="anchor" href="#usage-15"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">facets</span><span class="op">(</span><span class="va">value</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-15">Arguments<a class="anchor" aria-label="anchor" href="#arguments-15"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A character vector, <code>"*"</code>, or <code>NULL</code>. If omitted, the
@@ -757,21 +708,20 @@ current value is returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-15">Returns<a class="anchor" aria-label="anchor" href="#returns-15"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-fields"></a><div class="section">
-<h3 id="method-fields-">Method <code>fields()</code><a class="anchor" aria-label="anchor" href="#method-fields-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-fields"></a><div class="section">
+<h3 id="esgquery-fields-"><code>EsgQuery$fields()</code><a class="anchor" aria-label="anchor" href="#esgquery-fields-"></a></h3>
 <p>Get or set the <code>fields</code> parameter.</p><div class="section">
 <h4 id="usage-16">Usage<a class="anchor" aria-label="anchor" href="#usage-16"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">fields</span><span class="op">(</span>value <span class="op">=</span> <span class="st">"*"</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-16">Arguments<a class="anchor" aria-label="anchor" href="#arguments-16"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A character vector, <code>"*"</code>, or <code>NULL</code>. If omitted, the
@@ -780,21 +730,20 @@ explicit value: <code>"*"</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-16">Returns<a class="anchor" aria-label="anchor" href="#returns-16"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-shards"></a><div class="section">
-<h3 id="method-shards-">Method <code>shards()</code><a class="anchor" aria-label="anchor" href="#method-shards-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-shards"></a><div class="section">
+<h3 id="esgquery-shards-"><code>EsgQuery$shards()</code><a class="anchor" aria-label="anchor" href="#esgquery-shards-"></a></h3>
 <p>Get or set the <code>shards</code> parameter for distributed searches.</p><div class="section">
 <h4 id="usage-17">Usage<a class="anchor" aria-label="anchor" href="#usage-17"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">shards</span><span class="op">(</span><span class="va">value</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-17">Arguments<a class="anchor" aria-label="anchor" href="#arguments-17"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A character vector or <code>NULL</code>. If omitted, the current
@@ -802,21 +751,20 @@ value is returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-17">Returns<a class="anchor" aria-label="anchor" href="#returns-17"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-datetime_range"></a><div class="section">
-<h3 id="method-datetime-range-">Method <code>datetime_range()</code><a class="anchor" aria-label="anchor" href="#method-datetime-range-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-datetime_range"></a><div class="section">
+<h3 id="esgquery-datetime-range-"><code>EsgQuery$datetime_range()</code><a class="anchor" aria-label="anchor" href="#esgquery-datetime-range-"></a></h3>
 <p>Get or set temporal coverage overlap constraints.</p><div class="section">
 <h4 id="usage-18">Usage<a class="anchor" aria-label="anchor" href="#usage-18"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">datetime_range</span><span class="op">(</span><span class="va">start</span>, <span class="va">stop</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-18">Arguments<a class="anchor" aria-label="anchor" href="#arguments-18"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>start, stop</code></dt>
 <dd><p>Temporal boundary strings accepted by <code><a href="solr_date.html">solr_date()</a></code>,
@@ -827,21 +775,20 @@ coverage keyword semantics.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-18">Returns<a class="anchor" aria-label="anchor" href="#returns-18"></a></h4>
 <p>If either boundary is supplied, the modified <code>EsgQuery</code>
 object. Otherwise, a list with <code>start</code> and <code>stop</code> elements.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-timestamp_range"></a><div class="section">
-<h3 id="method-timestamp-range-">Method <code>timestamp_range()</code><a class="anchor" aria-label="anchor" href="#method-timestamp-range-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-timestamp_range"></a><div class="section">
+<h3 id="esgquery-timestamp-range-"><code>EsgQuery$timestamp_range()</code><a class="anchor" aria-label="anchor" href="#esgquery-timestamp-range-"></a></h3>
 <p>Get or set Solr index timestamp range constraints.</p><div class="section">
 <h4 id="usage-19">Usage<a class="anchor" aria-label="anchor" href="#usage-19"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">timestamp_range</span><span class="op">(</span><span class="va">from</span>, <span class="va">to</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-19">Arguments<a class="anchor" aria-label="anchor" href="#arguments-19"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>from, to</code></dt>
 <dd><p>Timestamp boundary strings accepted by <code><a href="solr_date.html">solr_date()</a></code>,
@@ -851,21 +798,20 @@ returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-19">Returns<a class="anchor" aria-label="anchor" href="#returns-19"></a></h4>
 <p>If either boundary is supplied, the modified <code>EsgQuery</code>
 object. Otherwise, a list with <code>from</code> and <code>to</code> elements.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-version_range"></a><div class="section">
-<h3 id="method-version-range-">Method <code>version_range()</code><a class="anchor" aria-label="anchor" href="#method-version-range-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-version_range"></a><div class="section">
+<h3 id="esgquery-version-range-"><code>EsgQuery$version_range()</code><a class="anchor" aria-label="anchor" href="#esgquery-version-range-"></a></h3>
 <p>Get or set version range constraints.</p><div class="section">
 <h4 id="usage-20">Usage<a class="anchor" aria-label="anchor" href="#usage-20"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">version_range</span><span class="op">(</span><span class="va">min</span>, <span class="va">max</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-20">Arguments<a class="anchor" aria-label="anchor" href="#arguments-20"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>min, max</code></dt>
 <dd><p>Version boundaries such as <code>20200101</code>, <code>"20200101"</code>,
@@ -877,21 +823,20 @@ here. If both are omitted, the current range state is returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-20">Returns<a class="anchor" aria-label="anchor" href="#returns-20"></a></h4>
 <p>If either boundary is supplied, the modified <code>EsgQuery</code>
 object. Otherwise, a list with <code>min</code> and <code>max</code> elements.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-replica"></a><div class="section">
-<h3 id="method-replica-">Method <code>replica()</code><a class="anchor" aria-label="anchor" href="#method-replica-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-replica"></a><div class="section">
+<h3 id="esgquery-replica-"><code>EsgQuery$replica()</code><a class="anchor" aria-label="anchor" href="#esgquery-replica-"></a></h3>
 <p>Get or set the <code>replica</code> parameter.</p><div class="section">
 <h4 id="usage-21">Usage<a class="anchor" aria-label="anchor" href="#usage-21"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">replica</span><span class="op">(</span><span class="va">value</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-21">Arguments<a class="anchor" aria-label="anchor" href="#arguments-21"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A flag or <code>NULL</code>. If omitted, the current value is
@@ -899,21 +844,20 @@ returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-21">Returns<a class="anchor" aria-label="anchor" href="#returns-21"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-latest"></a><div class="section">
-<h3 id="method-latest-">Method <code>latest()</code><a class="anchor" aria-label="anchor" href="#method-latest-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-latest"></a><div class="section">
+<h3 id="esgquery-latest-"><code>EsgQuery$latest()</code><a class="anchor" aria-label="anchor" href="#esgquery-latest-"></a></h3>
 <p>Get or set the <code>latest</code> parameter.</p><div class="section">
 <h4 id="usage-22">Usage<a class="anchor" aria-label="anchor" href="#usage-22"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">latest</span><span class="op">(</span>value <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-22">Arguments<a class="anchor" aria-label="anchor" href="#arguments-22"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A flag, or <code>NULL</code> to remove the <code>latest</code> constraint. If
@@ -921,21 +865,20 @@ omitted, the current value is returned.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-22">Returns<a class="anchor" aria-label="anchor" href="#returns-22"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-limit"></a><div class="section">
-<h3 id="method-limit-">Method <code>limit()</code><a class="anchor" aria-label="anchor" href="#method-limit-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-limit"></a><div class="section">
+<h3 id="esgquery-limit-"><code>EsgQuery$limit()</code><a class="anchor" aria-label="anchor" href="#esgquery-limit-"></a></h3>
 <p>Get or set the <code>limit</code> parameter.</p><div class="section">
 <h4 id="usage-23">Usage<a class="anchor" aria-label="anchor" href="#usage-23"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">limit</span><span class="op">(</span>value <span class="op">=</span> <span class="fl">10L</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-23">Arguments<a class="anchor" aria-label="anchor" href="#arguments-23"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A positive integer. If omitted, the current value is
@@ -943,21 +886,20 @@ returned. Default when setting without an explicit value: <code>10L</code>.</p><
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-23">Returns<a class="anchor" aria-label="anchor" href="#returns-23"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-offset"></a><div class="section">
-<h3 id="method-offset-">Method <code><a href="https://rdrr.io/r/stats/offset.html" class="external-link">offset()</a></code><a class="anchor" aria-label="anchor" href="#method-offset-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-offset"></a><div class="section">
+<h3 id="esgquery-offset-"><code>EsgQuery$offset()</code><a class="anchor" aria-label="anchor" href="#esgquery-offset-"></a></h3>
 <p>Get or set the <code>offset</code> parameter.</p><div class="section">
 <h4 id="usage-24">Usage<a class="anchor" aria-label="anchor" href="#usage-24"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">offset</span><span class="op">(</span>value <span class="op">=</span> <span class="fl">0L</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-24">Arguments<a class="anchor" aria-label="anchor" href="#arguments-24"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A non-negative integer. If omitted, the current value is
@@ -965,21 +907,20 @@ returned. Default when setting without an explicit value: <code>0L</code>.</p></
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-24">Returns<a class="anchor" aria-label="anchor" href="#returns-24"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-distrib"></a><div class="section">
-<h3 id="method-distrib-">Method <code>distrib()</code><a class="anchor" aria-label="anchor" href="#method-distrib-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-distrib"></a><div class="section">
+<h3 id="esgquery-distrib-"><code>EsgQuery$distrib()</code><a class="anchor" aria-label="anchor" href="#esgquery-distrib-"></a></h3>
 <p>Get or set the <code>distrib</code> parameter.</p><div class="section">
 <h4 id="usage-25">Usage<a class="anchor" aria-label="anchor" href="#usage-25"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">distrib</span><span class="op">(</span>value <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-25">Arguments<a class="anchor" aria-label="anchor" href="#arguments-25"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
 <dd><p>A flag. If omitted, the current value is returned.
@@ -987,15 +928,16 @@ Default when setting without an explicit value: <code>TRUE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-25">Returns<a class="anchor" aria-label="anchor" href="#returns-25"></a></h4>
 <p>If <code>value</code> is supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a <code>QueryParam</code> object or <code>NULL</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-params"></a><div class="section">
-<h3 id="method-params-">Method <code>params()</code><a class="anchor" aria-label="anchor" href="#method-params-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-params"></a><div class="section">
+<h3 id="esgquery-params-"><code>EsgQuery$params()</code><a class="anchor" aria-label="anchor" href="#esgquery-params-"></a></h3>
 <p>Get or set ad hoc query parameters.</p>
 <p><code>$params()</code> handles parameters without dedicated methods and can also
 update supported dedicated parameters by name.
@@ -1005,9 +947,7 @@ responses. Use <code>EsgResultDataset$collect()</code> to collect File or
 Aggregation records from Dataset results.</p><div class="section">
 <h4 id="usage-26">Usage<a class="anchor" aria-label="anchor" href="#usage-26"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">params</span><span class="op">(</span><span class="va">...</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-26">Arguments<a class="anchor" aria-label="anchor" href="#arguments-26"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>...</code></dt>
 <dd><p>Named parameter values. If omitted, existing ad hoc
@@ -1016,15 +956,16 @@ all ad hoc parameters are removed.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-26">Returns<a class="anchor" aria-label="anchor" href="#returns-26"></a></h4>
 <p>If parameters are supplied, the modified <code>EsgQuery</code> object.
 Otherwise, a named list of <code>QueryParam</code> objects.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgQuery-url"></a><div class="section">
-<h3 id="method-url-">Method <code><a href="https://rdrr.io/r/base/connections.html" class="external-link">url()</a></code><a class="anchor" aria-label="anchor" href="#method-url-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgQuery-url"></a><div class="section">
+<h3 id="esgquery-url-"><code>EsgQuery$url()</code><a class="anchor" aria-label="anchor" href="#esgquery-url-"></a></h3>
 <p>Get the URL of actual query or wget script</p>
 <p>The wget script URL can be used to download a bash script that
 contains wget commands for downloading all files matching the query
@@ -1032,9 +973,7 @@ constraints. This is useful for batch downloading large amounts of
 data.</p><div class="section">
 <h4 id="usage-27">Usage<a class="anchor" aria-label="anchor" href="#usage-27"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">url</span><span class="op">(</span>wget <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-27">Arguments<a class="anchor" aria-label="anchor" href="#arguments-27"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>wget</code></dt>
 <dd><p>Whether to return the URL of the wget script that can be
@@ -1043,37 +982,30 @@ Default: <code>FALSE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-27">Returns<a class="anchor" aria-label="anchor" href="#returns-27"></a></h4>
 <p>A single string.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-6">Examples<a class="anchor" aria-label="anchor" href="#examples-6"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-q$url()
-
-# get the wget script URL
-q$url(wget = TRUE)
-
-# You can download the wget script using the URL directly. For
-# example, the code below downloads the script and save it as
-# 'wget.sh' in R's temporary folder:
-download.file(q$url(TRUE), file.path(tempdir(), "wget.sh"), mode = "wb")
-
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">q</span><span class="op">$</span><span class="fu">url</span><span class="op">(</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># get the wget script URL</span></span>
+<span><span class="va">q</span><span class="op">$</span><span class="fu">url</span><span class="op">(</span>wget <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># You can download the wget script using the URL directly. For</span></span>
+<span><span class="co"># example, the code below downloads the script and save it as</span></span>
+<span><span class="co"># 'wget.sh' in R's temporary folder:</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/utils/download.file.html" class="external-link">download.file</a></span><span class="op">(</span><span class="va">q</span><span class="op">$</span><span class="fu">url</span><span class="op">(</span><span class="cn">TRUE</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempdir</a></span><span class="op">(</span><span class="op">)</span>, <span class="st">"wget.sh"</span><span class="op">)</span>, mode <span class="op">=</span> <span class="st">"wb"</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-count"></a><div class="section">
-<h3 id="method-count-">Method <code>count()</code><a class="anchor" aria-label="anchor" href="#method-count-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-count"></a><div class="section">
+<h3 id="esgquery-count-"><code>EsgQuery$count()</code><a class="anchor" aria-label="anchor" href="#esgquery-count-"></a></h3>
 <p>Send a query of facet counting and fetch the results</p><div class="section">
 <h4 id="usage-28">Usage<a class="anchor" aria-label="anchor" href="#usage-28"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span>facets <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-28">Arguments<a class="anchor" aria-label="anchor" href="#arguments-28"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>facets</code></dt>
 <dd><p><code>NULL</code>, a flag or a character vector. There are three
@@ -1087,34 +1019,30 @@ total count is returned. This is the default value.</p></li>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-28">Returns<a class="anchor" aria-label="anchor" href="#returns-28"></a></h4>
-
-<ul><li><p>If <code>facets</code> equals <code>NULL</code> or <code>FALSE</code>, or <code>$facets()</code> returns <code>NULL</code>,
+<p></p><ul><li><p>If <code>facets</code> equals <code>NULL</code> or <code>FALSE</code>, or <code>$facets()</code> returns <code>NULL</code>,
 an integer.</p></li>
 <li><p>Otherwise, a named list with the first element always being <code>total</code>
 which is the total number of matched records. Other elements have
 the same length as input facets and are all named integer vectors.</p></li>
-</ul></div>
-<div class="section">
+</ul><p></p>
+</div><p></p><div class="section">
 <h4 id="examples-7">Examples<a class="anchor" aria-label="anchor" href="#examples-7"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-# get the total number of matched records
-q$count(NULL) # or q$count(facets = FALSE)
-
-# count records for specific facets
-q$facets(c("activity_id", "source_id"))$count()
-
-# same as above
-q$count(facets = c("activity_id", "source_id"))
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="co"># get the total number of matched records</span></span>
+<span><span class="va">q</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span><span class="cn">NULL</span><span class="op">)</span> <span class="co"># or q$count(facets = FALSE)</span></span>
+<span></span>
+<span><span class="co"># count records for specific facets</span></span>
+<span><span class="va">q</span><span class="op">$</span><span class="fu">facets</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"activity_id"</span>, <span class="st">"source_id"</span><span class="op">)</span><span class="op">)</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># same as above</span></span>
+<span><span class="va">q</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span>facets <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"activity_id"</span>, <span class="st">"source_id"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-collect"></a><div class="section">
-<h3 id="method-collect-">Method <code>collect()</code><a class="anchor" aria-label="anchor" href="#method-collect-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-collect"></a><div class="section">
+<h3 id="esgquery-collect-"><code>EsgQuery$collect()</code><a class="anchor" aria-label="anchor" href="#esgquery-collect-"></a></h3>
 <p>Send the actual query and fetch the results</p>
 <p><code>$collect()</code> sends the actual query to the ESGF search services.
 By default it collects <strong><code>type=Dataset</code></strong> results and returns an
@@ -1137,16 +1065,13 @@ Missing local dictionaries are ignored and never downloaded.</p><div class="sect
 <span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"epwshiftr.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-29">Arguments<a class="anchor" aria-label="anchor" href="#arguments-29"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>all</code></dt>
 <dd><p>Whether to collect all results despite of the value of
 <code>offset</code>. Default: <code>FALSE</code>.</p></dd>
 
-
-<dt><code>limit</code></dt>
+      <dt><code>limit</code></dt>
 <dd><p>If <code>all = FALSE</code>, the maximum number of records to
 collect in this request. If <code>all = TRUE</code>, the page size used
 for each paginated request, not a total cap. When <code>all = TRUE</code>
@@ -1155,8 +1080,7 @@ if <code>limit = FALSE</code>, the allowed maximum limit number
 10000 is used. It can also be a positive
 integer used as a temporary page size. Default: <code>TRUE</code>.</p></dd>
 
-
-<dt><code>params</code></dt>
+      <dt><code>params</code></dt>
 <dd><p>Whether to include facet fields that have parameter
 constraints explicitly set using <code>EsgQuery$project()</code>,
 <code>EsgQuery$activity_id()</code>, <code>EsgQuery$params()</code> and etc. in the
@@ -1164,25 +1088,21 @@ returned fields. For example, if you set <code>$experiment_id("ssp585")</code>,
 the <code>experiment_id</code> field will be included in the results when
 <code>params = TRUE</code>. Default: <code>TRUE</code>.</p></dd>
 
-
-<dt><code>type</code></dt>
+      <dt><code>type</code></dt>
 <dd><p>Result type to collect. One of <code>"Dataset"</code>, <code>"File"</code>,
 or <code>"Aggregation"</code>. Default: <code>"Dataset"</code>.</p></dd>
 
-
-<dt><code>fields</code></dt>
+      <dt><code>fields</code></dt>
 <dd><p>Optional fields used only when <code>type</code> is <code>"File"</code> or
 <code>"Aggregation"</code>. Dataset fields should be configured with
 <code>$fields()</code> before collecting.</p></dd>
 
-
-<dt><code>progress</code></dt>
+      <dt><code>progress</code></dt>
 <dd><p>Whether to show a progress bar while collecting ESGF
 JSON search pages. By default, the value of option
-<code>epwshiftr.progress</code> is used, falling back to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive()</a></code>.</p></dd>
+<code>epwshiftr.progress</code> is used, falling back to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">base::interactive()</a></code>.</p></dd>
 
-
-<dt><code>...</code></dt>
+      <dt><code>...</code></dt>
 <dd><p>Arguments passed to <a href="EsgResultDataset.html">EsgResultDataset</a> child collection
 when <code>type</code> is <code>"File"</code> or <code>"Aggregation"</code>, including the
 <code>data_node</code> scope filter and child-query controls.
@@ -1192,148 +1112,123 @@ time filtering.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-29">Returns<a class="anchor" aria-label="anchor" href="#returns-29"></a></h4>
 <p>An <a href="EsgResultDataset.html">EsgResultDataset</a>, <a href="EsgResultFile.html">EsgResultFile</a>, or
 <a href="EsgResultAggregation.html">EsgResultAggregation</a> object.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-8">Examples<a class="anchor" aria-label="anchor" href="#examples-8"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-# by default, all fields with constrains are included in the results
-query &lt;- esg_query()$experiment_id("ssp585")$frequency("1hr")$fields("source_id")
-res1 &lt;- query$collect()
-res1$fields
-
-# set `params` to `FALSE` to exclude them
-query$collect(params = FALSE)$fields
-
-# collect all matched records with `query$limit()` records per query
-res2 &lt;- query$collect(all = TRUE, limit = TRUE)
-identical(query$count(), res2$count())
-
-# same as above, but collect all matched records with max allowed
-# record limit per query
-res3 &lt;- query$collect(all = TRUE, limit = FALSE)
-identical(res2$count(), res3$count())
-
-# same as above, but collect all matched records with specified limit
-# per query
-res4 &lt;- query$collect(all = TRUE, limit = 30)
-identical(res2$count(), res4$count())
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="co"># by default, all fields with constrains are included in the results</span></span>
+<span><span class="va">query</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgQuery.html">esg_query</a></span><span class="op">(</span><span class="op">)</span><span class="op">$</span><span class="fu">experiment_id</span><span class="op">(</span><span class="st">"ssp585"</span><span class="op">)</span><span class="op">$</span><span class="fu">frequency</span><span class="op">(</span><span class="st">"1hr"</span><span class="op">)</span><span class="op">$</span><span class="fu">fields</span><span class="op">(</span><span class="st">"source_id"</span><span class="op">)</span></span>
+<span><span class="va">res1</span> <span class="op">&lt;-</span> <span class="va">query</span><span class="op">$</span><span class="fu">collect</span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="va">res1</span><span class="op">$</span><span class="va">fields</span></span>
+<span></span>
+<span><span class="co"># set `params` to `FALSE` to exclude them</span></span>
+<span><span class="va">query</span><span class="op">$</span><span class="fu">collect</span><span class="op">(</span>params <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span><span class="op">$</span><span class="va">fields</span></span>
+<span></span>
+<span><span class="co"># collect all matched records with `query$limit()` records per query</span></span>
+<span><span class="va">res2</span> <span class="op">&lt;-</span> <span class="va">query</span><span class="op">$</span><span class="fu">collect</span><span class="op">(</span>all <span class="op">=</span> <span class="cn">TRUE</span>, limit <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="va">query</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span><span class="op">)</span>, <span class="va">res2</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># same as above, but collect all matched records with max allowed</span></span>
+<span><span class="co"># record limit per query</span></span>
+<span><span class="va">res3</span> <span class="op">&lt;-</span> <span class="va">query</span><span class="op">$</span><span class="fu">collect</span><span class="op">(</span>all <span class="op">=</span> <span class="cn">TRUE</span>, limit <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="va">res2</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span><span class="op">)</span>, <span class="va">res3</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># same as above, but collect all matched records with specified limit</span></span>
+<span><span class="co"># per query</span></span>
+<span><span class="va">res4</span> <span class="op">&lt;-</span> <span class="va">query</span><span class="op">$</span><span class="fu">collect</span><span class="op">(</span>all <span class="op">=</span> <span class="cn">TRUE</span>, limit <span class="op">=</span> <span class="fl">30</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="va">res2</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span><span class="op">)</span>, <span class="va">res4</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-state"></a><div class="section">
-<h3 id="method-state-">Method <code>state()</code><a class="anchor" aria-label="anchor" href="#method-state-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-state"></a><div class="section">
+<h3 id="esgquery-state-"><code>EsgQuery$state()</code><a class="anchor" aria-label="anchor" href="#esgquery-state-"></a></h3>
 <p>Get the current query state.</p>
 <p><code>$state()</code> returns a read-only snapshot containing the current index
 node and the current parameter state.</p><div class="section">
 <h4 id="usage-30">Usage<a class="anchor" aria-label="anchor" href="#usage-30"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">state</span><span class="op">(</span>name <span class="op">=</span> <span class="cn">NULL</span>, null <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-30">Arguments<a class="anchor" aria-label="anchor" href="#arguments-30"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>name</code></dt>
 <dd><p>A character vector of parameter names to include, or
 <code>NULL</code> to include all parameters.</p></dd>
 
-
-<dt><code>null</code></dt>
+      <dt><code>null</code></dt>
 <dd><p>If <code>TRUE</code>, include parameters whose current value is
 <code>NULL</code>. Otherwise, omit unset parameters.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-30">Returns<a class="anchor" aria-label="anchor" href="#returns-30"></a></h4>
 <p>A named list with elements <code>index_node</code> and <code>parameter</code>.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-9">Examples<a class="anchor" aria-label="anchor" href="#examples-9"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-q$state()
-q$state(null = TRUE)
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">q</span><span class="op">$</span><span class="fu">state</span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="va">q</span><span class="op">$</span><span class="fu">state</span><span class="op">(</span>null <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-reset"></a><div class="section">
-<h3 id="method-reset-">Method <code>reset()</code><a class="anchor" aria-label="anchor" href="#method-reset-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-reset"></a><div class="section">
+<h3 id="esgquery-reset-"><code>EsgQuery$reset()</code><a class="anchor" aria-label="anchor" href="#esgquery-reset-"></a></h3>
 <p>Reset query parameters to their defaults.</p>
 <p><code>$reset()</code> clears the current parameter store and restores the default
 query parameters. The current index node is kept unchanged.</p><div class="section">
 <h4 id="usage-31">Usage<a class="anchor" aria-label="anchor" href="#usage-31"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">reset</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-31">Returns<a class="anchor" aria-label="anchor" href="#returns-31"></a></h4>
 <p>The modified <code>EsgQuery</code> object itself.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-10">Examples<a class="anchor" aria-label="anchor" href="#examples-10"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-q$experiment_id("ssp585")$reset()
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">q</span><span class="op">$</span><span class="fu">experiment_id</span><span class="op">(</span><span class="st">"ssp585"</span><span class="op">)</span><span class="op">$</span><span class="fu">reset</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-save"></a><div class="section">
-<h3 id="method-save-">Method <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code><a class="anchor" aria-label="anchor" href="#method-save-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-save"></a><div class="section">
+<h3 id="esgquery-save-"><code>EsgQuery$save()</code><a class="anchor" aria-label="anchor" href="#esgquery-save-"></a></h3>
 <p>Save the query into a JSON file</p>
 <p><code>$save()</code> puts main data of an <code>EsgQuery</code> object into a JSON file
 which can be loaded to restore the current state of query using
 <a href="#method-EsgQuery-load"><code>EsgQuery$load()</code></a>.</p><div class="section">
 <h4 id="usage-32">Usage<a class="anchor" aria-label="anchor" href="#usage-32"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">save</span><span class="op">(</span>file <span class="op">=</span> <span class="st">"query.json"</span>, pretty <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-31">Arguments<a class="anchor" aria-label="anchor" href="#arguments-31"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>file</code></dt>
 <dd><p>A string indicating the JSON file path to save the data
 to.</p></dd>
 
-
-<dt><code>pretty</code></dt>
+      <dt><code>pretty</code></dt>
 <dd><p>Whether to add indentation whitespace to JSON output.
 For details, please see <code><a href="https://rdrr.io/pkg/jsonlite/man/fromJSON.html" class="external-link">jsonlite::toJSON()</a></code>. Default: <code>TRUE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-32">Returns<a class="anchor" aria-label="anchor" href="#returns-32"></a></h4>
 <p>The full path of the output JSON file.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-11">Examples<a class="anchor" aria-label="anchor" href="#examples-11"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-q$save(tempfile(fileext = ".json"))
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">q</span><span class="op">$</span><span class="fu">save</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span>fileext <span class="op">=</span> <span class="st">".json"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-load"></a><div class="section">
-<h3 id="method-load-">Method <code><a href="https://rdrr.io/r/base/load.html" class="external-link">load()</a></code><a class="anchor" aria-label="anchor" href="#method-load-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-load"></a><div class="section">
+<h3 id="esgquery-load-"><code>EsgQuery$load()</code><a class="anchor" aria-label="anchor" href="#esgquery-load-"></a></h3>
 <p>Restore the query state from an JSON file</p>
 <p><code>$load()</code> reads data of an <code>EsgQuery</code> object from a JSON file
 created using
 <a href="#method-EsgQuery-save"><code>EsgQuery$save()</code></a>.</p><div class="section">
 <h4 id="usage-33">Usage<a class="anchor" aria-label="anchor" href="#usage-33"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">load</span><span class="op">(</span><span class="va">file</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-32">Arguments<a class="anchor" aria-label="anchor" href="#arguments-32"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>file</code></dt>
 <dd><p>A string indicating the JSON file path to read the data
@@ -1341,54 +1236,43 @@ from.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-33">Returns<a class="anchor" aria-label="anchor" href="#returns-33"></a></h4>
 <p>The modified <code>EsgQuery</code> object itself.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-12">Examples<a class="anchor" aria-label="anchor" href="#examples-12"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-f &lt;- tempfile(fileext = "json")
-
-q &lt;- esg_query()
-json &lt;- q$save(f)
-q$load(f)
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">f</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span>fileext <span class="op">=</span> <span class="st">"json"</span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">q</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgQuery.html">esg_query</a></span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="va">json</span> <span class="op">&lt;-</span> <span class="va">q</span><span class="op">$</span><span class="fu">save</span><span class="op">(</span><span class="va">f</span><span class="op">)</span></span>
+<span><span class="va">q</span><span class="op">$</span><span class="fu">load</span><span class="op">(</span><span class="va">f</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-print"></a><div class="section">
-<h3 id="method-print-">Method <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code><a class="anchor" aria-label="anchor" href="#method-print-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-print"></a><div class="section">
+<h3 id="esgquery-print-"><code>EsgQuery$print()</code><a class="anchor" aria-label="anchor" href="#esgquery-print-"></a></h3>
 <p>Print a summary of the current <code>EsgQuery</code> object</p>
 <p><code>$print()</code> gives the summary of current <code>EsgQuery</code> object including
 the index node URL and all query parameters.</p><div class="section">
 <h4 id="usage-34">Usage<a class="anchor" aria-label="anchor" href="#usage-34"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">print</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-34">Returns<a class="anchor" aria-label="anchor" href="#returns-34"></a></h4>
 <p>The <code>EsgQuery</code> object itself, invisibly.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-13">Examples<a class="anchor" aria-label="anchor" href="#examples-13"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-q$print()
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">q</span><span class="op">$</span><span class="fu">print</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgQuery-clone"></a><div class="section">
-<h3 id="method-clone-">Method <code>clone()</code><a class="anchor" aria-label="anchor" href="#method-clone-"></a></h3>
+<p></p><hr><a id="method-EsgQuery-clone"></a><div class="section">
+<h3 id="esgquery-clone-"><code>EsgQuery$clone()</code><a class="anchor" aria-label="anchor" href="#esgquery-clone-"></a></h3>
 <p>The objects of this class are cloneable with this method.</p><div class="section">
 <h4 id="usage-35">Usage<a class="anchor" aria-label="anchor" href="#usage-35"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgQuery</span><span class="op">$</span><span class="fu">clone</span><span class="op">(</span>deep <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-33">Arguments<a class="anchor" aria-label="anchor" href="#arguments-33"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>deep</code></dt>
 <dd><p>Whether to make a deep clone.</p></dd>
@@ -1399,13 +1283,14 @@ q$print()
 
 </div>
 
+
     </div>
 
     <div id="ref-examples">
     <h2>Examples</h2>
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$new`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$new()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1414,7 +1299,7 @@ q$print()
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$index_node`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$index_node()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1423,7 +1308,7 @@ q$print()
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$list_facets`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$list_facets()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1431,7 +1316,7 @@ q$print()
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$list_fields`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$list_fields()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1439,7 +1324,7 @@ q$print()
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$list_shards`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$list_shards()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1447,7 +1332,7 @@ q$print()
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$list_values`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$list_values()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1455,7 +1340,7 @@ q$print()
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$url`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$url()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1472,7 +1357,7 @@ q$print()
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$count`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$count()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1487,7 +1372,7 @@ q$print()
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$collect`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$collect()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1515,7 +1400,7 @@ q$print()
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$state`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$state()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1524,7 +1409,7 @@ q$print()
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$reset`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$reset()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1532,7 +1417,7 @@ q$print()
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$save`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$save()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1540,7 +1425,7 @@ q$print()
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$load`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$load()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1552,7 +1437,7 @@ q$print()
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgQuery$print`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgQuery$print()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>

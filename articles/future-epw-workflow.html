@@ -241,21 +241,19 @@ selected method, uses the same model/member/grid identities for each
 method, obtains matching historical model periods where required, and
 routes observational calibration only to methods that declare that
 role.</p>
-<p>The following call uses the San Francisco weather file shipped with
-the latest locally installed EnergyPlus version. It requests SSP1-2.6
-and SSP5-8.5, selects three complete <code>r1i1p1f1</code> GCMs, and
-produces 2050 and 2080 weather files with original morphing, BWS+BTWS,
-and ISIMIP3BASD.</p>
+<p>The following call uses the bundled Singapore example EPW shipped
+with <code>epwshiftr</code>. It requests SSP1-2.6 and SSP5-8.5, selects
+three complete <code>r1i1p1f1</code> GCMs, and produces 2050 and 2080
+weather files with original morphing, BWS+BTWS, and ISIMIP3BASD.</p>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">energyplus_version</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">tail</a></span><span class="op">(</span><span class="fu">eplusr</span><span class="fu">::</span><span class="fu">avail_eplus</span><span class="op">(</span><span class="op">)</span>, <span class="fl">1L</span><span class="op">)</span></span>
-<span><span class="va">san_francisco_epw</span> <span class="op">&lt;-</span> <span class="fu">eplusr</span><span class="fu">::</span><span class="fu">path_eplus_weather</span><span class="op">(</span></span>
-<span>    <span class="va">energyplus_version</span>,</span>
-<span>    <span class="st">"USA_CA_San.Francisco.Intl.AP.724940_TMY3.epw"</span>,</span>
-<span>    strict <span class="op">=</span> <span class="cn">TRUE</span></span>
+<code class="sourceCode R"><span><span class="va">epw</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span></span>
+<span>    <span class="st">"extdata/examples/SGP_Singapore.486980_IWEC.epw"</span>,</span>
+<span>    package <span class="op">=</span> <span class="st">"epwshiftr"</span>,</span>
+<span>    mustWork <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">run</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_epw_future</a></span><span class="op">(</span></span>
-<span>    sites <span class="op">=</span> <span class="fu"><a href="../reference/shift_api.html">shift_site</a></span><span class="op">(</span>epw <span class="op">=</span> <span class="va">san_francisco_epw</span><span class="op">)</span>,</span>
+<span>    sites <span class="op">=</span> <span class="fu"><a href="../reference/shift_api.html">shift_site</a></span><span class="op">(</span>epw <span class="op">=</span> <span class="va">epw</span><span class="op">)</span>,</span>
 <span>    climate <span class="op">=</span> <span class="fu"><a href="../reference/shift_api.html">shift_cmip6</a></span><span class="op">(</span></span>
 <span>        model <span class="op">=</span> <span class="fl">3L</span>,</span>
 <span>        scenarios <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"ssp126"</span>, <span class="st">"ssp585"</span><span class="op">)</span>,</span>
@@ -972,7 +970,7 @@ operations</a>.</p>
 <span>    replica <span class="op">=</span> <span class="st">"current"</span>,</span>
 <span>    service <span class="op">=</span> <span class="st">"HTTPServer"</span>,</span>
 <span>    strategy <span class="op">=</span> <span class="st">"stable"</span>,</span>
-<span>    probe <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>    check <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>    progress <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span>
 <span></span>

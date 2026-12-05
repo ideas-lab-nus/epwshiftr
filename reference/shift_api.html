@@ -97,7 +97,7 @@ child plans or resumes interrupted runs independently."><meta property="og:image
   <div class="col-md-9 contents">
     <div class="page-header">
     <h1>Store-native shift workflow API</h1>
-    <small class="dont-index">Source: <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/R/shift-stage.R" class="external-link"><code>R/shift-stage.R</code></a>, <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/R/shift-inspect.R" class="external-link"><code>R/shift-inspect.R</code></a>, <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/R/shift-job.R" class="external-link"><code>R/shift-job.R</code></a>, and 4 more</small>
+    <small class="dont-index">Source: <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/R/shift-stage.R" class="external-link"><code>R/shift-stage.R</code></a>, <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/R/shift-ui-state.R" class="external-link"><code>R/shift-ui-state.R</code></a>, <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/R/shift-inspect.R" class="external-link"><code>R/shift-inspect.R</code></a>, and 3 more</small>
     <div class="hidden name"><code>shift_api.Rd</code></div>
     </div>
 
@@ -176,6 +176,14 @@ child plans or resumes interrupted runs independently.</p>
 <span></span>
 <span><span class="fu">shift_check</span><span class="op">(</span><span class="va">x</span>, strict <span class="op">=</span> <span class="cn">FALSE</span>, network <span class="op">=</span> <span class="cn">FALSE</span>, <span class="va">...</span><span class="op">)</span></span>
 <span></span>
+<span><span class="fu">shift_ui</span><span class="op">(</span></span>
+<span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"dynamic"</span>, <span class="st">"log"</span>, <span class="st">"none"</span><span class="op">)</span>,</span>
+<span>  detail <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"normal"</span>, <span class="st">"detail"</span>, <span class="st">"debug"</span><span class="op">)</span>,</span>
+<span>  motion <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"full"</span>, <span class="st">"reduced"</span>, <span class="st">"none"</span><span class="op">)</span>,</span>
+<span>  refresh <span class="op">=</span> <span class="fl">0.12</span>,</span>
+<span>  heartbeat <span class="op">=</span> <span class="fl">10</span></span>
+<span><span class="op">)</span></span>
+<span></span>
 <span><span class="fu">shift_explain</span><span class="op">(</span><span class="va">x</span>, <span class="va">...</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_cases</span><span class="op">(</span><span class="va">x</span>, refresh <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
@@ -217,22 +225,6 @@ child plans or resumes interrupted runs independently.</p>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_cancel</span><span class="op">(</span><span class="va">x</span>, store <span class="op">=</span> <span class="cn">NULL</span>, force <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu">shift_reference_from_plan</span><span class="op">(</span></span>
-<span>  <span class="va">plan_id</span>,</span>
-<span>  <span class="va">periods</span>,</span>
-<span>  role <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"model_historical"</span>, <span class="st">"observed_reference"</span><span class="op">)</span></span>
-<span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu">historical_reference</span><span class="op">(</span>years <span class="op">=</span> <span class="fl">1995</span><span class="op">:</span><span class="fl">2014</span>, period <span class="op">=</span> <span class="st">"reference"</span>, <span class="va">...</span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu">shift_ui</span><span class="op">(</span></span>
-<span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"dynamic"</span>, <span class="st">"log"</span>, <span class="st">"none"</span><span class="op">)</span>,</span>
-<span>  detail <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"normal"</span>, <span class="st">"detail"</span>, <span class="st">"debug"</span><span class="op">)</span>,</span>
-<span>  motion <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"full"</span>, <span class="st">"reduced"</span>, <span class="st">"none"</span><span class="op">)</span>,</span>
-<span>  refresh <span class="op">=</span> <span class="fl">0.12</span>,</span>
-<span>  heartbeat <span class="op">=</span> <span class="fl">10</span></span>
-<span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_run</span><span class="op">(</span><span class="va">x</span>, background <span class="op">=</span> <span class="cn">FALSE</span>, ui <span class="op">=</span> <span class="fu">shift_ui</span><span class="op">(</span><span class="op">)</span>, <span class="va">...</span><span class="op">)</span></span>
 <span></span>
@@ -301,7 +293,15 @@ child plans or resumes interrupted runs independently.</p>
 <span>  background <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  methods <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  calibration <span class="op">=</span> <span class="cn">NULL</span></span>
-<span><span class="op">)</span></span></code></pre></div>
+<span><span class="op">)</span></span>
+<span></span>
+<span><span class="fu">shift_reference_from_plan</span><span class="op">(</span></span>
+<span>  <span class="va">plan_id</span>,</span>
+<span>  <span class="va">periods</span>,</span>
+<span>  role <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"model_historical"</span>, <span class="st">"observed_reference"</span><span class="op">)</span></span>
+<span><span class="op">)</span></span>
+<span></span>
+<span><span class="fu">historical_reference</span><span class="op">(</span>years <span class="op">=</span> <span class="fl">1995</span><span class="op">:</span><span class="fl">2014</span>, period <span class="op">=</span> <span class="st">"reference"</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div id="arguments">
@@ -470,11 +470,34 @@ token against the provider. The default performs local configuration
 checks only and never submits a data request.</p></dd>
 
 
+<dt id="arg-progress">progress<a class="anchor" aria-label="anchor" href="#arg-progress"></a></dt>
+<dd><p>In <code>shift_ui()</code>, workflow presentation mode: <code>"auto"</code>,
+<code>"dynamic"</code>, <code>"log"</code>, or <code>"none"</code>.</p></dd>
+
+
+<dt id="arg-detail">detail<a class="anchor" aria-label="anchor" href="#arg-detail"></a></dt>
+<dd><p>Presentation detail level. <code>"normal"</code> shows task progress,
+<code>"detail"</code> adds selection, reuse, and fallback decisions, and <code>"debug"</code>
+also shows full URLs, paths, and low-level transfer context.</p></dd>
+
+
+<dt id="arg-motion">motion<a class="anchor" aria-label="anchor" href="#arg-motion"></a></dt>
+<dd><p>Dynamic-terminal animation policy: <code>"auto"</code>, <code>"full"</code>,
+<code>"reduced"</code>, or <code>"none"</code>. This never changes log, JSON, or workflow data.</p></dd>
+
+
 <dt id="arg-refresh">refresh<a class="anchor" aria-label="anchor" href="#arg-refresh"></a></dt>
 <dd><p>In <code>shift_control()</code>, whether to refresh remote catalogs and
 service addresses instead of resuming persisted inputs. In <code>shift_ui()</code>,
 minimum seconds between visual animation frames. In <code>ShiftRun</code> inspectors,
 whether to reload persisted state first.</p></dd>
+
+
+<dt id="arg-heartbeat">heartbeat<a class="anchor" aria-label="anchor" href="#arg-heartbeat"></a></dt>
+<dd><p>Minimum seconds between job-liveness updates. Durable
+writes are always throttled to at least one second.
+Use <code>progress = "log"</code> for screen readers, reduced-motion use, redirected
+output, and stable captured logs.</p></dd>
 
 
 <dt id="arg-run-id">run_id<a class="anchor" aria-label="anchor" href="#arg-run-id"></a></dt>
@@ -521,48 +544,6 @@ boundary. If <code>TRUE</code>, persist the request and then terminate the recor
 background worker process immediately. For coordinated batches, send an
 interrupt to the owner so it can close its source workers; cooperative
 cancellation remains requested if the platform cannot deliver the interrupt.</p></dd>
-
-
-<dt id="arg-plan-id">plan_id<a class="anchor" aria-label="anchor" href="#arg-plan-id"></a></dt>
-<dd><p>Store extraction plan IDs for manually selected reference
-climate data.</p></dd>
-
-
-<dt id="arg-role">role<a class="anchor" aria-label="anchor" href="#arg-role"></a></dt>
-<dd><p>Semantic role of the plan-backed climate. Use
-<code>"observed_reference"</code> only for an observational extraction plan.</p></dd>
-
-
-<dt id="arg-years">years<a class="anchor" aria-label="anchor" href="#arg-years"></a></dt>
-<dd><p>Reference years used by <code>historical_reference()</code>.</p></dd>
-
-
-<dt id="arg-period">period<a class="anchor" aria-label="anchor" href="#arg-period"></a></dt>
-<dd><p>Reference period name used when constructing periods from
-<code>years</code>.</p></dd>
-
-
-<dt id="arg-progress">progress<a class="anchor" aria-label="anchor" href="#arg-progress"></a></dt>
-<dd><p>In <code>shift_ui()</code>, workflow presentation mode: <code>"auto"</code>,
-<code>"dynamic"</code>, <code>"log"</code>, or <code>"none"</code>.</p></dd>
-
-
-<dt id="arg-detail">detail<a class="anchor" aria-label="anchor" href="#arg-detail"></a></dt>
-<dd><p>Presentation detail level. <code>"normal"</code> shows task progress,
-<code>"detail"</code> adds selection, reuse, and fallback decisions, and <code>"debug"</code>
-also shows full URLs, paths, and low-level transfer context.</p></dd>
-
-
-<dt id="arg-motion">motion<a class="anchor" aria-label="anchor" href="#arg-motion"></a></dt>
-<dd><p>Dynamic-terminal animation policy: <code>"auto"</code>, <code>"full"</code>,
-<code>"reduced"</code>, or <code>"none"</code>. This never changes log, JSON, or workflow data.</p></dd>
-
-
-<dt id="arg-heartbeat">heartbeat<a class="anchor" aria-label="anchor" href="#arg-heartbeat"></a></dt>
-<dd><p>Minimum seconds between job-liveness updates. Durable
-writes are always throttled to at least one second.
-Use <code>progress = "log"</code> for screen readers, reduced-motion use, redirected
-output, and stable captured logs.</p></dd>
 
 
 <dt id="arg-provider">provider<a class="anchor" aria-label="anchor" href="#arg-provider"></a></dt>
@@ -712,6 +693,25 @@ every selected method and model.</p></dd>
 <dt id="arg-calibration">calibration<a class="anchor" aria-label="anchor" href="#arg-calibration"></a></dt>
 <dd><p>Alias for <code>observed_reference</code> in high-level multi-method
 workflows. It is routed only to methods that accept observational input.</p></dd>
+
+
+<dt id="arg-plan-id">plan_id<a class="anchor" aria-label="anchor" href="#arg-plan-id"></a></dt>
+<dd><p>Store extraction plan IDs for manually selected reference
+climate data.</p></dd>
+
+
+<dt id="arg-role">role<a class="anchor" aria-label="anchor" href="#arg-role"></a></dt>
+<dd><p>Semantic role of the plan-backed climate. Use
+<code>"observed_reference"</code> only for an observational extraction plan.</p></dd>
+
+
+<dt id="arg-years">years<a class="anchor" aria-label="anchor" href="#arg-years"></a></dt>
+<dd><p>Reference years used by <code>historical_reference()</code>.</p></dd>
+
+
+<dt id="arg-period">period<a class="anchor" aria-label="anchor" href="#arg-period"></a></dt>
+<dd><p>Reference period name used when constructing periods from
+<code>years</code>.</p></dd>
 
 </dl></div>
     <div id="value">

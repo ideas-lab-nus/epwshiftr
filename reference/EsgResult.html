@@ -118,7 +118,7 @@ from the three types are</p>
 identifiers.</p></dd>
 
 
-<dt><code>url</code></dt>
+    <dt><code>url</code></dt>
 <dd><p>A list of <a href="https://rdrr.io/pkg/data.table/man/data.table.html" class="external-link">data.table</a> with 3
 columns:</p><ol><li><p><code>service</code> \[<code>character</code>\]: The service types, e.g. OPENDAP,
 HTTPServer, etc.;</p></li>
@@ -129,16 +129,16 @@ URLs.</p></li>
 </ol></dd>
 
 
-<dt><code>size</code></dt>
+    <dt><code>size</code></dt>
 <dd><p>A numeric vector of file sizes in bytes.</p></dd>
 
 
-<dt><code>fields</code></dt>
+    <dt><code>fields</code></dt>
 <dd><p>A character vector indicating all fields in the results,
 preserving the order returned by the response.</p></dd>
 
 
-<dt><code>time_filter</code></dt>
+    <dt><code>time_filter</code></dt>
 <dd><p>A list describing the time range used by
 <code>$filter_time()</code>, or <code>NULL</code> if no result-level time filter
 has been recorded.</p></dd>
@@ -151,8 +151,7 @@ has been recorded.</p></dd>
 
 <div class="section">
 <h3 id="public-methods">Public methods<a class="anchor" aria-label="anchor" href="#public-methods"></a></h3>
-
-<ul><li><p><a href="#method-EsgResult-new"><code>EsgResult$new()</code></a></p></li>
+<p></p><ul><li><p><a href="#method-EsgResult-initialize"><code>EsgResult$new()</code></a></p></li>
 <li><p><a href="#method-EsgResult-to_data_table"><code>EsgResult$to_data_table()</code></a></p></li>
 <li><p><a href="#method-EsgResult-to_dt"><code>EsgResult$to_dt()</code></a></p></li>
 <li><p><a href="#method-EsgResult-count"><code>EsgResult$count()</code></a></p></li>
@@ -164,49 +163,43 @@ has been recorded.</p></dd>
 <li><p><a href="#method-EsgResult-filter"><code>EsgResult$filter()</code></a></p></li>
 <li><p><a href="#method-EsgResult-selection"><code>EsgResult$selection()</code></a></p></li>
 <li><p><a href="#method-EsgResult-clone"><code>EsgResult$clone()</code></a></p></li>
-</ul></div><p></p><hr><a id="method-EsgResult-new"></a><div class="section">
-<h3 id="method-new-">Method <code>new()</code><a class="anchor" aria-label="anchor" href="#method-new-"></a></h3>
+</ul></div><p></p><hr><a id="method-EsgResult-initialize"></a><div class="section">
+<h3 id="esgresult-new-"><code>EsgResult$new()</code><a class="anchor" aria-label="anchor" href="#esgresult-new-"></a></h3>
 <p>Create a new EsgResult object</p><div class="section">
 <h4 id="usage">Usage<a class="anchor" aria-label="anchor" href="#usage"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va"><a href="../reference/EsgResult.html">EsgResult</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span><span class="va">index_node</span>, <span class="va">params</span>, <span class="va">response</span>, context <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments">Arguments<a class="anchor" aria-label="anchor" href="#arguments"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>index_node</code></dt>
 <dd><p>The URL to the ESGF Index Node. It should be the
 same as the <code>index_node</code> for an <a href="EsgQuery.html">EsgQuery</a> object that
 collects the query results.</p></dd>
 
-
-<dt><code>params</code></dt>
+      <dt><code>params</code></dt>
 <dd><p>A list of query parameters.</p></dd>
 
-
-<dt><code>response</code></dt>
+      <dt><code>response</code></dt>
 <dd><p>The result of an query response.</p></dd>
 
-
-<dt><code>context</code></dt>
+      <dt><code>context</code></dt>
 <dd><p>Optional saved-result context. Used internally for
 result-level metadata such as recorded time filters.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns">Returns<a class="anchor" aria-label="anchor" href="#returns"></a></h4>
 <p>An <code>EsgResult</code> object.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResult-to_data_table"></a><div class="section">
-<h3 id="method-to-data-table-">Method <code>to_data_table()</code><a class="anchor" aria-label="anchor" href="#method-to-data-table-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResult-to_data_table"></a><div class="section">
+<h3 id="esgresult-to-data-table-"><code>EsgResult$to_data_table()</code><a class="anchor" aria-label="anchor" href="#esgresult-to-data-table-"></a></h3>
 <p>Convert the results into a <a href="https://rdrr.io/pkg/data.table/man/data.table.html" class="external-link">data.table</a></p><div class="section">
 <h4 id="usage-1">Usage<a class="anchor" aria-label="anchor" href="#usage-1"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResult</span><span class="op">$</span><span class="fu">to_data_table</span><span class="op">(</span>fields <span class="op">=</span> <span class="cn">NULL</span>, formatted <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-1">Arguments<a class="anchor" aria-label="anchor" href="#arguments-1"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>fields</code></dt>
 <dd><p>A non-empty character vector indicating the fields to
@@ -214,82 +207,79 @@ put into the <code>data.table</code>. If <code>NULL</code>, all fields in the qu
 result will be used. Possible field names can be retrieved
 using <code>$fields</code>. Default: <code>NULL</code>.</p></dd>
 
-
-<dt><code>formatted</code></dt>
+      <dt><code>formatted</code></dt>
 <dd><p>Whether to use formatted values for special fields,
 including <code>url</code> and <code>size</code>. Default: <code>FALSE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-1">Returns<a class="anchor" aria-label="anchor" href="#returns-1"></a></h4>
 <p>A <a href="https://rdrr.io/pkg/data.table/man/data.table.html" class="external-link">data.table</a>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResult-to_dt"></a><div class="section">
-<h3 id="method-to-dt-">Method <code>to_dt()</code><a class="anchor" aria-label="anchor" href="#method-to-dt-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResult-to_dt"></a><div class="section">
+<h3 id="esgresult-to-dt-"><code>EsgResult$to_dt()</code><a class="anchor" aria-label="anchor" href="#esgresult-to-dt-"></a></h3>
 <p>Alias of <code>$to_data_table()</code>.</p><div class="section">
 <h4 id="usage-2">Usage<a class="anchor" aria-label="anchor" href="#usage-2"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResult</span><span class="op">$</span><span class="fu">to_dt</span><span class="op">(</span><span class="va">...</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-2">Arguments<a class="anchor" aria-label="anchor" href="#arguments-2"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>...</code></dt>
 <dd><p>Arguments passed to <code>$to_data_table()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-2">Returns<a class="anchor" aria-label="anchor" href="#returns-2"></a></h4>
 <p>A <a href="https://rdrr.io/pkg/data.table/man/data.table.html" class="external-link">data.table</a>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResult-count"></a><div class="section">
-<h3 id="method-count-">Method <code>count()</code><a class="anchor" aria-label="anchor" href="#method-count-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResult-count"></a><div class="section">
+<h3 id="esgresult-count-"><code>EsgResult$count()</code><a class="anchor" aria-label="anchor" href="#esgresult-count-"></a></h3>
 <p>Count the number of matched records in current result</p><div class="section">
 <h4 id="usage-3">Usage<a class="anchor" aria-label="anchor" href="#usage-3"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResult</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-3">Returns<a class="anchor" aria-label="anchor" href="#returns-3"></a></h4>
 <p>An integer.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResult-save"></a><div class="section">
-<h3 id="method-save-">Method <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code><a class="anchor" aria-label="anchor" href="#method-save-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResult-save"></a><div class="section">
+<h3 id="esgresult-save-"><code>EsgResult$save()</code><a class="anchor" aria-label="anchor" href="#esgresult-save-"></a></h3>
 <p>Save the result into a JSON file</p>
 <p><code>$save()</code> puts main data of an <code>EsgResult</code> object into a JSON file
 which can be loaded to restore the current state of result using
 <a href="#method-EsgResult-load"><code>EsgResult$load()</code></a>.</p><div class="section">
 <h4 id="usage-4">Usage<a class="anchor" aria-label="anchor" href="#usage-4"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResult</span><span class="op">$</span><span class="fu">save</span><span class="op">(</span><span class="va">file</span>, pretty <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-3">Arguments<a class="anchor" aria-label="anchor" href="#arguments-3"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>file</code></dt>
 <dd><p>A string indicating the JSON file path to save the data
 to.</p></dd>
 
-
-<dt><code>pretty</code></dt>
+      <dt><code>pretty</code></dt>
 <dd><p>Whether to add indentation whitespace to JSON output.
 For details, please see <code><a href="https://rdrr.io/pkg/jsonlite/man/fromJSON.html" class="external-link">jsonlite::toJSON()</a></code>. Default: <code>TRUE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-4">Returns<a class="anchor" aria-label="anchor" href="#returns-4"></a></h4>
 <p>The full path of the output JSON file.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResult-load"></a><div class="section">
-<h3 id="method-load-">Method <code><a href="https://rdrr.io/r/base/load.html" class="external-link">load()</a></code><a class="anchor" aria-label="anchor" href="#method-load-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResult-load"></a><div class="section">
+<h3 id="esgresult-load-"><code>EsgResult$load()</code><a class="anchor" aria-label="anchor" href="#esgresult-load-"></a></h3>
 <p>Restore the result state from an JSON file</p>
 <p><code>$load()</code> reads data of an <code>EsgResult</code> object from a JSON file
 created using
@@ -298,9 +288,7 @@ result fields are restored as read-only active bindings. A saved
 file can only be loaded by the matching result type.</p><div class="section">
 <h4 id="usage-5">Usage<a class="anchor" aria-label="anchor" href="#usage-5"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResult</span><span class="op">$</span><span class="fu">load</span><span class="op">(</span><span class="va">file</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-4">Arguments<a class="anchor" aria-label="anchor" href="#arguments-4"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>file</code></dt>
 <dd><p>A string indicating the JSON file path to read the data
@@ -308,20 +296,19 @@ from.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-5">Returns<a class="anchor" aria-label="anchor" href="#returns-5"></a></h4>
 <p>The modified <code>EsgResult</code> object itself.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResult-query_url"></a><div class="section">
-<h3 id="method-query-url-">Method <code>query_url()</code><a class="anchor" aria-label="anchor" href="#method-query-url-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResult-query_url"></a><div class="section">
+<h3 id="esgresult-query-url-"><code>EsgResult$query_url()</code><a class="anchor" aria-label="anchor" href="#esgresult-query-url-"></a></h3>
 <p>Return the ESGF search query URL used to create this result.</p><div class="section">
 <h4 id="usage-6">Usage<a class="anchor" aria-label="anchor" href="#usage-6"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResult</span><span class="op">$</span><span class="fu">query_url</span><span class="op">(</span>pages <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"first"</span>, <span class="st">"all"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-5">Arguments<a class="anchor" aria-label="anchor" href="#arguments-5"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>pages</code></dt>
 <dd><p>Which recorded query URLs to return. <code>"first"</code> returns
@@ -330,14 +317,15 @@ URL, including pagination requests. Default: <code>"first"</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-6">Returns<a class="anchor" aria-label="anchor" href="#returns-6"></a></h4>
 <p>A named character vector of query URLs.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResult-reachable"></a><div class="section">
-<h3 id="method-reachable-">Method <code>reachable()</code><a class="anchor" aria-label="anchor" href="#method-reachable-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResult-reachable"></a><div class="section">
+<h3 id="esgresult-reachable-"><code>EsgResult$reachable()</code><a class="anchor" aria-label="anchor" href="#esgresult-reachable-"></a></h3>
 <p>Check whether result records are reachable through a service URL.</p>
 <p><code>$reachable()</code> performs a lightweight check of the selected service
 URL for each record already held in the result. It returns diagnostic
@@ -348,48 +336,43 @@ uses HEAD with a minimal Range fallback.</p><div class="section">
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResult</span><span class="op">$</span><span class="fu">reachable</span><span class="op">(</span></span>
 <span>  service <span class="op">=</span> <span class="st">"OPENDAP"</span>,</span>
 <span>  level <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"data_node"</span>, <span class="st">"url"</span><span class="op">)</span>,</span>
-<span>  probe <span class="op">=</span> <span class="cn">NULL</span></span>
+<span>  check <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-6">Arguments<a class="anchor" aria-label="anchor" href="#arguments-6"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>service</code></dt>
 <dd><p>ESGF URL service to check. Default: <code>"OPENDAP"</code>.</p></dd>
 
-
-<dt><code>level</code></dt>
+      <dt><code>level</code></dt>
 <dd><p>Check level. <code>"data_node"</code> checks the root URL of each
 data node; <code>"url"</code> checks the actual service URL for each
 record. Default: <code>"data_node"</code>.</p></dd>
 
-
-<dt><code>probe</code></dt>
-<dd><p>Optional named list of probe settings. Supported fields
+      <dt><code>check</code></dt>
+<dd><p>Optional named list of check settings. Supported fields
 are <code>timeout</code>, <code>concurrency</code>, <code>network_policy</code>,
 <code>cache_seconds</code>, and <code>cache_failures_seconds</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-7">Returns<a class="anchor" aria-label="anchor" href="#returns-7"></a></h4>
 <p>A <a href="https://rdrr.io/pkg/data.table/man/data.table.html" class="external-link">data.table</a> with columns
 <code>record_index</code>, <code>id</code>, <code>data_node</code>, <code>service</code>, <code>url</code>,
-<code>reachable</code>, <code>latency_ms</code>, <code>error</code>, <code>probe_level</code>,
-<code>probe_url</code>, and <code>probe_cached</code>.</p>
+<code>reachable</code>, <code>latency_ms</code>, <code>error</code>, <code>check_level</code>,
+<code>check_url</code>, and <code>check_cached</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResult-slice"></a><div class="section">
-<h3 id="method-slice-">Method <code>slice()</code><a class="anchor" aria-label="anchor" href="#method-slice-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResult-slice"></a><div class="section">
+<h3 id="esgresult-slice-"><code>EsgResult$slice()</code><a class="anchor" aria-label="anchor" href="#esgresult-slice-"></a></h3>
 <p>Subset result records by row, logical selector, or record ID.</p>
 <p><code>$slice()</code> filters the records already held in memory. It does not
 change the original ESGF query parameters or query URL provenance.</p><div class="section">
 <h4 id="usage-8">Usage<a class="anchor" aria-label="anchor" href="#usage-8"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResult</span><span class="op">$</span><span class="fu">slice</span><span class="op">(</span>i <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-7">Arguments<a class="anchor" aria-label="anchor" href="#arguments-7"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>i</code></dt>
 <dd><p>A positive or negative integer vector, logical vector,
@@ -398,62 +381,59 @@ empty result.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-8">Returns<a class="anchor" aria-label="anchor" href="#returns-8"></a></h4>
 <p>A new result object of the same type.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResult-filter"></a><div class="section">
-<h3 id="method-filter-">Method <code><a href="https://rdrr.io/r/stats/filter.html" class="external-link">filter()</a></code><a class="anchor" aria-label="anchor" href="#method-filter-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResult-filter"></a><div class="section">
+<h3 id="esgresult-filter-"><code>EsgResult$filter()</code><a class="anchor" aria-label="anchor" href="#esgresult-filter-"></a></h3>
 <p>Subset result records with a predicate function.</p><div class="section">
 <h4 id="usage-9">Usage<a class="anchor" aria-label="anchor" href="#usage-9"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResult</span><span class="op">$</span><span class="fu">filter</span><span class="op">(</span><span class="va">predicate</span>, formatted <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-8">Arguments<a class="anchor" aria-label="anchor" href="#arguments-8"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>predicate</code></dt>
 <dd><p>A function that accepts <code>self$to_data_table()</code> and
 returns a logical vector with one value per current record.</p></dd>
 
-
-<dt><code>formatted</code></dt>
+      <dt><code>formatted</code></dt>
 <dd><p>Whether to use formatted values when creating the
 predicate input data table. Default: <code>FALSE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-9">Returns<a class="anchor" aria-label="anchor" href="#returns-9"></a></h4>
 <p>A new result object of the same type.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResult-selection"></a><div class="section">
-<h3 id="method-selection-">Method <code>selection()</code><a class="anchor" aria-label="anchor" href="#method-selection-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResult-selection"></a><div class="section">
+<h3 id="esgresult-selection-"><code>EsgResult$selection()</code><a class="anchor" aria-label="anchor" href="#esgresult-selection-"></a></h3>
 <p>Return local selection provenance for this result.</p>
 <p><code>$selection()</code> maps current rows back to the result object that first
 recorded selection provenance. It does not record intermediate filter
 steps.</p><div class="section">
 <h4 id="usage-10">Usage<a class="anchor" aria-label="anchor" href="#usage-10"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResult</span><span class="op">$</span><span class="fu">selection</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-10">Returns<a class="anchor" aria-label="anchor" href="#returns-10"></a></h4>
 <p>A list with <code>source_count</code>, <code>source_num_found</code>, and
 <code>source_indices</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResult-clone"></a><div class="section">
-<h3 id="method-clone-">Method <code>clone()</code><a class="anchor" aria-label="anchor" href="#method-clone-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResult-clone"></a><div class="section">
+<h3 id="esgresult-clone-"><code>EsgResult$clone()</code><a class="anchor" aria-label="anchor" href="#esgresult-clone-"></a></h3>
 <p>The objects of this class are cloneable with this method.</p><div class="section">
 <h4 id="usage-11">Usage<a class="anchor" aria-label="anchor" href="#usage-11"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResult</span><span class="op">$</span><span class="fu">clone</span><span class="op">(</span>deep <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-9">Arguments<a class="anchor" aria-label="anchor" href="#arguments-9"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>deep</code></dt>
 <dd><p>Whether to make a deep clone.</p></dd>
@@ -463,6 +443,7 @@ steps.</p><div class="section">
 </div>
 
 </div>
+
 
     </div>
 

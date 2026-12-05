@@ -589,7 +589,7 @@ during precompilation because they require a reachable ESGF index node.
 The general small-file downloads and <code>verify()</code> example above
 are executed.</p>
 <div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">esgf_query</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgQuery.html">esg_query</a></span><span class="op">(</span><span class="st">"https://esgf-data.dkrz.de"</span><span class="op">)</span><span class="op">$</span></span>
+<code class="sourceCode R"><span><span class="va">dl_query</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgQuery.html">esg_query</a></span><span class="op">(</span><span class="st">"https://esgf-data.dkrz.de"</span><span class="op">)</span><span class="op">$</span></span>
 <span>    <span class="fu">activity_id</span><span class="op">(</span><span class="st">"ScenarioMIP"</span><span class="op">)</span><span class="op">$</span></span>
 <span>    <span class="fu">experiment_id</span><span class="op">(</span><span class="st">"ssp585"</span><span class="op">)</span><span class="op">$</span></span>
 <span>    <span class="fu">source_id</span><span class="op">(</span><span class="st">"MPI-ESM1-2-LR"</span><span class="op">)</span><span class="op">$</span></span>
@@ -600,7 +600,7 @@ are executed.</p>
 <span>    <span class="fu">params</span><span class="op">(</span>table_id <span class="op">=</span> <span class="st">"Amon"</span><span class="op">)</span><span class="op">$</span></span>
 <span>    <span class="fu">limit</span><span class="op">(</span><span class="fl">3L</span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">esgf_files</span> <span class="op">&lt;-</span> <span class="va">esgf_query</span><span class="op">$</span><span class="fu">collect</span><span class="op">(</span></span>
+<span><span class="va">esgf_files</span> <span class="op">&lt;-</span> <span class="va">dl_query</span><span class="op">$</span><span class="fu">collect</span><span class="op">(</span></span>
 <span>    type <span class="op">=</span> <span class="st">"File"</span>,</span>
 <span>    fields <span class="op">=</span> <span class="st">"*"</span>,</span>
 <span>    all <span class="op">=</span> <span class="cn">FALSE</span>,</span>
@@ -626,7 +626,7 @@ are executed.</p>
 <code class="sourceCode R"><span><span class="va">esgf_plan</span> <span class="op">&lt;-</span> <span class="va">esgf_files_2060</span><span class="op">$</span><span class="fu">download_plan</span><span class="op">(</span></span>
 <span>    replica <span class="op">=</span> <span class="st">"current"</span>,</span>
 <span>    service <span class="op">=</span> <span class="st">"HTTPServer"</span>,</span>
-<span>    probe <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>    check <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>    strategy <span class="op">=</span> <span class="st">"stable"</span></span>
 <span><span class="op">)</span></span>
 <span></span>
@@ -634,9 +634,9 @@ are executed.</p>
 <span>    <span class="st">"logical_file_id"</span>, <span class="st">"filename"</span>, <span class="st">"service"</span>, <span class="st">"data_node"</span>,</span>
 <span>    <span class="st">"size"</span>, <span class="st">"url"</span>, <span class="st">"checksum"</span>, <span class="st">"checksum_type"</span></span>
 <span><span class="op">)</span>, n <span class="op">=</span> <span class="fl">10L</span><span class="op">)</span></span></code></pre></div>
-<p><code>probe = FALSE</code> keeps this article fast and avoids
+<p><code>check = FALSE</code> keeps this article fast and avoids
 touching candidate URLs just to rank them. In operational runs,
-<code>probe = TRUE</code> can record latency and availability in the
+<code>check = TRUE</code> can record latency and availability in the
 downloader’s <code>download_node</code> table.</p>
 </div>
 <div class="section level2">
@@ -649,7 +649,7 @@ store catalog.</p>
 <div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">store</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgStore.html">EsgStore</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">workflow_root</span>, <span class="st">"store"</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">store_query_id</span> <span class="op">&lt;-</span> <span class="va">store</span><span class="op">$</span><span class="fu">add_query</span><span class="op">(</span></span>
-<span>    <span class="va">esgf_query</span>,</span>
+<span>    <span class="va">dl_query</span>,</span>
 <span>    label <span class="op">=</span> <span class="st">"tas-ssp585-2060-plan"</span>,</span>
 <span>    track <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span>
@@ -666,7 +666,7 @@ store catalog.</p>
 <span>    downloader <span class="op">=</span> <span class="va">store_downloader</span>,</span>
 <span>    replica <span class="op">=</span> <span class="st">"current"</span>,</span>
 <span>    service <span class="op">=</span> <span class="st">"HTTPServer"</span>,</span>
-<span>    probe <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>    check <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>    all <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>    limit <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span>
@@ -685,7 +685,7 @@ store catalog.</p>
 <span>    downloader <span class="op">=</span> <span class="va">store_downloader</span>,</span>
 <span>    replica <span class="op">=</span> <span class="st">"current"</span>,</span>
 <span>    service <span class="op">=</span> <span class="st">"HTTPServer"</span>,</span>
-<span>    probe <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>    check <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>    run <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>    progress <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span>

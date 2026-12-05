@@ -132,43 +132,43 @@ the host package; ordinary downloads do not require epwshiftr to be loaded.</p>
 <dd><p>The final data directory</p></dd>
 
 
-<dt><code>tmp_dir</code></dt>
+    <dt><code>tmp_dir</code></dt>
 <dd><p>The temporary files directory</p></dd>
 
 
-<dt><code>max_retries</code></dt>
+    <dt><code>max_retries</code></dt>
 <dd><p>Maximum number of retry attempts</p></dd>
 
 
-<dt><code>timeout</code></dt>
+    <dt><code>timeout</code></dt>
 <dd><p>Download timeout in seconds</p></dd>
 
 
-<dt><code>network_policy</code></dt>
+    <dt><code>network_policy</code></dt>
 <dd><p>Network options passed to libcurl.</p></dd>
 
 
-<dt><code>node_policy</code></dt>
+    <dt><code>node_policy</code></dt>
 <dd><p>Data-node cooldown and ranking policy.</p></dd>
 
 
-<dt><code>transfer_policy</code></dt>
+    <dt><code>transfer_policy</code></dt>
 <dd><p>Curl transfer policy.</p></dd>
 
 
-<dt><code>resource_policy</code></dt>
+    <dt><code>resource_policy</code></dt>
 <dd><p>Local resource and scheduling policy.</p></dd>
 
 
-<dt><code>n_workers</code></dt>
+    <dt><code>n_workers</code></dt>
 <dd><p>Number of parallel workers</p></dd>
 
 
-<dt><code>manifest</code></dt>
+    <dt><code>manifest</code></dt>
 <dd><p>Persistent download manifest path, or <code>NULL</code>.</p></dd>
 
 
-<dt><code>config</code></dt>
+    <dt><code>config</code></dt>
 <dd><p>Current downloader configuration as a named list. When
 <code>manifest</code> is set, the configuration is stored in the
 manifest's <code>download_config</code> table.</p></dd>
@@ -181,8 +181,7 @@ manifest's <code>download_config</code> table.</p></dd>
 
 <div class="section">
 <h3 id="public-methods">Public methods<a class="anchor" aria-label="anchor" href="#public-methods"></a></h3>
-
-<ul><li><p><a href="#method-Downloader-new"><code>Downloader$new()</code></a></p></li>
+<p></p><ul><li><p><a href="#method-Downloader-initialize"><code>Downloader$new()</code></a></p></li>
 <li><p><a href="#method-Downloader-download"><code>Downloader$download()</code></a></p></li>
 <li><p><a href="#method-Downloader-enqueue"><code>Downloader$enqueue()</code></a></p></li>
 <li><p><a href="#method-Downloader-preflight"><code>Downloader$preflight()</code></a></p></li>
@@ -203,7 +202,7 @@ manifest's <code>download_config</code> table.</p></dd>
 <li><p><a href="#method-Downloader-off"><code>Downloader$off()</code></a></p></li>
 <li><p><a href="#method-Downloader-data_nodes"><code>Downloader$data_nodes()</code></a></p></li>
 <li><p><a href="#method-Downloader-reset_data_nodes"><code>Downloader$reset_data_nodes()</code></a></p></li>
-<li><p><a href="#method-Downloader-record_probes"><code>Downloader$record_probes()</code></a></p></li>
+<li><p><a href="#method-Downloader-record_checks"><code>Downloader$record_checks()</code></a></p></li>
 <li><p><a href="#method-Downloader-retry"><code>Downloader$retry()</code></a></p></li>
 <li><p><a href="#method-Downloader-cancel"><code>Downloader$cancel()</code></a></p></li>
 <li><p><a href="#method-Downloader-resume"><code>Downloader$resume()</code></a></p></li>
@@ -217,8 +216,8 @@ manifest's <code>download_config</code> table.</p></dd>
 <li><p><a href="#method-Downloader-verify_checksum"><code>Downloader$verify_checksum()</code></a></p></li>
 <li><p><a href="#method-Downloader-print"><code>Downloader$print()</code></a></p></li>
 <li><p><a href="#method-Downloader-clone"><code>Downloader$clone()</code></a></p></li>
-</ul></div><p></p><hr><a id="method-Downloader-new"></a><div class="section">
-<h3 id="method-new-">Method <code>new()</code><a class="anchor" aria-label="anchor" href="#method-new-"></a></h3>
+</ul></div><p></p><hr><a id="method-Downloader-initialize"></a><div class="section">
+<h3 id="downloader-new-"><code>Downloader$new()</code><a class="anchor" aria-label="anchor" href="#downloader-new-"></a></h3>
 <p>Create a new Downloader object</p><div class="section">
 <h4 id="usage">Usage<a class="anchor" aria-label="anchor" href="#usage"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va"><a href="../reference/Downloader.html">Downloader</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span></span>
@@ -237,114 +236,95 @@ manifest's <code>download_config</code> table.</p></dd>
 <span>  resource_policy <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  manifest <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments">Arguments<a class="anchor" aria-label="anchor" href="#arguments"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>dest</code></dt>
 <dd><p>A string specifying the directory for final
 downloaded files. If <code>NULL</code>, uses a temporary directory. Default: <code>NULL</code>.</p></dd>
 
-
-<dt><code>temp</code></dt>
+      <dt><code>temp</code></dt>
 <dd><p>A string specifying the directory for temporary files
 (.part, .done). If <code>NULL</code>, uses <code>dest/.tmp</code>. Should ideally
 be on the same filesystem as <code>dest</code> for atomic rename
 operations. Default: <code>NULL</code>.</p></dd>
 
-
-<dt><code>retries</code></dt>
+      <dt><code>retries</code></dt>
 <dd><p>A positive integer specifying the maximum number of
 retry attempts for failed downloads. Default: <code>3L</code>.</p></dd>
 
-
-<dt><code>timeout</code></dt>
+      <dt><code>timeout</code></dt>
 <dd><p>A positive integer specifying the timeout in seconds for
 each download. Default: <code>3600L</code> (1 hour).</p></dd>
 
-
-<dt><code>ssl_verifypeer</code></dt>
+      <dt><code>ssl_verifypeer</code></dt>
 <dd><p>Whether to verify HTTPS certificates. Default:
 <code>TRUE</code>.</p></dd>
 
-
-<dt><code>proxy</code></dt>
+      <dt><code>proxy</code></dt>
 <dd><p>Optional proxy URL passed to libcurl. Default: <code>NULL</code>.</p></dd>
 
-
-<dt><code>connect_timeout</code></dt>
+      <dt><code>connect_timeout</code></dt>
 <dd><p>Optional connection timeout in seconds passed
 to libcurl. Default: <code>NULL</code>.</p></dd>
 
-
-<dt><code>useragent</code></dt>
+      <dt><code>useragent</code></dt>
 <dd><p>Optional HTTP user agent passed to libcurl.
 Default: <code>NULL</code>.</p></dd>
 
-
-<dt><code>cleanup</code></dt>
+      <dt><code>cleanup</code></dt>
 <dd><p>A logical value specifying whether to automatically clean up failed temporary
 files. Default: <code>TRUE</code>.</p></dd>
 
-
-<dt><code>n_workers</code></dt>
+      <dt><code>n_workers</code></dt>
 <dd><p>A non-negative integer specifying the number of parallel workers
 for async downloads. If <code>0</code>, async downloads will fallback to synchronous mode.
 Default: <code>4L</code>.</p></dd>
 
-
-<dt><code>node_policy</code></dt>
+      <dt><code>node_policy</code></dt>
 <dd><p>A list controlling historical data-node cooldown
 and ranking. Missing fields use conservative defaults.</p></dd>
 
-
-<dt><code>transfer_policy</code></dt>
+      <dt><code>transfer_policy</code></dt>
 <dd><p>A list controlling curl transfer options and
 optional experimental Range-piece downloads. Supported curl
 fields are <code>chunk_size</code>, <code>bandwidth_limit</code>, <code>low_speed_limit</code>,
 and <code>low_speed_time</code>. Range fields are <code>range_mode</code>
 (<code>"off"</code>, <code>"single"</code>, <code>"multi"</code>, or <code>"auto"</code>), <code>piece_size</code>,
 <code>piece_concurrency</code>, <code>max_sources</code>,
-<code>require_checksum_for_multisource</code>, and <code>range_probe_timeout</code>.
+<code>require_checksum_for_multisource</code>, and <code>range_check_timeout</code>.
 The default <code>range_mode = "off"</code> keeps the existing streaming
 download behavior.</p></dd>
 
-
-<dt><code>resource_policy</code></dt>
+      <dt><code>resource_policy</code></dt>
 <dd><p>A list controlling local resource checks and
 scheduling. Supported fields are <code>host_concurrency</code>,
 <code>disk_preflight</code>, and <code>min_free_space</code>.</p></dd>
 
-
-<dt><code>manifest</code></dt>
+      <dt><code>manifest</code></dt>
 <dd><p>Optional DuckDB manifest path for persistent
 sessions, tasks, candidate URLs, and events. If <code>NULL</code>, only
 the single-file shortcut API is available. Default: <code>NULL</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns">Returns<a class="anchor" aria-label="anchor" href="#returns"></a></h4>
 <p>An <code>Downloader</code> object.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples">Examples<a class="anchor" aria-label="anchor" href="#examples"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-dl &lt;- Downloader$new()
-dl &lt;- Downloader$new(dest = "~/data")
-dl &lt;- Downloader$new(
-    dest = "~/data",
-    temp = "~/data/.tmp",
-    n_workers = 8
-)
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">dl</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/Downloader.html">Downloader</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="va">dl</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/Downloader.html">Downloader</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>dest <span class="op">=</span> <span class="st">"~/data"</span><span class="op">)</span></span>
+<span><span class="va">dl</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/Downloader.html">Downloader</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span></span>
+<span>    dest <span class="op">=</span> <span class="st">"~/data"</span>,</span>
+<span>    temp <span class="op">=</span> <span class="st">"~/data/.tmp"</span>,</span>
+<span>    n_workers <span class="op">=</span> <span class="fl">8</span></span>
+<span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-Downloader-download"></a><div class="section">
-<h3 id="method-download-">Method <code>download()</code><a class="anchor" aria-label="anchor" href="#method-download-"></a></h3>
+<p></p><hr><a id="method-Downloader-download"></a><div class="section">
+<h3 id="downloader-download-"><code>Downloader$download()</code><a class="anchor" aria-label="anchor" href="#downloader-download-"></a></h3>
 <p>Download a single file with state management and resume support</p><div class="section">
 <h4 id="usage-1">Usage<a class="anchor" aria-label="anchor" href="#usage-1"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">download</span><span class="op">(</span></span>
@@ -359,114 +339,97 @@ dl &lt;- Downloader$new(
 <span>  block <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  .tmp_id <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-1">Arguments<a class="anchor" aria-label="anchor" href="#arguments-1"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>url</code></dt>
 <dd><p>A string specifying the URL to download from.</p></dd>
 
-
-<dt><code>filename</code></dt>
+      <dt><code>filename</code></dt>
 <dd><p>A string specifying the filename for the downloaded file. If <code>NULL</code>, uses
 filename from URL. Default: <code>NULL</code>.</p></dd>
 
-
-<dt><code>subdir</code></dt>
+      <dt><code>subdir</code></dt>
 <dd><p>A string specifying the subdirectory within <code>dest</code> to save file.
 Default: <code>NULL</code> (save directly in <code>dest</code>).</p></dd>
 
-
-<dt><code>progress</code></dt>
+      <dt><code>progress</code></dt>
 <dd><p>A logical value specifying whether to show progress bar. Default: <code>TRUE</code>.</p></dd>
 
-
-<dt><code>overwrite</code></dt>
+      <dt><code>overwrite</code></dt>
 <dd><p>A logical value specifying whether to overwrite existing file. Default: <code>FALSE</code>.</p></dd>
 
-
-<dt><code>checksum</code></dt>
+      <dt><code>checksum</code></dt>
 <dd><p>A string specifying the expected checksum for verification. If provided,
 enables incremental checksum calculation. Default: <code>NULL</code>.</p></dd>
 
-
-<dt><code>checksum_type</code></dt>
+      <dt><code>checksum_type</code></dt>
 <dd><p>A string specifying the checksum type ("sha256" or "md5"). Default: <code>"sha256"</code>.</p></dd>
 
-
-<dt><code>resume</code></dt>
+      <dt><code>resume</code></dt>
 <dd><p>A logical value specifying whether to resume interrupted downloads.
 Default: <code>TRUE</code>.</p></dd>
 
-
-<dt><code>block</code></dt>
+      <dt><code>block</code></dt>
 <dd><p>A logical value specifying whether to block until download completes.
 If <code>FALSE</code>, downloads asynchronously in background. Default: <code>TRUE</code>.</p></dd>
 
-
-<dt><code>.tmp_id</code></dt>
+      <dt><code>.tmp_id</code></dt>
 <dd><p>Internal temporary file ID used by persistent
 download tasks. Default: <code>NULL</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-1">Returns<a class="anchor" aria-label="anchor" href="#returns-1"></a></h4>
 <p>If <code>block = TRUE</code>, returns the path to the downloaded file.
 If <code>block = FALSE</code>, returns a task ID for tracking the download.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-1">Examples<a class="anchor" aria-label="anchor" href="#examples-1"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-# Blocking download
-path &lt;- dl$download(url = "https://example.com/data.nc")
-
-# Async download
-task_id &lt;- dl$download(
-    url = "https://example.com/data.nc",
-    block = FALSE
-)
-dl$wait_for_tasks(task_id)
-
-# Multiple files (async batch)
-urls &lt;- c("https://example.com/file1.nc", "https://example.com/file2.nc")
-task_ids &lt;- sapply(urls, function(url) {
-    dl$download(url = url, block = FALSE)
-})
-results &lt;- dl$wait_for_tasks(task_ids)
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="co"># Blocking download</span></span>
+<span><span class="va">path</span> <span class="op">&lt;-</span> <span class="va">dl</span><span class="op">$</span><span class="fu">download</span><span class="op">(</span>url <span class="op">=</span> <span class="st">"https://example.com/data.nc"</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># Async download</span></span>
+<span><span class="va">task_id</span> <span class="op">&lt;-</span> <span class="va">dl</span><span class="op">$</span><span class="fu">download</span><span class="op">(</span></span>
+<span>    url <span class="op">=</span> <span class="st">"https://example.com/data.nc"</span>,</span>
+<span>    block <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span><span class="op">)</span></span>
+<span><span class="va">dl</span><span class="op">$</span><span class="fu">wait_for_tasks</span><span class="op">(</span><span class="va">task_id</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># Multiple files (async batch)</span></span>
+<span><span class="va">urls</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"https://example.com/file1.nc"</span>, <span class="st">"https://example.com/file2.nc"</span><span class="op">)</span></span>
+<span><span class="va">task_ids</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">sapply</a></span><span class="op">(</span><span class="va">urls</span>, <span class="kw">function</span><span class="op">(</span><span class="va">url</span><span class="op">)</span> <span class="op">{</span></span>
+<span>    <span class="va">dl</span><span class="op">$</span><span class="fu">download</span><span class="op">(</span>url <span class="op">=</span> <span class="va">url</span>, block <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+<span><span class="op">}</span><span class="op">)</span></span>
+<span><span class="va">results</span> <span class="op">&lt;-</span> <span class="va">dl</span><span class="op">$</span><span class="fu">wait_for_tasks</span><span class="op">(</span><span class="va">task_ids</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-Downloader-enqueue"></a><div class="section">
-<h3 id="method-enqueue-">Method <code>enqueue()</code><a class="anchor" aria-label="anchor" href="#method-enqueue-"></a></h3>
+<p></p><hr><a id="method-Downloader-enqueue"></a><div class="section">
+<h3 id="downloader-enqueue-"><code>Downloader$enqueue()</code><a class="anchor" aria-label="anchor" href="#downloader-enqueue-"></a></h3>
 <p>Add a download plan to the persistent manifest.</p><div class="section">
 <h4 id="usage-2">Usage<a class="anchor" aria-label="anchor" href="#usage-2"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">enqueue</span><span class="op">(</span><span class="va">plan</span>, session_label <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-2">Arguments<a class="anchor" aria-label="anchor" href="#arguments-2"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>plan</code></dt>
 <dd><p>A data frame with at least <code>logical_file_id</code>, <code>filename</code>,
 and <code>url</code> columns.</p></dd>
 
-
-<dt><code>session_label</code></dt>
+      <dt><code>session_label</code></dt>
 <dd><p>Optional label for this download session.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-2">Returns<a class="anchor" aria-label="anchor" href="#returns-2"></a></h4>
 <p>The created session ID.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-preflight"></a><div class="section">
-<h3 id="method-preflight-">Method <code>preflight()</code><a class="anchor" aria-label="anchor" href="#method-preflight-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-preflight"></a><div class="section">
+<h3 id="downloader-preflight-"><code>Downloader$preflight()</code><a class="anchor" aria-label="anchor" href="#downloader-preflight-"></a></h3>
 <p>Check local resource requirements before downloading.</p><div class="section">
 <h4 id="usage-3">Usage<a class="anchor" aria-label="anchor" href="#usage-3"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">preflight</span><span class="op">(</span></span>
@@ -475,37 +438,33 @@ and <code>url</code> columns.</p></dd>
 <span>  task_id <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  overwrite <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-3">Arguments<a class="anchor" aria-label="anchor" href="#arguments-3"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>plan</code></dt>
 <dd><p>Optional download plan. If supplied, preflight is
 calculated without writing to the persistent manifest.</p></dd>
 
-
-<dt><code>session_id</code></dt>
+      <dt><code>session_id</code></dt>
 <dd><p>Optional persistent session ID.</p></dd>
 
-
-<dt><code>task_id</code></dt>
+      <dt><code>task_id</code></dt>
 <dd><p>Optional persistent task ID vector.</p></dd>
 
-
-<dt><code>overwrite</code></dt>
+      <dt><code>overwrite</code></dt>
 <dd><p>Whether existing final files would be overwritten.
 Default: <code>FALSE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-3">Returns<a class="anchor" aria-label="anchor" href="#returns-3"></a></h4>
 <p>A one-row data frame with byte and disk-space summary.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-run"></a><div class="section">
-<h3 id="method-run-">Method <code>run()</code><a class="anchor" aria-label="anchor" href="#method-run-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-run"></a><div class="section">
+<h3 id="downloader-run-"><code>Downloader$run()</code><a class="anchor" aria-label="anchor" href="#downloader-run-"></a></h3>
 <p>Run queued persistent download tasks.</p><div class="section">
 <h4 id="usage-4">Usage<a class="anchor" aria-label="anchor" href="#usage-4"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">run</span><span class="op">(</span></span>
@@ -516,46 +475,40 @@ Default: <code>FALSE</code>.</p></dd>
 <span>  overwrite <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  resume <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-4">Arguments<a class="anchor" aria-label="anchor" href="#arguments-4"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>session_id</code></dt>
 <dd><p>Optional session ID.</p></dd>
 
-
-<dt><code>task_id</code></dt>
+      <dt><code>task_id</code></dt>
 <dd><p>Optional task ID vector.</p></dd>
 
-
-<dt><code>block</code></dt>
+      <dt><code>block</code></dt>
 <dd><p>Whether to block until completion. If <code>FALSE</code>, creates
 a detached background job via <code>$start()</code>.</p></dd>
 
-
-<dt><code>progress</code></dt>
+      <dt><code>progress</code></dt>
 <dd><p>Whether to show per-file progress.</p></dd>
 
-
-<dt><code>overwrite</code></dt>
+      <dt><code>overwrite</code></dt>
 <dd><p>Whether to overwrite existing final files.</p></dd>
 
-
-<dt><code>resume</code></dt>
+      <dt><code>resume</code></dt>
 <dd><p>Whether to resume <code>.part</code> files.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-4">Returns<a class="anchor" aria-label="anchor" href="#returns-4"></a></h4>
 <p>If <code>block = TRUE</code>, a data frame of selected task records
 after the run. If <code>block = FALSE</code>, a one-row background job
 record.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-start"></a><div class="section">
-<h3 id="method-start-">Method <code><a href="https://rdrr.io/r/stats/start.html" class="external-link">start()</a></code><a class="anchor" aria-label="anchor" href="#method-start-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-start"></a><div class="section">
+<h3 id="downloader-start-"><code>Downloader$start()</code><a class="anchor" aria-label="anchor" href="#downloader-start-"></a></h3>
 <p>Start a persistent download session in the background.</p><div class="section">
 <h4 id="usage-5">Usage<a class="anchor" aria-label="anchor" href="#usage-5"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">start</span><span class="op">(</span></span>
@@ -566,51 +519,43 @@ record.</p>
 <span>  mode <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"process"</span>, <span class="st">"daemon"</span><span class="op">)</span>,</span>
 <span>  store_path <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-5">Arguments<a class="anchor" aria-label="anchor" href="#arguments-5"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>session_id</code></dt>
 <dd><p>Optional session ID.</p></dd>
 
-
-<dt><code>task_id</code></dt>
+      <dt><code>task_id</code></dt>
 <dd><p>Optional task ID vector.</p></dd>
 
-
-<dt><code>overwrite</code></dt>
+      <dt><code>overwrite</code></dt>
 <dd><p>Whether to overwrite existing final files.</p></dd>
 
-
-<dt><code>resume</code></dt>
+      <dt><code>resume</code></dt>
 <dd><p>Whether to resume <code>.part</code> files.</p></dd>
 
-
-<dt><code>mode</code></dt>
+      <dt><code>mode</code></dt>
 <dd><p>Background execution mode. <code>"process"</code> starts a detached
 <code>Rscript</code>; <code>"daemon"</code> submits the job to a running downloader
 daemon.</p></dd>
 
-
-<dt><code>store_path</code></dt>
+      <dt><code>store_path</code></dt>
 <dd><p>Optional <a href="EsgStore.html">EsgStore</a> path to sync after completion.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-5">Returns<a class="anchor" aria-label="anchor" href="#returns-5"></a></h4>
 <p>A one-row data frame describing the background job.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-jobs"></a><div class="section">
-<h3 id="method-jobs-">Method <code>jobs()</code><a class="anchor" aria-label="anchor" href="#method-jobs-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-jobs"></a><div class="section">
+<h3 id="downloader-jobs-"><code>Downloader$jobs()</code><a class="anchor" aria-label="anchor" href="#downloader-jobs-"></a></h3>
 <p>List downloader background jobs.</p><div class="section">
 <h4 id="usage-6">Usage<a class="anchor" aria-label="anchor" href="#usage-6"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">jobs</span><span class="op">(</span>status <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-6">Arguments<a class="anchor" aria-label="anchor" href="#arguments-6"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>status</code></dt>
 <dd><p>Optional job status filter.</p></dd>
@@ -619,14 +564,14 @@ daemon.</p></dd>
 </dl><p></p></div>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-job_status"></a><div class="section">
-<h3 id="method-job-status-">Method <code>job_status()</code><a class="anchor" aria-label="anchor" href="#method-job-status-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-job_status"></a><div class="section">
+<h3 id="downloader-job-status-"><code>Downloader$job_status()</code><a class="anchor" aria-label="anchor" href="#downloader-job-status-"></a></h3>
 <p>Return downloader background job status.</p><div class="section">
 <h4 id="usage-7">Usage<a class="anchor" aria-label="anchor" href="#usage-7"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">job_status</span><span class="op">(</span>job_id <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-7">Arguments<a class="anchor" aria-label="anchor" href="#arguments-7"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>job_id</code></dt>
 <dd><p>Optional job ID filter.</p></dd>
@@ -635,87 +580,84 @@ daemon.</p></dd>
 </dl><p></p></div>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-job_logs"></a><div class="section">
-<h3 id="method-job-logs-">Method <code>job_logs()</code><a class="anchor" aria-label="anchor" href="#method-job-logs-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-job_logs"></a><div class="section">
+<h3 id="downloader-job-logs-"><code>Downloader$job_logs()</code><a class="anchor" aria-label="anchor" href="#downloader-job-logs-"></a></h3>
 <p>Return downloader background job log lines.</p><div class="section">
 <h4 id="usage-8">Usage<a class="anchor" aria-label="anchor" href="#usage-8"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">job_logs</span><span class="op">(</span><span class="va">job_id</span>, tail <span class="op">=</span> <span class="fl">100L</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-8">Arguments<a class="anchor" aria-label="anchor" href="#arguments-8"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>job_id</code></dt>
 <dd><p>Job ID.</p></dd>
 
-
-<dt><code>tail</code></dt>
+      <dt><code>tail</code></dt>
 <dd><p>Number of trailing lines to return.</p></dd>
 
 
 </dl><p></p></div>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-stop_job"></a><div class="section">
-<h3 id="method-stop-job-">Method <code>stop_job()</code><a class="anchor" aria-label="anchor" href="#method-stop-job-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-stop_job"></a><div class="section">
+<h3 id="downloader-stop-job-"><code>Downloader$stop_job()</code><a class="anchor" aria-label="anchor" href="#downloader-stop-job-"></a></h3>
 <p>Request cancellation of a background downloader job.</p><div class="section">
 <h4 id="usage-9">Usage<a class="anchor" aria-label="anchor" href="#usage-9"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">stop_job</span><span class="op">(</span><span class="va">job_id</span>, force <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-9">Arguments<a class="anchor" aria-label="anchor" href="#arguments-9"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>job_id</code></dt>
 <dd><p>Job ID.</p></dd>
 
-
-<dt><code>force</code></dt>
+      <dt><code>force</code></dt>
 <dd><p>Whether to kill the recorded process immediately.</p></dd>
 
 
 </dl><p></p></div>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-daemon_start"></a><div class="section">
-<h3 id="method-daemon-start-">Method <code>daemon_start()</code><a class="anchor" aria-label="anchor" href="#method-daemon-start-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-daemon_start"></a><div class="section">
+<h3 id="downloader-daemon-start-"><code>Downloader$daemon_start()</code><a class="anchor" aria-label="anchor" href="#downloader-daemon-start-"></a></h3>
 <p>Start a persistent downloader daemon.</p><div class="section">
 <h4 id="usage-10">Usage<a class="anchor" aria-label="anchor" href="#usage-10"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">daemon_start</span><span class="op">(</span>port <span class="op">=</span> <span class="cn">NULL</span>, heartbeat_interval <span class="op">=</span> <span class="fl">5</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-10">Arguments<a class="anchor" aria-label="anchor" href="#arguments-10"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>port</code></dt>
 <dd><p>Optional localhost TCP port. If <code>NULL</code>, a random high
 port is chosen.</p></dd>
 
-
-<dt><code>heartbeat_interval</code></dt>
+      <dt><code>heartbeat_interval</code></dt>
 <dd><p>Seconds between daemon heartbeat checks.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-6">Returns<a class="anchor" aria-label="anchor" href="#returns-6"></a></h4>
 <p>A one-row data frame describing the daemon.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-daemon_status"></a><div class="section">
-<h3 id="method-daemon-status-">Method <code>daemon_status()</code><a class="anchor" aria-label="anchor" href="#method-daemon-status-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-daemon_status"></a><div class="section">
+<h3 id="downloader-daemon-status-"><code>Downloader$daemon_status()</code><a class="anchor" aria-label="anchor" href="#downloader-daemon-status-"></a></h3>
 <p>Return downloader daemon status records.</p><div class="section">
 <h4 id="usage-11">Usage<a class="anchor" aria-label="anchor" href="#usage-11"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">daemon_status</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-Downloader-daemon_stop"></a><div class="section">
-<h3 id="method-daemon-stop-">Method <code>daemon_stop()</code><a class="anchor" aria-label="anchor" href="#method-daemon-stop-"></a></h3>
+<p></p><hr><a id="method-Downloader-daemon_stop"></a><div class="section">
+<h3 id="downloader-daemon-stop-"><code>Downloader$daemon_stop()</code><a class="anchor" aria-label="anchor" href="#downloader-daemon-stop-"></a></h3>
 <p>Request the running downloader daemon to stop.</p><div class="section">
 <h4 id="usage-12">Usage<a class="anchor" aria-label="anchor" href="#usage-12"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">daemon_stop</span><span class="op">(</span>force <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-11">Arguments<a class="anchor" aria-label="anchor" href="#arguments-11"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>force</code></dt>
 <dd><p>Whether to kill the daemon process immediately.</p></dd>
@@ -724,208 +666,195 @@ port is chosen.</p></dd>
 </dl><p></p></div>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-sessions"></a><div class="section">
-<h3 id="method-sessions-">Method <code>sessions()</code><a class="anchor" aria-label="anchor" href="#method-sessions-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-sessions"></a><div class="section">
+<h3 id="downloader-sessions-"><code>Downloader$sessions()</code><a class="anchor" aria-label="anchor" href="#downloader-sessions-"></a></h3>
 <p>List persistent download sessions.</p><div class="section">
 <h4 id="usage-13">Usage<a class="anchor" aria-label="anchor" href="#usage-13"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">sessions</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-Downloader-tasks"></a><div class="section">
-<h3 id="method-tasks-">Method <code>tasks()</code><a class="anchor" aria-label="anchor" href="#method-tasks-"></a></h3>
+<p></p><hr><a id="method-Downloader-tasks"></a><div class="section">
+<h3 id="downloader-tasks-"><code>Downloader$tasks()</code><a class="anchor" aria-label="anchor" href="#downloader-tasks-"></a></h3>
 <p>List persistent download tasks.</p><div class="section">
 <h4 id="usage-14">Usage<a class="anchor" aria-label="anchor" href="#usage-14"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">tasks</span><span class="op">(</span>session_id <span class="op">=</span> <span class="cn">NULL</span>, job_id <span class="op">=</span> <span class="cn">NULL</span>, status <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-12">Arguments<a class="anchor" aria-label="anchor" href="#arguments-12"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>session_id</code></dt>
 <dd><p>Optional session ID.</p></dd>
 
-
-<dt><code>job_id</code></dt>
+      <dt><code>job_id</code></dt>
 <dd><p>Optional background job ID.</p></dd>
 
-
-<dt><code>status</code></dt>
+      <dt><code>status</code></dt>
 <dd><p>Optional task status filter.</p></dd>
 
 
 </dl><p></p></div>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-status"></a><div class="section">
-<h3 id="method-status-">Method <code>status()</code><a class="anchor" aria-label="anchor" href="#method-status-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-status"></a><div class="section">
+<h3 id="downloader-status-"><code>Downloader$status()</code><a class="anchor" aria-label="anchor" href="#downloader-status-"></a></h3>
 <p>Return persistent download task status.</p><div class="section">
 <h4 id="usage-15">Usage<a class="anchor" aria-label="anchor" href="#usage-15"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">status</span><span class="op">(</span>session_id <span class="op">=</span> <span class="cn">NULL</span>, job_id <span class="op">=</span> <span class="cn">NULL</span>, task_id <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-13">Arguments<a class="anchor" aria-label="anchor" href="#arguments-13"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>session_id</code></dt>
 <dd><p>Optional session ID.</p></dd>
 
-
-<dt><code>job_id</code></dt>
+      <dt><code>job_id</code></dt>
 <dd><p>Optional background job ID.</p></dd>
 
-
-<dt><code>task_id</code></dt>
+      <dt><code>task_id</code></dt>
 <dd><p>Optional task ID vector.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-7">Returns<a class="anchor" aria-label="anchor" href="#returns-7"></a></h4>
 <p>A data frame of matching task records.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-events"></a><div class="section">
-<h3 id="method-events-">Method <code>events()</code><a class="anchor" aria-label="anchor" href="#method-events-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-events"></a><div class="section">
+<h3 id="downloader-events-"><code>Downloader$events()</code><a class="anchor" aria-label="anchor" href="#downloader-events-"></a></h3>
 <p>Return persistent downloader event logs.</p><div class="section">
 <h4 id="usage-16">Usage<a class="anchor" aria-label="anchor" href="#usage-16"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">events</span><span class="op">(</span>session_id <span class="op">=</span> <span class="cn">NULL</span>, job_id <span class="op">=</span> <span class="cn">NULL</span>, task_id <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-14">Arguments<a class="anchor" aria-label="anchor" href="#arguments-14"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>session_id</code></dt>
 <dd><p>Optional session ID.</p></dd>
 
-
-<dt><code>job_id</code></dt>
+      <dt><code>job_id</code></dt>
 <dd><p>Optional background job ID.</p></dd>
 
-
-<dt><code>task_id</code></dt>
+      <dt><code>task_id</code></dt>
 <dd><p>Optional task ID vector.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-8">Returns<a class="anchor" aria-label="anchor" href="#returns-8"></a></h4>
 <p>A data frame of event records.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-on"></a><div class="section">
-<h3 id="method-on-">Method <code>on()</code><a class="anchor" aria-label="anchor" href="#method-on-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-on"></a><div class="section">
+<h3 id="downloader-on-"><code>Downloader$on()</code><a class="anchor" aria-label="anchor" href="#downloader-on-"></a></h3>
 <p>Register an in-session downloader event callback.</p><div class="section">
 <h4 id="usage-17">Usage<a class="anchor" aria-label="anchor" href="#usage-17"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">on</span><span class="op">(</span><span class="va">event</span>, <span class="va">fun</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-15">Arguments<a class="anchor" aria-label="anchor" href="#arguments-15"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>event</code></dt>
 <dd><p>Event name.</p></dd>
 
-
-<dt><code>fun</code></dt>
+      <dt><code>fun</code></dt>
 <dd><p>Callback function called with <code>(event, downloader)</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-9">Returns<a class="anchor" aria-label="anchor" href="#returns-9"></a></h4>
 <p>A callback token for <code>$off()</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-off"></a><div class="section">
-<h3 id="method-off-">Method <code>off()</code><a class="anchor" aria-label="anchor" href="#method-off-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-off"></a><div class="section">
+<h3 id="downloader-off-"><code>Downloader$off()</code><a class="anchor" aria-label="anchor" href="#downloader-off-"></a></h3>
 <p>Remove a downloader event callback.</p><div class="section">
 <h4 id="usage-18">Usage<a class="anchor" aria-label="anchor" href="#usage-18"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">off</span><span class="op">(</span><span class="va">token</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-16">Arguments<a class="anchor" aria-label="anchor" href="#arguments-16"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>token</code></dt>
 <dd><p>Callback token returned by <code>$on()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-10">Returns<a class="anchor" aria-label="anchor" href="#returns-10"></a></h4>
 <p><code>TRUE</code> when a callback was removed.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-data_nodes"></a><div class="section">
-<h3 id="method-data-nodes-">Method <code>data_nodes()</code><a class="anchor" aria-label="anchor" href="#method-data-nodes-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-data_nodes"></a><div class="section">
+<h3 id="downloader-data-nodes-"><code>Downloader$data_nodes()</code><a class="anchor" aria-label="anchor" href="#downloader-data-nodes-"></a></h3>
 <p>Return historical data node download performance.</p><div class="section">
 <h4 id="usage-19">Usage<a class="anchor" aria-label="anchor" href="#usage-19"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">data_nodes</span><span class="op">(</span>service <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-17">Arguments<a class="anchor" aria-label="anchor" href="#arguments-17"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>service</code></dt>
 <dd><p>Optional ESGF service filter.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-11">Returns<a class="anchor" aria-label="anchor" href="#returns-11"></a></h4>
 <p>A data frame of data node performance records.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-reset_data_nodes"></a><div class="section">
-<h3 id="method-reset-data-nodes-">Method <code>reset_data_nodes()</code><a class="anchor" aria-label="anchor" href="#method-reset-data-nodes-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-reset_data_nodes"></a><div class="section">
+<h3 id="downloader-reset-data-nodes-"><code>Downloader$reset_data_nodes()</code><a class="anchor" aria-label="anchor" href="#downloader-reset-data-nodes-"></a></h3>
 <p>Reset historical data-node health records.</p><div class="section">
 <h4 id="usage-20">Usage<a class="anchor" aria-label="anchor" href="#usage-20"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">reset_data_nodes</span><span class="op">(</span>data_node <span class="op">=</span> <span class="cn">NULL</span>, service <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-18">Arguments<a class="anchor" aria-label="anchor" href="#arguments-18"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>data_node</code></dt>
 <dd><p>Optional data-node host to reset.</p></dd>
 
-
-<dt><code>service</code></dt>
+      <dt><code>service</code></dt>
 <dd><p>Optional ESGF service filter.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-12">Returns<a class="anchor" aria-label="anchor" href="#returns-12"></a></h4>
 <p>The remaining data-node records.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-record_probes"></a><div class="section">
-<h3 id="method-record-probes-">Method <code>record_probes()</code><a class="anchor" aria-label="anchor" href="#method-record-probes-"></a></h3>
-<p>Record URL probe outcomes from a download plan into node history.</p><div class="section">
-<h4 id="usage-21">Usage<a class="anchor" aria-label="anchor" href="#usage-21"></a></h4>
-<p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">record_probes</span><span class="op">(</span><span class="va">plan</span>, probed <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
-<div class="section">
+<p></p><hr><a id="method-Downloader-record_checks"></a><div class="section">
+<h3 id="downloader-record-checks-"><code>Downloader$record_checks()</code><a class="anchor" aria-label="anchor" href="#downloader-record-checks-"></a></h3>
+<p>Record URL check outcomes from a download plan into node history.</p><div class="section">
+<h4 id="usage-21">Usage<a class="anchor" aria-label="anchor" href="#usage-21"></a></h4>
+<p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">record_checks</span><span class="op">(</span><span class="va">plan</span>, checked <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><p></p></div>
+</div><p></p><div class="section">
 <h4 id="arguments-19">Arguments<a class="anchor" aria-label="anchor" href="#arguments-19"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>plan</code></dt>
 <dd><p>A download plan returned by <code>$download_plan()</code>.</p></dd>
 
-
-<dt><code>probed</code></dt>
-<dd><p>Whether <code>probe = TRUE</code> was used to create the plan.</p></dd>
+      <dt><code>checked</code></dt>
+<dd><p>Whether <code>check = TRUE</code> was used to create the plan.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-13">Returns<a class="anchor" aria-label="anchor" href="#returns-13"></a></h4>
 <p>The current data-node records.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-retry"></a><div class="section">
-<h3 id="method-retry-">Method <code>retry()</code><a class="anchor" aria-label="anchor" href="#method-retry-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-retry"></a><div class="section">
+<h3 id="downloader-retry-"><code>Downloader$retry()</code><a class="anchor" aria-label="anchor" href="#downloader-retry-"></a></h3>
 <p>Requeue failed or cancelled persistent tasks.</p><div class="section">
 <h4 id="usage-22">Usage<a class="anchor" aria-label="anchor" href="#usage-22"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">retry</span><span class="op">(</span></span>
@@ -933,32 +862,29 @@ port is chosen.</p></dd>
 <span>  task_id <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  status <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"error"</span>, <span class="st">"cancelled"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-20">Arguments<a class="anchor" aria-label="anchor" href="#arguments-20"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>session_id</code></dt>
 <dd><p>Optional session ID.</p></dd>
 
-
-<dt><code>task_id</code></dt>
+      <dt><code>task_id</code></dt>
 <dd><p>Optional task ID vector.</p></dd>
 
-
-<dt><code>status</code></dt>
+      <dt><code>status</code></dt>
 <dd><p>Task statuses to requeue. Default:
 <code>c("error", "cancelled")</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-14">Returns<a class="anchor" aria-label="anchor" href="#returns-14"></a></h4>
 <p>A data frame of requeued task records.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-cancel"></a><div class="section">
-<h3 id="method-cancel-">Method <code>cancel()</code><a class="anchor" aria-label="anchor" href="#method-cancel-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-cancel"></a><div class="section">
+<h3 id="downloader-cancel-"><code>Downloader$cancel()</code><a class="anchor" aria-label="anchor" href="#downloader-cancel-"></a></h3>
 <p>Cancel queued or in-progress persistent download tasks.</p><div class="section">
 <h4 id="usage-23">Usage<a class="anchor" aria-label="anchor" href="#usage-23"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">cancel</span><span class="op">(</span></span>
@@ -966,78 +892,68 @@ port is chosen.</p></dd>
 <span>  task_id <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  status <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"queued"</span>, <span class="st">"downloading"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-21">Arguments<a class="anchor" aria-label="anchor" href="#arguments-21"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>session_id</code></dt>
 <dd><p>Optional session ID.</p></dd>
 
-
-<dt><code>task_id</code></dt>
+      <dt><code>task_id</code></dt>
 <dd><p>Optional task ID vector.</p></dd>
 
-
-<dt><code>status</code></dt>
+      <dt><code>status</code></dt>
 <dd><p>Task statuses to cancel. Default:
 <code>c("queued", "downloading")</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-15">Returns<a class="anchor" aria-label="anchor" href="#returns-15"></a></h4>
 <p>A data frame of cancelled task records.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-resume"></a><div class="section">
-<h3 id="method-resume-">Method <code>resume()</code><a class="anchor" aria-label="anchor" href="#method-resume-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-resume"></a><div class="section">
+<h3 id="downloader-resume-"><code>Downloader$resume()</code><a class="anchor" aria-label="anchor" href="#downloader-resume-"></a></h3>
 <p>Resume queued or interrupted persistent tasks.</p><div class="section">
 <h4 id="usage-24">Usage<a class="anchor" aria-label="anchor" href="#usage-24"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">resume</span><span class="op">(</span>session_id <span class="op">=</span> <span class="cn">NULL</span>, task_id <span class="op">=</span> <span class="cn">NULL</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-22">Arguments<a class="anchor" aria-label="anchor" href="#arguments-22"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>session_id</code></dt>
 <dd><p>Optional session ID.</p></dd>
 
-
-<dt><code>task_id</code></dt>
+      <dt><code>task_id</code></dt>
 <dd><p>Optional task ID vector.</p></dd>
 
-
-<dt><code>...</code></dt>
+      <dt><code>...</code></dt>
 <dd><p>Additional arguments passed to <code>$run()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-16">Returns<a class="anchor" aria-label="anchor" href="#returns-16"></a></h4>
 <p>A data frame of selected task records after the run.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-verify"></a><div class="section">
-<h3 id="method-verify-">Method <code>verify()</code><a class="anchor" aria-label="anchor" href="#method-verify-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-verify"></a><div class="section">
+<h3 id="downloader-verify-"><code>Downloader$verify()</code><a class="anchor" aria-label="anchor" href="#downloader-verify-"></a></h3>
 <p>Verify checksums for completed persistent tasks.</p><div class="section">
 <h4 id="usage-25">Usage<a class="anchor" aria-label="anchor" href="#usage-25"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">verify</span><span class="op">(</span>session_id <span class="op">=</span> <span class="cn">NULL</span>, task_id <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-23">Arguments<a class="anchor" aria-label="anchor" href="#arguments-23"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>session_id</code></dt>
 <dd><p>Optional session ID.</p></dd>
 
-
-<dt><code>task_id</code></dt>
+      <dt><code>task_id</code></dt>
 <dd><p>Optional task ID vector.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-17">Returns<a class="anchor" aria-label="anchor" href="#returns-17"></a></h4>
 <p>A data frame of completed task records with <code>checksum_ok</code> and
 <code>integrity_evidence</code> columns. Read both together with task status:
@@ -1050,14 +966,14 @@ hash does not establish publisher checksum verification or authorize
 Store source adoption by itself.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-cleanup_tmp"></a><div class="section">
-<h3 id="method-cleanup-tmp-">Method <code>cleanup_tmp()</code><a class="anchor" aria-label="anchor" href="#method-cleanup-tmp-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-cleanup_tmp"></a><div class="section">
+<h3 id="downloader-cleanup-tmp-"><code>Downloader$cleanup_tmp()</code><a class="anchor" aria-label="anchor" href="#downloader-cleanup-tmp-"></a></h3>
 <p>Clean up temporary files (.part and .done files)</p><div class="section">
 <h4 id="usage-26">Usage<a class="anchor" aria-label="anchor" href="#usage-26"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">cleanup_tmp</span><span class="op">(</span>all <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-24">Arguments<a class="anchor" aria-label="anchor" href="#arguments-24"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>all</code></dt>
 <dd><p>If <code>TRUE</code>, removes all temporary files. If <code>FALSE</code>,
@@ -1066,211 +982,168 @@ Default: <code>FALSE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-18">Returns<a class="anchor" aria-label="anchor" href="#returns-18"></a></h4>
 <p>Number of files removed.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-2">Examples<a class="anchor" aria-label="anchor" href="#examples-2"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-n_removed &lt;- downloader$cleanup_tmp()
-n_removed &lt;- downloader$cleanup_tmp(all = TRUE)
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">n_removed</span> <span class="op">&lt;-</span> <span class="va">downloader</span><span class="op">$</span><span class="fu">cleanup_tmp</span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="va">n_removed</span> <span class="op">&lt;-</span> <span class="va">downloader</span><span class="op">$</span><span class="fu">cleanup_tmp</span><span class="op">(</span>all <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-Downloader-get_tasks"></a><div class="section">
-<h3 id="method-get-tasks-">Method <code>get_tasks()</code><a class="anchor" aria-label="anchor" href="#method-get-tasks-"></a></h3>
+<p></p><hr><a id="method-Downloader-get_tasks"></a><div class="section">
+<h3 id="downloader-get-tasks-"><code>Downloader$get_tasks()</code><a class="anchor" aria-label="anchor" href="#downloader-get-tasks-"></a></h3>
 <p>Get all async download tasks</p><div class="section">
 <h4 id="usage-27">Usage<a class="anchor" aria-label="anchor" href="#usage-27"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">get_tasks</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-19">Returns<a class="anchor" aria-label="anchor" href="#returns-19"></a></h4>
 <p>A list of DownloadTask objects.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-3">Examples<a class="anchor" aria-label="anchor" href="#examples-3"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-tasks &lt;- downloader$get_tasks()
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">tasks</span> <span class="op">&lt;-</span> <span class="va">downloader</span><span class="op">$</span><span class="fu">get_tasks</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-Downloader-get_task_status"></a><div class="section">
-<h3 id="method-get-task-status-">Method <code>get_task_status()</code><a class="anchor" aria-label="anchor" href="#method-get-task-status-"></a></h3>
+<p></p><hr><a id="method-Downloader-get_task_status"></a><div class="section">
+<h3 id="downloader-get-task-status-"><code>Downloader$get_task_status()</code><a class="anchor" aria-label="anchor" href="#downloader-get-task-status-"></a></h3>
 <p>Get status of an async download task</p><div class="section">
 <h4 id="usage-28">Usage<a class="anchor" aria-label="anchor" href="#usage-28"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">get_task_status</span><span class="op">(</span><span class="va">task_id</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-25">Arguments<a class="anchor" aria-label="anchor" href="#arguments-25"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>task_id</code></dt>
 <dd><p>Task ID returned by <code>download(block = FALSE)</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-20">Returns<a class="anchor" aria-label="anchor" href="#returns-20"></a></h4>
 <p>A list with task information including status, progress, etc.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-4">Examples<a class="anchor" aria-label="anchor" href="#examples-4"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-task_id &lt;- dl$download(url, block = FALSE)
-status &lt;- dl$get_task_status(task_id)
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">task_id</span> <span class="op">&lt;-</span> <span class="va">dl</span><span class="op">$</span><span class="fu">download</span><span class="op">(</span><span class="va">url</span>, block <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+<span><span class="va">status</span> <span class="op">&lt;-</span> <span class="va">dl</span><span class="op">$</span><span class="fu">get_task_status</span><span class="op">(</span><span class="va">task_id</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-Downloader-wait_for_tasks"></a><div class="section">
-<h3 id="method-wait-for-tasks-">Method <code>wait_for_tasks()</code><a class="anchor" aria-label="anchor" href="#method-wait-for-tasks-"></a></h3>
+<p></p><hr><a id="method-Downloader-wait_for_tasks"></a><div class="section">
+<h3 id="downloader-wait-for-tasks-"><code>Downloader$wait_for_tasks()</code><a class="anchor" aria-label="anchor" href="#downloader-wait-for-tasks-"></a></h3>
 <p>Wait for all async download tasks to complete</p><div class="section">
 <h4 id="usage-29">Usage<a class="anchor" aria-label="anchor" href="#usage-29"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">wait_for_tasks</span><span class="op">(</span>task_ids <span class="op">=</span> <span class="cn">NULL</span>, progress <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-26">Arguments<a class="anchor" aria-label="anchor" href="#arguments-26"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>task_ids</code></dt>
 <dd><p>Optional vector of task IDs to wait for. If <code>NULL</code>,
 waits for all tasks. Default: <code>NULL</code>.</p></dd>
 
-
-<dt><code>progress</code></dt>
+      <dt><code>progress</code></dt>
 <dd><p>Whether to show progress. Default: <code>TRUE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-21">Returns<a class="anchor" aria-label="anchor" href="#returns-21"></a></h4>
 <p>A list of completed task statuses.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-5">Examples<a class="anchor" aria-label="anchor" href="#examples-5"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-task1 &lt;- dl$download(url1, block = FALSE)
-task2 &lt;- dl$download(url2, block = FALSE)
-results &lt;- dl$wait_for_tasks()
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">task1</span> <span class="op">&lt;-</span> <span class="va">dl</span><span class="op">$</span><span class="fu">download</span><span class="op">(</span><span class="va">url1</span>, block <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+<span><span class="va">task2</span> <span class="op">&lt;-</span> <span class="va">dl</span><span class="op">$</span><span class="fu">download</span><span class="op">(</span><span class="va">url2</span>, block <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+<span><span class="va">results</span> <span class="op">&lt;-</span> <span class="va">dl</span><span class="op">$</span><span class="fu">wait_for_tasks</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-Downloader-cancel_task"></a><div class="section">
-<h3 id="method-cancel-task-">Method <code>cancel_task()</code><a class="anchor" aria-label="anchor" href="#method-cancel-task-"></a></h3>
+<p></p><hr><a id="method-Downloader-cancel_task"></a><div class="section">
+<h3 id="downloader-cancel-task-"><code>Downloader$cancel_task()</code><a class="anchor" aria-label="anchor" href="#downloader-cancel-task-"></a></h3>
 <p>Cancel an async download task</p><div class="section">
 <h4 id="usage-30">Usage<a class="anchor" aria-label="anchor" href="#usage-30"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">cancel_task</span><span class="op">(</span><span class="va">task_id</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-27">Arguments<a class="anchor" aria-label="anchor" href="#arguments-27"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>task_id</code></dt>
 <dd><p>Task ID returned by <code>download(block = FALSE)</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-22">Returns<a class="anchor" aria-label="anchor" href="#returns-22"></a></h4>
 <p>Logical TRUE if cancellation was successful, FALSE otherwise.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-6">Examples<a class="anchor" aria-label="anchor" href="#examples-6"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-task_id &lt;- dl$download(url, block = FALSE)
-# Cancel if needed
-dl$cancel_task(task_id)
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">task_id</span> <span class="op">&lt;-</span> <span class="va">dl</span><span class="op">$</span><span class="fu">download</span><span class="op">(</span><span class="va">url</span>, block <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+<span><span class="co"># Cancel if needed</span></span>
+<span><span class="va">dl</span><span class="op">$</span><span class="fu">cancel_task</span><span class="op">(</span><span class="va">task_id</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-Downloader-list_incomplete"></a><div class="section">
-<h3 id="method-list-incomplete-">Method <code>list_incomplete()</code><a class="anchor" aria-label="anchor" href="#method-list-incomplete-"></a></h3>
+<p></p><hr><a id="method-Downloader-list_incomplete"></a><div class="section">
+<h3 id="downloader-list-incomplete-"><code>Downloader$list_incomplete()</code><a class="anchor" aria-label="anchor" href="#downloader-list-incomplete-"></a></h3>
 <p>List incomplete downloads</p><div class="section">
 <h4 id="usage-31">Usage<a class="anchor" aria-label="anchor" href="#usage-31"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">list_incomplete</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-23">Returns<a class="anchor" aria-label="anchor" href="#returns-23"></a></h4>
 <p>A data.frame with information about incomplete downloads.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-7">Examples<a class="anchor" aria-label="anchor" href="#examples-7"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-incomplete &lt;- downloader$list_incomplete()
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">incomplete</span> <span class="op">&lt;-</span> <span class="va">downloader</span><span class="op">$</span><span class="fu">list_incomplete</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-Downloader-verify_checksum"></a><div class="section">
-<h3 id="method-verify-checksum-">Method <code>verify_checksum()</code><a class="anchor" aria-label="anchor" href="#method-verify-checksum-"></a></h3>
+<p></p><hr><a id="method-Downloader-verify_checksum"></a><div class="section">
+<h3 id="downloader-verify-checksum-"><code>Downloader$verify_checksum()</code><a class="anchor" aria-label="anchor" href="#downloader-verify-checksum-"></a></h3>
 <p>Verify file checksum</p><div class="section">
 <h4 id="usage-32">Usage<a class="anchor" aria-label="anchor" href="#usage-32"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">verify_checksum</span><span class="op">(</span><span class="va">file</span>, <span class="va">expected</span>, type <span class="op">=</span> <span class="st">"sha256"</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-28">Arguments<a class="anchor" aria-label="anchor" href="#arguments-28"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>file</code></dt>
 <dd><p>Path to file to verify.</p></dd>
 
-
-<dt><code>expected</code></dt>
+      <dt><code>expected</code></dt>
 <dd><p>Expected checksum value.</p></dd>
 
-
-<dt><code>type</code></dt>
+      <dt><code>type</code></dt>
 <dd><p>Checksum type ("md5" or "sha256"). Default: <code>"sha256"</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-24">Returns<a class="anchor" aria-label="anchor" href="#returns-24"></a></h4>
 <p><code>TRUE</code> if checksum matches, <code>FALSE</code> otherwise.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-8">Examples<a class="anchor" aria-label="anchor" href="#examples-8"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-valid &lt;- downloader$verify_checksum("data.nc", "abc123", "sha256")
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">valid</span> <span class="op">&lt;-</span> <span class="va">downloader</span><span class="op">$</span><span class="fu">verify_checksum</span><span class="op">(</span><span class="st">"data.nc"</span>, <span class="st">"abc123"</span>, <span class="st">"sha256"</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-Downloader-print"></a><div class="section">
-<h3 id="method-print-">Method <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code><a class="anchor" aria-label="anchor" href="#method-print-"></a></h3>
+<p></p><hr><a id="method-Downloader-print"></a><div class="section">
+<h3 id="downloader-print-"><code>Downloader$print()</code><a class="anchor" aria-label="anchor" href="#downloader-print-"></a></h3>
 <p>Print downloader summary</p><div class="section">
 <h4 id="usage-33">Usage<a class="anchor" aria-label="anchor" href="#usage-33"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">print</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-25">Returns<a class="anchor" aria-label="anchor" href="#returns-25"></a></h4>
 <p>The <code>Downloader</code> object itself, invisibly.</p>
 </div>
 
-</div><p></p><hr><a id="method-Downloader-clone"></a><div class="section">
-<h3 id="method-clone-">Method <code>clone()</code><a class="anchor" aria-label="anchor" href="#method-clone-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-Downloader-clone"></a><div class="section">
+<h3 id="downloader-clone-"><code>Downloader$clone()</code><a class="anchor" aria-label="anchor" href="#downloader-clone-"></a></h3>
 <p>The objects of this class are cloneable with this method.</p><div class="section">
 <h4 id="usage-34">Usage<a class="anchor" aria-label="anchor" href="#usage-34"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">Downloader</span><span class="op">$</span><span class="fu">clone</span><span class="op">(</span>deep <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-29">Arguments<a class="anchor" aria-label="anchor" href="#arguments-29"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>deep</code></dt>
 <dd><p>Whether to make a deep clone.</p></dd>
@@ -1281,13 +1154,14 @@ valid &lt;- downloader$verify_checksum("data.nc", "abc123", "sha256")
 
 </div>
 
+
     </div>
 
     <div id="ref-examples">
     <h2>Examples</h2>
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `Downloader$new`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `Downloader$new()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1301,7 +1175,7 @@ valid &lt;- downloader$verify_checksum("data.nc", "abc123", "sha256")
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `Downloader$download`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `Downloader$download()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1324,7 +1198,7 @@ valid &lt;- downloader$verify_checksum("data.nc", "abc123", "sha256")
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `Downloader$cleanup_tmp`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `Downloader$cleanup_tmp()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1333,7 +1207,7 @@ valid &lt;- downloader$verify_checksum("data.nc", "abc123", "sha256")
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `Downloader$get_tasks`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `Downloader$get_tasks()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1341,7 +1215,7 @@ valid &lt;- downloader$verify_checksum("data.nc", "abc123", "sha256")
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `Downloader$get_task_status`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `Downloader$get_task_status()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1350,7 +1224,7 @@ valid &lt;- downloader$verify_checksum("data.nc", "abc123", "sha256")
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `Downloader$wait_for_tasks`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `Downloader$wait_for_tasks()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1360,7 +1234,7 @@ valid &lt;- downloader$verify_checksum("data.nc", "abc123", "sha256")
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `Downloader$cancel_task`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `Downloader$cancel_task()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1370,7 +1244,7 @@ valid &lt;- downloader$verify_checksum("data.nc", "abc123", "sha256")
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `Downloader$list_incomplete`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `Downloader$list_incomplete()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1378,7 +1252,7 @@ valid &lt;- downloader$verify_checksum("data.nc", "abc123", "sha256")
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `Downloader$verify_checksum`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `Downloader$verify_checksum()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>

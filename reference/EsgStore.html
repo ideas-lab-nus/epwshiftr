@@ -113,11 +113,11 @@ Parquet regional extracts, and generated outputs.</p>
 <dd><p>Store directory.</p></dd>
 
 
-<dt><code>manifest</code></dt>
+    <dt><code>manifest</code></dt>
 <dd><p>DuckDB manifest path.</p></dd>
 
 
-<dt><code>is_open</code></dt>
+    <dt><code>is_open</code></dt>
 <dd><p>Whether the manifest connection is open.</p></dd>
 
 
@@ -128,8 +128,7 @@ Parquet regional extracts, and generated outputs.</p>
 
 <div class="section">
 <h3 id="public-methods">Public methods<a class="anchor" aria-label="anchor" href="#public-methods"></a></h3>
-
-<ul><li><p><a href="#method-EsgStore-new"><code>EsgStore$new()</code></a></p></li>
+<p></p><ul><li><p><a href="#method-EsgStore-initialize"><code>EsgStore$new()</code></a></p></li>
 <li><p><a href="#method-EsgStore-close"><code>EsgStore$close()</code></a></p></li>
 <li><p><a href="#method-EsgStore-get_meta"><code>EsgStore$get_meta()</code></a></p></li>
 <li><p><a href="#method-EsgStore-set_meta"><code>EsgStore$set_meta()</code></a></p></li>
@@ -183,113 +182,107 @@ Parquet regional extracts, and generated outputs.</p>
 <li><p><a href="#method-EsgStore-summarise"><code>EsgStore$summarise()</code></a></p></li>
 <li><p><a href="#method-EsgStore-coverage"><code>EsgStore$coverage()</code></a></p></li>
 <li><p><a href="#method-EsgStore-assert_complete"><code>EsgStore$assert_complete()</code></a></p></li>
+<li><p><a href="#method-EsgStore-resume_subset"><code>EsgStore$resume_subset()</code></a></p></li>
 <li><p><a href="#method-EsgStore-print"><code>EsgStore$print()</code></a></p></li>
 <li><p><a href="#method-EsgStore-clone"><code>EsgStore$clone()</code></a></p></li>
-</ul></div><p></p><hr><a id="method-EsgStore-new"></a><div class="section">
-<h3 id="method-new-">Method <code>new()</code><a class="anchor" aria-label="anchor" href="#method-new-"></a></h3>
+</ul></div><p></p><hr><a id="method-EsgStore-initialize"></a><div class="section">
+<h3 id="esgstore-new-"><code>EsgStore$new()</code><a class="anchor" aria-label="anchor" href="#esgstore-new-"></a></h3>
 <p>Create or open a local store.</p><div class="section">
 <h4 id="usage">Usage<a class="anchor" aria-label="anchor" href="#usage"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va"><a href="../reference/EsgStore.html">EsgStore</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>path <span class="op">=</span> <span class="cn">NULL</span>, create <span class="op">=</span> <span class="cn">TRUE</span>, overwrite <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments">Arguments<a class="anchor" aria-label="anchor" href="#arguments"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>path</code></dt>
 <dd><p>Store directory. Default: <code><a href="store_dir.html">store_dir()</a></code>.</p></dd>
 
-
-<dt><code>create</code></dt>
+      <dt><code>create</code></dt>
 <dd><p>If <code>TRUE</code>, create the store directory when it does not
 exist. Default: <code>TRUE</code>.</p></dd>
 
-
-<dt><code>overwrite</code></dt>
+      <dt><code>overwrite</code></dt>
 <dd><p>If <code>TRUE</code>, remove an existing store directory before
 creating a new store. Default: <code>FALSE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns">Returns<a class="anchor" aria-label="anchor" href="#returns"></a></h4>
 <p>An <code>EsgStore</code> object.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-close"></a><div class="section">
-<h3 id="method-close-">Method <code><a href="https://rdrr.io/r/base/connections.html" class="external-link">close()</a></code><a class="anchor" aria-label="anchor" href="#method-close-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-close"></a><div class="section">
+<h3 id="esgstore-close-"><code>EsgStore$close()</code><a class="anchor" aria-label="anchor" href="#esgstore-close-"></a></h3>
 <p>Close the DuckDB connection.</p><div class="section">
 <h4 id="usage-1">Usage<a class="anchor" aria-label="anchor" href="#usage-1"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">close</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-1">Returns<a class="anchor" aria-label="anchor" href="#returns-1"></a></h4>
 <p>The store object itself, invisibly.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-get_meta"></a><div class="section">
-<h3 id="method-get-meta-">Method <code>get_meta()</code><a class="anchor" aria-label="anchor" href="#method-get-meta-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-get_meta"></a><div class="section">
+<h3 id="esgstore-get-meta-"><code>EsgStore$get_meta()</code><a class="anchor" aria-label="anchor" href="#esgstore-get-meta-"></a></h3>
 <p>Return a store metadata value.</p><div class="section">
 <h4 id="usage-2">Usage<a class="anchor" aria-label="anchor" href="#usage-2"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">get_meta</span><span class="op">(</span><span class="va">key</span>, default <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-1">Arguments<a class="anchor" aria-label="anchor" href="#arguments-1"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>key</code></dt>
 <dd><p>Metadata key.</p></dd>
 
-
-<dt><code>default</code></dt>
+      <dt><code>default</code></dt>
 <dd><p>Value returned when <code>key</code> is not set.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-2">Returns<a class="anchor" aria-label="anchor" href="#returns-2"></a></h4>
 <p>A single string, or <code>default</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-set_meta"></a><div class="section">
-<h3 id="method-set-meta-">Method <code>set_meta()</code><a class="anchor" aria-label="anchor" href="#method-set-meta-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-set_meta"></a><div class="section">
+<h3 id="esgstore-set-meta-"><code>EsgStore$set_meta()</code><a class="anchor" aria-label="anchor" href="#esgstore-set-meta-"></a></h3>
 <p>Set a store metadata value.</p><div class="section">
 <h4 id="usage-3">Usage<a class="anchor" aria-label="anchor" href="#usage-3"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">set_meta</span><span class="op">(</span><span class="va">key</span>, <span class="va">value</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-2">Arguments<a class="anchor" aria-label="anchor" href="#arguments-2"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>key</code></dt>
 <dd><p>Metadata key.</p></dd>
 
-
-<dt><code>value</code></dt>
+      <dt><code>value</code></dt>
 <dd><p>Metadata value. <code>NULL</code> is stored as <code>NA</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-3">Returns<a class="anchor" aria-label="anchor" href="#returns-3"></a></h4>
 <p>The store object, invisibly.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-download_layout"></a><div class="section">
-<h3 id="method-download-layout-">Method <code>download_layout()</code><a class="anchor" aria-label="anchor" href="#method-download-layout-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-download_layout"></a><div class="section">
+<h3 id="esgstore-download-layout-"><code>EsgStore$download_layout()</code><a class="anchor" aria-label="anchor" href="#esgstore-download-layout-"></a></h3>
 <p>Return the store download layout policy.</p><div class="section">
 <h4 id="usage-4">Usage<a class="anchor" aria-label="anchor" href="#usage-4"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">download_layout</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-4">Returns<a class="anchor" aria-label="anchor" href="#returns-4"></a></h4>
 <p>A named list describing how store downloads are placed under
 <code>downloads/</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-set_download_layout"></a><div class="section">
-<h3 id="method-set-download-layout-">Method <code>set_download_layout()</code><a class="anchor" aria-label="anchor" href="#method-set-download-layout-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-set_download_layout"></a><div class="section">
+<h3 id="esgstore-set-download-layout-"><code>EsgStore$set_download_layout()</code><a class="anchor" aria-label="anchor" href="#esgstore-set-download-layout-"></a></h3>
 <p>Configure how store-managed ESGF downloads are placed under
 <code>downloads/</code>.</p><div class="section">
 <h4 id="usage-5">Usage<a class="anchor" aria-label="anchor" href="#usage-5"></a></h4>
@@ -300,44 +293,39 @@ creating a new store. Default: <code>FALSE</code>.</p></dd>
 <span>  collision <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"error"</span>, <span class="st">"checksum"</span>, <span class="st">"suffix"</span><span class="op">)</span>,</span>
 <span>  missing <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"fallback"</span>, <span class="st">"error"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-3">Arguments<a class="anchor" aria-label="anchor" href="#arguments-3"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>layout</code></dt>
 <dd><p>Download layout. <code>"flat"</code> stores files directly under
 <code>downloads/</code>; <code>"dataset"</code> groups by dataset; <code>"drs"</code> uses a
 CMIP6-style DRS path; <code>"template"</code> uses <code>template</code>.</p></dd>
 
-
-<dt><code>template</code></dt>
+      <dt><code>template</code></dt>
 <dd><p>Optional subdirectory template for <code>layout = "template"</code>, using placeholders such as <code>{source_id}</code>.</p></dd>
 
-
-<dt><code>include_version</code></dt>
+      <dt><code>include_version</code></dt>
 <dd><p>Whether DRS paths include the ESGF version.
 Default: <code>TRUE</code>.</p></dd>
 
-
-<dt><code>collision</code></dt>
+      <dt><code>collision</code></dt>
 <dd><p>How to handle different logical files that map to
 the same local path. Default: <code>"error"</code>.</p></dd>
 
-
-<dt><code>missing</code></dt>
+      <dt><code>missing</code></dt>
 <dd><p>How to handle missing layout fields. Default:
 <code>"fallback"</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-5">Returns<a class="anchor" aria-label="anchor" href="#returns-5"></a></h4>
 <p>The store object, invisibly.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-register_artifact"></a><div class="section">
-<h3 id="method-register-artifact-">Method <code>register_artifact()</code><a class="anchor" aria-label="anchor" href="#method-register-artifact-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-register_artifact"></a><div class="section">
+<h3 id="esgstore-register-artifact-"><code>EsgStore$register_artifact()</code><a class="anchor" aria-label="anchor" href="#esgstore-register-artifact-"></a></h3>
 <p>Register a file artifact in the store manifest.</p><div class="section">
 <h4 id="usage-6">Usage<a class="anchor" aria-label="anchor" href="#usage-6"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">register_artifact</span><span class="op">(</span></span>
@@ -358,65 +346,54 @@ the same local path. Default: <code>"error"</code>.</p></dd>
 <span>  source_commit <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  metadata <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-4">Arguments<a class="anchor" aria-label="anchor" href="#arguments-4"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>kind</code></dt>
 <dd><p>Artifact kind.</p></dd>
 
-
-<dt><code>path</code></dt>
+      <dt><code>path</code></dt>
 <dd><p>Artifact path. Absolute paths must be inside the store root.</p></dd>
 
-
-<dt><code>role</code></dt>
+      <dt><code>role</code></dt>
 <dd><p>Artifact role. If <code>NULL</code>, a role is inferred from <code>kind</code>.</p></dd>
 
-
-<dt><code>project</code></dt>
+      <dt><code>project</code></dt>
 <dd><p>Optional ESGF project.</p></dd>
 
-
-<dt><code>status</code></dt>
+      <dt><code>status</code></dt>
 <dd><p>Artifact status. Default: <code>"available"</code>.</p></dd>
 
-
-<dt><code>checksum</code></dt>
+      <dt><code>checksum</code></dt>
 <dd><p>Expected checksum. If <code>NULL</code> and <code>path</code> exists, it is
 calculated with <code>checksum_type</code>.</p></dd>
 
-
-<dt><code>checksum_type</code></dt>
+      <dt><code>checksum_type</code></dt>
 <dd><p>Checksum algorithm. Default: <code>"sha256"</code>.</p></dd>
 
-
-<dt><code>size</code></dt>
+      <dt><code>size</code></dt>
 <dd><p>Artifact size in bytes. If <code>NULL</code> and <code>path</code> exists, it is
 read from the file.</p></dd>
 
-
-<dt><code>query_id, file_key, dict_id</code></dt>
+      <dt><code>query_id, file_key, dict_id</code></dt>
 <dd><p>Optional manifest links.</p></dd>
 
-
-<dt><code>source_url, source_repo, source_tag, source_commit</code></dt>
+      <dt><code>source_url, source_repo, source_tag, source_commit</code></dt>
 <dd><p>Optional source
 provenance.</p></dd>
 
-
-<dt><code>metadata</code></dt>
+      <dt><code>metadata</code></dt>
 <dd><p>Optional metadata list encoded as JSON.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-6">Returns<a class="anchor" aria-label="anchor" href="#returns-6"></a></h4>
 <p>The artifact ID.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-artifact_path"></a><div class="section">
+</div>
+
+<p></p><hr><a id="method-EsgStore-artifact_path"></a><div class="section">
 <h3 id="esgstore-artifact-path-"><code>EsgStore$artifact_path()</code><a class="anchor" aria-label="anchor" href="#esgstore-artifact-path-"></a></h3>
 <p>Return an artifact path from the manifest.</p><div class="section">
 <h4 id="usage-7">Usage<a class="anchor" aria-label="anchor" href="#usage-7"></a></h4>
@@ -460,196 +437,181 @@ an empty vector checks no files. Unknown IDs are errors.</p></dd>
 </div>
 
 <p></p><hr><a id="method-EsgStore-add_query"></a><div class="section">
-<h3 id="method-add-query-">Method <code>add_query()</code><a class="anchor" aria-label="anchor" href="#method-add-query-"></a></h3>
+<h3 id="esgstore-add-query-"><code>EsgStore$add_query()</code><a class="anchor" aria-label="anchor" href="#esgstore-add-query-"></a></h3>
 <p>Add an ESGF query to the long-lived store query registry.</p><div class="section">
 <h4 id="usage-9">Usage<a class="anchor" aria-label="anchor" href="#usage-9"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">add_query</span><span class="op">(</span><span class="va">query</span>, label <span class="op">=</span> <span class="cn">NULL</span>, track <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-7">Arguments<a class="anchor" aria-label="anchor" href="#arguments-7"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query</code></dt>
 <dd><p>An <a href="EsgQuery.html">EsgQuery</a> object.</p></dd>
 
-
-<dt><code>label</code></dt>
+      <dt><code>label</code></dt>
 <dd><p>Optional label.</p></dd>
 
-
-<dt><code>track</code></dt>
+      <dt><code>track</code></dt>
 <dd><p>Whether to mark the query as tracked. Default: <code>FALSE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-9">Returns<a class="anchor" aria-label="anchor" href="#returns-9"></a></h4>
 <p>The stable query ID.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-track_query"></a><div class="section">
-<h3 id="method-track-query-">Method <code>track_query()</code><a class="anchor" aria-label="anchor" href="#method-track-query-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-track_query"></a><div class="section">
+<h3 id="esgstore-track-query-"><code>EsgStore$track_query()</code><a class="anchor" aria-label="anchor" href="#esgstore-track-query-"></a></h3>
 <p>Mark a stored ESGF query as tracked.</p><div class="section">
 <h4 id="usage-10">Usage<a class="anchor" aria-label="anchor" href="#usage-10"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">track_query</span><span class="op">(</span><span class="va">query_id</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-8">Arguments<a class="anchor" aria-label="anchor" href="#arguments-8"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Query ID returned by <code>$add_query()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-10">Returns<a class="anchor" aria-label="anchor" href="#returns-10"></a></h4>
 <p>The store object, invisibly.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-untrack_query"></a><div class="section">
-<h3 id="method-untrack-query-">Method <code>untrack_query()</code><a class="anchor" aria-label="anchor" href="#method-untrack-query-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-untrack_query"></a><div class="section">
+<h3 id="esgstore-untrack-query-"><code>EsgStore$untrack_query()</code><a class="anchor" aria-label="anchor" href="#esgstore-untrack-query-"></a></h3>
 <p>Mark a stored ESGF query as untracked.</p><div class="section">
 <h4 id="usage-11">Usage<a class="anchor" aria-label="anchor" href="#usage-11"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">untrack_query</span><span class="op">(</span><span class="va">query_id</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-9">Arguments<a class="anchor" aria-label="anchor" href="#arguments-9"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Query ID returned by <code>$add_query()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-11">Returns<a class="anchor" aria-label="anchor" href="#returns-11"></a></h4>
 <p>The store object, invisibly.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-tag_query"></a><div class="section">
-<h3 id="method-tag-query-">Method <code>tag_query()</code><a class="anchor" aria-label="anchor" href="#method-tag-query-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-tag_query"></a><div class="section">
+<h3 id="esgstore-tag-query-"><code>EsgStore$tag_query()</code><a class="anchor" aria-label="anchor" href="#esgstore-tag-query-"></a></h3>
 <p>Add tags to a stored ESGF query.</p><div class="section">
 <h4 id="usage-12">Usage<a class="anchor" aria-label="anchor" href="#usage-12"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">tag_query</span><span class="op">(</span><span class="va">query_id</span>, <span class="va">tag</span>, replace <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-10">Arguments<a class="anchor" aria-label="anchor" href="#arguments-10"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Query ID returned by <code>$add_query()</code>.</p></dd>
 
-
-<dt><code>tag</code></dt>
+      <dt><code>tag</code></dt>
 <dd><p>Character vector of tags.</p></dd>
 
-
-<dt><code>replace</code></dt>
+      <dt><code>replace</code></dt>
 <dd><p>Whether to replace existing tags for the query.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-12">Returns<a class="anchor" aria-label="anchor" href="#returns-12"></a></h4>
 <p>A data.table of tags for the query.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-untag_query"></a><div class="section">
-<h3 id="method-untag-query-">Method <code>untag_query()</code><a class="anchor" aria-label="anchor" href="#method-untag-query-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-untag_query"></a><div class="section">
+<h3 id="esgstore-untag-query-"><code>EsgStore$untag_query()</code><a class="anchor" aria-label="anchor" href="#esgstore-untag-query-"></a></h3>
 <p>Remove tags from a stored ESGF query.</p><div class="section">
 <h4 id="usage-13">Usage<a class="anchor" aria-label="anchor" href="#usage-13"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">untag_query</span><span class="op">(</span><span class="va">query_id</span>, tag <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-11">Arguments<a class="anchor" aria-label="anchor" href="#arguments-11"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Query ID returned by <code>$add_query()</code>.</p></dd>
 
-
-<dt><code>tag</code></dt>
+      <dt><code>tag</code></dt>
 <dd><p>Optional tags. If <code>NULL</code>, all tags are removed.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-13">Returns<a class="anchor" aria-label="anchor" href="#returns-13"></a></h4>
 <p>A data.table of remaining tags for the query.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-query_tags"></a><div class="section">
-<h3 id="method-query-tags-">Method <code>query_tags()</code><a class="anchor" aria-label="anchor" href="#method-query-tags-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-query_tags"></a><div class="section">
+<h3 id="esgstore-query-tags-"><code>EsgStore$query_tags()</code><a class="anchor" aria-label="anchor" href="#esgstore-query-tags-"></a></h3>
 <p>List stored ESGF query tags.</p><div class="section">
 <h4 id="usage-14">Usage<a class="anchor" aria-label="anchor" href="#usage-14"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">query_tags</span><span class="op">(</span>query_id <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-12">Arguments<a class="anchor" aria-label="anchor" href="#arguments-12"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Optional query ID filter.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-14">Returns<a class="anchor" aria-label="anchor" href="#returns-14"></a></h4>
 <p>A data.table of query tags.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-require_query"></a><div class="section">
-<h3 id="method-require-query-">Method <code>require_query()</code><a class="anchor" aria-label="anchor" href="#method-require-query-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-require_query"></a><div class="section">
+<h3 id="esgstore-require-query-"><code>EsgStore$require_query()</code><a class="anchor" aria-label="anchor" href="#esgstore-require-query-"></a></h3>
 <p>Record that one stored query depends on another stored query.</p><div class="section">
 <h4 id="usage-15">Usage<a class="anchor" aria-label="anchor" href="#usage-15"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">require_query</span><span class="op">(</span><span class="va">query_id</span>, <span class="va">parent_query_id</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-13">Arguments<a class="anchor" aria-label="anchor" href="#arguments-13"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Child query ID.</p></dd>
 
-
-<dt><code>parent_query_id</code></dt>
+      <dt><code>parent_query_id</code></dt>
 <dd><p>Required parent query ID.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-15">Returns<a class="anchor" aria-label="anchor" href="#returns-15"></a></h4>
 <p>A data.table of query dependency edges.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-unrequire_query"></a><div class="section">
-<h3 id="method-unrequire-query-">Method <code>unrequire_query()</code><a class="anchor" aria-label="anchor" href="#method-unrequire-query-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-unrequire_query"></a><div class="section">
+<h3 id="esgstore-unrequire-query-"><code>EsgStore$unrequire_query()</code><a class="anchor" aria-label="anchor" href="#esgstore-unrequire-query-"></a></h3>
 <p>Remove query dependency edges.</p><div class="section">
 <h4 id="usage-16">Usage<a class="anchor" aria-label="anchor" href="#usage-16"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">unrequire_query</span><span class="op">(</span><span class="va">query_id</span>, parent_query_id <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-14">Arguments<a class="anchor" aria-label="anchor" href="#arguments-14"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Child query ID.</p></dd>
 
-
-<dt><code>parent_query_id</code></dt>
+      <dt><code>parent_query_id</code></dt>
 <dd><p>Optional parent query ID. If <code>NULL</code>, all
 parents for <code>query_id</code> are removed.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-16">Returns<a class="anchor" aria-label="anchor" href="#returns-16"></a></h4>
 <p>A data.table of remaining dependency edges for the query.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-query_graph"></a><div class="section">
-<h3 id="method-query-graph-">Method <code>query_graph()</code><a class="anchor" aria-label="anchor" href="#method-query-graph-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-query_graph"></a><div class="section">
+<h3 id="esgstore-query-graph-"><code>EsgStore$query_graph()</code><a class="anchor" aria-label="anchor" href="#esgstore-query-graph-"></a></h3>
 <p>List stored query dependency edges.</p><div class="section">
 <h4 id="usage-17">Usage<a class="anchor" aria-label="anchor" href="#usage-17"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">query_graph</span><span class="op">(</span></span>
@@ -657,75 +619,69 @@ parents for <code>query_id</code> are removed.</p></dd>
 <span>  direction <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"children"</span>, <span class="st">"parents"</span>, <span class="st">"both"</span><span class="op">)</span>,</span>
 <span>  recursive <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-15">Arguments<a class="anchor" aria-label="anchor" href="#arguments-15"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Optional query ID anchor.</p></dd>
 
-
-<dt><code>direction</code></dt>
+      <dt><code>direction</code></dt>
 <dd><p>Which edge direction to return for an anchor.</p></dd>
 
-
-<dt><code>recursive</code></dt>
+      <dt><code>recursive</code></dt>
 <dd><p>Whether to include transitive edges.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-17">Returns<a class="anchor" aria-label="anchor" href="#returns-17"></a></h4>
 <p>A data.table of dependency edges.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-queries"></a><div class="section">
-<h3 id="method-queries-">Method <code>queries()</code><a class="anchor" aria-label="anchor" href="#method-queries-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-queries"></a><div class="section">
+<h3 id="esgstore-queries-"><code>EsgStore$queries()</code><a class="anchor" aria-label="anchor" href="#esgstore-queries-"></a></h3>
 <p>List stored ESGF queries.</p><div class="section">
 <h4 id="usage-18">Usage<a class="anchor" aria-label="anchor" href="#usage-18"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">queries</span><span class="op">(</span>tracked <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-16">Arguments<a class="anchor" aria-label="anchor" href="#arguments-16"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>tracked</code></dt>
 <dd><p>Optional tracked-state filter.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-18">Returns<a class="anchor" aria-label="anchor" href="#returns-18"></a></h4>
 <p>A data.table of stored query records.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-query_files"></a><div class="section">
-<h3 id="method-query-files-">Method <code>query_files()</code><a class="anchor" aria-label="anchor" href="#method-query-files-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-query_files"></a><div class="section">
+<h3 id="esgstore-query-files-"><code>EsgStore$query_files()</code><a class="anchor" aria-label="anchor" href="#esgstore-query-files-"></a></h3>
 <p>List files linked to a stored ESGF query.</p><div class="section">
 <h4 id="usage-19">Usage<a class="anchor" aria-label="anchor" href="#usage-19"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">query_files</span><span class="op">(</span><span class="va">query_id</span>, status <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-17">Arguments<a class="anchor" aria-label="anchor" href="#arguments-17"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Query ID returned by <code>$add_query()</code>.</p></dd>
 
-
-<dt><code>status</code></dt>
+      <dt><code>status</code></dt>
 <dd><p>Optional query-file status filter.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-19">Returns<a class="anchor" aria-label="anchor" href="#returns-19"></a></h4>
 <p>A data.table of linked file records.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-preview_update_queries"></a><div class="section">
-<h3 id="method-preview-update-queries-">Method <code>preview_update_queries()</code><a class="anchor" aria-label="anchor" href="#method-preview-update-queries-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-preview_update_queries"></a><div class="section">
+<h3 id="esgstore-preview-update-queries-"><code>EsgStore$preview_update_queries()</code><a class="anchor" aria-label="anchor" href="#esgstore-preview-update-queries-"></a></h3>
 <p>Preview tracked ESGF query updates without changing the store.</p><div class="section">
 <h4 id="usage-20">Usage<a class="anchor" aria-label="anchor" href="#usage-20"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">preview_update_queries</span><span class="op">(</span></span>
@@ -739,51 +695,44 @@ parents for <code>query_id</code> are removed.</p></dd>
 <span>  fields <span class="op">=</span> <span class="st">"*"</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-18">Arguments<a class="anchor" aria-label="anchor" href="#arguments-18"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Optional query ID. If <code>NULL</code>, tracked queries are
 previewed by default.</p></dd>
 
-
-<dt><code>tracked</code></dt>
+      <dt><code>tracked</code></dt>
 <dd><p>Tracked-state filter used when <code>query_id</code> is <code>NULL</code>.</p></dd>
 
-
-<dt><code>tag</code></dt>
+      <dt><code>tag</code></dt>
 <dd><p>Optional query tag filter used when <code>query_id</code> is <code>NULL</code>.</p></dd>
 
-
-<dt><code>children</code></dt>
+      <dt><code>children</code></dt>
 <dd><p>Whether to include dependency children of selected
 queries.</p></dd>
 
-
-<dt><code>detail</code></dt>
+      <dt><code>detail</code></dt>
 <dd><p>Whether to return per-file changes together with the
 summary. Default: <code>FALSE</code>.</p></dd>
 
-
-<dt><code>all, limit, fields</code></dt>
+      <dt><code>all, limit, fields</code></dt>
 <dd><p>Arguments passed to <code>EsgQuery$collect()</code>.</p></dd>
 
-
-<dt><code>...</code></dt>
+      <dt><code>...</code></dt>
 <dd><p>Additional File query filters passed to <code>EsgQuery$collect()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-20">Returns<a class="anchor" aria-label="anchor" href="#returns-20"></a></h4>
 <p>A data.table summary, or a list with <code>summary</code> and <code>changes</code>
 when <code>detail = TRUE</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-update_queries"></a><div class="section">
-<h3 id="method-update-queries-">Method <code>update_queries()</code><a class="anchor" aria-label="anchor" href="#method-update-queries-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-update_queries"></a><div class="section">
+<h3 id="esgstore-update-queries-"><code>EsgStore$update_queries()</code><a class="anchor" aria-label="anchor" href="#esgstore-update-queries-"></a></h3>
 <p>Refresh stored ESGF queries and link their current File records.</p><div class="section">
 <h4 id="usage-21">Usage<a class="anchor" aria-label="anchor" href="#usage-21"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">update_queries</span><span class="op">(</span></span>
@@ -796,95 +745,81 @@ when <code>detail = TRUE</code>.</p>
 <span>  replica <span class="op">=</span> <span class="st">"auto"</span>,</span>
 <span>  session_label <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  service <span class="op">=</span> <span class="st">"HTTPServer"</span>,</span>
-<span>  probe <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  probe_concurrency <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  probe_cache_seconds <span class="op">=</span> <span class="fl">3600L</span>,</span>
-<span>  strategy <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"fastest"</span>, <span class="st">"first"</span>, <span class="st">"stable"</span><span class="op">)</span>,</span>
+<span>  check <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  check_concurrency <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  check_cache_seconds <span class="op">=</span> <span class="fl">3600L</span>,</span>
+<span>  strategy <span class="op">=</span> <span class="va">DATA_NODE_STRATEGIES</span>,</span>
 <span>  all <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  limit <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  fields <span class="op">=</span> <span class="st">"*"</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-19">Arguments<a class="anchor" aria-label="anchor" href="#arguments-19"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Optional query ID. If <code>NULL</code>, tracked queries are
 updated by default.</p></dd>
 
-
-<dt><code>tracked</code></dt>
+      <dt><code>tracked</code></dt>
 <dd><p>Tracked-state filter used when <code>query_id</code> is <code>NULL</code>.</p></dd>
 
-
-<dt><code>tag</code></dt>
+      <dt><code>tag</code></dt>
 <dd><p>Optional query tag filter used when <code>query_id</code> is <code>NULL</code>.</p></dd>
 
-
-<dt><code>children</code></dt>
+      <dt><code>children</code></dt>
 <dd><p>Whether to include dependency children of selected
 queries.</p></dd>
 
-
-<dt><code>enqueue</code></dt>
+      <dt><code>enqueue</code></dt>
 <dd><p>Whether to enqueue current files after updating.
 Default: <code>FALSE</code>.</p></dd>
 
-
-<dt><code>downloader</code></dt>
+      <dt><code>downloader</code></dt>
 <dd><p>Optional <a href="Downloader.html">Downloader</a> used when <code>enqueue = TRUE</code>.</p></dd>
 
-
-<dt><code>replica</code></dt>
+      <dt><code>replica</code></dt>
 <dd><p>Replica policy passed to <code>$download_plan()</code> when
 enqueuing.</p></dd>
 
-
-<dt><code>session_label</code></dt>
+      <dt><code>session_label</code></dt>
 <dd><p>Optional download session label.</p></dd>
 
-
-<dt><code>service</code></dt>
+      <dt><code>service</code></dt>
 <dd><p>ESGF URL service used for the download plan.</p></dd>
 
+      <dt><code>check</code></dt>
+<dd><p>Whether to check candidate URLs before ranking.</p></dd>
 
-<dt><code>probe</code></dt>
-<dd><p>Whether to probe candidate URLs before ranking.</p></dd>
-
-
-<dt><code>probe_concurrency</code></dt>
-<dd><p>Maximum concurrent URL probes when
-<code>probe = TRUE</code>. Default comes from the downloader worker count
+      <dt><code>check_concurrency</code></dt>
+<dd><p>Maximum concurrent URL checks when
+<code>check = TRUE</code>. Default comes from the downloader worker count
 when <code>enqueue = TRUE</code>.</p></dd>
 
+      <dt><code>check_cache_seconds</code></dt>
+<dd><p>Seconds to reuse fresh data-node check
+history before checking a URL again. Default: <code>3600</code>.</p></dd>
 
-<dt><code>probe_cache_seconds</code></dt>
-<dd><p>Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: <code>3600</code>.</p></dd>
+      <dt><code>strategy</code></dt>
+<dd><p>Candidate ranking strategy (<code>"fastest"</code>, <code>"first"</code>,
+or <code>"stable"</code>).</p></dd>
 
-
-<dt><code>strategy</code></dt>
-<dd><p>Candidate ranking strategy.</p></dd>
-
-
-<dt><code>all, limit, fields</code></dt>
+      <dt><code>all, limit, fields</code></dt>
 <dd><p>Arguments passed to <code>EsgQuery$collect()</code>.</p></dd>
 
-
-<dt><code>...</code></dt>
+      <dt><code>...</code></dt>
 <dd><p>Additional File query filters passed to <code>EsgQuery$collect()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-21">Returns<a class="anchor" aria-label="anchor" href="#returns-21"></a></h4>
 <p>A data.table of query-file links touched by the update.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-download_preflight"></a><div class="section">
-<h3 id="method-download-preflight-">Method <code>download_preflight()</code><a class="anchor" aria-label="anchor" href="#method-download-preflight-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-download_preflight"></a><div class="section">
+<h3 id="esgstore-download-preflight-"><code>EsgStore$download_preflight()</code><a class="anchor" aria-label="anchor" href="#esgstore-download-preflight-"></a></h3>
 <p>Preview a tracked query download without changing the store.</p><div class="section">
 <h4 id="usage-22">Usage<a class="anchor" aria-label="anchor" href="#usage-22"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">download_preflight</span><span class="op">(</span></span>
@@ -892,63 +827,56 @@ history before probing a URL again. Default: <code>3600</code>.</p></dd>
 <span>  downloader <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  replica <span class="op">=</span> <span class="st">"auto"</span>,</span>
 <span>  service <span class="op">=</span> <span class="st">"HTTPServer"</span>,</span>
-<span>  probe <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  probe_concurrency <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  probe_cache_seconds <span class="op">=</span> <span class="fl">3600L</span>,</span>
-<span>  strategy <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"fastest"</span>, <span class="st">"first"</span>, <span class="st">"stable"</span><span class="op">)</span>,</span>
+<span>  check <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  check_concurrency <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  check_cache_seconds <span class="op">=</span> <span class="fl">3600L</span>,</span>
+<span>  strategy <span class="op">=</span> <span class="va">DATA_NODE_STRATEGIES</span>,</span>
 <span>  all <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  limit <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  fields <span class="op">=</span> <span class="st">"*"</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-20">Arguments<a class="anchor" aria-label="anchor" href="#arguments-20"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Query ID returned by <code>$add_query()</code>.</p></dd>
 
-
-<dt><code>downloader</code></dt>
+      <dt><code>downloader</code></dt>
 <dd><p>Optional <a href="Downloader.html">Downloader</a> used only for node
 history, network policy, and cooldown policy.</p></dd>
 
-
-<dt><code>replica</code></dt>
+      <dt><code>replica</code></dt>
 <dd><p>Replica policy passed to <code>$download_plan()</code>.</p></dd>
 
+      <dt><code>service, check, strategy</code></dt>
+<dd><p>Download plan arguments (<code>strategy</code>:
+<code>"fastest"</code>, <code>"first"</code>, or <code>"stable"</code>).</p></dd>
 
-<dt><code>service, probe, strategy</code></dt>
-<dd><p>Download plan arguments.</p></dd>
+      <dt><code>check_concurrency</code></dt>
+<dd><p>Maximum concurrent URL checks when
+<code>check = TRUE</code>. Default comes from <code>downloader</code> when supplied.</p></dd>
 
+      <dt><code>check_cache_seconds</code></dt>
+<dd><p>Seconds to reuse fresh data-node check
+history before checking a URL again. Default: <code>3600</code>.</p></dd>
 
-<dt><code>probe_concurrency</code></dt>
-<dd><p>Maximum concurrent URL probes when
-<code>probe = TRUE</code>. Default comes from <code>downloader</code> when supplied.</p></dd>
-
-
-<dt><code>probe_cache_seconds</code></dt>
-<dd><p>Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: <code>3600</code>.</p></dd>
-
-
-<dt><code>all, limit, fields</code></dt>
+      <dt><code>all, limit, fields</code></dt>
 <dd><p>Arguments passed to <code>EsgQuery$collect()</code>.</p></dd>
 
-
-<dt><code>...</code></dt>
+      <dt><code>...</code></dt>
 <dd><p>Additional File query filters passed to <code>EsgQuery$collect()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-22">Returns<a class="anchor" aria-label="anchor" href="#returns-22"></a></h4>
 <p>A list with <code>summary</code>, <code>changes</code>, <code>files</code>, and <code>candidates</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-download_query"></a><div class="section">
-<h3 id="method-download-query-">Method <code>download_query()</code><a class="anchor" aria-label="anchor" href="#method-download-query-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-download_query"></a><div class="section">
+<h3 id="esgstore-download-query-"><code>EsgStore$download_query()</code><a class="anchor" aria-label="anchor" href="#esgstore-download-query-"></a></h3>
 <p>Refresh, enqueue, and optionally run downloads for a stored ESGF query.</p><div class="section">
 <h4 id="usage-23">Usage<a class="anchor" aria-label="anchor" href="#usage-23"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">download_query</span><span class="op">(</span></span>
@@ -961,10 +889,10 @@ history before probing a URL again. Default: <code>3600</code>.</p></dd>
 <span>  mode <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"process"</span>, <span class="st">"daemon"</span><span class="op">)</span>,</span>
 <span>  session_label <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  service <span class="op">=</span> <span class="st">"HTTPServer"</span>,</span>
-<span>  probe <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  probe_concurrency <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  probe_cache_seconds <span class="op">=</span> <span class="fl">3600L</span>,</span>
-<span>  strategy <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"fastest"</span>, <span class="st">"first"</span>, <span class="st">"stable"</span><span class="op">)</span>,</span>
+<span>  check <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  check_concurrency <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  check_cache_seconds <span class="op">=</span> <span class="fl">3600L</span>,</span>
+<span>  strategy <span class="op">=</span> <span class="va">DATA_NODE_STRATEGIES</span>,</span>
 <span>  progress <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  overwrite <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  resume <span class="op">=</span> <span class="cn">TRUE</span>,</span>
@@ -973,300 +901,266 @@ history before probing a URL again. Default: <code>3600</code>.</p></dd>
 <span>  fields <span class="op">=</span> <span class="st">"*"</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-21">Arguments<a class="anchor" aria-label="anchor" href="#arguments-21"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Query ID returned by <code>$add_query()</code>.</p></dd>
 
-
-<dt><code>downloader</code></dt>
+      <dt><code>downloader</code></dt>
 <dd><p>Optional <a href="Downloader.html">Downloader</a>. Default: <code>$downloader()</code>.</p></dd>
 
-
-<dt><code>replica</code></dt>
+      <dt><code>replica</code></dt>
 <dd><p>Replica policy passed to <code>$download_plan()</code>.</p></dd>
 
-
-<dt><code>dry_run</code></dt>
+      <dt><code>dry_run</code></dt>
 <dd><p>Whether to return a download preflight without
 changing the store, enqueueing, or downloading. Default:
 <code>FALSE</code>.</p></dd>
 
-
-<dt><code>run</code></dt>
+      <dt><code>run</code></dt>
 <dd><p>Whether to run the queued session immediately. Default:
 <code>TRUE</code>.</p></dd>
 
-
-<dt><code>background</code></dt>
+      <dt><code>background</code></dt>
 <dd><p>Whether to run the queued session in the background.
 Default: <code>FALSE</code>.</p></dd>
 
-
-<dt><code>mode</code></dt>
+      <dt><code>mode</code></dt>
 <dd><p>Background execution mode. <code>"process"</code> starts a detached
 <code>Rscript</code>; <code>"daemon"</code> submits the job to a running downloader
 daemon.</p></dd>
 
-
-<dt><code>session_label</code></dt>
+      <dt><code>session_label</code></dt>
 <dd><p>Optional download session label.</p></dd>
 
+      <dt><code>service, check, strategy</code></dt>
+<dd><p>Download plan arguments (<code>strategy</code>:
+<code>"fastest"</code>, <code>"first"</code>, or <code>"stable"</code>).</p></dd>
 
-<dt><code>service, probe, strategy</code></dt>
-<dd><p>Download plan arguments.</p></dd>
+      <dt><code>check_concurrency</code></dt>
+<dd><p>Maximum concurrent URL checks when
+<code>check = TRUE</code>. Default comes from the downloader worker count.</p></dd>
 
+      <dt><code>check_cache_seconds</code></dt>
+<dd><p>Seconds to reuse fresh data-node check
+history before checking a URL again. Default: <code>3600</code>.</p></dd>
 
-<dt><code>probe_concurrency</code></dt>
-<dd><p>Maximum concurrent URL probes when
-<code>probe = TRUE</code>. Default comes from the downloader worker count.</p></dd>
-
-
-<dt><code>probe_cache_seconds</code></dt>
-<dd><p>Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: <code>3600</code>.</p></dd>
-
-
-<dt><code>progress, overwrite, resume</code></dt>
+      <dt><code>progress, overwrite, resume</code></dt>
 <dd><p>Run arguments.</p></dd>
 
-
-<dt><code>all, limit, fields</code></dt>
+      <dt><code>all, limit, fields</code></dt>
 <dd><p>Arguments passed to <code>EsgQuery$collect()</code>.</p></dd>
 
-
-<dt><code>...</code></dt>
+      <dt><code>...</code></dt>
 <dd><p>Additional File query filters passed to <code>EsgQuery$collect()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-23">Returns<a class="anchor" aria-label="anchor" href="#returns-23"></a></h4>
 <p>The created downloader session ID, <code>NA_character_</code> when there
 is no pending file to download, or a one-row background job
 record when <code>run = TRUE</code> and <code>background = TRUE</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-download_status"></a><div class="section">
-<h3 id="method-download-status-">Method <code>download_status()</code><a class="anchor" aria-label="anchor" href="#method-download-status-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-download_status"></a><div class="section">
+<h3 id="esgstore-download-status-"><code>EsgStore$download_status()</code><a class="anchor" aria-label="anchor" href="#esgstore-download-status-"></a></h3>
 <p>Return downloader tasks linked to stored query files.</p><div class="section">
 <h4 id="usage-24">Usage<a class="anchor" aria-label="anchor" href="#usage-24"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">download_status</span><span class="op">(</span>query_id <span class="op">=</span> <span class="cn">NULL</span>, session_id <span class="op">=</span> <span class="cn">NULL</span>, downloader <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-22">Arguments<a class="anchor" aria-label="anchor" href="#arguments-22"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Optional stored query ID.</p></dd>
 
-
-<dt><code>session_id</code></dt>
+      <dt><code>session_id</code></dt>
 <dd><p>Optional downloader session ID.</p></dd>
 
-
-<dt><code>downloader</code></dt>
+      <dt><code>downloader</code></dt>
 <dd><p>Optional <a href="Downloader.html">Downloader</a>. Default: <code>$downloader()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-24">Returns<a class="anchor" aria-label="anchor" href="#returns-24"></a></h4>
 <p>A data.table of downloader task rows.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-query_status"></a><div class="section">
-<h3 id="method-query-status-">Method <code>query_status()</code><a class="anchor" aria-label="anchor" href="#method-query-status-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-query_status"></a><div class="section">
+<h3 id="esgstore-query-status-"><code>EsgStore$query_status()</code><a class="anchor" aria-label="anchor" href="#esgstore-query-status-"></a></h3>
 <p>Summarise tracked ESGF query file and download status.</p><div class="section">
 <h4 id="usage-25">Usage<a class="anchor" aria-label="anchor" href="#usage-25"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">query_status</span><span class="op">(</span>query_id <span class="op">=</span> <span class="cn">NULL</span>, downloader <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-23">Arguments<a class="anchor" aria-label="anchor" href="#arguments-23"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Optional stored query ID vector. If <code>NULL</code>, all
 stored ESGF queries are summarised.</p></dd>
 
-
-<dt><code>downloader</code></dt>
+      <dt><code>downloader</code></dt>
 <dd><p>Optional <a href="Downloader.html">Downloader</a>. Default: <code>$downloader()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-25">Returns<a class="anchor" aria-label="anchor" href="#returns-25"></a></h4>
 <p>A data.table with one row per stored query.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-query_updates"></a><div class="section">
-<h3 id="method-query-updates-">Method <code>query_updates()</code><a class="anchor" aria-label="anchor" href="#method-query-updates-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-query_updates"></a><div class="section">
+<h3 id="esgstore-query-updates-"><code>EsgStore$query_updates()</code><a class="anchor" aria-label="anchor" href="#esgstore-query-updates-"></a></h3>
 <p>List tracked query update runs.</p><div class="section">
 <h4 id="usage-26">Usage<a class="anchor" aria-label="anchor" href="#usage-26"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">query_updates</span><span class="op">(</span>query_id <span class="op">=</span> <span class="cn">NULL</span>, latest <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-24">Arguments<a class="anchor" aria-label="anchor" href="#arguments-24"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Optional stored query ID filter.</p></dd>
 
-
-<dt><code>latest</code></dt>
+      <dt><code>latest</code></dt>
 <dd><p>Whether to return only the latest update per query.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-26">Returns<a class="anchor" aria-label="anchor" href="#returns-26"></a></h4>
 <p>A data.table of update run summaries.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-query_changes"></a><div class="section">
-<h3 id="method-query-changes-">Method <code>query_changes()</code><a class="anchor" aria-label="anchor" href="#method-query-changes-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-query_changes"></a><div class="section">
+<h3 id="esgstore-query-changes-"><code>EsgStore$query_changes()</code><a class="anchor" aria-label="anchor" href="#esgstore-query-changes-"></a></h3>
 <p>List per-file changes recorded by tracked query updates.</p><div class="section">
 <h4 id="usage-27">Usage<a class="anchor" aria-label="anchor" href="#usage-27"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">query_changes</span><span class="op">(</span>update_id <span class="op">=</span> <span class="cn">NULL</span>, query_id <span class="op">=</span> <span class="cn">NULL</span>, change_type <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-25">Arguments<a class="anchor" aria-label="anchor" href="#arguments-25"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>update_id</code></dt>
 <dd><p>Optional update run ID filter.</p></dd>
 
-
-<dt><code>query_id</code></dt>
+      <dt><code>query_id</code></dt>
 <dd><p>Optional stored query ID filter.</p></dd>
 
-
-<dt><code>change_type</code></dt>
+      <dt><code>change_type</code></dt>
 <dd><p>Optional change type filter.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-27">Returns<a class="anchor" aria-label="anchor" href="#returns-27"></a></h4>
 <p>A data.table of per-file query update changes.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-workflow_status"></a><div class="section">
-<h3 id="method-workflow-status-">Method <code>workflow_status()</code><a class="anchor" aria-label="anchor" href="#method-workflow-status-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-workflow_status"></a><div class="section">
+<h3 id="esgstore-workflow-status-"><code>EsgStore$workflow_status()</code><a class="anchor" aria-label="anchor" href="#esgstore-workflow-status-"></a></h3>
 <p>Summarise query, download, local, and extraction status together.</p><div class="section">
 <h4 id="usage-28">Usage<a class="anchor" aria-label="anchor" href="#usage-28"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">workflow_status</span><span class="op">(</span>query_id <span class="op">=</span> <span class="cn">NULL</span>, downloader <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-26">Arguments<a class="anchor" aria-label="anchor" href="#arguments-26"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Optional stored query ID filter.</p></dd>
 
-
-<dt><code>downloader</code></dt>
+      <dt><code>downloader</code></dt>
 <dd><p>Optional <a href="Downloader.html">Downloader</a>. Default: <code>$downloader()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-28">Returns<a class="anchor" aria-label="anchor" href="#returns-28"></a></h4>
 <p>A data.table with one row per stored query.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-workflow_report"></a><div class="section">
-<h3 id="method-workflow-report-">Method <code>workflow_report()</code><a class="anchor" aria-label="anchor" href="#method-workflow-report-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-workflow_report"></a><div class="section">
+<h3 id="esgstore-workflow-report-"><code>EsgStore$workflow_report()</code><a class="anchor" aria-label="anchor" href="#esgstore-workflow-report-"></a></h3>
 <p>Return a compact ESGF query workflow health report.</p><div class="section">
 <h4 id="usage-29">Usage<a class="anchor" aria-label="anchor" href="#usage-29"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">workflow_report</span><span class="op">(</span>query_id <span class="op">=</span> <span class="cn">NULL</span>, downloader <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-27">Arguments<a class="anchor" aria-label="anchor" href="#arguments-27"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Optional stored query ID filter.</p></dd>
 
-
-<dt><code>downloader</code></dt>
+      <dt><code>downloader</code></dt>
 <dd><p>Optional <a href="Downloader.html">Downloader</a>. Default: <code>$downloader()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-29">Returns<a class="anchor" aria-label="anchor" href="#returns-29"></a></h4>
 <p>A list with <code>summary</code>, <code>updates</code>, <code>changes</code>, <code>downloads</code>,
 and <code>nodes</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-remove_query"></a><div class="section">
-<h3 id="method-remove-query-">Method <code>remove_query()</code><a class="anchor" aria-label="anchor" href="#method-remove-query-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-remove_query"></a><div class="section">
+<h3 id="esgstore-remove-query-"><code>EsgStore$remove_query()</code><a class="anchor" aria-label="anchor" href="#esgstore-remove-query-"></a></h3>
 <p>Remove stored ESGF queries and optionally delete orphaned local files.</p><div class="section">
 <h4 id="usage-30">Usage<a class="anchor" aria-label="anchor" href="#usage-30"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">remove_query</span><span class="op">(</span><span class="va">query_id</span>, delete <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"none"</span>, <span class="st">"orphaned"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-28">Arguments<a class="anchor" aria-label="anchor" href="#arguments-28"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Stored query ID vector.</p></dd>
 
-
-<dt><code>delete</code></dt>
+      <dt><code>delete</code></dt>
 <dd><p>Whether to leave local files untouched (<code>"none"</code>) or
 delete files orphaned by the removal (<code>"orphaned"</code>).</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-30">Returns<a class="anchor" aria-label="anchor" href="#returns-30"></a></h4>
 <p>A data.table describing removed queries.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-remove_files"></a><div class="section">
-<h3 id="method-remove-files-">Method <code>remove_files()</code><a class="anchor" aria-label="anchor" href="#method-remove-files-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-remove_files"></a><div class="section">
+<h3 id="esgstore-remove-files-"><code>EsgStore$remove_files()</code><a class="anchor" aria-label="anchor" href="#esgstore-remove-files-"></a></h3>
 <p>Remove ESGF file records and optionally delete local artifacts.</p><div class="section">
 <h4 id="usage-31">Usage<a class="anchor" aria-label="anchor" href="#usage-31"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">remove_files</span><span class="op">(</span><span class="va">file_key</span>, delete_local <span class="op">=</span> <span class="cn">FALSE</span>, force <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-29">Arguments<a class="anchor" aria-label="anchor" href="#arguments-29"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>file_key</code></dt>
 <dd><p>File key vector.</p></dd>
 
-
-<dt><code>delete_local</code></dt>
+      <dt><code>delete_local</code></dt>
 <dd><p>Whether to delete local NetCDF files. Default:
 <code>FALSE</code>.</p></dd>
 
-
-<dt><code>force</code></dt>
+      <dt><code>force</code></dt>
 <dd><p>Whether to remove files still linked to queries.
 Default: <code>FALSE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-31">Returns<a class="anchor" aria-label="anchor" href="#returns-31"></a></h4>
 <p>A data.table describing removed file records.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-prune_orphans"></a><div class="section">
-<h3 id="method-prune-orphans-">Method <code>prune_orphans()</code><a class="anchor" aria-label="anchor" href="#method-prune-orphans-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-prune_orphans"></a><div class="section">
+<h3 id="esgstore-prune-orphans-"><code>EsgStore$prune_orphans()</code><a class="anchor" aria-label="anchor" href="#esgstore-prune-orphans-"></a></h3>
 <p>Report or remove file records no longer linked to any query.</p><div class="section">
 <h4 id="usage-32">Usage<a class="anchor" aria-label="anchor" href="#usage-32"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">prune_orphans</span><span class="op">(</span>delete_local <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-30">Arguments<a class="anchor" aria-label="anchor" href="#arguments-30"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>delete_local</code></dt>
 <dd><p>Whether to delete local NetCDF files and remove
@@ -1274,21 +1168,20 @@ orphaned registry records. Default: <code>FALSE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-32">Returns<a class="anchor" aria-label="anchor" href="#returns-32"></a></h4>
 <p>A data.table of orphaned file records.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-storage_report"></a><div class="section">
-<h3 id="method-storage-report-">Method <code>storage_report()</code><a class="anchor" aria-label="anchor" href="#method-storage-report-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-storage_report"></a><div class="section">
+<h3 id="esgstore-storage-report-"><code>EsgStore$storage_report()</code><a class="anchor" aria-label="anchor" href="#esgstore-storage-report-"></a></h3>
 <p>Summarise store download storage, registered local assets, temporary
 files, and cleanup candidates.</p><div class="section">
 <h4 id="usage-33">Usage<a class="anchor" aria-label="anchor" href="#usage-33"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">storage_report</span><span class="op">(</span>detail <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-31">Arguments<a class="anchor" aria-label="anchor" href="#arguments-31"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>detail</code></dt>
 <dd><p>Whether to return detailed file tables. Default:
@@ -1296,72 +1189,68 @@ files, and cleanup candidates.</p><div class="section">
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-33">Returns<a class="anchor" aria-label="anchor" href="#returns-33"></a></h4>
 <p>A summary data.table, or a list when <code>detail = TRUE</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-validate_files"></a><div class="section">
-<h3 id="method-validate-files-">Method <code>validate_files()</code><a class="anchor" aria-label="anchor" href="#method-validate-files-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-validate_files"></a><div class="section">
+<h3 id="esgstore-validate-files-"><code>EsgStore$validate_files()</code><a class="anchor" aria-label="anchor" href="#esgstore-validate-files-"></a></h3>
 <p>Validate store-managed NetCDF downloads against the manifest.</p><div class="section">
 <h4 id="usage-34">Usage<a class="anchor" aria-label="anchor" href="#usage-34"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">validate_files</span><span class="op">(</span>query_id <span class="op">=</span> <span class="cn">NULL</span>, checksum <span class="op">=</span> <span class="cn">FALSE</span>, layout <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-32">Arguments<a class="anchor" aria-label="anchor" href="#arguments-32"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Optional stored query IDs to validate. When <code>NULL</code>,
 all known downloaded ESGF files are checked.</p></dd>
 
-
-<dt><code>checksum</code></dt>
+      <dt><code>checksum</code></dt>
 <dd><p>Whether to compute file checksums. Default: <code>FALSE</code>.</p></dd>
 
-
-<dt><code>layout</code></dt>
+      <dt><code>layout</code></dt>
 <dd><p>Whether to compare registered files with the current
 download layout policy. Default: <code>TRUE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-34">Returns<a class="anchor" aria-label="anchor" href="#returns-34"></a></h4>
 <p>A list with <code>summary</code>, <code>files</code>, <code>artifacts</code>, <code>untracked</code>, and
 <code>actions</code> data.tables. The method is read-only.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-repair_files"></a><div class="section">
-<h3 id="method-repair-files-">Method <code>repair_files()</code><a class="anchor" aria-label="anchor" href="#method-repair-files-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-repair_files"></a><div class="section">
+<h3 id="esgstore-repair-files-"><code>EsgStore$repair_files()</code><a class="anchor" aria-label="anchor" href="#esgstore-repair-files-"></a></h3>
 <p>Repair safe store download inconsistencies reported by
 <code>$validate_files()</code>.</p><div class="section">
 <h4 id="usage-35">Usage<a class="anchor" aria-label="anchor" href="#usage-35"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">repair_files</span><span class="op">(</span>actions <span class="op">=</span> <span class="cn">NULL</span>, dry_run <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-33">Arguments<a class="anchor" aria-label="anchor" href="#arguments-33"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>actions</code></dt>
 <dd><p>Optional action table from <code>$validate_files()$actions</code>.
 When <code>NULL</code>, actions are generated from <code>$validate_files()</code>.</p></dd>
 
-
-<dt><code>dry_run</code></dt>
+      <dt><code>dry_run</code></dt>
 <dd><p>Whether to only report planned repairs. Default:
 <code>TRUE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-35">Returns<a class="anchor" aria-label="anchor" href="#returns-35"></a></h4>
 <p>A data.table describing attempted repairs.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-cleanup_downloads"></a><div class="section">
-<h3 id="method-cleanup-downloads-">Method <code>cleanup_downloads()</code><a class="anchor" aria-label="anchor" href="#method-cleanup-downloads-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-cleanup_downloads"></a><div class="section">
+<h3 id="esgstore-cleanup-downloads-"><code>EsgStore$cleanup_downloads()</code><a class="anchor" aria-label="anchor" href="#esgstore-cleanup-downloads-"></a></h3>
 <p>Report or remove download cleanup candidates.</p><div class="section">
 <h4 id="usage-36">Usage<a class="anchor" aria-label="anchor" href="#usage-36"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">cleanup_downloads</span><span class="op">(</span></span>
@@ -1369,36 +1258,33 @@ When <code>NULL</code>, actions are generated from <code>$validate_files()</code
 <span>  dry_run <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  older_than <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-34">Arguments<a class="anchor" aria-label="anchor" href="#arguments-34"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>scope</code></dt>
 <dd><p>Cleanup scopes. Supported values are <code>"tmp"</code>,
 <code>"orphan_records"</code>, <code>"untracked_files"</code>, and
 <code>"missing_records"</code>.</p></dd>
 
-
-<dt><code>dry_run</code></dt>
+      <dt><code>dry_run</code></dt>
 <dd><p>Whether to only report cleanup candidates. Default:
 <code>TRUE</code>.</p></dd>
 
-
-<dt><code>older_than</code></dt>
+      <dt><code>older_than</code></dt>
 <dd><p>Optional age filter for file scopes. A numeric value
 is interpreted as seconds before now; a <code>POSIXct</code> value is used
 as an absolute mtime cutoff.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-36">Returns<a class="anchor" aria-label="anchor" href="#returns-36"></a></h4>
 <p>A data.table describing cleanup candidates or removals.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-retry_downloads"></a><div class="section">
-<h3 id="method-retry-downloads-">Method <code>retry_downloads()</code><a class="anchor" aria-label="anchor" href="#method-retry-downloads-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-retry_downloads"></a><div class="section">
+<h3 id="esgstore-retry-downloads-"><code>EsgStore$retry_downloads()</code><a class="anchor" aria-label="anchor" href="#esgstore-retry-downloads-"></a></h3>
 <p>Requeue retryable downloader tasks linked to stored query files.</p><div class="section">
 <h4 id="usage-37">Usage<a class="anchor" aria-label="anchor" href="#usage-37"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">retry_downloads</span><span class="op">(</span></span>
@@ -1409,87 +1295,78 @@ as an absolute mtime cutoff.</p></dd>
 <span>  run <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-35">Arguments<a class="anchor" aria-label="anchor" href="#arguments-35"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>query_id</code></dt>
 <dd><p>Optional stored query ID.</p></dd>
 
-
-<dt><code>session_id</code></dt>
+      <dt><code>session_id</code></dt>
 <dd><p>Optional downloader session ID.</p></dd>
 
-
-<dt><code>downloader</code></dt>
+      <dt><code>downloader</code></dt>
 <dd><p>Optional <a href="Downloader.html">Downloader</a>. Default: <code>$downloader()</code>.</p></dd>
 
-
-<dt><code>status</code></dt>
+      <dt><code>status</code></dt>
 <dd><p>Retryable statuses. Default: <code>c("error", "cancelled")</code>.</p></dd>
 
-
-<dt><code>run</code></dt>
+      <dt><code>run</code></dt>
 <dd><p>Whether to run requeued tasks immediately. Default: <code>TRUE</code>.</p></dd>
 
-
-<dt><code>...</code></dt>
+      <dt><code>...</code></dt>
 <dd><p>Additional arguments passed to <code>Downloader$run()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-37">Returns<a class="anchor" aria-label="anchor" href="#returns-37"></a></h4>
 <p>A data.table of matching task rows after retry handling.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-add_files"></a><div class="section">
-<h3 id="method-add-files-">Method <code>add_files()</code><a class="anchor" aria-label="anchor" href="#method-add-files-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-add_files"></a><div class="section">
+<h3 id="esgstore-add-files-"><code>EsgStore$add_files()</code><a class="anchor" aria-label="anchor" href="#esgstore-add-files-"></a></h3>
 <p>Add File or Aggregation query results to the local file catalog.</p><div class="section">
 <h4 id="usage-38">Usage<a class="anchor" aria-label="anchor" href="#usage-38"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">add_files</span><span class="op">(</span><span class="va">files</span>, label <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-36">Arguments<a class="anchor" aria-label="anchor" href="#arguments-36"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>files</code></dt>
 <dd><p>An <code>EsgResultFile</code> or <code>EsgResultAggregation</code> object.</p></dd>
 
-
-<dt><code>label</code></dt>
+      <dt><code>label</code></dt>
 <dd><p>Optional label for this query run.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-38">Returns<a class="anchor" aria-label="anchor" href="#returns-38"></a></h4>
 <p>The created or updated query ID.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-downloader"></a><div class="section">
-<h3 id="method-downloader-">Method <code>downloader()</code><a class="anchor" aria-label="anchor" href="#method-downloader-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-downloader"></a><div class="section">
+<h3 id="esgstore-downloader-"><code>EsgStore$downloader()</code><a class="anchor" aria-label="anchor" href="#esgstore-downloader-"></a></h3>
 <p>Return a Downloader bound to this store.</p><div class="section">
 <h4 id="usage-39">Usage<a class="anchor" aria-label="anchor" href="#usage-39"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">downloader</span><span class="op">(</span><span class="va">...</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-37">Arguments<a class="anchor" aria-label="anchor" href="#arguments-37"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>...</code></dt>
 <dd><p>Additional arguments passed to <code>Downloader$new()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-39">Returns<a class="anchor" aria-label="anchor" href="#returns-39"></a></h4>
 <p>A <a href="Downloader.html">Downloader</a> object.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-download_files"></a><div class="section">
-<h3 id="method-download-files-">Method <code>download_files()</code><a class="anchor" aria-label="anchor" href="#method-download-files-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-download_files"></a><div class="section">
+<h3 id="esgstore-download-files-"><code>EsgStore$download_files()</code><a class="anchor" aria-label="anchor" href="#esgstore-download-files-"></a></h3>
 <p>Enqueue and optionally download ESGF file records through the store downloader.</p><div class="section">
 <h4 id="usage-40">Usage<a class="anchor" aria-label="anchor" href="#usage-40"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">download_files</span><span class="op">(</span></span>
@@ -1502,126 +1379,109 @@ as an absolute mtime cutoff.</p></dd>
 <span>  mode <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"process"</span>, <span class="st">"daemon"</span><span class="op">)</span>,</span>
 <span>  session_label <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  service <span class="op">=</span> <span class="st">"HTTPServer"</span>,</span>
-<span>  probe <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  probe_concurrency <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  probe_cache_seconds <span class="op">=</span> <span class="fl">3600L</span>,</span>
-<span>  strategy <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"fastest"</span>, <span class="st">"first"</span>, <span class="st">"stable"</span><span class="op">)</span>,</span>
+<span>  check <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  check_concurrency <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  check_cache_seconds <span class="op">=</span> <span class="fl">3600L</span>,</span>
+<span>  strategy <span class="op">=</span> <span class="va">DATA_NODE_STRATEGIES</span>,</span>
 <span>  progress <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  overwrite <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  resume <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-38">Arguments<a class="anchor" aria-label="anchor" href="#arguments-38"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>files</code></dt>
 <dd><p>Optional <a href="EsgResultFile.html">EsgResultFile</a> or <a href="EsgResultAggregation.html">EsgResultAggregation</a> object.
 If supplied, it is cataloged before the download plan is created.</p></dd>
 
-
-<dt><code>query_id</code></dt>
+      <dt><code>query_id</code></dt>
 <dd><p>Optional file collection query IDs to enqueue when
 <code>files</code> is <code>NULL</code>. If <code>NULL</code>, all cataloged files missing local
 paths are considered.</p></dd>
 
-
-<dt><code>replica</code></dt>
+      <dt><code>replica</code></dt>
 <dd><p>Replica policy passed to <code>$download_plan()</code>.</p></dd>
 
-
-<dt><code>downloader</code></dt>
+      <dt><code>downloader</code></dt>
 <dd><p>Optional <a href="Downloader.html">Downloader</a>. Default: <code>$downloader()</code>.</p></dd>
 
-
-<dt><code>run</code></dt>
+      <dt><code>run</code></dt>
 <dd><p>Whether to run the queued session immediately. Default: <code>TRUE</code>.</p></dd>
 
-
-<dt><code>background</code></dt>
+      <dt><code>background</code></dt>
 <dd><p>Whether to run the queued session in the background.
 Default: <code>FALSE</code>.</p></dd>
 
-
-<dt><code>mode</code></dt>
+      <dt><code>mode</code></dt>
 <dd><p>Background execution mode. <code>"process"</code> starts a detached
 <code>Rscript</code>; <code>"daemon"</code> submits the job to a running downloader
 daemon.</p></dd>
 
-
-<dt><code>session_label</code></dt>
+      <dt><code>session_label</code></dt>
 <dd><p>Optional download session label.</p></dd>
 
-
-<dt><code>service</code></dt>
+      <dt><code>service</code></dt>
 <dd><p>ESGF URL service to download from. Default:
 <code>"HTTPServer"</code>.</p></dd>
 
+      <dt><code>check</code></dt>
+<dd><p>Whether to lightly check URLs before ranking them.</p></dd>
 
-<dt><code>probe</code></dt>
-<dd><p>Whether to lightly probe URLs before ranking them.</p></dd>
+      <dt><code>check_concurrency</code></dt>
+<dd><p>Maximum concurrent URL checks when
+<code>check = TRUE</code>. Default comes from the downloader worker count.</p></dd>
 
+      <dt><code>check_cache_seconds</code></dt>
+<dd><p>Seconds to reuse fresh data-node check
+history before checking a URL again. Default: <code>3600</code>.</p></dd>
 
-<dt><code>probe_concurrency</code></dt>
-<dd><p>Maximum concurrent URL probes when
-<code>probe = TRUE</code>. Default comes from the downloader worker count.</p></dd>
+      <dt><code>strategy</code></dt>
+<dd><p>Candidate ranking strategy (<code>"fastest"</code>, <code>"first"</code>,
+or <code>"stable"</code>).</p></dd>
 
-
-<dt><code>probe_cache_seconds</code></dt>
-<dd><p>Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: <code>3600</code>.</p></dd>
-
-
-<dt><code>strategy</code></dt>
-<dd><p>Candidate ranking strategy.</p></dd>
-
-
-<dt><code>progress</code></dt>
+      <dt><code>progress</code></dt>
 <dd><p>Whether to show per-file download progress.</p></dd>
 
-
-<dt><code>overwrite</code></dt>
+      <dt><code>overwrite</code></dt>
 <dd><p>Whether to overwrite existing final files.</p></dd>
 
-
-<dt><code>resume</code></dt>
+      <dt><code>resume</code></dt>
 <dd><p>Whether to resume interrupted <code>.part</code> files.</p></dd>
 
-
-<dt><code>...</code></dt>
+      <dt><code>...</code></dt>
 <dd><p>Additional arguments passed to <code>$download_plan()</code> and
 <code>Downloader$run()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-40">Returns<a class="anchor" aria-label="anchor" href="#returns-40"></a></h4>
 <p>The created downloader session ID, or a one-row background
 job record when <code>run = TRUE</code> and <code>background = TRUE</code>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-sync_downloads"></a><div class="section">
-<h3 id="method-sync-downloads-">Method <code>sync_downloads()</code><a class="anchor" aria-label="anchor" href="#method-sync-downloads-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-sync_downloads"></a><div class="section">
+<h3 id="esgstore-sync-downloads-"><code>EsgStore$sync_downloads()</code><a class="anchor" aria-label="anchor" href="#esgstore-sync-downloads-"></a></h3>
 <p>Register completed downloader tasks as local store artifacts.</p><div class="section">
 <h4 id="usage-41">Usage<a class="anchor" aria-label="anchor" href="#usage-41"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">sync_downloads</span><span class="op">(</span>downloader <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-39">Arguments<a class="anchor" aria-label="anchor" href="#arguments-39"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>downloader</code></dt>
 <dd><p>Optional <a href="Downloader.html">Downloader</a>. Default: <code>$downloader()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-41">Returns<a class="anchor" aria-label="anchor" href="#returns-41"></a></h4>
 <p>A data.table of completed tasks.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-plan_region"></a><div class="section">
+</div>
+
+<p></p><hr><a id="method-EsgStore-plan_region"></a><div class="section">
 <h3 id="esgstore-plan-region-"><code>EsgStore$plan_region()</code><a class="anchor" aria-label="anchor" href="#esgstore-plan-region-"></a></h3>
 <p>Plan regional extraction jobs from cataloged files.</p><div class="section">
 <h4 id="usage-42">Usage<a class="anchor" aria-label="anchor" href="#usage-42"></a></h4>
@@ -1925,36 +1785,33 @@ JSON controls, keyed by query ID. Each control is checked by SHA256.</p></dd>
 </div>
 
 <p></p><hr><a id="method-EsgStore-query"></a><div class="section">
-<h3 id="method-query-">Method <code>query()</code><a class="anchor" aria-label="anchor" href="#method-query-"></a></h3>
+<h3 id="esgstore-query-"><code>EsgStore$query()</code><a class="anchor" aria-label="anchor" href="#esgstore-query-"></a></h3>
 <p>Run a DuckDB SQL query against the extraction manifest.</p><div class="section">
 <h4 id="usage-50">Usage<a class="anchor" aria-label="anchor" href="#usage-50"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">query</span><span class="op">(</span><span class="va">sql</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-48">Arguments<a class="anchor" aria-label="anchor" href="#arguments-48"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>sql</code></dt>
 <dd><p>SQL query.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-48">Returns<a class="anchor" aria-label="anchor" href="#returns-48"></a></h4>
 <p>A data.table.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-summarise"></a><div class="section">
-<h3 id="method-summarise-">Method <code>summarise()</code><a class="anchor" aria-label="anchor" href="#method-summarise-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-summarise"></a><div class="section">
+<h3 id="esgstore-summarise-"><code>EsgStore$summarise()</code><a class="anchor" aria-label="anchor" href="#esgstore-summarise-"></a></h3>
 <p>Summarise extracted Parquet outputs by manifest columns.</p><div class="section">
 <h4 id="usage-51">Usage<a class="anchor" aria-label="anchor" href="#usage-51"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">summarise</span><span class="op">(</span></span>
 <span>  by <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"source_id"</span>, <span class="st">"experiment_id"</span>, <span class="st">"variant_label"</span>, <span class="st">"frequency"</span>, <span class="st">"variable_id"</span>,</span>
 <span>    <span class="st">"site_id"</span>, <span class="st">"year"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-49">Arguments<a class="anchor" aria-label="anchor" href="#arguments-49"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>by</code></dt>
 <dd><p>Character vector of grouping columns. Default groups by
@@ -1963,73 +1820,162 @@ year.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-49">Returns<a class="anchor" aria-label="anchor" href="#returns-49"></a></h4>
 <p>A data.table.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-coverage"></a><div class="section">
-<h3 id="method-coverage-">Method <code>coverage()</code><a class="anchor" aria-label="anchor" href="#method-coverage-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-coverage"></a><div class="section">
+<h3 id="esgstore-coverage-"><code>EsgStore$coverage()</code><a class="anchor" aria-label="anchor" href="#esgstore-coverage-"></a></h3>
 <p>Check extraction coverage for planned jobs.</p><div class="section">
 <h4 id="usage-52">Usage<a class="anchor" aria-label="anchor" href="#usage-52"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">coverage</span><span class="op">(</span>plan_id <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-50">Arguments<a class="anchor" aria-label="anchor" href="#arguments-50"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>plan_id</code></dt>
 <dd><p>Optional plan IDs to check.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-50">Returns<a class="anchor" aria-label="anchor" href="#returns-50"></a></h4>
 <p>A data.table with one row per plan.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-assert_complete"></a><div class="section">
-<h3 id="method-assert-complete-">Method <code>assert_complete()</code><a class="anchor" aria-label="anchor" href="#method-assert-complete-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgStore-assert_complete"></a><div class="section">
+<h3 id="esgstore-assert-complete-"><code>EsgStore$assert_complete()</code><a class="anchor" aria-label="anchor" href="#esgstore-assert-complete-"></a></h3>
 <p>Assert that selected extraction plans are complete.</p><div class="section">
 <h4 id="usage-53">Usage<a class="anchor" aria-label="anchor" href="#usage-53"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">assert_complete</span><span class="op">(</span>plan_id <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-51">Arguments<a class="anchor" aria-label="anchor" href="#arguments-51"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>plan_id</code></dt>
 <dd><p>Optional plan IDs to check.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-51">Returns<a class="anchor" aria-label="anchor" href="#returns-51"></a></h4>
 <p>The store object itself, invisibly.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-print"></a><div class="section">
-<h3 id="method-print-">Method <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code><a class="anchor" aria-label="anchor" href="#method-print-"></a></h3>
-<p>Print a concise summary of the local store.</p><div class="section">
-<h4 id="usage-54">Usage<a class="anchor" aria-label="anchor" href="#usage-54"></a></h4>
-<p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">print</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
-<div class="section">
+<p></p><hr><a id="method-EsgStore-resume_subset"></a><div class="section">
+<h3 id="esgstore-resume-subset-"><code>EsgStore$resume_subset()</code><a class="anchor" aria-label="anchor" href="#esgstore-resume-subset-"></a></h3>
+<p>Resume an interrupted or partial OPeNDAP subset acquisition stored in
+this <code>EsgStore</code>. Pending verified block receipts are adopted,
+persisted <code>subset_verified_replicas</code> entries are reloaded and checked
+for conflicts, and missing native blocks or directory pages are
+acquired using the stored <code>subset_runs</code> inputs (or reconstructed
+from imported <code>subset_*</code> catalog tables when no <code>subset_runs</code> row
+exists).</p><div class="section">
+<h4 id="usage-54">Usage<a class="anchor" aria-label="anchor" href="#usage-54"></a></h4>
+<p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">resume_subset</span><span class="op">(</span></span>
+<span>  files <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  requests <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  workers <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  resume <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  timeout <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  retries <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  discover <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  network_id <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  node_workers <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  max_values <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  replica_cooldown <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  verified_replicas <span class="op">=</span> <span class="cn">NULL</span></span>
+<span><span class="op">)</span></span></code></pre></div><p></p></div>
+</div><p></p><div class="section">
+<h4 id="arguments-52">Arguments<a class="anchor" aria-label="anchor" href="#arguments-52"></a></h4>
+<p></p><div class="arguments"><dl><dt><code>files</code></dt>
+<dd><p>Optional <a href="EsgResultFile.html">EsgResultFile</a> catalog overriding the saved
+run catalog (or supplying one when resuming a store populated via
+<code><a href="import_subset_blocks.html">import_subset_blocks()</a></code>).</p></dd>
+
+      <dt><code>requests</code></dt>
+<dd><p>Optional request table overriding the saved run
+requests (or supplying expanded requests after
+<code><a href="import_subset_blocks.html">import_subset_blocks()</a></code>).</p></dd>
+
+      <dt><code>workers</code></dt>
+<dd><p>Optional number of persistent source readers.
+Defaults to the saved run configuration or <code>4L</code>.</p></dd>
+
+      <dt><code>resume</code></dt>
+<dd><p>Reuse locally verified native blocks. Default: <code>TRUE</code>.</p></dd>
+
+      <dt><code>timeout</code></dt>
+<dd><p>Optional maximum seconds without saved-block
+progress. Defaults to the saved run configuration or <code>180</code>.</p></dd>
+
+      <dt><code>retries</code></dt>
+<dd><p>Optional number of later rounds after the first
+candidate round. Defaults to the saved run configuration or <code>2L</code>.</p></dd>
+
+      <dt><code>discover</code></dt>
+<dd><p>Optional logical flag controlling replica and
+directory discovery. Defaults to the saved run configuration when
+an <a href="EsgResultFile.html">EsgResultFile</a> catalog is available, or <code>FALSE</code> when resuming
+an imported catalog without <code>files</code>.</p></dd>
+
+      <dt><code>network_id</code></dt>
+<dd><p>Optional user-defined network identity for local
+timing history. Defaults to the saved run configuration or
+<code>"default"</code>.</p></dd>
+
+      <dt><code>node_workers</code></dt>
+<dd><p>Optional maximum simultaneous readers for one
+data node. Defaults to the saved run configuration or <code>2L</code>.</p></dd>
+
+      <dt><code>max_values</code></dt>
+<dd><p>Optional maximum native weather values per OPeNDAP
+request. Defaults to the saved run configuration or <code>8192L</code>.</p></dd>
+
+      <dt><code>replica_cooldown</code></dt>
+<dd><p>Optional seconds to defer a failed endpoint,
+from <code>0</code> to <code>3600</code>. Defaults to the saved run configuration or <code>0</code>.</p></dd>
+
+      <dt><code>verified_replicas</code></dt>
+<dd><p>Optional table of verified alternate
+endpoints with character columns <code>source_key</code>, <code>url</code>,
+<code>logical_version</code>, <code>physical_version</code>, <code>tracking_id</code>, <code>checksum</code>
+(SHA-256), <code>size</code>, and <code>receipt_sha256</code>.</p></dd>
+
+
+</dl><p></p></div>
+</div><p></p><div class="section">
 <h4 id="returns-52">Returns<a class="anchor" aria-label="anchor" href="#returns-52"></a></h4>
+<p>A lightweight acquisition summary list (<code>dest</code>, <code>jobs</code>,
+<code>unmatched_requests</code>, <code>directory_complete</code>, <code>complete</code>) matching
+<code>EsgResultFile$fetch_subset()</code>. <code>complete</code> reports verified native
+coverage only, independently of study-specific acceptance rules.</p>
+</div>
+
+</div>
+
+<p></p><hr><a id="method-EsgStore-print"></a><div class="section">
+<h3 id="esgstore-print-"><code>EsgStore$print()</code><a class="anchor" aria-label="anchor" href="#esgstore-print-"></a></h3>
+<p>Print a concise summary of the local store.</p><div class="section">
+<h4 id="usage-55">Usage<a class="anchor" aria-label="anchor" href="#usage-55"></a></h4>
+<p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">print</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
+</div><p></p><div class="section">
+<h4 id="returns-53">Returns<a class="anchor" aria-label="anchor" href="#returns-53"></a></h4>
 <p>The <code>EsgStore</code> object itself, invisibly.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgStore-clone"></a><div class="section">
-<h3 id="method-clone-">Method <code>clone()</code><a class="anchor" aria-label="anchor" href="#method-clone-"></a></h3>
-<p>The objects of this class are cloneable with this method.</p><div class="section">
-<h4 id="usage-55">Usage<a class="anchor" aria-label="anchor" href="#usage-55"></a></h4>
-<p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">clone</span><span class="op">(</span>deep <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
-<div class="section">
-<h4 id="arguments-52">Arguments<a class="anchor" aria-label="anchor" href="#arguments-52"></a></h4>
+<p></p><hr><a id="method-EsgStore-clone"></a><div class="section">
+<h3 id="esgstore-clone-"><code>EsgStore$clone()</code><a class="anchor" aria-label="anchor" href="#esgstore-clone-"></a></h3>
+<p>The objects of this class are cloneable with this method.</p><div class="section">
+<h4 id="usage-56">Usage<a class="anchor" aria-label="anchor" href="#usage-56"></a></h4>
+<p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgStore</span><span class="op">$</span><span class="fu">clone</span><span class="op">(</span>deep <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
+</div><p></p><div class="section">
+<h4 id="arguments-53">Arguments<a class="anchor" aria-label="anchor" href="#arguments-53"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>deep</code></dt>
 <dd><p>Whether to make a deep clone.</p></dd>
 
@@ -2038,6 +1984,7 @@ year.</p></dd>
 </div>
 
 </div>
+
 
     </div>
 

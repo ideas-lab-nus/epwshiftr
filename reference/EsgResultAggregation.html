@@ -113,7 +113,7 @@ Usually, it is created by calling
     </div>
     <div id="super-class">
     <h2>Super class</h2>
-    <p><code><a href="EsgResult.html">epwshiftr::EsgResult</a></code> -&gt; <code>EsgResultAggregation</code></p>
+    <p><code><a href="EsgResult.html">EsgResult</a></code> -&gt; <code>EsgResultAggregation</code></p>
     </div>
     <div id="active-bindings">
     <h2>Active bindings</h2>
@@ -122,12 +122,12 @@ Usually, it is created by calling
 files.</p></dd>
 
 
-<dt><code>url_download</code></dt>
+    <dt><code>url_download</code></dt>
 <dd><p>A character vector of the download URLs of the
 files.</p></dd>
 
 
-<dt><code>fields</code></dt>
+    <dt><code>fields</code></dt>
 <dd><p>A character vector indicating all response fields,
 followed by derived URL fields when their source fields are
 available.</p></dd>
@@ -140,8 +140,7 @@ available.</p></dd>
 
 <div class="section">
 <h3 id="public-methods">Public methods<a class="anchor" aria-label="anchor" href="#public-methods"></a></h3>
-
-<ul><li><p><a href="#method-EsgResultAggregation-to_data_table"><code>EsgResultAggregation$to_data_table()</code></a></p></li>
+<p></p><ul><li><p><a href="#method-EsgResultAggregation-to_data_table"><code>EsgResultAggregation$to_data_table()</code></a></p></li>
 <li><p><a href="#method-EsgResultAggregation-filter_time"><code>EsgResultAggregation$filter_time()</code></a></p></li>
 <li><p><a href="#method-EsgResultAggregation-download_plan"><code>EsgResultAggregation$download_plan()</code></a></p></li>
 <li><p><a href="#method-EsgResultAggregation-repair_urls"><code>EsgResultAggregation$repair_urls()</code></a></p></li>
@@ -149,45 +148,43 @@ available.</p></dd>
 <li><p><a href="#method-EsgResultAggregation-print"><code>EsgResultAggregation$print()</code></a></p></li>
 <li><p><a href="#method-EsgResultAggregation-open_dataset"><code>EsgResultAggregation$open_dataset()</code></a></p></li>
 <li><p><a href="#method-EsgResultAggregation-clone"><code>EsgResultAggregation$clone()</code></a></p></li>
-</ul></div><p><details><summary>Inherited methods</summary><ul><li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="count"><a href="EsgResult.html#method-count"><code>epwshiftr::EsgResult$count()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="filter"><a href="EsgResult.html#method-filter"><code>epwshiftr::EsgResult$filter()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="initialize"><a href="EsgResult.html#method-initialize"><code>epwshiftr::EsgResult$initialize()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="load"><a href="EsgResult.html#method-load"><code>epwshiftr::EsgResult$load()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="query_url"><a href="EsgResult.html#method-query_url"><code>epwshiftr::EsgResult$query_url()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="reachable"><a href="EsgResult.html#method-reachable"><code>epwshiftr::EsgResult$reachable()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="save"><a href="EsgResult.html#method-save"><code>epwshiftr::EsgResult$save()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="selection"><a href="EsgResult.html#method-selection"><code>epwshiftr::EsgResult$selection()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="slice"><a href="EsgResult.html#method-slice"><code>epwshiftr::EsgResult$slice()</code></a></span></li>
-<li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="to_dt"><a href="EsgResult.html#method-to_dt"><code>epwshiftr::EsgResult$to_dt()</code></a></span></li>
+</ul></div><p><details><summary>Inherited methods</summary><ul><li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="count"><a href="EsgResult.html#method-count"><code>EsgResult$count()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="filter"><a href="EsgResult.html#method-filter"><code>EsgResult$filter()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="initialize"><a href="EsgResult.html#method-initialize"><code>EsgResult$initialize()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="load"><a href="EsgResult.html#method-load"><code>EsgResult$load()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="query_url"><a href="EsgResult.html#method-query_url"><code>EsgResult$query_url()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="reachable"><a href="EsgResult.html#method-reachable"><code>EsgResult$reachable()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="save"><a href="EsgResult.html#method-save"><code>EsgResult$save()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="selection"><a href="EsgResult.html#method-selection"><code>EsgResult$selection()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="slice"><a href="EsgResult.html#method-slice"><code>EsgResult$slice()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="to_dt"><a href="EsgResult.html#method-to_dt"><code>EsgResult$to_dt()</code></a></span></li>
 </ul></details></p><hr><a id="method-EsgResultAggregation-to_data_table"></a><div class="section">
-<h3 id="method-to-data-table-">Method <code>to_data_table()</code><a class="anchor" aria-label="anchor" href="#method-to-data-table-"></a></h3>
+<h3 id="esgresultaggregation-to-data-table-"><code>EsgResultAggregation$to_data_table()</code><a class="anchor" aria-label="anchor" href="#esgresultaggregation-to-data-table-"></a></h3>
 <p>Convert the results into a <a href="https://rdrr.io/pkg/data.table/man/data.table.html" class="external-link">data.table</a></p><div class="section">
 <h4 id="usage">Usage<a class="anchor" aria-label="anchor" href="#usage"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResultAggregation</span><span class="op">$</span><span class="fu">to_data_table</span><span class="op">(</span>fields <span class="op">=</span> <span class="cn">NULL</span>, formatted <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments">Arguments<a class="anchor" aria-label="anchor" href="#arguments"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>fields</code></dt>
 <dd><p>A non-empty character vector indicating the fields to
 put into the <code>data.table</code>. If <code>NULL</code>, all fields in the query
 result will be used. Default: <code>NULL</code>.</p></dd>
 
-
-<dt><code>formatted</code></dt>
+      <dt><code>formatted</code></dt>
 <dd><p>Whether to use formatted values for special fields,
 including <code>url</code> and <code>size</code>. Default: <code>FALSE</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns">Returns<a class="anchor" aria-label="anchor" href="#returns"></a></h4>
 <p>A <a href="https://rdrr.io/pkg/data.table/man/data.table.html" class="external-link">data.table</a>.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResultAggregation-filter_time"></a><div class="section">
-<h3 id="method-filter-time-">Method <code>filter_time()</code><a class="anchor" aria-label="anchor" href="#method-filter-time-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResultAggregation-filter_time"></a><div class="section">
+<h3 id="esgresultaggregation-filter-time-"><code>EsgResultAggregation$filter_time()</code><a class="anchor" aria-label="anchor" href="#esgresultaggregation-filter-time-"></a></h3>
 <p>Filter aggregation records by the time range covered by each file</p>
 <p>See <code>EsgResultFile$filter_time()</code> for the method semantics.</p><div class="section">
 <h4 id="usage-1">Usage<a class="anchor" aria-label="anchor" href="#usage-1"></a></h4>
@@ -196,16 +193,13 @@ including <code>url</code> and <code>size</code>. Default: <code>FALSE</code>.</
 <span>  <span class="va">stop</span>,</span>
 <span>  method <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"drs"</span>, <span class="st">"opendap"</span>, <span class="st">"auto"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-1">Arguments<a class="anchor" aria-label="anchor" href="#arguments-1"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>start, stop</code></dt>
 <dd><p>Time range boundaries. Character, <code>Date</code>, and
 <code>POSIXt</code> inputs are accepted and parsed in UTC.</p></dd>
 
-
-<dt><code>method</code></dt>
+      <dt><code>method</code></dt>
 <dd><p>How to determine file time ranges. <code>"auto"</code> prefers
 ESGF metadata and fills absent ranges from DRS filenames;
 <code>"drs"</code> always parses filenames, and <code>"opendap"</code> reads the
@@ -213,87 +207,79 @@ remote time axis. Default: <code>"drs"</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-1">Returns<a class="anchor" aria-label="anchor" href="#returns-1"></a></h4>
 <p>A new <code>EsgResultAggregation</code> object.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResultAggregation-download_plan"></a><div class="section">
-<h3 id="method-download-plan-">Method <code>download_plan()</code><a class="anchor" aria-label="anchor" href="#method-download-plan-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResultAggregation-download_plan"></a><div class="section">
+<h3 id="esgresultaggregation-download-plan-"><code>EsgResultAggregation$download_plan()</code><a class="anchor" aria-label="anchor" href="#esgresultaggregation-download-plan-"></a></h3>
 <p>Build a persistent downloader plan for aggregation records.</p><div class="section">
 <h4 id="usage-2">Usage<a class="anchor" aria-label="anchor" href="#usage-2"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResultAggregation</span><span class="op">$</span><span class="fu">download_plan</span><span class="op">(</span></span>
 <span>  replica <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"current"</span>, <span class="st">"auto"</span><span class="op">)</span>,</span>
 <span>  service <span class="op">=</span> <span class="st">"HTTPServer"</span>,</span>
-<span>  probe <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  strategy <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"fastest"</span>, <span class="st">"first"</span>, <span class="st">"stable"</span><span class="op">)</span>,</span>
+<span>  check <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  strategy <span class="op">=</span> <span class="va">DATA_NODE_STRATEGIES</span>,</span>
 <span>  all <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  node_stats <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  network_policy <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  node_policy <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  probe_concurrency <span class="op">=</span> <span class="fl">1L</span>,</span>
-<span>  probe_cache_seconds <span class="op">=</span> <span class="fl">3600L</span></span>
+<span>  check_concurrency <span class="op">=</span> <span class="fl">1L</span>,</span>
+<span>  check_cache_seconds <span class="op">=</span> <span class="fl">3600L</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-2">Arguments<a class="anchor" aria-label="anchor" href="#arguments-2"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>replica</code></dt>
 <dd><p>Replica policy. Aggregation records currently use the
 current records.</p></dd>
 
-
-<dt><code>service</code></dt>
+      <dt><code>service</code></dt>
 <dd><p>ESGF URL service to download from. Default:
 <code>"HTTPServer"</code>.</p></dd>
 
+      <dt><code>check</code></dt>
+<dd><p>Whether to lightly check URLs before ranking them.</p></dd>
 
-<dt><code>probe</code></dt>
-<dd><p>Whether to lightly probe URLs before ranking them.</p></dd>
+      <dt><code>strategy</code></dt>
+<dd><p>Candidate ranking strategy (<code>"fastest"</code>, <code>"first"</code>,
+or <code>"stable"</code>).</p></dd>
 
-
-<dt><code>strategy</code></dt>
-<dd><p>Candidate ranking strategy.</p></dd>
-
-
-<dt><code>all</code></dt>
+      <dt><code>all</code></dt>
 <dd><p>Reserved for API symmetry with <code>EsgResultFile</code>.</p></dd>
 
-
-<dt><code>node_stats</code></dt>
+      <dt><code>node_stats</code></dt>
 <dd><p>Optional data node history from
 <code>Downloader$data_nodes()</code>.</p></dd>
 
-
-<dt><code>network_policy</code></dt>
+      <dt><code>network_policy</code></dt>
 <dd><p>Optional network options from
 <code>Downloader$network_policy</code>.</p></dd>
 
-
-<dt><code>node_policy</code></dt>
+      <dt><code>node_policy</code></dt>
 <dd><p>Optional data-node cooldown policy from
 <code>Downloader$node_policy</code>.</p></dd>
 
+      <dt><code>check_concurrency</code></dt>
+<dd><p>Maximum concurrent URL checks. Default: <code>1</code>.</p></dd>
 
-<dt><code>probe_concurrency</code></dt>
-<dd><p>Maximum concurrent URL probes. Default: <code>1</code>.</p></dd>
-
-
-<dt><code>probe_cache_seconds</code></dt>
-<dd><p>Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: <code>3600</code>.</p></dd>
+      <dt><code>check_cache_seconds</code></dt>
+<dd><p>Seconds to reuse fresh data-node check
+history before checking a URL again. Default: <code>3600</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-2">Returns<a class="anchor" aria-label="anchor" href="#returns-2"></a></h4>
 <p>A data.table download plan.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResultAggregation-repair_urls"></a><div class="section">
-<h3 id="method-repair-urls-">Method <code>repair_urls()</code><a class="anchor" aria-label="anchor" href="#method-repair-urls-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResultAggregation-repair_urls"></a><div class="section">
+<h3 id="esgresultaggregation-repair-urls-"><code>EsgResultAggregation$repair_urls()</code><a class="anchor" aria-label="anchor" href="#esgresultaggregation-repair-urls-"></a></h3>
 <p>Replace unreachable service URLs from compatible replicas.</p>
 <p><code>$repair_urls()</code> checks the current records for the selected service,
 queries compatible ESGF replicas for records whose URL is missing or
@@ -308,38 +294,35 @@ lookup query URL in <code>$query_url("all")</code>.</p><div class="section">
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResultAggregation</span><span class="op">$</span><span class="fu">repair_urls</span><span class="op">(</span></span>
 <span>  service <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"OPENDAP"</span>, <span class="st">"HTTPServer"</span><span class="op">)</span>,</span>
 <span>  index_node <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  probe <span class="op">=</span> <span class="cn">NULL</span></span>
+<span>  check <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-3">Arguments<a class="anchor" aria-label="anchor" href="#arguments-3"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>service</code></dt>
 <dd><p>Service URL to repair. One of <code>"OPENDAP"</code> or
 <code>"HTTPServer"</code>. Default: <code>"OPENDAP"</code>.</p></dd>
 
-
-<dt><code>index_node</code></dt>
+      <dt><code>index_node</code></dt>
 <dd><p>Optional ESGF search index node used to look up
 replicas. If <code>NULL</code>, the current result index node is used.</p></dd>
 
-
-<dt><code>probe</code></dt>
-<dd><p>Optional named list of probe settings. Supported fields
+      <dt><code>check</code></dt>
+<dd><p>Optional named list of check settings. Supported fields
 are <code>level</code>, <code>timeout</code>, <code>concurrency</code>, <code>network_policy</code>,
 <code>cache_seconds</code>, and <code>cache_failures_seconds</code>. Default
 <code>level</code> is <code>"data_node"</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-3">Returns<a class="anchor" aria-label="anchor" href="#returns-3"></a></h4>
 <p>A new <code>EsgResultAggregation</code> object.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResultAggregation-download"></a><div class="section">
-<h3 id="method-download-">Method <code>download()</code><a class="anchor" aria-label="anchor" href="#method-download-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResultAggregation-download"></a><div class="section">
+<h3 id="esgresultaggregation-download-"><code>EsgResultAggregation$download()</code><a class="anchor" aria-label="anchor" href="#esgresultaggregation-download-"></a></h3>
 <p>Enqueue and run aggregation downloads using a Downloader.</p><div class="section">
 <h4 id="usage-4">Usage<a class="anchor" aria-label="anchor" href="#usage-4"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResultAggregation</span><span class="op">$</span><span class="fu">download</span><span class="op">(</span></span>
@@ -347,83 +330,71 @@ are <code>level</code>, <code>timeout</code>, <code>concurrency</code>, <code>ne
 <span>  store <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  replica <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"current"</span>, <span class="st">"auto"</span><span class="op">)</span>,</span>
 <span>  service <span class="op">=</span> <span class="st">"HTTPServer"</span>,</span>
-<span>  probe <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  strategy <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"fastest"</span>, <span class="st">"first"</span>, <span class="st">"stable"</span><span class="op">)</span>,</span>
-<span>  probe_concurrency <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  probe_cache_seconds <span class="op">=</span> <span class="fl">3600L</span>,</span>
+<span>  check <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  strategy <span class="op">=</span> <span class="va">DATA_NODE_STRATEGIES</span>,</span>
+<span>  check_concurrency <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  check_cache_seconds <span class="op">=</span> <span class="fl">3600L</span>,</span>
 <span>  session_label <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  run <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-4">Arguments<a class="anchor" aria-label="anchor" href="#arguments-4"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>downloader</code></dt>
 <dd><p>Optional persistent <a href="Downloader.html">Downloader</a>. If <code>NULL</code>,
 <code>store$downloader()</code> is used when <code>store</code> is supplied.</p></dd>
 
-
-<dt><code>store</code></dt>
+      <dt><code>store</code></dt>
 <dd><p>Optional <a href="EsgStore.html">EsgStore</a> providing a bound downloader.</p></dd>
 
-
-<dt><code>replica</code></dt>
+      <dt><code>replica</code></dt>
 <dd><p>Replica policy. Aggregation records currently use the
 current records.</p></dd>
 
-
-<dt><code>service</code></dt>
+      <dt><code>service</code></dt>
 <dd><p>ESGF URL service to download from. Default:
 <code>"HTTPServer"</code>.</p></dd>
 
+      <dt><code>check</code></dt>
+<dd><p>Whether to lightly check URLs before ranking them.</p></dd>
 
-<dt><code>probe</code></dt>
-<dd><p>Whether to lightly probe URLs before ranking them.</p></dd>
+      <dt><code>strategy</code></dt>
+<dd><p>Candidate ranking strategy (<code>"fastest"</code>, <code>"first"</code>,
+or <code>"stable"</code>).</p></dd>
 
+      <dt><code>check_concurrency</code></dt>
+<dd><p>Maximum concurrent URL checks when
+<code>check = TRUE</code>. Default comes from the downloader worker count.</p></dd>
 
-<dt><code>strategy</code></dt>
-<dd><p>Candidate ranking strategy.</p></dd>
+      <dt><code>check_cache_seconds</code></dt>
+<dd><p>Seconds to reuse fresh data-node check
+history before checking a URL again. Default: <code>3600</code>.</p></dd>
 
-
-<dt><code>probe_concurrency</code></dt>
-<dd><p>Maximum concurrent URL probes when
-<code>probe = TRUE</code>. Default comes from the downloader worker count.</p></dd>
-
-
-<dt><code>probe_cache_seconds</code></dt>
-<dd><p>Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: <code>3600</code>.</p></dd>
-
-
-<dt><code>session_label</code></dt>
+      <dt><code>session_label</code></dt>
 <dd><p>Optional download session label.</p></dd>
 
-
-<dt><code>run</code></dt>
+      <dt><code>run</code></dt>
 <dd><p>Whether to run the queued session immediately. Default:
 <code>TRUE</code>.</p></dd>
 
-
-<dt><code>...</code></dt>
+      <dt><code>...</code></dt>
 <dd><p>Additional arguments passed to <code>Downloader$run()</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-4">Returns<a class="anchor" aria-label="anchor" href="#returns-4"></a></h4>
 <p>The created downloader session ID.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResultAggregation-print"></a><div class="section">
-<h3 id="method-print-">Method <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code><a class="anchor" aria-label="anchor" href="#method-print-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResultAggregation-print"></a><div class="section">
+<h3 id="esgresultaggregation-print-"><code>EsgResultAggregation$print()</code><a class="anchor" aria-label="anchor" href="#esgresultaggregation-print-"></a></h3>
 <p>Print a summary of the current dataset</p><div class="section">
 <h4 id="usage-5">Usage<a class="anchor" aria-label="anchor" href="#usage-5"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResultAggregation</span><span class="op">$</span><span class="fu">print</span><span class="op">(</span>n <span class="op">=</span> <span class="fl">10L</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-5">Arguments<a class="anchor" aria-label="anchor" href="#arguments-5"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>n</code></dt>
 <dd><p>An integer indicating how many items to print. If <code>NULL</code>,
@@ -431,14 +402,15 @@ all items will be printed. Default: <code>10L</code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-5">Returns<a class="anchor" aria-label="anchor" href="#returns-5"></a></h4>
 <p>The <code>EsgResultAggregation</code> object itself, invisibly.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResultAggregation-open_dataset"></a><div class="section">
-<h3 id="method-open-dataset-">Method <code>open_dataset()</code><a class="anchor" aria-label="anchor" href="#method-open-dataset-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResultAggregation-open_dataset"></a><div class="section">
+<h3 id="esgresultaggregation-open-dataset-"><code>EsgResultAggregation$open_dataset()</code><a class="anchor" aria-label="anchor" href="#esgresultaggregation-open-dataset-"></a></h3>
 <p>Open aggregation files as an EsgDataset for remote data access via OPeNDAP</p><div class="section">
 <h4 id="usage-6">Usage<a class="anchor" aria-label="anchor" href="#usage-6"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResultAggregation</span><span class="op">$</span><span class="fu">open_dataset</span><span class="op">(</span></span>
@@ -448,55 +420,48 @@ all items will be printed. Default: <code>10L</code>.</p></dd>
 <span>  downloader <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"epwshiftr.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-6">Arguments<a class="anchor" aria-label="anchor" href="#arguments-6"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>which</code></dt>
 <dd><p>Aggregation records to open. Use integer indices or
 aggregation record IDs. If <code>NULL</code>, all aggregation records
 are opened. Default: <code>NULL</code>.</p></dd>
 
-
-<dt><code>fallback</code></dt>
+      <dt><code>fallback</code></dt>
 <dd><p>What to do if OPeNDAP is unavailable. One of:</p><ul><li><p><code>"ask"</code>: Interactively ask the user (default). In a
 non-interactive session this raises an error.</p></li>
 <li><p><code>"auto"</code>: Automatically download files via HTTPServer.</p></li>
 <li><p><code>"error"</code>: Raise an error.</p></li>
 </ul></dd>
 
-
-<dt><code>store</code></dt>
+      <dt><code>store</code></dt>
 <dd><p>Optional <a href="EsgStore.html">EsgStore</a> used for recoverable HTTP fallback.</p></dd>
 
-
-<dt><code>downloader</code></dt>
+      <dt><code>downloader</code></dt>
 <dd><p>Optional persistent <a href="Downloader.html">Downloader</a> used for
 recoverable HTTP fallback.</p></dd>
 
-
-<dt><code>progress</code></dt>
+      <dt><code>progress</code></dt>
 <dd><p>Whether to show progress bars while opening
 OPeNDAP records and any HTTP fallback downloads. By default
 the package option <code>epwshiftr.progress</code> is used, falling back
-to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive()</a></code>.</p></dd>
+to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">base::interactive()</a></code>.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-6">Returns<a class="anchor" aria-label="anchor" href="#returns-6"></a></h4>
 <p>An <code>EsgDataset</code> object with the connection already opened.</p>
 </div>
 
-</div><p></p><hr><a id="method-EsgResultAggregation-clone"></a><div class="section">
-<h3 id="method-clone-">Method <code>clone()</code><a class="anchor" aria-label="anchor" href="#method-clone-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EsgResultAggregation-clone"></a><div class="section">
+<h3 id="esgresultaggregation-clone-"><code>EsgResultAggregation$clone()</code><a class="anchor" aria-label="anchor" href="#esgresultaggregation-clone-"></a></h3>
 <p>The objects of this class are cloneable with this method.</p><div class="section">
 <h4 id="usage-7">Usage<a class="anchor" aria-label="anchor" href="#usage-7"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResultAggregation</span><span class="op">$</span><span class="fu">clone</span><span class="op">(</span>deep <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-7">Arguments<a class="anchor" aria-label="anchor" href="#arguments-7"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>deep</code></dt>
 <dd><p>Whether to make a deep clone.</p></dd>
@@ -506,6 +471,7 @@ to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link"
 </div>
 
 </div>
+
 
     </div>
 

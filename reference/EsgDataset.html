@@ -228,7 +228,7 @@ returned dataset stay opened.</p></dd>
       <dt><code>progress</code></dt>
 <dd><p>Whether to show a progress bar while opening
 NetCDF/OPeNDAP handles. By default the package option
-<code>epwshiftr.progress</code> is used, falling back to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive()</a></code>.</p></dd>
+<code>epwshiftr.progress</code> is used, falling back to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">base::interactive()</a></code>.</p></dd>
 
 
 </dl><p></p></div>
@@ -292,22 +292,22 @@ be safely shared between dataset objects.</p></dd>
 
 <p></p><hr><a id="method-EsgDataset-reachable"></a><div class="section">
 <h3 id="esgdataset-reachable-"><code>EsgDataset$reachable()</code><a class="anchor" aria-label="anchor" href="#esgdataset-reachable-"></a></h3>
-<p>Probe whether this dataset's current files or URLs are reachable.</p>
+<p>Check whether this dataset's current files or URLs are reachable.</p>
 <p><code>$reachable()</code> checks the actual URLs or local paths stored in the
 dataset. It does not reuse reachability checks from an <code>EsgResult</code>;
 opened datasets, fallback downloads, and manually created datasets
 are always evaluated from their current <code>url</code> values.</p><div class="section">
 <h4 id="usage-4">Usage<a class="anchor" aria-label="anchor" href="#usage-4"></a></h4>
-<p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDataset</span><span class="op">$</span><span class="fu">reachable</span><span class="op">(</span>level <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"data_node"</span>, <span class="st">"url"</span><span class="op">)</span>, probe <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
+<p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDataset</span><span class="op">$</span><span class="fu">reachable</span><span class="op">(</span>level <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"data_node"</span>, <span class="st">"url"</span><span class="op">)</span>, check <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div><p></p><div class="section">
 <h4 id="arguments-3">Arguments<a class="anchor" aria-label="anchor" href="#arguments-3"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>level</code></dt>
-<dd><p>Probe level. <code>"data_node"</code> probes the root URL of each
-remote data node; <code>"url"</code> probes the actual dataset URL.
+<dd><p>Check level. <code>"data_node"</code> checks the root URL of each
+remote data node; <code>"url"</code> checks the actual dataset URL.
 Default: <code>"data_node"</code>.</p></dd>
 
-      <dt><code>probe</code></dt>
-<dd><p>Optional named list of probe settings. Supported fields
+      <dt><code>check</code></dt>
+<dd><p>Optional named list of check settings. Supported fields
 are <code>timeout</code>, <code>concurrency</code>, <code>network_policy</code>,
 <code>cache_seconds</code>, and <code>cache_failures_seconds</code>.</p></dd>
 
@@ -317,8 +317,8 @@ are <code>timeout</code>, <code>concurrency</code>, <code>network_policy</code>,
 <h4 id="returns-4">Returns<a class="anchor" aria-label="anchor" href="#returns-4"></a></h4>
 <p>A <a href="https://rdrr.io/pkg/data.table/man/data.table.html" class="external-link">data.table</a> with columns
 <code>file_index</code>, <code>source_index</code>, <code>data_node</code>, <code>service</code>, <code>url</code>,
-<code>reachable</code>, <code>latency_ms</code>, <code>error</code>, <code>probe_level</code>,
-<code>probe_url</code>, and <code>probe_cached</code>.</p>
+<code>reachable</code>, <code>latency_ms</code>, <code>error</code>, <code>check_level</code>,
+<code>check_url</code>, and <code>check_cached</code>.</p>
 </div>
 
 </div>

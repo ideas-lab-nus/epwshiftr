@@ -107,16 +107,16 @@ weather transformations and executed by <a href="EpwMorpher.html">EpwMorpher</a>
 <dd><p>Backend name.</p></dd>
 
 
-<dt><code>label</code></dt>
+    <dt><code>label</code></dt>
 <dd><p>Human-readable backend label.</p></dd>
 
 
-<dt><code>requires_reference</code></dt>
+    <dt><code>requires_reference</code></dt>
 <dd><p>Whether external reference climate data are
 mandatory for this backend.</p></dd>
 
 
-<dt><code>accepts_reference</code></dt>
+    <dt><code>accepts_reference</code></dt>
 <dd><p>Whether the backend can consume external
 reference climate data. A backend may accept a reference without
 requiring one.</p></dd>
@@ -129,8 +129,7 @@ requiring one.</p></dd>
 
 <div class="section">
 <h3 id="public-methods">Public methods<a class="anchor" aria-label="anchor" href="#public-methods"></a></h3>
-
-<ul><li><p><a href="#method-EpwMorphBackend-new"><code>EpwMorphBackend$new()</code></a></p></li>
+<p></p><ul><li><p><a href="#method-EpwMorphBackend-initialize"><code>EpwMorphBackend$new()</code></a></p></li>
 <li><p><a href="#method-EpwMorphBackend-methods"><code>EpwMorphBackend$methods()</code></a></p></li>
 <li><p><a href="#method-EpwMorphBackend-method_choices"><code>EpwMorphBackend$method_choices()</code></a></p></li>
 <li><p><a href="#method-EpwMorphBackend-rules"><code>EpwMorphBackend$rules()</code></a></p></li>
@@ -140,8 +139,8 @@ requiring one.</p></dd>
 <li><p><a href="#method-EpwMorphBackend-rules_with_methods"><code>EpwMorphBackend$rules_with_methods()</code></a></p></li>
 <li><p><a href="#method-EpwMorphBackend-run"><code>EpwMorphBackend$run()</code></a></p></li>
 <li><p><a href="#method-EpwMorphBackend-clone"><code>EpwMorphBackend$clone()</code></a></p></li>
-</ul></div><p></p><hr><a id="method-EpwMorphBackend-new"></a><div class="section">
-<h3 id="method-new-">Method <code>new()</code><a class="anchor" aria-label="anchor" href="#method-new-"></a></h3>
+</ul></div><p></p><hr><a id="method-EpwMorphBackend-initialize"></a><div class="section">
+<h3 id="epwmorphbackend-new-"><code>EpwMorphBackend$new()</code><a class="anchor" aria-label="anchor" href="#epwmorphbackend-new-"></a></h3>
 <p>Create an EPW morphing backend.</p><div class="section">
 <h4 id="usage">Usage<a class="anchor" aria-label="anchor" href="#usage"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va"><a href="../reference/EpwMorphBackend.html">EpwMorphBackend</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span></span>
@@ -155,47 +154,37 @@ requiring one.</p></dd>
 <span>  pipeline <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  runner <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments">Arguments<a class="anchor" aria-label="anchor" href="#arguments"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>name</code></dt>
 <dd><p>Backend name.</p></dd>
 
-
-<dt><code>label</code></dt>
+      <dt><code>label</code></dt>
 <dd><p>Human-readable backend label.</p></dd>
 
-
-<dt><code>methods</code></dt>
+      <dt><code>methods</code></dt>
 <dd><p>Named default method vector.</p></dd>
 
-
-<dt><code>method_choices</code></dt>
+      <dt><code>method_choices</code></dt>
 <dd><p>Allowed method values.</p></dd>
 
-
-<dt><code>rules</code></dt>
+      <dt><code>rules</code></dt>
 <dd><p>Backend rule table.</p></dd>
 
-
-<dt><code>requires_reference</code></dt>
+      <dt><code>requires_reference</code></dt>
 <dd><p>Whether external reference climate data are
 mandatory. This can be <code>TRUE</code> only when <code>accepts_reference</code> is also
 <code>TRUE</code>.</p></dd>
 
-
-<dt><code>accepts_reference</code></dt>
+      <dt><code>accepts_reference</code></dt>
 <dd><p>Whether external reference climate data can
 be consumed. <code>TRUE</code> with <code>requires_reference = FALSE</code> defines an
 optional-reference backend such as original morphing.</p></dd>
 
-
-<dt><code>pipeline</code></dt>
+      <dt><code>pipeline</code></dt>
 <dd><p>Optional internal component pipeline specification.</p></dd>
 
-
-<dt><code>runner</code></dt>
+      <dt><code>runner</code></dt>
 <dd><p>Optional function taking <code>(context, backend)</code> and
 returning an <code>epw_morph_result</code>. Exactly one of <code>pipeline</code> and
 <code>runner</code> must be supplied.</p></dd>
@@ -204,54 +193,59 @@ returning an <code>epw_morph_result</code>. Exactly one of <code>pipeline</code>
 </dl><p></p></div>
 </div>
 
-</div><p></p><hr><a id="method-EpwMorphBackend-methods"></a><div class="section">
-<h3 id="method-methods-">Method <code><a href="https://rdrr.io/r/utils/methods.html" class="external-link">methods()</a></code><a class="anchor" aria-label="anchor" href="#method-methods-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EpwMorphBackend-methods"></a><div class="section">
+<h3 id="epwmorphbackend-methods-"><code>EpwMorphBackend$methods()</code><a class="anchor" aria-label="anchor" href="#epwmorphbackend-methods-"></a></h3>
 <p>Return default backend methods.</p><div class="section">
 <h4 id="usage-1">Usage<a class="anchor" aria-label="anchor" href="#usage-1"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EpwMorphBackend</span><span class="op">$</span><span class="fu">methods</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EpwMorphBackend-method_choices"></a><div class="section">
-<h3 id="method-method-choices-">Method <code>method_choices()</code><a class="anchor" aria-label="anchor" href="#method-method-choices-"></a></h3>
+<p></p><hr><a id="method-EpwMorphBackend-method_choices"></a><div class="section">
+<h3 id="epwmorphbackend-method-choices-"><code>EpwMorphBackend$method_choices()</code><a class="anchor" aria-label="anchor" href="#epwmorphbackend-method-choices-"></a></h3>
 <p>Return allowed backend method values.</p><div class="section">
 <h4 id="usage-2">Usage<a class="anchor" aria-label="anchor" href="#usage-2"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EpwMorphBackend</span><span class="op">$</span><span class="fu">method_choices</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EpwMorphBackend-rules"></a><div class="section">
-<h3 id="method-rules-">Method <code>rules()</code><a class="anchor" aria-label="anchor" href="#method-rules-"></a></h3>
+<p></p><hr><a id="method-EpwMorphBackend-rules"></a><div class="section">
+<h3 id="epwmorphbackend-rules-"><code>EpwMorphBackend$rules()</code><a class="anchor" aria-label="anchor" href="#epwmorphbackend-rules-"></a></h3>
 <p>Return backend rules.</p><div class="section">
 <h4 id="usage-3">Usage<a class="anchor" aria-label="anchor" href="#usage-3"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EpwMorphBackend</span><span class="op">$</span><span class="fu">rules</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EpwMorphBackend-component_pipeline"></a><div class="section">
-<h3 id="method-component-pipeline-">Method <code>component_pipeline()</code><a class="anchor" aria-label="anchor" href="#method-component-pipeline-"></a></h3>
+<p></p><hr><a id="method-EpwMorphBackend-component_pipeline"></a><div class="section">
+<h3 id="epwmorphbackend-component-pipeline-"><code>EpwMorphBackend$component_pipeline()</code><a class="anchor" aria-label="anchor" href="#epwmorphbackend-component-pipeline-"></a></h3>
 <p>Return the optional component pipeline used by this backend.</p><div class="section">
 <h4 id="usage-4">Usage<a class="anchor" aria-label="anchor" href="#usage-4"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EpwMorphBackend</span><span class="op">$</span><span class="fu">component_pipeline</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EpwMorphBackend-required_variables"></a><div class="section">
-<h3 id="method-required-variables-">Method <code>required_variables()</code><a class="anchor" aria-label="anchor" href="#method-required-variables-"></a></h3>
+<p></p><hr><a id="method-EpwMorphBackend-required_variables"></a><div class="section">
+<h3 id="epwmorphbackend-required-variables-"><code>EpwMorphBackend$required_variables()</code><a class="anchor" aria-label="anchor" href="#epwmorphbackend-required-variables-"></a></h3>
 <p>Return required CMIP variable IDs.</p><div class="section">
 <h4 id="usage-5">Usage<a class="anchor" aria-label="anchor" href="#usage-5"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EpwMorphBackend</span><span class="op">$</span><span class="fu">required_variables</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EpwMorphBackend-validate_methods"></a><div class="section">
-<h3 id="method-validate-methods-">Method <code>validate_methods()</code><a class="anchor" aria-label="anchor" href="#method-validate-methods-"></a></h3>
+<p></p><hr><a id="method-EpwMorphBackend-validate_methods"></a><div class="section">
+<h3 id="epwmorphbackend-validate-methods-"><code>EpwMorphBackend$validate_methods()</code><a class="anchor" aria-label="anchor" href="#epwmorphbackend-validate-methods-"></a></h3>
 <p>Validate and complete method overrides.</p><div class="section">
 <h4 id="usage-6">Usage<a class="anchor" aria-label="anchor" href="#usage-6"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EpwMorphBackend</span><span class="op">$</span><span class="fu">validate_methods</span><span class="op">(</span>methods <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-1">Arguments<a class="anchor" aria-label="anchor" href="#arguments-1"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>methods</code></dt>
 <dd><p>Optional named method override vector.</p></dd>
@@ -260,14 +254,14 @@ returning an <code>epw_morph_result</code>. Exactly one of <code>pipeline</code>
 </dl><p></p></div>
 </div>
 
-</div><p></p><hr><a id="method-EpwMorphBackend-rules_with_methods"></a><div class="section">
-<h3 id="method-rules-with-methods-">Method <code>rules_with_methods()</code><a class="anchor" aria-label="anchor" href="#method-rules-with-methods-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EpwMorphBackend-rules_with_methods"></a><div class="section">
+<h3 id="epwmorphbackend-rules-with-methods-"><code>EpwMorphBackend$rules_with_methods()</code><a class="anchor" aria-label="anchor" href="#epwmorphbackend-rules-with-methods-"></a></h3>
 <p>Return backend rules with methods applied.</p><div class="section">
 <h4 id="usage-7">Usage<a class="anchor" aria-label="anchor" href="#usage-7"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EpwMorphBackend</span><span class="op">$</span><span class="fu">rules_with_methods</span><span class="op">(</span>methods <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-2">Arguments<a class="anchor" aria-label="anchor" href="#arguments-2"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>methods</code></dt>
 <dd><p>Optional named method override vector.</p></dd>
@@ -276,14 +270,14 @@ returning an <code>epw_morph_result</code>. Exactly one of <code>pipeline</code>
 </dl><p></p></div>
 </div>
 
-</div><p></p><hr><a id="method-EpwMorphBackend-run"></a><div class="section">
-<h3 id="method-run-">Method <code>run()</code><a class="anchor" aria-label="anchor" href="#method-run-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EpwMorphBackend-run"></a><div class="section">
+<h3 id="epwmorphbackend-run-"><code>EpwMorphBackend$run()</code><a class="anchor" aria-label="anchor" href="#epwmorphbackend-run-"></a></h3>
 <p>Run this backend on a canonical EPW morphing context.</p><div class="section">
 <h4 id="usage-8">Usage<a class="anchor" aria-label="anchor" href="#usage-8"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EpwMorphBackend</span><span class="op">$</span><span class="fu">run</span><span class="op">(</span><span class="va">context</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-3">Arguments<a class="anchor" aria-label="anchor" href="#arguments-3"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>context</code></dt>
 <dd><p>Canonical EPW morphing context.</p></dd>
@@ -292,14 +286,14 @@ returning an <code>epw_morph_result</code>. Exactly one of <code>pipeline</code>
 </dl><p></p></div>
 </div>
 
-</div><p></p><hr><a id="method-EpwMorphBackend-clone"></a><div class="section">
-<h3 id="method-clone-">Method <code>clone()</code><a class="anchor" aria-label="anchor" href="#method-clone-"></a></h3>
+</div>
+
+<p></p><hr><a id="method-EpwMorphBackend-clone"></a><div class="section">
+<h3 id="epwmorphbackend-clone-"><code>EpwMorphBackend$clone()</code><a class="anchor" aria-label="anchor" href="#epwmorphbackend-clone-"></a></h3>
 <p>The objects of this class are cloneable with this method.</p><div class="section">
 <h4 id="usage-9">Usage<a class="anchor" aria-label="anchor" href="#usage-9"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EpwMorphBackend</span><span class="op">$</span><span class="fu">clone</span><span class="op">(</span>deep <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-4">Arguments<a class="anchor" aria-label="anchor" href="#arguments-4"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>deep</code></dt>
 <dd><p>Whether to make a deep clone.</p></dd>
@@ -309,6 +303,7 @@ returning an <code>epw_morph_result</code>. Exactly one of <code>pipeline</code>
 </div>
 
 </div>
+
 
     </div>
 

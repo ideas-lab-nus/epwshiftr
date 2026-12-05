@@ -164,8 +164,7 @@ and validation helpers.</p></div>
 
 <div class="section">
 <h3 id="public-methods">Public methods<a class="anchor" aria-label="anchor" href="#public-methods"></a></h3>
-
-<ul><li><p><a href="#method-EsgDict-new"><code>EsgDict$new()</code></a></p></li>
+<p></p><ul><li><p><a href="#method-EsgDict-initialize"><code>EsgDict$new()</code></a></p></li>
 <li><p><a href="#method-EsgDict-project"><code>EsgDict$project()</code></a></p></li>
 <li><p><a href="#method-EsgDict-profile"><code>EsgDict$profile()</code></a></p></li>
 <li><p><a href="#method-EsgDict-version"><code>EsgDict$version()</code></a></p></li>
@@ -186,8 +185,8 @@ and validation helpers.</p></div>
 <li><p><a href="#method-EsgDict-save"><code>EsgDict$save()</code></a></p></li>
 <li><p><a href="#method-EsgDict-load"><code>EsgDict$load()</code></a></p></li>
 <li><p><a href="#method-EsgDict-print"><code>EsgDict$print()</code></a></p></li>
-</ul></div><p></p><hr><a id="method-EsgDict-new"></a><div class="section">
-<h3 id="method-new-">Method <code>new()</code><a class="anchor" aria-label="anchor" href="#method-new-"></a></h3>
+</ul></div><p></p><hr><a id="method-EsgDict-initialize"></a><div class="section">
+<h3 id="esgdict-new-"><code>EsgDict$new()</code><a class="anchor" aria-label="anchor" href="#esgdict-new-"></a></h3>
 <p>Create a new ESG project dictionary.</p>
 <p>The new dictionary is empty. Use
 <a href="#method-EsgDict-build"><code>$build()</code></a> to fetch and parse
@@ -195,9 +194,7 @@ upstream sources, or <a href="#method-EsgDict-load"><code>$load()</code></a> to
 restore a saved dictionary JSON file.</p><div class="section">
 <h4 id="usage">Usage<a class="anchor" aria-label="anchor" href="#usage"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments">Arguments<a class="anchor" aria-label="anchor" href="#arguments"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>project</code></dt>
 <dd><p>ESG project identifier, such as <code>"CMIP6"</code> or
@@ -205,69 +202,61 @@ restore a saved dictionary JSON file.</p><div class="section">
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns">Returns<a class="anchor" aria-label="anchor" href="#returns"></a></h4>
 <p>An <code>EsgDict</code> object.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples">Examples<a class="anchor" aria-label="anchor" href="#examples"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">status</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-project"></a><div class="section">
-<h3 id="method-project-">Method <code>project()</code><a class="anchor" aria-label="anchor" href="#method-project-"></a></h3>
+<p></p><hr><a id="method-EsgDict-project"></a><div class="section">
+<h3 id="esgdict-project-"><code>EsgDict$project()</code><a class="anchor" aria-label="anchor" href="#esgdict-project-"></a></h3>
 <p>Return the normalized ESG project identifier.</p><div class="section">
 <h4 id="usage-1">Usage<a class="anchor" aria-label="anchor" href="#usage-1"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">project</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-1">Returns<a class="anchor" aria-label="anchor" href="#returns-1"></a></h4>
 <p>A single string.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-1">Examples<a class="anchor" aria-label="anchor" href="#examples-1"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6PLUS"</span><span class="op">)</span></span>
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">project</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-profile"></a><div class="section">
-<h3 id="method-profile-">Method <code><a href="https://rdrr.io/r/stats/profile.html" class="external-link">profile()</a></code><a class="anchor" aria-label="anchor" href="#method-profile-"></a></h3>
+<p></p><hr><a id="method-EsgDict-profile"></a><div class="section">
+<h3 id="esgdict-profile-"><code>EsgDict$profile()</code><a class="anchor" aria-label="anchor" href="#esgdict-profile-"></a></h3>
 <p>Return the internal dictionary profile.</p>
 <p>The profile determines how project-specific vocabulary sources are
 parsed and normalized.</p><div class="section">
 <h4 id="usage-2">Usage<a class="anchor" aria-label="anchor" href="#usage-2"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">profile</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-2">Returns<a class="anchor" aria-label="anchor" href="#returns-2"></a></h4>
 <p>A single string.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-2">Examples<a class="anchor" aria-label="anchor" href="#examples-2"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">profile</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-version"></a><div class="section">
-<h3 id="method-version-">Method <code><a href="https://rdrr.io/r/base/Version.html" class="external-link">version()</a></code><a class="anchor" aria-label="anchor" href="#method-version-"></a></h3>
+<p></p><hr><a id="method-EsgDict-version"></a><div class="section">
+<h3 id="esgdict-version-"><code>EsgDict$version()</code><a class="anchor" aria-label="anchor" href="#esgdict-version-"></a></h3>
 <p>Return vocabulary and request-source versions.</p>
 <p>Empty or partially loaded dictionaries return <code>NULL</code>.</p><div class="section">
 <h4 id="usage-3">Usage<a class="anchor" aria-label="anchor" href="#usage-3"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">version</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-3">Returns<a class="anchor" aria-label="anchor" href="#returns-3"></a></h4>
 <p>A named list with <code>vocab</code> and <code>request</code> elements, or <code>NULL</code>.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-3">Examples<a class="anchor" aria-label="anchor" href="#examples-3"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
@@ -275,21 +264,19 @@ parsed and normalized.</p><div class="section">
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">version</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-sources"></a><div class="section">
-<h3 id="method-sources-">Method <code>sources()</code><a class="anchor" aria-label="anchor" href="#method-sources-"></a></h3>
+<p></p><hr><a id="method-EsgDict-sources"></a><div class="section">
+<h3 id="esgdict-sources-"><code>EsgDict$sources()</code><a class="anchor" aria-label="anchor" href="#esgdict-sources-"></a></h3>
 <p>Return upstream source metadata.</p>
 <p>Source metadata records repository, tag/ref, commit, and local source
 directory information for the data used to build the dictionary.</p><div class="section">
 <h4 id="usage-4">Usage<a class="anchor" aria-label="anchor" href="#usage-4"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">sources</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-4">Returns<a class="anchor" aria-label="anchor" href="#returns-4"></a></h4>
 <p>A named list, or <code>NULL</code> for an empty dictionary.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-4">Examples<a class="anchor" aria-label="anchor" href="#examples-4"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
@@ -297,21 +284,19 @@ directory information for the data used to build the dictionary.</p><div class="
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">sources</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-timestamp"></a><div class="section">
-<h3 id="method-timestamp-">Method <code><a href="https://rdrr.io/r/utils/savehistory.html" class="external-link">timestamp()</a></code><a class="anchor" aria-label="anchor" href="#method-timestamp-"></a></h3>
+<p></p><hr><a id="method-EsgDict-timestamp"></a><div class="section">
+<h3 id="esgdict-timestamp-"><code>EsgDict$timestamp()</code><a class="anchor" aria-label="anchor" href="#esgdict-timestamp-"></a></h3>
 <p>Return source vocabulary timestamps.</p>
 <p>Timestamps are extracted from source vocabulary metadata when
 available.</p><div class="section">
 <h4 id="usage-5">Usage<a class="anchor" aria-label="anchor" href="#usage-5"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">timestamp</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-5">Returns<a class="anchor" aria-label="anchor" href="#returns-5"></a></h4>
 <p>A named list of timestamps, or <code>NULL</code>.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-5">Examples<a class="anchor" aria-label="anchor" href="#examples-5"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
@@ -319,19 +304,17 @@ available.</p><div class="section">
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">timestamp</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-built_time"></a><div class="section">
-<h3 id="method-built-time-">Method <code>built_time()</code><a class="anchor" aria-label="anchor" href="#method-built-time-"></a></h3>
+<p></p><hr><a id="method-EsgDict-built_time"></a><div class="section">
+<h3 id="esgdict-built-time-"><code>EsgDict$built_time()</code><a class="anchor" aria-label="anchor" href="#esgdict-built-time-"></a></h3>
 <p>Return the time when this dictionary was built.</p><div class="section">
 <h4 id="usage-6">Usage<a class="anchor" aria-label="anchor" href="#usage-6"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">built_time</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-6">Returns<a class="anchor" aria-label="anchor" href="#returns-6"></a></h4>
 <p>A <code>POSIXct</code> value, or <code>NULL</code>.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-6">Examples<a class="anchor" aria-label="anchor" href="#examples-6"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
@@ -339,71 +322,66 @@ available.</p><div class="section">
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">built_time</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-status"></a><div class="section">
-<h3 id="method-status-">Method <code>status()</code><a class="anchor" aria-label="anchor" href="#method-status-"></a></h3>
+<p></p><hr><a id="method-EsgDict-status"></a><div class="section">
+<h3 id="esgdict-status-"><code>EsgDict$status()</code><a class="anchor" aria-label="anchor" href="#esgdict-status-"></a></h3>
 <p>Return the dictionary lifecycle status.</p>
 <p>Status values are:</p><ul><li><p><code>"empty"</code>: no vocabulary/request payload is loaded.</p></li>
 <li><p><code>"partial"</code>: some required payload is missing.</p></li>
 <li><p><code>"built"</code>: the dictionary was built in this R session.</p></li>
 <li><p><code>"loaded"</code>: the dictionary was restored from disk.</p></li>
-</ul><div class="section">
+</ul><p></p><div class="section">
 <h4 id="usage-7">Usage<a class="anchor" aria-label="anchor" href="#usage-7"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">status</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-7">Returns<a class="anchor" aria-label="anchor" href="#returns-7"></a></h4>
 <p>A single string.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-7">Examples<a class="anchor" aria-label="anchor" href="#examples-7"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">status</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-has_data"></a><div class="section">
-<h3 id="method-has-data-">Method <code>has_data()</code><a class="anchor" aria-label="anchor" href="#method-has-data-"></a></h3>
+<p></p><hr><a id="method-EsgDict-has_data"></a><div class="section">
+<h3 id="esgdict-has-data-"><code>EsgDict$has_data()</code><a class="anchor" aria-label="anchor" href="#esgdict-has-data-"></a></h3>
 <p>Check whether the dictionary contains usable data.</p>
 <p>A dictionary has usable data after a complete
 <a href="#method-EsgDict-build"><code>$build()</code></a> or
 <a href="#method-EsgDict-load"><code>$load()</code></a>.</p><div class="section">
 <h4 id="usage-8">Usage<a class="anchor" aria-label="anchor" href="#usage-8"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">has_data</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-8">Returns<a class="anchor" aria-label="anchor" href="#returns-8"></a></h4>
 <p><code>TRUE</code> or <code>FALSE</code>.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-8">Examples<a class="anchor" aria-label="anchor" href="#examples-8"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">has_data</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-is_empty"></a><div class="section">
-<h3 id="method-is-empty-">Method <code>is_empty()</code><a class="anchor" aria-label="anchor" href="#method-is-empty-"></a></h3>
+<p></p><hr><a id="method-EsgDict-is_empty"></a><div class="section">
+<h3 id="esgdict-is-empty-"><code>EsgDict$is_empty()</code><a class="anchor" aria-label="anchor" href="#esgdict-is-empty-"></a></h3>
 <p>Check whether the dictionary is empty.</p><div class="section">
 <h4 id="usage-9">Usage<a class="anchor" aria-label="anchor" href="#usage-9"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">is_empty</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-9">Returns<a class="anchor" aria-label="anchor" href="#returns-9"></a></h4>
 <p><code>TRUE</code> or <code>FALSE</code>.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-9">Examples<a class="anchor" aria-label="anchor" href="#examples-9"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">is_empty</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-build"></a><div class="section">
-<h3 id="method-build-">Method <code>build()</code><a class="anchor" aria-label="anchor" href="#method-build-"></a></h3>
+<p></p><hr><a id="method-EsgDict-build"></a><div class="section">
+<h3 id="esgdict-build-"><code>EsgDict$build()</code><a class="anchor" aria-label="anchor" href="#esgdict-build-"></a></h3>
 <p>Build the dictionary from upstream source data.</p>
 <p><code>$build()</code> resolves the configured project vocabulary source, downloads
 or reuses raw source files as needed, parses them into normalized
@@ -416,67 +394,51 @@ returned unchanged.</p><div class="section">
 <span>  force <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  cv_tag <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  request_tag <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  dreq_tag <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  use_cache <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  source_dir <span class="op">=</span> <span class="fu">dict__source_dir</span><span class="op">(</span>project <span class="op">=</span> <span class="va">private</span><span class="op">$</span><span class="va">m_project</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-1">Arguments<a class="anchor" aria-label="anchor" href="#arguments-1"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>token</code></dt>
 <dd><p>Optional GitHub token used for source resolution and
 downloads.</p></dd>
 
-
-<dt><code>force</code></dt>
+      <dt><code>force</code></dt>
 <dd><p>If <code>TRUE</code>, rebuild even when the dictionary already has
 data and bypass the parsed dictionary cache.</p></dd>
 
-
-<dt><code>cv_tag</code></dt>
+      <dt><code>cv_tag</code></dt>
 <dd><p>Optional vocabulary source tag or ref. When <code>NULL</code>, the
 project default ref or latest tagged source is used.</p></dd>
 
-
-<dt><code>request_tag</code></dt>
+      <dt><code>request_tag</code></dt>
 <dd><p>Optional request-table source tag. Used by projects
 that define a request source, currently CMIP6.</p></dd>
 
-
-<dt><code>dreq_tag</code></dt>
-<dd><p>Deprecated alias for <code>request_tag</code>.</p></dd>
-
-
-<dt><code>use_cache</code></dt>
+      <dt><code>use_cache</code></dt>
 <dd><p>If <code>TRUE</code>, use the parsed dictionary cache when
 available. Raw source files may still be reused from <code>source_dir</code>.</p></dd>
 
-
-<dt><code>source_dir</code></dt>
+      <dt><code>source_dir</code></dt>
 <dd><p>Directory used to read and write raw source files.
 The default is the package store source directory for this project.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-10">Returns<a class="anchor" aria-label="anchor" href="#returns-10"></a></h4>
 <p>The modified <code>EsgDict</code> object itself.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-10">Examples<a class="anchor" aria-label="anchor" href="#examples-10"></a></h4>
-<p></p><div class="r example copy"><div class="sourceCode"><pre><code>\dontrun{
-    dict &lt;- EsgDict$new(project = "CMIP6")
-    dict$build()
-    dict$has_data()
-}
-</code></pre></div><p></p></div>
+<p></p><div class="r example copy"><div class="sourceCode"><pre><code><span>    <span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
+<span>    <span class="va">dict</span><span class="op">$</span><span class="fu">build</span><span class="op">(</span><span class="op">)</span></span>
+<span>    <span class="va">dict</span><span class="op">$</span><span class="fu">has_data</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-get"></a><div class="section">
-<h3 id="method-get-">Method <code><a href="https://rdrr.io/r/base/get.html" class="external-link">get()</a></code><a class="anchor" aria-label="anchor" href="#method-get-"></a></h3>
+<p></p><hr><a id="method-EsgDict-get"></a><div class="section">
+<h3 id="esgdict-get-"><code>EsgDict$get()</code><a class="anchor" aria-label="anchor" href="#esgdict-get-"></a></h3>
 <p>Return raw dictionary payload data.</p>
 <p><code>$get("vocab")</code> returns the full vocabulary payload list.
 <code>$get("request")</code> and <code>$get("dreq")</code> return the request table when
@@ -484,9 +446,7 @@ available. Any other value is interpreted as a vocabulary field name,
 such as <code>"experiment_id"</code> or <code>"source_id"</code>.</p><div class="section">
 <h4 id="usage-11">Usage<a class="anchor" aria-label="anchor" href="#usage-11"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">get</span><span class="op">(</span><span class="va">type</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-2">Arguments<a class="anchor" aria-label="anchor" href="#arguments-2"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>type</code></dt>
 <dd><p>Data type to retrieve. Use <code>"vocab"</code>, <code>"request"</code>,
@@ -494,12 +454,10 @@ such as <code>"experiment_id"</code> or <code>"source_id"</code>.</p><div class=
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-11">Returns<a class="anchor" aria-label="anchor" href="#returns-11"></a></h4>
 <p>A copy of the requested data.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-11">Examples<a class="anchor" aria-label="anchor" href="#examples-11"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
@@ -508,21 +466,19 @@ such as <code>"experiment_id"</code> or <code>"source_id"</code>.</p><div class=
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">get</span><span class="op">(</span><span class="st">"request"</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-capabilities"></a><div class="section">
-<h3 id="method-capabilities-">Method <code><a href="https://rdrr.io/r/base/capabilities.html" class="external-link">capabilities()</a></code><a class="anchor" aria-label="anchor" href="#method-capabilities-"></a></h3>
+<p></p><hr><a id="method-EsgDict-capabilities"></a><div class="section">
+<h3 id="esgdict-capabilities-"><code>EsgDict$capabilities()</code><a class="anchor" aria-label="anchor" href="#esgdict-capabilities-"></a></h3>
 <p>Return available dictionary capabilities.</p>
 <p>Capabilities describe whether vocabulary data, request data, and
 relation indices are currently available.</p><div class="section">
 <h4 id="usage-12">Usage<a class="anchor" aria-label="anchor" href="#usage-12"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">capabilities</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-12">Returns<a class="anchor" aria-label="anchor" href="#returns-12"></a></h4>
 <p>A named list with <code>vocab</code>, <code>request</code>, and <code>relations</code>.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-12">Examples<a class="anchor" aria-label="anchor" href="#examples-12"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
@@ -530,40 +486,36 @@ relation indices are currently available.</p><div class="section">
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">capabilities</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-relation_fields"></a><div class="section">
-<h3 id="method-relation-fields-">Method <code>relation_fields()</code><a class="anchor" aria-label="anchor" href="#method-relation-fields-"></a></h3>
+<p></p><hr><a id="method-EsgDict-relation_fields"></a><div class="section">
+<h3 id="esgdict-relation-fields-"><code>EsgDict$relation_fields()</code><a class="anchor" aria-label="anchor" href="#esgdict-relation-fields-"></a></h3>
 <p>Return supported relation-index fields.</p>
 <p>Relation fields describe which field combinations can be used for
 constrained option discovery and cross-field legality checks.</p><div class="section">
 <h4 id="usage-13">Usage<a class="anchor" aria-label="anchor" href="#usage-13"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">relation_fields</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-13">Returns<a class="anchor" aria-label="anchor" href="#returns-13"></a></h4>
 <p>A named list of character vectors.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-13">Examples<a class="anchor" aria-label="anchor" href="#examples-13"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">relation_fields</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-fields"></a><div class="section">
-<h3 id="method-fields-">Method <code>fields()</code><a class="anchor" aria-label="anchor" href="#method-fields-"></a></h3>
+<p></p><hr><a id="method-EsgDict-fields"></a><div class="section">
+<h3 id="esgdict-fields-"><code>EsgDict$fields()</code><a class="anchor" aria-label="anchor" href="#esgdict-fields-"></a></h3>
 <p>Return normalized dictionary field names.</p>
 <p>Empty dictionaries return <code><a href="https://rdrr.io/r/base/character.html" class="external-link">character()</a></code>.</p><div class="section">
 <h4 id="usage-14">Usage<a class="anchor" aria-label="anchor" href="#usage-14"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">fields</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-14">Returns<a class="anchor" aria-label="anchor" href="#returns-14"></a></h4>
 <p>A character vector.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-14">Examples<a class="anchor" aria-label="anchor" href="#examples-14"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
@@ -571,31 +523,28 @@ constrained option discovery and cross-field legality checks.</p><div class="sec
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">fields</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-indices"></a><div class="section">
-<h3 id="method-indices-">Method <code>indices()</code><a class="anchor" aria-label="anchor" href="#method-indices-"></a></h3>
+<p></p><hr><a id="method-EsgDict-indices"></a><div class="section">
+<h3 id="esgdict-indices-"><code>EsgDict$indices()</code><a class="anchor" aria-label="anchor" href="#esgdict-indices-"></a></h3>
 <p>Return normalized dictionary indices.</p>
 <p><code>$indices()</code> returns all available indices. <code>$indices(type)</code> returns a
 single index table, such as <code>"values"</code>, <code>"variable"</code>,
 <code>"activity_experiment"</code>, or <code>"activity_source"</code>.</p><div class="section">
 <h4 id="usage-15">Usage<a class="anchor" aria-label="anchor" href="#usage-15"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">indices</span><span class="op">(</span>type <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-3">Arguments<a class="anchor" aria-label="anchor" href="#arguments-3"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>type</code></dt>
 <dd><p>Optional index name.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-15">Returns<a class="anchor" aria-label="anchor" href="#returns-15"></a></h4>
 <p>A named list of indices, or a <code><a href="https://rdrr.io/pkg/data.table/man/data.table.html" class="external-link">data.table::data.table()</a></code> when
 <code>type</code> is supplied.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-15">Examples<a class="anchor" aria-label="anchor" href="#examples-15"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
@@ -604,36 +553,32 @@ single index table, such as <code>"values"</code>, <code>"variable"</code>,
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">indices</span><span class="op">(</span><span class="st">"values"</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-options"></a><div class="section">
-<h3 id="method-options-">Method <code><a href="https://rdrr.io/r/base/options.html" class="external-link">options()</a></code><a class="anchor" aria-label="anchor" href="#method-options-"></a></h3>
+<p></p><hr><a id="method-EsgDict-options"></a><div class="section">
+<h3 id="esgdict-options-"><code>EsgDict$options()</code><a class="anchor" aria-label="anchor" href="#esgdict-options-"></a></h3>
 <p>Discover valid values for a dictionary field.</p>
 <p>Constraints supplied through <code>...</code> are used when a matching relation
 index exists. For example, CMIP6 <code>experiment_id</code> options can be
 constrained by <code>activity_id</code>.</p><div class="section">
 <h4 id="usage-16">Usage<a class="anchor" aria-label="anchor" href="#usage-16"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">options</span><span class="op">(</span><span class="va">field</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-4">Arguments<a class="anchor" aria-label="anchor" href="#arguments-4"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>field</code></dt>
 <dd><p>ESG dictionary field name or supported alias.</p></dd>
 
-
-<dt><code>...</code></dt>
+      <dt><code>...</code></dt>
 <dd><p>Optional field constraints.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-16">Returns<a class="anchor" aria-label="anchor" href="#returns-16"></a></h4>
 <p>A <code><a href="https://rdrr.io/pkg/data.table/man/data.table.html" class="external-link">data.table::data.table()</a></code> with available values and
 metadata. The <code>ignored_constraints</code> attribute records constraints
 that could not be applied.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-16">Examples<a class="anchor" aria-label="anchor" href="#examples-16"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
@@ -641,9 +586,10 @@ that could not be applied.</p>
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">options</span><span class="op">(</span><span class="st">"experiment_id"</span>, activity_id <span class="op">=</span> <span class="st">"CMIP"</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-check"></a><div class="section">
-<h3 id="method-check-">Method <code>check()</code><a class="anchor" aria-label="anchor" href="#method-check-"></a></h3>
+<p></p><hr><a id="method-EsgDict-check"></a><div class="section">
+<h3 id="esgdict-check-"><code>EsgDict$check()</code><a class="anchor" aria-label="anchor" href="#esgdict-check-"></a></h3>
 <p>Check dictionary values and relationships.</p>
 <p><code>$check()</code> validates supplied values against dictionary value indices
 and, when possible, validates cross-field combinations using relation
@@ -656,42 +602,34 @@ indices.</p><div class="section">
 <span>  n_suggestions <span class="op">=</span> <span class="fl">5L</span>,</span>
 <span>  relationship <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"any"</span>, <span class="st">"all_pairs"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-5">Arguments<a class="anchor" aria-label="anchor" href="#arguments-5"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>...</code></dt>
 <dd><p>ESG dictionary field values.</p></dd>
 
-
-<dt><code>error</code></dt>
+      <dt><code>error</code></dt>
 <dd><p>If <code>TRUE</code>, throw an error when invalid values or
 relationships are found.</p></dd>
 
-
-<dt><code>suggest</code></dt>
+      <dt><code>suggest</code></dt>
 <dd><p>If <code>TRUE</code>, include near-match suggestions for invalid
 values.</p></dd>
 
-
-<dt><code>n_suggestions</code></dt>
+      <dt><code>n_suggestions</code></dt>
 <dd><p>Maximum number of suggestions for each invalid
 value.</p></dd>
 
-
-<dt><code>relationship</code></dt>
+      <dt><code>relationship</code></dt>
 <dd><p>Relationship validation mode. <code>"any"</code> validates
 ESGF-query style OR semantics. <code>"all_pairs"</code> requires every supplied
 combination inside each relation index to exist.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-17">Returns<a class="anchor" aria-label="anchor" href="#returns-17"></a></h4>
 <p>An <code>esgdict_check_result</code> <code><a href="https://rdrr.io/pkg/data.table/man/data.table.html" class="external-link">data.table::data.table()</a></code>.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-17">Examples<a class="anchor" aria-label="anchor" href="#examples-17"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
@@ -700,34 +638,30 @@ combination inside each relation index to exist.</p></dd>
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">check</span><span class="op">(</span>variable_id <span class="op">=</span> <span class="st">"tas"</span>, table_id <span class="op">=</span> <span class="st">"Amon"</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-save"></a><div class="section">
-<h3 id="method-save-">Method <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code><a class="anchor" aria-label="anchor" href="#method-save-"></a></h3>
+<p></p><hr><a id="method-EsgDict-save"></a><div class="section">
+<h3 id="esgdict-save-"><code>EsgDict$save()</code><a class="anchor" aria-label="anchor" href="#esgdict-save-"></a></h3>
 <p>Save the dictionary to JSON.</p>
 <p>If <code>path = NULL</code>, the dictionary is saved in the package store and
 registered in the store manifest. If <code>path</code> is supplied, only that JSON
 file is written.</p><div class="section">
 <h4 id="usage-18">Usage<a class="anchor" aria-label="anchor" href="#usage-18"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">save</span><span class="op">(</span>path <span class="op">=</span> <span class="cn">NULL</span>, allow_empty <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-6">Arguments<a class="anchor" aria-label="anchor" href="#arguments-6"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>path</code></dt>
 <dd><p>Optional JSON file path. If <code>NULL</code>, use the package store.</p></dd>
 
-
-<dt><code>allow_empty</code></dt>
+      <dt><code>allow_empty</code></dt>
 <dd><p>If <code>TRUE</code>, allow saving an empty dictionary.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-18">Returns<a class="anchor" aria-label="anchor" href="#returns-18"></a></h4>
 <p>The normalized output path.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-18">Examples<a class="anchor" aria-label="anchor" href="#examples-18"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">dict_path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
@@ -738,17 +672,16 @@ file is written.</p><div class="section">
 <span><span class="fu"><a href="https://rdrr.io/r/base/files.html" class="external-link">file.exists</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-load"></a><div class="section">
-<h3 id="method-load-">Method <code><a href="https://rdrr.io/r/base/load.html" class="external-link">load()</a></code><a class="anchor" aria-label="anchor" href="#method-load-"></a></h3>
+<p></p><hr><a id="method-EsgDict-load"></a><div class="section">
+<h3 id="esgdict-load-"><code>EsgDict$load()</code><a class="anchor" aria-label="anchor" href="#esgdict-load-"></a></h3>
 <p>Load a dictionary from JSON.</p>
 <p>If <code>path = NULL</code>, the latest stored dictionary for this project is
 located through the package store manifest.</p><div class="section">
 <h4 id="usage-19">Usage<a class="anchor" aria-label="anchor" href="#usage-19"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">load</span><span class="op">(</span>path <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="arguments-7">Arguments<a class="anchor" aria-label="anchor" href="#arguments-7"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>path</code></dt>
 <dd><p>Optional JSON file path. If <code>NULL</code>, load the latest stored
@@ -756,12 +689,10 @@ dictionary for this project.</p></dd>
 
 
 </dl><p></p></div>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-19">Returns<a class="anchor" aria-label="anchor" href="#returns-19"></a></h4>
 <p>The modified <code>EsgDict</code> object itself.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-19">Examples<a class="anchor" aria-label="anchor" href="#examples-19"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">restored</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
@@ -769,19 +700,17 @@ dictionary for this project.</p></dd>
 <span><span class="va">restored</span><span class="op">$</span><span class="fu">has_data</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
+</div>
 
-</div><p></p><hr><a id="method-EsgDict-print"></a><div class="section">
-<h3 id="method-print-">Method <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code><a class="anchor" aria-label="anchor" href="#method-print-"></a></h3>
+<p></p><hr><a id="method-EsgDict-print"></a><div class="section">
+<h3 id="esgdict-print-"><code>EsgDict$print()</code><a class="anchor" aria-label="anchor" href="#esgdict-print-"></a></h3>
 <p>Print a dictionary summary.</p><div class="section">
 <h4 id="usage-20">Usage<a class="anchor" aria-label="anchor" href="#usage-20"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgDict</span><span class="op">$</span><span class="fu">print</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
-</div>
-
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="returns-20">Returns<a class="anchor" aria-label="anchor" href="#returns-20"></a></h4>
 <p>The <code>EsgDict</code> object itself, invisibly.</p>
-</div>
-<div class="section">
+</div><p></p><div class="section">
 <h4 id="examples-20">Examples<a class="anchor" aria-label="anchor" href="#examples-20"></a></h4>
 <p></p><div class="r example copy"><div class="sourceCode"><pre><code><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgDict.html">EsgDict</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span>
@@ -789,8 +718,8 @@ dictionary for this project.</p></dd>
 <span><span class="va">dict</span><span class="op">$</span><span class="fu">print</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
-
 </div>
+
 
     </div>
 
@@ -846,7 +775,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 2:    &lt;NA&gt;                              </span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$new`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$new()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va">EsgDict</span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span></span>
@@ -854,7 +783,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "empty"</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$project`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$project()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va">EsgDict</span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6PLUS"</span><span class="op">)</span></span></span>
@@ -862,7 +791,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "CMIP6PLUS"</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$profile`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$profile()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va">EsgDict</span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span></span>
@@ -870,7 +799,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "cmip6"</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$version`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$version()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span></span>
@@ -911,7 +840,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$sources`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$sources()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span></span>
@@ -974,7 +903,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$timestamp`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$timestamp()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span></span>
@@ -1051,7 +980,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$built_time`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$built_time()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span></span>
@@ -1087,7 +1016,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "2025-01-04 UTC"</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$status`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$status()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va">EsgDict</span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span></span>
@@ -1095,7 +1024,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "empty"</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$has_data`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$has_data()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va">EsgDict</span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span></span>
@@ -1103,7 +1032,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] FALSE</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$is_empty`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$is_empty()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va">EsgDict</span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span></span>
@@ -1111,7 +1040,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] TRUE</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$build`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$build()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
@@ -1121,7 +1050,7 @@ dictionary for this project.</p></dd>
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$get`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$get()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span></span>
@@ -1193,7 +1122,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 3:         0       100            &lt;NA&gt;            &lt;NA&gt;        fx</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$capabilities`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$capabilities()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span></span>
@@ -1237,7 +1166,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$relation_fields`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$relation_fields()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">dict</span> <span class="op">&lt;-</span> <span class="va">EsgDict</span><span class="op">$</span><span class="fu">new</span><span class="op">(</span>project <span class="op">=</span> <span class="st">"CMIP6"</span><span class="op">)</span></span></span>
@@ -1253,7 +1182,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$fields`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$fields()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span></span>
@@ -1293,7 +1222,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [13] "table_id"           "variable_id"        "variant_label"     </span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$indices`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$indices()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span></span>
@@ -1427,7 +1356,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span>                     &lt;char&gt;   &lt;char&gt;</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$options`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$options()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span></span>
@@ -1465,7 +1394,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 1: experiment_id historical CMIP historical run    &lt;NA&gt;  vocab</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$check`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$check()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span></span>
@@ -1517,7 +1446,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 2:    &lt;NA&gt;                              </span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$save`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$save()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">dict_path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span></span>
@@ -1552,12 +1481,12 @@ dictionary for this project.</p></dd>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span>fileext <span class="op">=</span> <span class="st">".json"</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">dict</span><span class="op">$</span><span class="fu">save</span><span class="op">(</span><span class="va">path</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "/tmp/Rtmpt3cf1E/file1c27365b99b0.json"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "/tmp/RtmpFVxalj/file1ff945bd3aec.json"</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/files.html" class="external-link">file.exists</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] TRUE</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$load`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$load()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span></span>
@@ -1593,7 +1522,7 @@ dictionary for this project.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] TRUE</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
-<span class="r-in"><span><span class="co">## Method `EsgDict$print`</span></span></span>
+<span class="r-in"><span><span class="co">## Method `EsgDict$print()`</span></span></span>
 <span class="r-in"><span><span class="co">## ------------------------------------------------</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"extdata"</span>, <span class="st">"examples"</span>, <span class="st">"cmip6-dict.json"</span>, package <span class="op">=</span> <span class="st">"epwshiftr"</span><span class="op">)</span></span></span>

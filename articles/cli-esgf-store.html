@@ -165,7 +165,7 @@ launcher:</p>
 <div class="sourceCode" id="cb2"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">-e</span> <span class="st">'epwshiftr::epwshiftr_cli(c("doctor"), exit = TRUE)'</span></span></code></pre></div>
 <p>Use <code>doctor</code> before longer runs. The default checks are
 local and read-only. Add <code>--network</code> only when you want to
-probe an ESGF index node.</p>
+check an ESGF index node.</p>
 <div class="sourceCode" id="cb3"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="ex">epwshiftr</span> doctor</span>
 <span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a><span class="ex">epwshiftr</span> doctor <span class="at">--network</span> <span class="at">--index-node</span> https://esgf-data.dkrz.de</span></code></pre></div>
 </div>
@@ -557,8 +557,8 @@ without enqueueing tasks or downloading data.</p>
 <span id="cb29-2"><a href="#cb29-2" tabindex="-1"></a>  <span class="at">--replica</span> auto <span class="dt">\</span></span>
 <span id="cb29-3"><a href="#cb29-3" tabindex="-1"></a>  <span class="at">--service</span> HTTPServer <span class="dt">\</span></span>
 <span id="cb29-4"><a href="#cb29-4" tabindex="-1"></a>  <span class="at">--strategy</span> fastest</span></code></pre></div>
-<p>For a conservative dry check, disable network probing:</p>
-<div class="sourceCode" id="cb30"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb30-1"><a href="#cb30-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download preflight <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --no-probe</span></code></pre></div>
+<p>For a conservative dry check, disable network checking:</p>
+<div class="sourceCode" id="cb30"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb30-1"><a href="#cb30-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download preflight <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --no-check</span></code></pre></div>
 <p><code>download run</code> performs the full store-aware path:
 refresh, plan, enqueue, run, and sync completed files back into the
 store catalog.</p>

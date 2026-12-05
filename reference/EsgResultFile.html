@@ -324,7 +324,11 @@ the source remains incomplete for a later call.</p></dd>
 
       <dt><code>verified_replicas</code></dt>
 <dd><p>Optional table of verified alternate
-endpoints, as described in <code><a href="resume_subsets.html">resume_subsets()</a></code>.</p></dd>
+endpoints with character columns <code>source_key</code>, <code>url</code>,
+<code>logical_version</code>, <code>physical_version</code>, <code>tracking_id</code>, <code>checksum</code>
+(SHA-256), <code>size</code>, and <code>receipt_sha256</code>. Persisted verified
+replicas are reloaded and checked automatically on <a href="EsgStore.html">EsgStore</a>
+subset resume (<code>EsgStore$resume_subset()</code>).</p></dd>
 
 
 </dl><p></p></div>
@@ -351,14 +355,14 @@ explicit directory gaps.</p>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResultFile</span><span class="op">$</span><span class="fu">download_plan</span><span class="op">(</span></span>
 <span>  replica <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"current"</span><span class="op">)</span>,</span>
 <span>  service <span class="op">=</span> <span class="st">"HTTPServer"</span>,</span>
-<span>  probe <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  strategy <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"fastest"</span>, <span class="st">"first"</span>, <span class="st">"stable"</span><span class="op">)</span>,</span>
+<span>  check <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  strategy <span class="op">=</span> <span class="va">DATA_NODE_STRATEGIES</span>,</span>
 <span>  all <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  node_stats <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  network_policy <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  node_policy <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  probe_concurrency <span class="op">=</span> <span class="fl">1L</span>,</span>
-<span>  probe_cache_seconds <span class="op">=</span> <span class="fl">3600L</span></span>
+<span>  check_concurrency <span class="op">=</span> <span class="fl">1L</span>,</span>
+<span>  check_cache_seconds <span class="op">=</span> <span class="fl">3600L</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div><p></p><div class="section">
 <h4 id="arguments-4">Arguments<a class="anchor" aria-label="anchor" href="#arguments-4"></a></h4>
@@ -368,11 +372,12 @@ explicit directory gaps.</p>
       <dt><code>service</code></dt>
 <dd><p>ESGF URL service to download from. Default: <code>"HTTPServer"</code>.</p></dd>
 
-      <dt><code>probe</code></dt>
-<dd><p>Whether to lightly probe URLs before ranking them.</p></dd>
+      <dt><code>check</code></dt>
+<dd><p>Whether to lightly check URLs before ranking them.</p></dd>
 
       <dt><code>strategy</code></dt>
-<dd><p>Candidate ranking strategy.</p></dd>
+<dd><p>Candidate ranking strategy (<code>"fastest"</code>, <code>"first"</code>,
+or <code>"stable"</code>).</p></dd>
 
       <dt><code>all</code></dt>
 <dd><p>Whether replica expansion should retrieve all matching records.</p></dd>
@@ -389,12 +394,12 @@ explicit directory gaps.</p>
 <dd><p>Optional data-node cooldown policy from
 <code>Downloader$node_policy</code>.</p></dd>
 
-      <dt><code>probe_concurrency</code></dt>
-<dd><p>Maximum concurrent URL probes. Default: <code>1</code>.</p></dd>
+      <dt><code>check_concurrency</code></dt>
+<dd><p>Maximum concurrent URL checks. Default: <code>1</code>.</p></dd>
 
-      <dt><code>probe_cache_seconds</code></dt>
-<dd><p>Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: <code>3600</code>.</p></dd>
+      <dt><code>check_cache_seconds</code></dt>
+<dd><p>Seconds to reuse fresh data-node check
+history before checking a URL again. Default: <code>3600</code>.</p></dd>
 
 
 </dl><p></p></div>
@@ -445,7 +450,7 @@ the replica lookup query URL in <code>$query_url("all")</code>.</p><div class="s
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResultFile</span><span class="op">$</span><span class="fu">repair_urls</span><span class="op">(</span></span>
 <span>  service <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"OPENDAP"</span>, <span class="st">"HTTPServer"</span><span class="op">)</span>,</span>
 <span>  index_node <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  probe <span class="op">=</span> <span class="cn">NULL</span></span>
+<span>  check <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div><p></p><div class="section">
 <h4 id="arguments-6">Arguments<a class="anchor" aria-label="anchor" href="#arguments-6"></a></h4>
@@ -457,8 +462,8 @@ the replica lookup query URL in <code>$query_url("all")</code>.</p><div class="s
 <dd><p>Optional ESGF search index node used to look up
 replicas. If <code>NULL</code>, the current result index node is used.</p></dd>
 
-      <dt><code>probe</code></dt>
-<dd><p>Optional named list of probe settings. Supported fields
+      <dt><code>check</code></dt>
+<dd><p>Optional named list of check settings. Supported fields
 are <code>level</code>, <code>timeout</code>, <code>concurrency</code>, <code>network_policy</code>,
 <code>cache_seconds</code>, and <code>cache_failures_seconds</code>. Default
 <code>level</code> is <code>"data_node"</code>.</p></dd>
@@ -477,22 +482,23 @@ are <code>level</code>, <code>timeout</code>, <code>concurrency</code>, <code>ne
 <p>Select the preferred candidate URL per logical file.</p><div class="section">
 <h4 id="usage-7">Usage<a class="anchor" aria-label="anchor" href="#usage-7"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EsgResultFile</span><span class="op">$</span><span class="fu">select_replica</span><span class="op">(</span></span>
-<span>  strategy <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"fastest"</span>, <span class="st">"first"</span>, <span class="st">"stable"</span><span class="op">)</span>,</span>
-<span>  probe <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  strategy <span class="op">=</span> <span class="va">DATA_NODE_STRATEGIES</span>,</span>
+<span>  check <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  service <span class="op">=</span> <span class="st">"HTTPServer"</span>,</span>
 <span>  node_stats <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  network_policy <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  node_policy <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  probe_concurrency <span class="op">=</span> <span class="fl">1L</span>,</span>
-<span>  probe_cache_seconds <span class="op">=</span> <span class="fl">3600L</span></span>
+<span>  check_concurrency <span class="op">=</span> <span class="fl">1L</span>,</span>
+<span>  check_cache_seconds <span class="op">=</span> <span class="fl">3600L</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div><p></p><div class="section">
 <h4 id="arguments-7">Arguments<a class="anchor" aria-label="anchor" href="#arguments-7"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>strategy</code></dt>
-<dd><p>Candidate ranking strategy.</p></dd>
+<dd><p>Candidate ranking strategy (<code>"fastest"</code>, <code>"first"</code>,
+or <code>"stable"</code>).</p></dd>
 
-      <dt><code>probe</code></dt>
-<dd><p>Whether to lightly probe URLs before ranking them.</p></dd>
+      <dt><code>check</code></dt>
+<dd><p>Whether to lightly check URLs before ranking them.</p></dd>
 
       <dt><code>service</code></dt>
 <dd><p>ESGF URL service to download from. Default:
@@ -510,12 +516,12 @@ are <code>level</code>, <code>timeout</code>, <code>concurrency</code>, <code>ne
 <dd><p>Optional data-node cooldown policy from
 <code>Downloader$node_policy</code>.</p></dd>
 
-      <dt><code>probe_concurrency</code></dt>
-<dd><p>Maximum concurrent URL probes. Default: <code>1</code>.</p></dd>
+      <dt><code>check_concurrency</code></dt>
+<dd><p>Maximum concurrent URL checks. Default: <code>1</code>.</p></dd>
 
-      <dt><code>probe_cache_seconds</code></dt>
-<dd><p>Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: <code>3600</code>.</p></dd>
+      <dt><code>check_cache_seconds</code></dt>
+<dd><p>Seconds to reuse fresh data-node check
+history before checking a URL again. Default: <code>3600</code>.</p></dd>
 
 
 </dl><p></p></div>
@@ -535,10 +541,10 @@ history before probing a URL again. Default: <code>3600</code>.</p></dd>
 <span>  store <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  replica <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"current"</span><span class="op">)</span>,</span>
 <span>  service <span class="op">=</span> <span class="st">"HTTPServer"</span>,</span>
-<span>  probe <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  strategy <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"fastest"</span>, <span class="st">"first"</span>, <span class="st">"stable"</span><span class="op">)</span>,</span>
-<span>  probe_concurrency <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  probe_cache_seconds <span class="op">=</span> <span class="fl">3600L</span>,</span>
+<span>  check <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  strategy <span class="op">=</span> <span class="va">DATA_NODE_STRATEGIES</span>,</span>
+<span>  check_concurrency <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  check_cache_seconds <span class="op">=</span> <span class="fl">3600L</span>,</span>
 <span>  session_label <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  run <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  <span class="va">...</span></span>
@@ -560,19 +566,20 @@ replicas before downloading.</p></dd>
 <dd><p>ESGF URL service to download from. Default:
 <code>"HTTPServer"</code>.</p></dd>
 
-      <dt><code>probe</code></dt>
-<dd><p>Whether to lightly probe URLs before ranking them.</p></dd>
+      <dt><code>check</code></dt>
+<dd><p>Whether to lightly check URLs before ranking them.</p></dd>
 
       <dt><code>strategy</code></dt>
-<dd><p>Candidate ranking strategy.</p></dd>
+<dd><p>Candidate ranking strategy (<code>"fastest"</code>, <code>"first"</code>,
+or <code>"stable"</code>).</p></dd>
 
-      <dt><code>probe_concurrency</code></dt>
-<dd><p>Maximum concurrent URL probes when
-<code>probe = TRUE</code>. Default comes from the downloader worker count.</p></dd>
+      <dt><code>check_concurrency</code></dt>
+<dd><p>Maximum concurrent URL checks when
+<code>check = TRUE</code>. Default comes from the downloader worker count.</p></dd>
 
-      <dt><code>probe_cache_seconds</code></dt>
-<dd><p>Seconds to reuse fresh data-node probe
-history before probing a URL again. Default: <code>3600</code>.</p></dd>
+      <dt><code>check_cache_seconds</code></dt>
+<dd><p>Seconds to reuse fresh data-node check
+history before checking a URL again. Default: <code>3600</code>.</p></dd>
 
       <dt><code>session_label</code></dt>
 <dd><p>Optional download session label.</p></dd>
@@ -648,7 +655,7 @@ recoverable HTTP fallback.</p></dd>
 <dd><p>Whether to show progress bars while opening
 OPeNDAP records and any HTTP fallback downloads. By default
 the package option <code>epwshiftr.progress</code> is used, falling back
-to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive()</a></code>.</p></dd>
+to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">base::interactive()</a></code>.</p></dd>
 
 
 </dl><p></p></div>
