@@ -1354,12 +1354,13 @@ morpher__engine_output <- function(
         data <- morpher__engine_complete_data(epw, parts, by = context$by)
     }
     if (
-        context$recipe$backend %in%
-            c("original_morphing", "original_morphing_absolute")
+        isTRUE(weather_method__capability(
+            context$recipe,
+            "apply_engine_physical_policy"
+        ))
     ) {
-        # Monthly backends predate executable pipeline stages. Applying their
-        # declared policy by complete case gives them the same physical boundary
-        # as pipeline methods while retaining every legacy field value.
+        # Backends that predate executable pipeline stages opt into engine-level
+        # physical closure via their descriptor capability flag.
         physical <- epwphys__apply_groups(
             data,
             epwphys__recipe_policy(context$recipe),

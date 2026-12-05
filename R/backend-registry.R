@@ -5,20 +5,9 @@ NULL
 EPW_MORPH_BACKEND_REGISTRY <- new.env(parent = emptyenv())
 EPW_MORPH_BACKEND_WARNINGS <- new.env(parent = emptyenv())
 
-# List the immutable package-provided backend names without constructing their
-# R6 objects, pipelines, or component specifications merely to test presence.
-EPW_MORPH_BACKEND_DEFAULTS <- c(
-    "original_morphing",
-    "original_morphing_absolute",
-    "daily_temperature",
-    "daily_temperature_btws",
-    "bws_btws_monthly",
-    "ek_daily_temperature",
-    "quantile_mapping_morphing",
-    "sobie_curry_daily",
-    "hourly_kernel_qdm",
-    unname(DAILY_ADJUSTMENT_BACKENDS)
-)
+# List the immutable package-provided backend names from the unified descriptor
+# catalog without constructing R6 objects or pipelines merely to test presence.
+EPW_MORPH_BACKEND_DEFAULTS <- WEATHER_METHOD_BACKEND_DEFAULTS
 
 # morpher__split_rule_variables {{{
 morpher__split_rule_variables <- function(x) {
@@ -71,6 +60,42 @@ morpher__rules_required_variables <- function(rules) {
         morpher__split_rule_variables(rules[["required_variables"]][i])
     })
     unique(unlist(vars, use.names = FALSE))
+}
+# }}}
+
+# Extract optional source variables declared across required and optional
+# non-derived rules without duplicating list-column scanning logic.
+# morpher__rules_optional_variables {{{
+morpher__rules_optional_variables <- function(rules) {
+    if (!nrow(rules)) {
+        return(character())
+    }
+    req <- !is.na(rules[["required"]]) & rules[["required"]]
+    opt <- !is.na(rules[["required"]]) & !rules[["required"]]
+    non_derived <- !rules[["derived"]]
+    unique(unlist(
+        c(
+            rules[["optional_variables"]][req & non_derived],
+            rules[["required_variables"]][opt & non_derived]
+        ),
+        use.names = FALSE
+    ))
+}
+# }}}
+
+# Apply an already-validated named method vector onto a copied backend rule
+# table without repeating method validation.
+# morpher__apply_rule_methods {{{
+morpher__apply_rule_methods <- function(rules, methods) {
+    position <- match(rules[["step"]], names(methods))
+    rows <- which(!is.na(position))
+    data.table::set(
+        rules,
+        i = rows,
+        j = "method",
+        value = unname(methods[position[rows]])
+    )
+    rules[]
 }
 # }}}
 
@@ -413,15 +438,7 @@ EpwMorphBackend <- R6::R6Class(
             methods <- self$validate_methods(methods)
             # Match every rule row once. Duplicate steps all receive the first
             # named override, matching the prior loop without repeated sorting.
-            position <- match(rules[["step"]], names(methods))
-            rows <- which(!is.na(position))
-            data.table::set(
-                rules,
-                i = rows,
-                j = "method",
-                value = unname(methods[position[rows]])
-            )
-            rules[]
+            morpher__apply_rule_methods(rules, methods)
         },
         # }}}
 
@@ -448,119 +465,26 @@ EpwMorphBackend <- R6::R6Class(
 )
 # }}}
 
+# Construct all built-in EpwMorphBackend specifications from the unified
+# method-descriptor registry.
 # morpher__default_backend_specs {{{
 morpher__default_backend_specs <- function() {
-    builtins <- list(
-        original_morphing = EpwMorphBackend$new(
-            name = "original_morphing",
-            label = "Original morphing with optional external reference",
-            methods = unlist(
-                EPW_MORPH_ORIGINAL_PROFILE_METHODS$enhanced,
-                use.names = TRUE
-            ),
-            method_choices = EPW_MORPH_ORIGINAL_METHOD_CHOICES,
-            rules = EPW_MORPH_ORIGINAL_RULES,
-            accepts_reference = TRUE,
-            runner = original_morphing__run
-        ),
-        original_morphing_absolute = EpwMorphBackend$new(
-            name = "original_morphing_absolute",
-            label = "Original morphing with absolute climate targets",
-            methods = unlist(
-                EPW_MORPH_ORIGINAL_ABSOLUTE_PROFILE_METHODS$enhanced,
-                use.names = TRUE
-            ),
-            method_choices = EPW_MORPH_ORIGINAL_METHOD_CHOICES,
-            rules = EPW_MORPH_ORIGINAL_RULES,
-            runner = original_morphing__absolute_run
-        ),
-        daily_temperature = EpwMorphBackend$new(
-            name = "daily_temperature",
-            label = "Calendar-neutral constrained daily temperature projection",
-            methods = EPW_MORPH_DAILY_TEMPERATURE_METHODS,
-            method_choices = "constrained",
-            rules = EPW_MORPH_DAILY_TEMPERATURE_RULES,
-            requires_reference = TRUE,
-            pipeline = daily__temperature_pipeline()
-        ),
-        daily_temperature_btws = EpwMorphBackend$new(
-            name = "daily_temperature_btws",
-            label = "Daily temperature signal with BTWS hourly projection",
-            methods = EPW_MORPH_DAILY_TEMPERATURE_BTWS_METHODS,
-            method_choices = "btws",
-            rules = EPW_MORPH_DAILY_TEMPERATURE_BTWS_RULES,
-            requires_reference = TRUE,
-            pipeline = daily__temperature_pipeline("btws")
-        ),
-        bws_btws_monthly = EpwMorphBackend$new(
-            name = "bws_btws_monthly",
-            label = "BWS and BTWS monthly weather morphing",
-            methods = EPW_MORPH_BWS_BTWS_METHODS,
-            method_choices = c("btws", "bws"),
-            rules = EPW_MORPH_BWS_BTWS_RULES,
-            requires_reference = TRUE,
-            runner = bws_btws__run
-        ),
-        ek_daily_temperature = EpwMorphBackend$new(
-            name = "ek_daily_temperature",
-            label = "Ek daily temperature change-factor workflow",
-            methods = EPW_MORPH_EK_DAILY_TEMPERATURE_METHODS,
-            method_choices = "daily_mean_dtr",
-            rules = EPW_MORPH_EK_DAILY_TEMPERATURE_RULES,
-            requires_reference = TRUE,
-            runner = ek__run
-        ),
-        quantile_mapping_morphing = EpwMorphBackend$new(
-            name = "quantile_mapping_morphing",
-            label = "Quantile-mapping morphing for temperature",
-            methods = EPW_MORPH_QUANTILE_MAPPING_TEMPERATURE_METHODS,
-            method_choices = "percentile_additive",
-            rules = EPW_MORPH_QUANTILE_MAPPING_TEMPERATURE_RULES,
-            requires_reference = TRUE,
-            runner = quantile_mapping_morphing__run
-        ),
-        sobie_curry_daily = EpwMorphBackend$new(
-            name = "sobie_curry_daily",
-            label = "Sobie-Curry daily morphing with selectable closure",
-            methods = EPW_MORPH_SOBIE_CURRY_METHODS,
-            method_choices = unname(EPW_MORPH_SOBIE_CURRY_METHODS),
-            rules = EPW_MORPH_SOBIE_CURRY_RULES,
-            requires_reference = TRUE,
-            runner = sobie__run
-        ),
-        hourly_kernel_qdm = EpwMorphBackend$new(
-            name = "hourly_kernel_qdm",
-            label = "Hourly kernel QDM multi-year future weather",
-            methods = EPW_MORPH_HOURLY_KQDM_METHODS,
-            method_choices = "kernel_quantile_delta_mapping",
-            rules = EPW_MORPH_HOURLY_KQDM_RULES,
-            requires_reference = TRUE,
-            pipeline = hourly_kqdm__pipeline()
-        )
-    )
-    c(
-        builtins,
-        daily_adjustment__backend_specs()
-    )
+    weather_method__build_default_backends()
 }
 # }}}
 
+# Emit any descriptor-owned deprecation warning once per process for a backend.
 # morpher__warn_backend {{{
 morpher__warn_backend <- function(name) {
-    if (!identical(name, "original_morphing_absolute")) {
+    desc <- weather_method__backend_descriptor(name)
+    if (is.null(desc) || !is.function(desc$deprecation_warning)) {
         return(invisible(NULL))
     }
     if (exists(name, envir = EPW_MORPH_BACKEND_WARNINGS, inherits = FALSE)) {
         return(invisible(NULL))
     }
     assign(name, TRUE, envir = EPW_MORPH_BACKEND_WARNINGS)
-    cli::cli_warn(c(
-        "!" = "Backend {.val original_morphing_absolute} uses the legacy absolute-target form of original morphing.",
-        "i" = paste(
-            "Use {.code monthly_transform(\"original_morphing\")} with a matching",
-            "historical reference for the current public workflow."
-        )
-    ))
+    desc$deprecation_warning()
     invisible(NULL)
 }
 # }}}

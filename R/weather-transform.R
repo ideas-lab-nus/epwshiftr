@@ -259,163 +259,11 @@ WeatherTransformSpec <- S7::new_class(
 )
 # }}}
 
-# Declare the fixed built-in selections; recipe definitions own method identity.
+# Delegate built-in public selections to the unified method-descriptor catalog.
 # Public constructors validate caller choices against this mapping.
 # transform__records {{{
 transform__records <- function() {
-    reconstruction_labels <- c(
-        original_morphing_field_equations = "Original morphing field equations",
-        enhanced_field_equations = "Enhanced monthly field equations",
-        btws = "BTWS",
-        bws_btws_weather = "BWS and BTWS",
-        power = "POWER",
-        ek_hourly_transform = "Ek hourly temperature transform",
-        daily_additive_application = "Daily additive temperature application",
-        sobie_curry_field_transforms = "Sobie-Curry field transforms",
-        daily_temperature_projection = "Daily temperature projection",
-        direct_model_hourly_mapping = "Direct-model hourly mapping"
-    )
-    records <- list(
-        list(
-            scale = "monthly",
-            method = "original_morphing",
-            recipe = "original_morphing_monthly",
-            reconstructions = "original_morphing_field_equations",
-            default_reconstruction = "original_morphing_field_equations",
-            statistical_grouping = "calendar_month"
-        ),
-        list(
-            scale = "monthly",
-            method = "epwshiftr",
-            recipe = "epwshiftr_monthly",
-            reconstructions = "enhanced_field_equations",
-            default_reconstruction = "enhanced_field_equations",
-            statistical_grouping = "calendar_month"
-        ),
-        list(
-            scale = "monthly",
-            method = "bws_btws",
-            recipe = "bws_btws_monthly",
-            reconstructions = "bws_btws_weather",
-            default_reconstruction = "bws_btws_weather",
-            statistical_grouping = "calendar_month"
-        ),
-        list(
-            scale = "daily",
-            method = "epwshiftr",
-            recipe = c(
-                power = "epwshiftr_daily_power",
-                btws = "epwshiftr_daily_btws"
-            ),
-            reconstructions = c("power", "btws"),
-            default_reconstruction = "power",
-            statistical_grouping = "circular_daily_climatology"
-        ),
-        list(
-            scale = "daily",
-            method = "ek",
-            recipe = "ek_daily_factors",
-            reconstructions = "ek_hourly_transform",
-            default_reconstruction = "ek_hourly_transform",
-            statistical_grouping = "calendar_neutral_day"
-        ),
-        list(
-            scale = "daily",
-            method = "qm_morphing",
-            recipe = "quantile_mapping_morphing_daily",
-            reconstructions = "daily_additive_application",
-            default_reconstruction = "daily_additive_application",
-            statistical_grouping = "calendar_month_distribution"
-        ),
-        list(
-            scale = "daily",
-            method = "sobie_curry",
-            recipe = "sobie_curry_daily",
-            reconstructions = "sobie_curry_field_transforms",
-            default_reconstruction = "sobie_curry_field_transforms",
-            statistical_grouping = "circular_daily_window"
-        ),
-        list(
-            scale = "daily",
-            method = "linear_scaling",
-            recipe = "linear_scaling_daily_temperature",
-            reconstructions = "daily_temperature_projection",
-            default_reconstruction = "daily_temperature_projection",
-            statistical_grouping = "calendar_month"
-        ),
-        list(
-            scale = "daily",
-            method = "delta_change",
-            recipe = "delta_change_daily_temperature",
-            reconstructions = "daily_temperature_projection",
-            default_reconstruction = "daily_temperature_projection",
-            statistical_grouping = "calendar_month"
-        ),
-        list(
-            scale = "daily",
-            method = "qm",
-            recipe = "quantile_mapping_daily_temperature",
-            reconstructions = "daily_temperature_projection",
-            default_reconstruction = "daily_temperature_projection",
-            statistical_grouping = "circular_daily_window"
-        ),
-        list(
-            scale = "daily",
-            method = "qdm",
-            recipe = "quantile_delta_mapping_daily_temperature",
-            reconstructions = "daily_temperature_projection",
-            default_reconstruction = "daily_temperature_projection",
-            statistical_grouping = "circular_daily_window"
-        ),
-        list(
-            scale = "daily",
-            method = "sdm",
-            recipe = "scaled_distribution_mapping_daily_temperature",
-            reconstructions = "daily_temperature_projection",
-            default_reconstruction = "daily_temperature_projection",
-            statistical_grouping = "calendar_month"
-        ),
-        list(
-            scale = "daily",
-            method = "cdf_t",
-            recipe = "cdf_transform_daily_temperature",
-            reconstructions = "daily_temperature_projection",
-            default_reconstruction = "daily_temperature_projection",
-            statistical_grouping = "calendar_month"
-        ),
-        list(
-            scale = "daily",
-            method = "edcdfm",
-            recipe = "equidistant_cdf_matching_daily_temperature",
-            reconstructions = "daily_temperature_projection",
-            default_reconstruction = "daily_temperature_projection",
-            statistical_grouping = "calendar_month"
-        ),
-        list(
-            scale = "daily",
-            method = "isimip3basd",
-            recipe = "isimip3basd_daily_temperature",
-            reconstructions = "daily_temperature_projection",
-            default_reconstruction = "daily_temperature_projection",
-            statistical_grouping = "circular_daily_window"
-        ),
-        list(
-            scale = "hourly",
-            method = "kernel_qdm",
-            recipe = "hourly_kernel_qdm",
-            reconstructions = "direct_model_hourly_mapping",
-            default_reconstruction = "direct_model_hourly_mapping",
-            statistical_grouping = "centered_three_month_window"
-        )
-    )
-    # Attach user-facing labels in the same registry that owns the selectable
-    # reconstruction keys, so printing never exposes implementation-style IDs.
-    lapply(records, function(record) {
-        keys <- record$reconstructions
-        labels <- unname(reconstruction_labels[keys])
-        record$reconstruction_labels <- stats::setNames(labels, keys)
-        record
-    })
+    weather_method__transform_records()
 }
 # }}}
 
@@ -481,136 +329,16 @@ transform__record <- function(scale, method, reconstruction = NULL) {
 }
 # }}}
 
-# Resolve complete signal settings through the selected component's own
-# validator so construction and execution cannot apply different contracts.
-# transform__validated_signal_settings {{{
-transform__validated_signal_settings <- function(
-    recipe_spec,
-    variables,
-    overrides = list()
-) {
-    variables <- weather__descriptor_values(variables, "variables")
-    checkmate::assert_list(overrides, names = "unique")
-    unknown <- setdiff(names(overrides), variables)
-    if (length(unknown)) {
-        cli::cli_abort(
-            "Unknown transformation variable option(s): {.val {unknown}}."
-        )
-    }
-    component <- component__get("signal", recipe_spec@signal_component)
-    validator <- component@operations$validate_options
-    if (!is.function(validator)) {
-        cli::cli_abort(
-            "Signal method {.val {recipe_spec@method}} does not expose its settings validator."
-        )
-    }
-    profiles <- component@metadata$signal_profiles
-
-    resolved <- lapply(variables, function(variable) {
-        defaults <- profiles[[variable]]$settings
-        if (is.null(defaults)) {
-            cli::cli_abort(
-                "Signal method {.val {recipe_spec@method}} has no settings profile for {.val {variable}}."
-            )
-        }
-        override <- shift_stage__coalesce(overrides[[variable]], list())
-        checkmate::assert_list(override, names = "unique")
-        invalid <- setdiff(names(override), names(defaults))
-        if (length(invalid)) {
-            cli::cli_abort(
-                "Unknown {.val {variable}} transformation option(s): {.val {invalid}}."
-            )
-        }
-        complete <- utils::modifyList(defaults, override, keep.null = TRUE)
-        validator(stats::setNames(list(complete), variable))
-    })
-    stats::setNames(resolved, variables)
-}
-# }}}
-
-# Split adapter controls from the selected signal method's scientific settings
-# and return the complete validated recipe option envelope.
-# transform__signal_options {{{
-transform__signal_options <- function(recipe_spec, options) {
-    if (startsWith(recipe_spec@backend, "daily_adjustment_")) {
-        adapter_defaults <- daily_adjustment__options(NULL)
-        adapter_names <- setdiff(names(adapter_defaults), "signal_overrides")
-        signal <- component__get("signal", recipe_spec@signal_component)
-        setting_names <- names(signal@metadata$signal_profiles$tas$settings)
-        nested <- "tas" %in% names(options)
-        if (nested && any(setting_names %in% names(options))) {
-            cli::cli_abort(
-                "Supply daily signal settings either directly or inside {.arg tas}, not both."
-            )
-        }
-        allowed <- c(adapter_names, setting_names, "tas")
-        unknown <- setdiff(names(options), allowed)
-        if (length(unknown)) {
-            cli::cli_abort(
-                "Unknown transformation option(s): {.val {unknown}}."
-            )
-        }
-        overrides <- if (nested) {
-            list(tas = options$tas)
-        } else {
-            list(tas = options[intersect(names(options), setting_names)])
-        }
-        signal_settings <- transform__validated_signal_settings(
-            recipe_spec,
-            "tas",
-            overrides
-        )
-        adapter <- options[intersect(names(options), adapter_names)]
-        adapter$signal_overrides <- signal_settings
-        return(daily_adjustment__options(adapter))
-    }
-
-    include_longwave <- options$include_longwave
-    options$include_longwave <- NULL
-    model_utc_offset_hours <- options$model_utc_offset_hours
-    options$model_utc_offset_hours <- NULL
-    if (!is.null(include_longwave)) {
-        checkmate::assert_flag(include_longwave)
-    }
-    # The optional longwave signal uses the same public settings validator as
-    # the published signals; do not require a lower-level recipe to configure it.
-    variables <- c(
-        EPW_MORPH_HOURLY_KQDM_VARIABLES,
-        if (isTRUE(include_longwave)) "rlds"
-    )
-    signal_settings <- transform__validated_signal_settings(
-        recipe_spec,
-        variables,
-        options
-    )
-    hourly_kqdm__options(list(
-        signal_overrides = signal_settings,
-        include_longwave = include_longwave,
-        model_utc_offset_hours = model_utc_offset_hours
-    ))
-}
-# }}}
-
-# Convert public scientific options to the existing canonical recipe option
-# contract, retaining the current numerical defaults and validators.
+# Convert public scientific options to the canonical recipe option contract
+# directly through the unified method descriptor without constructing a recipe.
 # transform__recipe_options {{{
 transform__recipe_options <- function(record, options) {
-    checkmate::assert_list(options, names = "unique")
-    recipe_spec <- recipe__get(record$recipe)
-    if (
-        startsWith(recipe_spec@backend, "daily_adjustment_") ||
-            identical(recipe_spec@backend, "hourly_kernel_qdm")
-    ) {
-        return(transform__signal_options(recipe_spec, options))
-    }
-    defaults <- epw_morph_recipe(record$recipe)$options
-    unknown <- setdiff(names(options), names(defaults))
-    if (length(unknown)) {
-        cli::cli_abort(
-            "Unknown transformation option(s): {.val {unknown}}."
-        )
-    }
-    utils::modifyList(defaults, options)
+    resolved <- recipe__resolve(record$recipe)
+    weather_method__resolve_public_options(
+        resolved$spec,
+        resolved$profile,
+        options
+    )
 }
 # }}}
 
@@ -634,7 +362,7 @@ transform__variable_sets <- function(requirements) {
 # }}}
 
 # Rebuild one input requirement while preserving every descriptor except the
-# option-dependent variable alternatives supplied by the resolved recipe.
+# option-dependent variable alternatives supplied by the resolved method.
 # transform__with_variable_sets {{{
 transform__with_variable_sets <- function(requirement, variable_sets) {
     component__input_requirement(
@@ -648,15 +376,18 @@ transform__with_variable_sets <- function(requirement, variable_sets) {
 }
 # }}}
 
-# Resolve option-dependent original-morphing variables after recipe construction.
-# Other recipes already declare fixed role contracts in their canonical specs.
-# transform__input_contracts {{{
-transform__input_contracts <- function(recipe_spec, recipe) {
+# Apply option-dependent model variable sets when the backend descriptor
+# declares dynamic input contracts; fixed-contract methods pass through intact.
+# transform__input_contracts_from_requirements {{{
+transform__input_contracts_from_requirements <- function(
+    recipe_spec,
+    backend,
+    requirements
+) {
     required_inputs <- recipe_spec@required_inputs
     optional_inputs <- recipe_spec@optional_inputs
     if (
-        !recipe$backend %in%
-            c("original_morphing", "original_morphing_absolute")
+        !isTRUE(weather_method__capability(backend, "dynamic_input_contracts"))
     ) {
         return(list(
             required_inputs = required_inputs,
@@ -664,9 +395,7 @@ transform__input_contracts <- function(recipe_spec, recipe) {
         ))
     }
 
-    variable_sets <- transform__variable_sets(
-        morpher__variable_requirements(recipe)
-    )
+    variable_sets <- transform__variable_sets(requirements)
     model_roles <- c("model_historical", "model_future")
     for (role in intersect(model_roles, names(required_inputs))) {
         required_inputs[[role]] <- transform__with_variable_sets(
@@ -683,6 +412,25 @@ transform__input_contracts <- function(recipe_spec, recipe) {
     list(
         required_inputs = required_inputs,
         optional_inputs = optional_inputs
+    )
+}
+# }}}
+
+# Resolve option-dependent input contracts from a configured executable recipe.
+# transform__input_contracts {{{
+transform__input_contracts <- function(recipe_spec, recipe) {
+    if (
+        !isTRUE(weather_method__capability(recipe, "dynamic_input_contracts"))
+    ) {
+        return(list(
+            required_inputs = recipe_spec@required_inputs,
+            optional_inputs = recipe_spec@optional_inputs
+        ))
+    }
+    transform__input_contracts_from_requirements(
+        recipe_spec = recipe_spec,
+        backend = recipe$backend,
+        requirements = morpher__variable_requirements(recipe)
     )
 }
 # }}}
@@ -713,11 +461,10 @@ transform__source_frequencies <- function(requirements) {
 }
 # }}}
 
-# Surface model variables queried opportunistically by a recipe even though
+# Surface model variables queried opportunistically by a method even though
 # no method contract requires them for a successful transformation.
-# transform__optional_variables {{{
-transform__optional_variables <- function(recipe, inputs) {
-    all_variables <- morpher__input_variables(recipe)
+# transform__optional_variables_from_all {{{
+transform__optional_variables_from_all <- function(all_variables, inputs) {
     model_roles <- intersect(
         c("model_historical", "model_future"),
         c(names(inputs$required_inputs), names(inputs$optional_inputs))
@@ -740,16 +487,15 @@ transform__optional_variables <- function(recipe, inputs) {
 
 # Resolve the source frequency of every optional model variable from the
 # role-specific mapping first and the recipe-wide frequency contract second.
-# transform__optional_variable_frequencies {{{
-transform__optional_variable_frequencies <- function(
-    recipe,
+# transform__optional_variable_frequencies_from_freq {{{
+transform__optional_variable_frequencies_from_freq <- function(
+    recipe_frequencies,
     inputs,
     optional_variables
 ) {
     if (!length(optional_variables)) {
         return(list())
     }
-    recipe_frequencies <- morpher__recipe_required_frequency(recipe)
     values <- lapply(names(optional_variables), function(role) {
         requirement <- shift_stage__coalesce(
             inputs$required_inputs[[role]],
@@ -775,29 +521,101 @@ transform__optional_variable_frequencies <- function(
 }
 # }}}
 
-# Build the public immutable object from one already validated canonical recipe
-# so new construction and persisted-plan restoration share the same boundary.
-# transform__from_recipe {{{
-transform__from_recipe <- function(record, recipe) {
-    recipe_spec <- morpher__recipe_spec(recipe)
-    inputs <- transform__input_contracts(recipe_spec, recipe)
-    optional_variables <- transform__optional_variables(recipe, inputs)
-    signal <- if (!is.null(recipe_spec@signal_component)) {
-        component__get("signal", recipe_spec@signal_component)
+# Construct one immutable WeatherTransformSpec directly from a resolved method
+# record, recipe specification, profile, and validated option envelope without
+# round-tripping through epw_morph_recipe().
+# transform__build_spec {{{
+transform__build_spec <- function(
+    record,
+    recipe_spec,
+    profile,
+    options,
+    methods = NULL,
+    rules = NULL,
+    spec_resolved = FALSE
+) {
+    effective_spec <- if (isTRUE(spec_resolved)) {
+        recipe_spec
+    } else {
+        weather_method__resolve_recipe_spec(recipe_spec, options)
+    }
+    backend <- effective_spec@backend
+    backend_spec <- epw_morph_backend(backend)
+    if (is.null(methods)) {
+        methods <- weather_method__resolve_profile_methods(
+            backend_spec,
+            profile,
+            NULL
+        )
+        if (is.null(methods)) {
+            methods <- backend_spec$methods()
+        }
+    }
+    if (is.null(rules)) {
+        rules <- weather_method__resolve_rules(
+            backend,
+            backend_spec$rules(),
+            methods,
+            options
+        )
+    }
+    canonical <- morpher__rules_required_variables(rules[
+        which(
+            !is.na(rules[["required"]]) &
+                rules[["required"]] &
+                !rules[["derived"]]
+        )
+    ])
+    requirements <- weather_method__variable_requirements(
+        backend = backend,
+        canonical = canonical,
+        profile = profile,
+        methods = methods,
+        options = options
+    )
+    inputs <- transform__input_contracts_from_requirements(
+        recipe_spec = effective_spec,
+        backend = backend,
+        requirements = requirements
+    )
+    required_inputs_flat <- unique(unlist(
+        requirements,
+        recursive = TRUE,
+        use.names = FALSE
+    ))
+    filtered_optional <- weather_method__filter_optional_variables(
+        backend,
+        morpher__rules_optional_variables(rules),
+        options
+    )
+    all_variables <- weather_method__input_variables(
+        backend = backend,
+        required_inputs = required_inputs_flat,
+        optional = unique(c(canonical, filtered_optional)),
+        methods = methods,
+        options = options
+    )
+    optional_variables <- transform__optional_variables_from_all(
+        all_variables,
+        inputs
+    )
+    recipe_frequencies <- morpher__recipe_spec_frequency(effective_spec)
+    signal <- if (!is.null(effective_spec@signal_component)) {
+        component__get("signal", effective_spec@signal_component)
     } else {
         NULL
     }
-    stochastic_variables <- if (isTRUE(recipe_spec@stochastic)) {
+    stochastic_variables <- if (isTRUE(effective_spec@stochastic)) {
         candidates <- if (!is.null(signal)) {
             names(signal@metadata$signal_profiles)
         } else {
-            epw_morph_variables(recipe)
+            canonical
         }
-        intersect(candidates, epw_morph_variables(recipe))
+        intersect(candidates, canonical)
     } else {
         character()
     }
-    source_references <- recipe_spec@source$references
+    source_references <- effective_spec@source$references
     if (!length(source_references) && !is.null(signal)) {
         source_references <- unique(c(
             signal@metadata$references,
@@ -810,12 +628,12 @@ transform__from_recipe <- function(record, recipe) {
     WeatherTransformSpec(
         scale = record$scale,
         method = record$method,
-        label = recipe_spec@label,
-        recipe = recipe_spec@name,
-        recipe_version = recipe_spec@version,
+        label = effective_spec@label,
+        recipe = effective_spec@name,
+        recipe_version = effective_spec@version,
         reconstruction = record$reconstruction,
         reconstruction_label = record$reconstruction_label,
-        options = recipe$options,
+        options = options,
         required_inputs = inputs$required_inputs,
         optional_inputs = inputs$optional_inputs,
         source_frequencies = transform__source_frequencies(
@@ -825,19 +643,36 @@ transform__from_recipe <- function(record, recipe) {
             inputs$optional_inputs
         ),
         optional_variables = optional_variables,
-        optional_variable_frequencies = transform__optional_variable_frequencies(
-            recipe,
+        optional_variable_frequencies = transform__optional_variable_frequencies_from_freq(
+            recipe_frequencies,
             inputs,
             optional_variables
         ),
         statistical_grouping = record$statistical_grouping,
         output_frequency = "hour",
-        output_type = recipe_spec@output_type,
-        stochastic = recipe_spec@stochastic,
+        output_type = effective_spec@output_type,
+        stochastic = effective_spec@stochastic,
         stochastic_variables = stochastic_variables,
-        evidence = recipe_spec@source$type,
+        evidence = effective_spec@source$type,
         references = source_references,
-        status = recipe_spec@status
+        status = effective_spec@status
+    )
+}
+# }}}
+
+# Build the public immutable object from one already validated canonical recipe
+# so persisted-recipe restoration shares the exact same transform boundary.
+# transform__from_recipe {{{
+transform__from_recipe <- function(record, recipe) {
+    recipe_spec <- morpher__recipe_spec(recipe)
+    transform__build_spec(
+        record = record,
+        recipe_spec = recipe_spec,
+        profile = recipe$profile,
+        options = recipe$options,
+        methods = recipe$methods,
+        rules = morpher__recipe_rules(recipe),
+        spec_resolved = TRUE
     )
 }
 # }}}
@@ -879,7 +714,8 @@ transform__from_recipe_object <- function(recipe) {
 }
 # }}}
 
-# Construct one validated reusable transform from the public tuple and options.
+# Construct one validated reusable transform directly from the unified method
+# descriptor without building an intermediate executable recipe.
 # transform__new {{{
 transform__new <- function(
     scale,
@@ -888,17 +724,23 @@ transform__new <- function(
     options = list()
 ) {
     record <- transform__record(scale, method, reconstruction)
-    recipe_options <- transform__recipe_options(record, options)
-    recipe <- epw_morph_recipe(
-        record$recipe,
+    resolved <- recipe__resolve(record$recipe)
+    recipe_options <- weather_method__resolve_public_options(
+        resolved$spec,
+        resolved$profile,
+        options
+    )
+    transform__build_spec(
+        record = record,
+        recipe_spec = resolved$spec,
+        profile = resolved$profile,
         options = recipe_options
     )
-    transform__from_recipe(record, recipe)
 }
 # }}}
 
-# Restore the internal executable recipe without exposing its backend, profile,
-# policy, or component identifiers through the public constructor surface.
+# Build the internal executable recipe in one pass without exposing its
+# backend, profile, policy, or component identifiers on the public surface.
 # transform__recipe {{{
 transform__recipe <- function(transform) {
     if (!S7::S7_inherits(transform, WeatherTransformSpec)) {
@@ -906,10 +748,14 @@ transform__recipe <- function(transform) {
             "{.arg transform} must be a {.cls WeatherTransformSpec}."
         )
     }
-    epw_morph_recipe(
+    resolved <- recipe__resolve(
         transform@recipe,
-        version = transform@recipe_version,
-        options = transform@options
+        version = transform@recipe_version
+    )
+    morpher__build_recipe(
+        name = transform@recipe,
+        options = transform@options,
+        resolved = resolved
     )
 }
 # }}}
@@ -1168,14 +1014,23 @@ transform__from_spec <- function(spec) {
             "Persisted weather transform no longer resolves to its recorded canonical recipe."
         )
     }
-    recipe <- epw_morph_recipe(
+    resolved <- recipe__resolve(
         record$recipe,
-        version = as.integer(spec$recipe_version),
-        options = transform__options_from_spec(
+        version = as.integer(spec$recipe_version)
+    )
+    restored_options <- weather_method__resolve_options(
+        resolved$spec@backend,
+        resolved$profile,
+        transform__options_from_spec(
             shift_stage__coalesce(spec$options, list())
         )
     )
-    transform <- transform__from_recipe(record, recipe)
+    transform <- transform__build_spec(
+        record = record,
+        recipe_spec = resolved$spec,
+        profile = resolved$profile,
+        options = restored_options
+    )
     expected <- transform__persistence_snapshot(transform)
     actual <- spec[names(expected)]
     if (

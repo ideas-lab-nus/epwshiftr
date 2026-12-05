@@ -243,4 +243,79 @@ test_that("epw_morph_recipe() accepts morph.R statistical downscaling method ove
     expect_error(epw_morph_recipe(methods = c(tdb = "scale")), "Unsupported")
 })
 
+test_that("unified method descriptors expose complete catalog and capability contracts", {
+    catalog <- weather_method__catalog()
+    backend_descriptors <- weather_method__backend_descriptors()
+
+    expect_setequal(names(catalog), WEATHER_RECIPE_DEFAULTS)
+    expect_setequal(names(backend_descriptors), EPW_MORPH_BACKEND_DEFAULTS)
+
+    # Hourly kernel QDM capability flags
+    hourly_transform <- hourly_transform("kernel_qdm")
+    hourly_recipe <- transform__recipe(hourly_transform)
+    hourly_caps <- weather_method__capabilities(hourly_recipe)
+    expect_false(hourly_caps$supports_monthly_factors)
+    expect_identical(hourly_caps$time_padding_years, 1L)
+    expect_false(hourly_caps$pre_morph_hurs)
+    expect_false(hourly_caps$apply_engine_physical_policy)
+    expect_null(hourly_caps$physical_policy_hook)
+    expect_true(hourly_caps$preflight_raw_model_variables)
+    expect_false(hourly_caps$dynamic_input_contracts)
+    expect_true(hourly_caps$subdaily_time_padding)
+
+    # Polymorphic capability queries agree across object types
+    expect_identical(
+        weather_method__capabilities(hourly_transform),
+        hourly_caps
+    )
+    expect_identical(
+        weather_method__capabilities(recipe__get("hourly_kernel_qdm")),
+        hourly_caps
+    )
+    expect_identical(
+        weather_method__capabilities(epw_morph_backend("hourly_kernel_qdm")),
+        hourly_caps
+    )
+    expect_identical(
+        weather_method__capabilities("hourly_kernel_qdm"),
+        hourly_caps
+    )
+
+    # Belcher family capability flags and ad-hoc physical policy hook
+    for (backend_name in c("original_morphing", "original_morphing_absolute")) {
+        caps <- weather_method__capabilities(backend_name)
+        expect_true(caps$supports_monthly_factors)
+        expect_identical(caps$time_padding_years, 0L)
+        expect_true(caps$pre_morph_hurs)
+        expect_true(caps$apply_engine_physical_policy)
+        expect_true(is.function(caps$physical_policy_hook))
+        expect_identical(
+            caps$physical_policy_hook(list(profile = "enhanced")),
+            "monthly_harmonized"
+        )
+        expect_identical(
+            caps$physical_policy_hook(list(profile = "legacy")),
+            "legacy_independent_fields"
+        )
+        expect_false(caps$preflight_raw_model_variables)
+        expect_true(caps$dynamic_input_contracts)
+        expect_false(caps$subdaily_time_padding)
+    }
+
+    # Standard built-ins and custom backends receive default capability flags
+    defaults <- weather_method__default_capabilities()
+    expect_identical(
+        weather_method__capabilities(daily_transform("qdm")),
+        defaults
+    )
+    expect_identical(
+        weather_method__capabilities("unregistered_custom_backend"),
+        defaults
+    )
+    expect_error(
+        weather_method__capability(hourly_recipe, "unknown_flag"),
+        "Unknown method capability flag"
+    )
+})
+
 # vim: fdm=marker :

@@ -1423,10 +1423,10 @@ shift_climate__derive_hurs_climate <- function(
     checkmate::assert_flag(resume)
     if (
         inherits(recipe, "epw_morph_recipe") &&
-            identical(recipe$backend, "hourly_kernel_qdm")
+            !isTRUE(weather_method__capability(recipe, "pre_morph_hurs"))
     ) {
-        # This workflow must derive HURS after HUSS, TAS, and PS have been
-        # reconstructed to the common hourly lattice.
+        # Workflows that disable pre-morph HURS derivation reconstruct raw
+        # thermodynamic inputs onto their own target lattice before deriving HURS.
         return(climate)
     }
     requirements <- morpher__variable_requirements(recipe)

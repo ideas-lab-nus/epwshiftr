@@ -757,4 +757,18 @@ test_that("shift_epw_future() resumes referenced scenarios after an export inter
     expect_equal(nrow(shift_outputs(resumed)), 2L)
 })
 
+test_that("shift_climate__derive_hurs_climate() skips workflows with pre_morph_hurs disabled", {
+    climate <- shift_stage__new(
+        ShiftClimate,
+        "climate",
+        ids = list(plan_id = "plan-hourly-skip")
+    )
+    hourly_recipe <- transform__recipe(hourly_transform("kernel_qdm"))
+    expect_false(weather_method__capability(hourly_recipe, "pre_morph_hurs"))
+    expect_identical(
+        shift_climate__derive_hurs_climate(climate, hourly_recipe),
+        climate
+    )
+})
+
 # vim: fdm=marker :

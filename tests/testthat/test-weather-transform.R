@@ -451,4 +451,47 @@ test_that("all built-in recipes, backends, and policy profiles satisfy registrat
     }
 })
 
+test_that("transform__new() and transform__from_spec() avoid epw_morph_recipe() round-trips", {
+    # Warm registries before mocking so lazy default initialization does not
+    # interfere with the direct-construction assertion.
+    invisible(epw_morph_recipes())
+    invisible(epw_morph_backends())
+
+    testthat::local_mocked_bindings(
+        epw_morph_recipe = function(...) {
+            stop("Unexpected epw_morph_recipe() round-trip.")
+        },
+        .package = "epwshiftr"
+    )
+
+    catalog <- weather_transforms()
+    expect_identical(nrow(catalog), length(WEATHER_RECIPE_DEFAULTS))
+
+    samples <- list(
+        monthly_transform("original_morphing", precipitation = "off"),
+        monthly_transform("epwshiftr", snow_depth = "required"),
+        monthly_transform("bws_btws"),
+        daily_transform("epwshiftr", window_days = 15L),
+        daily_transform("epwshiftr", reconstruction = "btws"),
+        daily_transform("qdm", climatology_window_days = 21L),
+        hourly_transform("kernel_qdm", include_longwave = TRUE)
+    )
+    for (transform in samples) {
+        expect_s7_class(transform, WeatherTransformSpec)
+        restored <- transform__from_spec(transform__spec_value(transform))
+        expect_identical(restored@recipe, transform@recipe)
+        expect_equal(restored@options, transform@options)
+        expect_identical(
+            transform__spec_value(restored),
+            transform__spec_value(transform)
+        )
+    }
+
+    # transform__recipe() builds the executable recipe directly in one pass.
+    recipe <- transform__recipe(samples[[2L]])
+    expect_s3_class(recipe, "epw_morph_recipe")
+    expect_identical(recipe$options$snow_depth, "required")
+    expect_true("snd" %in% epw_morph_variables(recipe))
+})
+
 # vim: fdm=marker :
