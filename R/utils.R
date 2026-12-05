@@ -19,22 +19,14 @@ to_title_case <- function(x) {
 }
 # }}}
 
-# Test-only and standalone-adapter escape hatches for inspecting R6 private
-# environments. Package code MUST NOT use priv() or `priv<-`() to bypass
-# EsgStore, EsgResult*, or EsgQuery encapsulation; use the owning module's
-# internal `module__*` accessors instead.
+# Test-only and standalone-adapter escape hatch for inspecting R6 private
+# environments. Package code MUST NOT use priv() to bypass EsgStore,
+# EsgResult*, or EsgQuery encapsulation; use the owning module's internal
+# `module__*` accessors instead.
 # priv {{{
 priv <- function(x) {
     checkmate::assert_r6(x)
     x$.__enclos_env__[["private"]]
-}
-# }}}
-
-# `priv<-` {{{
-`priv<-` <- function(x, value) {
-    checkmate::assert_r6(x)
-    x$.__enclos_env__[["private"]] <- value
-    invisible(x)
 }
 # }}}
 

@@ -494,7 +494,8 @@ test_that("EsgResult$slice(), $selection(), and $filter() support local selectio
             cases[[type]],
             context = list(query_url = urls, time_filter = tf)
         )
-        priv(res)$response$response$numFound <- 10L
+        res_priv <- priv(res)
+        res_priv$response$response$numFound <- 10L
         n <- nrow(cases[[type]])
         expect_identical(res[], res)
         expect_identical(
@@ -522,7 +523,8 @@ test_that("EsgResult$slice(), $selection(), and $filter() support local selectio
     }
 
     res <- query_result_test_object("File", query_result_test_file_time_docs())
-    priv(res)$response$response$numFound <- 10L
+    res_priv <- priv(res)
+    res_priv$response$response$numFound <- 10L
     flt <- res$filter(function(dt) grepl("2050", dt$title))
     expect_identical(flt$id, res$id[1L])
     expect_identical(flt$selection()$source_indices, 1L)
@@ -1392,7 +1394,8 @@ test_that("EsgResultDataset$collect() batches large and long-ID queries, enforce
         data.frame(id = ds_id, size = seq_along(ds_id))
     )
     callback <- function(event) invisible(event)
-    priv(datasets)$progress_callback <- callback
+    datasets_priv <- priv(datasets)
+    datasets_priv$progress_callback <- callback
 
     calls <- list()
     u_http <- qr_test__svc_url("example.org", "file.nc", "HTTPServer")
@@ -2188,8 +2191,9 @@ test_that("EsgResultDataset$save() / EsgResultDataset$load() round-trip offline 
     )
     expect_equal(priv(de)$index_node, priv(datasets)$index_node)
     expect_equal(priv(de)$parameter, priv(datasets)$parameter)
-    priv(de)$response$cache <- priv(datasets)$response$cache
-    priv(de)$response$response$docs <- priv(de)$response$response$docs[,
+    de_priv <- priv(de)
+    de_priv$response$cache <- priv(datasets)$response$cache
+    de_priv$response$response$docs <- de_priv$response$response$docs[,
         names(priv(datasets)$response$response$docs)
     ]
     expect_equal(priv(de)$response, priv(datasets)$response, ignore_attr = TRUE)
@@ -2216,7 +2220,8 @@ test_that("EsgResultDataset$print() snapshots offline fixtures", {
         ),
         "EsgResultDataset"
     )
-    priv(datasets)$response$response$docs$number_of_aggregations <- c(2L, 0L)
+    datasets_priv <- priv(datasets)
+    datasets_priv$response$response$docs$number_of_aggregations <- c(2L, 0L)
 
     expect_snapshot(datasets$print(), transform = transform_print)
 

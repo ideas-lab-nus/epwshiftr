@@ -867,7 +867,8 @@ test_that("raw subset directory completion preserves explicit selection and loca
     # resume=FALSE refreshes each source once across the two phases
     rd <- withr::local_tempdir()
     full <- partial$clone(deep = TRUE)
-    priv(full)$response$response$docs <- docs
+    full_priv <- priv(full)
+    full_priv$response$response$docs <- docs
     qr_test__fetch(full, req, rd, discover = TRUE)
     expect_identical(q_now(), queries)
     prior <- sum(subset_status(rd, "attempts")$native_values)
@@ -913,7 +914,8 @@ test_that("raw subset directory completion preserves explicit selection and loca
 
     # Index unavailability cannot prevent a known healthy File from finishing
     unavail <- partial$clone(deep = TRUE)
-    priv(unavail)$index_node <- "http://127.0.0.1:1"
+    unavail_priv <- priv(unavail)
+    unavail_priv$index_node <- "http://127.0.0.1:1"
     fd <- withr::local_tempdir()
     failed <- qr_test__fetch(unavail, req, fd, discover = TRUE, timeout = 2)
     expect_true(failed$complete && !failed$directory_complete)

@@ -1424,9 +1424,10 @@ test_that("EpwMorpher$print() summarizes open, closed, and empty morphers cleanl
     expect_false(grepl("Plans:", closed_text, fixed = TRUE))
 
     # Defensive check on an uninitialized/cleared morpher state
-    priv(morpher)$epw <- NULL
-    priv(morpher)$recipe <- NULL
-    priv(morpher)$store <- NULL
+    morpher_priv <- priv(morpher)
+    morpher_priv$epw <- NULL
+    morpher_priv$recipe <- NULL
+    morpher_priv$store <- NULL
     empty_lines <- capture.output(
         ret3 <- expect_invisible(morpher$print()),
         type = "message"
