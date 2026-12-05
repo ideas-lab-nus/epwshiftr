@@ -569,18 +569,17 @@ test_that("ShiftFrameRenderer paints atomically, suspends/restores, and commits 
     writes <- character()
     hidden <- 0L
     shown <- 0L
-    output <- rawConnection(raw(), "wb")
-    on.exit(close(output), add = TRUE)
-    testthat::local_mocked_bindings(
-        ansi_hide_cursor = function(...) hidden <<- hidden + 1L,
-        ansi_show_cursor = function(...) shown <<- shown + 1L,
-        .package = "cli"
+    terminal <- term__adapter(
+        height = 24L,
+        num_colors = 1L,
+        write = function(text) writes <<- c(writes, text),
+        hide_cursor = function() hidden <<- hidden + 1L,
+        show_cursor = function() shown <<- shown + 1L
     )
 
     renderer <- ShiftFrameRenderer$new(
-        output = output,
         backend = "frame",
-        writer = function(text) writes <<- c(writes, text)
+        terminal = terminal
     )
     expect_true(renderer$draw(c("one", "two", "three")))
     expect_true(renderer$draw(c("ONE", "TWO")))
@@ -607,46 +606,153 @@ test_that("compact renderer, backend detection, and auto UI mode follow terminal
     created <- 0L
     closed <- 0L
     updates <- character()
-    output <- rawConnection(raw(), "wb")
-    on.exit(close(output), add = TRUE)
-    testthat::local_mocked_bindings(
-        cli_progress_bar = function(...) {
+    compact_term <- term__adapter(
+        is_tty = FALSE,
+        is_ansi_tty = FALSE,
+        is_dynamic_tty = TRUE,
+        progress_open = function(status) {
             created <<- created + 1L
             "compact-id"
         },
-        cli_progress_update = function(id, status, ...) {
+        progress_update = function(id, status) {
             updates <<- c(updates, status)
-            invisible(id)
+            TRUE
         },
-        cli_progress_done = function(...) {
+        progress_close = function(id, result) {
             closed <<- closed + 1L
-            invisible(TRUE)
+            invisible(NULL)
         },
-        is_dynamic_tty = function(...) TRUE,
-        .package = "cli"
+        env = c(CI = "", TERM = "xterm-256color")
     )
-    renderer <- ShiftFrameRenderer$new(output, backend = "compact")
+    renderer <- ShiftFrameRenderer$new(
+        backend = "compact",
+        terminal = compact_term
+    )
     renderer$draw(c("full 1", "full 2"), compact = "compact one")
     renderer$draw(c("full 1", "full 2"), compact = "compact two")
     renderer$close()
     expect_equal(c(created, closed), c(1L, 1L))
     expect_identical(updates, c("compact one", "compact two"))
 
-    withr::local_envvar(c(CI = NA_character_, TERM = "xterm-256color"))
-    expect_identical(shift_tui__ui_renderer_backend(output), "compact")
-    expect_identical(shift_ui_render__mode(shift_ui("auto")), "dynamic")
-
-    testthat::local_mocked_bindings(
-        is_dynamic_tty = function(...) FALSE,
-        .package = "cli"
+    frame_term <- term__adapter(
+        is_tty = TRUE,
+        is_ansi_tty = TRUE,
+        is_dynamic_tty = TRUE,
+        env = c(CI = "", TERM = "xterm-256color")
     )
-    expect_identical(shift_tui__ui_renderer_backend(output), "log")
-    expect_identical(shift_ui_render__mode(shift_ui("auto")), "log")
+    expect_identical(
+        shift_tui__ui_renderer_backend(terminal = frame_term),
+        "frame"
+    )
+    expect_identical(
+        shift_tui__ui_renderer_backend(terminal = compact_term),
+        "compact"
+    )
+    expect_identical(
+        shift_ui_render__mode(shift_ui("auto"), terminal = compact_term),
+        "dynamic"
+    )
 
-    withr::local_envvar(c(CI = "true", TERM = "xterm-256color"))
-    expect_identical(shift_ui_render__mode(shift_ui("auto")), "log")
-    withr::local_envvar(c(CI = NA_character_, TERM = "dumb"))
-    expect_identical(shift_ui_render__mode(shift_ui("auto")), "log")
+    log_term <- term__adapter(
+        is_tty = FALSE,
+        is_ansi_tty = FALSE,
+        is_dynamic_tty = FALSE,
+        env = c(CI = "", TERM = "xterm-256color")
+    )
+    expect_identical(shift_tui__ui_renderer_backend(terminal = log_term), "log")
+    expect_identical(
+        shift_ui_render__mode(shift_ui("auto"), terminal = log_term),
+        "log"
+    )
+
+    ci_term <- term__adapter(
+        is_dynamic_tty = TRUE,
+        env = c(CI = "true", TERM = "xterm-256color")
+    )
+    expect_identical(
+        shift_ui_render__mode(shift_ui("auto"), terminal = ci_term),
+        "log"
+    )
+    dumb_term <- term__adapter(
+        is_dynamic_tty = TRUE,
+        env = c(CI = "", TERM = "dumb")
+    )
+    expect_identical(
+        shift_ui_render__mode(shift_ui("auto"), terminal = dumb_term),
+        "log"
+    )
+})
+
+test_that("shift_tui__watch_loop drives injected terminal adapters without mocks", {
+    writes <- character()
+    prints <- character()
+    fail_write <- FALSE
+    tick <- 0
+    term <- term__adapter(
+        height = 12L,
+        is_tty = TRUE,
+        is_ansi_tty = TRUE,
+        is_dynamic_tty = TRUE,
+        num_colors = 1L,
+        write = function(text) {
+            if (isTRUE(fail_write)) {
+                stop("simulated write error")
+            }
+            writes <<- c(writes, text)
+            invisible(NULL)
+        },
+        hide_cursor = function() invisible(NULL),
+        show_cursor = function() invisible(NULL),
+        env = c(CI = "", TERM = "xterm-256color")
+    )
+    res <- shift_tui__watch_loop(
+        poll = function(polls) list(step = polls, done = polls >= 2L),
+        is_done = function(snap, polls) isTRUE(snap$done),
+        render_view = function(snap, motion, frame) {
+            list(
+                lines = sprintf("frame %d step %d", frame, snap$step),
+                compact = sprintf("compact %d", snap$step)
+            )
+        },
+        print_view = function(snap, final = FALSE) {
+            prints <<- c(prints, sprintf("print:%d:%s", snap$step, final))
+        },
+        ui = shift_ui("auto", motion = "none"),
+        interval = 1,
+        now_fn = function() {
+            tick <<- tick + 2
+            as.POSIXct(tick, origin = "1970-01-01", tz = "UTC")
+        },
+        sleep_fn = function(...) NULL,
+        terminal = term
+    )
+    expect_equal(res$step, 2L)
+    expect_true(any(grepl("frame 1 step 1", writes, fixed = TRUE)))
+    expect_identical(prints, "print:2:TRUE")
+
+    writes <- character()
+    prints <- character()
+    fail_write <- TRUE
+    tick <- 0
+    shift_tui__watch_loop(
+        poll = function(polls) list(step = polls, done = polls >= 2L),
+        is_done = function(snap, polls) isTRUE(snap$done),
+        render_view = function(snap, motion, frame) {
+            list(lines = "will fail", compact = "will fail")
+        },
+        print_view = function(snap, final = FALSE) {
+            prints <<- c(prints, sprintf("print:%d:%s", snap$step, final))
+        },
+        ui = shift_ui("auto", motion = "none"),
+        interval = 1,
+        now_fn = function() {
+            tick <<- tick + 2
+            as.POSIXct(tick, origin = "1970-01-01", tz = "UTC")
+        },
+        sleep_fn = function(...) NULL,
+        terminal = term
+    )
+    expect_identical(prints, c("print:1:FALSE", "print:2:TRUE"))
 })
 
 test_that("reporter retains recent milestones without clobbering last completed event", {
@@ -1717,20 +1823,23 @@ test_that("batch view renders cancelled counts and calibration activity", {
 })
 
 test_that("frame renderers cap live viewport height and retain full completion receipts", {
-    output <- rawConnection(raw(), "wb")
-    on.exit(close(output), add = TRUE)
     writes <- character()
-    mk <- function() {
+    mk <- function(height) {
         writes <<- character()
         ShiftFrameRenderer$new(
-            output,
             backend = "frame",
-            writer = function(text) writes <<- c(writes, text)
+            terminal = term__adapter(
+                height = height,
+                num_colors = 1L,
+                write = function(text) writes <<- c(writes, text),
+                hide_cursor = function() invisible(NULL),
+                show_cursor = function() invisible(NULL)
+            )
         )
     }
 
-    withr::local_options(list(epwshiftr.ui_height = 8L, cli.width = 80L))
-    r1 <- mk()
+    withr::local_options(list(cli.width = 80L))
+    r1 <- mk(8L)
     r1$draw(paste("row", 1:30), compact = "safe compact status")
     r1$suspend(function() writes <<- c(writes, "diagnostic\n"))
     expect_match(utils::tail(writes, 1L), "safe compact status", fixed = TRUE)
@@ -1739,8 +1848,7 @@ test_that("frame renderers cap live viewport height and retain full completion r
     expect_match(utils::tail(writes, 1L), "row 30\n", fixed = TRUE)
     expect_false(r1$active())
 
-    withr::local_options(list(epwshiftr.ui_height = 24L, cli.width = 80L))
-    r2 <- mk()
+    r2 <- mk(24L)
     testthat::local_mocked_bindings(shift_tui__ui_renderer = function(...) r2)
     rep <- shift_reporter__reporter(
         shift_ui("dynamic", detail = "detail", motion = "none"),

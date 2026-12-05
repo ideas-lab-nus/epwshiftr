@@ -1,5 +1,9 @@
-#' @include shift-ui-state.R shift-ui-render.R
+#' @include shift-ui-state.R terminal-primitives.R shift-ui-views.R
 NULL
+
+# CLI presentation dispatch and command-group renderers. Consumes
+# R/terminal-primitives.R and R/shift-ui-views.R strictly downward with zero
+# dependency on R/shift-ui-render.R.
 
 # Context & top-level CLI rendering dispatch {{{
 
@@ -678,13 +682,13 @@ epwshiftr_cli_render_shift <- function(result, command) {
 # }}}
 
 # Emit a named list of scalar fields as aligned labeled lines via shared
-# shift_ui_render primitives.
+# terminal primitives.
 # cli_render__emit_fields {{{
-cli_render__emit_fields <- function(values, width = shift_ui_render__width()) {
+cli_render__emit_fields <- function(values, width = term__width()) {
     for (name in names(values)) {
         val <- values[[name]]
         if (!is.null(shift_ui_state__chr1(val))) {
-            cli::cli_verbatim(shift_ui_render__labeled_lines(name, val, width))
+            cli::cli_verbatim(term__labeled_lines(name, val, width))
         }
     }
     invisible(NULL)
@@ -713,11 +717,11 @@ cli_shift__render_history <- function(rows) {
         cli::cli_text("No matching saved workflows.")
         return(invisible(NULL))
     }
-    width <- shift_ui_render__width()
+    width <- term__width()
     for (index in seq_len(nrow(rows))) {
         row <- rows[index]
         values <- list()
-        values[[epwshiftr_cli_title(row$type)]] <- row$id
+        values[[term__title(row$type)]] <- row$id
         values$Status <- paste(
             shift_ui_state__nonempty(c(row$status, row$updated_at)),
             collapse = " \u00b7 "
@@ -771,7 +775,7 @@ cli_shift__render_summary <- function(rows) {
             "radiation_hours"
         )
     )
-    width <- shift_ui_render__width()
+    width <- term__width()
     for (index in seq_len(nrow(rows))) {
         row <- rows[index]
         output <- shift_ui_state__nonempty(c(
@@ -840,7 +844,7 @@ epwshiftr_cli_render_shift_show <- function(result) {
     )) {
         cli_shift__render_detail_records(
             result[[name]],
-            epwshiftr_cli_title(name),
+            term__title(name),
             debug = identical(detail, "debug")
         )
     }
@@ -854,7 +858,7 @@ epwshiftr_cli_render_shift_show <- function(result) {
 # cli_shift__render_detail_records {{{
 cli_shift__render_detail_records <- function(rows, title, debug = FALSE) {
     rows <- data.table::as.data.table(rows)
-    width <- shift_ui_render__width()
+    width <- term__width()
     cli::cli_h2(title)
     if (!nrow(rows)) {
         cli::cli_alert_info("No rows.")
@@ -869,11 +873,11 @@ cli_shift__render_detail_records <- function(rows, title, debug = FALSE) {
         values <- stats::setNames(
             lapply(fields, function(f) {
                 paste(
-                    epwshiftr_cli_format_named_cell(rows[[f]][index], f),
+                    term__format_named_cell(rows[[f]][index], f),
                     collapse = ", "
                 )
             }),
-            epwshiftr_cli_title(fields)
+            term__title(fields)
         )
         cli_render__emit_fields(values, width)
     }
@@ -909,8 +913,8 @@ epwshiftr_cli_render_shift_config <- function(result) {
 }
 # }}}
 
-# Render CLI watch snapshots with the same live dashboard as the foreground R
-# reporter, then append terminal artifacts when they exist.
+# Render CLI watch snapshots with the same pure dashboard view builder as the
+# foreground R reporter, then append terminal artifacts when they exist.
 # epwshiftr_cli_render_shift_watch {{{
 epwshiftr_cli_render_shift_watch <- function(
     result,
@@ -927,13 +931,13 @@ epwshiftr_cli_render_shift_watch <- function(
             attr(result, "shift_ui_events"),
             result$events
         ),
-        width = shift_ui_render__width(),
+        width = term__width(),
         detail = detail,
         outputs = result$outputs,
         diagnostics = result$diagnostics,
         ui_state = attr(result, "shift_ui_state")
     )
-    shift_ui_render__print_view(view, include_tables = TRUE)
+    term__print_view(view, include_tables = TRUE)
     cli_render__dispatch_section(result, "shift:watch")
 }
 # }}}
@@ -970,10 +974,10 @@ epwshiftr_cli_render_morph <- function(result, command) {
         cli_morph__render_inputs(result$required_inputs, "Required inputs")
         cli_morph__render_inputs(result$optional_inputs, "Optional inputs")
         cli::cli_h2("Options")
-        width <- shift_ui_render__width()
+        width <- term__width()
         for (index in seq_len(nrow(result$options))) {
             row <- result$options[index]
-            cli::cli_verbatim(shift_ui_render__prefixed_lines(
+            cli::cli_verbatim(term__prefixed_lines(
                 "  ",
                 sprintf(
                     "%s (%s): default %s; selected %s",
@@ -1012,7 +1016,7 @@ cli_morph__render_inputs <- function(inputs, title) {
         cli::cli_text("None.")
         return(invisible(NULL))
     }
-    width <- shift_ui_render__width()
+    width <- term__width()
     for (role in names(inputs)) {
         input <- inputs[[role]]
         items <- sprintf(
@@ -1059,7 +1063,7 @@ cli_morph__render_inputs <- function(inputs, title) {
             )
         }
         for (item in items) {
-            cli::cli_verbatim(shift_ui_render__prefixed_lines(
+            cli::cli_verbatim(term__prefixed_lines(
                 "  ",
                 item,
                 width
@@ -1081,7 +1085,7 @@ cli_shift__render_batch <- function(
         epwshiftr_cli_render_summary(result$intent, "Requested workflow")
     }
     if (all(c("cases", "outputs", "diagnostics") %in% names(result))) {
-        shift_ui_render__print_view(
+        term__print_view(
             shift_batch_ui__view(result, detail = detail),
             include_tables = !identical(detail, "normal")
         )
@@ -1116,7 +1120,7 @@ cli_shift__render_batch <- function(
 # Wrapped records preserve full paths and actionable messages on narrow TTYs.
 # cli_shift__render_records {{{
 cli_shift__render_records <- function(rows, command) {
-    width <- shift_ui_render__width()
+    width <- term__width()
     id_fields <- cli_render__cols(
         "method scale reconstruction model member experiment_id period"
     )
@@ -1127,17 +1131,17 @@ cli_shift__render_records <- function(rows, command) {
             "severity code message action"
         }
     )
-    cli::cli_h2(epwshiftr_cli_title(command))
+    cli::cli_h2(term__title(command))
     for (index in seq_len(nrow(rows))) {
         row <- rows[index]
-        cli::cli_verbatim(shift_ui_render__wrap_lines(
+        cli::cli_verbatim(term__wrap_lines(
             cli_render__row_identity(row, id_fields),
             width
         ))
         present <- intersect(payload_fields, names(row))
         values <- stats::setNames(
             lapply(present, function(f) as.character(row[[f]])),
-            epwshiftr_cli_title(present)
+            term__title(present)
         )
         cli_render__emit_fields(values, width)
     }
@@ -1147,7 +1151,7 @@ cli_shift__render_records <- function(rows, command) {
 
 # }}}
 
-# Generic object & ESGF receipt renderers {{{
+# Generic CLI object renderers & terminal-primitive facades {{{
 
 # epwshiftr_cli_render_default {{{
 epwshiftr_cli_render_default <- function(result, title = NULL) {
@@ -1160,7 +1164,7 @@ epwshiftr_cli_render_default <- function(result, title = NULL) {
     if (!is.null(title)) {
         cli::cli_h2(title)
     }
-    value <- epwshiftr_cli_format_cell(result)
+    value <- term__format_cell(result)
     cli::cli_text("{value}")
     invisible(NULL)
 }
@@ -1176,12 +1180,12 @@ epwshiftr_cli_render_named_list <- function(result, title = NULL) {
         return(invisible(NULL))
     }
     nms <- shift_stage__coalesce(names(result), rep("", length(result)))
-    scalar <- vapply(result, cli_render__is_scalar, logical(1L))
+    scalar <- vapply(result, term__is_scalar, logical(1L))
     if (any(scalar)) {
         epwshiftr_cli_render_summary(result[scalar], "Values")
     }
     for (i in which(!scalar)) {
-        subtitle <- if (nzchar(nms[[i]])) epwshiftr_cli_title(nms[[i]])
+        subtitle <- if (nzchar(nms[[i]])) term__title(nms[[i]])
         epwshiftr_cli_render_default(result[[i]], title = subtitle)
     }
     invisible(NULL)
@@ -1209,9 +1213,9 @@ epwshiftr_cli_render_summary <- function(x, title = "Summary") {
     }
     cli::cli_h2(title)
     for (name in names(x)) {
-        label <- epwshiftr_cli_title(name)
+        label <- term__title(name)
         value <- paste(
-            epwshiftr_cli_format_named_cell(x[[name]], name),
+            term__format_named_cell(x[[name]], name),
             collapse = ", "
         )
         cli::cli_text("{label}: {value}")
@@ -1220,71 +1224,7 @@ epwshiftr_cli_render_summary <- function(x, title = "Summary") {
 }
 # }}}
 
-# Render the shared double-line heading used by established ESGF object
-# receipts. Keeping the rule style here prevents high-level Shift facades from
-# drifting away from EsgQuery and EsgResult output again.
-# esg__print_header {{{
-esg__print_header <- function(title) {
-    checkmate::assert_string(title, min.chars = 1L)
-    div <- cli::cli_div(theme = list(rule = list("line-type" = "double")))
-    cli::cli_rule(title)
-    cli::cli_end(div)
-    invisible(NULL)
-}
-# }}}
-
-# Render named scalar facts as the bullet summary established by EsgResult.
-# Empty facts are removed so incomplete objects do not display fake values.
-# esg__print_facts {{{
-esg__print_facts <- function(x) {
-    if (is.null(x) || !length(x)) {
-        return(invisible(NULL))
-    }
-    checkmate::assert_list(x, names = "named")
-    keep <- vapply(
-        x,
-        function(v) length(shift_ui_state__nonempty(v)) > 0L,
-        logical(1L)
-    )
-    for (name in names(x)[keep]) {
-        value <- paste(as.character(x[[name]]), collapse = " \u00b7 ")
-        cli::cli_bullets(c("*" = "{name}: {value}"))
-    }
-    invisible(NULL)
-}
-# }}}
-
-# Render query parameters through QueryParam's canonical display formatter so
-# EsgQuery and ShiftRequest never diverge on names, ordering, or negation.
-# esg__print_parameters {{{
-esg__print_parameters <- function(params, title = "Query parameters") {
-    checkmate::assert_string(title, min.chars = 1L)
-    cli::cli_rule(title)
-    rendered <- query_param__display(params)
-    if (!length(rendered)) {
-        cli::cli_alert_info("No query constraints.")
-        return(invisible(NULL))
-    }
-    cli::cli_bullets(stats::setNames(rendered, rep("*", length(rendered))))
-    invisible(NULL)
-}
-# }}}
-
-# Compose the high-level Shift request receipt with the canonical QueryParam
-# renderer. Callers decide whether an index node is pinned or auto-selected.
-# esg__print_query {{{
-esg__print_query <- function(index_node, params, title = "ESGF query") {
-    esg__print_header(title)
-    esg__print_facts(list("Index node" = index_node))
-    esg__print_parameters(params)
-    invisible(NULL)
-}
-# }}}
-
-# }}}
-
-# Boxed CLI table engine & cell formatters {{{
-
+# Render a CLI table via the shared terminal-primitives boxed table engine.
 # epwshiftr_cli_render_table {{{
 epwshiftr_cli_render_table <- function(
     x,
@@ -1296,527 +1236,35 @@ epwshiftr_cli_render_table <- function(
     hidden_hint = "Use --json for full output.",
     total_rows = NULL
 ) {
-    x <- if (is.null(x)) {
-        data.frame()
-    } else if (is.data.frame(x)) {
-        as.data.frame(x)
-    } else if (
-        is.list(x) && all(vapply(x, cli_render__is_scalar, logical(1L)))
-    ) {
-        as.data.frame(x, stringsAsFactors = FALSE)
-    } else {
-        data.frame(
-            value = epwshiftr_cli_format_cell(x),
-            stringsAsFactors = FALSE
-        )
-    }
-    if (is.null(total_rows)) {
-        total_rows <- nrow(x)
-    } else {
-        checkmate::assert_count(total_rows)
-        total_rows <- max(as.integer(total_rows), nrow(x))
-    }
-    if (
-        all(c("bytes_done", "size") %in% names(x)) && !"progress" %in% names(x)
-    ) {
-        x$progress <- cli_render__progress_bar(x$bytes_done, x$size)
-        if (
-            !is.null(columns) &&
-                all(c("bytes_done", "size") %in% columns) &&
-                !"progress" %in% columns
-        ) {
-            columns <- append(
-                columns,
-                "progress",
-                after = match("size", columns)
-            )
-        }
-    }
-    if (!is.null(title) && nzchar(title)) {
-        cli::cli_h2(title)
-    }
-    if (!nrow(x)) {
-        cli::cli_alert_info("No rows.")
-        return(invisible(NULL))
-    }
-    available <- names(x)
-    picked <- if (is.null(columns)) available else intersect(columns, available)
-    columns <- if (length(picked)) picked else available
-    if (!length(columns)) {
-        cli::cli_alert_info("No printable columns.")
-        return(invisible(NULL))
-    }
-    shown <- x[seq_len(min(nrow(x), max_rows)), columns, drop = FALSE]
-    display <- as.data.frame(
-        stats::setNames(
-            lapply(names(shown), function(name) {
-                cli_render__truncate_cell(
-                    epwshiftr_cli_format_named_cell(shown[[name]], name),
-                    cli_render__column_max_width(name)
-                )
-            }),
-            names(shown)
-        ),
-        stringsAsFactors = FALSE
-    )
-
-    chars <- cli_render__table_border("single")
-    header <- epwshiftr_cli_title(names(display))
-    types <- if (isTRUE(show_types)) cli_render__table_types(shown)
-    widths <- cli_render__column_widths(display, header, types)
-    max_width <- shift_ui_render__width(getOption("width", 80L))
-    if (max_width < 40L) {
-        max_width <- 80L
-    }
-    sep_w <- cli::ansi_nchar(chars$vertical, type = "width")
-    totals <- cumsum(widths) +
-        (2L * chars$margin + sep_w) * seq_along(widths) +
-        sep_w
-    min_cols <- max(1L, min(2L, ncol(display)))
-    keep <- ncol(display)
-    while (keep > min_cols && totals[[keep]] > max_width) {
-        keep <- keep - 1L
-    }
-    dropped <- if (keep < ncol(display)) {
-        names(display)[seq.int(keep + 1L, ncol(display))]
-    } else {
-        character()
-    }
-    display <- display[seq_len(keep)]
-    shown <- shown[seq_len(keep)]
-    header <- header[seq_len(keep)]
-    if (!is.null(types)) {
-        types <- types[seq_len(keep)]
-    }
-    widths <- widths[seq_len(keep)]
-
-    lines <- cli_render__table_lines(
-        display,
-        header = header,
-        types = types,
-        widths = widths,
-        chars = chars,
-        align = cli_render__table_alignments(shown),
-        row_style = cli_render__table_row_styles(shown)
-    )
-    cli::cli_verbatim(lines)
-    extra <- total_rows - nrow(shown)
-    if (extra > 0L) {
-        # cli_bullets wraps long continuation hints to the active console
-        # width, whereas cli_alert_info intentionally keeps one physical line.
-        cli::cli_bullets(c("i" = "{extra} more rows; {more_hint}"))
-    }
-    if (length(dropped)) {
-        message <- paste0(
-            "Hidden columns for console width: ",
-            paste(dropped, collapse = ", "),
-            ". ",
-            hidden_hint
-        )
-        cli::cli_bullets(stats::setNames(message, "i"))
-    }
-    invisible(NULL)
-}
-# }}}
-
-# cli_render__column_max_width {{{
-cli_render__column_max_width <- function(name) {
-    name <- tolower(name)
-    if (grepl("url|path|detail|message|error|hint", name)) {
-        64L
-    } else if (grepl("(^|_)id$|_id$|key", name)) {
-        28L
-    } else if (grepl("filename|label|title", name)) {
-        40L
-    } else {
-        24L
-    }
-}
-# }}}
-
-# Compute display width of each table column using shift_ui_render__display_max.
-# cli_render__column_widths {{{
-cli_render__column_widths <- function(body, header, types = NULL) {
-    vapply(
-        seq_along(body),
-        function(i) {
-            shift_ui_render__display_max(c(
-                header[[i]],
-                if (!is.null(types)) types[[i]],
-                as.character(body[[i]])
-            ))
-        },
-        integer(1L)
-    )
-}
-# }}}
-
-# cli_render__table_lines {{{
-cli_render__table_lines <- function(
-    body,
-    header,
-    types = NULL,
-    widths = cli_render__column_widths(body, header, types),
-    chars = cli_render__table_border("single"),
-    align = rep("left", ncol(body)),
-    row_style = rep("none", nrow(body))
-) {
-    if (!ncol(body)) {
-        return(character())
-    }
-    rule <- function(pos) {
-        p <- chars[[pos]]
-        cells <- strrep(chars$horizontal, widths + chars$margin * 2L)
-        paste0(p[["left"]], paste(cells, collapse = p[["mid"]]), p[["right"]])
-    }
-    pad <- strrep(" ", chars$margin)
-    row_str <- function(vals, al) {
-        cells <- mapply(
-            cli::ansi_align,
-            as.character(vals),
-            widths,
-            al,
-            USE.NAMES = FALSE
-        )
-        paste0(
-            chars$vertical,
-            paste0(pad, cells, pad, collapse = chars$vertical),
-            chars$vertical
-        )
-    }
-    left_al <- rep("left", length(widths))
-    lines <- c(rule("top"), row_str(cli::style_bold(header), left_al))
-    if (!is.null(types)) {
-        lines <- c(lines, row_str(cli::col_grey(types), left_al))
-    }
-    lines <- c(lines, rule("mid"))
-    body_lines <- vapply(
-        seq_len(nrow(body)),
-        function(i) {
-            vals <- vapply(body, `[[`, character(1L), i)
-            cli_render__colorize(row_style[[i]], row_str(vals, align))
-        },
-        character(1L)
-    )
-    c(lines, body_lines, rule("bottom"))
-}
-# }}}
-
-CLI_RENDER_CLASS_ABBR <- c(
-    list = "<list>",
-    integer = "<int>",
-    numeric = "<num>",
-    double = "<num>",
-    character = "<char>",
-    Date = "<Date>",
-    complex = "<cplx>",
-    factor = "<fctr>",
-    POSIXct = "<POSc>",
-    POSIXlt = "<POSt>",
-    logical = "<lgcl>",
-    IDate = "<IDat>",
-    integer64 = "<i64>",
-    raw = "<raw>",
-    expression = "<expr>",
-    ordered = "<ord>"
-)
-
-# cli_render__table_types {{{
-cli_render__table_types <- function(x) {
-    if (!length(x)) {
-        return(character())
-    }
-    classes <- vapply(
+    term__render_table(
         x,
-        function(col) class(col)[[1L]],
-        character(1L),
-        USE.NAMES = FALSE
-    )
-    ifelse(
-        classes %in% names(CLI_RENDER_CLASS_ABBR),
-        unname(CLI_RENDER_CLASS_ABBR[classes]),
-        paste0("<", classes, ">")
-    )
-}
-# }}}
-
-# cli_render__progress_bar {{{
-cli_render__progress_bar <- function(done, total, width = 8L) {
-    done <- suppressWarnings(as.numeric(done))
-    total <- suppressWarnings(as.numeric(total))
-    out <- rep("-", length(done))
-    ok <- !is.na(done) & !is.na(total) & total > 0
-    if (!any(ok)) {
-        return(out)
-    }
-    ratio <- pmax(0, pmin(1, done[ok] / total[ok]))
-    filled <- pmin(width, pmax(0L, round(ratio * width)))
-    out[ok] <- sprintf(
-        "[%s%s] %3.0f%%",
-        strrep("#", filled),
-        strrep("-", width - filled),
-        ratio * 100
-    )
-    out
-}
-# }}}
-
-CLI_RENDER_BORDERS <- list(
-    single = list(
-        top = c(left = "\u250c", mid = "\u252c", right = "\u2510"),
-        mid = c(left = "\u251c", mid = "\u253c", right = "\u2524"),
-        bottom = c(left = "\u2514", mid = "\u2534", right = "\u2518"),
-        horizontal = "\u2500",
-        vertical = "\u2502",
-        margin = 1L
-    ),
-    ascii = list(
-        top = c(left = "+", mid = "+", right = "+"),
-        mid = c(left = "+", mid = "+", right = "+"),
-        bottom = c(left = "+", mid = "+", right = "+"),
-        horizontal = "-",
-        vertical = "|",
-        margin = 1L
-    ),
-    none = list(
-        top = c(left = "", mid = "", right = ""),
-        mid = c(left = "", mid = "", right = ""),
-        bottom = c(left = "", mid = "", right = ""),
-        horizontal = "",
-        vertical = "  ",
-        margin = 0L
-    )
-)
-
-# cli_render__table_border {{{
-cli_render__table_border <- function(border = "single") {
-    border <- match.arg(border, names(CLI_RENDER_BORDERS))
-    if (identical(border, "single") && !isTRUE(cli::is_utf8_output())) {
-        border <- "ascii"
-    }
-    CLI_RENDER_BORDERS[[border]]
-}
-# }}}
-
-# cli_render__table_alignments {{{
-cli_render__table_alignments <- function(x) {
-    num_pat <- "bytes|size|count|attempt|priority|latency|rate|total|done|missing|queued|error|cancelled|skipped"
-    vapply(
-        names(x),
-        function(nm) {
-            if (is.numeric(x[[nm]]) || grepl(num_pat, nm, ignore.case = TRUE)) {
-                "right"
-            } else {
-                "left"
-            }
-        },
-        character(1L)
+        title = title,
+        columns = columns,
+        max_rows = max_rows,
+        show_types = show_types,
+        more_hint = more_hint,
+        hidden_hint = hidden_hint,
+        total_rows = total_rows
     )
 }
 # }}}
 
-# Map CLI status strings onto semantic tokens handled by
-# shift_ui_render__colorize().
-CLI_RENDER_STATUS_MAP <- local({
-    groups <- list(
-        failed = "error failed failure cancelled missing retracted invalid bad blocked",
-        partial = "warning stale changed deprecated cooldown retry retryable interrupted",
-        completed = "ok done current success verified complete completed",
-        running = "queued downloading running enqueue check new skipped",
-        muted = "none unknown na"
-    )
-    unlist(lapply(names(groups), function(tok) {
-        keys <- cli_render__cols(groups[[tok]])
-        stats::setNames(rep(tok, length(keys)), keys)
-    }))
-})
-
-# cli_render__status_token {{{
-cli_render__status_token <- function(x) {
-    key <- tolower(as.character(x[[1L]]))
-    if (is.na(key) || !nzchar(key) || identical(key, "-")) {
-        return("none")
-    }
-    if (key %in% names(CLI_RENDER_STATUS_MAP)) {
-        unname(CLI_RENDER_STATUS_MAP[[key]])
-    } else {
-        "none"
-    }
-}
-# }}}
-
-# cli_render__colorize {{{
-cli_render__colorize <- function(token, text) {
-    if (identical(token, "none")) {
-        return(text)
-    }
-    shift_ui_render__colorize(
-        token,
-        text,
-        default = if (identical(token, "muted")) cli::col_grey
-    )
-}
-# }}}
-
-# cli_render__table_row_styles {{{
-cli_render__table_row_styles <- function(x) {
-    if (!nrow(x)) {
-        return(character())
-    }
-    col <- intersect(c("status", "change_type", "check_status"), names(x))
-    if (!length(col)) {
-        return(rep("none", nrow(x)))
-    }
-    vapply(
-        as.character(x[[col[[1L]]]]),
-        function(st) {
-            tok <- cli_render__status_token(st)
-            if (tok %in% c("failed", "partial")) tok else "none"
-        },
-        character(1L),
-        USE.NAMES = FALSE
-    )
-}
-# }}}
-
-# cli_render__truncate_cell {{{
-cli_render__truncate_cell <- function(x, width) {
-    x <- as.character(x)
-    width <- as.integer(width[[1L]])
-    if (is.na(width) || width < 4L) {
-        return(x)
-    }
-    over <- !is.na(x) & cli::ansi_nchar(x, type = "width") > width
-    if (any(over)) {
-        x[over] <- cli::ansi_strtrim(x[over], width, ellipsis = "...")
-    }
-    x
-}
-# }}}
-
+# Forward CLI cell/title helpers to R/terminal-primitives.R.
 # epwshiftr_cli_format_named_cell {{{
 epwshiftr_cli_format_named_cell <- function(x, name) {
-    if (
-        grepl(
-            "(^status$|change_type|check_status|event$)",
-            name,
-            ignore.case = TRUE
-        )
-    ) {
-        return(vapply(
-            epwshiftr_cli_format_cell(x),
-            function(v) cli_render__colorize(cli_render__status_token(v), v),
-            character(1L),
-            USE.NAMES = FALSE
-        ))
-    }
-    if (
-        is.logical(x) ||
-            grepl(
-                "(^|_)(ok|exists|tracked|cached|resume|run|execute|dry_run|incomplete|retryable|would_block)$",
-                name,
-                ignore.case = TRUE
-            )
-    ) {
-        return(cli_render__color_boolean(epwshiftr_cli_format_cell(x), name))
-    }
-    if (grepl("bytes|size", name, ignore.case = TRUE)) {
-        return(shift_ui_view__format_bytes(x, binary = FALSE, na = "-"))
-    }
-    if (
-        grepl("(^|_)at$|time|date|until", name, ignore.case = TRUE) &&
-            inherits(x, c("POSIXct", "POSIXlt", "Date"))
-    ) {
-        return(cli_render__format_time(x))
-    }
-    epwshiftr_cli_format_cell(x)
-}
-# }}}
-
-# cli_render__color_boolean {{{
-cli_render__color_boolean <- function(x, name) {
-    bad <- grepl(
-        "incomplete|retryable|would_block|dry_run",
-        name,
-        ignore.case = TRUE
-    )
-    vapply(
-        tolower(as.character(x)),
-        function(item) {
-            tok <- if (item %in% c("yes", "true", "1")) {
-                if (bad) "partial" else "completed"
-            } else if (item %in% c("no", "false", "0")) {
-                if (bad) "completed" else "failed"
-            } else {
-                "muted"
-            }
-            cli_render__colorize(tok, item)
-        },
-        character(1L),
-        USE.NAMES = FALSE
-    )
+    term__format_named_cell(x, name)
 }
 # }}}
 
 # epwshiftr_cli_format_cell {{{
 epwshiftr_cli_format_cell <- function(x) {
-    if (is.null(x) || !length(x)) {
-        return("-")
-    }
-    if (inherits(x, c("POSIXct", "POSIXlt", "Date"))) {
-        return(cli_render__format_time(x))
-    }
-    if (is.list(x) && !is.data.frame(x)) {
-        return(vapply(
-            x,
-            function(v) paste(epwshiftr_cli_format_cell(v), collapse = ","),
-            character(1L)
-        ))
-    }
-    if (is.logical(x)) {
-        return(as.character(ifelse(is.na(x), "-", ifelse(x, "yes", "no"))))
-    }
-    out <- as.character(x)
-    out[is.na(out) | !nzchar(out)] <- "-"
-    out
-}
-# }}}
-
-# cli_render__format_time {{{
-cli_render__format_time <- function(x) {
-    out <- as.character(x)
-    ok <- !is.na(x)
-    if (inherits(x, c("POSIXct", "POSIXlt"))) {
-        out[ok] <- format(as.POSIXct(x[ok], tz = "UTC"), "%Y-%m-%d %H:%M:%S %Z")
-    }
-    out[!ok | !nzchar(out)] <- "-"
-    out
+    term__format_cell(x)
 }
 # }}}
 
 # epwshiftr_cli_title {{{
 epwshiftr_cli_title <- function(x) {
-    x <- gsub("[_-]", " ", as.character(x))
-    vapply(
-        strsplit(x, " ", fixed = TRUE),
-        function(parts) {
-            parts <- parts[nzchar(parts)]
-            if (!length(parts)) {
-                return("")
-            }
-            paste(
-                paste0(toupper(substring(parts, 1L, 1L)), substring(parts, 2L)),
-                collapse = " "
-            )
-        },
-        character(1L)
-    )
-}
-# }}}
-
-# cli_render__is_scalar {{{
-cli_render__is_scalar <- function(x) {
-    is.null(x) || (!is.data.frame(x) && !is.list(x) && length(x) <= 1L)
+    term__title(x)
 }
 # }}}
 
