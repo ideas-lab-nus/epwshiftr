@@ -2744,5 +2744,30 @@ test_that("EsgResult$get_url handles NULL, character(0), NA, empty string, and f
 })
 # }}}
 
+# Host-owned curl handle builder {{{
+test_that("query_result__curl_handle() configures handle options without standalone downloader helpers", {
+    h_default <- query_result__curl_handle(timeout = 5)
+    expect_s3_class(h_default, "curl_handle")
+
+    h_custom <- query_result__curl_handle(
+        timeout = 10,
+        network_policy = list(
+            connect_timeout = 2,
+            ssl_verifypeer = FALSE,
+            proxy = "",
+            useragent = "epwshiftr-test/1.0"
+        ),
+        nobody = FALSE,
+        failonerror = TRUE,
+        range = TRUE
+    )
+    expect_s3_class(h_custom, "curl_handle")
+    expect_null(query_result__null_if_empty(NULL))
+    expect_null(query_result__null_if_empty(""))
+    expect_null(query_result__null_if_empty(NA_character_))
+    expect_identical(query_result__null_if_empty("ua"), "ua")
+})
+# }}}
+
 # }}}
 # vim: fdm=marker :

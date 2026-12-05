@@ -165,6 +165,21 @@ query_result__node_urls <- function(node) {
 }
 # }}}
 
+# Return NULL for empty, missing, or blank scalar strings, otherwise the first string value.
+# query_result__null_if_empty {{{
+query_result__null_if_empty <- function(x) {
+    if (is.null(x) || !length(x)) {
+        return(NULL)
+    }
+    val <- as.character(x[[1L]])
+    if (is.na(val) || !nzchar(val)) {
+        return(NULL)
+    }
+    val
+}
+# }}}
+
+# Build a configured curl handle for query-result reachability checks.
 # query_result__curl_handle {{{
 query_result__curl_handle <- function(
     timeout,
@@ -184,17 +199,30 @@ query_result__curl_handle <- function(
     } else {
         policy$ssl_verifypeer
     }
-    handle <- downloader__curl_handle(
+    handle <- curl::new_handle()
+    opts <- list(
         timeout = timeout,
-        connect_timeout = connect_timeout,
-        ssl_verifypeer = ssl_verifypeer,
-        proxy = policy$proxy,
-        useragent = policy$useragent,
-        nobody = nobody
+        followlocation = TRUE,
+        ssl_verifypeer = isTRUE(ssl_verifypeer)
     )
-    if (!is.null(failonerror)) {
-        curl::handle_setopt(handle, failonerror = isTRUE(failonerror))
+    if (!is.null(connect_timeout)) {
+        opts$connecttimeout <- connect_timeout
     }
+    proxy <- query_result__null_if_empty(policy$proxy)
+    if (!is.null(proxy)) {
+        opts$proxy <- proxy
+    }
+    useragent <- query_result__null_if_empty(policy$useragent)
+    if (!is.null(useragent)) {
+        opts$useragent <- useragent
+    }
+    if (isTRUE(nobody)) {
+        opts$nobody <- TRUE
+    }
+    if (!is.null(failonerror)) {
+        opts$failonerror <- isTRUE(failonerror)
+    }
+    do.call(curl::handle_setopt, c(list(handle = handle), opts))
     if (isTRUE(range)) {
         curl::handle_setheaders(handle, Range = "bytes=0-0")
     }

@@ -33,46 +33,28 @@ data_node_ranking__strategy <- function(strategy = NULL) {
 }
 # }}}
 
-# Merge DATA_NODE_TELEMETRY_DEFAULTS, optional standalone downloader defaults,
-# and caller node_policy overrides into one validated policy list.
+# Merge DATA_NODE_TELEMETRY_DEFAULTS and caller node_policy overrides into one
+# validated host-owned telemetry policy list.
 # data_node_ranking__policy {{{
 data_node_ranking__policy <- function(node_policy = NULL) {
     policy <- DATA_NODE_TELEMETRY_DEFAULTS
-    known_keys <- c(
+    count_keys <- c(
         "cooldown_after_failures",
         "cooldown_seconds",
         "history_ttl_seconds",
         "min_attempts"
     )
-    has_dl_defaults <- exists(
-        "downloader__node_policy_defaults",
-        mode = "function"
-    )
     if (!is.null(node_policy)) {
         checkmate::assert_list(node_policy, names = "unique")
-        if (has_dl_defaults) {
-            known <- intersect(names(node_policy), known_keys)
-            validated <- downloader__node_policy_defaults(node_policy[known])
-            for (nm in names(validated)) {
-                policy[[nm]] <- validated[[nm]]
-            }
-            for (nm in setdiff(names(node_policy), known)) {
-                if (!is.null(node_policy[[nm]])) {
-                    policy[[nm]] <- node_policy[[nm]]
-                }
-            }
-        } else {
-            for (nm in names(node_policy)) {
-                if (!is.null(node_policy[[nm]])) {
-                    policy[[nm]] <- node_policy[[nm]]
-                }
+        for (nm in names(node_policy)) {
+            if (!is.null(node_policy[[nm]])) {
+                policy[[nm]] <- node_policy[[nm]]
             }
         }
-    } else if (has_dl_defaults) {
-        validated <- downloader__node_policy_defaults(NULL)
-        for (nm in names(validated)) {
-            policy[[nm]] <- validated[[nm]]
-        }
+    }
+    for (nm in count_keys) {
+        checkmate::assert_count(policy[[nm]], positive = TRUE, .var.name = nm)
+        policy[[nm]] <- as.integer(policy[[nm]])
     }
     policy
 }

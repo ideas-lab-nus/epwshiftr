@@ -672,4 +672,26 @@ test_that("data_node_ranking helpers guard 0-row, all-NA, and NA keys", {
 })
 # }}}
 
+# Host-owned node policy defaults and validation {{{
+test_that("data_node_ranking__policy() validates defaults and overrides independently of standalone downloader", {
+    default_policy <- data_node_ranking__policy()
+    expect_identical(default_policy$cooldown_after_failures, 3L)
+    expect_identical(default_policy$cooldown_seconds, 3600L)
+    expect_identical(default_policy$history_ttl_seconds, 14L * 24L * 3600L)
+    expect_identical(default_policy$min_attempts, 2L)
+
+    custom <- data_node_ranking__policy(list(
+        cooldown_after_failures = 5,
+        cooldown_seconds = 600,
+        custom_flag = TRUE
+    ))
+    expect_identical(custom$cooldown_after_failures, 5L)
+    expect_identical(custom$cooldown_seconds, 600L)
+    expect_true(isTRUE(custom$custom_flag))
+
+    expect_error(data_node_ranking__policy(list(cooldown_after_failures = 0)))
+    expect_error(data_node_ranking__policy(list(min_attempts = -1)))
+})
+# }}}
+
 # vim: fdm=marker :

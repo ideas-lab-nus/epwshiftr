@@ -2897,205 +2897,79 @@ downloader__worker_finalize <- function(tmp_done, target_path) {
 }
 # }}}
 
-# Build the self-contained helper bundle serialized with downloader worker tasks
-# by cloning canonical top-level helpers into a baseenv()-parented environment.
-# downloader__worker_dependencies {{{
-downloader__worker_dependencies <- function() {
-    source_env <- parent.env(environment())
-    worker_env <- new.env(parent = baseenv())
-
-    export_map <- c(
-        as_df = "downloader__as_df",
-        one_chr = "downloader__one_chr",
-        normalize_count = "downloader__worker_normalize_count",
-        normalize_transfer_policy = "downloader__worker_normalize_transfer_policy",
-        checksum_file = "downloader__checksum_file",
-        verify_checksum = "downloader__worker_verify_checksum",
-        null_if_empty = "downloader__null_if_empty",
-        curl_handle = "downloader__worker_curl_handle",
-        format_byte = "downloader__worker_format_byte",
-        headers_text = "downloader__headers_text",
-        resume_supported = "downloader__worker_resume_supported",
-        resume_guard = "downloader__worker_resume_guard",
-        transfer_response = "downloader__worker_transfer_response",
-        piece_guard = "downloader__worker_piece_guard",
-        transfer_preserve = "downloader__worker_transfer_preserve",
-        transfer_read = "downloader__worker_transfer_read",
-        transfer_write = "downloader__worker_transfer_write",
-        transfer_seal = "downloader__worker_transfer_seal",
-        transfer_stream = "downloader__worker_transfer_stream",
-        copy_file_range = "downloader__worker_copy_file_range",
-        merge_piece_files = "downloader__worker_merge_piece_files",
-        target_path = "downloader__worker_target_path",
-        finalize = "downloader__worker_finalize"
-    )
-    internal_helpers <- c(
-        "downloader__curl_handle",
-        "downloader__resume_supported",
-        "downloader__worker_response_headers",
-        "downloader__worker_parse_byte_range"
-    )
-
-    for (fn_name in unique(c(unname(export_map), internal_helpers))) {
-        fn <- get(fn_name, envir = source_env, inherits = FALSE)
-        environment(fn) <- worker_env
-        assign(fn_name, fn, envir = worker_env)
-    }
-
-    out <- vector("list", length(export_map))
-    names(out) <- names(export_map)
-    for (export_name in names(export_map)) {
-        out[[export_name]] <- get(
-            export_map[[export_name]],
-            envir = worker_env,
-            inherits = FALSE
-        )
-    }
-    out
-}
-# }}}
-
-# downloader__worker_segmented_download {{{
-downloader__worker_segmented_download <- function(
-    candidates,
-    pieces,
-    filename,
-    subdir,
-    dest,
-    temp,
-    retries,
-    timeout,
-    overwrite,
-    checksum,
-    checksum_type,
-    tmp_id,
-    ssl_verifypeer = TRUE,
-    proxy = NULL,
-    connect_timeout = NULL,
-    useragent = NULL,
-    transfer_policy = NULL,
-    mode_used = "single",
-    worker_dependencies = NULL
+# Bind one piece's HTTP representation evidence against prior pieces so mixed
+# resources or changed server representations abort before assembly.
+# downloader_pieces__worker_bind_evidence {{{
+downloader_pieces__worker_bind_evidence <- function(
+    evidence,
+    evidence_env,
+    total_bytes,
+    checksum
 ) {
-    if (is.null(worker_dependencies)) {
-        worker_dependencies <- downloader__worker_dependencies()
-    }
-    # Bind serialized helpers locally so the worker algorithm stays readable.
-    as_df <- worker_dependencies$as_df
-    one_chr <- worker_dependencies$one_chr
-    normalize_transfer_policy <- worker_dependencies$normalize_transfer_policy
-    checksum_file <- worker_dependencies$checksum_file
-    verify_checksum <- worker_dependencies$verify_checksum
-    curl_handle <- worker_dependencies$curl_handle
-    format_byte <- worker_dependencies$format_byte
-    copy_file_range <- worker_dependencies$copy_file_range
-    merge_piece_files <- worker_dependencies$merge_piece_files
-
-    candidates <- as_df(candidates)
-    pieces <- as_df(pieces)
-    if (!nrow(candidates) || !nrow(pieces)) {
-        return(list(
-            ok = FALSE,
-            error = "No range candidates or pieces are available."
-        ))
-    }
-    transfer_policy <- normalize_transfer_policy(
-        transfer_policy,
-        include_piece_concurrency = TRUE
-    )
-    checksum <- worker_dependencies$null_if_empty(checksum)
-    target_path <- worker_dependencies$target_path(dest, subdir, filename)
-    tmp_done <- file.path(temp, paste0(tmp_id, ".done"))
-
-    if (
-        file.exists(target_path) &&
-            !isTRUE(overwrite) &&
-            verify_checksum(target_path, checksum, checksum_type)
-    ) {
-        worker_dependencies$transfer_seal(
-            file.path(temp, paste0(tmp_id, ".part")),
-            target_path,
-            checksum,
-            checksum_type
+    if (is.finite(evidence$size) && evidence$size != total_bytes) {
+        stop(
+            "source_changed: Actual HTTP piece total differs from the planned representation.",
+            call. = FALSE
         )
-        return(list(
-            ok = TRUE,
-            path = normalizePath(target_path, mustWork = TRUE, winslash = "/"),
-            pieces = pieces,
-            mode_used = mode_used
-        ))
     }
-    if (
-        file.exists(tmp_done) &&
-            verify_checksum(tmp_done, checksum, checksum_type)
-    ) {
-        path <- worker_dependencies$finalize(tmp_done, target_path)
-        worker_dependencies$transfer_seal(
-            file.path(temp, paste0(tmp_id, ".part")),
-            path,
-            checksum,
-            checksum_type
-        )
-        return(list(
-            ok = TRUE,
-            path = path,
-            pieces = pieces,
-            mode_used = mode_used
-        ))
-    }
-
-    evidence_by_resource <- list()
-    # Bind every contributing GET to the fixed representation before writing.
-    bind_evidence <- function(evidence) {
-        if (
-            is.finite(evidence$size) && evidence$size != sum(pieces$byte_count)
-        ) {
+    key <- evidence$request_url
+    previous <- evidence_env$by_resource[[key]]
+    if (is.null(checksum) && grepl("^https?://", key)) {
+        if (is.na(evidence$validator_kind)) {
             stop(
-                "source_changed: Actual HTTP piece total differs from the planned representation.",
+                "HTTP range pieces have insufficient strong representation evidence.",
                 call. = FALSE
             )
         }
-        key <- evidence$request_url
-        previous <- evidence_by_resource[[key]]
-        if (is.null(checksum) && grepl("^https?://", key)) {
-            if (is.na(evidence$validator_kind)) {
-                stop(
-                    "HTTP range pieces have insufficient strong representation evidence.",
-                    call. = FALSE
-                )
-            }
-            if (length(setdiff(names(evidence_by_resource), key))) {
-                stop(
-                    "HTTP range pieces from different resources require a publisher checksum.",
-                    call. = FALSE
-                )
-            }
-            if (
-                !is.null(previous) &&
-                    (!identical(previous$final_url, evidence$final_url) ||
-                        !identical(
-                            previous$validator_kind,
-                            evidence$validator_kind
-                        ) ||
-                        !identical(
-                            previous$validator_value,
-                            evidence$validator_value
-                        ) ||
-                        (is.finite(previous$size) &&
-                            is.finite(evidence$size) &&
-                            previous$size != evidence$size))
-            ) {
-                stop(
-                    "source_changed: HTTP range pieces describe different representations.",
-                    call. = FALSE
-                )
-            }
+        if (length(setdiff(names(evidence_env$by_resource), key))) {
+            stop(
+                "HTTP range pieces from different resources require a publisher checksum.",
+                call. = FALSE
+            )
         }
-        if (is.null(previous)) {
-            evidence_by_resource[[key]] <<- evidence
+        if (
+            !is.null(previous) &&
+                (!identical(previous$final_url, evidence$final_url) ||
+                    !identical(
+                        previous$validator_kind,
+                        evidence$validator_kind
+                    ) ||
+                    !identical(
+                        previous$validator_value,
+                        evidence$validator_value
+                    ) ||
+                    (is.finite(previous$size) &&
+                        is.finite(evidence$size) &&
+                        previous$size != evidence$size))
+        ) {
+            stop(
+                "source_changed: HTTP range pieces describe different representations.",
+                call. = FALSE
+            )
         }
-        invisible(NULL)
     }
+    if (is.null(previous)) {
+        evidence_env$by_resource[[key]] <- evidence
+    }
+    invisible(NULL)
+}
+# }}}
+
+# Stage 1 of segmented worker downloads: validate and bind reusable piece files
+# on disk, preserving invalid leftovers and resetting them to pending.
+# downloader_pieces__worker_resume_bind {{{
+downloader_pieces__worker_resume_bind <- function(
+    candidates,
+    pieces,
+    checksum,
+    mode_used,
+    worker_dependencies
+) {
+    checksum_file <- worker_dependencies$checksum_file
+    total_bytes <- sum(pieces$byte_count)
+    evidence_env <- new.env(parent = emptyenv())
+    evidence_env$by_resource <- list()
+
     # A saved length alone cannot authorize reuse of an earlier HTTP piece.
     valid_piece <- function(row) {
         path <- row$path[[1L]]
@@ -3120,13 +2994,19 @@ downloader__worker_segmented_download <- function(
                     state$validator_kind
                 )))
     }
+
     for (i in seq_len(nrow(pieces))) {
         path <- pieces$path[[i]]
         if (valid_piece(pieces[i, , drop = FALSE])) {
             state <- worker_dependencies$transfer_read(paste0(path, ".part"))
             error <- tryCatch(
                 {
-                    bind_evidence(state)
+                    downloader_pieces__worker_bind_evidence(
+                        state,
+                        evidence_env = evidence_env,
+                        total_bytes = total_bytes,
+                        checksum = checksum
+                    )
                     NULL
                 },
                 error = function(e) conditionMessage(e)
@@ -3171,6 +3051,417 @@ downloader__worker_segmented_download <- function(
         }
     }
 
+    list(
+        ok = TRUE,
+        pieces = pieces,
+        evidence_env = evidence_env
+    )
+}
+# }}}
+
+# Execute a concurrent curl multi batch of HTTP range piece transfers with
+# per-piece representation guards and transfer sidecar sealing.
+# downloader_pieces__worker_http_batch {{{
+downloader_pieces__worker_http_batch <- function(
+    batch,
+    candidates,
+    candidate_by_id,
+    evidence_env,
+    total_bytes,
+    checksum,
+    checksum_type,
+    timeout,
+    connect_timeout,
+    ssl_verifypeer,
+    proxy,
+    useragent,
+    transfer_policy,
+    piece_concurrency,
+    worker_dependencies
+) {
+    curl_handle <- worker_dependencies$curl_handle
+    format_byte <- worker_dependencies$format_byte
+    bind_evidence <- function(evidence) {
+        downloader_pieces__worker_bind_evidence(
+            evidence,
+            evidence_env = evidence_env,
+            total_bytes = total_bytes,
+            checksum = checksum
+        )
+    }
+
+    out <- vector("list", nrow(batch))
+    pool <- curl::new_pool(
+        total_con = piece_concurrency,
+        host_con = piece_concurrency
+    )
+    conns <- list()
+    handles <- list()
+    batch_error <- "curl multi transfer failed."
+    on.exit(
+        for (handle in handles) {
+            try(curl::multi_cancel(handle), silent = TRUE)
+        },
+        add = TRUE
+    )
+    close_conn <- function(key) {
+        con <- conns[[key]]
+        if (!is.null(con)) {
+            try(close(con), silent = TRUE)
+            conns[[key]] <<- NULL
+        }
+    }
+
+    for (i in seq_len(nrow(batch))) {
+        local({
+            j <- i
+            row <- batch[j, , drop = FALSE]
+            candidate <- candidates[
+                candidate_by_id[[row$candidate_id[[1L]]]],
+                ,
+                drop = FALSE
+            ]
+            tmp <- paste0(row$path[[1L]], ".part")
+            dir.create(dirname(tmp), recursive = TRUE, showWarnings = FALSE)
+            if (file.exists(tmp)) {
+                worker_dependencies$transfer_preserve(tmp)
+            }
+            con <- file(tmp, "wb")
+            conns[[as.character(j)]] <<- con
+            handle <- curl_handle(
+                timeout = timeout,
+                connect_timeout = connect_timeout,
+                ssl_verifypeer = ssl_verifypeer,
+                proxy = proxy,
+                useragent = useragent,
+                transfer_policy = transfer_policy
+            )
+            curl::handle_setheaders(
+                handle,
+                `Accept-Encoding` = "identity",
+                Range = sprintf(
+                    "bytes=%s-%s",
+                    format_byte(row$start_byte[[1L]]),
+                    format_byte(row$end_byte[[1L]])
+                )
+            )
+            curl::handle_setopt(
+                handle,
+                url = candidate$url[[1L]],
+                failonerror = FALSE,
+                http_content_decoding = FALSE
+            )
+            guard_error <- NULL
+            guard <- worker_dependencies$piece_guard(
+                handle,
+                candidate$url[[1L]],
+                row,
+                tmp,
+                bind_evidence
+            )
+            handles[[as.character(j)]] <<- handle
+            curl::multi_add(
+                handle,
+                data = function(chunk, ...) {
+                    guard_error <<- tryCatch(
+                        {
+                            guard$accept(chunk)
+                            writeBin(chunk, con)
+                            flush(con)
+                            NULL
+                        },
+                        error = function(e) conditionMessage(e)
+                    )
+                    is.null(guard_error)
+                },
+                done = function(response, ...) {
+                    validation_error <- tryCatch(
+                        {
+                            guard$finish(response)
+                            NULL
+                        },
+                        error = function(e) conditionMessage(e)
+                    )
+                    close_conn(as.character(j))
+                    size <- if (file.exists(tmp)) {
+                        as.numeric(file.info(tmp, extra_cols = FALSE)$size)
+                    } else {
+                        NA_real_
+                    }
+                    ok <- is.null(validation_error) &&
+                        identical(as.integer(response$status_code), 206L) &&
+                        identical(size, as.numeric(row$byte_count[[1L]]))
+                    if (ok) {
+                        if (file.exists(row$path[[1L]])) {
+                            unlink(row$path[[1L]])
+                        }
+                        if (!file.rename(tmp, row$path[[1L]])) {
+                            file.copy(tmp, row$path[[1L]], overwrite = TRUE)
+                            unlink(tmp)
+                        }
+                        worker_dependencies$transfer_seal(
+                            tmp,
+                            row$path[[1L]],
+                            NULL,
+                            checksum_type
+                        )
+                        out[[j]] <<- list(
+                            ok = TRUE,
+                            bytes_done = size,
+                            error = NA_character_
+                        )
+                    } else {
+                        worker_dependencies$transfer_preserve(tmp)
+                        out[[j]] <<- list(
+                            ok = FALSE,
+                            bytes_done = 0,
+                            error = if (!is.null(validation_error)) {
+                                validation_error
+                            } else {
+                                sprintf(
+                                    "HTTP Range request returned status %s or unexpected byte count.",
+                                    response$status_code
+                                )
+                            },
+                            full_response = guard$full_response()
+                        )
+                    }
+                },
+                fail = function(error, ...) {
+                    close_conn(as.character(j))
+                    worker_dependencies$transfer_preserve(tmp)
+                    out[[j]] <<- list(
+                        ok = FALSE,
+                        bytes_done = 0,
+                        error = if (!is.null(guard_error)) {
+                            guard_error
+                        } else {
+                            as.character(error)
+                        },
+                        full_response = guard$full_response()
+                    )
+                },
+                pool = pool
+            )
+        })
+    }
+
+    ok <- tryCatch(
+        {
+            deadline <- Sys.time() + max(timeout * nrow(batch), 1)
+            repeat {
+                state <- curl::multi_run(
+                    timeout = max(
+                        as.numeric(deadline - Sys.time(), units = "secs"),
+                        0.001
+                    ),
+                    poll = TRUE,
+                    pool = pool
+                )
+                if (
+                    is.null(state$pending) ||
+                        identical(as.integer(state$pending), 0L)
+                ) {
+                    break
+                }
+                if (Sys.time() >= deadline) {
+                    stop("curl multi transfer timed out.", call. = FALSE)
+                }
+            }
+            TRUE
+        },
+        error = function(e) {
+            batch_error <<- conditionMessage(e)
+            for (key in names(conns)) {
+                close_conn(key)
+            }
+            FALSE
+        }
+    )
+    for (key in names(conns)) {
+        close_conn(key)
+    }
+    if (!isTRUE(ok)) {
+        for (i in seq_len(nrow(batch))) {
+            if (is.null(out[[i]])) {
+                out[[i]] <- list(
+                    ok = FALSE,
+                    bytes_done = 0,
+                    error = batch_error
+                )
+            }
+        }
+    }
+    out
+}
+# }}}
+
+# Recover a segmented transfer via whole-file streaming when a server answers a
+# Range request with an HTTP 200 full representation, preserving prior anchors.
+# downloader_pieces__worker_recover_full_response {{{
+downloader_pieces__worker_recover_full_response <- function(
+    candidates,
+    pieces,
+    evidence_env,
+    target_path,
+    tmp_part,
+    tmp_done,
+    timeout,
+    connect_timeout,
+    ssl_verifypeer,
+    proxy,
+    useragent,
+    transfer_policy,
+    checksum,
+    checksum_type,
+    mode_used,
+    worker_dependencies,
+    response = NULL
+) {
+    verify_checksum <- worker_dependencies$verify_checksum
+    saved <- worker_dependencies$transfer_read(tmp_part)
+    representation <- saved$range_fallback
+    if (is.null(representation)) {
+        representation <- list(
+            size = sum(pieces$byte_count),
+            anchors = evidence_env$by_resource,
+            response = response
+        )
+        if (file.exists(tmp_part) || !is.null(saved)) {
+            worker_dependencies$transfer_preserve(tmp_part)
+        }
+        worker_dependencies$transfer_write(
+            tmp_part,
+            list(
+                generation = basename(tempfile("transfer-")),
+                bytes = 0,
+                sha256 = NA_character_,
+                complete = FALSE,
+                checksum_verified = FALSE,
+                range_fallback = representation
+            )
+        )
+    }
+    # Only known active piece paths move; retained history is never deleted
+    # by the ordinary task-piece cleanup after a successful replacement.
+    for (i in seq_len(nrow(pieces))) {
+        path <- pieces$path[[i]]
+        suffix <- paste0(".retained-", basename(tempfile()))
+        for (active in c(
+            path,
+            paste0(path, ".part"),
+            paste0(path, ".transfer.json")
+        )) {
+            if (
+                file.exists(active) &&
+                    !file.rename(active, paste0(active, suffix))
+            ) {
+                stop(
+                    "Cannot preserve the previous HTTP range piece.",
+                    call. = FALSE
+                )
+            }
+        }
+        pieces$status[[i]] <- "pending"
+        pieces$bytes_done[[i]] <- 0
+    }
+    if (file.exists(tmp_done)) {
+        if (
+            !file.rename(
+                tmp_done,
+                paste0(tmp_done, ".retained-", basename(tempfile()))
+            )
+        ) {
+            stop(
+                "Cannot preserve the previous complete response.",
+                call. = FALSE
+            )
+        }
+        worker_dependencies$transfer_preserve(tmp_part)
+    }
+    url <- representation$response$request_url
+    error <- tryCatch(
+        {
+            worker_dependencies$transfer_stream(
+                url = url,
+                tmp_part = tmp_part,
+                tmp_done = tmp_done,
+                timeout = timeout,
+                start_byte = 0,
+                connect_timeout = connect_timeout,
+                ssl_verifypeer = ssl_verifypeer,
+                proxy = proxy,
+                useragent = useragent,
+                transfer_policy = transfer_policy,
+                checksum = checksum,
+                resume = TRUE,
+                representation = representation
+            )
+            if (!verify_checksum(tmp_done, checksum, checksum_type)) {
+                stop(
+                    "source_changed: Replacement content does not match the fixed publisher checksum.",
+                    call. = FALSE
+                )
+            }
+            NULL
+        },
+        error = function(e) conditionMessage(e)
+    )
+    if (!is.null(error)) {
+        return(list(
+            ok = FALSE,
+            error = error,
+            pieces = pieces,
+            mode_used = mode_used
+        ))
+    }
+    path <- worker_dependencies$finalize(tmp_done, target_path)
+    worker_dependencies$transfer_seal(
+        tmp_part,
+        path,
+        checksum,
+        checksum_type
+    )
+    list(
+        ok = TRUE,
+        path = path,
+        selected_url = url,
+        used_candidate_id = candidates$candidate_id[candidates$url == url],
+        pieces = pieces,
+        mode_used = mode_used
+    )
+}
+# }}}
+
+# Stage 2 of segmented worker downloads: drive pending piece batches across
+# file:// and HTTP candidates with retries, contradiction detection, and
+# full-response fallback recovery.
+# downloader_pieces__worker_piece_loop {{{
+downloader_pieces__worker_piece_loop <- function(
+    candidates,
+    pieces,
+    evidence_env,
+    target_path,
+    tmp_part,
+    tmp_done,
+    retries,
+    timeout,
+    checksum,
+    checksum_type,
+    ssl_verifypeer,
+    proxy,
+    connect_timeout,
+    useragent,
+    transfer_policy,
+    piece_chunk_size,
+    mode_used,
+    worker_dependencies
+) {
+    one_chr <- worker_dependencies$one_chr
+    checksum_file <- worker_dependencies$checksum_file
+    copy_file_range <- worker_dependencies$copy_file_range
+    total_bytes <- sum(pieces$byte_count)
+
     candidate_by_id <- stats::setNames(
         seq_len(nrow(candidates)),
         candidates$candidate_id
@@ -3180,10 +3471,13 @@ downloader__worker_segmented_download <- function(
     ]
     if (!length(candidate_ids)) {
         return(list(
-            ok = FALSE,
-            error = "No usable range candidate IDs are available.",
-            pieces = pieces,
-            mode_used = mode_used
+            terminal = TRUE,
+            result = list(
+                ok = FALSE,
+                error = "No usable range candidate IDs are available.",
+                pieces = pieces,
+                mode_used = mode_used
+            )
         ))
     }
     choose_candidate <- function(piece_index, attempts) {
@@ -3194,342 +3488,30 @@ downloader__worker_segmented_download <- function(
         ]
     }
     piece_concurrency <- max(1L, as.integer(transfer_policy$piece_concurrency))
-    piece_chunk_size <- transfer_policy$chunk_size
-    if (is.null(piece_chunk_size) || is.na(piece_chunk_size)) {
-        piece_chunk_size <- 1024L^2L
-    }
-    used_candidate_id <- character()
 
-    download_http_batch <- function(batch) {
-        out <- vector("list", nrow(batch))
-        pool <- curl::new_pool(
-            total_con = piece_concurrency,
-            host_con = piece_concurrency
-        )
-        conns <- list()
-        handles <- list()
-        batch_error <- "curl multi transfer failed."
-        on.exit(
-            for (handle in handles) {
-                try(curl::multi_cancel(handle), silent = TRUE)
-            },
-            add = TRUE
-        )
-        close_conn <- function(key) {
-            con <- conns[[key]]
-            if (!is.null(con)) {
-                try(close(con), silent = TRUE)
-                conns[[key]] <<- NULL
-            }
-        }
-        for (i in seq_len(nrow(batch))) {
-            local({
-                j <- i
-                row <- batch[j, , drop = FALSE]
-                candidate <- candidates[
-                    candidate_by_id[[row$candidate_id[[1L]]]],
-                    ,
-                    drop = FALSE
-                ]
-                tmp <- paste0(row$path[[1L]], ".part")
-                dir.create(dirname(tmp), recursive = TRUE, showWarnings = FALSE)
-                if (file.exists(tmp)) {
-                    worker_dependencies$transfer_preserve(tmp)
-                }
-                con <- file(tmp, "wb")
-                conns[[as.character(j)]] <<- con
-                handle <- curl_handle(
-                    timeout = timeout,
-                    connect_timeout = connect_timeout,
-                    ssl_verifypeer = ssl_verifypeer,
-                    proxy = proxy,
-                    useragent = useragent,
-                    transfer_policy = transfer_policy
-                )
-                curl::handle_setheaders(
-                    handle,
-                    `Accept-Encoding` = "identity",
-                    Range = sprintf(
-                        "bytes=%s-%s",
-                        format_byte(row$start_byte[[1L]]),
-                        format_byte(row$end_byte[[1L]])
-                    )
-                )
-                curl::handle_setopt(
-                    handle,
-                    url = candidate$url[[1L]],
-                    failonerror = FALSE,
-                    http_content_decoding = FALSE
-                )
-                guard_error <- NULL
-                guard <- worker_dependencies$piece_guard(
-                    handle,
-                    candidate$url[[1L]],
-                    row,
-                    tmp,
-                    bind_evidence
-                )
-                handles[[as.character(j)]] <<- handle
-                curl::multi_add(
-                    handle,
-                    data = function(chunk, ...) {
-                        guard_error <<- tryCatch(
-                            {
-                                guard$accept(chunk)
-                                writeBin(chunk, con)
-                                flush(con)
-                                NULL
-                            },
-                            error = function(e) conditionMessage(e)
-                        )
-                        is.null(guard_error)
-                    },
-                    done = function(response, ...) {
-                        validation_error <- tryCatch(
-                            {
-                                guard$finish(response)
-                                NULL
-                            },
-                            error = function(e) conditionMessage(e)
-                        )
-                        close_conn(as.character(j))
-                        size <- if (file.exists(tmp)) {
-                            as.numeric(file.info(tmp, extra_cols = FALSE)$size)
-                        } else {
-                            NA_real_
-                        }
-                        ok <- is.null(validation_error) &&
-                            identical(
-                                as.integer(response$status_code),
-                                206L
-                            ) &&
-                            identical(size, as.numeric(row$byte_count[[1L]]))
-                        if (ok) {
-                            if (file.exists(row$path[[1L]])) {
-                                unlink(row$path[[1L]])
-                            }
-                            if (!file.rename(tmp, row$path[[1L]])) {
-                                file.copy(tmp, row$path[[1L]], overwrite = TRUE)
-                                unlink(tmp)
-                            }
-                            worker_dependencies$transfer_seal(
-                                tmp,
-                                row$path[[1L]],
-                                NULL,
-                                checksum_type
-                            )
-                            out[[j]] <<- list(
-                                ok = TRUE,
-                                bytes_done = size,
-                                error = NA_character_
-                            )
-                        } else {
-                            worker_dependencies$transfer_preserve(tmp)
-                            out[[j]] <<- list(
-                                ok = FALSE,
-                                bytes_done = 0,
-                                error = if (!is.null(validation_error)) {
-                                    validation_error
-                                } else {
-                                    sprintf(
-                                        "HTTP Range request returned status %s or unexpected byte count.",
-                                        response$status_code
-                                    )
-                                },
-                                full_response = guard$full_response()
-                            )
-                        }
-                    },
-                    fail = function(error, ...) {
-                        close_conn(as.character(j))
-                        worker_dependencies$transfer_preserve(tmp)
-                        out[[j]] <<- list(
-                            ok = FALSE,
-                            bytes_done = 0,
-                            error = if (!is.null(guard_error)) {
-                                guard_error
-                            } else {
-                                as.character(error)
-                            },
-                            full_response = guard$full_response()
-                        )
-                    },
-                    pool = pool
-                )
-            })
-        }
-        ok <- tryCatch(
-            {
-                deadline <- Sys.time() + max(timeout * nrow(batch), 1)
-                repeat {
-                    state <- curl::multi_run(
-                        timeout = max(
-                            as.numeric(deadline - Sys.time(), units = "secs"),
-                            0.001
-                        ),
-                        poll = TRUE,
-                        pool = pool
-                    )
-                    if (
-                        is.null(state$pending) ||
-                            identical(as.integer(state$pending), 0L)
-                    ) {
-                        break
-                    }
-                    if (Sys.time() >= deadline) {
-                        stop("curl multi transfer timed out.", call. = FALSE)
-                    }
-                }
-                TRUE
-            },
-            error = function(e) {
-                batch_error <<- conditionMessage(e)
-                for (key in names(conns)) {
-                    close_conn(key)
-                }
-                FALSE
-            }
-        )
-        for (key in names(conns)) {
-            close_conn(key)
-        }
-        if (!isTRUE(ok)) {
-            for (i in seq_len(nrow(batch))) {
-                if (is.null(out[[i]])) {
-                    out[[i]] <- list(
-                        ok = FALSE,
-                        bytes_done = 0,
-                        error = batch_error
-                    )
-                }
-            }
-        }
-        out
-    }
-
-    # Whole-file replacement begins only after download_http_batch has returned,
-    # cancelled its handles and closed its writers. Persist the original anchors
-    # separately from the new bytes so a later process can repeat this recovery.
-    recover_full_response <- function(response = NULL) {
-        tmp_part <- file.path(temp, paste0(tmp_id, ".part"))
-        saved <- worker_dependencies$transfer_read(tmp_part)
-        representation <- saved$range_fallback
-        if (is.null(representation)) {
-            representation <- list(
-                size = sum(pieces$byte_count),
-                anchors = evidence_by_resource,
-                response = response
-            )
-            if (file.exists(tmp_part) || !is.null(saved)) {
-                worker_dependencies$transfer_preserve(tmp_part)
-            }
-            worker_dependencies$transfer_write(
-                tmp_part,
-                list(
-                    generation = basename(tempfile("transfer-")),
-                    bytes = 0,
-                    sha256 = NA_character_,
-                    complete = FALSE,
-                    checksum_verified = FALSE,
-                    range_fallback = representation
-                )
-            )
-        }
-        # Only known active piece paths move; retained history is never deleted
-        # by the ordinary task-piece cleanup after a successful replacement.
-        for (i in seq_len(nrow(pieces))) {
-            path <- pieces$path[[i]]
-            suffix <- paste0(".retained-", basename(tempfile()))
-            for (active in c(
-                path,
-                paste0(path, ".part"),
-                paste0(path, ".transfer.json")
-            )) {
-                if (
-                    file.exists(active) &&
-                        !file.rename(active, paste0(active, suffix))
-                ) {
-                    stop(
-                        "Cannot preserve the previous HTTP range piece.",
-                        call. = FALSE
-                    )
-                }
-            }
-            pieces$status[[i]] <<- "pending"
-            pieces$bytes_done[[i]] <<- 0
-        }
-        if (file.exists(tmp_done)) {
-            if (
-                !file.rename(
-                    tmp_done,
-                    paste0(tmp_done, ".retained-", basename(tempfile()))
-                )
-            ) {
-                stop(
-                    "Cannot preserve the previous complete response.",
-                    call. = FALSE
-                )
-            }
-            worker_dependencies$transfer_preserve(tmp_part)
-        }
-        url <- representation$response$request_url
-        error <- tryCatch(
-            {
-                worker_dependencies$transfer_stream(
-                    url = url,
-                    tmp_part = tmp_part,
-                    tmp_done = tmp_done,
-                    timeout = timeout,
-                    start_byte = 0,
-                    connect_timeout = connect_timeout,
-                    ssl_verifypeer = ssl_verifypeer,
-                    proxy = proxy,
-                    useragent = useragent,
-                    transfer_policy = transfer_policy,
-                    checksum = checksum,
-                    resume = TRUE,
-                    representation = representation
-                )
-                if (!verify_checksum(tmp_done, checksum, checksum_type)) {
-                    stop(
-                        "source_changed: Replacement content does not match the fixed publisher checksum.",
-                        call. = FALSE
-                    )
-                }
-                NULL
-            },
-            error = function(e) conditionMessage(e)
-        )
-        if (!is.null(error)) {
-            return(list(
-                ok = FALSE,
-                error = error,
-                pieces = pieces,
-                mode_used = mode_used
-            ))
-        }
-        path <- worker_dependencies$finalize(tmp_done, target_path)
-        worker_dependencies$transfer_seal(
-            tmp_part,
-            path,
-            checksum,
-            checksum_type
-        )
-        list(
-            ok = TRUE,
-            path = path,
-            selected_url = url,
-            used_candidate_id = candidates$candidate_id[candidates$url == url],
-            pieces = pieces,
-            mode_used = mode_used
-        )
-    }
-    saved_transfer <- worker_dependencies$transfer_read(file.path(
-        temp,
-        paste0(tmp_id, ".part")
-    ))
+    saved_transfer <- worker_dependencies$transfer_read(tmp_part)
     if (!is.null(saved_transfer$range_fallback)) {
-        return(recover_full_response())
+        return(list(
+            terminal = TRUE,
+            result = downloader_pieces__worker_recover_full_response(
+                candidates = candidates,
+                pieces = pieces,
+                evidence_env = evidence_env,
+                target_path = target_path,
+                tmp_part = tmp_part,
+                tmp_done = tmp_done,
+                timeout = timeout,
+                connect_timeout = connect_timeout,
+                ssl_verifypeer = ssl_verifypeer,
+                proxy = proxy,
+                useragent = useragent,
+                transfer_policy = transfer_policy,
+                checksum = checksum,
+                checksum_type = checksum_type,
+                mode_used = mode_used,
+                worker_dependencies = worker_dependencies
+            )
+        ))
     }
 
     while (any(!pieces$status %in% "done")) {
@@ -3543,10 +3525,13 @@ downloader__worker_segmented_download <- function(
                 err <- "Piece download retries exhausted."
             }
             return(list(
-                ok = FALSE,
-                error = err,
-                pieces = pieces,
-                mode_used = mode_used
+                terminal = TRUE,
+                result = list(
+                    ok = FALSE,
+                    error = err,
+                    pieces = pieces,
+                    mode_used = mode_used
+                )
             ))
         }
         batch_idx <- pending[seq_len(min(piece_concurrency, length(pending)))]
@@ -3602,7 +3587,7 @@ downloader__worker_segmented_download <- function(
                             validator_kind = NA_character_,
                             validator_value = NA_character_,
                             generation = basename(tempfile("piece-")),
-                            size = sum(pieces$byte_count),
+                            size = total_bytes,
                             bytes = row$byte_count[[1L]],
                             sha256 = checksum_file(row$path[[1L]], "sha256"),
                             complete = TRUE,
@@ -3612,7 +3597,12 @@ downloader__worker_segmented_download <- function(
                             paste0(row$path[[1L]], ".part"),
                             evidence
                         )
-                        bind_evidence(evidence)
+                        downloader_pieces__worker_bind_evidence(
+                            evidence,
+                            evidence_env = evidence_env,
+                            total_bytes = total_bytes,
+                            checksum = checksum
+                        )
                         list(
                             ok = TRUE,
                             bytes_done = as.numeric(row$byte_count[[1L]]),
@@ -3631,11 +3621,23 @@ downloader__worker_segmented_download <- function(
         }
         if (any(!file_batch)) {
             http_rows <- which(!file_batch)
-            http_results <- download_http_batch(batch[
-                http_rows,
-                ,
-                drop = FALSE
-            ])
+            http_results <- downloader_pieces__worker_http_batch(
+                batch = batch[http_rows, , drop = FALSE],
+                candidates = candidates,
+                candidate_by_id = candidate_by_id,
+                evidence_env = evidence_env,
+                total_bytes = total_bytes,
+                checksum = checksum,
+                checksum_type = checksum_type,
+                timeout = timeout,
+                connect_timeout = connect_timeout,
+                ssl_verifypeer = ssl_verifypeer,
+                proxy = proxy,
+                useragent = useragent,
+                transfer_policy = transfer_policy,
+                piece_concurrency = piece_concurrency,
+                worker_dependencies = worker_dependencies
+            )
             for (k in seq_along(http_rows)) {
                 result <- if (k <= length(http_results)) {
                     http_results[[k]]
@@ -3665,10 +3667,13 @@ downloader__worker_segmented_download <- function(
         ))
         if (length(contradictions)) {
             return(list(
-                ok = FALSE,
-                error = results[[contradictions[[1L]]]]$error,
-                pieces = pieces,
-                mode_used = mode_used
+                terminal = TRUE,
+                result = list(
+                    ok = FALSE,
+                    error = results[[contradictions[[1L]]]]$error,
+                    pieces = pieces,
+                    mode_used = mode_used
+                )
             ))
         }
         complete_responses <- which(vapply(
@@ -3679,8 +3684,27 @@ downloader__worker_segmented_download <- function(
             logical(1L)
         ))
         if (length(complete_responses)) {
-            return(recover_full_response(
-                results[[complete_responses[[1L]]]]$full_response
+            return(list(
+                terminal = TRUE,
+                result = downloader_pieces__worker_recover_full_response(
+                    candidates = candidates,
+                    pieces = pieces,
+                    evidence_env = evidence_env,
+                    target_path = target_path,
+                    tmp_part = tmp_part,
+                    tmp_done = tmp_done,
+                    timeout = timeout,
+                    connect_timeout = connect_timeout,
+                    ssl_verifypeer = ssl_verifypeer,
+                    proxy = proxy,
+                    useragent = useragent,
+                    transfer_policy = transfer_policy,
+                    checksum = checksum,
+                    checksum_type = checksum_type,
+                    mode_used = mode_used,
+                    worker_dependencies = worker_dependencies,
+                    response = results[[complete_responses[[1L]]]]$full_response
+                )
             ))
         }
         for (pos in seq_along(batch_idx)) {
@@ -3697,10 +3721,6 @@ downloader__worker_segmented_download <- function(
                 pieces$status[[idx]] <- "done"
                 pieces$bytes_done[[idx]] <- as.numeric(result$bytes_done)
                 pieces$last_error[[idx]] <- NA_character_
-                used_candidate_id <- unique(c(
-                    used_candidate_id,
-                    pieces$candidate_id[[idx]]
-                ))
             } else {
                 pieces$status[[idx]] <- "pending"
                 pieces$bytes_done[[idx]] <- 0
@@ -3711,6 +3731,28 @@ downloader__worker_segmented_download <- function(
             }
         }
     }
+
+    list(terminal = FALSE, pieces = pieces)
+}
+# }}}
+
+# Stage 3 of segmented worker downloads: merge completed piece files, verify
+# the assembled checksum, record combined provenance, and finalize the target.
+# downloader_pieces__worker_merge_seal {{{
+downloader_pieces__worker_merge_seal <- function(
+    pieces,
+    target_path,
+    tmp_part,
+    tmp_done,
+    checksum,
+    checksum_type,
+    piece_chunk_size,
+    mode_used,
+    worker_dependencies
+) {
+    checksum_file <- worker_dependencies$checksum_file
+    verify_checksum <- worker_dependencies$verify_checksum
+    merge_piece_files <- worker_dependencies$merge_piece_files
 
     merge_piece_files(pieces, tmp_done, chunk_size = piece_chunk_size)
     if (!verify_checksum(tmp_done, checksum, checksum_type)) {
@@ -3743,6 +3785,11 @@ downloader__worker_segmented_download <- function(
             mode_used = mode_used
         ))
     }
+    request_urls <- unique(vapply(
+        piece_evidence,
+        function(x) x$request_url,
+        character(1L)
+    ))
     evidence <- piece_evidence[[1L]]
     evidence$origin <- "get-pieces"
     evidence$generation <- basename(tempfile("transfer-pieces-"))
@@ -3751,21 +3798,10 @@ downloader__worker_segmented_download <- function(
     evidence$sha256 <- checksum_file(tmp_done, "sha256")
     evidence$pieces <- piece_evidence
     evidence$sources <- as.character(jsonlite::toJSON(
-        unique(vapply(
-            piece_evidence,
-            function(x) x$request_url,
-            character(1L)
-        )),
+        request_urls,
         auto_unbox = FALSE
     ))
-    if (
-        length(unique(vapply(
-            piece_evidence,
-            function(x) x$request_url,
-            character(1L)
-        ))) >
-            1L
-    ) {
+    if (length(request_urls) > 1L) {
         evidence$etag <- NA_character_
         evidence$last_modified <- NA_character_
         evidence$validator_kind <- NA_character_
@@ -3774,7 +3810,6 @@ downloader__worker_segmented_download <- function(
     }
     evidence$complete <- FALSE
     evidence$checksum_verified <- FALSE
-    tmp_part <- file.path(temp, paste0(tmp_id, ".part"))
     if (
         file.exists(tmp_part) ||
             !is.null(worker_dependencies$transfer_read(tmp_part))
@@ -3792,6 +3827,213 @@ downloader__worker_segmented_download <- function(
         used_candidate_id = unique(pieces$candidate_id),
         pieces = pieces,
         mode_used = mode_used
+    )
+}
+# }}}
+
+# Build the self-contained helper bundle serialized with downloader worker tasks
+# by cloning canonical top-level helpers into a baseenv()-parented environment.
+# downloader__worker_dependencies {{{
+downloader__worker_dependencies <- function() {
+    source_env <- parent.env(environment())
+    worker_env <- new.env(parent = baseenv())
+
+    export_map <- c(
+        as_df = "downloader__as_df",
+        one_chr = "downloader__one_chr",
+        normalize_count = "downloader__worker_normalize_count",
+        normalize_transfer_policy = "downloader__worker_normalize_transfer_policy",
+        checksum_file = "downloader__checksum_file",
+        verify_checksum = "downloader__worker_verify_checksum",
+        null_if_empty = "downloader__null_if_empty",
+        curl_handle = "downloader__worker_curl_handle",
+        format_byte = "downloader__worker_format_byte",
+        headers_text = "downloader__headers_text",
+        resume_supported = "downloader__worker_resume_supported",
+        resume_guard = "downloader__worker_resume_guard",
+        transfer_response = "downloader__worker_transfer_response",
+        piece_guard = "downloader__worker_piece_guard",
+        transfer_preserve = "downloader__worker_transfer_preserve",
+        transfer_read = "downloader__worker_transfer_read",
+        transfer_write = "downloader__worker_transfer_write",
+        transfer_seal = "downloader__worker_transfer_seal",
+        transfer_stream = "downloader__worker_transfer_stream",
+        copy_file_range = "downloader__worker_copy_file_range",
+        merge_piece_files = "downloader__worker_merge_piece_files",
+        target_path = "downloader__worker_target_path",
+        finalize = "downloader__worker_finalize",
+        worker_resume_bind = "downloader_pieces__worker_resume_bind",
+        worker_piece_loop = "downloader_pieces__worker_piece_loop",
+        worker_merge_seal = "downloader_pieces__worker_merge_seal"
+    )
+    internal_helpers <- c(
+        "downloader__curl_handle",
+        "downloader__resume_supported",
+        "downloader__worker_response_headers",
+        "downloader__worker_parse_byte_range",
+        "downloader_pieces__worker_bind_evidence",
+        "downloader_pieces__worker_http_batch",
+        "downloader_pieces__worker_recover_full_response"
+    )
+
+    for (fn_name in unique(c(unname(export_map), internal_helpers))) {
+        fn <- get(fn_name, envir = source_env, inherits = FALSE)
+        environment(fn) <- worker_env
+        assign(fn_name, fn, envir = worker_env)
+    }
+
+    out <- vector("list", length(export_map))
+    names(out) <- names(export_map)
+    for (export_name in names(export_map)) {
+        out[[export_name]] <- get(
+            export_map[[export_name]],
+            envir = worker_env,
+            inherits = FALSE
+        )
+    }
+    out
+}
+# }}}
+
+# Coordinate a segmented HTTP/file download across three worker stages:
+# resume-bind existing pieces, execute the piece transfer loop, and merge-seal.
+# downloader__worker_segmented_download {{{
+downloader__worker_segmented_download <- function(
+    candidates,
+    pieces,
+    filename,
+    subdir,
+    dest,
+    temp,
+    retries,
+    timeout,
+    overwrite,
+    checksum,
+    checksum_type,
+    tmp_id,
+    ssl_verifypeer = TRUE,
+    proxy = NULL,
+    connect_timeout = NULL,
+    useragent = NULL,
+    transfer_policy = NULL,
+    mode_used = "single",
+    worker_dependencies = NULL
+) {
+    if (is.null(worker_dependencies)) {
+        worker_dependencies <- downloader__worker_dependencies()
+    }
+    as_df <- worker_dependencies$as_df
+    normalize_transfer_policy <- worker_dependencies$normalize_transfer_policy
+    verify_checksum <- worker_dependencies$verify_checksum
+
+    candidates <- as_df(candidates)
+    pieces <- as_df(pieces)
+    if (!nrow(candidates) || !nrow(pieces)) {
+        return(list(
+            ok = FALSE,
+            error = "No range candidates or pieces are available."
+        ))
+    }
+    transfer_policy <- normalize_transfer_policy(
+        transfer_policy,
+        include_piece_concurrency = TRUE
+    )
+    checksum <- worker_dependencies$null_if_empty(checksum)
+    target_path <- worker_dependencies$target_path(dest, subdir, filename)
+    tmp_part <- file.path(temp, paste0(tmp_id, ".part"))
+    tmp_done <- file.path(temp, paste0(tmp_id, ".done"))
+
+    if (
+        file.exists(target_path) &&
+            !isTRUE(overwrite) &&
+            verify_checksum(target_path, checksum, checksum_type)
+    ) {
+        worker_dependencies$transfer_seal(
+            tmp_part,
+            target_path,
+            checksum,
+            checksum_type
+        )
+        return(list(
+            ok = TRUE,
+            path = normalizePath(target_path, mustWork = TRUE, winslash = "/"),
+            pieces = pieces,
+            mode_used = mode_used
+        ))
+    }
+    if (
+        file.exists(tmp_done) &&
+            verify_checksum(tmp_done, checksum, checksum_type)
+    ) {
+        path <- worker_dependencies$finalize(tmp_done, target_path)
+        worker_dependencies$transfer_seal(
+            tmp_part,
+            path,
+            checksum,
+            checksum_type
+        )
+        return(list(
+            ok = TRUE,
+            path = path,
+            pieces = pieces,
+            mode_used = mode_used
+        ))
+    }
+
+    piece_chunk_size <- transfer_policy$chunk_size
+    if (is.null(piece_chunk_size) || is.na(piece_chunk_size)) {
+        piece_chunk_size <- 1024L^2L
+    }
+
+    # Stage 1: Resume and bind existing pieces.
+    resumed <- worker_dependencies$worker_resume_bind(
+        candidates = candidates,
+        pieces = pieces,
+        checksum = checksum,
+        mode_used = mode_used,
+        worker_dependencies = worker_dependencies
+    )
+    if (!isTRUE(resumed$ok)) {
+        return(resumed)
+    }
+    pieces <- resumed$pieces
+
+    # Stage 2: Transfer pending pieces with retries and fallback recovery.
+    looped <- worker_dependencies$worker_piece_loop(
+        candidates = candidates,
+        pieces = pieces,
+        evidence_env = resumed$evidence_env,
+        target_path = target_path,
+        tmp_part = tmp_part,
+        tmp_done = tmp_done,
+        retries = retries,
+        timeout = timeout,
+        checksum = checksum,
+        checksum_type = checksum_type,
+        ssl_verifypeer = ssl_verifypeer,
+        proxy = proxy,
+        connect_timeout = connect_timeout,
+        useragent = useragent,
+        transfer_policy = transfer_policy,
+        piece_chunk_size = piece_chunk_size,
+        mode_used = mode_used,
+        worker_dependencies = worker_dependencies
+    )
+    if (isTRUE(looped$terminal)) {
+        return(looped$result)
+    }
+
+    # Stage 3: Merge verified pieces and seal combined provenance.
+    worker_dependencies$worker_merge_seal(
+        pieces = looped$pieces,
+        target_path = target_path,
+        tmp_part = tmp_part,
+        tmp_done = tmp_done,
+        checksum = checksum,
+        checksum_type = checksum_type,
+        piece_chunk_size = piece_chunk_size,
+        mode_used = mode_used,
+        worker_dependencies = worker_dependencies
     )
 }
 # }}}
@@ -3990,6 +4232,1384 @@ downloader__daemon_main <- function(manifest, daemon_id) {
     invisible(TRUE)
 }
 # }}}
+# Manifest schema, migration, configuration, and table CRUD sub-module {{{
+
+# Return the DuckDB DDL statements that define the persistent downloader schema.
+# downloader_manifest__schema_ddls {{{
+downloader_manifest__schema_ddls <- function() {
+    c(
+        "CREATE TABLE IF NOT EXISTS download_config (
+            config_id VARCHAR PRIMARY KEY, schema_version VARCHAR,
+            dest VARCHAR, temp VARCHAR, retries INTEGER, timeout INTEGER,
+            ssl_verifypeer BOOLEAN, proxy VARCHAR,
+            connect_timeout INTEGER, useragent VARCHAR,
+            cleanup BOOLEAN, n_workers INTEGER,
+            node_cooldown_after_failures INTEGER, node_cooldown_seconds INTEGER,
+            node_history_ttl_seconds INTEGER, node_min_attempts INTEGER,
+            transfer_chunk_size DOUBLE, transfer_bandwidth_limit DOUBLE,
+            transfer_low_speed_limit DOUBLE, transfer_low_speed_time DOUBLE,
+            transfer_range_mode VARCHAR, transfer_piece_size INTEGER,
+            transfer_piece_concurrency INTEGER, transfer_max_sources INTEGER,
+            transfer_require_checksum_for_multisource BOOLEAN,
+            transfer_range_check_timeout INTEGER,
+            resource_host_concurrency INTEGER, resource_disk_preflight BOOLEAN,
+            resource_min_free_space DOUBLE, updated_at TIMESTAMP
+        )",
+        "CREATE TABLE IF NOT EXISTS download_session (
+            session_id VARCHAR PRIMARY KEY, label VARCHAR, status VARCHAR,
+            created_at TIMESTAMP, updated_at TIMESTAMP, completed_at TIMESTAMP
+        )",
+        "CREATE TABLE IF NOT EXISTS download_task (
+            task_id VARCHAR PRIMARY KEY, session_id VARCHAR,
+            logical_file_id VARCHAR, file_key VARCHAR, esgf_id VARCHAR,
+            dataset_id VARCHAR, filename VARCHAR, subdir VARCHAR,
+            target_path VARCHAR, checksum VARCHAR, checksum_type VARCHAR,
+            size DOUBLE, status VARCHAR, attempts INTEGER,
+            bytes_done DOUBLE, speed_bps DOUBLE, eta_seconds DOUBLE,
+            progress_updated_at TIMESTAMP, current_url VARCHAR,
+            job_id VARCHAR, owner_id VARCHAR, lease_until TIMESTAMP,
+            heartbeat_at TIMESTAMP, selected_url VARCHAR, data_node VARCHAR,
+            last_error VARCHAR, created_at TIMESTAMP, updated_at TIMESTAMP,
+            completed_at TIMESTAMP
+        )",
+        "CREATE TABLE IF NOT EXISTS download_candidate (
+            candidate_id VARCHAR PRIMARY KEY, task_id VARCHAR, url VARCHAR,
+            service VARCHAR, data_node VARCHAR, priority INTEGER,
+            check_latency DOUBLE, check_throughput DOUBLE,
+            range_supported BOOLEAN, range_size DOUBLE,
+            range_etag VARCHAR, range_last_modified VARCHAR,
+            range_final_url VARCHAR, range_check_error VARCHAR,
+            range_checked_at TIMESTAMP, failed_count INTEGER,
+            last_error VARCHAR, created_at TIMESTAMP, updated_at TIMESTAMP
+        )",
+        "CREATE TABLE IF NOT EXISTS download_piece (
+            piece_id VARCHAR PRIMARY KEY, task_id VARCHAR, piece_index INTEGER,
+            start_byte DOUBLE, end_byte DOUBLE, byte_count DOUBLE,
+            path VARCHAR, status VARCHAR, candidate_id VARCHAR,
+            attempts INTEGER, bytes_done DOUBLE, last_error VARCHAR,
+            created_at TIMESTAMP, updated_at TIMESTAMP, completed_at TIMESTAMP
+        )",
+        "CREATE TABLE IF NOT EXISTS download_event (
+            event_id VARCHAR PRIMARY KEY, job_id VARCHAR, session_id VARCHAR,
+            task_id VARCHAR, event VARCHAR, message VARCHAR, created_at TIMESTAMP
+        )",
+        "CREATE TABLE IF NOT EXISTS download_job (
+            job_id VARCHAR PRIMARY KEY, session_id VARCHAR, status VARCHAR,
+            mode VARCHAR, pid INTEGER, hostname VARCHAR, store_path VARCHAR,
+            log_path VARCHAR, overwrite BOOLEAN, resume BOOLEAN,
+            bytes_done DOUBLE, bytes_total DOUBLE, speed_bps DOUBLE,
+            active_task_count INTEGER, progress_updated_at TIMESTAMP,
+            started_at TIMESTAMP, heartbeat_at TIMESTAMP, completed_at TIMESTAMP,
+            exit_code INTEGER, error VARCHAR, created_at TIMESTAMP,
+            updated_at TIMESTAMP
+        )",
+        "CREATE TABLE IF NOT EXISTS download_daemon (
+            daemon_id VARCHAR PRIMARY KEY, status VARCHAR, pid INTEGER,
+            hostname VARCHAR, port INTEGER, token VARCHAR,
+            heartbeat_interval DOUBLE, started_at TIMESTAMP,
+            heartbeat_at TIMESTAMP, stopped_at TIMESTAMP, log_path VARCHAR,
+            error VARCHAR, created_at TIMESTAMP, updated_at TIMESTAMP
+        )",
+        "CREATE TABLE IF NOT EXISTS download_control (
+            control_id VARCHAR PRIMARY KEY, target_type VARCHAR,
+            target_id VARCHAR, command VARCHAR, status VARCHAR,
+            message VARCHAR, created_at TIMESTAMP, handled_at TIMESTAMP
+        )",
+        "CREATE TABLE IF NOT EXISTS download_node (
+            node_id VARCHAR PRIMARY KEY, data_node VARCHAR, service VARCHAR,
+            success_count INTEGER, failure_count INTEGER, bytes_done DOUBLE,
+            avg_latency DOUBLE, avg_throughput DOUBLE,
+            check_success_count INTEGER, check_failure_count INTEGER,
+            last_success_at TIMESTAMP, last_failure_at TIMESTAMP,
+            last_check_at TIMESTAMP, cooldown_until TIMESTAMP,
+            updated_at TIMESTAMP
+        )",
+        "CREATE TABLE IF NOT EXISTS download_meta (
+            key VARCHAR PRIMARY KEY, value VARCHAR, updated_at TIMESTAMP
+        )"
+    )
+}
+# }}}
+
+# Return additive column migrations applied when upgrading older v1 manifests.
+# downloader_manifest__schema_additions {{{
+downloader_manifest__schema_additions <- function() {
+    list(
+        download_node = c(
+            "avg_throughput DOUBLE",
+            "check_success_count INTEGER",
+            "check_failure_count INTEGER",
+            "last_check_at TIMESTAMP",
+            "cooldown_until TIMESTAMP"
+        ),
+        download_config = c(
+            "schema_version VARCHAR",
+            "dest VARCHAR",
+            "temp VARCHAR",
+            "retries INTEGER",
+            "timeout INTEGER",
+            "ssl_verifypeer BOOLEAN",
+            "proxy VARCHAR",
+            "connect_timeout INTEGER",
+            "useragent VARCHAR",
+            "cleanup BOOLEAN",
+            "n_workers INTEGER",
+            "node_cooldown_after_failures INTEGER",
+            "node_cooldown_seconds INTEGER",
+            "node_history_ttl_seconds INTEGER",
+            "node_min_attempts INTEGER",
+            "transfer_chunk_size DOUBLE",
+            "transfer_bandwidth_limit DOUBLE",
+            "transfer_low_speed_limit DOUBLE",
+            "transfer_low_speed_time DOUBLE",
+            "transfer_range_mode VARCHAR",
+            "transfer_piece_size INTEGER",
+            "transfer_piece_concurrency INTEGER",
+            "transfer_max_sources INTEGER",
+            "transfer_require_checksum_for_multisource BOOLEAN",
+            "transfer_range_check_timeout INTEGER",
+            "resource_host_concurrency INTEGER",
+            "resource_disk_preflight BOOLEAN",
+            "resource_min_free_space DOUBLE",
+            "updated_at TIMESTAMP"
+        ),
+        download_task = c(
+            "speed_bps DOUBLE",
+            "eta_seconds DOUBLE",
+            "progress_updated_at TIMESTAMP",
+            "current_url VARCHAR",
+            "job_id VARCHAR",
+            "owner_id VARCHAR",
+            "lease_until TIMESTAMP",
+            "heartbeat_at TIMESTAMP"
+        ),
+        download_event = "job_id VARCHAR",
+        download_job = c(
+            "mode VARCHAR",
+            "store_path VARCHAR",
+            "overwrite BOOLEAN",
+            "resume BOOLEAN",
+            "bytes_done DOUBLE",
+            "bytes_total DOUBLE",
+            "speed_bps DOUBLE",
+            "active_task_count INTEGER",
+            "progress_updated_at TIMESTAMP"
+        ),
+        download_candidate = c(
+            "check_latency DOUBLE",
+            "check_throughput DOUBLE",
+            "range_supported BOOLEAN",
+            "range_size DOUBLE",
+            "range_etag VARCHAR",
+            "range_last_modified VARCHAR",
+            "range_final_url VARCHAR",
+            "range_check_error VARCHAR",
+            "range_checked_at TIMESTAMP"
+        )
+    )
+}
+# }}}
+
+# Append non-empty rows to a manifest DuckDB table.
+# downloader_manifest__append_rows {{{
+downloader_manifest__append_rows <- function(conn, table, rows) {
+    if (!nrow(rows)) {
+        return(invisible(rows))
+    }
+    downloader__ddb_append_table(conn, table, as.data.frame(rows))
+    invisible(rows)
+}
+# }}}
+
+# Replace rows by primary key inside a single DuckDB transaction so partial
+# deletions are rolled back if the replacement append fails.
+# downloader_manifest__replace_rows {{{
+downloader_manifest__replace_rows <- function(conn, table, rows, key) {
+    if (!nrow(rows)) {
+        return(invisible(rows))
+    }
+    downloader__ddb_exec(conn, "BEGIN TRANSACTION")
+    committed <- FALSE
+    on.exit(
+        if (!committed) downloader__ddb_exec(conn, "ROLLBACK"),
+        add = TRUE
+    )
+    downloader__ddb_delete_by_key(conn, table, key, rows[[key]])
+    downloader__ddb_append_table(conn, table, as.data.frame(rows))
+    downloader__ddb_exec(conn, "COMMIT")
+    committed <- TRUE
+    invisible(rows)
+}
+# }}}
+
+# Read an entire manifest table as a plain data.frame.
+# downloader_manifest__read_table {{{
+downloader_manifest__read_table <- function(conn, table) {
+    downloader__as_df(downloader__ddb_read_table(conn, table))
+}
+# }}}
+
+# Select rows from a manifest table using chunked IN clauses for scalability.
+# downloader_manifest__select_rows {{{
+downloader_manifest__select_rows <- function(
+    conn,
+    table,
+    eq = list(),
+    in_vals = list(),
+    order_by = NULL
+) {
+    downloader__select_in_chunks(
+        conn = conn,
+        table = table,
+        eq = eq,
+        in_vals = in_vals,
+        order_by = order_by,
+        chunk_size = 500L
+    )
+}
+# }}}
+
+# Read the persisted manifest schema version from download_meta.
+# downloader_manifest__schema_version {{{
+downloader_manifest__schema_version <- function(conn) {
+    meta <- tryCatch(
+        downloader_manifest__read_table(conn, "download_meta"),
+        error = function(e) data.frame()
+    )
+    if (!nrow(meta)) {
+        return(NA_character_)
+    }
+    row <- meta[meta[["key"]] == "schema_version", , drop = FALSE]
+    if (!nrow(row)) {
+        return(NA_character_)
+    }
+    version <- as.character(row$value[[1L]])
+    if (is.na(version) || !nzchar(version)) NA_character_ else version
+}
+# }}}
+
+# Persist the current manifest schema version into download_meta.
+# downloader_manifest__set_schema_version {{{
+downloader_manifest__set_schema_version <- function(conn, version) {
+    downloader_manifest__replace_rows(
+        conn,
+        "download_meta",
+        data.frame(
+            key = "schema_version",
+            value = version,
+            updated_at = downloader__now(),
+            stringsAsFactors = FALSE
+        ),
+        "key"
+    )
+    invisible(NULL)
+}
+# }}}
+
+# Verify schema compatibility and apply additive column migrations for v1 manifests.
+# downloader_manifest__migrate_schema_to_1 {{{
+downloader_manifest__migrate_schema_to_1 <- function(conn, current) {
+    if (!is.na(current)) {
+        cmp <- tryCatch(
+            utils::compareVersion(current, DOWNLOADER_SCHEMA_VERSION),
+            error = function(e) -1L
+        )
+        if (cmp > 0L) {
+            cli::cli_abort(
+                "Downloader manifest schema version {.val {current}} is newer than this package supports ({.val {DOWNLOADER_SCHEMA_VERSION}})."
+            )
+        }
+    }
+    additions <- downloader_manifest__schema_additions()
+    for (tbl in names(additions)) {
+        for (col in additions[[tbl]]) {
+            downloader__ddb_exec(
+                conn,
+                sprintf(
+                    "ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s",
+                    tbl,
+                    col
+                )
+            )
+        }
+    }
+    invisible(NULL)
+}
+# }}}
+
+# Run manifest schema migrations and stamp the current schema version.
+# downloader_manifest__migrate_schema {{{
+downloader_manifest__migrate_schema <- function(conn) {
+    current <- downloader_manifest__schema_version(conn)
+    downloader_manifest__migrate_schema_to_1(conn, current)
+    downloader_manifest__set_schema_version(conn, DOWNLOADER_SCHEMA_VERSION)
+    invisible(NULL)
+}
+# }}}
+
+# Create all manifest tables if absent and migrate them to the current schema.
+# downloader_manifest__init_schema {{{
+downloader_manifest__init_schema <- function(conn) {
+    for (sql in downloader_manifest__schema_ddls()) {
+        downloader__ddb_exec(conn, sql)
+    }
+    downloader_manifest__migrate_schema(conn)
+    invisible(NULL)
+}
+# }}}
+
+# Read and unflatten the persisted default downloader configuration row.
+# downloader_manifest__read_config {{{
+downloader_manifest__read_config <- function(conn, manifest_path = NULL) {
+    if (is.null(conn)) {
+        return(NULL)
+    }
+    rows <- tryCatch(
+        downloader_manifest__read_table(conn, "download_config"),
+        error = function(e) data.frame()
+    )
+    if (!nrow(rows) || !"config_id" %in% names(rows)) {
+        return(NULL)
+    }
+    rows <- rows[rows$config_id == "default", , drop = FALSE]
+    downloader__config_unflatten(rows, manifest = manifest_path)
+}
+# }}}
+
+# Flatten and persist a downloader configuration list into download_config.
+# downloader_manifest__write_config {{{
+downloader_manifest__write_config <- function(conn, config) {
+    downloader_manifest__replace_rows(
+        conn,
+        "download_config",
+        downloader__config_flatten(config),
+        "config_id"
+    )
+    invisible(config)
+}
+# }}}
+
+# }}}
+
+# Node telemetry normalization, running-average, and cooldown sub-module {{{
+
+# Resolve the canonical (data_node, service, node_id) identity from an entry or URL.
+# downloader_node__identity {{{
+downloader_node__identity <- function(
+    data_node = NA_character_,
+    url = NA_character_,
+    service = NA_character_
+) {
+    dn <- downloader__one_chr(data_node)
+    if (is.na(dn)) {
+        dn <- downloader__url_host(url)
+    }
+    if (is.na(dn)) {
+        return(NULL)
+    }
+    svc <- downloader__one_chr(service)
+    if (is.na(svc)) {
+        svc <- "HTTPServer"
+    }
+    list(
+        data_node = dn,
+        service = svc,
+        node_id = downloader__hash(svc, dn)
+    )
+}
+# }}}
+
+# Construct an initial zero-count download_node row for a newly observed node.
+# downloader_node__empty_row {{{
+downloader_node__empty_row <- function(node_id, data_node, service, now) {
+    downloader__df(
+        node_id = node_id,
+        data_node = data_node,
+        service = service,
+        success_count = 0L,
+        failure_count = 0L,
+        bytes_done = 0,
+        avg_latency = NA_real_,
+        avg_throughput = NA_real_,
+        check_success_count = 0L,
+        check_failure_count = 0L,
+        last_success_at = as.POSIXct(NA),
+        last_failure_at = as.POSIXct(NA),
+        last_check_at = as.POSIXct(NA),
+        cooldown_until = as.POSIXct(NA),
+        updated_at = now
+    )
+}
+# }}}
+
+# Backfill nullable or migrated telemetry columns on a single download_node row.
+# downloader_node__normalize_row {{{
+downloader_node__normalize_row <- function(row) {
+    for (col in c("check_success_count", "check_failure_count")) {
+        if (
+            !col %in% names(row) ||
+                is.na(suppressWarnings(as.integer(row[[col]][[1L]])))
+        ) {
+            row[[col]] <- 0L
+        }
+    }
+    if (!"avg_throughput" %in% names(row)) {
+        row$avg_throughput <- NA_real_
+    }
+    for (col in c("last_check_at", "cooldown_until")) {
+        if (!col %in% names(row)) {
+            row[[col]] <- as.POSIXct(NA)
+        }
+    }
+    row
+}
+# }}}
+
+# Update a cumulative running mean given the prior mean, prior count, and new sample.
+# downloader_node__running_avg {{{
+downloader_node__running_avg <- function(prev_avg, prev_n, value) {
+    prev_val <- suppressWarnings(as.numeric(prev_avg[[1L]]))
+    if (is.na(prev_val) || prev_n <= 0L) {
+        value
+    } else {
+        ((prev_val * prev_n) + value) / (prev_n + 1L)
+    }
+}
+# }}}
+
+# Apply one transfer or reachability-check outcome to a normalized download_node
+# row, updating counters, running averages, and policy-driven cooldown timestamps.
+# downloader_node__apply_outcome {{{
+downloader_node__apply_outcome <- function(
+    row,
+    ok,
+    policy,
+    now,
+    mode = c("transfer", "check"),
+    bytes_done = 0,
+    elapsed_seconds = NA_real_,
+    check_latency = NA_real_,
+    check_throughput = NA_real_
+) {
+    mode <- match.arg(mode)
+    prev_transfer_ok <- downloader__int0(row$success_count)
+    prev_check_ok <- downloader__int0(row$check_success_count)
+
+    if (isTRUE(ok)) {
+        if (mode == "transfer") {
+            prev_bytes <- suppressWarnings(as.numeric(row$bytes_done[[1L]]))
+            row$success_count <- prev_transfer_ok + 1L
+            row$bytes_done <- (if (is.na(prev_bytes)) 0 else prev_bytes) +
+                bytes_done
+            row$last_success_at <- now
+            row$cooldown_until <- as.POSIXct(NA)
+            latency <- if (
+                is.numeric(elapsed_seconds) &&
+                    length(elapsed_seconds) == 1L &&
+                    is.finite(elapsed_seconds) &&
+                    elapsed_seconds >= 0
+            ) {
+                as.numeric(elapsed_seconds)
+            } else {
+                NA_real_
+            }
+            throughput <- if (
+                !is.na(latency) &&
+                    latency > 0 &&
+                    is.numeric(bytes_done) &&
+                    length(bytes_done) == 1L &&
+                    is.finite(bytes_done) &&
+                    bytes_done > 0
+            ) {
+                as.numeric(bytes_done) / latency
+            } else {
+                NA_real_
+            }
+            prev_tp_n <- prev_transfer_ok
+        } else {
+            row$check_success_count <- prev_check_ok + 1L
+            latency <- suppressWarnings(as.numeric(check_latency[[1L]]))
+            throughput <- suppressWarnings(as.numeric(check_throughput[[1L]]))
+            prev_tp_n <- prev_transfer_ok + prev_check_ok
+        }
+        if (!is.na(latency) && is.finite(latency)) {
+            row$avg_latency <- downloader_node__running_avg(
+                row$avg_latency,
+                prev_transfer_ok + prev_check_ok,
+                latency
+            )
+        }
+        if (!is.na(throughput) && is.finite(throughput) && throughput > 0) {
+            row$avg_throughput <- downloader_node__running_avg(
+                row$avg_throughput,
+                prev_tp_n,
+                throughput
+            )
+        }
+    } else {
+        if (mode == "transfer") {
+            fail_count <- downloader__int0(row$failure_count) + 1L
+            row$failure_count <- fail_count
+            row$last_failure_at <- now
+            attempts <- prev_transfer_ok + fail_count
+        } else {
+            check_fails <- downloader__int0(row$check_failure_count) + 1L
+            row$check_failure_count <- check_fails
+            fail_count <- downloader__int0(row$failure_count) + check_fails
+            attempts <- prev_transfer_ok +
+                downloader__int0(row$failure_count) +
+                prev_check_ok +
+                check_fails
+        }
+        if (
+            fail_count >= policy$cooldown_after_failures &&
+                attempts >= policy$min_attempts
+        ) {
+            row$cooldown_until <- now + policy$cooldown_seconds
+        }
+    }
+
+    if (mode == "check") {
+        row$last_check_at <- now
+    }
+    row$updated_at <- now
+    row
+}
+# }}}
+
+# Load and normalize the download_node row for one candidate or plan entry,
+# creating a zero-initialized row if none exists yet.
+# downloader_node__load_row {{{
+downloader_node__load_row <- function(conn, entry, now) {
+    entry <- downloader__as_df(entry)
+    ident <- downloader_node__identity(
+        data_node = if ("data_node" %in% names(entry)) {
+            entry$data_node[[1L]]
+        } else {
+            NA_character_
+        },
+        url = if ("url" %in% names(entry)) {
+            entry$url[[1L]]
+        } else {
+            NA_character_
+        },
+        service = if ("service" %in% names(entry)) {
+            entry$service[[1L]]
+        } else {
+            NA_character_
+        }
+    )
+    if (is.null(ident)) {
+        return(NULL)
+    }
+    nodes <- downloader_manifest__read_table(conn, "download_node")
+    row <- nodes[nodes[["node_id"]] == ident$node_id, , drop = FALSE]
+    if (!nrow(row)) {
+        row <- downloader_node__empty_row(
+            node_id = ident$node_id,
+            data_node = ident$data_node,
+            service = ident$service,
+            now = now
+        )
+    }
+    downloader_node__normalize_row(row)
+}
+# }}}
+
+# Load, update, and persist a single download_node record for a transfer or check.
+# downloader_node__update_record {{{
+downloader_node__update_record <- function(
+    conn,
+    entry,
+    ok,
+    policy,
+    mode = c("transfer", "check"),
+    bytes_done = 0,
+    elapsed_seconds = NA_real_,
+    now = downloader__now()
+) {
+    mode <- match.arg(mode)
+    entry <- downloader__as_df(entry)
+    row <- downloader_node__load_row(conn, entry, now)
+    if (is.null(row)) {
+        return(invisible(NULL))
+    }
+    check_latency <- if ("check_latency" %in% names(entry)) {
+        entry$check_latency[[1L]]
+    } else {
+        NA_real_
+    }
+    check_throughput <- if ("check_throughput" %in% names(entry)) {
+        entry$check_throughput[[1L]]
+    } else {
+        NA_real_
+    }
+    row <- downloader_node__apply_outcome(
+        row = row,
+        ok = ok,
+        policy = policy,
+        now = now,
+        mode = mode,
+        bytes_done = bytes_done,
+        elapsed_seconds = elapsed_seconds,
+        check_latency = check_latency,
+        check_throughput = check_throughput
+    )
+    downloader_manifest__replace_rows(
+        conn,
+        "download_node",
+        as.data.frame(row),
+        "node_id"
+    )
+    invisible(row)
+}
+# }}}
+
+# Extract uncached check rows and their resolved node identities from a plan
+# data.frame prior to acquiring the manifest lock.
+# downloader_node__prepare_plan_checks {{{
+downloader_node__prepare_plan_checks <- function(plan) {
+    plan <- downloader__as_df(plan)
+    if (!nrow(plan) || !"check_latency" %in% names(plan)) {
+        return(NULL)
+    }
+    uncached <- if ("check_cached" %in% names(plan)) {
+        !vapply(plan$check_cached, isTRUE, logical(1L))
+    } else {
+        rep(TRUE, nrow(plan))
+    }
+    idx_list <- which(uncached)
+    if (!length(idx_list)) {
+        return(NULL)
+    }
+
+    has_dn <- "data_node" %in% names(plan)
+    has_url <- "url" %in% names(plan)
+    has_svc <- "service" %in% names(plan)
+    has_tp <- "check_throughput" %in% names(plan)
+
+    n_upd <- length(idx_list)
+    node_ids <- rep(NA_character_, n_upd)
+    data_nodes <- rep(NA_character_, n_upd)
+    services <- rep("HTTPServer", n_upd)
+    for (k in seq_len(n_upd)) {
+        i <- idx_list[[k]]
+        ident <- downloader_node__identity(
+            data_node = if (has_dn) plan$data_node[[i]] else NA_character_,
+            url = if (has_url) plan$url[[i]] else NA_character_,
+            service = if (has_svc) plan$service[[i]] else NA_character_
+        )
+        if (is.null(ident)) {
+            next
+        }
+        data_nodes[[k]] <- ident$data_node
+        services[[k]] <- ident$service
+        node_ids[[k]] <- ident$node_id
+    }
+    valid_k <- which(!is.na(node_ids))
+    if (!length(valid_k)) {
+        return(NULL)
+    }
+    list(
+        idx_list = idx_list,
+        valid_k = valid_k,
+        node_ids = node_ids,
+        data_nodes = data_nodes,
+        services = services,
+        unique_ids = unique(node_ids[valid_k]),
+        lat_vec = suppressWarnings(as.numeric(plan$check_latency)),
+        tp_vec = if (has_tp) {
+            suppressWarnings(as.numeric(plan$check_throughput))
+        } else {
+            rep(NA_real_, nrow(plan))
+        }
+    )
+}
+# }}}
+
+# Apply a prepared batch of reachability checks to download_node in one fetch
+# and one transactional replacement.
+# downloader_node__apply_plan_checks {{{
+downloader_node__apply_plan_checks <- function(
+    conn,
+    prepared,
+    policy,
+    now = downloader__now()
+) {
+    existing <- downloader_manifest__select_rows(
+        conn,
+        "download_node",
+        in_vals = list(node_id = prepared$unique_ids)
+    )
+    node_map <- new.env(hash = TRUE, parent = emptyenv())
+    if (nrow(existing)) {
+        for (r in seq_len(nrow(existing))) {
+            row <- downloader_node__normalize_row(existing[r, , drop = FALSE])
+            node_map[[row$node_id[[1L]]]] <- row
+        }
+    }
+
+    touched <- character(length(prepared$unique_ids))
+    n_touched <- 0L
+    for (k in prepared$valid_k) {
+        nid <- prepared$node_ids[[k]]
+        row <- node_map[[nid]]
+        if (is.null(row)) {
+            row <- downloader_node__empty_row(
+                node_id = nid,
+                data_node = prepared$data_nodes[[k]],
+                service = prepared$services[[k]],
+                now = now
+            )
+        }
+        i <- prepared$idx_list[[k]]
+        latency <- prepared$lat_vec[[i]]
+        row <- downloader_node__apply_outcome(
+            row = row,
+            ok = !is.na(latency),
+            policy = policy,
+            now = now,
+            mode = "check",
+            check_latency = latency,
+            check_throughput = prepared$tp_vec[[i]]
+        )
+        if (
+            !exists(nid, envir = node_map, inherits = FALSE) ||
+                !nid %in% touched[seq_len(n_touched)]
+        ) {
+            n_touched <- n_touched + 1L
+            touched[[n_touched]] <- nid
+        }
+        node_map[[nid]] <- row
+    }
+
+    if (n_touched > 0L) {
+        out_rows <- lapply(
+            touched[seq_len(n_touched)],
+            function(nid) node_map[[nid]]
+        )
+        downloader_manifest__replace_rows(
+            conn,
+            "download_node",
+            downloader__rbind_fill(out_rows),
+            "node_id"
+        )
+    }
+    invisible(NULL)
+}
+# }}}
+
+# }}}
+
+# Piece management and segmented attempt planning sub-module {{{
+
+# Select persisted download_piece rows for zero, one, or many task IDs in
+# deterministic DuckDB order.
+# downloader_pieces__select {{{
+downloader_pieces__select <- function(conn, task_id) {
+    if (is.null(task_id)) {
+        task_id <- character()
+    }
+    task_id <- as.character(task_id)
+    task_id <- task_id[!is.na(task_id)]
+    if (!length(task_id)) {
+        return(downloader_manifest__select_rows(
+            conn,
+            "download_piece",
+            in_vals = list(task_id = character()),
+            order_by = "piece_index ASC"
+        ))
+    }
+    if (length(task_id) == 1L) {
+        return(downloader_manifest__select_rows(
+            conn,
+            "download_piece",
+            eq = list(task_id = task_id),
+            order_by = "piece_index ASC"
+        ))
+    }
+    downloader_manifest__select_rows(
+        conn,
+        "download_piece",
+        in_vals = list(task_id = task_id),
+        order_by = "task_id ASC, piece_index ASC"
+    )
+}
+# }}}
+
+# Delete persisted piece rows for one task and optionally unlink active piece files.
+# downloader_pieces__delete {{{
+downloader_pieces__delete <- function(conn, task_id, files = FALSE) {
+    pieces <- downloader_pieces__select(conn, task_id)
+    if (isTRUE(files) && nrow(pieces) && "path" %in% names(pieces)) {
+        paths <- pieces$path[!is.na(pieces$path) & nzchar(pieces$path)]
+        unlink(c(
+            paths,
+            paste0(paths, ".part"),
+            paste0(paths, ".transfer.json")
+        ))
+        for (dir in unique(dirname(paths))) {
+            if (
+                dir.exists(dir) &&
+                    !length(list.files(dir, all.files = TRUE, no.. = TRUE))
+            ) {
+                unlink(dir, recursive = TRUE)
+            }
+        }
+    }
+    downloader__ddb_exec(
+        conn,
+        sprintf(
+            "DELETE FROM %s WHERE %s = %s",
+            downloader__ddb_ident(conn, "download_piece"),
+            downloader__ddb_ident(conn, "task_id"),
+            downloader__ddb_literal(conn, downloader__one_chr(task_id))
+        )
+    )
+    invisible(pieces)
+}
+# }}}
+
+# Sum bytes_done across persisted download_piece rows for a vector of task IDs.
+# downloader_pieces__summarize_task_bytes {{{
+downloader_pieces__summarize_task_bytes <- function(conn, task_ids) {
+    q_piece <- downloader__ddb_ident(conn, "download_piece")
+    n_t <- length(task_ids)
+    starts <- seq.int(1L, n_t, by = 500L)
+    byte_chunks <- lapply(starts, function(s) {
+        e <- min(s + 499L, n_t)
+        downloader__as_df(downloader__ddb_query(
+            conn,
+            sprintf(
+                "SELECT task_id, SUM(COALESCE(bytes_done, 0)) AS done_bytes FROM %s WHERE %s GROUP BY task_id",
+                q_piece,
+                downloader__sql_in(conn, "task_id", task_ids[s:e])
+            )
+        ))
+    })
+    byte_sums <- downloader__rbind_fill(byte_chunks)
+    b_idx <- if (nrow(byte_sums)) {
+        match(task_ids, byte_sums$task_id)
+    } else {
+        rep(NA_integer_, n_t)
+    }
+    done_vec <- numeric(n_t)
+    b_hit <- !is.na(b_idx)
+    if (any(b_hit)) {
+        done_vec[b_hit] <- as.numeric(byte_sums$done_bytes[b_idx[b_hit]])
+    }
+    done_vec
+}
+# }}}
+
+# Filter a candidate data.frame down to rows with confirmed range support and
+# a positive advertised byte size.
+# downloader_pieces__range_supported {{{
+downloader_pieces__range_supported <- function(candidates) {
+    candidates <- downloader__as_df(candidates)
+    if (!nrow(candidates) || !"range_supported" %in% names(candidates)) {
+        return(candidates[0L, , drop = FALSE])
+    }
+    size <- suppressWarnings(as.numeric(candidates$range_size))
+    candidates[
+        candidates$range_supported %in% TRUE & !is.na(size) & size > 0,
+        ,
+        drop = FALSE
+    ]
+}
+# }}}
+
+# Build the piece schedule data.frame for a task, reusing matching completed
+# piece files on disk when existing piece rows are supplied.
+# downloader_pieces__plan_rows {{{
+downloader_pieces__plan_rows <- function(
+    task_id,
+    candidates,
+    size,
+    piece_size,
+    temp_dir,
+    existing = data.frame(),
+    now = downloader__now()
+) {
+    piece_size <- as.numeric(piece_size)
+    starts <- seq(0, as.numeric(size) - 1, by = piece_size)
+    ends <- pmin(starts + piece_size - 1, as.numeric(size) - 1)
+    counts <- ends - starts + 1
+    piece_dir <- file.path(temp_dir, paste0(task_id, ".pieces"))
+    dir.create(piece_dir, recursive = TRUE, showWarnings = FALSE)
+
+    existing_by_index <- if (nrow(existing)) {
+        stats::setNames(
+            seq_len(nrow(existing)),
+            as.character(existing$piece_index)
+        )
+    } else {
+        integer()
+    }
+    candidate_id <- candidates$candidate_id[
+        ((seq_along(starts) - 1L) %% nrow(candidates)) + 1L
+    ]
+    pieces <- downloader__df(
+        piece_id = vapply(
+            seq_along(starts),
+            function(i) {
+                downloader__hash(task_id, i, starts[[i]], ends[[i]])
+            },
+            character(1L)
+        ),
+        task_id = task_id,
+        piece_index = as.integer(seq_along(starts)),
+        start_byte = as.numeric(starts),
+        end_byte = as.numeric(ends),
+        byte_count = as.numeric(counts),
+        path = file.path(piece_dir, sprintf("%06d.done", seq_along(starts))),
+        status = "pending",
+        candidate_id = candidate_id,
+        attempts = 0L,
+        bytes_done = 0,
+        last_error = NA_character_,
+        created_at = now,
+        updated_at = now,
+        completed_at = as.POSIXct(NA)
+    )
+    if (nrow(existing)) {
+        for (i in seq_len(nrow(pieces))) {
+            old_idx <- existing_by_index[[as.character(pieces$piece_index[[
+                i
+            ]])]]
+            if (is.null(old_idx) || is.na(old_idx)) {
+                next
+            }
+            old <- existing[old_idx, , drop = FALSE]
+            same_range <- identical(
+                as.numeric(old$start_byte[[1L]]),
+                pieces$start_byte[[i]]
+            ) &&
+                identical(
+                    as.numeric(old$end_byte[[1L]]),
+                    pieces$end_byte[[i]]
+                ) &&
+                identical(
+                    as.numeric(old$byte_count[[1L]]),
+                    pieces$byte_count[[i]]
+                )
+            valid_file <- same_range &&
+                file.exists(pieces$path[[i]]) &&
+                identical(
+                    as.numeric(
+                        file.info(pieces$path[[i]], extra_cols = FALSE)$size
+                    ),
+                    pieces$byte_count[[i]]
+                )
+            if (isTRUE(valid_file)) {
+                pieces$status[[i]] <- "done"
+                pieces$attempts[[
+                    i
+                ]] <- suppressWarnings(as.integer(old$attempts[[
+                    1L
+                ]]))
+                if (is.na(pieces$attempts[[i]])) {
+                    pieces$attempts[[i]] <- 0L
+                }
+                pieces$bytes_done[[i]] <- pieces$byte_count[[i]]
+                pieces$completed_at[[i]] <- old$completed_at[[1L]]
+            }
+        }
+    }
+    pieces
+}
+# }}}
+
+# Choose the segmented download mode ("multi" or "single") and candidate subset
+# for a task given range-supported candidates and transfer policy.
+# downloader_pieces__select_segmented {{{
+downloader_pieces__select_segmented <- function(
+    task,
+    supported,
+    transfer_policy,
+    preferred_candidate = NULL
+) {
+    mode <- transfer_policy$range_mode
+    if (identical(mode, "off") || !nrow(supported)) {
+        return(NULL)
+    }
+    checksum <- downloader__one_chr(task$checksum[[1L]])
+    require_checksum <- isTRUE(transfer_policy$require_checksum_for_multisource)
+    same_size <- function(x) {
+        size <- suppressWarnings(as.numeric(x$range_size))
+        all(abs(size - size[[1L]]) < 1)
+    }
+    if (
+        mode %in%
+            c("multi", "auto") &&
+            nrow(supported) >= 2L &&
+            (!require_checksum || !is.na(checksum)) &&
+            same_size(supported)
+    ) {
+        max_sources <- max(1L, as.integer(transfer_policy$max_sources))
+        use <- supported[
+            seq_len(min(max_sources, nrow(supported))),
+            ,
+            drop = FALSE
+        ]
+        return(list(mode_used = "multi", candidates = use))
+    }
+    if (mode %in% c("single", "multi", "auto")) {
+        use <- supported[1L, , drop = FALSE]
+        if (!is.null(preferred_candidate)) {
+            preferred_id <- downloader__one_chr(preferred_candidate$candidate_id[[
+                1L
+            ]])
+            hit <- supported[
+                supported$candidate_id == preferred_id,
+                ,
+                drop = FALSE
+            ]
+            if (nrow(hit)) {
+                use <- hit[1L, , drop = FALSE]
+            } else if (identical(mode, "single")) {
+                return(NULL)
+            }
+        }
+        return(list(mode_used = "single", candidates = use))
+    }
+    NULL
+}
+# }}}
+
+# }}}
+
+# Background job, daemon lifecycle, control queue, and wake socket sub-module {{{
+
+# Select job rows filtered by optional job_id and status.
+# downloader_daemon__select_jobs {{{
+downloader_daemon__select_jobs <- function(conn, job_id = NULL, status = NULL) {
+    downloader_manifest__select_rows(
+        conn,
+        "download_job",
+        in_vals = list(job_id = job_id, status = status),
+        order_by = "created_at, job_id"
+    )
+}
+# }}}
+
+# Select daemon rows filtered by optional daemon_id and status.
+# downloader_daemon__select_daemons {{{
+downloader_daemon__select_daemons <- function(
+    conn,
+    daemon_id = NULL,
+    status = NULL
+) {
+    downloader_manifest__select_rows(
+        conn,
+        "download_daemon",
+        in_vals = list(daemon_id = daemon_id, status = status),
+        order_by = "created_at DESC, daemon_id"
+    )
+}
+# }}}
+
+# Select control queue rows filtered by target type, target ID, and status.
+# downloader_daemon__select_controls {{{
+downloader_daemon__select_controls <- function(
+    conn,
+    target_type = NULL,
+    target_id = NULL,
+    status = "queued"
+) {
+    downloader_manifest__select_rows(
+        conn,
+        "download_control",
+        eq = list(target_type = target_type, target_id = target_id),
+        in_vals = list(status = status),
+        order_by = "created_at, control_id"
+    )
+}
+# }}}
+
+# Stamp updated_at and replace a job row in download_job.
+# downloader_daemon__update_job {{{
+downloader_daemon__update_job <- function(conn, job) {
+    job <- downloader__as_df(job)
+    job$updated_at <- downloader__now()
+    downloader_manifest__replace_rows(conn, "download_job", job, "job_id")
+    invisible(job)
+}
+# }}}
+
+# Stamp updated_at and replace a daemon row in download_daemon.
+# downloader_daemon__update_daemon {{{
+downloader_daemon__update_daemon <- function(conn, daemon) {
+    daemon <- downloader__as_df(daemon)
+    daemon$updated_at <- downloader__now()
+    downloader_manifest__replace_rows(
+        conn,
+        "download_daemon",
+        daemon,
+        "daemon_id"
+    )
+    invisible(daemon)
+}
+# }}}
+
+# Mark one or more control rows handled with a status and message.
+# downloader_daemon__update_control {{{
+downloader_daemon__update_control <- function(
+    conn,
+    control,
+    status = "handled",
+    message = NA_character_
+) {
+    control <- downloader__as_df(control)
+    control$status <- status
+    control$message <- downloader__one_chr(message)
+    control$handled_at <- downloader__now()
+    downloader_manifest__replace_rows(
+        conn,
+        "download_control",
+        control,
+        "control_id"
+    )
+    invisible(control)
+}
+# }}}
+
+# Append a new queued control command targeting a job or daemon.
+# downloader_daemon__append_control {{{
+downloader_daemon__append_control <- function(
+    conn,
+    target_type,
+    target_id,
+    command,
+    message = NA_character_
+) {
+    control <- data.frame(
+        control_id = downloader__id("ctl"),
+        target_type = target_type,
+        target_id = target_id,
+        command = command,
+        status = "queued",
+        message = downloader__one_chr(message),
+        created_at = downloader__now(),
+        handled_at = as.POSIXct(NA),
+        stringsAsFactors = FALSE
+    )
+    downloader_manifest__append_rows(conn, "download_control", control)
+    control
+}
+# }}}
+
+# Consume queued controls for a job or daemon, marking ignored commands handled
+# and returning TRUE if any stop command was queued.
+# downloader_daemon__consume_stop_controls {{{
+downloader_daemon__consume_stop_controls <- function(
+    conn,
+    target_type,
+    target_id
+) {
+    controls <- downloader_daemon__select_controls(
+        conn,
+        target_type = target_type,
+        target_id = target_id,
+        status = "queued"
+    )
+    if (!nrow(controls)) {
+        return(FALSE)
+    }
+    stop_rows <- controls[controls$command %in% "stop", , drop = FALSE]
+    if (!nrow(stop_rows)) {
+        downloader_daemon__update_control(
+            conn,
+            controls,
+            status = "handled",
+            message = "ignored"
+        )
+        return(FALSE)
+    }
+    downloader_daemon__update_control(
+        conn,
+        stop_rows,
+        status = "handled",
+        message = "stop requested"
+    )
+    TRUE
+}
+# }}}
+
+# Return the currently alive starting or running daemon row, or a 0-row frame.
+# downloader_daemon__active_daemon {{{
+downloader_daemon__active_daemon <- function(conn) {
+    daemons <- downloader_daemon__select_daemons(
+        conn,
+        status = c("starting", "running")
+    )
+    if (!nrow(daemons)) {
+        return(daemons)
+    }
+    alive <- vapply(daemons$pid, downloader__pid_alive, logical(1L))
+    # A starting daemon may not have written its PID yet.
+    alive <- alive | (daemons$status %in% "starting" & is.na(daemons$pid))
+    daemons[alive, , drop = FALSE][1L, , drop = FALSE]
+}
+# }}}
+
+# Return the oldest queued daemon-mode job waiting to execute, or a 0-row frame.
+# downloader_daemon__next_job {{{
+downloader_daemon__next_job <- function(conn) {
+    jobs <- downloader_daemon__select_jobs(conn, status = "queued")
+    if (nrow(jobs) && "mode" %in% names(jobs)) {
+        jobs <- jobs[jobs$mode %in% "daemon", , drop = FALSE]
+    }
+    if (!nrow(jobs)) {
+        return(jobs)
+    }
+    if ("created_at" %in% names(jobs)) {
+        jobs <- jobs[order(jobs$created_at), , drop = FALSE]
+    }
+    jobs[1L, , drop = FALSE]
+}
+# }}}
+
+# Record a daemon heartbeat and mark the daemon row running with current PID.
+# downloader_daemon__heartbeat {{{
+downloader_daemon__heartbeat <- function(conn, daemon_id) {
+    daemon <- downloader_daemon__select_daemons(conn, daemon_id = daemon_id)
+    if (!nrow(daemon)) {
+        return(invisible(daemon))
+    }
+    now <- downloader__now()
+    daemon$status <- "running"
+    daemon$pid <- as.integer(Sys.getpid())
+    daemon$hostname <- downloader__hostname()
+    if (is.na(daemon$started_at[[1L]])) {
+        daemon$started_at <- now
+    }
+    daemon$heartbeat_at <- now
+    daemon$updated_at <- now
+    daemon$error <- NA_character_
+    downloader_manifest__replace_rows(
+        conn,
+        "download_daemon",
+        daemon,
+        "daemon_id"
+    )
+    invisible(daemon)
+}
+# }}}
+
+# Mark a daemon row stopped or errored with stopped_at and heartbeat timestamps.
+# downloader_daemon__mark_stopped {{{
+downloader_daemon__mark_stopped <- function(
+    conn,
+    daemon_id,
+    status = "stopped",
+    error = NA_character_
+) {
+    daemon <- downloader_daemon__select_daemons(conn, daemon_id = daemon_id)
+    if (!nrow(daemon)) {
+        return(invisible(daemon))
+    }
+    now <- downloader__now()
+    daemon$status <- status
+    daemon$stopped_at <- now
+    daemon$heartbeat_at <- now
+    daemon$updated_at <- now
+    daemon$error <- downloader__one_chr(error)
+    downloader_manifest__replace_rows(
+        conn,
+        "download_daemon",
+        daemon,
+        "daemon_id"
+    )
+    invisible(daemon)
+}
+# }}}
+
+# Send one authenticated wake or control command over the daemon loopback socket.
+# downloader_daemon__wake_once {{{
+downloader_daemon__wake_once <- function(
+    daemon,
+    command = "wake",
+    id = NA_character_
+) {
+    con <- tryCatch(
+        socketConnection(
+            "127.0.0.1",
+            port = as.integer(daemon$port[[1L]]),
+            blocking = TRUE,
+            open = "r+",
+            timeout = 2
+        ),
+        error = function(e) NULL
+    )
+    if (is.null(con)) {
+        return(FALSE)
+    }
+    on.exit(close(con), add = TRUE)
+    writeLines(
+        paste(daemon$token[[1L]], command, downloader__one_chr(id)),
+        con
+    )
+    flush(con)
+    ack <- tryCatch(
+        readLines(con, n = 1L, warn = FALSE),
+        error = function(e) character()
+    )
+    length(ack) && identical(ack[[1L]], "OK")
+}
+# }}}
+
+# Wait for one loopback wake connection on a daemon server socket, authenticate
+# its token, dispatch stop requests via on_stop, and reply OK/ERR.
+# downloader_daemon__accept_wake {{{
+downloader_daemon__accept_wake <- function(
+    server,
+    daemon,
+    on_stop,
+    timeout = 1
+) {
+    ready <- tryCatch(
+        socketSelect(list(server), timeout = timeout),
+        error = function(e) FALSE
+    )
+    if (!isTRUE(ready[[1L]])) {
+        return(invisible(FALSE))
+    }
+    con <- tryCatch(
+        socketAccept(server, blocking = TRUE, open = "r+"),
+        error = function(e) NULL
+    )
+    if (is.null(con)) {
+        return(invisible(FALSE))
+    }
+    on.exit(close(con), add = TRUE)
+    line <- tryCatch(
+        readLines(con, n = 1L, warn = FALSE),
+        error = function(e) character()
+    )
+    parts <- strsplit(
+        if (length(line)) line[[1L]] else "",
+        "[[:space:]]+"
+    )[[1L]]
+    token <- if (length(parts) >= 1L) parts[[1L]] else ""
+    command <- if (length(parts) >= 2L) parts[[2L]] else ""
+    target_id <- if (length(parts) >= 3L) parts[[3L]] else NA_character_
+    if (!identical(token, daemon$token[[1L]])) {
+        writeLines("ERR", con)
+        flush(con)
+        return(invisible(FALSE))
+    }
+    if (identical(command, "stop-daemon")) {
+        on_stop(target_id)
+    }
+    writeLines("OK", con)
+    flush(con)
+    invisible(TRUE)
+}
+# }}}
+
+# }}}
+
 # Downloader
 #' General Purpose File Downloader
 #'
@@ -6173,29 +7793,19 @@ Downloader <- R6::R6Class(
         # manifest config
         # read_manifest_config {{{
         read_manifest_config = function() {
-            if (is.null(private$manifest_conn)) {
-                return(NULL)
-            }
-            rows <- tryCatch(
-                private$read_table("download_config"),
-                error = function(e) data.frame()
+            downloader_manifest__read_config(
+                private$manifest_conn,
+                manifest_path = private$manifest_path
             )
-            if (!nrow(rows) || !"config_id" %in% names(rows)) {
-                return(NULL)
-            }
-            rows <- rows[rows$config_id == "default", , drop = FALSE]
-            downloader__config_unflatten(rows, manifest = private$manifest_path)
         },
         # }}}
 
         # write_manifest_config {{{
         write_manifest_config = function() {
-            private$replace_rows(
-                "download_config",
-                downloader__config_flatten(private$config_payload()),
-                "config_id"
+            downloader_manifest__write_config(
+                private$manifest_conn,
+                private$config_payload()
             )
-            invisible(private$config_payload())
         },
         # }}}
         # with_manifest_lock {{{
@@ -6299,293 +7909,64 @@ Downloader <- R6::R6Class(
 
         # init_manifest_schema {{{
         init_manifest_schema = function() {
-            ddls <- c(
-                "CREATE TABLE IF NOT EXISTS download_config (
-                    config_id VARCHAR PRIMARY KEY, schema_version VARCHAR,
-                    dest VARCHAR, temp VARCHAR, retries INTEGER, timeout INTEGER,
-                    ssl_verifypeer BOOLEAN, proxy VARCHAR,
-                    connect_timeout INTEGER, useragent VARCHAR,
-                    cleanup BOOLEAN, n_workers INTEGER,
-                    node_cooldown_after_failures INTEGER, node_cooldown_seconds INTEGER,
-                    node_history_ttl_seconds INTEGER, node_min_attempts INTEGER,
-                    transfer_chunk_size DOUBLE, transfer_bandwidth_limit DOUBLE,
-                    transfer_low_speed_limit DOUBLE, transfer_low_speed_time DOUBLE,
-                    transfer_range_mode VARCHAR, transfer_piece_size INTEGER,
-                    transfer_piece_concurrency INTEGER, transfer_max_sources INTEGER,
-                    transfer_require_checksum_for_multisource BOOLEAN,
-                    transfer_range_check_timeout INTEGER,
-                    resource_host_concurrency INTEGER, resource_disk_preflight BOOLEAN,
-                    resource_min_free_space DOUBLE, updated_at TIMESTAMP
-                )",
-                "CREATE TABLE IF NOT EXISTS download_session (
-                    session_id VARCHAR PRIMARY KEY, label VARCHAR, status VARCHAR,
-                    created_at TIMESTAMP, updated_at TIMESTAMP, completed_at TIMESTAMP
-                )",
-                "CREATE TABLE IF NOT EXISTS download_task (
-                    task_id VARCHAR PRIMARY KEY, session_id VARCHAR,
-                    logical_file_id VARCHAR, file_key VARCHAR, esgf_id VARCHAR,
-                    dataset_id VARCHAR, filename VARCHAR, subdir VARCHAR,
-                    target_path VARCHAR, checksum VARCHAR, checksum_type VARCHAR,
-                    size DOUBLE, status VARCHAR, attempts INTEGER,
-                    bytes_done DOUBLE, speed_bps DOUBLE, eta_seconds DOUBLE,
-                    progress_updated_at TIMESTAMP, current_url VARCHAR,
-                    job_id VARCHAR, owner_id VARCHAR, lease_until TIMESTAMP,
-                    heartbeat_at TIMESTAMP, selected_url VARCHAR, data_node VARCHAR,
-                    last_error VARCHAR, created_at TIMESTAMP, updated_at TIMESTAMP,
-                    completed_at TIMESTAMP
-                )",
-                "CREATE TABLE IF NOT EXISTS download_candidate (
-                    candidate_id VARCHAR PRIMARY KEY, task_id VARCHAR, url VARCHAR,
-                    service VARCHAR, data_node VARCHAR, priority INTEGER,
-                    check_latency DOUBLE, check_throughput DOUBLE,
-                    range_supported BOOLEAN, range_size DOUBLE,
-                    range_etag VARCHAR, range_last_modified VARCHAR,
-                    range_final_url VARCHAR, range_check_error VARCHAR,
-                    range_checked_at TIMESTAMP, failed_count INTEGER,
-                    last_error VARCHAR, created_at TIMESTAMP, updated_at TIMESTAMP
-                )",
-                "CREATE TABLE IF NOT EXISTS download_piece (
-                    piece_id VARCHAR PRIMARY KEY, task_id VARCHAR, piece_index INTEGER,
-                    start_byte DOUBLE, end_byte DOUBLE, byte_count DOUBLE,
-                    path VARCHAR, status VARCHAR, candidate_id VARCHAR,
-                    attempts INTEGER, bytes_done DOUBLE, last_error VARCHAR,
-                    created_at TIMESTAMP, updated_at TIMESTAMP, completed_at TIMESTAMP
-                )",
-                "CREATE TABLE IF NOT EXISTS download_event (
-                    event_id VARCHAR PRIMARY KEY, job_id VARCHAR, session_id VARCHAR,
-                    task_id VARCHAR, event VARCHAR, message VARCHAR, created_at TIMESTAMP
-                )",
-                "CREATE TABLE IF NOT EXISTS download_job (
-                    job_id VARCHAR PRIMARY KEY, session_id VARCHAR, status VARCHAR,
-                    mode VARCHAR, pid INTEGER, hostname VARCHAR, store_path VARCHAR,
-                    log_path VARCHAR, overwrite BOOLEAN, resume BOOLEAN,
-                    bytes_done DOUBLE, bytes_total DOUBLE, speed_bps DOUBLE,
-                    active_task_count INTEGER, progress_updated_at TIMESTAMP,
-                    started_at TIMESTAMP, heartbeat_at TIMESTAMP, completed_at TIMESTAMP,
-                    exit_code INTEGER, error VARCHAR, created_at TIMESTAMP,
-                    updated_at TIMESTAMP
-                )",
-                "CREATE TABLE IF NOT EXISTS download_daemon (
-                    daemon_id VARCHAR PRIMARY KEY, status VARCHAR, pid INTEGER,
-                    hostname VARCHAR, port INTEGER, token VARCHAR,
-                    heartbeat_interval DOUBLE, started_at TIMESTAMP,
-                    heartbeat_at TIMESTAMP, stopped_at TIMESTAMP, log_path VARCHAR,
-                    error VARCHAR, created_at TIMESTAMP, updated_at TIMESTAMP
-                )",
-                "CREATE TABLE IF NOT EXISTS download_control (
-                    control_id VARCHAR PRIMARY KEY, target_type VARCHAR,
-                    target_id VARCHAR, command VARCHAR, status VARCHAR,
-                    message VARCHAR, created_at TIMESTAMP, handled_at TIMESTAMP
-                )",
-                "CREATE TABLE IF NOT EXISTS download_node (
-                    node_id VARCHAR PRIMARY KEY, data_node VARCHAR, service VARCHAR,
-                    success_count INTEGER, failure_count INTEGER, bytes_done DOUBLE,
-                    avg_latency DOUBLE, avg_throughput DOUBLE,
-                    check_success_count INTEGER, check_failure_count INTEGER,
-                    last_success_at TIMESTAMP, last_failure_at TIMESTAMP,
-                    last_check_at TIMESTAMP, cooldown_until TIMESTAMP,
-                    updated_at TIMESTAMP
-                )",
-                "CREATE TABLE IF NOT EXISTS download_meta (
-                    key VARCHAR PRIMARY KEY, value VARCHAR, updated_at TIMESTAMP
-                )"
-            )
-            for (sql in ddls) {
-                private$exec_manifest(sql)
-            }
-            private$migrate_manifest_schema()
-            invisible(NULL)
+            downloader_manifest__init_schema(private$manifest_conn)
         },
         # }}}
 
         # migrate_manifest_schema {{{
         migrate_manifest_schema = function() {
-            current <- private$manifest_schema_version()
-            private$migrate_manifest_schema_to_1(current)
-            private$set_manifest_schema_version(DOWNLOADER_SCHEMA_VERSION)
-            invisible(NULL)
+            downloader_manifest__migrate_schema(private$manifest_conn)
         },
         # }}}
 
         # manifest_schema_version {{{
         manifest_schema_version = function() {
-            meta <- tryCatch(
-                private$read_table("download_meta"),
-                error = function(e) data.frame()
-            )
-            if (!nrow(meta)) {
-                return(NA_character_)
-            }
-            row <- meta[meta[["key"]] == "schema_version", , drop = FALSE]
-            if (!nrow(row)) {
-                return(NA_character_)
-            }
-            version <- as.character(row$value[[1L]])
-            if (is.na(version) || !nzchar(version)) NA_character_ else version
+            downloader_manifest__schema_version(private$manifest_conn)
         },
         # }}}
 
         # set_manifest_schema_version {{{
         set_manifest_schema_version = function(version) {
-            private$replace_rows(
-                "download_meta",
-                data.frame(
-                    key = "schema_version",
-                    value = version,
-                    updated_at = downloader__now(),
-                    stringsAsFactors = FALSE
-                ),
-                "key"
+            downloader_manifest__set_schema_version(
+                private$manifest_conn,
+                version
             )
-            invisible(NULL)
         },
         # }}}
 
         # migrate_manifest_schema_to_1 {{{
         migrate_manifest_schema_to_1 = function(current) {
-            if (!is.na(current)) {
-                cmp <- tryCatch(
-                    utils::compareVersion(current, DOWNLOADER_SCHEMA_VERSION),
-                    error = function(e) -1L
-                )
-                if (cmp > 0L) {
-                    cli::cli_abort(
-                        "Downloader manifest schema version {.val {current}} is newer than this package supports ({.val {DOWNLOADER_SCHEMA_VERSION}})."
-                    )
-                }
-            }
-            additions <- list(
-                download_node = c(
-                    "avg_throughput DOUBLE",
-                    "check_success_count INTEGER",
-                    "check_failure_count INTEGER",
-                    "last_check_at TIMESTAMP",
-                    "cooldown_until TIMESTAMP"
-                ),
-                download_config = c(
-                    "schema_version VARCHAR",
-                    "dest VARCHAR",
-                    "temp VARCHAR",
-                    "retries INTEGER",
-                    "timeout INTEGER",
-                    "ssl_verifypeer BOOLEAN",
-                    "proxy VARCHAR",
-                    "connect_timeout INTEGER",
-                    "useragent VARCHAR",
-                    "cleanup BOOLEAN",
-                    "n_workers INTEGER",
-                    "node_cooldown_after_failures INTEGER",
-                    "node_cooldown_seconds INTEGER",
-                    "node_history_ttl_seconds INTEGER",
-                    "node_min_attempts INTEGER",
-                    "transfer_chunk_size DOUBLE",
-                    "transfer_bandwidth_limit DOUBLE",
-                    "transfer_low_speed_limit DOUBLE",
-                    "transfer_low_speed_time DOUBLE",
-                    "transfer_range_mode VARCHAR",
-                    "transfer_piece_size INTEGER",
-                    "transfer_piece_concurrency INTEGER",
-                    "transfer_max_sources INTEGER",
-                    "transfer_require_checksum_for_multisource BOOLEAN",
-                    "transfer_range_check_timeout INTEGER",
-                    "resource_host_concurrency INTEGER",
-                    "resource_disk_preflight BOOLEAN",
-                    "resource_min_free_space DOUBLE",
-                    "updated_at TIMESTAMP"
-                ),
-                download_task = c(
-                    "speed_bps DOUBLE",
-                    "eta_seconds DOUBLE",
-                    "progress_updated_at TIMESTAMP",
-                    "current_url VARCHAR",
-                    "job_id VARCHAR",
-                    "owner_id VARCHAR",
-                    "lease_until TIMESTAMP",
-                    "heartbeat_at TIMESTAMP"
-                ),
-                download_event = "job_id VARCHAR",
-                download_job = c(
-                    "mode VARCHAR",
-                    "store_path VARCHAR",
-                    "overwrite BOOLEAN",
-                    "resume BOOLEAN",
-                    "bytes_done DOUBLE",
-                    "bytes_total DOUBLE",
-                    "speed_bps DOUBLE",
-                    "active_task_count INTEGER",
-                    "progress_updated_at TIMESTAMP"
-                ),
-                download_candidate = c(
-                    "check_latency DOUBLE",
-                    "check_throughput DOUBLE",
-                    "range_supported BOOLEAN",
-                    "range_size DOUBLE",
-                    "range_etag VARCHAR",
-                    "range_last_modified VARCHAR",
-                    "range_final_url VARCHAR",
-                    "range_check_error VARCHAR",
-                    "range_checked_at TIMESTAMP"
-                )
+            downloader_manifest__migrate_schema_to_1(
+                private$manifest_conn,
+                current
             )
-            for (tbl in names(additions)) {
-                for (col in additions[[tbl]]) {
-                    private$exec_manifest(sprintf(
-                        "ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s",
-                        tbl,
-                        col
-                    ))
-                }
-            }
-            invisible(NULL)
         },
         # }}}
 
         # append_rows {{{
         append_rows = function(table, rows) {
-            if (!nrow(rows)) {
-                return(invisible(rows))
-            }
-            downloader__ddb_append_table(
+            downloader_manifest__append_rows(
                 private$manifest_conn,
                 table,
-                as.data.frame(rows)
+                rows
             )
-            invisible(rows)
         },
         # }}}
 
-        # Replace the entire set atomically. If a source worker is retired
-        # between the delete and append, its prior task still owns the partial bytes.
         # replace_rows {{{
         replace_rows = function(table, rows, key) {
-            if (!nrow(rows)) {
-                return(invisible(rows))
-            }
-            conn <- private$manifest_conn
-            downloader__ddb_exec(conn, "BEGIN TRANSACTION")
-            committed <- FALSE
-            on.exit(
-                if (!committed) downloader__ddb_exec(conn, "ROLLBACK"),
-                add = TRUE
-            )
-            downloader__ddb_delete_by_key(conn, table, key, rows[[key]])
-            downloader__ddb_append_table(
+            downloader_manifest__replace_rows(
                 private$manifest_conn,
                 table,
-                as.data.frame(rows)
+                rows,
+                key
             )
-            downloader__ddb_exec(conn, "COMMIT")
-            committed <- TRUE
-            invisible(rows)
         },
         # }}}
 
         # read_table {{{
         read_table = function(table) {
-            downloader__as_df(downloader__ddb_read_table(
-                private$manifest_conn,
-                table
-            ))
+            downloader_manifest__read_table(private$manifest_conn, table)
         },
         # }}}
 
@@ -6596,33 +7977,32 @@ Downloader <- R6::R6Class(
             in_vals = list(),
             order_by = NULL
         ) {
-            downloader__select_in_chunks(
-                conn = private$manifest_conn,
+            downloader_manifest__select_rows(
+                private$manifest_conn,
                 table = table,
                 eq = eq,
                 in_vals = in_vals,
-                order_by = order_by,
-                chunk_size = 500L
+                order_by = order_by
             )
         },
         # }}}
 
         # select_jobs {{{
         select_jobs = function(job_id = NULL, status = NULL) {
-            private$select_rows(
-                "download_job",
-                in_vals = list(job_id = job_id, status = status),
-                order_by = "created_at, job_id"
+            downloader_daemon__select_jobs(
+                private$manifest_conn,
+                job_id = job_id,
+                status = status
             )
         },
         # }}}
 
         # select_daemons {{{
         select_daemons = function(daemon_id = NULL, status = NULL) {
-            private$select_rows(
-                "download_daemon",
-                in_vals = list(daemon_id = daemon_id, status = status),
-                order_by = "created_at DESC, daemon_id"
+            downloader_daemon__select_daemons(
+                private$manifest_conn,
+                daemon_id = daemon_id,
+                status = status
             )
         },
         # }}}
@@ -6633,11 +8013,11 @@ Downloader <- R6::R6Class(
             target_id = NULL,
             status = "queued"
         ) {
-            private$select_rows(
-                "download_control",
-                eq = list(target_type = target_type, target_id = target_id),
-                in_vals = list(status = status),
-                order_by = "created_at, control_id"
+            downloader_daemon__select_controls(
+                private$manifest_conn,
+                target_type = target_type,
+                target_id = target_id,
+                status = status
             )
         },
         # }}}
@@ -6645,10 +8025,7 @@ Downloader <- R6::R6Class(
         # update_job {{{
         update_job = function(job) {
             private$with_manifest_lock({
-                job <- downloader__as_df(job)
-                job$updated_at <- downloader__now()
-                private$replace_rows("download_job", job, "job_id")
-                invisible(job)
+                downloader_daemon__update_job(private$manifest_conn, job)
             })
         },
         # }}}
@@ -6656,10 +8033,7 @@ Downloader <- R6::R6Class(
         # update_daemon {{{
         update_daemon = function(daemon) {
             private$with_manifest_lock({
-                daemon <- downloader__as_df(daemon)
-                daemon$updated_at <- downloader__now()
-                private$replace_rows("download_daemon", daemon, "daemon_id")
-                invisible(daemon)
+                downloader_daemon__update_daemon(private$manifest_conn, daemon)
             })
         },
         # }}}
@@ -6671,12 +8045,12 @@ Downloader <- R6::R6Class(
             message = NA_character_
         ) {
             private$with_manifest_lock({
-                control <- downloader__as_df(control)
-                control$status <- status
-                control$message <- downloader__one_chr(message)
-                control$handled_at <- downloader__now()
-                private$replace_rows("download_control", control, "control_id")
-                invisible(control)
+                downloader_daemon__update_control(
+                    private$manifest_conn,
+                    control,
+                    status = status,
+                    message = message
+                )
             })
         },
         # }}}
@@ -6689,19 +8063,13 @@ Downloader <- R6::R6Class(
             message = NA_character_
         ) {
             private$with_manifest_lock({
-                control <- data.frame(
-                    control_id = downloader__id("ctl"),
+                downloader_daemon__append_control(
+                    private$manifest_conn,
                     target_type = target_type,
                     target_id = target_id,
                     command = command,
-                    status = "queued",
-                    message = downloader__one_chr(message),
-                    created_at = downloader__now(),
-                    handled_at = as.POSIXct(NA),
-                    stringsAsFactors = FALSE
+                    message = message
                 )
-                private$append_rows("download_control", control)
-                control
             })
         },
         # }}}
@@ -6810,32 +8178,14 @@ Downloader <- R6::R6Class(
                 if (!nrow(daemon)) {
                     return(FALSE)
                 }
-                con <- tryCatch(
-                    socketConnection(
-                        "127.0.0.1",
-                        port = as.integer(daemon$port[[1L]]),
-                        blocking = TRUE,
-                        open = "r+",
-                        timeout = 2
-                    ),
-                    error = function(e) NULL
-                )
-                if (!is.null(con)) {
-                    on.exit(close(con), add = TRUE)
-                    writeLines(
-                        paste(
-                            daemon$token[[1L]],
-                            command,
-                            downloader__one_chr(id)
-                        ),
-                        con
+                if (
+                    downloader_daemon__wake_once(
+                        daemon,
+                        command = command,
+                        id = id
                     )
-                    flush(con)
-                    ack <- tryCatch(
-                        readLines(con, n = 1L, warn = FALSE),
-                        error = function(e) character()
-                    )
-                    return(length(ack) && identical(ack[[1L]], "OK"))
+                ) {
+                    return(TRUE)
                 }
                 if (attempt < attempts) {
                     Sys.sleep(interval)
@@ -6847,15 +8197,7 @@ Downloader <- R6::R6Class(
 
         # active_daemon {{{
         active_daemon = function() {
-            daemons <- private$select_daemons(status = c("starting", "running"))
-            if (!nrow(daemons)) {
-                return(daemons)
-            }
-            alive <- vapply(daemons$pid, downloader__pid_alive, logical(1L))
-            # A starting daemon may not have written its PID yet.
-            alive <- alive |
-                (daemons$status %in% "starting" & is.na(daemons$pid))
-            daemons[alive, , drop = FALSE][1L, , drop = FALSE]
+            downloader_daemon__active_daemon(private$manifest_conn)
         },
         # }}}
 
@@ -6921,33 +8263,13 @@ Downloader <- R6::R6Class(
 
         # handle_job_controls {{{
         handle_job_controls = function(job_id) {
-            controls <- private$select_controls(
-                target_type = "job",
-                target_id = job_id,
-                status = "queued"
-            )
-            if (!nrow(controls)) {
-                return(FALSE)
-            }
-            stop_rows <- controls[controls$command %in% "stop", , drop = FALSE]
-            if (!nrow(stop_rows)) {
-                for (i in seq_len(nrow(controls))) {
-                    private$update_control(
-                        controls[i, , drop = FALSE],
-                        status = "handled",
-                        message = "ignored"
-                    )
-                }
-                return(FALSE)
-            }
-            for (i in seq_len(nrow(stop_rows))) {
-                private$update_control(
-                    stop_rows[i, , drop = FALSE],
-                    status = "handled",
-                    message = "stop requested"
+            private$with_manifest_lock({
+                downloader_daemon__consume_stop_controls(
+                    private$manifest_conn,
+                    target_type = "job",
+                    target_id = job_id
                 )
-            }
-            TRUE
+            })
         },
         # }}}
 
@@ -7100,71 +8422,26 @@ Downloader <- R6::R6Class(
 
         # daemon_stop_requested {{{
         daemon_stop_requested = function(daemon_id) {
-            controls <- private$select_controls(
-                target_type = "daemon",
-                target_id = daemon_id,
-                status = "queued"
-            )
-            if (!nrow(controls)) {
-                return(FALSE)
-            }
-            stop_rows <- controls[controls$command %in% "stop", , drop = FALSE]
-            if (!nrow(stop_rows)) {
-                for (i in seq_len(nrow(controls))) {
-                    private$update_control(
-                        controls[i, , drop = FALSE],
-                        status = "handled",
-                        message = "ignored"
-                    )
-                }
-                return(FALSE)
-            }
-            for (i in seq_len(nrow(stop_rows))) {
-                private$update_control(
-                    stop_rows[i, , drop = FALSE],
-                    status = "handled",
-                    message = "stop requested"
+            private$with_manifest_lock({
+                downloader_daemon__consume_stop_controls(
+                    private$manifest_conn,
+                    target_type = "daemon",
+                    target_id = daemon_id
                 )
-            }
-            TRUE
+            })
         },
         # }}}
 
         # daemon_next_job {{{
         daemon_next_job = function() {
-            jobs <- private$select_jobs(status = "queued")
-            if (nrow(jobs) && "mode" %in% names(jobs)) {
-                jobs <- jobs[jobs$mode %in% "daemon", , drop = FALSE]
-            }
-            if (!nrow(jobs)) {
-                return(jobs)
-            }
-            if ("created_at" %in% names(jobs)) {
-                jobs <- jobs[order(jobs$created_at), , drop = FALSE]
-            }
-            jobs[1L, , drop = FALSE]
+            downloader_daemon__next_job(private$manifest_conn)
         },
         # }}}
 
         # daemon_heartbeat {{{
         daemon_heartbeat = function(daemon_id) {
             private$with_manifest_lock({
-                daemon <- private$select_daemons(daemon_id = daemon_id)
-                if (!nrow(daemon)) {
-                    return(invisible(daemon))
-                }
-                now <- downloader__now()
-                daemon$status <- "running"
-                daemon$pid <- as.integer(Sys.getpid())
-                daemon$hostname <- downloader__hostname()
-                if (is.na(daemon$started_at[[1L]])) {
-                    daemon$started_at <- now
-                }
-                daemon$heartbeat_at <- now
-                daemon$updated_at <- now
-                daemon$error <- NA_character_
-                private$replace_rows("download_daemon", daemon, "daemon_id")
-                invisible(daemon)
+                downloader_daemon__heartbeat(private$manifest_conn, daemon_id)
             })
         },
         # }}}
@@ -7176,66 +8453,31 @@ Downloader <- R6::R6Class(
             error = NA_character_
         ) {
             private$with_manifest_lock({
-                daemon <- private$select_daemons(daemon_id = daemon_id)
-                if (!nrow(daemon)) {
-                    return(invisible(daemon))
-                }
-                now <- downloader__now()
-                daemon$status <- status
-                daemon$stopped_at <- now
-                daemon$heartbeat_at <- now
-                daemon$updated_at <- now
-                daemon$error <- downloader__one_chr(error)
-                private$replace_rows("download_daemon", daemon, "daemon_id")
-                invisible(daemon)
+                downloader_daemon__mark_stopped(
+                    private$manifest_conn,
+                    daemon_id,
+                    status = status,
+                    error = error
+                )
             })
         },
         # }}}
 
         # daemon_accept_wake {{{
         daemon_accept_wake = function(server, daemon, timeout = 1) {
-            ready <- tryCatch(
-                socketSelect(list(server), timeout = timeout),
-                error = function(e) FALSE
+            downloader_daemon__accept_wake(
+                server = server,
+                daemon = daemon,
+                on_stop = function(target_id) {
+                    private$append_control(
+                        "daemon",
+                        daemon$daemon_id[[1L]],
+                        "stop",
+                        target_id
+                    )
+                },
+                timeout = timeout
             )
-            if (!isTRUE(ready[[1L]])) {
-                return(invisible(FALSE))
-            }
-            con <- tryCatch(
-                socketAccept(server, blocking = TRUE, open = "r+"),
-                error = function(e) NULL
-            )
-            if (is.null(con)) {
-                return(invisible(FALSE))
-            }
-            on.exit(close(con), add = TRUE)
-            line <- tryCatch(
-                readLines(con, n = 1L, warn = FALSE),
-                error = function(e) character()
-            )
-            parts <- strsplit(
-                if (length(line)) line[[1L]] else "",
-                "[[:space:]]+"
-            )[[1L]]
-            token <- if (length(parts) >= 1L) parts[[1L]] else ""
-            command <- if (length(parts) >= 2L) parts[[2L]] else ""
-            target_id <- if (length(parts) >= 3L) parts[[3L]] else NA_character_
-            if (!identical(token, daemon$token[[1L]])) {
-                writeLines("ERR", con)
-                flush(con)
-                return(invisible(FALSE))
-            }
-            if (identical(command, "stop-daemon")) {
-                private$append_control(
-                    "daemon",
-                    daemon$daemon_id[[1L]],
-                    "stop",
-                    target_id
-                )
-            }
-            writeLines("OK", con)
-            flush(con)
-            invisible(TRUE)
         },
         # }}}
 
@@ -8390,56 +9632,7 @@ Downloader <- R6::R6Class(
 
         # load_node_row {{{
         load_node_row = function(entry, now) {
-            data_node <- downloader__one_chr(entry$data_node[[1L]])
-            if (is.na(data_node)) {
-                data_node <- downloader__url_host(entry$url[[1L]])
-            }
-            if (is.na(data_node)) {
-                return(NULL)
-            }
-            service <- downloader__one_chr(entry$service[[1L]])
-            if (is.na(service)) {
-                service <- "HTTPServer"
-            }
-            node_id <- downloader__hash(service, data_node)
-            nodes <- private$read_table("download_node")
-            row <- nodes[nodes[["node_id"]] == node_id, , drop = FALSE]
-            if (!nrow(row)) {
-                row <- downloader__df(
-                    node_id = node_id,
-                    data_node = data_node,
-                    service = service,
-                    success_count = 0L,
-                    failure_count = 0L,
-                    bytes_done = 0,
-                    avg_latency = NA_real_,
-                    avg_throughput = NA_real_,
-                    check_success_count = 0L,
-                    check_failure_count = 0L,
-                    last_success_at = as.POSIXct(NA),
-                    last_failure_at = as.POSIXct(NA),
-                    last_check_at = as.POSIXct(NA),
-                    cooldown_until = as.POSIXct(NA),
-                    updated_at = now
-                )
-            }
-            for (col in c("check_success_count", "check_failure_count")) {
-                if (
-                    !col %in% names(row) ||
-                        is.na(suppressWarnings(as.integer(row[[col]][[1L]])))
-                ) {
-                    row[[col]] <- 0L
-                }
-            }
-            if (!"avg_throughput" %in% names(row)) {
-                row$avg_throughput <- NA_real_
-            }
-            for (col in c("last_check_at", "cooldown_until")) {
-                if (!col %in% names(row)) {
-                    row[[col]] <- as.POSIXct(NA)
-                }
-            }
-            row
+            downloader_node__load_row(private$manifest_conn, entry, now)
         },
         # }}}
 
@@ -8451,133 +9644,15 @@ Downloader <- R6::R6Class(
             bytes_done = 0,
             elapsed_seconds = NA_real_
         ) {
-            mode <- match.arg(mode)
-            entry <- downloader__as_df(entry)
-            now <- downloader__now()
-            row <- private$load_node_row(entry, now)
-            if (is.null(row)) {
-                return(invisible(NULL))
-            }
-            prev_transfer_ok <- downloader__int0(row$success_count)
-            prev_check_ok <- downloader__int0(row$check_success_count)
-            if (isTRUE(ok)) {
-                if (mode == "transfer") {
-                    prev_bytes <- suppressWarnings(as.numeric(row$bytes_done[[
-                        1L
-                    ]]))
-                    row$success_count <- prev_transfer_ok + 1L
-                    row$bytes_done <- (if (is.na(prev_bytes)) {
-                        0
-                    } else {
-                        prev_bytes
-                    }) +
-                        bytes_done
-                    row$last_success_at <- now
-                    row$cooldown_until <- as.POSIXct(NA)
-                    latency <- if (
-                        is.numeric(elapsed_seconds) &&
-                            length(elapsed_seconds) == 1L &&
-                            is.finite(elapsed_seconds) &&
-                            elapsed_seconds >= 0
-                    ) {
-                        as.numeric(elapsed_seconds)
-                    } else {
-                        NA_real_
-                    }
-                    throughput <- if (
-                        !is.na(latency) &&
-                            latency > 0 &&
-                            is.numeric(bytes_done) &&
-                            length(bytes_done) == 1L &&
-                            is.finite(bytes_done) &&
-                            bytes_done > 0
-                    ) {
-                        as.numeric(bytes_done) / latency
-                    } else {
-                        NA_real_
-                    }
-                } else {
-                    row$check_success_count <- prev_check_ok + 1L
-                    latency <- if ("check_latency" %in% names(entry)) {
-                        suppressWarnings(as.numeric(entry$check_latency[[1L]]))
-                    } else {
-                        NA_real_
-                    }
-                    throughput <- if ("check_throughput" %in% names(entry)) {
-                        suppressWarnings(as.numeric(entry$check_throughput[[
-                            1L
-                        ]]))
-                    } else {
-                        NA_real_
-                    }
-                }
-                if (!is.na(latency) && is.finite(latency)) {
-                    prev_latency <- suppressWarnings(as.numeric(row$avg_latency[[
-                        1L
-                    ]]))
-                    prev_latency_n <- prev_transfer_ok + prev_check_ok
-                    row$avg_latency <- if (
-                        is.na(prev_latency) || prev_latency_n <= 0L
-                    ) {
-                        latency
-                    } else {
-                        ((prev_latency * prev_latency_n) + latency) /
-                            (prev_latency_n + 1L)
-                    }
-                }
-                if (
-                    !is.na(throughput) &&
-                        is.finite(throughput) &&
-                        throughput > 0
-                ) {
-                    prev_tp <- suppressWarnings(as.numeric(row$avg_throughput[[
-                        1L
-                    ]]))
-                    prev_tp_n <- if (mode == "transfer") {
-                        prev_transfer_ok
-                    } else {
-                        prev_transfer_ok + prev_check_ok
-                    }
-                    row$avg_throughput <- if (
-                        is.na(prev_tp) || prev_tp_n <= 0L
-                    ) {
-                        throughput
-                    } else {
-                        ((prev_tp * prev_tp_n) + throughput) / (prev_tp_n + 1L)
-                    }
-                }
-            } else {
-                if (mode == "transfer") {
-                    fail_count <- downloader__int0(row$failure_count) + 1L
-                    row$failure_count <- fail_count
-                    row$last_failure_at <- now
-                    attempts <- prev_transfer_ok + fail_count
-                } else {
-                    check_fails <- downloader__int0(row$check_failure_count) +
-                        1L
-                    row$check_failure_count <- check_fails
-                    fail_count <- downloader__int0(row$failure_count) +
-                        check_fails
-                    attempts <- prev_transfer_ok +
-                        downloader__int0(row$failure_count) +
-                        prev_check_ok +
-                        check_fails
-                }
-                if (
-                    fail_count >=
-                        private$node_policy_config$cooldown_after_failures &&
-                        attempts >= private$node_policy_config$min_attempts
-                ) {
-                    row$cooldown_until <- now +
-                        private$node_policy_config$cooldown_seconds
-                }
-            }
-            if (mode == "check") {
-                row$last_check_at <- now
-            }
-            row$updated_at <- now
-            private$replace_rows("download_node", as.data.frame(row), "node_id")
-            invisible(row)
+            downloader_node__update_record(
+                conn = private$manifest_conn,
+                entry = entry,
+                ok = ok,
+                policy = private$node_policy_config,
+                mode = mode,
+                bytes_done = bytes_done,
+                elapsed_seconds = elapsed_seconds
+            )
         },
         # }}}
 
@@ -8606,211 +9681,18 @@ Downloader <- R6::R6Class(
 
         # record_plan_checks {{{
         record_plan_checks = function(plan) {
-            plan <- downloader__as_df(plan)
-            if (!nrow(plan) || !"check_latency" %in% names(plan)) {
+            prepared <- downloader_node__prepare_plan_checks(plan)
+            if (is.null(prepared)) {
                 return(invisible(NULL))
             }
-            uncached <- if ("check_cached" %in% names(plan)) {
-                !vapply(plan$check_cached, isTRUE, logical(1L))
-            } else {
-                rep(TRUE, nrow(plan))
-            }
-            idx_list <- which(uncached)
-            if (!length(idx_list)) {
-                return(invisible(NULL))
-            }
-
-            has_dn <- "data_node" %in% names(plan)
-            has_url <- "url" %in% names(plan)
-            has_svc <- "service" %in% names(plan)
-            has_tp <- "check_throughput" %in% names(plan)
-
-            n_upd <- length(idx_list)
-            node_ids <- rep(NA_character_, n_upd)
-            data_nodes <- rep(NA_character_, n_upd)
-            services <- rep("HTTPServer", n_upd)
-            for (k in seq_len(n_upd)) {
-                i <- idx_list[[k]]
-                dn <- if (has_dn) {
-                    downloader__one_chr(plan$data_node[[i]])
-                } else {
-                    NA_character_
-                }
-                if (is.na(dn) && has_url) {
-                    dn <- downloader__url_host(plan$url[[i]])
-                }
-                if (is.na(dn)) {
-                    next
-                }
-                svc <- if (has_svc) {
-                    downloader__one_chr(plan$service[[i]])
-                } else {
-                    NA_character_
-                }
-                if (is.na(svc)) {
-                    svc <- "HTTPServer"
-                }
-                data_nodes[[k]] <- dn
-                services[[k]] <- svc
-                node_ids[[k]] <- downloader__hash(svc, dn)
-            }
-            valid_k <- which(!is.na(node_ids))
-            if (!length(valid_k)) {
-                return(invisible(NULL))
-            }
-
-            unique_ids <- unique(node_ids[valid_k])
             now <- downloader__now()
-            lat_vec <- suppressWarnings(as.numeric(plan$check_latency))
-            tp_vec <- if (has_tp) {
-                suppressWarnings(as.numeric(plan$check_throughput))
-            } else {
-                rep(NA_real_, nrow(plan))
-            }
-
             private$with_manifest_lock({
-                existing <- private$select_rows(
-                    "download_node",
-                    in_vals = list(node_id = unique_ids)
+                downloader_node__apply_plan_checks(
+                    conn = private$manifest_conn,
+                    prepared = prepared,
+                    policy = private$node_policy_config,
+                    now = now
                 )
-                node_map <- new.env(hash = TRUE, parent = emptyenv())
-                if (nrow(existing)) {
-                    for (r in seq_len(nrow(existing))) {
-                        row <- existing[r, , drop = FALSE]
-                        for (col in c(
-                            "check_success_count",
-                            "check_failure_count"
-                        )) {
-                            if (
-                                !col %in% names(row) ||
-                                    is.na(suppressWarnings(as.integer(
-                                        row[[col]][[1L]]
-                                    )))
-                            ) {
-                                row[[col]] <- 0L
-                            }
-                        }
-                        if (!"avg_throughput" %in% names(row)) {
-                            row$avg_throughput <- NA_real_
-                        }
-                        for (col in c("last_check_at", "cooldown_until")) {
-                            if (!col %in% names(row)) {
-                                row[[col]] <- as.POSIXct(NA)
-                            }
-                        }
-                        node_map[[row$node_id[[1L]]]] <- row
-                    }
-                }
-
-                touched <- character(length(unique_ids))
-                n_touched <- 0L
-                for (k in valid_k) {
-                    nid <- node_ids[[k]]
-                    row <- node_map[[nid]]
-                    if (is.null(row)) {
-                        row <- downloader__df(
-                            node_id = nid,
-                            data_node = data_nodes[[k]],
-                            service = services[[k]],
-                            success_count = 0L,
-                            failure_count = 0L,
-                            bytes_done = 0,
-                            avg_latency = NA_real_,
-                            avg_throughput = NA_real_,
-                            check_success_count = 0L,
-                            check_failure_count = 0L,
-                            last_success_at = as.POSIXct(NA),
-                            last_failure_at = as.POSIXct(NA),
-                            last_check_at = as.POSIXct(NA),
-                            cooldown_until = as.POSIXct(NA),
-                            updated_at = now
-                        )
-                    }
-                    i <- idx_list[[k]]
-                    latency <- lat_vec[[i]]
-                    ok <- !is.na(latency)
-                    prev_transfer_ok <- downloader__int0(row$success_count)
-                    prev_check_ok <- downloader__int0(row$check_success_count)
-                    if (ok) {
-                        row$check_success_count <- prev_check_ok + 1L
-                        if (is.finite(latency)) {
-                            prev_latency <- suppressWarnings(as.numeric(
-                                row$avg_latency[[1L]]
-                            ))
-                            prev_latency_n <- prev_transfer_ok + prev_check_ok
-                            row$avg_latency <- if (
-                                is.na(prev_latency) || prev_latency_n <= 0L
-                            ) {
-                                latency
-                            } else {
-                                ((prev_latency * prev_latency_n) + latency) /
-                                    (prev_latency_n + 1L)
-                            }
-                        }
-                        throughput <- tp_vec[[i]]
-                        if (
-                            !is.na(throughput) &&
-                                is.finite(throughput) &&
-                                throughput > 0
-                        ) {
-                            prev_tp <- suppressWarnings(as.numeric(
-                                row$avg_throughput[[1L]]
-                            ))
-                            prev_tp_n <- prev_transfer_ok + prev_check_ok
-                            row$avg_throughput <- if (
-                                is.na(prev_tp) || prev_tp_n <= 0L
-                            ) {
-                                throughput
-                            } else {
-                                ((prev_tp * prev_tp_n) + throughput) /
-                                    (prev_tp_n + 1L)
-                            }
-                        }
-                    } else {
-                        check_fails <- downloader__int0(
-                            row$check_failure_count
-                        ) +
-                            1L
-                        row$check_failure_count <- check_fails
-                        fail_count <- downloader__int0(row$failure_count) +
-                            check_fails
-                        attempts <- prev_transfer_ok +
-                            downloader__int0(row$failure_count) +
-                            prev_check_ok +
-                            check_fails
-                        if (
-                            fail_count >=
-                                private$node_policy_config$cooldown_after_failures &&
-                                attempts >=
-                                    private$node_policy_config$min_attempts
-                        ) {
-                            row$cooldown_until <- now +
-                                private$node_policy_config$cooldown_seconds
-                        }
-                    }
-                    row$last_check_at <- now
-                    row$updated_at <- now
-                    if (
-                        !exists(nid, envir = node_map, inherits = FALSE) ||
-                            !nid %in% touched[seq_len(n_touched)]
-                    ) {
-                        n_touched <- n_touched + 1L
-                        touched[[n_touched]] <- nid
-                    }
-                    node_map[[nid]] <- row
-                }
-
-                if (n_touched > 0L) {
-                    out_rows <- lapply(
-                        touched[seq_len(n_touched)],
-                        function(nid) node_map[[nid]]
-                    )
-                    private$replace_rows(
-                        "download_node",
-                        downloader__rbind_fill(out_rows),
-                        "node_id"
-                    )
-                }
             })
             invisible(NULL)
         },
@@ -8954,72 +9836,17 @@ Downloader <- R6::R6Class(
 
         # select_pieces {{{
         select_pieces = function(task_id) {
-            if (is.null(task_id)) {
-                task_id <- character()
-            }
-            task_id <- as.character(task_id)
-            task_id <- task_id[!is.na(task_id)]
-            if (!length(task_id)) {
-                return(private$select_rows(
-                    "download_piece",
-                    in_vals = list(task_id = character()),
-                    order_by = "piece_index ASC"
-                ))
-            }
-            if (length(task_id) == 1L) {
-                return(private$select_rows(
-                    "download_piece",
-                    eq = list(task_id = task_id),
-                    order_by = "piece_index ASC"
-                ))
-            }
-            private$select_rows(
-                "download_piece",
-                in_vals = list(task_id = task_id),
-                order_by = "task_id ASC, piece_index ASC"
-            )
+            downloader_pieces__select(private$manifest_conn, task_id)
         },
         # }}}
 
         # delete_task_pieces {{{
         delete_task_pieces = function(task_id, files = FALSE) {
-            pieces <- private$select_pieces(task_id)
-            if (isTRUE(files) && nrow(pieces) && "path" %in% names(pieces)) {
-                paths <- pieces$path[!is.na(pieces$path) & nzchar(pieces$path)]
-                unlink(c(
-                    paths,
-                    paste0(paths, ".part"),
-                    paste0(paths, ".transfer.json")
-                ))
-                for (dir in unique(dirname(paths))) {
-                    if (
-                        dir.exists(dir) &&
-                            !length(list.files(
-                                dir,
-                                all.files = TRUE,
-                                no.. = TRUE
-                            ))
-                    ) {
-                        unlink(dir, recursive = TRUE)
-                    }
-                }
-            }
-            downloader__ddb_exec(
+            downloader_pieces__delete(
                 private$manifest_conn,
-                sprintf(
-                    "DELETE FROM %s WHERE %s = %s",
-                    downloader__ddb_ident(
-                        private$manifest_conn,
-                        "download_piece"
-                    ),
-                    downloader__ddb_ident(private$manifest_conn, "task_id"),
-                    downloader__ddb_literal(
-                        private$manifest_conn,
-                        downloader__one_chr(task_id)
-                    )
-                )
+                task_id,
+                files = files
             )
-            invisible(pieces)
         },
         # }}}
 
@@ -9045,43 +9872,10 @@ Downloader <- R6::R6Class(
                 if (length(task_ids)) {
                     tasks <- private$select_tasks(task_id = task_ids)
                     if (nrow(tasks)) {
-                        q_piece <- downloader__ddb_ident(
+                        tasks$bytes_done <- downloader_pieces__summarize_task_bytes(
                             private$manifest_conn,
-                            "download_piece"
+                            tasks$task_id
                         )
-                        u_tids <- tasks$task_id
-                        n_t <- length(u_tids)
-                        starts <- seq.int(1L, n_t, by = 500L)
-                        byte_chunks <- lapply(starts, function(s) {
-                            e <- min(s + 499L, n_t)
-                            downloader__as_df(downloader__ddb_query(
-                                private$manifest_conn,
-                                sprintf(
-                                    "SELECT task_id, SUM(COALESCE(bytes_done, 0)) AS done_bytes FROM %s WHERE %s GROUP BY task_id",
-                                    q_piece,
-                                    downloader__sql_in(
-                                        private$manifest_conn,
-                                        "task_id",
-                                        u_tids[s:e]
-                                    )
-                                )
-                            ))
-                        })
-                        byte_sums <- downloader__rbind_fill(byte_chunks)
-                        b_idx <- if (nrow(byte_sums)) {
-                            match(tasks$task_id, byte_sums$task_id)
-                        } else {
-                            rep(NA_integer_, nrow(tasks))
-                        }
-                        done_vec <- numeric(nrow(tasks))
-                        b_hit <- !is.na(b_idx)
-                        if (any(b_hit)) {
-                            done_vec[b_hit] <- as.numeric(
-                                byte_sums$done_bytes[b_idx[b_hit]]
-                            )
-                        }
-
-                        tasks$bytes_done <- done_vec
                         tasks$speed_bps <- NA_real_
                         tasks$eta_seconds <- NA_real_
                         tasks$progress_updated_at <- now
@@ -9189,18 +9983,7 @@ Downloader <- R6::R6Class(
 
         # range_supported_candidates {{{
         range_supported_candidates = function(candidates) {
-            candidates <- downloader__as_df(candidates)
-            if (
-                !nrow(candidates) || !"range_supported" %in% names(candidates)
-            ) {
-                return(candidates[0L, , drop = FALSE])
-            }
-            size <- suppressWarnings(as.numeric(candidates$range_size))
-            candidates[
-                candidates$range_supported %in% TRUE & !is.na(size) & size > 0,
-                ,
-                drop = FALSE
-            ]
+            downloader_pieces__range_supported(candidates)
         },
         # }}}
 
@@ -9209,100 +9992,19 @@ Downloader <- R6::R6Class(
             task <- downloader__as_df(task)
             candidates <- downloader__as_df(candidates)
             task_id <- task$task_id[[1L]]
-            piece_size <- as.numeric(private$transfer_policy_config$piece_size)
-            starts <- seq(0, as.numeric(size) - 1, by = piece_size)
-            ends <- pmin(starts + piece_size - 1, as.numeric(size) - 1)
-            counts <- ends - starts + 1
-            piece_dir <- file.path(private$temp, paste0(task_id, ".pieces"))
-            dir.create(piece_dir, recursive = TRUE, showWarnings = FALSE)
             existing <- if (isTRUE(resume)) {
                 private$select_pieces(task_id)
             } else {
                 data.frame()
             }
-            existing_by_index <- if (nrow(existing)) {
-                stats::setNames(
-                    seq_len(nrow(existing)),
-                    as.character(existing$piece_index)
-                )
-            } else {
-                integer()
-            }
-            candidate_id <- candidates$candidate_id[
-                ((seq_along(starts) - 1L) %% nrow(candidates)) + 1L
-            ]
-            now <- downloader__now()
-            pieces <- downloader__df(
-                piece_id = vapply(
-                    seq_along(starts),
-                    function(i) {
-                        downloader__hash(task_id, i, starts[[i]], ends[[i]])
-                    },
-                    character(1L)
-                ),
+            pieces <- downloader_pieces__plan_rows(
                 task_id = task_id,
-                piece_index = as.integer(seq_along(starts)),
-                start_byte = as.numeric(starts),
-                end_byte = as.numeric(ends),
-                byte_count = as.numeric(counts),
-                path = file.path(
-                    piece_dir,
-                    sprintf("%06d.done", seq_along(starts))
-                ),
-                status = "pending",
-                candidate_id = candidate_id,
-                attempts = 0L,
-                bytes_done = 0,
-                last_error = NA_character_,
-                created_at = now,
-                updated_at = now,
-                completed_at = as.POSIXct(NA)
+                candidates = candidates,
+                size = size,
+                piece_size = private$transfer_policy_config$piece_size,
+                temp_dir = private$temp,
+                existing = existing
             )
-            if (nrow(existing)) {
-                for (i in seq_len(nrow(pieces))) {
-                    old_idx <- existing_by_index[[as.character(pieces$piece_index[[
-                        i
-                    ]])]]
-                    if (is.null(old_idx) || is.na(old_idx)) {
-                        next
-                    }
-                    old <- existing[old_idx, , drop = FALSE]
-                    same_range <- identical(
-                        as.numeric(old$start_byte[[1L]]),
-                        pieces$start_byte[[i]]
-                    ) &&
-                        identical(
-                            as.numeric(old$end_byte[[1L]]),
-                            pieces$end_byte[[i]]
-                        ) &&
-                        identical(
-                            as.numeric(old$byte_count[[1L]]),
-                            pieces$byte_count[[i]]
-                        )
-                    valid_file <- same_range &&
-                        file.exists(pieces$path[[i]]) &&
-                        identical(
-                            as.numeric(
-                                file.info(
-                                    pieces$path[[i]],
-                                    extra_cols = FALSE
-                                )$size
-                            ),
-                            pieces$byte_count[[i]]
-                        )
-                    if (isTRUE(valid_file)) {
-                        pieces$status[[i]] <- "done"
-                        pieces$attempts[[
-                            i
-                        ]] <- suppressWarnings(as.integer(old$attempts[[1L]]))
-                        if (is.na(pieces$attempts[[i]])) {
-                            pieces$attempts[[i]] <- 0L
-                        }
-                        pieces$bytes_done[[i]] <- pieces$byte_count[[i]]
-                        pieces$completed_at[[i]] <- old$completed_at[[1L]]
-                    }
-                }
-            }
             private$delete_task_pieces(task_id, files = !isTRUE(resume))
             private$append_rows("download_piece", pieces)
             pieces
@@ -9316,83 +10018,32 @@ Downloader <- R6::R6Class(
             preferred_candidate = NULL,
             resume = TRUE
         ) {
-            mode <- private$transfer_policy_config$range_mode
-            if (identical(mode, "off")) {
+            if (identical(private$transfer_policy_config$range_mode, "off")) {
                 return(NULL)
             }
             candidates <- private$check_range_candidates(candidates)
             supported <- private$range_supported_candidates(candidates)
-            if (!nrow(supported)) {
+            selected <- downloader_pieces__select_segmented(
+                task = task,
+                supported = supported,
+                transfer_policy = private$transfer_policy_config,
+                preferred_candidate = preferred_candidate
+            )
+            if (is.null(selected)) {
                 return(NULL)
             }
-            checksum <- downloader__one_chr(task$checksum[[1L]])
-            require_checksum <- isTRUE(
-                private$transfer_policy_config$require_checksum_for_multisource
+            pieces <- private$prepare_task_pieces(
+                task,
+                selected$candidates,
+                size = selected$candidates$range_size[[1L]],
+                resume = resume
             )
-            same_size <- function(x) {
-                size <- suppressWarnings(as.numeric(x$range_size))
-                all(abs(size - size[[1L]]) < 1)
-            }
-            if (
-                mode %in%
-                    c("multi", "auto") &&
-                    nrow(supported) >= 2L &&
-                    (!require_checksum || !is.na(checksum)) &&
-                    same_size(supported)
-            ) {
-                max_sources <- max(
-                    1L,
-                    as.integer(private$transfer_policy_config$max_sources)
-                )
-                use <- supported[
-                    seq_len(min(max_sources, nrow(supported))),
-                    ,
-                    drop = FALSE
-                ]
-                pieces <- private$prepare_task_pieces(
-                    task,
-                    use,
-                    size = use$range_size[[1L]],
-                    resume = resume
-                )
-                return(list(
-                    attempt = TRUE,
-                    mode_used = "multi",
-                    candidates = use,
-                    pieces = pieces
-                ))
-            }
-            if (mode %in% c("single", "multi", "auto")) {
-                use <- supported[1L, , drop = FALSE]
-                if (!is.null(preferred_candidate)) {
-                    preferred_id <- downloader__one_chr(preferred_candidate$candidate_id[[
-                        1L
-                    ]])
-                    hit <- supported[
-                        supported$candidate_id == preferred_id,
-                        ,
-                        drop = FALSE
-                    ]
-                    if (nrow(hit)) {
-                        use <- hit[1L, , drop = FALSE]
-                    } else if (identical(mode, "single")) {
-                        return(NULL)
-                    }
-                }
-                pieces <- private$prepare_task_pieces(
-                    task,
-                    use,
-                    size = use$range_size[[1L]],
-                    resume = resume
-                )
-                return(list(
-                    attempt = TRUE,
-                    mode_used = "single",
-                    candidates = use,
-                    pieces = pieces
-                ))
-            }
-            NULL
+            list(
+                attempt = TRUE,
+                mode_used = selected$mode_used,
+                candidates = selected$candidates,
+                pieces = pieces
+            )
         },
         # }}}
 
@@ -9606,27 +10257,6 @@ Downloader <- R6::R6Class(
                             !is.null(result$path) &&
                             file.exists(result$path)
                     ) {
-                        task$status <- "done"
-                        task$target_path <- normalizePath(
-                            result$path,
-                            mustWork = TRUE,
-                            winslash = "/"
-                        )
-                        task$bytes_done <- file.info(
-                            result$path,
-                            extra_cols = FALSE
-                        )$size
-                        if (isTRUE(item$segmented)) {
-                            task$selected_url <- downloader__one_chr(
-                                result$selected_url
-                            )
-                            if (is.na(task$selected_url)) {
-                                task$selected_url <- item$candidate$url[[1L]]
-                            }
-                            private$cleanup_task_pieces(item$task_id)
-                        }
-                        task$last_error <- NA_character_
-                        task$completed_at <- downloader__now()
                         elapsed_s <- if (!is.null(item$started_at)) {
                             max(
                                 proc.time()[["elapsed"]] - item$started_at,
@@ -9635,43 +10265,33 @@ Downloader <- R6::R6Class(
                         } else {
                             NA_real_
                         }
-                        if (
-                            isTRUE(item$segmented) &&
-                                !is.null(result$used_candidate_id) &&
-                                length(result$used_candidate_id)
-                        ) {
-                            used <- item$segmented_candidates[
-                                item$segmented_candidates$candidate_id %in%
-                                    result$used_candidate_id,
-                                ,
-                                drop = FALSE
-                            ]
-                            if (!nrow(used)) {
-                                used <- item$candidate
-                            }
-                            bytes_each <- task$bytes_done[[1L]] / nrow(used)
-                            for (j in seq_len(nrow(used))) {
-                                private$update_node_stats(
-                                    used[j, , drop = FALSE],
-                                    ok = TRUE,
-                                    bytes_done = bytes_each,
-                                    elapsed_seconds = elapsed_s
-                                )
-                            }
-                        } else {
-                            private$update_node_stats(
-                                item$candidate,
-                                ok = TRUE,
-                                bytes_done = task$bytes_done[[1L]],
-                                elapsed_seconds = elapsed_s
+                        selected_url <- NULL
+                        used_candidates <- item$candidate
+                        used_ids <- NULL
+                        if (isTRUE(item$segmented)) {
+                            selected_url <- downloader__one_chr(
+                                result$selected_url
                             )
+                            if (is.na(selected_url)) {
+                                selected_url <- item$candidate$url[[1L]]
+                            }
+                            if (
+                                !is.null(result$used_candidate_id) &&
+                                    length(result$used_candidate_id)
+                            ) {
+                                used_candidates <- item$segmented_candidates
+                                used_ids <- result$used_candidate_id
+                            }
                         }
-                        private$update_task(task)
-                        private$log_event(
-                            task$session_id[[1L]],
-                            task$task_id[[1L]],
-                            "done",
-                            result$path
+                        private$finalize_task_success(
+                            task = task,
+                            path = result$path,
+                            candidates = used_candidates,
+                            fallback_candidate = item$candidate,
+                            elapsed_seconds = elapsed_s,
+                            selected_url = selected_url,
+                            used_candidate_id = used_ids,
+                            cleanup_pieces = isTRUE(item$segmented)
                         )
                         tick()
                         next
@@ -9682,20 +10302,9 @@ Downloader <- R6::R6Class(
                         last_error <- "Download failed."
                     }
                     candidate <- item$candidate
-                    failed <- suppressWarnings(as.integer(candidate$failed_count[[
-                        1L
-                    ]]))
-                    if (is.na(failed)) {
-                        failed <- 0L
-                    }
-                    candidate$failed_count <- failed + 1L
-                    candidate$last_error <- last_error
-                    private$update_candidate(candidate)
-                    private$update_node_stats(candidate, ok = FALSE)
-                    private$log_event(
-                        task$session_id[[1L]],
-                        task$task_id[[1L]],
-                        "candidate_error",
+                    private$record_candidate_failure(
+                        task,
+                        candidate,
                         last_error
                     )
 
@@ -9748,6 +10357,168 @@ Downloader <- R6::R6Class(
         },
         # }}}
 
+        # precheck_existing_target {{{
+        precheck_existing_target = function(task, overwrite = FALSE) {
+            target_path <- task$target_path[[1L]]
+            if (!file.exists(target_path) || isTRUE(overwrite)) {
+                return(list(handled = FALSE))
+            }
+            checksum <- downloader__one_chr(task$checksum[[1L]])
+            checksum_type <- downloader__checksum_type(task$checksum_type[[1L]])
+            ok <- if (is.na(checksum)) {
+                TRUE
+            } else {
+                private$verify_checksum_internal(
+                    target_path,
+                    checksum,
+                    checksum_type
+                )
+            }
+            if (!isTRUE(ok)) {
+                return(list(handled = FALSE))
+            }
+            integrity_error <- private$task_target_error(task)
+            if (!is.na(integrity_error)) {
+                private$finalize_task_error(task, integrity_error)
+                return(list(
+                    handled = TRUE,
+                    status = "error",
+                    path = NA_character_
+                ))
+            }
+            task$status <- "skipped"
+            task$bytes_done <- file.info(target_path, extra_cols = FALSE)$size
+            task$last_error <- NA_character_
+            task$completed_at <- downloader__now()
+            private$update_task(task)
+            private$log_event(
+                task$session_id[[1L]],
+                task$task_id[[1L]],
+                "skipped",
+                "Final file already exists and passed validation."
+            )
+            list(handled = TRUE, status = "skipped", path = target_path)
+        },
+        # }}}
+
+        # mark_task_attempt_start {{{
+        mark_task_attempt_start = function(task, candidate) {
+            task$status <- "downloading"
+            task$attempts <- downloader__int0(task$attempts) + 1L
+            task$selected_url <- candidate$url[[1L]]
+            task$data_node <- candidate$data_node[[1L]]
+            task$last_error <- NA_character_
+            private$update_task(task)
+            private$log_event(
+                task$session_id[[1L]],
+                task$task_id[[1L]],
+                "start",
+                candidate$url[[1L]]
+            )
+            task
+        },
+        # }}}
+
+        # finalize_task_success {{{
+        finalize_task_success = function(
+            task,
+            path,
+            candidates,
+            fallback_candidate = NULL,
+            elapsed_seconds = NA_real_,
+            selected_url = NULL,
+            data_node = NULL,
+            used_candidate_id = NULL,
+            cleanup_pieces = FALSE
+        ) {
+            task$status <- "done"
+            task$target_path <- normalizePath(
+                path,
+                mustWork = TRUE,
+                winslash = "/"
+            )
+            task$bytes_done <- file.info(path, extra_cols = FALSE)$size
+            if (!is.null(selected_url)) {
+                task$selected_url <- selected_url
+            }
+            if (!is.null(data_node)) {
+                task$data_node <- data_node
+            }
+            if (isTRUE(cleanup_pieces)) {
+                private$cleanup_task_pieces(task$task_id[[1L]])
+            }
+            task$last_error <- NA_character_
+            task$completed_at <- downloader__now()
+
+            used <- candidates
+            if (!is.null(used_candidate_id) && length(used_candidate_id)) {
+                used <- used[
+                    used$candidate_id %in% used_candidate_id,
+                    ,
+                    drop = FALSE
+                ]
+            }
+            if (!nrow(used)) {
+                used <- if (!is.null(fallback_candidate)) {
+                    fallback_candidate
+                } else {
+                    candidates[1L, , drop = FALSE]
+                }
+            }
+            bytes_each <- task$bytes_done[[1L]] / nrow(used)
+            for (j in seq_len(nrow(used))) {
+                private$update_node_stats(
+                    used[j, , drop = FALSE],
+                    ok = TRUE,
+                    bytes_done = bytes_each,
+                    elapsed_seconds = elapsed_seconds
+                )
+            }
+            private$update_task(task)
+            private$log_event(
+                task$session_id[[1L]],
+                task$task_id[[1L]],
+                "done",
+                path
+            )
+            invisible(task)
+        },
+        # }}}
+
+        # record_candidate_failure {{{
+        record_candidate_failure = function(task, candidate, last_error) {
+            err <- downloader__one_chr(last_error)
+            candidate$failed_count <- downloader__int0(candidate$failed_count) +
+                1L
+            candidate$last_error <- err
+            private$update_candidate(candidate)
+            private$update_node_stats(candidate, ok = FALSE)
+            private$log_event(
+                task$session_id[[1L]],
+                task$task_id[[1L]],
+                "candidate_error",
+                err
+            )
+            invisible(candidate)
+        },
+        # }}}
+
+        # finalize_task_error {{{
+        finalize_task_error = function(task, error) {
+            task$status <- "error"
+            task$last_error <- error
+            task$completed_at <- downloader__now()
+            private$update_task(task)
+            private$log_event(
+                task$session_id[[1L]],
+                task$task_id[[1L]],
+                "error",
+                error
+            )
+            invisible(task)
+        },
+        # }}}
+
         # launch_concurrent_task {{{
         launch_concurrent_task = function(
             task,
@@ -9758,52 +10529,16 @@ Downloader <- R6::R6Class(
         ) {
             task <- downloader__as_df(task)
             task_id <- task$task_id[[1L]]
-            session_id <- task$session_id[[1L]]
             checksum <- downloader__one_chr(task$checksum[[1L]])
             checksum_type <- downloader__checksum_type(task$checksum_type[[1L]])
             target_path <- task$target_path[[1L]]
 
-            if (file.exists(target_path) && !isTRUE(overwrite)) {
-                ok <- if (is.na(checksum)) {
-                    TRUE
-                } else {
-                    private$verify_checksum_internal(
-                        target_path,
-                        checksum,
-                        checksum_type
-                    )
-                }
-                if (ok) {
-                    integrity_error <- private$task_target_error(task)
-                    if (!is.na(integrity_error)) {
-                        task$status <- "error"
-                        task$last_error <- integrity_error
-                        task$completed_at <- downloader__now()
-                        private$update_task(task)
-                        private$log_event(
-                            session_id,
-                            task_id,
-                            "error",
-                            integrity_error
-                        )
-                        return(list(status = "terminal", task_id = task_id))
-                    }
-                    task$status <- "skipped"
-                    task$bytes_done <- file.info(
-                        target_path,
-                        extra_cols = FALSE
-                    )$size
-                    task$last_error <- NA_character_
-                    task$completed_at <- downloader__now()
-                    private$update_task(task)
-                    private$log_event(
-                        session_id,
-                        task_id,
-                        "skipped",
-                        "Final file already exists and passed validation."
-                    )
-                    return(list(status = "terminal", task_id = task_id))
-                }
+            precheck <- private$precheck_existing_target(
+                task,
+                overwrite = overwrite
+            )
+            if (isTRUE(precheck$handled)) {
+                return(list(status = "terminal", task_id = task_id))
             }
 
             candidates <- private$get_candidates(task_id)
@@ -9815,11 +10550,7 @@ Downloader <- R6::R6Class(
                 ]
             }
             if (!nrow(candidates)) {
-                task$status <- "error"
-                task$last_error <- "All candidate URLs failed."
-                task$completed_at <- downloader__now()
-                private$update_task(task)
-                private$log_event(session_id, task_id, "error", task$last_error)
+                private$finalize_task_error(task, "All candidate URLs failed.")
                 return(list(status = "terminal", task_id = task_id))
             }
 
@@ -9843,17 +10574,7 @@ Downloader <- R6::R6Class(
             candidate_hosts <- candidate_hosts[has_capacity]
             candidate <- candidates[1L, , drop = FALSE]
             candidate_host <- candidate_hosts[[1L]]
-            attempts <- suppressWarnings(as.integer(task$attempts[[1L]]))
-            if (is.na(attempts)) {
-                attempts <- 0L
-            }
-            task$status <- "downloading"
-            task$attempts <- attempts + 1L
-            task$selected_url <- candidate$url[[1L]]
-            task$data_node <- candidate$data_node[[1L]]
-            task$last_error <- NA_character_
-            private$update_task(task)
-            private$log_event(session_id, task_id, "start", candidate$url[[1L]])
+            task <- private$mark_task_attempt_start(task, candidate)
 
             task_subdir <- downloader__one_chr(task$subdir[[1L]])
             if (is.na(task_subdir)) {
@@ -10002,58 +10723,23 @@ Downloader <- R6::R6Class(
         ) {
             task <- downloader__as_df(task)
             task_id <- task$task_id[[1L]]
-            session_id <- task$session_id[[1L]]
             checksum <- downloader__one_chr(task$checksum[[1L]])
             checksum_type <- downloader__checksum_type(task$checksum_type[[1L]])
-            target_path <- task$target_path[[1L]]
 
-            if (file.exists(target_path) && !isTRUE(overwrite)) {
-                ok <- if (is.na(checksum)) {
-                    TRUE
-                } else {
-                    private$verify_checksum_internal(
-                        target_path,
-                        checksum,
-                        checksum_type
-                    )
-                }
-                if (ok) {
-                    integrity_error <- private$task_target_error(task)
-                    if (!is.na(integrity_error)) {
-                        task$status <- "error"
-                        task$last_error <- integrity_error
-                        task$completed_at <- downloader__now()
-                        private$update_task(task)
-                        private$log_event(
-                            session_id,
-                            task_id,
-                            "error",
-                            integrity_error
-                        )
-                        return(NA_character_)
-                    }
-                    task$status <- "skipped"
-                    task$bytes_done <- file.info(target_path)$size
-                    task$last_error <- NA_character_
-                    task$completed_at <- downloader__now()
-                    private$update_task(task)
-                    private$log_event(
-                        session_id,
-                        task_id,
-                        "skipped",
-                        "Final file already exists and passed validation."
-                    )
-                    return(target_path)
-                }
+            precheck <- private$precheck_existing_target(
+                task,
+                overwrite = overwrite
+            )
+            if (isTRUE(precheck$handled)) {
+                return(precheck$path)
             }
 
             candidates <- private$get_candidates(task_id)
             if (!nrow(candidates)) {
-                task$status <- "error"
-                task$last_error <- "No candidate URLs are available."
-                task$completed_at <- downloader__now()
-                private$update_task(task)
-                private$log_event(session_id, task_id, "error", task$last_error)
+                private$finalize_task_error(
+                    task,
+                    "No candidate URLs are available."
+                )
                 return(NA_character_)
             }
 
@@ -10079,55 +10765,25 @@ Downloader <- R6::R6Class(
                         proc.time()[["elapsed"]] - seg_started_at,
                         1e-6
                     )
-                    task$status <- "done"
-                    task$target_path <- normalizePath(
-                        segmented$path,
-                        mustWork = TRUE,
-                        winslash = "/"
-                    )
-                    task$bytes_done <- file.info(segmented$path)$size
-                    task$selected_url <- downloader__one_chr(
-                        segmented$selected_url
-                    )
-                    if (is.na(task$selected_url)) {
-                        task$selected_url <- segmented$attempt$candidates$url[[
-                            1L
-                        ]]
+                    selected_url <- downloader__one_chr(segmented$selected_url)
+                    if (is.na(selected_url)) {
+                        selected_url <- segmented$attempt$candidates$url[[1L]]
                     }
-                    task$data_node <- downloader__one_chr(segmented$attempt$candidates$data_node[[
-                        1L
-                    ]])
-                    task$last_error <- NA_character_
-                    task$completed_at <- downloader__now()
-                    used <- segmented$attempt$candidates
-                    if (
-                        !is.null(segmented$used_candidate_id) &&
-                            length(segmented$used_candidate_id)
-                    ) {
-                        used <- used[
-                            used$candidate_id %in% segmented$used_candidate_id,
+                    private$finalize_task_success(
+                        task = task,
+                        path = segmented$path,
+                        candidates = segmented$attempt$candidates,
+                        fallback_candidate = segmented$attempt$candidates[
+                            1L,
                             ,
                             drop = FALSE
-                        ]
-                    }
-                    if (!nrow(used)) {
-                        used <- segmented$attempt$candidates[1L, , drop = FALSE]
-                    }
-                    bytes_each <- task$bytes_done[[1L]] / nrow(used)
-                    for (j in seq_len(nrow(used))) {
-                        private$update_node_stats(
-                            used[j, , drop = FALSE],
-                            ok = TRUE,
-                            bytes_done = bytes_each,
-                            elapsed_seconds = seg_elapsed
-                        )
-                    }
-                    private$update_task(task)
-                    private$log_event(
-                        session_id,
-                        task_id,
-                        "done",
-                        segmented$path
+                        ],
+                        elapsed_seconds = seg_elapsed,
+                        selected_url = selected_url,
+                        data_node = downloader__one_chr(
+                            segmented$attempt$candidates$data_node[[1L]]
+                        ),
+                        used_candidate_id = segmented$used_candidate_id
                     )
                     return(segmented$path)
                 }
@@ -10138,22 +10794,7 @@ Downloader <- R6::R6Class(
 
             for (i in seq_len(nrow(candidates))) {
                 candidate <- candidates[i, , drop = FALSE]
-                attempts <- suppressWarnings(as.integer(task$attempts[[1L]]))
-                if (is.na(attempts)) {
-                    attempts <- 0L
-                }
-                task$status <- "downloading"
-                task$attempts <- attempts + 1L
-                task$selected_url <- candidate$url[[1L]]
-                task$data_node <- candidate$data_node[[1L]]
-                task$last_error <- NA_character_
-                private$update_task(task)
-                private$log_event(
-                    session_id,
-                    task_id,
-                    "start",
-                    candidate$url[[1L]]
-                )
+                task <- private$mark_task_attempt_start(task, candidate)
 
                 task_subdir <- downloader__one_chr(task$subdir[[1L]])
                 if (is.na(task_subdir)) {
@@ -10198,56 +10839,34 @@ Downloader <- R6::R6Class(
                         proc.time()[["elapsed"]] - attempt_started_at,
                         1e-6
                     )
-                    task$status <- "done"
-                    task$target_path <- normalizePath(
-                        path,
-                        mustWork = TRUE,
-                        winslash = "/"
-                    )
-                    task$bytes_done <- file.info(path)$size
+                    selected_url <- NULL
                     if (isTRUE(segmented$attempted)) {
-                        task$selected_url <- downloader__one_chr(
+                        selected_url <- downloader__one_chr(
                             segmented$selected_url
                         )
-                        if (is.na(task$selected_url)) {
-                            task$selected_url <- candidate$url[[1L]]
+                        if (is.na(selected_url)) {
+                            selected_url <- candidate$url[[1L]]
                         }
                     }
-                    task$last_error <- NA_character_
-                    task$completed_at <- downloader__now()
-                    private$update_node_stats(
-                        candidate,
-                        ok = TRUE,
-                        bytes_done = task$bytes_done[[1L]],
-                        elapsed_seconds = attempt_elapsed
+                    private$finalize_task_success(
+                        task = task,
+                        path = path,
+                        candidates = candidate,
+                        elapsed_seconds = attempt_elapsed,
+                        selected_url = selected_url
                     )
-                    private$update_task(task)
-                    private$log_event(session_id, task_id, "done", path)
                     return(path)
                 }
 
-                candidate$failed_count <- as.integer(candidate$failed_count) +
-                    1L
-                candidate$last_error <- last_error
-                private$update_candidate(candidate)
-                private$update_node_stats(candidate, ok = FALSE)
-                private$log_event(
-                    session_id,
-                    task_id,
-                    "candidate_error",
-                    last_error
-                )
+                private$record_candidate_failure(task, candidate, last_error)
             }
 
-            task$status <- "error"
-            task$last_error <- if (is.null(last_error) || is.na(last_error)) {
+            err <- if (is.null(last_error) || is.na(last_error)) {
                 "All candidate URLs failed."
             } else {
                 last_error
             }
-            task$completed_at <- downloader__now()
-            private$update_task(task)
-            private$log_event(session_id, task_id, "error", task$last_error)
+            private$finalize_task_error(task, err)
             NA_character_
         },
         # }}}

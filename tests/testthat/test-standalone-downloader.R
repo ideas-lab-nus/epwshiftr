@@ -2917,4 +2917,134 @@ test_that("downloader__select_in_chunks preserves typed 0-row schema across >500
 })
 # }}}
 
+# Internal sub-modules and baseenv worker dependency binding {{{
+test_that("internal downloader sub-modules and 3-stage segmented worker bind cleanly in baseenv()", {
+    deps <- downloader__worker_dependencies()
+    expect_true(all(
+        c(
+            "worker_resume_bind",
+            "worker_piece_loop",
+            "worker_merge_seal"
+        ) %in%
+            names(deps)
+    ))
+    for (nm in c(
+        "worker_resume_bind",
+        "worker_piece_loop",
+        "worker_merge_seal"
+    )) {
+        expect_identical(parent.env(environment(deps[[nm]])), baseenv())
+    }
+
+    # Verify downloader__worker_segmented_download executes cleanly when its
+    # enclosing environment is replaced with baseenv(), matching mirai dispatch.
+    root <- tempfile("downloader-staged-worker-")
+    dir.create(root, recursive = TRUE)
+    on.exit(unlink(root, recursive = TRUE), add = TRUE)
+    src <- file.path(root, "payload.bin")
+    writeBin(as.raw(rep(0:63, 4L)), src)
+    checksum <- unname(tools::md5sum(src))
+    prefix <- if (.Platform$OS.type == "windows") "file:///" else "file://"
+    cand <- data.frame(
+        candidate_id = "cand-1",
+        url = paste0(prefix, normalizePath(src, winslash = "/")),
+        stringsAsFactors = FALSE
+    )
+    pieces <- downloader_pieces__plan_rows(
+        task_id = "task-staged",
+        candidates = cand,
+        size = file.info(src)$size,
+        piece_size = 64L,
+        temp_dir = file.path(root, "tmp")
+    )
+    expect_identical(nrow(pieces), 4L)
+    worker_fn <- downloader__worker_segmented_download
+    environment(worker_fn) <- baseenv()
+    res <- worker_fn(
+        candidates = cand,
+        pieces = pieces,
+        filename = "payload.bin",
+        subdir = NULL,
+        dest = file.path(root, "dest"),
+        temp = file.path(root, "tmp"),
+        retries = 2L,
+        timeout = 10,
+        overwrite = FALSE,
+        checksum = checksum,
+        checksum_type = "md5",
+        tmp_id = "task-staged",
+        transfer_policy = list(piece_size = 64L, piece_concurrency = 2L),
+        mode_used = "single",
+        worker_dependencies = deps
+    )
+    expect_true(isTRUE(res$ok))
+    expect_true(file.exists(res$path))
+    expect_identical(unname(tools::md5sum(res$path)), checksum)
+
+    # Verify pure node telemetry helper parity across transfer and check modes.
+    now <- as.POSIXct("2026-12-05 12:00:00", tz = "UTC")
+    policy <- downloader__node_policy_defaults(list(
+        cooldown_after_failures = 2L,
+        cooldown_seconds = 120L,
+        min_attempts = 2L
+    ))
+    row <- downloader_node__empty_row(
+        "nid",
+        "node.example.org",
+        "HTTPServer",
+        now
+    )
+    row <- downloader_node__apply_outcome(
+        row,
+        ok = TRUE,
+        policy = policy,
+        now = now,
+        mode = "check",
+        check_latency = 0.5,
+        check_throughput = 1000
+    )
+    expect_identical(row$check_success_count, 1L)
+    expect_equal(row$avg_latency, 0.5)
+    expect_equal(row$avg_throughput, 1000)
+    row <- downloader_node__apply_outcome(
+        row,
+        ok = FALSE,
+        policy = policy,
+        now = now,
+        mode = "check"
+    )
+    expect_true(is.na(row$cooldown_until))
+    row <- downloader_node__apply_outcome(
+        row,
+        ok = FALSE,
+        policy = policy,
+        now = now,
+        mode = "check"
+    )
+    expect_equal(row$cooldown_until, now + 120L)
+    row <- downloader_node__apply_outcome(
+        row,
+        ok = TRUE,
+        policy = policy,
+        now = now + 10,
+        mode = "transfer",
+        bytes_done = 4000,
+        elapsed_seconds = 2
+    )
+    expect_identical(row$success_count, 1L)
+    expect_true(is.na(row$cooldown_until))
+    expect_equal(row$bytes_done, 4000)
+
+    # Verify daemon stop-control consumption handles ignored and stop commands.
+    fx <- downloader_test__fixture()
+    conn <- priv(fx$dl)$manifest_conn
+    expect_false(downloader_daemon__consume_stop_controls(conn, "job", "job-1"))
+    downloader_daemon__append_control(conn, "job", "job-1", "noop")
+    expect_false(downloader_daemon__consume_stop_controls(conn, "job", "job-1"))
+    downloader_daemon__append_control(conn, "job", "job-1", "stop")
+    expect_true(downloader_daemon__consume_stop_controls(conn, "job", "job-1"))
+    expect_false(downloader_daemon__consume_stop_controls(conn, "job", "job-1"))
+})
+# }}}
+
 # vim: fdm=marker :
