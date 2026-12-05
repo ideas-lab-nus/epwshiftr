@@ -2321,7 +2321,14 @@ query__save <- function(
         schema_validate(schema, data, mode = "assert", name = file)
     }
 
-    jsonlite::write_json(data, file, null = "null", digits = 6, pretty = pretty)
+    state__write_json_atomic(
+        data,
+        file,
+        null = "null",
+        digits = 6,
+        pretty = pretty,
+        error_message = "Could not publish the query JSON file."
+    )
 
     normalizePath(file, mustWork = TRUE)
 }

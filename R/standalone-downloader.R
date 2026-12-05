@@ -6430,59 +6430,6 @@ Downloader <- R6::R6Class(
                     )
                 }
             }
-            renames <- list(
-                download_config = list(
-                    c(
-                        "transfer_range_probe_timeout",
-                        "transfer_range_check_timeout"
-                    )
-                ),
-                download_candidate = list(
-                    c("probe_latency", "check_latency"),
-                    c("probe_throughput", "check_throughput"),
-                    c("range_probe_error", "range_check_error"),
-                    c("range_probed_at", "range_checked_at")
-                ),
-                download_node = list(
-                    c("probe_success_count", "check_success_count"),
-                    c("probe_failure_count", "check_failure_count"),
-                    c("last_probe_at", "last_check_at")
-                )
-            )
-            for (tbl in names(renames)) {
-                cols <- downloader__ddb_query(
-                    private$manifest_conn,
-                    sprintf(
-                        "SELECT column_name FROM information_schema.columns WHERE table_name = '%s' AND table_schema = current_schema()",
-                        tbl
-                    )
-                )$column_name
-                for (pair in renames[[tbl]]) {
-                    old_col <- pair[[1L]]
-                    new_col <- pair[[2L]]
-                    if (old_col %in% cols && !(new_col %in% cols)) {
-                        private$exec_manifest(sprintf(
-                            "ALTER TABLE %s RENAME COLUMN %s TO %s",
-                            tbl,
-                            old_col,
-                            new_col
-                        ))
-                    } else if (old_col %in% cols && new_col %in% cols) {
-                        private$exec_manifest(sprintf(
-                            "UPDATE %s SET %s = COALESCE(%s, %s)",
-                            tbl,
-                            new_col,
-                            new_col,
-                            old_col
-                        ))
-                        private$exec_manifest(sprintf(
-                            "ALTER TABLE %s DROP COLUMN %s",
-                            tbl,
-                            old_col
-                        ))
-                    }
-                }
-            }
             additions <- list(
                 download_node = c(
                     "avg_throughput DOUBLE",

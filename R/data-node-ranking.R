@@ -594,10 +594,12 @@ data_node_ranking__rank_catalog_candidates <- function(
     data.table::set(
         out,
         j = "latest_order",
-        value = data.table::fifelse(
-            latest %in% TRUE,
-            0L,
-            data.table::fifelse(is.na(latest), 1L, 2L)
+        value = data.table::fcase(
+            latest %in% TRUE ,
+            0L               ,
+            is.na(latest)    ,
+            1L               ,
+            default = 2L
         )
     )
     data.table::set(

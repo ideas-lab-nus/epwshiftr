@@ -521,6 +521,8 @@ query_result__expand_datasets <- function(
 }
 # }}}
 
+# Resolve the reachability check configuration used during replica URL repair,
+# defaulting to data-node-level checks when unspecified.
 # query_result__repair_config {{{
 query_result__repair_config <- function(check = NULL) {
     query_result__reach_config(

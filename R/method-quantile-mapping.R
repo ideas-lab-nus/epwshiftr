@@ -230,6 +230,8 @@ qm__map_continuous_sorted <- function(
 }
 # }}}
 
+# Sorted-input mixed-hurdle precipitation mapping matching qm__adjust_values()
+# without re-sorting historical and observed samples inside each phase window.
 # qm__map_precipitation_sorted {{{
 qm__map_precipitation_sorted <- function(
     historical_sorted,

@@ -3727,10 +3727,13 @@ store_catalog__write_parquet <- function(
         )
     )
 
-    if (file.exists(path) && isTRUE(overwrite)) {
-        unlink(path)
+    # Publish atomically via same-directory rename so an existing valid target is
+    # never unlinked before the replacement is in place; fall back to overwrite
+    # copy only if rename fails (for example on Windows overwrite semantics).
+    ok <- suppressWarnings(file.rename(tmp_file, path))
+    if (!isTRUE(ok) && isTRUE(overwrite)) {
+        ok <- suppressWarnings(file.copy(tmp_file, path, overwrite = TRUE))
     }
-    ok <- file.rename(tmp_file, path)
     if (!isTRUE(ok)) {
         cli::cli_abort("Failed to write Parquet file {.path {path}}.")
     }

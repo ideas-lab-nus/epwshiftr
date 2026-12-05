@@ -1427,38 +1427,6 @@ opendap__read_source <- function(job) {
     )
 }
 
-# Select candidates from recent actual demand reads on this client only.
-opendap__rank <- function(
-    candidates,
-    attempts,
-    client,
-    now = as.double(Sys.time())
-) {
-    data_node_ranking__rank_opendap_candidates(
-        candidates = candidates,
-        attempts = attempts,
-        client = client,
-        now = now
-    )
-}
-
-# Compute a finite deadline from actual failed reads after the last success.
-# Native DAP and I/O errors are ambiguous for one File. Corroborate them across
-# three distinct Files before cooling a node, excluding known File absences.
-opendap__cooldown_deadline <- function(
-    rows,
-    seconds,
-    node = FALSE,
-    now = as.double(Sys.time())
-) {
-    data_node_ranking__cooldown_deadline(
-        rows = rows,
-        seconds = seconds,
-        node = node,
-        now = now
-    )
-}
-
 # Return one eligibility deadline per candidate in its original order. The
 # existing attempt ledger is the durable, client-specific source of truth;
 # transport partition sizes never become part of raw data or cooldown identity.
@@ -1474,27 +1442,6 @@ opendap__cooling_until <- function(
         attempts = attempts,
         client = client,
         seconds = seconds,
-        now = now
-    )
-}
-
-# Allow one recovery read on a corroborated failed node until actual native
-# values succeed. Reconstruct the last failure cycle at its own observation
-# time so expiration does not erase the evidence needed for recovery admission.
-opendap__recovery_limits <- function(
-    candidates,
-    attempts,
-    client,
-    seconds,
-    workers,
-    now = as.double(Sys.time())
-) {
-    data_node_ranking__recovery_limits(
-        candidates = candidates,
-        attempts = attempts,
-        client = client,
-        seconds = seconds,
-        workers = workers,
         now = now
     )
 }
@@ -2488,7 +2435,7 @@ opendap__select_candidate <- function(ctx, state, states) {
             data_node = unique(c(ctx$candidates$data_node, attempts$data_node))
         )
         ctx$recovery_nodes <- stats::setNames(
-            opendap__recovery_limits(
+            data_node_ranking__recovery_limits(
                 nodes,
                 attempts,
                 ctx$client,
@@ -2508,7 +2455,11 @@ opendap__select_candidate <- function(ctx, state, states) {
     if (
         is.null(state$ranked) || state$history_revision != ctx$history_revision
     ) {
-        state$ranked <- opendap__rank(state$candidates, attempts, ctx$client)
+        state$ranked <- data_node_ranking__rank_opendap_candidates(
+            state$candidates,
+            attempts,
+            ctx$client
+        )
         state$cooling_until <- opendap__cooling_until(
             state$ranked,
             attempts,

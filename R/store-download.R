@@ -1643,22 +1643,8 @@ store_download__catalog_plan <- function(
 }
 # }}}
 
-# store_download__rank_catalog_candidates {{{
-store_download__rank_catalog_candidates <- function(
-    plan,
-    node_stats = NULL,
-    strategy = DATA_NODE_STRATEGIES,
-    node_policy = NULL
-) {
-    data_node_ranking__rank_catalog_candidates(
-        plan,
-        node_stats = node_stats,
-        strategy = strategy,
-        node_policy = node_policy
-    )
-}
-# }}}
-
+# Rank candidate download rows using the unified data-node ranking module and
+# abort if multiple incompatible catalog candidates remain tied.
 # store_download__select_catalog_candidates {{{
 store_download__select_catalog_candidates <- function(
     plan,
@@ -1666,7 +1652,7 @@ store_download__select_catalog_candidates <- function(
     strategy = DATA_NODE_STRATEGIES,
     node_policy = NULL
 ) {
-    plan <- store_download__rank_catalog_candidates(
+    plan <- data_node_ranking__rank_catalog_candidates(
         plan,
         node_stats = node_stats,
         strategy = strategy,

@@ -1133,6 +1133,8 @@ query_result__reach_nodes <- function(
 }
 # }}}
 
+# Normalize a URL-level reachability check table by populating default
+# check_level, check_url, and check_cached columns when absent.
 # query_result__reach_url_table {{{
 query_result__reach_url_table <- function(checks, urls) {
     if (!"check_level" %in% names(checks)) {

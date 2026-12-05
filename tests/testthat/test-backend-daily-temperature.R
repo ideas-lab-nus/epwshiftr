@@ -81,14 +81,27 @@ daily_adjustment_test__context <- function(recipe) {
 # }}}
 
 test_that("shared temperature conversion handles mixed supported units", {
-    expect_equal(
-        temperature__to_celsius(
-            c(273.15, 20, 293.15),
-            c("K", "degC", "kelvin")
+    mixed <- weather__normalize_climate_units(
+        data.table::data.table(
+            variable_id = "tas",
+            value = c(273.15, 20, 293.15),
+            units = c("K", "degC", "kelvin"),
+            frequency = "day"
         ),
-        c(0, 20, 20)
+        name = "test_source",
+        expected_frequency = "day",
+        target_units = c(tas = "degC")
     )
-    expect_equal(temperature__to_celsius(273.15, "K"), 0)
+    expect_equal(mixed$value, c(0, 20, 20))
+    expect_equal(
+        physical_units__convert_variable(
+            273.15,
+            "K",
+            variable = "tas",
+            to = "degC"
+        )$value,
+        0
+    )
 })
 
 test_that("daily temperature backend validates options and optional extrema", {

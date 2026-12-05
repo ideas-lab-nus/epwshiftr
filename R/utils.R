@@ -763,18 +763,6 @@ manifest_with_lock <- function(path, expr, timeout = 30) {
     state__with_lock(path, expr, timeout = timeout)
 }
 # }}}
-# write_parquet_file
-# write_parquet_file {{{
-write_parquet_file <- function(dt, path) {
-    store_catalog__write_parquet(
-        dt = dt,
-        path = path,
-        conn = NULL,
-        overwrite = TRUE,
-        compression = "ZSTD"
-    )
-}
-# }}}
 # store_hash_file
 # store_hash_file {{{
 store_hash_file <- function(path, algo = "sha256") {

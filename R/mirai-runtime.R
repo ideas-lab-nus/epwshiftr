@@ -197,6 +197,59 @@ mirai_runtime__listener_workers <- function(listener) {
 # Terminate any orphan local worker processes bound to `listener` and wait
 # briefly for OS exit before retrying or returning from a failed startup.
 # mirai_runtime__reap_listener_workers {{{
+# Kill a process handle and its recursive descendant tree bottom-up, returning
+# the flat list of tracked handles (children plus root) for exit confirmation.
+# mirai_runtime__kill_handle_tree {{{
+mirai_runtime__kill_handle_tree <- function(handle, safe = FALSE) {
+    is_alive <- function(p) {
+        if (isTRUE(safe)) {
+            isTRUE(tryCatch(ps::ps_is_running(p), error = function(e) FALSE))
+        } else {
+            ps::ps_is_running(p)
+        }
+    }
+    kill_one <- function(p) {
+        if (isTRUE(safe)) {
+            tryCatch(
+                ps::ps_kill(p),
+                no_such_process = function(e) NULL,
+                zombie_process = function(e) NULL,
+                error = function(e) NULL
+            )
+        } else {
+            tryCatch(
+                ps::ps_kill(p),
+                no_such_process = function(e) NULL,
+                zombie_process = function(e) NULL
+            )
+        }
+    }
+    children <- if (isTRUE(safe)) {
+        tryCatch(
+            ps::ps_children(handle, recursive = TRUE),
+            no_such_process = function(e) list(),
+            zombie_process = function(e) list(),
+            error = function(e) list()
+        )
+    } else {
+        tryCatch(
+            ps::ps_children(handle, recursive = TRUE),
+            no_such_process = function(e) list(),
+            zombie_process = function(e) list()
+        )
+    }
+    for (child in rev(children)) {
+        if (is_alive(child)) {
+            kill_one(child)
+        }
+    }
+    if (is_alive(handle)) {
+        kill_one(handle)
+    }
+    c(children, list(handle))
+}
+# }}}
+
 mirai_runtime__reap_listener_workers <- function(
     listener,
     timeout = 2,
@@ -211,39 +264,14 @@ mirai_runtime__reap_listener_workers <- function(
     } else {
         function() proc.time()[["elapsed"]]
     }
-    tracked <- list()
-    for (h in handles) {
-        children <- tryCatch(
-            ps::ps_children(h, recursive = TRUE),
-            no_such_process = function(e) list(),
-            zombie_process = function(e) list(),
-            error = function(e) list()
+    tracked_groups <- vector("list", length(handles))
+    for (i in seq_along(handles)) {
+        tracked_groups[[i]] <- mirai_runtime__kill_handle_tree(
+            handles[[i]],
+            safe = TRUE
         )
-        for (child in rev(children)) {
-            if (
-                isTRUE(tryCatch(
-                    ps::ps_is_running(child),
-                    error = function(e) FALSE
-                ))
-            ) {
-                tryCatch(
-                    ps::ps_kill(child),
-                    no_such_process = function(e) NULL,
-                    zombie_process = function(e) NULL,
-                    error = function(e) NULL
-                )
-            }
-        }
-        if (isTRUE(tryCatch(ps::ps_is_running(h), error = function(e) FALSE))) {
-            tryCatch(
-                ps::ps_kill(h),
-                no_such_process = function(e) NULL,
-                zombie_process = function(e) NULL,
-                error = function(e) NULL
-            )
-        }
-        tracked <- c(tracked, children, list(h))
     }
+    tracked <- unlist(tracked_groups, recursive = FALSE, use.names = FALSE)
     deadline <- now_fn() + timeout
     while (
         any(vapply(
@@ -680,8 +708,9 @@ mirai_runtime__retire_workers <- function(
     # Forced (or escalated) teardown: verify identity when available, kill
     # descendant process trees bottom-up, confirm OS exit, and observe
     # transport disconnect before closing the dispatcher socket.
-    tracked <- list()
-    for (w in workers) {
+    tracked_groups <- vector("list", length(workers))
+    for (i in seq_along(workers)) {
+        w <- workers[[i]]
         h <- w$handle
         if (is.null(h) || !ps::ps_is_running(h)) {
             next
@@ -723,29 +752,9 @@ mirai_runtime__retire_workers <- function(
                 )
             }
         }
-        children <- tryCatch(
-            ps::ps_children(h, recursive = TRUE),
-            no_such_process = function(e) list(),
-            zombie_process = function(e) list()
-        )
-        for (child in rev(children)) {
-            if (ps::ps_is_running(child)) {
-                tryCatch(
-                    ps::ps_kill(child),
-                    no_such_process = function(e) NULL,
-                    zombie_process = function(e) NULL
-                )
-            }
-        }
-        if (ps::ps_is_running(h)) {
-            tryCatch(
-                ps::ps_kill(h),
-                no_such_process = function(e) NULL,
-                zombie_process = function(e) NULL
-            )
-        }
-        tracked <- c(tracked, children, list(h))
+        tracked_groups[[i]] <- mirai_runtime__kill_handle_tree(h, safe = FALSE)
     }
+    tracked <- unlist(tracked_groups, recursive = FALSE, use.names = FALSE)
 
     if (length(tracked)) {
         deadline <- now_fn() + timeout

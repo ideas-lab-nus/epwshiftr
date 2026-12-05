@@ -2072,7 +2072,7 @@ test_that("radiation__rbl_2010_diffuse matches per-case shift across interleaved
     for (c_id in c("case_A", "case_B")) {
         idx <- which(base_dt$case == c_id)
         sub <- base_dt[idx]
-        kt <- ifelse(
+        kt <- data.table::fifelse(
             sub$ext > .Machine$double.eps,
             pmax(0, sub$ghi) / sub$ext,
             0
@@ -2082,10 +2082,14 @@ test_that("radiation__rbl_2010_diffuse matches per-case shift across interleaved
         dkt[stats::ave(sub$ext, sub$day, FUN = sum) <= .Machine$double.eps] <- 0
         pk <- data.table::shift(kt, 1L, type = "lag")
         nk <- data.table::shift(kt, 1L, type = "lead")
-        pers <- ifelse(
-            is.na(pk) & is.na(nk),
-            kt,
-            ifelse(is.na(pk), nk, ifelse(is.na(nk), pk, 0.5 * (pk + nk)))
+        pers <- data.table::fcase(
+            is.na(pk) & is.na(nk) ,
+            kt                    ,
+            is.na(pk)             ,
+            nk                    ,
+            is.na(nk)             ,
+            pk                    ,
+            default = 0.5 * (pk + nk)
         )
         lp <- -5.38 +
             6.63 * kt +

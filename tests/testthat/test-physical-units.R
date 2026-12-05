@@ -445,7 +445,17 @@ test_that("original_morphing__total_sky_cover converts clt fraction to percent w
 
 test_that("domain 4 callers handle huss 1==kg/kg, millibar, and invalid units cleanly", {
     expect_equal(
-        temperature__to_celsius(c(273.15, 25), c("kelvin", "\u00b0C")),
+        weather__normalize_climate_units(
+            data.table::data.table(
+                variable_id = "tas",
+                value = c(273.15, 25),
+                units = c("kelvin", "\u00b0C"),
+                frequency = "day"
+            ),
+            name = "test_source",
+            expected_frequency = "day",
+            target_units = c(tas = "degC")
+        )$value,
         c(0, 25)
     )
     expect_equal(

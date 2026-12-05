@@ -4550,14 +4550,20 @@ test_that("unified DuckDB Parquet writer enforces ZSTD, atomic rename, and edge 
     store <- store_test__new()
     dir <- withr::local_tempdir()
 
-    # 1. write_parquet_file() uses ZSTD compression and atomic overwrite.
+    # 1. store_catalog__write_parquet() uses ZSTD compression and atomic overwrite.
     pq_path <- file.path(dir, "o'hare", "sample.parquet")
     dt1 <- data.table::data.table(
         idx = 1:3,
         val = c(1.5, NA_real_, 3.5),
         label = c("a", "b", "c")
     )
-    res_path <- write_parquet_file(dt1, pq_path)
+    res_path <- store_catalog__write_parquet(
+        dt = dt1,
+        path = pq_path,
+        conn = NULL,
+        overwrite = TRUE,
+        compression = "ZSTD"
+    )
     expect_true(file.exists(res_path))
     expect_identical(
         list.files(dirname(pq_path), pattern = "\\.parquet$"),

@@ -106,42 +106,6 @@ temperature__preprocess_inputs <- function(inputs, options) {
 }
 # }}}
 
-# Convert mixed supported temperature units to degrees Celsius through the
-# package-wide checked unit converter after a caller validates source metadata.
-# temperature__to_celsius {{{
-temperature__to_celsius <- function(value, units) {
-    value <- as.numeric(value)
-    if (length(units) == 1L) {
-        units <- rep.int(units, length(value))
-    }
-    checkmate::assert_character(
-        units,
-        len = length(value),
-        any.missing = FALSE
-    )
-    aliases <- physical_units__alias(units)
-    if (anyNA(aliases)) {
-        bad <- unique(units[is.na(aliases)])
-        cli::cli_abort("Unsupported temperature unit(s): {.val {bad}}.")
-    }
-    converted <- value
-    for (unit in unique(aliases)) {
-        index <- aliases == unit
-        result <- physical_units__convert_checked(
-            value[index],
-            unit,
-            "degC",
-            variable = "tas"
-        )
-        if (!isTRUE(result$ok)) {
-            cli::cli_abort("{result$message}")
-        }
-        converted[index] <- result$value
-    }
-    converted
-}
-# }}}
-
 # Validate required columns, CMIP frequency, required variables, and units on a
 # daily or monthly climate source, converting each variable to its target unit.
 # weather__normalize_climate_units {{{

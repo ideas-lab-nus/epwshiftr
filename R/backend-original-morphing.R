@@ -2776,16 +2776,12 @@ original_morphing__snow_depth <- function(data_epw, context) {
     data.table::set(
         future,
         j = "alpha_target",
-        value = data.table::fifelse(
-            is.finite(future$reference_value) &
-                future$reference_value > .Machine$double.eps,
-            as.numeric(future$value / future$reference_value),
-            data.table::fifelse(
-                is.finite(future$value) &
-                    future$value <= .Machine$double.eps,
-                0,
-                1
-            )
+        value = data.table::fcase(
+            is.finite(future$reference_value) & future$reference_value > .Machine$double.eps ,
+            as.numeric(future$value / future$reference_value)                                ,
+            is.finite(future$value) & future$value <= .Machine$double.eps                    ,
+                                                                                           0 ,
+            default = 1
         )
     )
     data.table::set(
@@ -3213,10 +3209,12 @@ original_morphing__precip_from_monthly <- function(
     ]
 
     data <- baseline[data_mean, on = "month", allow.cartesian = TRUE]
-    scale <- data.table::fifelse(
-        is.finite(data$baseline_total),
-        data.table::fifelse(is.na(data$alpha), 0, data$alpha),
-        NA_real_
+    scale <- data.table::fcase(
+        !is.finite(data$baseline_total) ,
+        NA_real_                        ,
+        is.na(data$alpha)               ,
+                                      0 ,
+        default = as.numeric(data$alpha)
     )
     # CMIP6 `pr` only supplies precipitation amount after time integration; the
     # EPW accumulation-quantity field retains its baseline value and missing

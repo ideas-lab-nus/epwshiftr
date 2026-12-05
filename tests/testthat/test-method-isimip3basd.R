@@ -456,19 +456,19 @@ test_that("ISIMIP3BASD handles 365-day full cycles, all_leap to 365, heavy ties,
     obs <- signal_test__series(
         "pr",
         2000L,
-        ifelse(days_366 %% 5L == 0L, 1e-4, 0),
+        data.table::fifelse(days_366 %% 5L == 0L, 1e-4, 0),
         calendar = "all_leap"
     )
     hist <- signal_test__series(
         "pr",
         1990L,
-        ifelse(days_366 %% 4L == 0L, 0.8e-4, 0),
+        data.table::fifelse(days_366 %% 4L == 0L, 0.8e-4, 0),
         calendar = "all_leap"
     )
     fut <- signal_test__series(
         "pr",
         2060L,
-        ifelse(days_366 %% 4L == 0L, 1.2e-4, 0),
+        data.table::fifelse(days_366 %% 4L == 0L, 1.2e-4, 0),
         calendar = "all_leap"
     )
     res_pr <- signal_test__execute(

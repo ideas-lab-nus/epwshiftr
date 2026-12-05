@@ -38,6 +38,27 @@ cds__read_config_file <- function(path) {
 }
 # }}}
 
+# Abort with a consistent typed error whenever a CDS request requires an API
+# key that is not configured in the environment or credential files.
+# cds__abort_missing_credentials {{{
+cds__abort_missing_credentials <- function() {
+    cli::cli_abort(
+        c(
+            "A Copernicus Data Store API key is required to retrieve ERA data.",
+            "i" = paste(
+                "Set `ECMWF_DATASTORES_KEY` or add `key:` to",
+                "`~/.ecmwfdatastoresrc` or `~/.cdsapirc`."
+            )
+        ),
+        class = c(
+            "epwshiftr_cds_auth_error",
+            "epwshiftr_cds_request_error"
+        ),
+        code = "missing_credentials"
+    )
+}
+# }}}
+
 # Resolve CDS configuration in the same precedence order as the official
 # client while accepting the established `.cdsapirc` file as a fallback.
 # cds__config {{{
@@ -79,20 +100,7 @@ cds__config <- function(require_key = TRUE) {
     )
     url <- sub("/+$", "", url)
     if (isTRUE(require_key) && (is.null(key) || !nzchar(key))) {
-        cli::cli_abort(
-            c(
-                "A Copernicus Data Store API key is required to retrieve ERA data.",
-                "i" = paste(
-                    "Set `ECMWF_DATASTORES_KEY` or add `key:` to",
-                    "`~/.ecmwfdatastoresrc` or `~/.cdsapirc`."
-                )
-            ),
-            class = c(
-                "epwshiftr_cds_auth_error",
-                "epwshiftr_cds_request_error"
-            ),
-            code = "missing_credentials"
-        )
+        cds__abort_missing_credentials()
     }
     if (!is.null(key) && grepl(":", key, fixed = TRUE)) {
         cli::cli_abort(
@@ -370,20 +378,7 @@ cds__http <- function(
         identical(check_url, base_url) ||
         startsWith(check_url, paste0(base_url, "/"))
     if (send_auth && !nzchar(key)) {
-        cli::cli_abort(
-            c(
-                "A Copernicus Data Store API key is required to retrieve ERA data.",
-                "i" = paste(
-                    "Set `ECMWF_DATASTORES_KEY` or add `key:` to",
-                    "`~/.ecmwfdatastoresrc` or `~/.cdsapirc`."
-                )
-            ),
-            class = c(
-                "epwshiftr_cds_auth_error",
-                "epwshiftr_cds_request_error"
-            ),
-            code = "missing_credentials"
-        )
+        cds__abort_missing_credentials()
     }
 
     # Prepare local connection before declaring an in-flight network attempt.
@@ -884,13 +879,13 @@ cds__wait <- function(
         )
     }
 
-    repeat {
+    check_wait_budget <- function(request_id) {
         elapsed <- proc.time()[["elapsed"]] - started
         remaining <- timeout - elapsed
         total_remaining <- if (is.null(remaining_fn)) Inf else remaining_fn()
         if (remaining <= 0) {
             cli::cli_abort(
-                "CDS request {.val {job$request_id}} did not finish within {timeout} seconds.",
+                "CDS request {.val {request_id}} did not finish within {timeout} seconds.",
                 class = c(
                     "epwshiftr_cds_timeout",
                     "epwshiftr_cds_request_error"
@@ -900,7 +895,7 @@ cds__wait <- function(
         }
         if (is.finite(total_remaining) && total_remaining <= 0) {
             cli::cli_abort(
-                "CDS request {.val {job$request_id}} exceeded the total timeout.",
+                "CDS request {.val {request_id}} exceeded the total timeout.",
                 class = c(
                     "epwshiftr_cds_timeout",
                     "epwshiftr_cds_request_error"
@@ -908,6 +903,13 @@ cds__wait <- function(
                 code = "total_timeout"
             )
         }
+        list(remaining = remaining, total_remaining = total_remaining)
+    }
+
+    repeat {
+        budget <- check_wait_budget(job$request_id)
+        remaining <- budget$remaining
+        total_remaining <- budget$total_remaining
 
         call_timeout <- min(remaining, total_remaining)
         current <- tryCatch(
@@ -975,29 +977,9 @@ cds__wait <- function(
                 code = "provider_job_failed"
             )
         }
-        elapsed <- proc.time()[["elapsed"]] - started
-        remaining <- timeout - elapsed
-        total_remaining <- if (is.null(remaining_fn)) Inf else remaining_fn()
-        if (remaining <= 0) {
-            cli::cli_abort(
-                "CDS request {.val {current$request_id}} did not finish within {timeout} seconds.",
-                class = c(
-                    "epwshiftr_cds_timeout",
-                    "epwshiftr_cds_request_error"
-                ),
-                code = "wait_timeout"
-            )
-        }
-        if (is.finite(total_remaining) && total_remaining <= 0) {
-            cli::cli_abort(
-                "CDS request {.val {current$request_id}} exceeded the total timeout.",
-                class = c(
-                    "epwshiftr_cds_timeout",
-                    "epwshiftr_cds_request_error"
-                ),
-                code = "total_timeout"
-            )
-        }
+        budget <- check_wait_budget(current$request_id)
+        remaining <- budget$remaining
+        total_remaining <- budget$total_remaining
         if (!is.null(reporter)) {
             reporter$heartbeat(
                 sprintf(
@@ -1229,10 +1211,18 @@ cds__download <- function(
             extraction_directory
         )
     }
-    if (file.exists(target)) {
-        unlink(target, force = TRUE)
+    # Publish atomically via same-directory rename so an existing valid target is
+    # never destroyed before replacement; fall back to overwrite copy only if
+    # rename fails (for example on Windows overwrite semantics).
+    published <- suppressWarnings(file.rename(completed, target))
+    if (!isTRUE(published)) {
+        published <- suppressWarnings(file.copy(
+            completed,
+            target,
+            overwrite = TRUE
+        ))
     }
-    if (!file.rename(completed, target)) {
+    if (!isTRUE(published)) {
         cli::cli_abort(
             "Could not move the completed CDS result into place.",
             class = "epwshiftr_cds_download_error",

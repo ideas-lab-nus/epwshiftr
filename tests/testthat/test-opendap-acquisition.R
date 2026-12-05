@@ -1819,16 +1819,19 @@ test_that("acquisition replica and node cooldowns scope failures, cap backoff, a
     expect_equal(dl, 1003:1009 + c(60, 120, 240, 480, 480, 480, 480))
 
     ep <- transform(lh, source_key = "one", url = "one")
-    expect_equal(opendap__cooldown_deadline(ep, 60), 1489)
+    expect_equal(data_node_ranking__cooldown_deadline(ep, 60), 1489)
     ep_ok <- transform(
         ep[1L],
         observed_at = 1010,
         native_values = 4,
         success = TRUE
     )
-    expect_equal(opendap__cooldown_deadline(rbind(ep, ep_ok), 60), 0)
     expect_equal(
-        opendap__cooldown_deadline(
+        data_node_ranking__cooldown_deadline(rbind(ep, ep_ok), 60),
+        0
+    )
+    expect_equal(
+        data_node_ranking__cooldown_deadline(
             transform(ep[1L], error = "NetCDF: DAP failure; HTTP/2 410"),
             60
         ),
@@ -2134,7 +2137,14 @@ test_that("acquisition recovery node admission requires real native success", {
     )
     cands <- data.table::data.table(data_node = c("recovering", "healthy"))
     lim <- function(hist, client = "local", sec = 60, now = 800) {
-        opendap__recovery_limits(cands, hist, client, sec, 4L, now = now)
+        data_node_ranking__recovery_limits(
+            cands,
+            hist,
+            client,
+            sec,
+            4L,
+            now = now
+        )
     }
     expect_equal(lim(rows), c(1L, 4L))
     expect_equal(lim(rows, sec = 0), c(4L, 4L))
@@ -2731,14 +2741,24 @@ test_that("CF offset rejection stays retryable and local to its endpoint", {
         error_kind = "source_coordinate"
     )
     cands <- hist[, c("source_key", "url", "data_node")]
-    expect_equal(opendap__cooldown_deadline(hist[1L], 60), 1061)
-    expect_equal(opendap__cooldown_deadline(hist, 60, node = TRUE), 0)
+    expect_equal(data_node_ranking__cooldown_deadline(hist[1L], 60), 1061)
+    expect_equal(
+        data_node_ranking__cooldown_deadline(hist, 60, node = TRUE),
+        0
+    )
     expect_equal(
         opendap__cooling_until(cands, hist, "local", 60, now = 1004),
         1061:1063
     )
     expect_equal(
-        opendap__recovery_limits(cands, hist, "local", 60, 4L, now = 1004),
+        data_node_ranking__recovery_limits(
+            cands,
+            hist,
+            "local",
+            60,
+            4L,
+            now = 1004
+        ),
         rep(4L, 3L)
     )
     peer <- data.table::copy(cands[1L])
