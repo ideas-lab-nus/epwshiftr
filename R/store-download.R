@@ -1,3 +1,6 @@
+#' @include data-node-ranking.R
+NULL
+
 # Download orchestration, layout policy, manifest/session tracking, validation,
 # repair, and storage cleanup helpers for EsgStore.
 
@@ -5,9 +8,17 @@
 # store__download_plan_rows {{{
 store__download_plan_rows <- function(catalog) {
     catalog <- data.table::as.data.table(catalog)
-    download_node <- query_result__url_host(catalog$url_download)
-    use_catalog_node <- is.na(download_node) | !nzchar(download_node)
-    download_node[use_catalog_node] <- catalog$data_node[use_catalog_node]
+    download_node <- if ("data_node" %in% names(catalog)) {
+        as.character(catalog$data_node)
+    } else {
+        rep(NA_character_, nrow(catalog))
+    }
+    missing_node <- is.na(download_node) | !nzchar(download_node)
+    if (any(missing_node)) {
+        download_node[missing_node] <- query_result__url_host(
+            catalog$url_download[missing_node]
+        )
+    }
     data.table::data.table(
         logical_file_id = store__logical_file_id(catalog),
         file_key = catalog$file_key,
@@ -22,8 +33,8 @@ store__download_plan_rows <- function(catalog) {
         service = "HTTPServer",
         data_node = download_node,
         priority = seq_len(nrow(catalog)),
-        probe_latency = NA_real_,
-        probe_throughput = NA_real_
+        check_latency = NA_real_,
+        check_throughput = NA_real_
     )
 }
 # }}}
@@ -138,13 +149,13 @@ store_download__build_plan <- function(
     files$download_plan(
         replica = replica,
         service = service,
-        probe = check_urls,
+        check = check_urls,
         strategy = strategy,
         node_stats = node_stats,
         network_policy = network_policy,
         node_policy = node_policy,
-        probe_concurrency = resolved_concurrency,
-        probe_cache_seconds = cache_seconds,
+        check_concurrency = resolved_concurrency,
+        check_cache_seconds = cache_seconds,
         ...
     )
 }
@@ -194,10 +205,10 @@ store_download__preflight <- function(
     downloader = NULL,
     replica = "auto",
     service = "HTTPServer",
-    probe = TRUE,
-    probe_concurrency = NULL,
-    probe_cache_seconds = 3600L,
-    strategy = c("fastest", "first", "stable"),
+    check = TRUE,
+    check_concurrency = NULL,
+    check_cache_seconds = 3600L,
+    strategy = DATA_NODE_STRATEGIES,
     all = TRUE,
     limit = FALSE,
     fields = "*",
@@ -205,7 +216,7 @@ store_download__preflight <- function(
 ) {
     private$check_open()
     checkmate::assert_string(query_id, min.chars = 1L)
-    strategy <- match.arg(strategy)
+    strategy <- data_node_ranking__strategy(strategy)
 
     row <- store_catalog__get_query_row(private, query_id)
     query <- store_catalog__load_query(private, row)
@@ -226,9 +237,9 @@ store_download__preflight <- function(
         downloader = downloader,
         replica = replica,
         service = service,
-        check_urls = probe,
-        concurrency = probe_concurrency,
-        cache_seconds = probe_cache_seconds,
+        check_urls = check,
+        concurrency = check_concurrency,
+        cache_seconds = check_cache_seconds,
         strategy = strategy
     )
     candidates <- private$decorate_download_plan(
@@ -264,10 +275,10 @@ store_download__query <- function(
     mode = c("process", "daemon"),
     session_label = NULL,
     service = "HTTPServer",
-    probe = TRUE,
-    probe_concurrency = NULL,
-    probe_cache_seconds = 3600L,
-    strategy = c("fastest", "first", "stable"),
+    check = TRUE,
+    check_concurrency = NULL,
+    check_cache_seconds = 3600L,
+    strategy = DATA_NODE_STRATEGIES,
     progress = TRUE,
     overwrite = FALSE,
     resume = TRUE,
@@ -284,7 +295,7 @@ store_download__query <- function(
     checkmate::assert_flag(progress)
     checkmate::assert_flag(overwrite)
     checkmate::assert_flag(resume)
-    strategy <- match.arg(strategy)
+    strategy <- data_node_ranking__strategy(strategy)
     mode <- match.arg(mode)
     if (isTRUE(dry_run)) {
         return(self$download_preflight(
@@ -292,9 +303,9 @@ store_download__query <- function(
             downloader = downloader,
             replica = replica,
             service = service,
-            probe = probe,
-            probe_concurrency = probe_concurrency,
-            probe_cache_seconds = probe_cache_seconds,
+            check = check,
+            check_concurrency = check_concurrency,
+            check_cache_seconds = check_cache_seconds,
             strategy = strategy,
             all = all,
             limit = limit,
@@ -339,9 +350,9 @@ store_download__query <- function(
         replica = replica,
         session_label = session_label,
         service = service,
-        probe = probe,
-        probe_concurrency = probe_concurrency,
-        probe_cache_seconds = probe_cache_seconds,
+        check = check,
+        check_concurrency = check_concurrency,
+        check_cache_seconds = check_cache_seconds,
         strategy = strategy,
         error_if_empty = TRUE
     )
@@ -630,7 +641,7 @@ store_download__retry_downloads <- function(
     checkmate::assert_string(session_id, null.ok = TRUE)
     checkmate::assert_subset(
         status,
-        c("error", "cancelled"),
+        STATE_DOWNLOAD_RETRYABLE_STATUSES,
         empty.ok = FALSE
     )
     checkmate::assert_flag(run)
@@ -681,10 +692,10 @@ store_download__files <- function(
     mode = c("process", "daemon"),
     session_label = NULL,
     service = "HTTPServer",
-    probe = TRUE,
-    probe_concurrency = NULL,
-    probe_cache_seconds = 3600L,
-    strategy = c("fastest", "first", "stable"),
+    check = TRUE,
+    check_concurrency = NULL,
+    check_cache_seconds = 3600L,
+    strategy = DATA_NODE_STRATEGIES,
     progress = TRUE,
     overwrite = FALSE,
     resume = TRUE,
@@ -698,7 +709,7 @@ store_download__files <- function(
         unique = TRUE,
         null.ok = TRUE
     )
-    strategy <- match.arg(strategy)
+    strategy <- data_node_ranking__strategy(strategy)
     mode <- match.arg(mode)
     checkmate::assert_flag(run)
     checkmate::assert_flag(background)
@@ -725,18 +736,31 @@ store_download__files <- function(
             downloader = downloader,
             replica = replica,
             service = service,
-            check_urls = probe,
-            concurrency = probe_concurrency,
-            cache_seconds = probe_cache_seconds,
+            check_urls = check,
+            concurrency = check_concurrency,
+            cache_seconds = check_cache_seconds,
             strategy = strategy,
             ...
         )
         plan <- private$decorate_download_plan(plan, current)
         plan[plan[["file_key"]] %in% current$file_key]
     } else {
+        # Fetch downloader telemetry outside the store lock before reading the catalog.
+        node_stats <- tryCatch(
+            downloader$data_nodes(service = service),
+            error = function(e) NULL
+        )
+        node_policy <- tryCatch(downloader$node_policy, error = function(e) {
+            NULL
+        })
         # Catalog reads need a consistent snapshot, but downloader work does not.
         private$with_store_lock({
-            private$catalog_download_plan(query_id = query_id)
+            private$catalog_download_plan(
+                query_id = query_id,
+                node_stats = node_stats,
+                strategy = strategy,
+                node_policy = node_policy
+            )
         })
     }
     if (!nrow(plan)) {
@@ -744,7 +768,7 @@ store_download__files <- function(
     }
     # Downloader manifest operations must not hold the store lock.
     tryCatch(
-        downloader$record_probes(plan, probed = probe),
+        downloader$record_checks(plan, checked = check),
         error = function(e) NULL
     )
     session_id <- downloader$enqueue(plan, session_label = session_label)
@@ -1178,16 +1202,22 @@ store_download__layout_plan_candidates <- function(
             value = rep(NA_character_, nrow(plan))
         )
     } else {
-        subdirs <- vapply(
-            seq_len(nrow(plan)),
-            function(i) store_download__layout_subdir(plan[i], policy),
-            character(1L)
-        )
-        missing <- vapply(
-            seq_len(nrow(plan)),
-            function(i) store_download__layout_missing_fields(plan[i], policy),
-            character(1L)
-        )
+        n_plan <- nrow(plan)
+        plan_list <- as.list(plan)
+        plan_names <- names(plan_list)
+        subdirs <- character(n_plan)
+        missing <- character(n_plan)
+        for (i in seq_len(n_plan)) {
+            row_i <- stats::setNames(
+                lapply(plan_list, `[[`, i),
+                plan_names
+            )
+            subdirs[[i]] <- store_download__layout_subdir(row_i, policy)
+            missing[[i]] <- store_download__layout_missing_fields(
+                row_i,
+                policy
+            )
+        }
         data.table::set(plan, j = "subdir", value = subdirs)
         data.table::set(plan, j = "layout_missing_fields", value = missing)
     }
@@ -1551,7 +1581,15 @@ store_download__layout_path <- function(parts) {
 # Download plan & preflight helpers
 
 # store_download__catalog_plan {{{
-store_download__catalog_plan <- function(self, private, query_id = NULL) {
+store_download__catalog_plan <- function(
+    self,
+    private,
+    query_id = NULL,
+    node_stats = NULL,
+    strategy = DATA_NODE_STRATEGIES,
+    node_policy = NULL
+) {
+    strategy <- data_node_ranking__strategy(strategy)
     catalog <- data.table::as.data.table(ddb_read_table(
         private$conn,
         "file_catalog"
@@ -1595,102 +1633,31 @@ store_download__catalog_plan <- function(self, private, query_id = NULL) {
         }
     }
     plan <- store_download__layout_plan_candidates(private, plan, catalog)
-    plan <- store_download__select_catalog_candidates(plan)
+    plan <- store_download__select_catalog_candidates(
+        plan,
+        node_stats = node_stats,
+        strategy = strategy,
+        node_policy = node_policy
+    )
     store_download__apply_layout(private, plan, catalog)
 }
 # }}}
 
-# store_download__rank_catalog_candidates {{{
-store_download__rank_catalog_candidates <- function(plan) {
-    plan <- data.table::copy(data.table::as.data.table(plan))
-    plan <- data.table::setalloccol(plan)
-    if (!nrow(plan)) {
-        data.table::set(plan, j = "candidate_rank", value = integer())
-        return(plan)
-    }
-    for (name in c("latest", "replica", "retracted", "deprecated")) {
-        if (!name %in% names(plan)) {
-            data.table::set(plan, j = name, value = NA)
-        }
-    }
-    data.table::set(plan, j = "catalog_row_order", value = seq_len(nrow(plan)))
-    data.table::set(
-        plan,
-        j = "retracted_order",
-        value = data.table::fifelse(
-            store__lgl(plan$retracted) %in% TRUE,
-            1L,
-            0L
-        )
-    )
-    data.table::set(
-        plan,
-        j = "deprecated_order",
-        value = data.table::fifelse(
-            store__lgl(plan$deprecated) %in% TRUE,
-            1L,
-            0L
-        )
-    )
-    latest <- store__lgl(plan$latest)
-    data.table::set(
-        plan,
-        j = "latest_order",
-        value = data.table::fifelse(
-            latest %in% TRUE,
-            0L,
-            data.table::fifelse(is.na(latest), 1L, 2L)
-        )
-    )
-    data.table::set(
-        plan,
-        j = "version_rank",
-        value = store__version_rank(plan$version)
-    )
-    data.table::set(
-        plan,
-        j = "version_missing",
-        value = is.na(plan$version_rank)
-    )
-    data.table::set(
-        plan,
-        j = "replica_order",
-        value = data.table::fifelse(
-            store__lgl(plan$replica) %in% TRUE,
-            1L,
-            0L
-        )
-    )
-    data.table::set(
-        plan,
-        j = "https_order",
-        value = data.table::fifelse(grepl("^https://", plan$url), 0L, 1L)
-    )
-    data.table::setorderv(
-        plan,
-        c(
-            "target_rel_path",
-            "retracted_order",
-            "deprecated_order",
-            "latest_order",
-            "version_missing",
-            "version_rank",
-            "replica_order",
-            "https_order",
-            "data_node",
-            "url",
-            "catalog_row_order"
-        ),
-        c(1L, 1L, 1L, 1L, 1L, -1L, 1L, 1L, 1L, 1L, 1L)
-    )
-    plan[, ("candidate_rank") := seq_len(.N), by = "target_rel_path"]
-    plan[]
-}
-# }}}
-
+# Rank candidate download rows using the unified data-node ranking module and
+# abort if multiple incompatible catalog candidates remain tied.
 # store_download__select_catalog_candidates {{{
-store_download__select_catalog_candidates <- function(plan) {
-    plan <- store_download__rank_catalog_candidates(plan)
+store_download__select_catalog_candidates <- function(
+    plan,
+    node_stats = NULL,
+    strategy = DATA_NODE_STRATEGIES,
+    node_policy = NULL
+) {
+    plan <- data_node_ranking__rank_catalog_candidates(
+        plan,
+        node_stats = node_stats,
+        strategy = strategy,
+        node_policy = node_policy
+    )
     if (!nrow(plan)) {
         return(plan)
     }
@@ -1724,38 +1691,72 @@ store_download__ambiguous_catalog_candidates <- function(plan) {
     if (!nrow(plan)) {
         return(data.table::data.table())
     }
-    data.table::set(
-        plan,
-        j = "rank_signature",
-        value = paste(
-            plan$retracted_order,
-            plan$deprecated_order,
-            plan$latest_order,
-            plan$version_missing,
-            plan$version_rank,
-            plan$replica_order,
-            plan$https_order,
-            sep = "\r"
-        )
+    sigs <- paste(
+        plan$retracted_order,
+        plan$deprecated_order,
+        plan$latest_order,
+        plan$version_missing,
+        plan$version_rank,
+        plan$replica_order,
+        plan$https_order,
+        sep = "\r"
     )
-    groups <- plan[,
-        list(
-            n = .N,
-            checksum_count = data.table::uniqueN(.SD[["checksum"]][
-                !is.na(.SD[["checksum"]]) & nzchar(.SD[["checksum"]])
-            ]),
-            top_signature_count = data.table::uniqueN(.SD[["rank_signature"]][
-                .SD[["candidate_rank"]] %in% c(1L, 2L)
-            ])
-        ),
-        by = "target_rel_path"
-    ]
-    data.table::set(plan, j = "rank_signature", value = NULL)
-    groups[
-        groups[["n"]] > 1L &
-            groups[["checksum_count"]] > 1L &
-            groups[["top_signature_count"]] == 1L
-    ]
+    cand_rank <- plan[["candidate_rank"]]
+    csums <- plan[["checksum"]]
+    g <- collapse::GRP(plan[["target_rel_path"]], sort = FALSE)
+    splits <- collapse::gsplit(seq_len(nrow(plan)), g, use.g.names = FALSE)
+    u_paths <- g$groups[[1L]]
+
+    keep_path <- character(length(splits))
+    keep_n <- integer(length(splits))
+    keep_top <- integer(length(splits))
+    keep_csum <- integer(length(splits))
+    n_keep <- 0L
+
+    for (k in seq_along(splits)) {
+        rows <- splits[[k]]
+        n_grp <- length(rows)
+        if (n_grp <= 1L) {
+            next
+        }
+        top_idx <- collapse::whichv(cand_rank[rows], 1L)
+        top_sig <- if (length(top_idx)) {
+            sigs[[rows[[top_idx[[1L]]]]]]
+        } else {
+            sigs[[rows[[1L]]]]
+        }
+        top_mask <- sigs[rows] == top_sig
+        top_n <- sum(top_mask)
+        if (top_n <= 1L) {
+            next
+        }
+        cs <- csums[rows[top_mask]]
+        cs <- cs[!is.na(cs) & nzchar(cs)]
+        cs_cnt <- collapse::fnunique(cs)
+        if (cs_cnt > 1L) {
+            n_keep <- n_keep + 1L
+            keep_path[[n_keep]] <- u_paths[[k]]
+            keep_n[[n_keep]] <- n_grp
+            keep_top[[n_keep]] <- top_n
+            keep_csum[[n_keep]] <- cs_cnt
+        }
+    }
+
+    if (!n_keep) {
+        return(data.table::data.table(
+            target_rel_path = character(),
+            n = integer(),
+            top_n = integer(),
+            checksum_count = integer()
+        ))
+    }
+    idx <- seq_len(n_keep)
+    data.table::data.table(
+        target_rel_path = keep_path[idx],
+        n = keep_n[idx],
+        top_n = keep_top[idx],
+        checksum_count = keep_csum[idx]
+    )
 }
 # }}}
 
@@ -1774,25 +1775,47 @@ store_download__decorate_plan <- function(self, private, plan, file_rows) {
             value = rep(NA_character_, nrow(plan))
         )
     }
-    for (i in seq_len(nrow(plan))) {
-        if (!is.na(plan$file_key[[i]]) && nzchar(plan$file_key[[i]])) {
-            next
+    fk <- as.character(plan$file_key)
+    needs <- collapse::whichv(is.na(fk) | !nzchar(fk), TRUE)
+    if (length(needs)) {
+        # Mask NA keys before collapse::fmatch() so missing identifiers never
+        # match missing rows in file_rows.
+        p_eid <- plan$esgf_id[needs]
+        f_eid <- file_rows$esgf_id
+        p_ok1 <- collapse::whichNA(p_eid, invert = TRUE)
+        f_ok1 <- collapse::whichNA(f_eid, invert = TRUE)
+        if (length(p_ok1) && length(f_ok1)) {
+            m1 <- collapse::fmatch(p_eid[p_ok1], f_eid[f_ok1])
+            hit1 <- collapse::whichNA(m1, invert = TRUE)
+            if (length(hit1)) {
+                fk[needs[p_ok1[hit1]]] <- file_rows$file_key[f_ok1[m1[hit1]]]
+            }
         }
-        hit <- file_rows[file_rows[["esgf_id"]] == plan$esgf_id[[i]]]
-        if (!nrow(hit) && "checksum" %in% names(plan)) {
-            hit <- file_rows[
-                file_rows[["filename"]] == plan$filename[[i]] &
-                    file_rows[["checksum"]] == plan$checksum[[i]]
-            ]
-        }
-        if (nrow(hit)) {
-            data.table::set(
-                plan,
-                i = i,
-                j = "file_key",
-                value = hit$file_key[[1L]]
+
+        still <- needs[is.na(fk[needs]) | !nzchar(fk[needs])]
+        if (length(still) && "checksum" %in% names(plan)) {
+            p_fn <- plan$filename[still]
+            p_cs <- plan$checksum[still]
+            p_ok2 <- collapse::whichv(!is.na(p_fn) & !is.na(p_cs), TRUE)
+            f_ok2 <- collapse::whichv(
+                !is.na(file_rows$filename) & !is.na(file_rows$checksum),
+                TRUE
             )
+            if (length(p_ok2) && length(f_ok2)) {
+                m2 <- collapse::fmatch(
+                    list(p_fn[p_ok2], p_cs[p_ok2]),
+                    list(file_rows$filename[f_ok2], file_rows$checksum[f_ok2]),
+                    overid = 2L
+                )
+                hit2 <- collapse::whichNA(m2, invert = TRUE)
+                if (length(hit2)) {
+                    fk[still[p_ok2[hit2]]] <- file_rows$file_key[
+                        f_ok2[m2[hit2]]
+                    ]
+                }
+            }
         }
+        data.table::set(plan, j = "file_key", value = fk)
     }
     store_download__apply_layout(private, plan, file_rows)
 }
@@ -1965,9 +1988,9 @@ store_download__enqueue_query <- function(
     replica,
     session_label,
     service,
-    probe,
-    probe_concurrency,
-    probe_cache_seconds,
+    check,
+    check_concurrency,
+    check_cache_seconds,
     strategy,
     error_if_empty = TRUE
 ) {
@@ -1987,9 +2010,9 @@ store_download__enqueue_query <- function(
         downloader = downloader,
         replica = replica,
         service = service,
-        check_urls = probe,
-        concurrency = probe_concurrency,
-        cache_seconds = probe_cache_seconds,
+        check_urls = check,
+        concurrency = check_concurrency,
+        cache_seconds = check_cache_seconds,
         strategy = strategy
     )
     plan <- private$decorate_download_plan(plan, current)
@@ -2006,29 +2029,10 @@ store_download__enqueue_query <- function(
         session_label <- query_id
     }
     tryCatch(
-        downloader$record_probes(plan, probed = probe),
+        downloader$record_checks(plan, checked = check),
         error = function(e) NULL
     )
     downloader$enqueue(plan, session_label = session_label)
-}
-# }}}
-
-# store_download__match_task {{{
-store_download__match_task <- function(task, catalog) {
-    file_key <- store__chr1(task$file_key[[1L]])
-    if (!is.na(file_key) && file_key %in% catalog$file_key) {
-        return(file_key)
-    }
-    esgf_id <- store__chr1(task$esgf_id[[1L]])
-    if (!is.na(esgf_id)) {
-        hit <- catalog[catalog[["esgf_id"]] == esgf_id]
-        if (nrow(hit)) return(hit$file_key[[1L]])
-    }
-    hit <- catalog[
-        catalog[["filename"]] == task$filename[[1L]] &
-            catalog[["checksum"]] == task$checksum[[1L]]
-    ]
-    if (nrow(hit)) hit$file_key[[1L]] else NA_character_
 }
 # }}}
 
@@ -2289,19 +2293,24 @@ store_download__validate_artifact_rows <- function(
         unique(c(catalog$file_key, esg_files$file_key))
     path_matches <- rep(NA, nrow(artifacts))
     if (nrow(refs)) {
-        ref_split <- split(refs, refs$artifact_id)
-        for (i in seq_len(nrow(artifacts))) {
-            ref <- ref_split[[artifacts$artifact_id[[i]]]]
-            if (is.null(ref) || !nrow(ref)) {
-                next
-            }
-            ref_path <- ref$relative_path[
-                !is.na(ref$relative_path) & nzchar(ref$relative_path)
-            ]
-            if (length(ref_path)) {
-                path_matches[[i]] <- any(
-                    ref_path == artifacts$relative_path[[i]]
-                )
+        g_ref <- collapse::GRP(refs$artifact_id, sort = FALSE)
+        ref_splits <- collapse::gsplit(
+            seq_len(nrow(refs)),
+            g_ref,
+            use.g.names = FALSE
+        )
+        art_pos <- collapse::fmatch(
+            artifacts$artifact_id,
+            g_ref$groups[[1L]]
+        )
+        ref_rel <- refs$relative_path
+        art_rel <- artifacts$relative_path
+        for (i in collapse::whichNA(art_pos, invert = TRUE)) {
+            r_idx <- ref_splits[[art_pos[[i]]]]
+            rp <- ref_rel[r_idx]
+            rp <- rp[!is.na(rp) & nzchar(rp)]
+            if (length(rp)) {
+                path_matches[[i]] <- any(rp == art_rel[[i]])
             }
         }
     }
@@ -2465,22 +2474,23 @@ store_download__validate_issue_vector <- function(...) {
     if (!n) {
         return(character())
     }
-    vapply(
-        seq_len(n),
-        function(i) {
-            hit <- names(flags)[vapply(
-                flags,
-                function(x) x[[i]] %in% TRUE,
-                logical(1L)
-            )]
-            if (!length(hit)) {
-                NA_character_
-            } else {
-                paste(hit, collapse = ",")
+    out <- rep(NA_character_, n)
+    flag_names <- names(flags)
+    for (j in seq_along(flags)) {
+        hit <- collapse::whichv(flags[[j]] %in% TRUE, TRUE)
+        if (length(hit)) {
+            nm <- flag_names[[j]]
+            empty <- is.na(out[hit])
+            if (any(empty)) {
+                out[hit[empty]] <- nm
             }
-        },
-        character(1L)
-    )
+            if (any(!empty)) {
+                idx_ne <- hit[!empty]
+                out[idx_ne] <- paste0(out[idx_ne], ",", nm)
+            }
+        }
+    }
+    out
 }
 # }}}
 

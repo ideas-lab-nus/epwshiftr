@@ -474,4 +474,135 @@ test_that("hourly grouping allows role-specific activities without mixing series
     )
 })
 
+test_that("hourly_calendar__apply handles leap years, gaps, unlabelled sites, mixed sites, and NA variable_id", {
+    # Multi-year with leap year 2020 and 2021
+    obs_multi <- rbind(
+        hourly_calendar_test__series(
+            year = 2020L,
+            calendar = "proleptic_gregorian",
+            source_id = "station",
+            experiment_id = "observed"
+        ),
+        hourly_calendar_test__series(
+            year = 2021L,
+            calendar = "proleptic_gregorian",
+            source_id = "station",
+            experiment_id = "observed"
+        )
+    )
+    hist_multi <- rbind(
+        hourly_calendar_test__series(
+            year = 2020L,
+            calendar = "proleptic_gregorian"
+        ),
+        hourly_calendar_test__series(
+            year = 2021L,
+            calendar = "proleptic_gregorian"
+        )
+    )
+    fut_multi <- rbind(
+        hourly_calendar_test__series(
+            year = 2060L,
+            calendar = "proleptic_gregorian",
+            experiment_id = "ssp585",
+            period = "2060s",
+            value_offset = 2
+        ),
+        hourly_calendar_test__series(
+            year = 2061L,
+            calendar = "proleptic_gregorian",
+            experiment_id = "ssp585",
+            period = "2060s",
+            value_offset = 2
+        )
+    )
+    res_leap <- hourly_calendar_test__apply(
+        hourly_calendar_test__inputs(obs_multi, hist_multi, fut_multi)
+    )
+    expect_identical(length(res_leap@value), 1L)
+    expect_identical(
+        nrow(res_leap@value[[1L]]@inputs$observed_reference),
+        nrow(obs_multi)
+    )
+
+    # Missing whole day (24h gap) in observed must be diagnosed/rejected cleanly
+    obs_gap <- hourly_calendar_test__series(
+        year = 2020L,
+        calendar = "proleptic_gregorian",
+        source_id = "station",
+        experiment_id = "observed"
+    )
+    obs_gap <- obs_gap[!(obs_gap$cf_month == 2L & obs_gap$cf_day == 28L), ]
+    expect_error(
+        hourly_calendar_test__apply(
+            hourly_calendar_test__inputs(
+                obs_gap,
+                hourly_calendar_test__series(
+                    year = 2020L,
+                    calendar = "proleptic_gregorian"
+                ),
+                hourly_calendar_test__series(
+                    year = 2060L,
+                    calendar = "proleptic_gregorian",
+                    experiment_id = "ssp585",
+                    period = "2060s"
+                )
+            )
+        ),
+        "every native-calendar day"
+    )
+
+    # Unlabelled site_id broadcast when single site vs rejection on multi-site
+    obs_base <- hourly_calendar_test__series(
+        source_id = "station",
+        experiment_id = "observed"
+    )
+    hist_base <- hourly_calendar_test__series()
+    fut_base <- hourly_calendar_test__series(
+        year = 2061L,
+        experiment_id = "ssp585",
+        period = "2060s",
+        value_offset = 2
+    )
+    hist_no_site <- hist_base[setdiff(names(hist_base), "site_id")]
+    fut_no_site <- fut_base[setdiff(names(fut_base), "site_id")]
+    res_unlabelled <- hourly_calendar_test__apply(
+        hourly_calendar_test__inputs(obs_base, hist_no_site, fut_no_site)
+    )
+    expect_identical(length(res_unlabelled@value), 1L)
+
+    obs_two_sites <- rbind(
+        hourly_calendar_test__series(
+            site_id = "A",
+            source_id = "station",
+            experiment_id = "observed"
+        ),
+        hourly_calendar_test__series(
+            site_id = "B",
+            source_id = "station",
+            experiment_id = "observed"
+        )
+    )
+    expect_error(
+        hourly_calendar_test__apply(
+            hourly_calendar_test__inputs(
+                obs_two_sites,
+                hist_no_site,
+                fut_no_site
+            )
+        ),
+        "site_id"
+    )
+
+    # NA variable_id error
+    obs_na_var <- obs_base
+    obs_na_var$variable_id[1L] <- NA_character_
+    expect_error(
+        hourly_calendar_test__apply(
+            hourly_calendar_test__inputs(obs_na_var, hist_base, fut_base)
+        ),
+        "variable_id|missing"
+    )
+})
+
 # vim: fdm=marker :

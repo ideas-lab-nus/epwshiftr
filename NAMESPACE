@@ -37,7 +37,6 @@ export(install_cli)
 export(is.solr_date)
 export(monthly_transform)
 export(read_subset)
-export(resume_subsets)
 export(shift_batch_get)
 export(shift_cancel)
 export(shift_cases)
@@ -88,18 +87,26 @@ export(weather_transforms)
 if (getRversion() < "4.3.0") importFrom("S7", "@")
 importFrom(R6,R6Class)
 importFrom(S7,convert)
-importFrom(collapse,"%!iin%")
-importFrom(collapse,"%iin%")
-importFrom(data.table,":=")
-importFrom(data.table,data.table)
-importFrom(data.table,rbindlist)
-importFrom(data.table,set)
-importFrom(data.table,setcolorder)
-importFrom(data.table,setnames)
-importFrom(mirai,daemons)
-importFrom(mirai,mirai)
+importFrom(collapse,
+  "%!iin%",
+  "%iin%"
+)
+importFrom(data.table,
+  ":=",
+  data.table,
+  rbindlist,
+  set,
+  setcolorder,
+  setnames
+)
+importFrom(mirai,
+  daemons,
+  mirai
+)
 importFrom(rlang,abort)
-importFrom(utils,flush.console)
-importFrom(utils,head)
-importFrom(utils,menu)
-importFrom(utils,tail)
+importFrom(utils,
+  flush.console,
+  head,
+  menu,
+  tail
+)

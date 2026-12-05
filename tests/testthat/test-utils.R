@@ -343,7 +343,7 @@ test_that("owned mirai pools preserve concurrency and survive interrupted tasks"
     skip_on_cran()
     profile <- paste0("epwshiftr-lifecycle-", Sys.getpid())
     on.exit(mirai::daemons(0L, .compute = profile), add = TRUE)
-    mirai__start_pool(2L, .compute = profile)
+    mirai_runtime__start_pool(2L, .compute = profile)
     jobs <- lapply(seq_len(8L), function(i) {
         mirai::mirai(
             {
@@ -357,7 +357,7 @@ test_that("owned mirai pools preserve concurrency and survive interrupted tasks"
     mirai::daemons(0L, .compute = profile)
 
     for (iteration in seq_len(20L)) {
-        mirai__start_pool(1L, .compute = profile)
+        mirai_runtime__start_pool(1L, .compute = profile)
         job <- if (iteration %% 2L) {
             mirai::mirai(Sys.sleep(5), .timeout = 25, .compute = profile)
         } else {
@@ -411,6 +411,41 @@ test_that("subset sessions reject busy reuse and replace only timed out readers"
     expect_false(identical(identities[[1L]], after[[1L]]))
     expect_identical(identities[[2L]], after[[2L]])
     expect_identical(session$acquire(2L, .15), pool)
+})
+
+test_that("ddb_connect borrows existing in-process RW instance without shutting it down", {
+    calls <- list()
+    shutdown_seen <- NULL
+    fake_conn <- structure(list(id = 1L), class = "fake_duckdb_conn")
+    local_mocked_bindings(
+        duckdb = function(...) structure(list(), class = "fake_duckdb_drv"),
+        dbConnect = function(drv, dbdir, read_only = FALSE, ...) {
+            calls[[length(calls) + 1L]] <<- list(
+                dbdir = dbdir,
+                has_read_only = !missing(read_only),
+                read_only = read_only
+            )
+            if (isTRUE(read_only)) {
+                stop(
+                    "`read_only` can't be applied to the database instance for `manifest.duckdb`, which already exists.",
+                    call. = FALSE
+                )
+            }
+            fake_conn
+        },
+        dbDisconnect = function(conn, shutdown = TRUE, ...) {
+            shutdown_seen <<- shutdown
+            TRUE
+        },
+        .package = "duckdb"
+    )
+    conn <- ddb_connect("manifest.duckdb", read_only = TRUE)
+    expect_true(isTRUE(attr(conn, "epwshiftr_borrowed_instance", exact = TRUE)))
+    expect_length(calls, 2L)
+    expect_true(calls[[1L]]$read_only)
+    expect_false(calls[[2L]]$has_read_only)
+    ddb_disconnect(conn, shutdown = TRUE)
+    expect_false(shutdown_seen)
 })
 
 # vim: fdm=marker :

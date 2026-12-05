@@ -102,13 +102,13 @@ epwshiftr_cli_download <- function(
     if (identical(command, "preflight")) {
         parsed <- epwshiftr_cli_parse_command(
             args,
-            flags = c("--probe", "--no-probe"),
+            flags = c("--check", "--no-check"),
             options = c(
                 "--replica",
                 "--service",
                 "--strategy",
-                "--probe-concurrency",
-                "--probe-cache-seconds"
+                "--check-concurrency",
+                "--check-cache-seconds"
             )
         )
         return(do.call(
@@ -128,13 +128,13 @@ epwshiftr_cli_download <- function(
     if (identical(command, "run")) {
         parsed <- epwshiftr_cli_parse_command(
             args,
-            flags = c("--probe", "--no-probe", "--background", CLI_RUN_FLAGS),
+            flags = c("--check", "--no-check", "--background", CLI_RUN_FLAGS),
             options = c(
                 "--replica",
                 "--service",
                 "--strategy",
-                "--probe-concurrency",
-                "--probe-cache-seconds",
+                "--check-concurrency",
+                "--check-cache-seconds",
                 "--session-label",
                 "--mode"
             )
@@ -425,7 +425,10 @@ epwshiftr_cli_download <- function(
             query_id = s$query_id,
             session_id = s$session_id,
             downloader = epwshiftr_cli_downloader(store),
-            status = shift_stage__coalesce(s$status, c("error", "cancelled")),
+            status = shift_stage__coalesce(
+                s$status,
+                STATE_DOWNLOAD_RETRYABLE_STATUSES
+            ),
             run = s$parsed$flags[["--run"]]
         ))
     }
@@ -552,14 +555,7 @@ epwshiftr_cli_download_watch_summary <- function(
     downloader,
     session_id = NULL
 ) {
-    statuses <- c(
-        "queued",
-        "downloading",
-        "done",
-        "error",
-        "cancelled",
-        "skipped"
-    )
+    statuses <- STATE_DOWNLOAD_TASK_STATUSES
     counts <- stats::setNames(integer(length(statuses)), statuses)
     if (nrow(tasks) && "status" %in% names(tasks)) {
         counts[] <- as.integer(table(factor(tasks$status, levels = statuses)))
@@ -608,12 +604,12 @@ epwshiftr_cli_download_watch_summary <- function(
         speed_bps = as.numeric(speed_bps),
         eta_seconds = as.numeric(eta_seconds),
         download_incomplete = as.integer(sum(counts[c(
-            "queued",
-            "downloading",
-            "error",
-            "cancelled"
+            STATE_DOWNLOAD_ACTIVE_STATUSES,
+            STATE_DOWNLOAD_RETRYABLE_STATUSES
         )])),
-        download_retryable = as.integer(sum(counts[c("error", "cancelled")])),
+        download_retryable = as.integer(sum(counts[
+            STATE_DOWNLOAD_RETRYABLE_STATUSES
+        ])),
         last_download_session_id = epwshiftr_cli_download_last_session_id(
             tasks,
             downloader,
@@ -662,14 +658,14 @@ epwshiftr_cli_download_snapshot_active <- function(snapshot) {
             "status" %in% names(snapshot$jobs)
     ) {
         return(any(
-            snapshot$jobs$status %in% c("queued", "running", "stopping")
+            snapshot$jobs$status %in% STATE_ACTIVE_STATUSES
         ))
     }
     tasks <- snapshot$tasks
     !is.null(tasks) &&
         nrow(tasks) &&
         "status" %in% names(tasks) &&
-        any(tasks$status %in% c("queued", "downloading"))
+        any(tasks$status %in% STATE_DOWNLOAD_ACTIVE_STATUSES)
 }
 # }}}
 
@@ -682,7 +678,7 @@ epwshiftr_cli_emit_jsonl <- function(x) {
 # epwshiftr_cli_download_emit_jsonl_snapshot {{{
 epwshiftr_cli_download_emit_jsonl_snapshot <- function(snapshot) {
     emitted <- FALSE
-    at <- downloader__now()
+    at <- state__now_utc()
     emit_rows <- function(rows, type, key) {
         if (is.null(rows) || !nrow(rows)) {
             return(invisible(NULL))
@@ -755,18 +751,18 @@ epwshiftr_cli_download_plan_args <- function(parsed) {
         }
     }
     if (
-        isTRUE(parsed$flags[["--probe"]]) &&
-            isTRUE(parsed$flags[["--no-probe"]])
+        isTRUE(parsed$flags[["--check"]]) &&
+            isTRUE(parsed$flags[["--no-check"]])
     ) {
-        epwshiftr_cli_usage_abort("Use only one of --probe or --no-probe.")
+        epwshiftr_cli_usage_abort("Use only one of --check or --no-check.")
     }
-    if (isTRUE(parsed$flags[["--probe"]])) {
-        args$probe <- TRUE
+    if (isTRUE(parsed$flags[["--check"]])) {
+        args$check <- TRUE
     }
-    if (isTRUE(parsed$flags[["--no-probe"]])) {
-        args$probe <- FALSE
+    if (isTRUE(parsed$flags[["--no-check"]])) {
+        args$check <- FALSE
     }
-    for (name in c("--probe-concurrency", "--probe-cache-seconds")) {
+    for (name in c("--check-concurrency", "--check-cache-seconds")) {
         if (!is.null(parsed$options[[name]])) {
             args[[gsub("-", "_", sub("^--", "", name))]] <- epwshiftr_cli_count(
                 parsed$options[[name]],
@@ -837,23 +833,7 @@ epwshiftr_cli_download_config <- function(store, args) {
 
 # epwshiftr_cli_downloader_paths {{{
 epwshiftr_cli_downloader_paths <- function(store) {
-    private <- tryCatch(store$.__enclos_env__$private, error = function(e) NULL)
-    if (
-        is.null(private) ||
-            is.null(private$download_dir) ||
-            is.null(private$tmp_download_dir)
-    ) {
-        cli::cli_abort("Cannot resolve store downloader paths.")
-    }
-    list(
-        dest = private$download_dir,
-        temp = private$tmp_download_dir,
-        manifest = file.path(
-            private$download_dir,
-            "_downloader",
-            "manifest.duckdb"
-        )
-    )
+    store__download_paths(store)
 }
 # }}}
 

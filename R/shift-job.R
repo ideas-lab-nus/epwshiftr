@@ -219,7 +219,7 @@ shift_job__resume_one <- function(
     if (status %in% "completed") {
         return(run)
     }
-    if (status %in% c("queued", "running", "stopping")) {
+    if (status %in% STATE_ACTIVE_STATUSES) {
         cli::cli_abort(
             "Shift run {.val {run@ids$run_id}} is already active with status {.val {status}}."
         )
@@ -391,7 +391,7 @@ shift_watch <- function(
     run <- shift_job__as_run(x, store = store)
     run_id <- run@ids$run_id
     store_path <- run@store_path
-    terminal <- c("waiting", "completed", "partial", "failed", "cancelled")
+    terminal <- STATE_WATCH_TERMINAL_STATUSES
     last <- shift_tui__watch_loop(
         poll = function(polls) {
             if (polls == 1L && !isTRUE(follow)) {
@@ -407,17 +407,17 @@ shift_watch <- function(
         render_view = function(snapshot, motion, frame) {
             shift_ui_view__ui_run_view(
                 snapshot,
-                width = shift_ui__ui_width(),
+                width = shift_ui_render__width(),
                 detail = ui@detail,
                 motion = motion,
                 frame = frame
             )
         },
         print_view = function(snapshot, final = FALSE) {
-            shift_ui_view__ui_print_view(
+            shift_ui_render__print_view(
                 shift_ui_view__ui_run_view(
                     snapshot,
-                    width = shift_ui__ui_width(),
+                    width = shift_ui_render__width(),
                     detail = ui@detail,
                     motion = "none"
                 ),
@@ -464,7 +464,7 @@ shift_cancel <- function(x, store = NULL, force = FALSE) {
     }
     run <- shift_job__as_run(x, store = store)
     status <- shift_status(run, refresh = FALSE)
-    if (status %in% c("completed", "partial", "failed", "cancelled")) {
+    if (status %in% STATE_TERMINAL_STATUSES) {
         return(run)
     }
     if (status %in% c("running", "stopping")) {
@@ -592,11 +592,11 @@ shift_cancel <- function(x, store = NULL, force = FALSE) {
             run <- marked
         }
         if (isTRUE(force) && !is.na(pid)) {
-            downloader__pid_kill(pid)
+            state__pid_kill(pid)
             # Wait briefly for DuckDB to release its process lock, then let the
             # normal stale reconciliation record a cancelled terminal state.
             for (i in seq_len(40L)) {
-                if (!downloader__pid_alive(pid)) {
+                if (!state__pid_alive(pid)) {
                     break
                 }
                 Sys.sleep(0.05)
@@ -642,7 +642,7 @@ shift_cancel <- function(x, store = NULL, force = FALSE) {
         )
     )
     if (isTRUE(force) && !is.na(pid)) {
-        downloader__pid_kill(pid)
+        state__pid_kill(pid)
     }
     shift_job__run_handle(run_store, run@ids$run_id)
 }
@@ -892,10 +892,7 @@ shift_job__publish_result <- function(
                         )
                     }
                 }
-                update_run <- if (
-                    run$status %in%
-                        c("completed", "partial", "failed", "cancelled")
-                ) {
+                update_run <- if (run$status %in% STATE_TERMINAL_STATUSES) {
                     shift_job__run_finish
                 } else {
                     shift_job__run_update
@@ -909,7 +906,7 @@ shift_job__publish_result <- function(
                 )
                 if (!is.null(job)) {
                     if (job$status %in% c("cancelled", "stale")) {
-                        job$completed_at <- store__now()
+                        job$completed_at <- state__now_utc()
                     }
                     do.call(
                         shift_job__job_update,
@@ -979,8 +976,7 @@ shift_job__run_event <- function(
         shift_job__live_snapshot(
             store,
             run_id,
-            urgent = status %in%
-                c("completed", "partial", "failed", "cancelled")
+            urgent = status %in% STATE_TERMINAL_STATUSES
         )
     }
     invisible(row)
@@ -1223,12 +1219,10 @@ shift_job__latest_job <- function(store, run_id) {
 # shift_job__reconcile_run_job {{{
 shift_job__reconcile_run_job <- function(store, run_id, startup_grace = 60) {
     job <- shift_job__latest_job(store, run_id)
-    if (
-        !nrow(job) || !job$status[[1L]] %in% c("queued", "running", "stopping")
-    ) {
+    if (!nrow(job) || !job$status[[1L]] %in% STATE_ACTIVE_STATUSES) {
         return(invisible(job))
     }
-    now <- store__now()
+    now <- state__now_utc()
     pid <- suppressWarnings(as.integer(job$pid[[1L]]))
     stale <- FALSE
     reason <- NA_character_
@@ -1246,7 +1240,7 @@ shift_job__reconcile_run_job <- function(store, run_id, startup_grace = 60) {
     } else if (
         job$mode[[1L]] %in%
             c("foreground", "process") &&
-            downloader__local_pid_absent(pid, job$hostname[[1L]])
+            state__local_pid_absent(pid, job$hostname[[1L]])
     ) {
         stale <- TRUE
         reason <- sprintf(
@@ -1511,7 +1505,7 @@ shift_job__run_update <- function(store, run_id, ..., snapshot = TRUE) {
 shift_job__run_finish <- function(store, run_id, status, ...) {
     checkmate::assert_choice(
         status,
-        c("completed", "partial", "failed", "cancelled")
+        STATE_TERMINAL_STATUSES
     )
     updates <- list(...)
     if ("completed_at" %in% names(updates)) {
@@ -1524,7 +1518,7 @@ shift_job__run_finish <- function(store, run_id, status, ...) {
                 store = store,
                 run_id = run_id,
                 status = status,
-                completed_at = store__now()
+                completed_at = state__now_utc()
             ),
             updates
         )
@@ -1608,11 +1602,14 @@ shift_job__task_run_register <- function(
     # Workflow specs already carry a canonical schema, including explicit NULLs.
     # Keep their serialization byte-identical for persisted run reuse.
     if (task != "future_epw") {
-        spec <- utils::modifyList(list(version = 1L, task = task), spec)
+        spec <- utils::modifyList(
+            list(version = STATE_SHIFT_JOB_SPEC_VERSION, task = task),
+            spec
+        )
     }
     spec_json <- shift_persist__spec_json(spec)
     spec_hash <- store__hash(spec_json)
-    now <- store__now()
+    now <- state__now_utc()
     run_id <- paste0(
         "run_",
         substr(
@@ -1761,10 +1758,10 @@ shift_job__step_finish <- function(
 ) {
     checkmate::assert_choice(
         status,
-        c("completed", "partial", "failed", "cancelled")
+        STATE_TERMINAL_STATUSES
     )
     updates <- list(
-        completed_at = store__now(),
+        completed_at = state__now_utc(),
         last_error = store__chr1(last_error),
         status = status
     )
@@ -2054,7 +2051,7 @@ shift_job__manifest_locked <- function(error) {
 # Persist a live sidecar payload with consistent JSON serialization options.
 # shift_job__write_live_json {{{
 shift_job__write_live_json <- function(payload, path) {
-    store_write_json_atomic(
+    state__write_json_atomic(
         payload,
         path,
         auto_unbox = TRUE,
@@ -2112,10 +2109,10 @@ shift_job__live_snapshot_write <- function(
         outputs <- rows("epw_output", "morph_id", morph_id)
     }
     payload <- list(
-        version = 1L,
+        version = STATE_SHIFT_LIVE_SNAPSHOT_VERSION,
         run_id = run_id,
         store_path = store$path,
-        written_at = store__now(),
+        written_at = state__now_utc(),
         run = run,
         cases = cases,
         events = events,
@@ -2319,7 +2316,7 @@ shift_job__live_process_is_active <- function(run, startup_grace = 60) {
         return(FALSE)
     }
     status <- shift_status(run, refresh = FALSE)
-    if (!status %in% c("queued", "running", "stopping")) {
+    if (!status %in% STATE_ACTIVE_STATUSES) {
         return(FALSE)
     }
     jobs <- data.table::as.data.table(run@meta$jobs)
@@ -2332,7 +2329,7 @@ shift_job__live_process_is_active <- function(run, startup_grace = 60) {
     }
     pid <- suppressWarnings(as.integer(job$pid[[1L]]))
     if (!is.na(pid)) {
-        return(downloader__pid_alive(pid))
+        return(state__pid_alive(pid))
     }
     age <- as.numeric(difftime(
         Sys.time(),
@@ -2352,13 +2349,13 @@ shift_job__cancel_request_write <- function(
     job_id,
     force = FALSE
 ) {
-    store_write_json_atomic(
+    state__write_json_atomic(
         list(
             run_id = run_id,
             job_id = job_id,
             force = force,
             requested_at = format(
-                store__now(),
+                state__now_utc(),
                 "%Y-%m-%dT%H:%M:%OSZ",
                 tz = "UTC"
             )

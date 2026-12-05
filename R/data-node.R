@@ -1,6 +1,6 @@
 # data_node_status
-# data_node_http_probe {{{
-data_node_http_probe <- function(node, timeout = 3) {
+# data_node__http_check {{{
+data_node__http_check <- function(node, timeout = 3) {
     urls <- if (grepl("^https?://", node, ignore.case = TRUE)) {
         node
     } else {
@@ -37,10 +37,10 @@ data_node_http_probe <- function(node, timeout = 3) {
 #' `data_node_status()` is the user-facing replacement for the legacy
 #' data-node helper name used in earlier releases.
 #'
-#' @param speed_test If `TRUE`, perform a lightweight HTTP probe on each `UP`
-#'        data node. A `probe_ms` column is appended in returned data.table
+#' @param speed_test If `TRUE`, perform a lightweight HTTP check on each `UP`
+#'        data node. A `check_ms` column is appended in returned data.table
 #'        which stores elapsed request time in milliseconds. Default: `FALSE`.
-#' @param timeout Timeout for each HTTP probe in seconds. Default: `3`.
+#' @param timeout Timeout for each HTTP check in seconds. Default: `3`.
 #' @param index_node The index node to query for data-node status.
 #'        Default: `INDEX_NODES[["ORNL"]]`.
 #'
@@ -51,7 +51,7 @@ data_node_http_probe <- function(node, timeout = 3) {
 #' | -----       | -----     | -----                                                                           |
 #' | `data_node` | character | Web address of data node                                                        |
 #' | `status`    | character | Status of data node. `"UP"` means OK and `"DOWN"` means currently not available |
-#' | `probe_ms`  | double    | HTTP probe elapsed time in milliseconds for `UP` data nodes                     |
+#' | `check_ms`  | double    | HTTP check elapsed time in milliseconds for `UP` data nodes                     |
 #'
 #' @examples
 #' \dontrun{
@@ -73,7 +73,7 @@ data_node_status <- function(
             data.table::data.table(
                 data_node = character(),
                 status = character(),
-                probe_ms = numeric()
+                check_ms = numeric()
             )
         } else {
             data.table::data.table(
@@ -143,24 +143,31 @@ data_node_status <- function(
     }
 
     # nocov start
-    res[, probe_ms := NA_real_]
+    data.table::set(res, j = "check_ms", value = NA_real_)
 
     if (!length(nodes_up <- res$data_node[res$status == "UP"])) {
-        message("No working data nodes available now. Skip HTTP probe")
+        message("No working data nodes available now. Skip HTTP check")
         return(res)
     }
     # nocov end
 
-    probe <- vapply(
+    checks <- vapply(
         nodes_up,
         function(node) {
-            message(sprintf("Probing data node '%s'...", node))
-            data_node_http_probe(node, timeout = timeout)
+            message(sprintf("Checking data node '%s'...", node))
+            data_node__http_check(node, timeout = timeout)
         },
         numeric(1)
     )
 
-    res[status == "UP", probe_ms := probe][order(probe_ms)]
+    data.table::set(
+        res,
+        i = which(res$status == "UP"),
+        j = "check_ms",
+        value = checks
+    )
+    data.table::setorderv(res, "check_ms", na.last = TRUE)
+    res[]
 }
 # }}}
 

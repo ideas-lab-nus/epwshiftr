@@ -149,26 +149,22 @@ sobie__climate <- function(data, name) {
         wide[["tas"]],
         wide[["ps"]]
     )
-    dry_mean <- morpher__convert_value(
-        (wide[["tasmin"]] + wide[["tasmax"]]) / 2,
-        "K",
-        "degC"
-    )
-    dry_minimum <- morpher__convert_value(
-        wide[["tasmin"]],
-        "K",
-        "degC"
-    )
-    dry_maximum <- morpher__convert_value(
-        wide[["tasmax"]],
-        "K",
-        "degC"
-    )
-    dry_temperature <- morpher__convert_value(
-        wide[["tas"]],
-        "K",
-        "degC"
-    )
+    to_celsius <- function(x) {
+        converted <- physical_units__convert_checked(
+            x,
+            "K",
+            "degC",
+            quantity = "temperature"
+        )
+        if (!isTRUE(converted$ok)) {
+            cli::cli_abort("{converted$message}")
+        }
+        converted$value
+    }
+    dry_mean <- to_celsius((wide[["tasmin"]] + wide[["tasmax"]]) / 2)
+    dry_minimum <- to_celsius(wide[["tasmin"]])
+    dry_maximum <- to_celsius(wide[["tasmax"]])
+    dry_temperature <- to_celsius(wide[["tas"]])
     dew_point <- epwphys__dew_point_from_rh(
         dry_temperature,
         relative_humidity / 100

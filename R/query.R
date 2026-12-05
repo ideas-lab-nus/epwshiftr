@@ -484,7 +484,7 @@ EsgQuery <- R6::R6Class(
         #'
         #' `$index_node()` returns the current normalized index node URL.
         #' `$index_node(value)` updates the index node after applying the same
-        #' normalization used by \href{#method-EsgQuery-new}{\code{EsgQuery$new()}}.
+        #' normalization used by \href{#method-EsgQuery-initialize}{\code{EsgQuery$new()}}.
         #' Existing query parameters are kept unchanged.
         #'
         #' @param value A string giving the new index node URL. If omitted, the
@@ -1215,7 +1215,7 @@ EsgQuery <- R6::R6Class(
         #'
         #' @param progress Whether to show a progress bar while collecting ESGF
         #'        JSON search pages. By default, the value of option
-        #'        `epwshiftr.progress` is used, falling back to [interactive()].
+        #'        `epwshiftr.progress` is used, falling back to [base::interactive()].
         #'
         #' @param ... Arguments passed to [EsgResultDataset] child collection
         #'        when `type` is `"File"` or `"Aggregation"`, including the
@@ -1327,7 +1327,10 @@ EsgQuery <- R6::R6Class(
                 limit = FALSE,
                 dict_check = FALSE
             )
-            priv(datasets)$progress_callback <- private$progress_callback
+            query_result__set_progress_callback(
+                datasets,
+                private$progress_callback
+            )
             datasets$collect(
                 fields = fields,
                 all = all,
@@ -2318,7 +2321,14 @@ query__save <- function(
         schema_validate(schema, data, mode = "assert", name = file)
     }
 
-    jsonlite::write_json(data, file, null = "null", digits = 6, pretty = pretty)
+    state__write_json_atomic(
+        data,
+        file,
+        null = "null",
+        digits = 6,
+        pretty = pretty,
+        error_message = "Could not publish the query JSON file."
+    )
 
     normalizePath(file, mustWork = TRUE)
 }
@@ -2398,6 +2408,37 @@ query__load <- function(file, schema = NULL) {
 # query__now {{{
 query__now <- function() {
     Sys.time()
+}
+# }}}
+
+# Resolve the private environment of an EsgQuery strictly inside R/query.R.
+# query__private {{{
+query__private <- function(query) {
+    checkmate::assert_r6(query, "EsgQuery")
+    query$.__enclos_env__[["private"]]
+}
+# }}}
+
+# Return the QueryParamStore stored on an EsgQuery object.
+# query__parameter {{{
+query__parameter <- function(query) {
+    query__private(query)$parameter
+}
+# }}}
+
+# Read the internal progress callback on an EsgQuery object.
+# query__get_progress_callback {{{
+query__get_progress_callback <- function(query) {
+    query__private(query)$progress_callback
+}
+# }}}
+
+# Set the internal progress callback on an EsgQuery object.
+# query__set_progress_callback {{{
+query__set_progress_callback <- function(query, callback) {
+    private <- query__private(query)
+    private$progress_callback <- callback
+    invisible(callback)
 }
 # }}}
 

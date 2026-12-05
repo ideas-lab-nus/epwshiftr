@@ -19,18 +19,14 @@ to_title_case <- function(x) {
 }
 # }}}
 
+# Test-only and standalone-adapter escape hatch for inspecting R6 private
+# environments. Package code MUST NOT use priv() to bypass EsgStore,
+# EsgResult*, or EsgQuery encapsulation; use the owning module's internal
+# `module__*` accessors instead.
 # priv {{{
 priv <- function(x) {
     checkmate::assert_r6(x)
     x$.__enclos_env__[["private"]]
-}
-# }}}
-
-# `priv<-` {{{
-`priv<-` <- function(x, value) {
-    checkmate::assert_r6(x)
-    x$.__enclos_env__[["private"]] <- value
-    invisible(x)
 }
 # }}}
 
@@ -372,9 +368,7 @@ eval_with_bang <- function(..., .env = parent.frame()) {
 
 # now {{{
 now <- function(tz = "UTC") {
-    t <- Sys.time()
-    attr(t, "tzone") <- tz
-    t
+    state__now_utc(tz = tz)
 }
 # }}}
 
@@ -671,47 +665,57 @@ store_rel_path <- function(path, root = store_dir(init = TRUE)) {
 # checksum helpers
 # checksum_file {{{
 checksum_file <- function(path, algo = "sha256") {
-    checkmate::assert_file_exists(path, access = "r")
-    checkmate::assert_choice(algo, c("md5", "sha256"))
-
-    out <- if (identical(algo, "sha256")) {
-        tools::sha256sum(path)
-    } else {
-        tools::md5sum(path)
-    }
-    unname(as.character(out))
+    state__checksum_file(path, algo = algo)
 }
 # }}}
 
 # checksum_bytes {{{
 checksum_bytes <- function(bytes, algo = "sha256") {
-    if (!is.raw(bytes)) {
-        stop("`bytes` must be a raw vector.", call. = FALSE)
-    }
-    checkmate::assert_choice(algo, c("md5", "sha256"))
-
-    out <- if (identical(algo, "sha256")) {
-        tools::sha256sum(bytes = bytes)
-    } else {
-        tools::md5sum(bytes = bytes)
-    }
-    unname(as.character(out))
+    state__checksum_bytes(bytes, algo = algo)
 }
 # }}}
 # duckdb helpers
 # ddb_connect {{{
 ddb_connect <- function(dbdir, read_only = FALSE, ...) {
-    duckdb::dbConnect(
-        duckdb::duckdb(),
-        dbdir = dbdir,
-        read_only = read_only,
-        ...
+    if (!isTRUE(read_only)) {
+        return(duckdb::dbConnect(duckdb::duckdb(), dbdir = dbdir, ...))
+    }
+    tryCatch(
+        duckdb::dbConnect(
+            duckdb::duckdb(),
+            dbdir = dbdir,
+            read_only = TRUE,
+            ...
+        ),
+        error = function(e) {
+            msg <- conditionMessage(e)
+            # DuckDB >= 1.5.6 rejects read_only = TRUE when an in-process
+            # read-write instance already exists for the same dbdir (e.g. a
+            # live EsgStore). Borrow a connection to that instance and mark it
+            # so ddb_disconnect() does not shut down the owner's instance.
+            if (
+                grepl("read_only", msg, fixed = TRUE) &&
+                    grepl("already exists", msg, fixed = TRUE)
+            ) {
+                conn <- duckdb::dbConnect(
+                    duckdb::duckdb(),
+                    dbdir = dbdir,
+                    ...
+                )
+                attr(conn, "epwshiftr_borrowed_instance") <- TRUE
+                return(conn)
+            }
+            stop(e)
+        }
     )
 }
 # }}}
 
 # ddb_disconnect {{{
 ddb_disconnect <- function(conn, shutdown = TRUE) {
+    if (isTRUE(attr(conn, "epwshiftr_borrowed_instance", exact = TRUE))) {
+        shutdown <- FALSE
+    }
     duckdb::dbDisconnect(conn, shutdown = shutdown)
 }
 # }}}
@@ -772,227 +776,86 @@ ddb_literal <- function(conn, x) {
 # manifest_lock
 # manifest_lock_path {{{
 manifest_lock_path <- function(path) {
-    paste0(normalizePath(path, mustWork = FALSE, winslash = "/"), ".lock")
+    state__lock_path(path)
 }
 # }}}
 
 # manifest_acquire_lock {{{
 manifest_acquire_lock <- function(path, timeout = 30) {
-    # Store, batch, window and standalone-download locks share one ownership
-    # protocol so an interrupted process is recoverable at every boundary.
-    downloader__manifest_acquire_lock(path, timeout)
+    state__acquire_lock(path, timeout = timeout)
 }
 # }}}
 
 # manifest_with_lock {{{
 manifest_with_lock <- function(path, expr, timeout = 30) {
-    release <- manifest_acquire_lock(path, timeout = timeout)
-    on.exit(release(), add = TRUE)
-    force(expr)
+    state__with_lock(path, expr, timeout = timeout)
 }
 # }}}
-# write_parquet_file
-# write_parquet_file {{{
-write_parquet_file <- function(dt, path) {
-    checkmate::assert_data_frame(dt)
-    checkmate::assert_string(path, min.chars = 1L)
-
-    path <- normalizePath(path, mustWork = FALSE, winslash = "/")
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-
-    conn <- ddb_connect(":memory:")
-    on.exit(ddb_disconnect(conn), add = TRUE)
-
-    tmp_file <- tempfile(tmpdir = dirname(path), fileext = ".parquet")
-    tmp_table <- sprintf(
-        "tmp_parquet_%s",
-        fast_hash(list(path, Sys.time(), stats::runif(1L)))
-    )
-    on.exit(
-        {
-            if (file.exists(tmp_file)) {
-                unlink(tmp_file)
-            }
-        },
-        add = TRUE
-    )
-
-    # Scan the existing R columns directly instead of copying all rows into a
-    # temporary DuckDB table before writing Parquet.
-    duckdb::duckdb_register(conn, tmp_table, dt, overwrite = TRUE)
-    on.exit(
-        try(duckdb::duckdb_unregister(conn, tmp_table), silent = TRUE),
-        add = TRUE,
-        after = FALSE
-    )
-    ddb_exec(
-        conn,
-        sprintf(
-            "COPY %s TO %s (FORMAT PARQUET)",
-            ddb_ident(conn, tmp_table),
-            ddb_literal(conn, tmp_file)
-        )
-    )
-
-    if (file.exists(path)) {
-        unlink(path)
-    }
-    ok <- file.rename(tmp_file, path)
-    if (!ok) {
-        stop(sprintf("Failed to write Parquet file '%s'.", path), call. = FALSE)
-    }
-
-    invisible(path)
-}
-# }}}
-# mirai helpers
-# mirai_error_message {{{
-mirai_error_message <- function(result) {
-    if (inherits(result, "miraiError")) {
-        message <- attr(result, "message", exact = TRUE)
-        if (is.null(message) || !nzchar(message)) {
-            message <- as.character(result)
-        }
-        return(message)
-    }
-
-    if (inherits(result, "errorValue")) {
-        code <- unclass(result)[[1L]]
-        return(sprintf("mirai worker returned error code %s", code))
-    }
-
-    ""
-}
-# }}}
-
-# Delegate pool ownership to the independently copyable downloader runtime.
-# All package callers retain the same startup and cancellation semantics.
-mirai__start_pool <- function(n, dispatcher = TRUE, .compute, output = FALSE) {
-    downloader__start_pool(
-        n,
-        dispatcher = dispatcher,
-        .compute = .compute,
-        output = output
-    )
-}
-
 # store_hash_file
 # store_hash_file {{{
 store_hash_file <- function(path, algo = "sha256") {
-    checkmate::assert_file_exists(path, access = "r")
-    checkmate::assert_choice(algo, c("md5", "sha256"))
-
-    checksum_file(path, algo)
+    state__checksum_file(path, algo = algo)
 }
 # }}}
 # store_write_json_atomic
 # store_write_json_atomic {{{
 store_write_json_atomic <- function(x, path, ...) {
-    checkmate::assert_string(path, min.chars = 1L)
-    path <- store_normalize_path(path)
-
-    dir <- dirname(path)
-    if (!dir.exists(dir)) {
-        dir.create(dir, recursive = TRUE, showWarnings = FALSE)
-    }
-    # A content-addressed final name can be close to the Windows path limit.
-    tmp <- tempfile(pattern = ".epw-", tmpdir = dir)
-    on.exit(unlink(tmp, force = TRUE), add = TRUE)
-    jsonlite::write_json(x, tmp, ...)
-    if (!file.rename(tmp, path) && !file.copy(tmp, path, overwrite = TRUE)) {
-        stop("Could not publish the JSON file.", call. = FALSE)
-    }
-    path
+    state__write_json_atomic(x, path, ...)
 }
 # }}}
 # get rid of R CMD check NOTEs on global variables
 utils::globalVariables(c(
     ".",
+    "..cols",
+    ".baseline_precip_depth",
     ".BY",
-    ".GRP",
     ".I",
     ".N",
     ".SD",
-    "..case_cols",
-    "..case_columns",
-    "..cols",
-    ".baseline_precip_depth",
-    ".epw_order",
-    ".extreme_value",
-    "J",
     "activity_drs",
-    "all_candidates_cooling",
     "all_native_grid",
     "alpha",
-    "avg_latency",
-    "baseline_opaque_sky_cover",
     "baseline_huss",
+    "baseline_opaque_sky_cover",
     "baseline_pressure",
     "baseline_rh",
     "baseline_tdb",
     "baseline_total",
     "baseline_total_sky_cover",
-    "block",
     "case_count",
-    "case_id",
     "climate_huss_target",
     "complete",
-    "cooldown_until",
-    "country",
     "created_at",
-    "data_node",
     "datetime",
-    "datetime_end",
-    "datetime_start",
     "day",
-    "day_of_year",
-    "daily_kt",
-    "daily_max",
-    "daily_min",
-    "degree_Celsius",
     "delta",
     "delta_target",
     "deprecated",
     "derived",
     "dew_point_temperature",
     "diffuse_horizontal_radiation",
-    "direct_normal_radiation",
-    "dist",
-    "distance",
-    "dry_run",
     "dry_bulb_temperature",
-    "epw_field",
     "epw_dtr",
+    "epw_field",
     "epw_max",
     "epw_mean",
     "epw_min",
     "era_variable",
     "experiment_id",
     "export_path",
-    "ext",
     "factor_status",
-    "failure_count",
     "frequency",
-    "future_grid_label",
-    "future_huss",
-    "future_partitions_json",
     "future_pressure",
-    "future_table_id",
     "future_total",
     "global_horizontal_radiation",
-    "grid_label",
     "grid_dist_km",
+    "grid_label",
     "horizontal_infrared_radiation_intensity_from_sky",
     "hour",
-    "hurs",
-    "huss",
     "huss_delta",
     "huss_target",
     "huss_unclipped",
-    "i..extreme_value",
     "i.atmospheric_pressure",
-    "i.daily_kt",
-    "i.dew_point_temperature",
     "i.diffuse_horizontal_radiation",
     "i.dry_bulb_temperature",
     "i.epw_mean",
@@ -1000,132 +863,57 @@ utils::globalVariables(c(
     "i.opaque_sky_cover",
     "i.relative_humidity",
     "i.total_sky_cover",
-    "i.val_max",
-    "i.val_daily_max",
-    "i.val_daily_min",
     "i.val_dtr",
+    "i.val_max",
     "i.val_mean",
     "i.val_min",
     "i.value",
-    "i.value_reference_tmp",
-    "id",
-    "ind_lat",
-    "ind_lon",
     "index",
-    "index_case",
     "institution_id",
-    "interval",
     "kind",
-    "last_probe_at",
-    "latest",
     "lat",
-    "lat_calc",
-    "latitude",
+    "latest",
     "liquid_precip_depth",
     "liquid_precip_rate",
-    "location",
     "lon",
-    "lon_calc",
-    "longitude",
     "member_id",
     "method",
     "month",
-    "name",
-    "node_attempt_count",
-    "node_avg_latency",
-    "node_cooldown_rank",
-    "node_cooldown_until",
-    "node_failure_count",
-    "node_is_cooling_down",
-    "node_last_probe_at",
-    "node_missing",
-    "node_probe_failure_count",
-    "node_probe_success_count",
-    "node_success_count",
-    "node_success_rate",
-    "node_updated_at",
-    "num_years",
     "opaque_sky_cover",
     "optional_variable_id",
     "optional_variables",
-    "overlap",
     "output_id",
-    "period",
     "partition_key",
     "partitions_json",
-    "persistence",
+    "period",
     "plan_id",
-    "present",
-    "priority",
-    "ps",
-    "probe_cached",
-    "probe_failure_count",
-    "probe_latency",
-    "probe_level",
-    "probe_missing",
-    "probe_ms",
-    "probe_success_count",
-    "probe_throughput",
-    "probe_url",
     "properties",
-    "record_index",
     "reference_total",
     "reference_value",
-    "reference_partitions_json",
     "relative_humidity",
     "required",
     "required_native_grid",
     "required_partition_key",
     "required_variables",
     "requirement_key",
-    "requested_experiment",
     "retracted",
     "site_id",
-    "saturation_huss",
-    "solar_angle",
     "source_id",
-    "source_type",
-    "sfcWind",
-    "start",
-    "started_at",
-    "stat",
     "status",
     "step",
-    "state_province",
-    "success_count",
     "table_id",
-    "tas",
+    "target_mean",
     "target_total",
     "target_total_sky_cover",
-    "target_mean",
-    "tdps",
-    "temperature",
-    "title",
-    "time",
-    "time_units",
     "total_sky_cover",
-    "type",
-    "units",
     "updated_at",
-    "uas",
     "utc_time",
-    "val_max",
-    "val_mean",
-    "val_min",
-    "val_daily_max",
-    "val_daily_min",
-    "val_dtr",
     "value",
-    "value_reference_tmp",
     "value_max",
     "value_min",
-    "variable",
     "variable_id",
     "variant_label",
-    "vas",
-    "wmo_number",
     "year",
-    "years",
     "years_json"
 ))
 

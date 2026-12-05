@@ -838,7 +838,7 @@ shift_run__run_one <- function(
         existing <- shift_run__run_existing(x)
         if (!is.null(existing)) {
             status <- shift_status(existing, refresh = FALSE)
-            if (status %in% c("completed", "queued", "running", "stopping")) {
+            if (status %in% c("completed", STATE_ACTIVE_STATUSES)) {
                 return(existing)
             }
             return(shift_job__resume_one(
@@ -929,8 +929,8 @@ shift_run__datasets_stage <- function(result, request, store) {
         )
     }
     payload <- list(
-        index_node = priv(result)$index_node,
-        parameter = priv(result)$parameter$serialize(null = TRUE),
+        index_node = query_result__index_node(result),
+        parameter = query_result__parameter(result)$serialize(null = TRUE),
         records = result$to_data_table()
     )
     result_id <- store__hash(payload)
@@ -1147,7 +1147,7 @@ S7::method(shift_collect, ShiftRequest) <- function(
         2L,
         shift_datasets(x, all = all, limit = limit, store = store)
     )
-    node <- priv(datasets)$index_node
+    node <- query_result__index_node(datasets)
     if (!is.null(reporter)) {
         reporter$unit_started(
             "Querying File catalog",
@@ -1258,7 +1258,11 @@ shift_run__download_metrics <- function(
     )
     total <- nrow(tasks)
     completed <- if (total) sum(tasks$status %in% c("done", "skipped")) else 0L
-    failed <- if (total) sum(tasks$status %in% c("error", "cancelled")) else 0L
+    failed <- if (total) {
+        sum(tasks$status %in% STATE_DOWNLOAD_RETRYABLE_STATUSES)
+    } else {
+        0L
+    }
     bytes_done <- if (total && "bytes_done" %in% names(tasks)) {
         sum(suppressWarnings(as.numeric(tasks$bytes_done)), na.rm = TRUE)
     } else {
@@ -2396,8 +2400,7 @@ shift_run__plan_phase_resolve <- function(ctx) {
     )
     shift_job__run_cases_write(ctx$store, ctx$run_id, cases)
     ctx$reporter$cases_updated(cases)
-    resolved_node_label <- shift_resolve__report_node(
-        ctx$reporter,
+    resolved_node_label <- shift_ui_view__node_label(
         resolved_inputs$index_node
     )
     ctx$reporter$stage_completed(
@@ -3159,7 +3162,7 @@ shift_run__unwrap_stage <- function(x, expected, fn) {
     if (is.na(current_stage) || !nzchar(current_stage)) {
         current_stage <- "unknown"
     }
-    if (status %in% c("queued", "running", "stopping")) {
+    if (status %in% STATE_ACTIVE_STATUSES) {
         cli::cli_abort(c(
             "Shift run {.val {run@ids$run_id}} is currently {.val {status}} at stage {.val {current_stage}} and cannot be passed to {.fn {fn}} yet.",
             "i" = "Wait for the run to finish with {.fn shift_watch} before continuing."

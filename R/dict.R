@@ -209,7 +209,7 @@ dict__latest <- function(project = "CMIP6") {
     store <- EsgStore$new(root, create = FALSE)
     on.exit(store$close(), add = TRUE)
     artifacts <- data.table::as.data.table(ddb_read_table(
-        priv(store)$conn,
+        store__conn(store),
         "artifact"
     ))
     artifacts <- artifacts[
@@ -564,7 +564,6 @@ EsgDict <- R6::R6Class(
         #'   project default ref or latest tagged source is used.
         #' @param request_tag Optional request-table source tag. Used by projects
         #'   that define a request source, currently CMIP6.
-        #' @param dreq_tag Deprecated alias for `request_tag`.
         #' @param use_cache If `TRUE`, use the parsed dictionary cache when
         #'   available. Raw source files may still be reused from `source_dir`.
         #' @param source_dir Directory used to read and write raw source files.
@@ -584,7 +583,6 @@ EsgDict <- R6::R6Class(
             force = FALSE,
             cv_tag = NULL,
             request_tag = NULL,
-            dreq_tag = NULL,
             use_cache = TRUE,
             source_dir = dict__source_dir(project = private$m_project)
         ) {
@@ -593,10 +591,6 @@ EsgDict <- R6::R6Class(
             checkmate::assert_flag(use_cache)
             checkmate::assert_string(cv_tag, null.ok = TRUE)
             checkmate::assert_string(request_tag, null.ok = TRUE)
-            checkmate::assert_string(dreq_tag, null.ok = TRUE)
-            if (is.null(request_tag) && !is.null(dreq_tag)) {
-                request_tag <- dreq_tag
-            }
 
             # Empty dictionaries need data, but only an explicit user `force`
             # should bypass the parsed dictionary cache.

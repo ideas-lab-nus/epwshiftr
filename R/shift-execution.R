@@ -134,8 +134,8 @@ shift_execution__context <- function(root, job, store = NULL, parent = NULL) {
 # readable while child DuckDB stores are busy; both use the same lifecycle.
 # shift_execution__update {{{
 shift_execution__update <- function(context, status, message = NULL) {
-    now <- store__now()
-    terminal <- status %in% c("completed", "partial", "cancelled", "failed")
+    now <- state__now_utc()
+    terminal <- status %in% STATE_TERMINAL_STATUSES
     if (context$batch) {
         context$job$status <- if (status == "completed") "finished" else status
         context$job$pid <- Sys.getpid()
@@ -317,11 +317,11 @@ shift_batch_execution__job_read <- function(root) {
     if (is.null(job)) {
         return(NULL)
     }
-    if (job$status %in% SHIFT_BATCH_ACTIVE_STATUSES) {
+    if (job$status %in% STATE_ACTIVE_STATUSES) {
         alive <- if (is.null(job$pid) || is.na(job$pid)) {
             as.numeric(Sys.time()) - job$started < 60
         } else {
-            downloader__pid_alive(job$pid)
+            state__pid_alive(job$pid)
         }
         if (!alive) {
             job$status <- "failed"
@@ -342,22 +342,17 @@ shift_batch_execution__job_read <- function(root) {
 shift_batch_execution__job_write <- function(root, job) {
     path <- file.path(root, "batch-job.json")
     dir.create(root, recursive = TRUE, showWarnings = FALSE)
-    manifest_with_lock(
+    state__with_lock(
         path,
         {
-            tmp <- tempfile(pattern = "batch-job-", tmpdir = root)
-            on.exit(unlink(tmp, force = TRUE), add = TRUE)
-            jsonlite::write_json(job, tmp)
             # Renaming is preferred. The copy fallback is safe for readers only
             # because they acquire the same lock before checking or opening it.
-            if (!suppressWarnings(file.rename(tmp, path))) {
-                if (!file.copy(tmp, path, overwrite = TRUE)) {
-                    cli::cli_abort(
-                        "Could not publish batch receipt: {.path {path}}."
-                    )
-                }
-            }
-            path
+            state__write_json_atomic(
+                job,
+                path,
+                allow_copy = TRUE,
+                error_message = "Could not publish batch receipt: {.path {path}}."
+            )
         },
         timeout = 5
     )
@@ -395,7 +390,7 @@ shift_batch_execution__launch <- function(root, job) {
 # prevents a delayed process from taking over a later explicitly resumed job.
 # shift_batch_execution__job_main {{{
 shift_batch_execution__job_main <- function(root, id) {
-    manifest_with_lock(
+    state__with_lock(
         file.path(root, "batch-execution"),
         {
             job <- shift_batch_execution__job_read(root)
@@ -432,7 +427,7 @@ shift_batch_execution__resume <- function(
         return(shift_batch__refresh(x))
     }
     dir.create(x@store_path, recursive = TRUE, showWarnings = FALSE)
-    manifest_with_lock(
+    state__with_lock(
         file.path(x@store_path, "batch-execution"),
         {
             # Recheck after claiming the lock to close simultaneous-launch races.

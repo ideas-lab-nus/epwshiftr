@@ -1,4 +1,4 @@
-#' @include source-reanalysis.R adapter-era-cf.R epw-file.R epw-physics.R
+#' @include cds-adapter.R source-reanalysis.R adapter-era-cf.R epw-file.R epw-physics.R
 NULL
 
 # Primitive ERA5 single-level fields: FDIR is horizontal direct radiation,
@@ -18,26 +18,21 @@ ERA_EPW_VARIABLES <- c(
 
 # Hash plain values rather than data.table pointers for cross-process reuse.
 era_epw__hash <- function(value) {
-    checksum_bytes(serialize(value, NULL, version = 2L))
+    state__hash_object(value, version = 2L)
 }
 
 # Publish metadata only after its payload has been written successfully.
 era_epw__json <- function(value, path) {
-    temporary <- tempfile("receipt-", tmpdir = dirname(path))
-    on.exit(unlink(temporary), add = TRUE)
-    jsonlite::write_json(
+    state__write_json_atomic(
         value,
-        temporary,
+        path,
         auto_unbox = TRUE,
         pretty = TRUE,
         null = "null",
-        digits = NA
+        digits = NA,
+        allow_copy = FALSE,
+        error_message = "Cannot publish reference-weather receipt {.path {path}}."
     )
-    if (!file.rename(temporary, path)) {
-        cli::cli_abort(
-            "Cannot publish reference-weather receipt {.path {path}}."
-        )
-    }
 }
 
 # Accept explicit metadata without requiring a baseline weather file.
@@ -415,16 +410,19 @@ era_epw__normalize <- function(bundle) {
             "Local ERA5 data is missing required fields or unit declarations."
         )
     }
-    data <- data.table::as.data.table(data.table::copy(bundle$data))[,
-        required,
-        with = FALSE
-    ]
+    data <- collapse::get_vars(bundle$data, required) |>
+        data.table::copy() |>
+        data.table::as.data.table()
+    if (!inherits(data$utc_time, "POSIXct") || anyNA(data$utc_time)) {
+        cli::cli_abort(
+            "ERA5 validity times must be unique ordered UTC whole hours."
+        )
+    }
+    utc_sec <- as.numeric(data$utc_time)
     if (
-        !inherits(data$utc_time, "POSIXct") ||
-            anyNA(data$utc_time) ||
-            anyDuplicated(data$utc_time) ||
-            is.unsorted(data$utc_time) ||
-            any(as.numeric(data$utc_time) %% 3600 != 0)
+        collapse::any_duplicated(utc_sec) ||
+            is.unsorted(utc_sec) ||
+            any(utc_sec %% 3600 != 0)
     ) {
         cli::cli_abort(
             "ERA5 validity times must be unique ordered UTC whole hours."
@@ -436,16 +434,15 @@ era_epw__normalize <- function(bundle) {
         data,
         j = "utc_time",
         value = as.POSIXct(
-            as.numeric(data$utc_time),
+            utc_sec,
             origin = "1970-01-01",
             tz = "UTC"
         )
     )
     # Retain the actual input representation, not just its converted values:
     # changing units or the preprocessing provenance invalidates reuse.
-    native <- lapply(data, function(x) {
-        if (inherits(x, "POSIXct")) as.numeric(x) else x
-    })
+    native <- as.list(data)
+    native$utc_time <- utc_sec
     provenance <- if (is.null(bundle$provenance)) {
         NULL
     } else {
@@ -473,54 +470,48 @@ era_epw__normalize <- function(bundle) {
         finite = TRUE
     )
     grid$longitude <- reanalysis__longitude(grid$longitude)
+    era_epw_targets <- c(
+        tas = "K",
+        tdps = "K",
+        ps = "Pa",
+        uas = "m s-1",
+        vas = "m s-1",
+        rsds = "W m-2",
+        fdir = "W m-2",
+        rlds = "W m-2",
+        clt = "1",
+        pr = "mm"
+    )
+    step_seconds <- as.numeric(bundle$interval_seconds)
     for (v in ERA_EPW_VARIABLES) {
         if (!is.numeric(data[[v]])) {
             cli::cli_abort("ERA5 {.val {v}} must be numeric.")
         }
-        unit <- tolower(gsub("[[:space:]_*^()]", "", bundle$units[[v]]))
-        if (v %in% c("tas", "tdps")) {
-            if (unit %in% c("c", "degc", "degreecelsius", "degreescelsius")) {
-                data.table::set(data, j = v, value = data[[v]] + 273.15)
-            } else if (!unit %in% c("k", "kelvin")) {
-                cli::cli_abort("Unsupported temperature units for {.val {v}}.")
-            }
-        } else if (v == "ps") {
-            if (unit %in% c("hpa", "mbar")) {
-                data.table::set(data, j = v, value = data[[v]] * 100)
-            } else if (unit != "pa") {
-                cli::cli_abort("Pressure units must be Pa or hPa.")
-            }
-        } else if (v %in% c("uas", "vas")) {
-            if (!unit %in% c("ms-1", "m/s")) {
-                cli::cli_abort("Wind units must be m/s.")
-            }
-        } else if (v %in% c("rsds", "fdir", "rlds")) {
-            if (unit %in% c("jm-2", "j/m2")) {
-                data.table::set(data, j = v, value = data[[v]] / 3600)
-            } else if (!unit %in% c("wm-2", "w/m2", "whm-2", "wh/m2")) {
-                cli::cli_abort(
-                    "Radiation units must be J/m2, Wh/m2 or hourly mean W/m2."
-                )
-            }
-        } else if (v == "clt") {
-            if (unit == "%") {
-                data.table::set(data, j = v, value = data[[v]] / 100)
-            } else if (!unit %in% c("1", "0-1")) {
-                cli::cli_abort("Cloud fraction units must be 1 or percent.")
-            }
-        } else if (v == "pr") {
-            if (unit == "m") {
-                data.table::set(data, j = v, value = data[[v]] * 1000)
-            } else if (!unit %in% c("mm", "kgm-2")) {
+        allowed_from <- if (identical(v, "pr")) {
+            c("m", "mm", "kg m-2")
+        } else {
+            NULL
+        }
+        res <- physical_units__convert_variable_checked(
+            value = data[[v]],
+            units = bundle$units[[v]],
+            variable = v,
+            to = era_epw_targets[[v]],
+            step_seconds = step_seconds,
+            allowed_from = allowed_from
+        )
+        if (!isTRUE(res$ok)) {
+            if (identical(v, "pr")) {
                 cli::cli_abort(
                     "Precipitation must be a preceding-hour depth in m or mm."
                 )
             }
+            cli::cli_abort("{res$message}")
         }
+        data.table::set(data, j = v, value = res$value)
     }
-    plain <- lapply(data, function(x) {
-        if (inherits(x, "POSIXct")) as.numeric(x) else x
-    })
+    plain <- as.list(data)
+    plain$utc_time <- utc_sec
     list(
         data = data,
         grid = grid,
@@ -604,7 +595,11 @@ era_epw__retrieve <- function(request, source, directory) {
     ) {
         return(target)
     }
-    if (!is.null(receipt) && is.null(receipt$job)) {
+    if (
+        !is.null(receipt) &&
+            is.null(receipt$job) &&
+            !identical(receipt$status, "failed")
+    ) {
         cli::cli_abort(
             "CDS submission needs review; no remote locator was recorded. Receipt: {.path {receipt_path}}."
         )
@@ -642,18 +637,41 @@ era_epw__retrieve <- function(request, source, directory) {
         add = TRUE
     )
     config <- cds__config()
-    if (is.null(receipt)) {
+    if (
+        is.null(receipt) ||
+            (identical(receipt$status, "failed") && is.null(receipt$job))
+    ) {
         receipt <- list(
             input_sha256 = identity,
             request = request,
             status = "submitting",
-            started_at = format(Sys.time(), tz = "UTC", usetz = TRUE)
+            started_at = format(state__now_utc(), tz = "UTC", usetz = TRUE)
         )
         era_epw__json(receipt, receipt_path)
-        receipt$job <- cds__submit(
-            era5__dataset_id("single_levels", "cds"),
-            request,
-            config
+        receipt$job <- tryCatch(
+            cds__submit(
+                era5__dataset_id("single_levels", "cds"),
+                request,
+                config
+            ),
+            error = function(error) {
+                if (
+                    inherits(error, "epwshiftr_cds_license_error") ||
+                        inherits(error, "epwshiftr_cds_auth_error") ||
+                        (inherits(error, "epwshiftr_cds_request_error") &&
+                            !is.null(error$status_code) &&
+                            as.integer(error$status_code) %in%
+                                c(400L, 401L, 403L, 404L, 422L))
+                ) {
+                    receipt$status <- "failed"
+                    receipt$error <- cds__redact(
+                        conditionMessage(error),
+                        config$key
+                    )
+                    era_epw__json(receipt, receipt_path)
+                }
+                stop(error)
+            }
         )
         receipt$status <- "submitted"
         era_epw__json(receipt, receipt_path)
@@ -663,8 +681,8 @@ era_epw__retrieve <- function(request, source, directory) {
             completed <- cds__wait(
                 receipt$job,
                 config,
-                timeout = shift_stage__coalesce(source@options$timeout, 86400),
-                poll_interval = shift_stage__coalesce(
+                timeout = state__coalesce(source@options$timeout, 86400),
+                poll_interval = state__coalesce(
                     source@options$poll_interval,
                     5
                 )
@@ -811,20 +829,36 @@ era_epw__align_local <- function(data, calendar) {
     time <- as.numeric(calendar$utc_time)
     lower <- floor(time / 3600) * 3600
     weight <- (time - lower) / 3600
-    upper <- lower + data.table::fifelse(weight == 0, 0, 3600)
-    i <- match(lower, as.numeric(data$utc_time))
-    j <- match(upper, as.numeric(data$utc_time))
-    missing <- is.na(i) | is.na(j)
-    if (any(missing)) {
+    has_fractional <- any(weight != 0)
+    upper <- if (has_fractional) {
+        lower + data.table::fifelse(weight == 0, 0, 3600)
+    } else {
+        lower
+    }
+    utc_sec <- as.numeric(data$utc_time)
+    i <- collapse::fmatch(lower, utc_sec)
+    j <- if (has_fractional) collapse::fmatch(upper, utc_sec) else i
+    if (anyNA(i) || (has_fractional && anyNA(j))) {
+        missing <- is.na(i) | is.na(j)
         cli::cli_abort(
             "Missing {sum(missing)} required UTC hour(s) for local calendar."
         )
     }
-    era_epw__validate_hours(data[unique(c(i, j))])
-    aligned <- data.table::copy(data[i])
-    if (any(weight != 0)) {
+    val_idx <- if (has_fractional) {
+        collapse::funique(c(i, j))
+    } else {
+        collapse::funique(i)
+    }
+    era_epw__validate_hours(collapse::ss(data, val_idx, check = FALSE))
+    aligned <- collapse::ss(data, i, check = FALSE) |>
+        data.table::copy() |>
+        data.table::setDT()
+    if (has_fractional) {
+        w1 <- 1 - weight
         interpolate <- function(value) {
-            value[i] * (1 - weight) + value[j] * weight
+            collapse::ss(value, i, check = FALSE) *
+                w1 +
+                collapse::ss(value, j, check = FALSE) * weight
         }
         for (variable in setdiff(ERA_EPW_VARIABLES, "tdps")) {
             data.table::set(
@@ -838,7 +872,10 @@ era_epw__align_local <- function(data, calendar) {
         dewpoint <- (17.502 * 273.16 - q * 32.19) / (17.502 - q)
         # Exact saturation states retain Td=T; this removes inversion roundoff
         # only when the primary vapour pressure equals saturation exactly.
-        saturated <- which(vapour == era_epw__water_pressure(aligned$tas))
+        saturated <- collapse::whichv(
+            vapour == era_epw__water_pressure(aligned$tas),
+            TRUE
+        )
         dewpoint[saturated] <- aligned$tas[saturated]
         data.table::set(aligned, j = "tdps", value = dewpoint)
     }
@@ -864,13 +901,20 @@ era_epw__annual <- function(input, site, year, leap_day, precipitation) {
     calendar <- era_epw__calendar(year, site$timezone, leap_day)
     aligned <- era_epw__align_local(input$data, calendar)
     all <- aligned$data
-    omitted <- all[!calendar$retained]
-    data <- all[calendar$retained]
-    weather <- calendar[
-        which(calendar$retained),
+    keep_idx <- collapse::whichv(calendar$retained, TRUE)
+    omit_idx <- collapse::whichv(calendar$retained, FALSE)
+    omitted <- collapse::ss(all, omit_idx, check = FALSE) |>
+        data.table::copy() |>
+        data.table::setDT()
+    data <- collapse::ss(all, keep_idx, check = FALSE)
+    weather <- collapse::ss(
+        calendar,
+        keep_idx,
         c("year", "month", "day", "hour", "minute"),
-        with = FALSE
-    ]
+        check = FALSE
+    ) |>
+        data.table::copy() |>
+        data.table::setDT()
     for (field in setdiff(EPW_FILE_COLUMNS, names(weather))) {
         spec <- EPW_FILE_FIELD_SPECS[[field]]
         missing_value <- if (field == "data_source") {
@@ -1003,8 +1047,9 @@ era_epw__annual <- function(input, site, year, leap_day, precipitation) {
         ),
         source_precipitation_water_equivalent_mm = data$pr
     )
+    data.table::setcolorder(weather, EPW_FILE_COLUMNS)
     list(
-        weather = weather[, EPW_FILE_COLUMNS, with = FALSE],
+        weather = weather[],
         diagnostics = diagnostics,
         omitted = omitted,
         fields = era_epw__fields(precipitation),
@@ -1119,7 +1164,15 @@ era_epw__implementation <- function() {
         "solar__radians",
         "era_epw__site",
         "epw_file_normalize_weather",
-        "reanalysis__longitude"
+        "reanalysis__longitude",
+        "physical_units__convert_variable_checked",
+        "physical_units__convert_checked",
+        "physical_units__variable_spec",
+        "physical_units__temporal_kind",
+        "physical_units__validate_step",
+        "physical_units__alias",
+        "physical_units__chr1",
+        "physical_units__label"
     )
     env <- environment(era_epw__implementation)
     era_epw__hash(list(
@@ -1127,7 +1180,10 @@ era_epw__implementation <- function() {
             deparse(get(name, envir = env))
         }),
         field_specs = EPW_FILE_FIELD_SPECS,
-        columns = EPW_FILE_COLUMNS
+        columns = EPW_FILE_COLUMNS,
+        unit_aliases = PHYSICAL_UNITS_ALIASES,
+        unit_quantities = PHYSICAL_UNITS_QUANTITY_ALLOWED,
+        unit_variable_specs = PHYSICAL_UNITS_VARIABLE_SPECS
     ))
 }
 
@@ -1206,7 +1262,7 @@ era_epw__job <- function(
     if (!dir.create(attempt)) {
         cli::cli_abort("Cannot create a new reference-weather attempt.")
     }
-    started <- Sys.time()
+    started <- state__now_utc()
     receipt <- c(
         specification,
         list(
@@ -1284,7 +1340,7 @@ era_epw__job <- function(
         }
     )
     receipt$elapsed_seconds <- as.numeric(difftime(
-        Sys.time(),
+        state__now_utc(),
         started,
         units = "secs"
     ))
@@ -1295,9 +1351,9 @@ era_epw__job <- function(
         year = year,
         status = receipt$status,
         reused = FALSE,
-        epw = shift_stage__coalesce(receipt[["epw"]], NA_character_),
+        epw = state__coalesce(receipt[["epw"]], NA_character_),
         receipt = receipt_path,
-        error = shift_stage__coalesce(receipt$error, NA_character_)
+        error = state__coalesce(receipt$error, NA_character_)
     )
 }
 
@@ -1470,109 +1526,105 @@ shift_epw_reanalysis <- function(
     }
     dir.create(dir, recursive = TRUE, showWarnings = FALSE)
     directory <- normalizePath(dir, winslash = "/", mustWork = TRUE)
-    lock <- file.path(directory, ".reference-lock")
-    if (!dir.create(lock, showWarnings = FALSE)) {
-        cli::cli_abort(
-            "Reference directory is locked; inspect its owner before recovery: {.path {lock}}."
-        )
-    }
-    on.exit(unlink(lock, recursive = TRUE), add = TRUE)
-    era_epw__json(
-        list(
-            pid = Sys.getpid(),
-            started_at = format(Sys.time(), tz = "UTC", usetz = TRUE)
-        ),
-        file.path(lock, "owner.json")
-    )
-    options <- list(
-        leap_day = leap_day,
-        start_day = start_day,
-        precipitation = precipitation,
-        extraction_method = extraction_method
-    )
-    rows <- vector("list", length(sites) * length(source@years))
-    row_index <- 0L
-    for (i in seq_along(sites)) {
-        selected <- if (is.null(data)) {
-            NULL
-        } else if (is.character(data) || is_bundle) {
-            data
-        } else {
-            data[[ids[[i]]]]
-        }
-        input <- tryCatch(
-            {
-                if (is.null(selected) && !is.null(data)) {
-                    cli::cli_abort(
-                        "Local input is missing for site {.val {ids[[i]]}}."
-                    )
+    state__with_lock(
+        file.path(directory, ".reference"),
+        {
+            options <- list(
+                leap_day = leap_day,
+                start_day = start_day,
+                precipitation = precipitation,
+                extraction_method = extraction_method
+            )
+            rows <- vector("list", length(sites) * length(source@years))
+            row_index <- 0L
+            for (i in seq_along(sites)) {
+                selected <- if (is.null(data)) {
+                    NULL
+                } else if (is.character(data) || is_bundle) {
+                    data
+                } else {
+                    data[[ids[[i]]]]
                 }
-                if (is.null(selected)) {
-                    selected <- era_epw__download(
-                        source,
-                        sites[[i]],
-                        file.path(directory, "source")
-                    )
+                input <- tryCatch(
+                    {
+                        if (is.null(selected) && !is.null(data)) {
+                            cli::cli_abort(
+                                "Local input is missing for site {.val {ids[[i]]}}."
+                            )
+                        }
+                        if (is.null(selected)) {
+                            selected <- era_epw__download(
+                                source,
+                                sites[[i]],
+                                file.path(directory, "source")
+                            )
+                        }
+                        if (is.character(selected)) {
+                            selected <- era_epw__read_files(
+                                selected,
+                                sites[[i]],
+                                extraction_method
+                            )
+                        }
+                        era_epw__normalize(selected)
+                    },
+                    error = identity
+                )
+                for (year in source@years) {
+                    if (inherits(input, "error")) {
+                        failure <- list(
+                            site = ids[[i]],
+                            year = year,
+                            status = "failed",
+                            error = conditionMessage(input),
+                            stage = "source",
+                            time = format(
+                                state__now_utc(),
+                                tz = "UTC",
+                                usetz = TRUE
+                            )
+                        )
+                        receipt <- tempfile(
+                            "source-failure-",
+                            tmpdir = directory,
+                            fileext = ".json"
+                        )
+                        era_epw__json(failure, receipt)
+                        row <- data.table::data.table(
+                            site = ids[[i]],
+                            year = year,
+                            status = "failed",
+                            reused = FALSE,
+                            epw = NA_character_,
+                            receipt = receipt,
+                            error = failure$error
+                        )
+                    } else {
+                        row <- era_epw__job(
+                            input,
+                            metadata[[i]],
+                            source,
+                            year,
+                            options,
+                            directory,
+                            resume
+                        )
+                    }
+                    row_index <- row_index + 1L
+                    rows[[row_index]] <- row
                 }
-                if (is.character(selected)) {
-                    selected <- era_epw__read_files(
-                        selected,
-                        sites[[i]],
-                        extraction_method
-                    )
-                }
-                era_epw__normalize(selected)
-            },
-            error = identity
-        )
-        for (year in source@years) {
-            if (inherits(input, "error")) {
-                failure <- list(
-                    site = ids[[i]],
-                    year = year,
-                    status = "failed",
-                    error = conditionMessage(input),
-                    stage = "source",
-                    time = format(Sys.time(), tz = "UTC", usetz = TRUE)
-                )
-                receipt <- tempfile(
-                    "source-failure-",
-                    tmpdir = directory,
-                    fileext = ".json"
-                )
-                era_epw__json(failure, receipt)
-                row <- data.table::data.table(
-                    site = ids[[i]],
-                    year = year,
-                    status = "failed",
-                    reused = FALSE,
-                    epw = NA_character_,
-                    receipt = receipt,
-                    error = failure$error
-                )
-            } else {
-                row <- era_epw__job(
-                    input,
-                    metadata[[i]],
-                    source,
-                    year,
-                    options,
-                    directory,
-                    resume
+            }
+            result <- data.table::rbindlist(rows)
+            data.table::fwrite(result, file.path(directory, "last-run.csv"))
+            if (any(result$status != "complete")) {
+                cli::cli_warn(
+                    "{sum(result$status != 'complete')} reference EPW job(s) failed; inspect returned errors and receipts."
                 )
             }
-            row_index <- row_index + 1L
-            rows[[row_index]] <- row
-        }
-    }
-    result <- data.table::rbindlist(rows)
-    data.table::fwrite(result, file.path(directory, "last-run.csv"))
-    if (any(result$status != "complete")) {
-        cli::cli_warn(
-            "{sum(result$status != 'complete')} reference EPW job(s) failed; inspect returned errors and receipts."
-        )
-    }
-    result[]
+            result[]
+        },
+        timeout = 0
+    )
 }
 
 # vim: fdm=marker :

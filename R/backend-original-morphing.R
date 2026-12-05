@@ -256,29 +256,49 @@ original_morphing__monthly_reference_variable <- function(
 
 # original_morphing__epw_monthly {{{
 original_morphing__epw_monthly <- function(data_epw, var) {
-    monthly <- data_epw[,
-        {
-            value <- as.numeric(.SD[[1L]])
-            valid <- is.finite(value)
-            if (!any(valid)) {
-                list(
-                    val_mean = NA_real_,
-                    val_max = NA_real_,
-                    val_min = NA_real_
-                )
-            } else {
-                list(
-                    val_mean = mean(value[valid]),
-                    val_max = max(value[valid]),
-                    val_min = min(value[valid])
-                )
-            }
-        },
-        by = "month",
-        .SDcols = var
-    ]
-
-    monthly
+    if (!nrow(data_epw)) {
+        return(data.table::data.table(
+            month = integer(),
+            val_mean = numeric(),
+            val_max = numeric(),
+            val_min = numeric()
+        ))
+    }
+    value <- as.numeric(data_epw[[var]])
+    if (any(!is.finite(value))) {
+        value[!is.finite(value)] <- NA_real_
+    }
+    g_mon <- collapse::GRP(
+        data_epw[["month"]],
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    val_mean <- vapply(
+        collapse::gsplit(value, g_mon, use.g.names = FALSE),
+        mean,
+        numeric(1L),
+        na.rm = TRUE
+    )
+    if (any(is.nan(val_mean))) {
+        val_mean[is.nan(val_mean)] <- NA_real_
+    }
+    data.table::data.table(
+        month = g_mon$groups[[1L]],
+        val_mean = val_mean,
+        val_max = collapse::fmax(
+            value,
+            g_mon,
+            use.g.names = FALSE,
+            na.rm = TRUE
+        ),
+        val_min = collapse::fmin(
+            value,
+            g_mon,
+            use.g.names = FALSE,
+            na.rm = TRUE
+        )
+    )
 }
 # }}}
 
@@ -287,86 +307,142 @@ original_morphing__epw_monthly <- function(data_epw, var) {
 # temperature transform and is intentionally independent of CMIP sampling.
 # original_morphing__epw_monthly_dtr {{{
 original_morphing__epw_monthly_dtr <- function(data_epw, var) {
-    values <- morpher__drop_units(data_epw[[var]])
-    daily <- data.table::data.table(
-        year = as.integer(data_epw$year),
-        month = as.integer(data_epw$month),
-        day = as.integer(data_epw$day),
-        value = as.numeric(values)
-    )[,
-        .(
-            daily_max = if (all(is.na(value))) {
-                NA_real_
-            } else {
-                max(value, na.rm = TRUE)
-            },
-            daily_min = if (all(is.na(value))) {
-                NA_real_
-            } else {
-                min(value, na.rm = TRUE)
-            }
+    if (!nrow(data_epw)) {
+        return(data.table::data.table(
+            month = integer(),
+            val_mean = numeric(),
+            val_daily_max = numeric(),
+            val_daily_min = numeric(),
+            val_dtr = numeric()
+        ))
+    }
+    values <- as.numeric(data_epw[[var]])
+    g_day <- collapse::GRP(
+        list(
+            year = as.integer(data_epw$year),
+            month = as.integer(data_epw$month),
+            day = as.integer(data_epw$day)
         ),
-        by = .(year, month, day)
-    ]
-    monthly <- daily[,
-        .(
-            val_daily_max = if (all(is.na(daily_max))) {
-                NA_real_
-            } else {
-                mean(daily_max, na.rm = TRUE)
-            },
-            val_daily_min = if (all(is.na(daily_min))) {
-                NA_real_
-            } else {
-                mean(daily_min, na.rm = TRUE)
-            }
-        ),
-        by = "month"
-    ]
-    monthly[, val_dtr := val_daily_max - val_daily_min]
-    mean_monthly <- data.table::data.table(
-        month = as.integer(data_epw$month),
-        value = as.numeric(values)
-    )[,
-        .(
-            val_mean = if (all(is.na(value))) {
-                NA_real_
-            } else {
-                mean(value, na.rm = TRUE)
-            }
-        ),
-        by = "month"
-    ]
-    mean_monthly[
-        monthly,
-        on = "month",
-        `:=`(
-            val_daily_max = i.val_daily_max,
-            val_daily_min = i.val_daily_min,
-            val_dtr = i.val_dtr
-        )
-    ][]
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    daily_max <- collapse::fmax(
+        values,
+        g_day,
+        use.g.names = FALSE,
+        na.rm = TRUE
+    )
+    daily_min <- collapse::fmin(
+        values,
+        g_day,
+        use.g.names = FALSE,
+        na.rm = TRUE
+    )
+    g_mon_d <- collapse::GRP(
+        g_day$groups[["month"]],
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    val_daily_max <- vapply(
+        collapse::gsplit(daily_max, g_mon_d, use.g.names = FALSE),
+        mean,
+        numeric(1L),
+        na.rm = TRUE
+    )
+    val_daily_min <- vapply(
+        collapse::gsplit(daily_min, g_mon_d, use.g.names = FALSE),
+        mean,
+        numeric(1L),
+        na.rm = TRUE
+    )
+    if (any(is.nan(val_daily_max))) {
+        val_daily_max[is.nan(val_daily_max)] <- NA_real_
+    }
+    if (any(is.nan(val_daily_min))) {
+        val_daily_min[is.nan(val_daily_min)] <- NA_real_
+    }
+    g_mon <- collapse::GRP(
+        as.integer(data_epw$month),
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    val_mean <- vapply(
+        collapse::gsplit(values, g_mon, use.g.names = FALSE),
+        mean,
+        numeric(1L),
+        na.rm = TRUE
+    )
+    if (any(is.nan(val_mean))) {
+        val_mean[is.nan(val_mean)] <- NA_real_
+    }
+    mon_idx <- collapse::fmatch(g_mon$groups[[1L]], g_mon_d$groups[[1L]])
+    d_max <- val_daily_max[mon_idx]
+    d_min <- val_daily_min[mon_idx]
+    data.table::data.table(
+        month = g_mon$groups[[1L]],
+        val_mean = val_mean,
+        val_daily_max = d_max,
+        val_daily_min = d_min,
+        val_dtr = d_max - d_min
+    )
+}
+# }}}
+
+# Map an EPW field name to its canonical climate variable when aligning units.
+# original_morphing__epw_field_variable {{{
+original_morphing__epw_field_variable <- function(field) {
+    switch(
+        as.character(field)[1L],
+        dry_bulb_temperature = "tas",
+        dew_point_temperature = "tdps",
+        relative_humidity = "hurs",
+        atmospheric_pressure = "psl",
+        horizontal_infrared_radiation_intensity_from_sky = "rlds",
+        global_horizontal_radiation = "rsds",
+        wind_speed = "sfcWind",
+        total_sky_cover = "clt",
+        liquid_precip_depth = "pr",
+        snow_depth = "snd",
+        NULL
+    )
 }
 # }}}
 
 # Convert climate values from their declared source units into the explicit EPW
 # field unit before monthly morphing factors are calculated.
 # original_morphing__align_units {{{
-original_morphing__align_units <- function(data, target_units) {
+original_morphing__align_units <- function(
+    data,
+    target_units,
+    variable = NULL,
+    step_seconds = 3600
+) {
     n <- nrow(data)
+    if (is.null(variable) && "variable_id" %in% names(data)) {
+        vars <- collapse::funique(as.character(data[["variable_id"]]))
+        vars <- vars[!is.na(vars) & nzchar(vars)]
+        if (length(vars) == 1L) {
+            variable <- vars[[1L]]
+        }
+    }
     if (!n) {
         data.table::set(data, NULL, "value", numeric(0L))
-        data[, units := target_units]
+        data.table::set(data, NULL, "units", rep(target_units, 0L))
         return(data)
     }
     raw_units <- as.character(data[["units"]])
     raw_values <- as.numeric(data[["value"]])
-    unique_units <- unique(raw_units)
+    unique_units <- collapse::funique(raw_units)
     if (length(unique_units) == 1L) {
-        converted <- morpher__convert_value_checked(
+        converted <- physical_units__convert_checked(
             raw_values,
             unique_units[[1L]],
-            target_units
+            target_units,
+            step_seconds = step_seconds,
+            variable = variable
         )
         if (!isTRUE(converted$ok)) {
             cli::cli_abort(c(
@@ -375,19 +451,28 @@ original_morphing__align_units <- function(data, target_units) {
             ))
         }
         data.table::set(data, NULL, "value", converted$value)
-        data[, units := target_units]
+        data.table::set(data, NULL, "units", target_units)
         return(data)
     }
 
-    group_id <- match(raw_units, unique_units)
+    u_grp <- collapse::GRP(
+        raw_units,
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    grp_idx <- collapse::gsplit(seq_len(n), u_grp, use.g.names = FALSE)
+    g_units <- u_grp$groups[[1L]]
     out_values <- raw_values
     errors <- character()
-    for (g in seq_along(unique_units)) {
-        idx <- which(group_id == g)
-        converted <- morpher__convert_value_checked(
+    for (g in seq_along(grp_idx)) {
+        idx <- grp_idx[[g]]
+        converted <- physical_units__convert_checked(
             raw_values[idx],
-            unique_units[[g]],
-            target_units
+            g_units[[g]],
+            target_units,
+            step_seconds = step_seconds,
+            variable = variable
         )
         if (!isTRUE(converted$ok)) {
             errors <- c(errors, converted$message)
@@ -396,14 +481,14 @@ original_morphing__align_units <- function(data, target_units) {
         }
     }
     if (length(errors)) {
-        messages <- unique(errors)
+        messages <- collapse::funique(errors)
         cli::cli_abort(c(
             "Climate values cannot be converted to the EPW field unit {.val {target_units}}.",
             "x" = messages
         ))
     }
     data.table::set(data, NULL, "value", out_values)
-    data[, units := target_units]
+    data.table::set(data, NULL, "units", target_units)
     data
 }
 # }}}
@@ -497,8 +582,13 @@ original_morphing__by_case <- function(data, fn) {
     if (!nrow(data)) {
         return(data.table::copy(data)[])
     }
-    grp_indices <- data[, list(.idx = list(.I)), by = case_cols][[".idx"]]
-    n_groups <- length(grp_indices)
+    g_case <- collapse::GRP(
+        collapse::get_vars(data, case_cols),
+        sort = FALSE,
+        return.groups = FALSE,
+        return.order = FALSE
+    )
+    n_groups <- g_case$N.groups
     if (n_groups == 1L) {
         rows <- data.table::copy(data)
         data.table::set(rows, j = ".case_order", value = seq_len(nrow(rows)))
@@ -508,10 +598,17 @@ original_morphing__by_case <- function(data, fn) {
         data.table::set(out, j = ".case_order", value = NULL)
         return(out[])
     }
+    grp_indices <- collapse::gsplit(
+        seq_len(nrow(data)),
+        g_case,
+        use.g.names = FALSE
+    )
     pieces <- vector("list", n_groups)
     for (i in seq_len(n_groups)) {
         idx <- grp_indices[[i]]
-        rows <- data[idx]
+        rows <- collapse::ss(data, idx, check = FALSE) |>
+            data.table::copy() |>
+            data.table::setDT()
         data.table::set(rows, j = ".case_order", value = idx)
         data.table::setorderv(rows, c("month", "day", "hour", "minute"))
         pieces[[i]] <- fn(rows)
@@ -520,80 +617,6 @@ original_morphing__by_case <- function(data, fn) {
     data.table::setorderv(out, ".case_order")
     data.table::set(out, j = ".case_order", value = NULL)
     out[]
-}
-# }}}
-
-# original_morphing__day_angle {{{
-original_morphing__day_angle <- function(day_of_year) {
-    2.0 * pi * (day_of_year - 1.0) / 365.0
-}
-# }}}
-
-# original_morphing__equation_of_time {{{
-original_morphing__equation_of_time <- function(day_of_year) {
-    d <- original_morphing__day_angle(day_of_year)
-    (-7.659 * sin(d) + 9.863 * sin(2.0 * d + 3.5932)) / 60.0
-}
-# }}}
-
-# original_morphing__solar_time {{{
-original_morphing__solar_time <- function(
-    longitude,
-    day_of_year,
-    hour,
-    timezone
-) {
-    local_standard_time <- (hour - 0.5) %% 24.0
-    local_standard_time +
-        (longitude - timezone * 15.0) / 15.0 +
-        original_morphing__equation_of_time(day_of_year)
-}
-# }}}
-
-# original_morphing__hour_angle {{{
-original_morphing__hour_angle <- function(
-    longitude,
-    day_of_year,
-    hour,
-    timezone
-) {
-    solar_time <- original_morphing__solar_time(
-        longitude,
-        day_of_year,
-        hour,
-        timezone
-    )
-    360 / 24 * (solar_time - 12)
-}
-# }}}
-
-# original_morphing__declination {{{
-original_morphing__declination <- function(day_of_year) {
-    d <- original_morphing__day_angle(day_of_year)
-    solar__spencer_declination(d)
-}
-# }}}
-
-# original_morphing__solar_angle {{{
-original_morphing__solar_angle <- function(
-    latitude,
-    longitude,
-    day_of_year,
-    hour,
-    timezone
-) {
-    declination <- original_morphing__declination(day_of_year)
-    hour_angle <- original_morphing__hour_angle(
-        longitude,
-        day_of_year,
-        hour,
-        timezone
-    )
-    solar__cos_zenith(
-        solar__radians(latitude),
-        declination,
-        solar__radians(hour_angle)
-    )
 }
 # }}}
 
@@ -785,16 +808,28 @@ original_morphing__huss_state <- function(data_epw, context, tdb, pressure) {
                 "climate_huss_target"
             )
         } else {
-            baseline_monthly <- rows[,
-                .(
-                    baseline_huss_mean = mean(baseline_huss, na.rm = TRUE),
-                    target = climate_huss_target[[1L]]
-                ),
-                by = "month"
-            ]
+            g_m <- collapse::GRP(
+                rows[["month"]],
+                sort = FALSE,
+                return.groups = TRUE,
+                return.order = FALSE
+            )
+            b_mean <- collapse::fmean(
+                rows[["baseline_huss"]],
+                g_m,
+                use.g.names = FALSE,
+                na.rm = TRUE
+            )
+            t_first <- collapse::ffirst(
+                rows[["climate_huss_target"]],
+                g_m,
+                use.g.names = FALSE,
+                na.rm = FALSE
+            )
             delta_target <- rep(NA_real_, 12L)
-            delta_target[baseline_monthly$month] <-
-                baseline_monthly$target - baseline_monthly$baseline_huss_mean
+            m_idx <- as.integer(g_m$groups[[1L]])
+            ok <- !is.na(m_idx) & m_idx >= 1L & m_idx <= 12L
+            delta_target[m_idx[ok]] <- (t_first - b_mean)[ok]
         }
         # Assign via set() rather than `:=` because `rows` inherits column
         # `delta` (dry-bulb change in degC) from `tdb`.
@@ -945,55 +980,60 @@ original_morphing__direct_normal_radiation <- function(
     longitude = NULL,
     timezone = NULL
 ) {
-    norm_rad <- data.table::copy(glob_rad)
     if (!nrow(glob_rad) || !nrow(diff_rad)) {
         return(data.table::data.table())
     }
-    norm_rad[,
-        diffuse_horizontal_radiation := diff_rad$diffuse_horizontal_radiation
-    ]
-    norm_rad[, day_of_year := data.table::yday(datetime)]
-    if (!is.null(latitude) && !is.na(latitude)) {
-        norm_rad[, lat_calc := latitude]
+    norm_rad <- data.table::copy(glob_rad)
+    day_of_year <- data.table::yday(norm_rad$datetime)
+    lat_calc <- if (!is.null(latitude) && !is.na(latitude)) {
+        rep(as.numeric(latitude), nrow(norm_rad))
     } else {
-        norm_rad[, lat_calc := lat]
+        as.numeric(norm_rad$lat)
     }
-    if (!is.null(longitude) && !is.na(longitude)) {
-        norm_rad[, lon_calc := longitude]
+    lon_calc <- if (!is.null(longitude) && !is.na(longitude)) {
+        rep(as.numeric(longitude), nrow(norm_rad))
     } else {
-        norm_rad[, lon_calc := lon]
+        as.numeric(norm_rad$lon)
     }
     if (is.null(timezone) || is.na(timezone)) {
         timezone <- 0
     }
-    norm_rad[,
-        solar_angle := original_morphing__solar_angle(
-            lat_calc,
-            lon_calc,
-            day_of_year,
-            hour,
-            timezone
-        )
-    ]
-    ghi <- morpher__drop_units(norm_rad$global_horizontal_radiation)
-    dhi <- morpher__drop_units(norm_rad$diffuse_horizontal_radiation)
-    sin_altitude <- norm_rad$solar_angle
-    dni <- ifelse(
+    hour_vals <- norm_rad$hour
+    g_sol <- collapse::GRP(
+        list(lat_calc, lon_calc, day_of_year, hour_vals),
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    sg <- g_sol$groups
+    u_ang <- solar__midpoint_cos_zenith(
+        sg[[1L]],
+        sg[[2L]],
+        sg[[3L]],
+        sg[[4L]],
+        timezone,
+        equation_of_time = "two_term"
+    )
+    sin_altitude <- if (g_sol$N.groups < nrow(norm_rad)) {
+        u_ang[g_sol$group.id]
+    } else {
+        u_ang
+    }
+    ghi <- as.numeric(norm_rad$global_horizontal_radiation)
+    dhi <- as.numeric(diff_rad$diffuse_horizontal_radiation)
+    dni <- data.table::fifelse(
         is.finite(sin_altitude) & sin_altitude > 0 & is.finite(ghi) & ghi > 0,
         pmax(0, (ghi - dhi) / sin_altitude),
         0
     )
     dni <- pmin(dni, pmax(0, ghi) * 3)
-    norm_rad[, direct_normal_radiation := as.numeric(dni)]
-    norm_rad[,
-        c(
-            "global_horizontal_radiation",
-            "diffuse_horizontal_radiation",
-            "day_of_year",
-            "solar_angle"
-        ) := NULL
-    ]
-    norm_rad[, c("lat_calc", "lon_calc") := NULL]
+    data.table::set(
+        norm_rad,
+        j = "direct_normal_radiation",
+        value = as.numeric(dni)
+    )
+    data.table::set(norm_rad, j = "global_horizontal_radiation", value = NULL)
+    norm_rad[]
 }
 # }}}
 
@@ -1011,52 +1051,84 @@ radiation__rbl_2010_diffuse <- function(
     day_key,
     case_key = rep("case", length(ghi))
 ) {
+    if (!length(ghi)) {
+        return(numeric())
+    }
     ghi <- pmax(0, as.numeric(ghi))
     ext_horizontal <- as.numeric(geometry$extraterrestrial_horizontal_radiation)
-    kt <- ifelse(ext_horizontal > .Machine$double.eps, ghi / ext_horizontal, 0)
-    state <- data.table::data.table(
-        row = seq_along(ghi),
-        case_key = as.character(case_key),
-        day_key = as.character(day_key),
-        ghi = ghi,
-        ext = ext_horizontal,
-        kt = kt
+    kt <- data.table::fifelse(
+        ext_horizontal > .Machine$double.eps,
+        ghi / ext_horizontal,
+        0
     )
-    daily <- state[,
-        .(
-            daily_kt = if (sum(ext, na.rm = TRUE) > .Machine$double.eps) {
-                sum(ghi, na.rm = TRUE) / sum(ext, na.rm = TRUE)
-            } else {
-                0
-            }
-        ),
-        by = c("case_key", "day_key")
-    ]
-    state[daily, on = c("case_key", "day_key"), daily_kt := i.daily_kt]
-    state[,
-        persistence := {
-            previous <- data.table::shift(kt, 1L, type = "lag")
-            following <- data.table::shift(kt, 1L, type = "lead")
-            value <- rowMeans(cbind(previous, following), na.rm = TRUE)
-            value[!is.finite(value)] <- kt[!is.finite(value)]
-            value
-        },
-        by = "case_key"
-    ]
-    data.table::setorder(state, row)
+    case_list <- if (is.list(case_key)) {
+        unclass(case_key)
+    } else {
+        list(as.character(case_key))
+    }
+    day_list <- if (is.list(day_key)) {
+        unclass(day_key)
+    } else {
+        list(as.character(day_key))
+    }
+    g_day <- collapse::GRP(
+        c(case_list, day_list),
+        sort = FALSE,
+        return.groups = FALSE,
+        return.order = FALSE
+    )
+    sum_ghi <- collapse::fsum(ghi, g_day, TRA = "fill", na.rm = TRUE)
+    sum_ext <- collapse::fsum(
+        ext_horizontal,
+        g_day,
+        TRA = "fill",
+        na.rm = TRUE
+    )
+    daily_kt <- data.table::fifelse(
+        sum_ext > .Machine$double.eps,
+        sum_ghi / sum_ext,
+        0
+    )
+
+    g_case <- collapse::GRP(
+        case_list,
+        sort = FALSE,
+        return.groups = FALSE,
+        return.order = FALSE
+    )
+    if (g_case$N.groups <= 1L) {
+        prev_kt <- collapse::flag(kt, 1L)
+        next_kt <- collapse::flag(kt, -1L)
+    } else {
+        # Supplying within-group rowidv() as `t` keeps collapse::flag() safe
+        # when case groups are interleaved rather than contiguous.
+        t_id <- data.table::rowidv(case_list)
+        prev_kt <- collapse::flag(kt, 1L, g = g_case, t = t_id)
+        next_kt <- collapse::flag(kt, -1L, g = g_case, t = t_id)
+    }
+    p_ok <- is.finite(prev_kt)
+    n_ok <- is.finite(next_kt)
+    persistence <- data.table::fcase(
+        p_ok & n_ok               ,
+        0.5 * (prev_kt + next_kt) ,
+        p_ok                      ,
+        prev_kt                   ,
+        n_ok                      ,
+        next_kt                   ,
+        default = kt
+    )
 
     linear_predictor <- -5.38 +
         6.63 * kt +
         0.006 * as.numeric(geometry$apparent_solar_time) +
         -0.007 * as.numeric(geometry$solar_altitude) +
-        1.75 * state$daily_kt +
-        1.31 * state$persistence
+        1.75 * daily_kt +
+        1.31 * persistence
     diffuse_fraction <- 1 / (1 + exp(linear_predictor))
     diffuse_fraction <- pmin(1, pmax(0, diffuse_fraction))
     diffuse <- ghi * diffuse_fraction
-    diffuse[ext_horizontal <= .Machine$double.eps] <- ghi[
-        ext_horizontal <= .Machine$double.eps
-    ]
+    dark <- ext_horizontal <= .Machine$double.eps
+    diffuse[dark] <- ghi[dark]
     pmin(ghi, pmax(0, diffuse))
 }
 # }}}
@@ -1157,7 +1229,11 @@ illuminance__perez_1990 <- function(ghi, dhi, dni, geometry, dew_point) {
         direct_coef[, 2L] * water +
         direct_coef[, 3L] * exp(5.73 * zenith - 5) +
         direct_coef[, 4L] * brightness
-    zenith_for_model <- ifelse(bin == 1L, pmax(zenith, 0.6), zenith)
+    zenith_for_model <- data.table::fifelse(
+        bin == 1L,
+        pmax(zenith, 0.6),
+        zenith
+    )
     zenith_efficacy <- zenith_coef[, 1L] +
         zenith_coef[, 2L] * cos(zenith_for_model) +
         zenith_coef[, 3L] * exp(-3 * zenith_for_model) +
@@ -1169,9 +1245,24 @@ illuminance__perez_1990 <- function(ghi, dhi, dni, geometry, dew_point) {
         diffuse_horizontal_illuminance = pmax(0, dhi * diffuse_efficacy),
         zenith_luminance = pmax(0, dhi * zenith_efficacy)
     )
+    night_idx <- collapse::whichv(daylight, FALSE)
+    day_idx <- collapse::whichv(daylight, TRUE)
     for (field in names(output)) {
-        output[!daylight, (field) := 0]
-        output[daylight & !is.finite(get(field)), (field) := NA_real_]
+        if (length(night_idx)) {
+            data.table::set(output, i = night_idx, j = field, value = 0)
+        }
+        if (length(day_idx)) {
+            vals <- output[[field]][day_idx]
+            bad_day <- day_idx[!is.finite(vals)]
+            if (length(bad_day)) {
+                data.table::set(
+                    output,
+                    i = bad_day,
+                    j = field,
+                    value = NA_real_
+                )
+            }
+        }
     }
     output[]
 }
@@ -1207,42 +1298,73 @@ radiation__enhanced_chain <- function(
     )
     ghi <- pmax(0, as.numeric(glob_rad$global_horizontal_radiation))
     if (identical(diffuse_model, "rbl_2010")) {
-        day_key <- sprintf(
-            "%04d-%02d-%02d",
-            glob_rad$year,
-            glob_rad$month,
-            glob_rad$day
-        )
+        day_key <- collapse::get_vars(glob_rad, c("year", "month", "day"))
         case_columns <- intersect(
             c("source_id", "experiment_id", "member_id", "interval"),
             names(glob_rad)
         )
         case_key <- if (length(case_columns)) {
-            do.call(paste, c(glob_rad[, ..case_columns], sep = "\r"))
+            collapse::get_vars(glob_rad, case_columns)
         } else {
             rep("case", nrow(glob_rad))
         }
         dhi <- radiation__rbl_2010_diffuse(ghi, geometry, day_key, case_key)
     } else {
-        baseline_match <- data_epw[glob_rad, on = ORIGINAL_MORPHING_TIME_COLS]
+        baseline_match <- collapse::join(
+            collapse::get_vars(glob_rad, ORIGINAL_MORPHING_TIME_COLS),
+            collapse::get_vars(
+                data_epw,
+                c(
+                    ORIGINAL_MORPHING_TIME_COLS,
+                    "global_horizontal_radiation",
+                    "diffuse_horizontal_radiation"
+                )
+            ),
+            on = ORIGINAL_MORPHING_TIME_COLS,
+            how = "left",
+            verbose = 0L,
+            overid = 2L
+        )
         dhi <- radiation__preserved_diffuse(baseline_match, ghi)
     }
     closed <- epwphys__close_shortwave(ghi, dhi, geometry)
-    glob_rad[, global_horizontal_radiation := closed$ghi]
+    data.table::set(
+        glob_rad,
+        j = "global_horizontal_radiation",
+        value = closed$ghi
+    )
 
     base_cols <- intersect(
         c(ORIGINAL_MORPHING_OUTPUT_COLS, "delta", "alpha"),
         names(glob_rad)
     )
+    base_dt <- collapse::get_vars(glob_rad, base_cols)
     clone_base <- function() {
-        data.table::copy(glob_rad[, .SD, .SDcols = base_cols])
+        data.table::copy(base_dt) |> data.table::setDT()
     }
-    solar <- clone_base()[, `:=`(
-        extraterrestrial_horizontal_radiation = geometry$extraterrestrial_horizontal_radiation,
-        extraterrestrial_direct_normal_radiation = geometry$extraterrestrial_direct_normal_radiation
-    )]
-    diff_rad <- clone_base()[, diffuse_horizontal_radiation := closed$dhi]
-    norm_rad <- clone_base()[, direct_normal_radiation := closed$dni]
+    solar <- clone_base()
+    data.table::set(
+        solar,
+        j = "extraterrestrial_horizontal_radiation",
+        value = geometry$extraterrestrial_horizontal_radiation
+    )
+    data.table::set(
+        solar,
+        j = "extraterrestrial_direct_normal_radiation",
+        value = geometry$extraterrestrial_direct_normal_radiation
+    )
+    diff_rad <- clone_base()
+    data.table::set(
+        diff_rad,
+        j = "diffuse_horizontal_radiation",
+        value = closed$dhi
+    )
+    norm_rad <- clone_base()
+    data.table::set(
+        norm_rad,
+        j = "direct_normal_radiation",
+        value = closed$dni
+    )
 
     illuminance <- data.table::data.table()
     if (identical(illuminance_model, "perez_1990")) {
@@ -1258,16 +1380,29 @@ radiation__enhanced_chain <- function(
                 ),
                 intersect(names(glob_rad), names(tdew))
             )
-            dew_rows <- clone_base()
-            dew_rows[tdew, on = join_cols, dew_point := i.dew_point_temperature]
-            dew_point <- dew_rows$dew_point
+            dew_rows <- collapse::join(
+                collapse::get_vars(glob_rad, join_cols),
+                collapse::get_vars(tdew, c(join_cols, "dew_point_temperature")),
+                on = join_cols,
+                how = "left",
+                verbose = 0L,
+                overid = 2L
+            )
+            dew_point <- dew_rows$dew_point_temperature
         }
         missing_dew <- !is.finite(dew_point)
         if (any(missing_dew)) {
-            baseline_match <- data_epw[
-                glob_rad,
-                on = ORIGINAL_MORPHING_TIME_COLS
-            ]
+            baseline_match <- collapse::join(
+                collapse::get_vars(glob_rad, ORIGINAL_MORPHING_TIME_COLS),
+                collapse::get_vars(
+                    data_epw,
+                    c(ORIGINAL_MORPHING_TIME_COLS, "dew_point_temperature")
+                ),
+                on = ORIGINAL_MORPHING_TIME_COLS,
+                how = "left",
+                verbose = 0L,
+                overid = 2L
+            )
             dew_point[missing_dew] <- baseline_match$dew_point_temperature[
                 missing_dew
             ]
@@ -1417,8 +1552,16 @@ original_morphing__from_monthly <- function(
     } else {
         original_morphing__epw_monthly(data_epw, var)
     }
-    u <- morpher__default_epw_units(var)
-    align <- function(x) original_morphing__align_units(data.table::copy(x), u)
+    u <- epw_file_unit(var)
+    align_variable <- original_morphing__epw_field_variable(var)
+    align <- function(x) {
+        original_morphing__align_units(
+            data.table::copy(x),
+            u,
+            variable = align_variable,
+            step_seconds = 3600
+        )
+    }
     data_mean <- align(data_mean)
     if (has_ref) {
         reference_mean <- align(reference_mean)
@@ -1549,19 +1692,21 @@ original_morphing__from_monthly <- function(
                 data[case_fallback, on = names(case_fallback), alpha := 0.0]
             }
             data[
-                is.na(alpha) | !is.finite(morpher__drop_units(alpha)),
+                is.na(alpha) | !is.finite(as.numeric(alpha)),
                 alpha := 0.0
             ]
         } else if (identical(type, "stretch")) {
-            ref <- morpher__drop_units(data$reference_value)
-            val <- morpher__drop_units(data$value)
-            data[,
-                alpha := ifelse(
+            ref <- as.numeric(data$reference_value)
+            val <- as.numeric(data$value)
+            data.table::set(
+                data,
+                j = "alpha",
+                value = data.table::fifelse(
                     is.finite(ref) & abs(ref) > .Machine$double.eps,
                     val / ref,
                     NA_real_
                 )
-            ]
+            )
             missing_alpha <- data[is.na(alpha) | !is.finite(alpha)]
             if (nrow(missing_alpha)) {
                 message <- sprintf(
@@ -1607,7 +1752,7 @@ original_morphing__from_monthly <- function(
             c("stretch", "combined") &&
             nrow(
                 abnorm_alpha <- alpha_source[
-                    abs(morpher__drop_units(alpha)) > thres_alpha
+                    abs(as.numeric(alpha)) > thres_alpha
                 ]
             )
     ) {
@@ -1617,7 +1762,7 @@ original_morphing__from_monthly <- function(
                 format(abnorm_alpha$month),
                 format(abnorm_alpha$value, digits = 3),
                 format(abnorm_alpha$reference_value, digits = 3),
-                format(morpher__drop_units(abnorm_alpha$alpha), digits = 3)
+                format(as.numeric(abnorm_alpha$alpha), digits = 3)
             )
         } else {
             sprintf(
@@ -1625,7 +1770,7 @@ original_morphing__from_monthly <- function(
                 format(abnorm_alpha$month),
                 format(abnorm_alpha$epw_mean, digits = 3),
                 format(abnorm_alpha$value, digits = 3),
-                format(morpher__drop_units(abnorm_alpha$alpha), digits = 3)
+                format(as.numeric(abnorm_alpha$alpha), digits = 3)
             )
         }
         warning(sprintf(
@@ -1721,15 +1866,16 @@ morpher__constrained_month_series <- function(month, target, transition_hours) {
             "Monthly smoothing targets must contain twelve finite values."
         )
     }
+    if (!length(month)) {
+        return(numeric())
+    }
     basis <- morpher__cyclic_month_basis(month, transition_hours)
-    constraint <- vapply(
-        1:12,
-        function(target_month) {
-            colMeans(basis[month == target_month, , drop = FALSE])
-        },
-        numeric(12L)
+    constraint <- collapse::fmean(
+        basis,
+        factor(month, levels = 1:12),
+        na.rm = FALSE,
+        use.g.names = FALSE
     )
-    constraint <- t(constraint)
     coefficients <- tryCatch(
         solve(constraint, as.numeric(target)),
         error = function(e) {
@@ -1744,11 +1890,17 @@ morpher__constrained_month_series <- function(month, target, transition_hours) {
 # morpher__monthly_target_vector {{{
 morpher__monthly_target_vector <- function(data, column) {
     target <- rep(NA_real_, 12L)
-    for (target_month in 1:12) {
-        values <- as.numeric(data[data[["month"]] == target_month, get(column)])
-        values <- values[is.finite(values)]
-        if (length(values)) {
-            target[[target_month]] <- values[[1L]]
+    vals <- as.numeric(data[[column]])
+    v_idx <- collapse::whichv(is.finite(vals), TRUE)
+    if (length(v_idx)) {
+        # Use fmatch(1:12) rather than as.integer() to match `== 1:12` semantics
+        # without truncating fractions, coercing factor codes, or failing on NA/OOB.
+        m_v <- collapse::fmatch(data[["month"]][v_idx], 1:12, overid = 2L)
+        ok_idx <- collapse::whichNA(m_v, invert = TRUE)
+        if (length(ok_idx)) {
+            m_ok <- m_v[ok_idx]
+            keep <- !collapse::fduplicated(m_ok)
+            target[m_ok[keep]] <- vals[v_idx[ok_idx[keep]]]
         }
     }
     target
@@ -1805,19 +1957,24 @@ morpher__attach_monthly_extreme <- function(
 
     # Multiple table or spatial rows for one scientific case represent one
     # monthly value and retain the established all-missing behavior.
-    extreme <- data.table::copy(extreme)
-    extreme[, .extreme_value := as.numeric(value)]
-    extreme <- extreme[,
-        .(
-            .extreme_value = if (all(is.na(.extreme_value))) {
-                NA_real_
-            } else {
-                mean(.extreme_value, na.rm = TRUE)
-            }
-        ),
-        by = join_cols
-    ]
-    target[extreme, on = join_cols, (value_name) := i..extreme_value]
+    g_ext <- collapse::GRP(
+        collapse::get_vars(extreme, join_cols),
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    ext_mean <- collapse::fmean(
+        as.numeric(extreme[["value"]]),
+        g_ext,
+        na.rm = TRUE,
+        use.g.names = FALSE
+    )
+    idx <- collapse::fmatch(
+        collapse::get_vars(target, join_cols),
+        g_ext$groups,
+        overid = 2L
+    )
+    data.table::set(target, j = value_name, value = ext_mean[idx])
     target[]
 }
 # }}}
@@ -1866,15 +2023,21 @@ morpher__smooth_enhanced_factors <- function(
         # Relaxed workflows may intentionally contain only a subset of months.
         # Without all twelve constraints, retain piecewise factors for the
         # available months instead of inventing values for missing climate.
-        if (!all(1:12 %in% unique(month))) {
-            rows[, `:=`(
-                delta = as.numeric(delta_target),
-                alpha = if (identical(transform, "shift")) {
-                    0
+        if (!all(1:12 %in% collapse::funique(month))) {
+            data.table::set(
+                rows,
+                j = "delta",
+                value = as.numeric(rows$delta_target)
+            )
+            data.table::set(
+                rows,
+                j = "alpha",
+                value = if (identical(transform, "shift")) {
+                    rep(0, nrow(rows))
                 } else {
-                    as.numeric(alpha_target)
+                    as.numeric(rows$alpha_target)
                 }
-            )]
+            )
             return(rows)
         }
         delta_target <- morpher__monthly_target_vector(rows, "delta_target")
@@ -1891,16 +2054,11 @@ morpher__smooth_enhanced_factors <- function(
 
         if (transform %in% c("combined", "auto")) {
             anomaly <- as.numeric(rows[[var]]) - as.numeric(rows$epw_mean)
-            covariance <- vapply(
-                1:12,
-                function(target_month) {
-                    mean(
-                        alpha[month == target_month] *
-                            anomaly[month == target_month],
-                        na.rm = TRUE
-                    )
-                },
-                numeric(1L)
+            covariance <- collapse::fmean(
+                alpha * anomaly,
+                factor(month, levels = 1:12),
+                na.rm = TRUE,
+                use.g.names = FALSE
             )
             delta_target <- delta_target - covariance
         }
@@ -1988,21 +2146,31 @@ original_morphing__from_monthly_enhanced <- function(
         return(data.table::data.table())
     }
 
-    units <- morpher__default_epw_units(var)
+    units <- epw_file_unit(var)
+    align_variable <- original_morphing__epw_field_variable(var)
     align_optional <- function(data) {
         if (is.null(data) || !nrow(data)) {
             return(NULL)
         }
-        original_morphing__align_units(data.table::copy(data), units)
+        original_morphing__align_units(
+            data.table::copy(data),
+            units,
+            variable = align_variable,
+            step_seconds = 3600
+        )
     }
     data_mean <- original_morphing__align_units(
         data.table::copy(data_mean),
-        units
+        units,
+        variable = align_variable,
+        step_seconds = 3600
     )
     if (has_ref) {
         reference_mean <- original_morphing__align_units(
             data.table::copy(reference_mean),
-            units
+            units,
+            variable = align_variable,
+            step_seconds = 3600
         )
         data_mean <- original_morphing__attach_reference(
             data_mean,
@@ -2172,27 +2340,35 @@ original_morphing__attach_reference <- function(
     reference,
     value_name = "reference_value"
 ) {
+    target <- data.table::copy(target)
     if (!nrow(target) || !nrow(reference)) {
-        target[, (value_name) := NA_real_]
+        data.table::set(target, j = value_name, value = NA_real_)
         return(target)
     }
-    reference <- data.table::copy(reference)
-    data.table::setnames(reference, "value", value_name)
     join_cols <- original_morphing__reference_join_cols(target, reference)
     if (!length(join_cols)) {
         cli::cli_abort(
             "Cannot align target and reference climate data without shared identity columns."
         )
     }
-    reference[, value_reference_tmp := get(value_name)]
-    reference[, (value_name) := NULL]
-    reference <- reference[,
-        .(
-            value_reference_tmp = mean(value_reference_tmp, na.rm = TRUE)
-        ),
-        by = join_cols
-    ]
-    target[reference, on = join_cols, (value_name) := i.value_reference_tmp]
+    g_ref <- collapse::GRP(
+        collapse::get_vars(reference, join_cols),
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    ref_mean <- collapse::fmean(
+        as.numeric(reference[["value"]]),
+        g_ref,
+        na.rm = TRUE,
+        use.g.names = FALSE
+    )
+    idx <- collapse::fmatch(
+        collapse::get_vars(target, join_cols),
+        g_ref$groups,
+        overid = 2L
+    )
+    data.table::set(target, j = value_name, value = ref_mean[idx])
     target[]
 }
 # }}}
@@ -2220,34 +2396,6 @@ original_morphing__handle_missing_reference <- function(
 }
 # }}}
 
-# original_morphing__from_monthly_change {{{
-original_morphing__from_monthly_change <- function(
-    var,
-    data_epw,
-    data_mean,
-    reference_mean,
-    data_max = NULL,
-    data_min = NULL,
-    reference_max = NULL,
-    reference_min = NULL,
-    type = c("shift", "stretch", "combined"),
-    strict = TRUE
-) {
-    original_morphing__from_monthly(
-        var = var,
-        data_epw = data_epw,
-        data_mean = data_mean,
-        data_max = data_max,
-        data_min = data_min,
-        type = type,
-        reference_mean = reference_mean,
-        reference_max = reference_max,
-        reference_min = reference_min,
-        strict = strict
-    )
-}
-# }}}
-
 # Attach historical extrema across experiments and variable-specific tables,
 # retaining model/member/month as the scientific case identity.
 # morpher__attach_reference_extreme {{{
@@ -2258,36 +2406,6 @@ morpher__attach_reference_extreme <- function(target, reference, value_name) {
         value_name,
         identity_columns = ORIGINAL_MORPHING_REFERENCE_EXTREME_IDENTITY_COLUMNS,
         missing_month_message = "Cannot align historical monthly extrema without a month column."
-    )
-}
-# }}}
-
-# original_morphing__from_monthly_change_enhanced {{{
-original_morphing__from_monthly_change_enhanced <- function(
-    var,
-    data_epw,
-    data_mean,
-    reference_mean,
-    data_max = NULL,
-    data_min = NULL,
-    reference_max = NULL,
-    reference_min = NULL,
-    type = c("shift", "stretch", "combined", "auto"),
-    strict = TRUE,
-    transition_hours = 72L
-) {
-    original_morphing__from_monthly_enhanced(
-        var = var,
-        data_epw = data_epw,
-        data_mean = data_mean,
-        data_max = data_max,
-        data_min = data_min,
-        type = type,
-        transition_hours = transition_hours,
-        reference_mean = reference_mean,
-        reference_max = reference_max,
-        reference_min = reference_min,
-        strict = strict
     )
 }
 # }}}
@@ -2399,11 +2517,15 @@ original_morphing__monthly_change_variable <- function(
     if (!is.null(target_units)) {
         data <- original_morphing__align_units(
             data.table::copy(data),
-            target_units
+            target_units,
+            variable = variable_id,
+            step_seconds = 3600
         )
         reference <- original_morphing__align_units(
             data.table::copy(reference),
-            target_units
+            target_units,
+            variable = variable_id,
+            step_seconds = 3600
         )
     }
     data <- original_morphing__attach_reference(
@@ -2495,7 +2617,11 @@ original_morphing__total_sky_cover <- function(
                 target_units = "%"
             )
         } else {
-            original_morphing__monthly_variable(context, "clt")
+            original_morphing__align_units(
+                original_morphing__monthly_variable(context, "clt"),
+                "%",
+                variable = "clt"
+            )
         }
     }
     if (!nrow(data_mean)) {
@@ -2509,8 +2635,13 @@ original_morphing__total_sky_cover <- function(
             change_factor = change_factor
         ))
     }
-    monthly <- unique(data_epw[, .SD, .SDcols = "month"])
-    data_mean <- data_mean[monthly, on = "month"]
+    data_mean <- collapse::ss(
+        data_mean,
+        data_mean[["month"]] %iin% collapse::funique(data_epw[["month"]]),
+        check = FALSE
+    ) |>
+        data.table::copy() |>
+        data.table::setDT()
     data <- data_epw[,
         .SD,
         .SDcols = c(ORIGINAL_MORPHING_TIME_COLS, var)
@@ -2519,7 +2650,7 @@ original_morphing__total_sky_cover <- function(
         on = "month",
         allow.cartesian = TRUE
     ]
-    data.table::set(data, NULL, "value", morpher__drop_units(data$value))
+    data.table::set(data, NULL, "value", as.numeric(data$value))
     if (isTRUE(change_factor)) {
         data[,
             target_total_sky_cover := as.integer(round(pmax(
@@ -2535,16 +2666,26 @@ original_morphing__total_sky_cover <- function(
             )))
         ]
     }
-    data[, `:=`(
-        delta = target_total_sky_cover - total_sky_cover,
-        alpha = ifelse(
-            total_sky_cover == 0,
+    data.table::set(
+        data,
+        j = "delta",
+        value = data$target_total_sky_cover - data$total_sky_cover
+    )
+    data.table::set(
+        data,
+        j = "alpha",
+        value = data.table::fifelse(
+            data$total_sky_cover == 0,
             NA_real_,
-            target_total_sky_cover / total_sky_cover
-        ),
-        total_sky_cover = target_total_sky_cover
-    )]
-    data[, target_total_sky_cover := NULL]
+            data$target_total_sky_cover / data$total_sky_cover
+        )
+    )
+    data.table::set(
+        data,
+        j = "total_sky_cover",
+        value = data$target_total_sky_cover
+    )
+    data.table::set(data, j = "target_total_sky_cover", value = NULL)
     original_morphing__select_output(data, var)
 }
 # }}}
@@ -2596,10 +2737,10 @@ original_morphing__snow_depth <- function(data_epw, context) {
     future <- original_morphing__monthly_variable(context, "snd")
     reference <- original_morphing__monthly_reference_variable(context, "snd")
     future_complete <- nrow(future) &&
-        all(1:12 %in% unique(future$month)) &&
+        all(1:12 %in% collapse::funique(future$month)) &&
         all(is.finite(as.numeric(future$value)))
     reference_complete <- nrow(reference) &&
-        all(1:12 %in% unique(reference$month)) &&
+        all(1:12 %in% collapse::funique(reference$month)) &&
         all(is.finite(as.numeric(reference$value)))
     if (!future_complete || !reference_complete) {
         return(morpher__snow_unavailable(
@@ -2607,10 +2748,15 @@ original_morphing__snow_depth <- function(data_epw, context) {
             "Snow-depth morphing was skipped because future and historical snd are not both complete."
         ))
     }
-    future <- original_morphing__align_units(data.table::copy(future), "cm")
+    future <- original_morphing__align_units(
+        data.table::copy(future),
+        "cm",
+        variable = "snd"
+    )
     reference <- original_morphing__align_units(
         data.table::copy(reference),
-        "cm"
+        "cm",
+        variable = "snd"
     )
     future <- original_morphing__attach_reference(
         future,
@@ -2622,20 +2768,32 @@ original_morphing__snow_depth <- function(data_epw, context) {
         "snd",
         strict = identical(policy, "required")
     )
-    future[, `:=`(
-        delta_target = as.numeric(value - reference_value),
-        alpha_target = ifelse(
-            is.finite(reference_value) & reference_value > .Machine$double.eps,
-            as.numeric(value / reference_value),
-            ifelse(is.finite(value) & value <= .Machine$double.eps, 0, 1)
-        ),
-        factor_status = ifelse(
-            reference_value <= .Machine$double.eps &
-                value > .Machine$double.eps,
+    data.table::set(
+        future,
+        j = "delta_target",
+        value = as.numeric(future$value - future$reference_value)
+    )
+    data.table::set(
+        future,
+        j = "alpha_target",
+        value = data.table::fcase(
+            is.finite(future$reference_value) & future$reference_value > .Machine$double.eps ,
+            as.numeric(future$value / future$reference_value)                                ,
+            is.finite(future$value) & future$value <= .Machine$double.eps                    ,
+                                                                                           0 ,
+            default = 1
+        )
+    )
+    data.table::set(
+        future,
+        j = "factor_status",
+        value = data.table::fifelse(
+            future$reference_value <= .Machine$double.eps &
+                future$value > .Machine$double.eps,
             "zero_reference_snow_preserved",
             "ok"
         )
-    )]
+    )
     hourly <- data_epw[,
         .SD,
         .SDcols = c(ORIGINAL_MORPHING_TIME_COLS, "snow_depth")
@@ -2676,33 +2834,6 @@ original_morphing__snow_depth <- function(data_epw, context) {
 }
 # }}}
 
-# Normalize precipitation units before manually converting fluxes to monthly
-# water-equivalent depth; udunits does not know the density convention.
-# morpher__precip_unit_kind {{{
-morpher__precip_unit_kind <- function(units) {
-    units <- morpher__unit_alias(units)
-    if (is.na(units) || !nzchar(units)) {
-        return(NA_character_)
-    }
-    key <- tolower(trimws(units))
-    key <- gsub("\\s+", "", key)
-    key <- gsub("\\^", "", key)
-    switch(
-        key,
-        "kgm-2s-1" = "kg_m2_s",
-        "kgm**-2s**-1" = "kg_m2_s",
-        "kg/m2/s" = "kg_m2_s",
-        "kgm-2sec-1" = "kg_m2_s",
-        "mmday-1" = "mm_day",
-        "mm/day" = "mm_day",
-        "mmd-1" = "mm_day",
-        "mm/d" = "mm_day",
-        "mm" = "mm",
-        NA_character_
-    )
-}
-# }}}
-
 # Return Gregorian month lengths for the period years used by morphing.
 # morpher__precip_month_days {{{
 morpher__precip_month_days <- function(year, month) {
@@ -2711,45 +2842,41 @@ morpher__precip_month_days <- function(year, month) {
     if (!length(year) || !length(month)) {
         return(integer())
     }
-    mapply(
-        function(y, m) {
-            start <- as.Date(sprintf("%04d-%02d-01", y, m))
-            next_year <- y + as.integer(m == 12L)
-            next_month <- if (m == 12L) 1L else m + 1L
-            as.integer(
-                as.Date(sprintf("%04d-%02d-01", next_year, next_month)) - start
-            )
-        },
-        year,
-        month
-    )
+    n <- max(length(year), length(month))
+    if (length(year) != n) {
+        year <- rep_len(year, n)
+    }
+    if (length(month) != n) {
+        month <- rep_len(month, n)
+    }
+    base_days <- c(31L, 28L, 31L, 30L, 31L, 30L, 31L, 31L, 30L, 31L, 30L, 31L)
+    days <- base_days[month]
+    leap <- (month == 2L) &
+        ((year %% 4L == 0L & year %% 100L != 0L) | (year %% 400L == 0L))
+    days[leap] <- 29L
+    days
 }
 # }}}
 
 # Convert a precipitation rate or monthly depth into water-equivalent millimetres.
 # morpher__precip_depth_checked {{{
 morpher__precip_depth_checked <- function(value, units, seconds) {
-    kind <- morpher__precip_unit_kind(units)
-    value <- morpher__drop_units(value)
-    if (!length(value) || is.na(value[[1L]]) || is.na(kind)) {
+    num_value <- as.numeric(value)
+    converted <- physical_units__convert_checked(
+        value = if (length(num_value)) num_value[[1L]] else num_value,
+        from = units,
+        to = "mm",
+        step_seconds = if (length(seconds)) as.numeric(seconds[[1L]]) else NULL,
+        variable = "pr"
+    )
+    if (!isTRUE(converted$ok)) {
         return(list(
-            value = as.numeric(value),
-            ok = !is.na(kind),
+            value = num_value,
+            ok = FALSE,
             message = "Unsupported precipitation units."
         ))
     }
-    value <- as.numeric(value[[1L]])
-    seconds <- as.numeric(seconds[[1L]])
-    if (!is.finite(value) || !is.finite(seconds)) {
-        return(list(value = value, ok = TRUE, message = NA_character_))
-    }
-    out <- switch(
-        kind,
-        kg_m2_s = value * seconds,
-        mm_day = value * seconds / 86400,
-        mm = value
-    )
-    list(value = out, ok = TRUE, message = NA_character_)
+    list(value = converted$value, ok = TRUE, message = NA_character_)
 }
 # }}}
 
@@ -2783,7 +2910,12 @@ morpher__baseline_precip_depth_checked <- function(value, units, month) {
     if (is.na(units) || !nzchar(units)) {
         units <- "mm"
     }
-    converted <- morpher__convert_value_checked(value, units, "mm")
+    converted <- physical_units__convert_checked(
+        value,
+        units,
+        "mm",
+        variable = "pr"
+    )
     converted$value <- converted$value *
         morpher__precip_month_days(2001L, month) *
         24
@@ -2810,6 +2942,22 @@ original_morphing__monthly_precip_variable <- function(
     data <- morpher__resolve_calendar_columns(data, month = TRUE, day = TRUE)
     data[, year := as.integer(year)]
     data <- data[!(month == 2L & day == 29L)]
+    if (!nrow(data)) {
+        return(data.table::data.table(
+            activity_drs = character(),
+            institution_id = character(),
+            source_id = character(),
+            experiment_id = character(),
+            member_id = character(),
+            table_id = character(),
+            lon = numeric(),
+            lat = numeric(),
+            units = character(),
+            value = numeric(),
+            month = integer(),
+            interval = factor()
+        ))
+    }
 
     identity <- morpher__context_identity_rows(data)
     data <- data.table::data.table(
@@ -2831,39 +2979,49 @@ original_morphing__monthly_precip_variable <- function(
         "month",
         "interval"
     )
-    out <- data[,
-        .(
-            lon = mean(lon, na.rm = TRUE),
-            lat = mean(lat, na.rm = TRUE),
-            value = mean(value, na.rm = TRUE),
-            years = list(sort(unique(year)))
-        ),
-        by = group_cols
-    ]
-
+    g_out <- collapse::GRP(
+        data,
+        group_cols,
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    agg <- collapse::fmean(
+        collapse::get_vars(data, c("lon", "lat", "value")),
+        g_out,
+        na.rm = TRUE,
+        use.g.names = FALSE
+    )
+    out <- collapse::add_vars(g_out$groups, agg) |>
+        data.table::copy() |>
+        data.table::setDT()
+    yr_splits <- collapse::gsplit(data[["year"]], g_out, use.g.names = FALSE)
+    out_month <- out$month
+    out_val <- out$value
+    out_units <- out$units
     values <- vapply(
         seq_len(nrow(out)),
         function(i) {
-            days <- morpher__precip_month_days(out$years[[i]], out$month[[i]])
+            days <- morpher__precip_month_days(
+                collapse::funique(yr_splits[[i]], sort = TRUE),
+                out_month[[i]]
+            )
             converted <- morpher__precip_depth_checked(
-                out$value[[i]],
-                out$units[[i]],
+                out_val[[i]],
+                out_units[[i]],
                 mean(days, na.rm = TRUE) * 86400
             )
             if (!isTRUE(converted$ok)) {
                 cli::cli_abort(
-                    "Unsupported precipitation units for {.val {variable_id}}: {.val {out$units[[i]]}}."
+                    "Unsupported precipitation units for {.val {variable_id}}: {.val {out_units[[i]]}}."
                 )
             }
             converted$value
         },
         numeric(1L)
     )
-    out[, `:=`(
-        value = as.numeric(values),
-        units = "mm",
-        years = NULL
-    )]
+    data.table::set(out, j = "value", value = as.numeric(values))
+    data.table::set(out, j = "units", value = "mm")
     data.table::setcolorder(
         out,
         c(
@@ -2930,24 +3088,31 @@ original_morphing__precip_from_monthly <- function(
     baseline[,
         .baseline_precip_depth := pmax(
             0,
-            morpher__drop_units(liquid_precip_depth)
+            as.numeric(liquid_precip_depth)
         )
     ]
-    monthly <- baseline[,
-        .(
-            baseline_total = if (all(is.na(.baseline_precip_depth))) {
-                NA_real_
-            } else {
-                sum(.baseline_precip_depth, na.rm = TRUE)
-            },
-            baseline_missing_hours = sum(is.na(.baseline_precip_depth)),
-            baseline_hours = .N
+    g_m <- collapse::GRP(
+        baseline[["month"]],
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    b_depth <- baseline[[".baseline_precip_depth"]]
+    monthly <- list(
+        month = g_m$groups[[1L]],
+        baseline_total = collapse::fsum(
+            b_depth,
+            g_m,
+            use.g.names = FALSE,
+            na.rm = TRUE
         ),
-        by = "month"
-    ]
+        baseline_missing_hours = g_m$group.sizes -
+            collapse::fnobs(b_depth, g_m, use.g.names = FALSE),
+        baseline_hours = g_m$group.sizes
+    )
 
     data_mean <- data.table::copy(data_mean)
-    monthly_index <- match(data_mean[["month"]], monthly[["month"]])
+    monthly_index <- collapse::fmatch(data_mean[["month"]], monthly[["month"]])
     # Assign join results explicitly so package checks do not depend on
     # data.table's generated `i.` symbols for the diagnostic count columns.
     for (field in c(
@@ -2961,7 +3126,7 @@ original_morphing__precip_from_monthly <- function(
             value = monthly[[field]][monthly_index]
         )
     }
-    data_mean[, future_total := morpher__drop_units(value)]
+    data_mean[, future_total := as.numeric(value)]
 
     missing_baseline <- data_mean[!is.finite(baseline_total)]
     original_morphing__precip_guard(
@@ -2988,7 +3153,7 @@ original_morphing__precip_from_monthly <- function(
     )
 
     if (isTRUE(change_factor)) {
-        data_mean[, reference_total := morpher__drop_units(reference_value)]
+        data_mean[, reference_total := as.numeric(reference_value)]
         zero_reference <- data_mean[
             is.finite(reference_total) &
                 reference_total <= .Machine$double.eps &
@@ -3044,10 +3209,12 @@ original_morphing__precip_from_monthly <- function(
     ]
 
     data <- baseline[data_mean, on = "month", allow.cartesian = TRUE]
-    scale <- ifelse(
-        is.finite(data$baseline_total),
-        ifelse(is.na(data$alpha), 0, data$alpha),
-        NA_real_
+    scale <- data.table::fcase(
+        !is.finite(data$baseline_total) ,
+        NA_real_                        ,
+        is.na(data$alpha)               ,
+                                      0 ,
+        default = as.numeric(data$alpha)
     )
     # CMIP6 `pr` only supplies precipitation amount after time integration; the
     # EPW accumulation-quantity field retains its baseline value and missing
@@ -3131,22 +3298,62 @@ morpher__enhanced_factor_metadata <- function(parts) {
             ),
             names(part)
         )
-        summary <- part[,
-            .(
-                delta = if ("delta" %in% names(part)) {
-                    mean(as.numeric(delta), na.rm = TRUE)
-                } else {
-                    NA_real_
-                },
-                alpha = if ("alpha" %in% names(part)) {
-                    mean(as.numeric(alpha), na.rm = TRUE)
-                } else {
-                    NA_real_
-                }
-            ),
-            by = by
-        ]
-        summary[, step := part_name]
+        g_meta <- collapse::GRP(
+            collapse::get_vars(part, by),
+            sort = FALSE,
+            return.groups = TRUE,
+            return.order = FALSE
+        )
+        delta_val <- if ("delta" %in% names(part)) {
+            delta_raw <- as.numeric(part[["delta"]])
+            d_mean <- collapse::fmean(
+                delta_raw,
+                g_meta,
+                na.rm = TRUE,
+                use.g.names = FALSE
+            )
+            d_n <- collapse::fnobs(
+                delta_raw,
+                g_meta,
+                use.g.names = FALSE
+            )
+            if (any(d_n == 0L)) {
+                d_mean[d_n == 0L] <- NaN
+            }
+            d_mean
+        } else {
+            rep(NA_real_, g_meta$N.groups)
+        }
+        alpha_val <- if ("alpha" %in% names(part)) {
+            alpha_raw <- as.numeric(part[["alpha"]])
+            a_mean <- collapse::fmean(
+                alpha_raw,
+                g_meta,
+                na.rm = TRUE,
+                use.g.names = FALSE
+            )
+            a_n <- collapse::fnobs(
+                alpha_raw,
+                g_meta,
+                use.g.names = FALSE
+            )
+            if (any(a_n == 0L)) {
+                a_mean[a_n == 0L] <- NaN
+            }
+            a_mean
+        } else {
+            rep(NA_real_, g_meta$N.groups)
+        }
+        summary <- collapse::add_vars(
+            g_meta$groups,
+            list(
+                delta = delta_val,
+                alpha = alpha_val,
+                step = rep(part_name, g_meta$N.groups)
+            )
+        ) |>
+            data.table::copy() |>
+            data.table::setDT()
         rows[[length(rows) + 1L]] <- summary
     }
     factors <- if (length(rows)) {

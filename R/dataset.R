@@ -28,21 +28,21 @@ dataset__async_unavailable <- function(operation, condition) {
 # dataset__async_error {{{
 dataset__async_error <- function(operation, result, timeout_ms = NULL) {
     if (inherits(result, "miraiError")) {
-        message <- attr(result, "message", exact = TRUE)
-        if (is.null(message) || !nzchar(message)) {
-            message <- as.character(result)
-        }
         return(dataset__async_condition(
             "epwshiftr_async_failure",
-            sprintf("Failed to %s: %s", operation, message)
+            sprintf(
+                "Failed to %s: %s",
+                operation,
+                mirai_runtime__error_message(result)
+            )
         ))
     }
 
-    if (!inherits(result, "errorValue")) {
+    code <- mirai_runtime__error_code(result)
+    if (is.null(code)) {
         return(NULL)
     }
 
-    code <- unclass(result)[[1L]]
     if (identical(code, 5L)) {
         suffix <- if (is.null(timeout_ms)) {
             ""
@@ -80,52 +80,6 @@ dataset__async_error <- function(operation, result, timeout_ms = NULL) {
 }
 # }}}
 
-# A local cancellation result does not acknowledge that the native reader has
-# stopped. Retire only the one-shot worker captured before submitting work, then
-# observe its transport disconnect before closing the dispatcher's TCP socket.
-# dataset__retire_async_worker {{{
-dataset__retire_async_worker <- function(worker, profile) {
-    if (is.null(worker)) {
-        return(invisible(NULL))
-    }
-    handle <- worker$handle
-    if (ps::ps_is_running(handle)) {
-        stopifnot(
-            identical(ps::ps_cmdline(handle), worker$command),
-            identical(ps::ps_ppid(handle), worker$parent)
-        )
-        children <- ps::ps_children(handle, recursive = TRUE)
-        for (child in rev(children)) {
-            if (ps::ps_is_running(child)) ps::ps_kill(child)
-        }
-        ps::ps_kill(handle)
-        deadline <- proc.time()[["elapsed"]] + 5
-        while (
-            any(vapply(
-                c(children, list(handle)),
-                ps::ps_is_running,
-                logical(1L)
-            ))
-        ) {
-            if (proc.time()[["elapsed"]] >= deadline) {
-                stop("Owned Dataset worker did not exit.", call. = FALSE)
-            }
-            Sys.sleep(.01)
-        }
-    }
-    # OS exit precedes transport notification. Closing the dispatcher while its
-    # cancellation send is still bound to that pipe can block in native NNG.
-    deadline <- proc.time()[["elapsed"]] + 5
-    while (mirai::status(.compute = profile)$connections > 0L) {
-        if (proc.time()[["elapsed"]] >= deadline) {
-            stop("Owned Dataset worker did not disconnect.", call. = FALSE)
-        }
-        Sys.sleep(.01)
-    }
-    invisible(NULL)
-}
-# }}}
-
 # DatasetAsyncTask {{{
 DatasetAsyncTask <- R6::R6Class(
     "DatasetAsyncTask",
@@ -137,6 +91,7 @@ DatasetAsyncTask <- R6::R6Class(
         mirai_obj = NULL,
         compute_profile = NULL,
         worker_process = NULL,
+        runtime_pool = NULL,
         started_at = NULL,
         completed_at = NULL,
         result = NULL,
@@ -150,9 +105,11 @@ DatasetAsyncTask <- R6::R6Class(
             mirai_obj,
             compute_profile,
             timeout_ms = NULL,
-            worker_process = NULL
+            worker_process = NULL,
+            runtime_pool = NULL
         ) {
             self$worker_process <- worker_process
+            self$runtime_pool <- runtime_pool
             self$operation <- operation
             self$mirai_obj <- mirai_obj
             self$compute_profile <- compute_profile
@@ -164,19 +121,26 @@ DatasetAsyncTask <- R6::R6Class(
 
         # release_backend {{{
         release_backend = function() {
-            if (
-                !isTRUE(self$backend_released) && !is.null(self$compute_profile)
-            ) {
-                if (self$status %in% c("cancelled", "timed_out")) {
-                    dataset__retire_async_worker(
-                        self$worker_process,
-                        self$compute_profile
+            if (!isTRUE(self$backend_released)) {
+                force <- self$status %in% c("cancelled", "timed_out")
+                if (!is.null(self$runtime_pool)) {
+                    mirai_runtime__close_pool(
+                        self$runtime_pool,
+                        force = force,
+                        quiet = TRUE
+                    )
+                } else if (!is.null(self$compute_profile)) {
+                    mirai_runtime__retire_workers(
+                        if (is.null(self$worker_process)) {
+                            list()
+                        } else {
+                            list(self$worker_process)
+                        },
+                        self$compute_profile,
+                        force = force,
+                        quiet = TRUE
                     )
                 }
-                try(
-                    mirai::daemons(0, .compute = self$compute_profile),
-                    silent = TRUE
-                )
                 self$backend_released <- TRUE
             }
             invisible(self)
@@ -220,17 +184,21 @@ DatasetAsyncTask <- R6::R6Class(
             }
             checkmate::assert_number(poll_interval, lower = 0.05, finite = TRUE)
 
-            # The worker is cancelled on interrupts or reporter errors so a
-            # foreground Ctrl-C cannot leave an unowned RNetCDF process behind.
+            # Cancel unresolved tasks or release resolved-but-uncollected pools
+            # on interrupts or reporter errors so a foreground unwind cannot
+            # leave an owned worker or compute profile behind.
             collected <- FALSE
             on.exit(
                 {
-                    if (
-                        !isTRUE(collected) &&
+                    if (!isTRUE(collected) && !isTRUE(self$backend_released)) {
+                        if (
                             !is.null(self$mirai_obj) &&
-                            isTRUE(mirai::unresolved(self$mirai_obj))
-                    ) {
-                        try(self$cancel(), silent = TRUE)
+                                isTRUE(mirai::unresolved(self$mirai_obj))
+                        ) {
+                            try(self$cancel(), silent = TRUE)
+                        } else {
+                            try(self$release_backend(), silent = TRUE)
+                        }
                     }
                 },
                 add = TRUE
@@ -1197,7 +1165,7 @@ EsgDataset <- R6::R6Class(
         #'        returned dataset stay opened.
         #' @param progress Whether to show a progress bar while opening
         #'        NetCDF/OPeNDAP handles. By default the package option
-        #'        `epwshiftr.progress` is used, falling back to [interactive()].
+        #'        `epwshiftr.progress` is used, falling back to [base::interactive()].
         #'
         #' @return The `EsgDataset` object itself, invisibly.
         #'
@@ -1235,9 +1203,9 @@ EsgDataset <- R6::R6Class(
             private$collect_async_task(task)
 
             # NOTE: Worker-owned handles cannot be transferred back to the
-            # caller, so a successful async probe must be followed by a local
+            # caller, so a successful async check must be followed by a local
             # handoff reopen to preserve the public `open()` post-condition.
-            # The async timeout only applies to the worker probe above; the
+            # The async timeout only applies to the worker check above; the
             # caller-owned reopen below intentionally runs outside that timeout.
             private$open_handles(progress = progress)
 
@@ -1306,39 +1274,39 @@ EsgDataset <- R6::R6Class(
         # }}}
         # reachable
         #' @description
-        #' Probe whether this dataset's current files or URLs are reachable.
+        #' Check whether this dataset's current files or URLs are reachable.
         #'
         #' `$reachable()` checks the actual URLs or local paths stored in the
         #' dataset. It does not reuse reachability checks from an `EsgResult`;
         #' opened datasets, fallback downloads, and manually created datasets
         #' are always evaluated from their current `url` values.
         #'
-        #' @param level Probe level. `"data_node"` probes the root URL of each
-        #'        remote data node; `"url"` probes the actual dataset URL.
+        #' @param level Check level. `"data_node"` checks the root URL of each
+        #'        remote data node; `"url"` checks the actual dataset URL.
         #'        Default: `"data_node"`.
-        #' @param probe Optional named list of probe settings. Supported fields
+        #' @param check Optional named list of check settings. Supported fields
         #'        are `timeout`, `concurrency`, `network_policy`,
         #'        `cache_seconds`, and `cache_failures_seconds`.
         #'
         #' @return A [data.table][data.table::data.table()] with columns
         #'        `file_index`, `source_index`, `data_node`, `service`, `url`,
-        #'        `reachable`, `latency_ms`, `error`, `probe_level`,
-        #'        `probe_url`, and `probe_cached`.
+        #'        `reachable`, `latency_ms`, `error`, `check_level`,
+        #'        `check_url`, and `check_cached`.
         # reachable {{{
-        reachable = function(level = c("data_node", "url"), probe = NULL) {
+        reachable = function(level = c("data_node", "url"), check = NULL) {
             level <- match.arg(level)
-            probe <- query_result__reach_config(probe)
+            check <- query_result__reach_config(check)
             urls <- private$urls
             data_node <- query_result__url_host(urls)
-            probes <- query_result__reach_targets(
+            checks <- query_result__reach_targets(
                 urls,
                 data_node = data_node,
                 level = level,
-                timeout = probe$timeout,
-                network_policy = probe$network_policy,
-                probe_concurrency = probe$concurrency,
-                cache_seconds = probe$cache_seconds,
-                cache_failures_seconds = probe$cache_failures_seconds
+                timeout = check$timeout,
+                network_policy = check$network_policy,
+                check_concurrency = check$concurrency,
+                cache_seconds = check$cache_seconds,
+                cache_failures_seconds = check$cache_failures_seconds
             )
             selection <- private$get_selection_context()
             source_index <- rep(NA_integer_, length(urls))
@@ -1356,12 +1324,12 @@ EsgDataset <- R6::R6Class(
                     NA_character_
                 ),
                 url = urls,
-                reachable = probes$reachable,
-                latency_ms = probes$latency_ms,
-                error = probes$error,
-                probe_level = probes$probe_level,
-                probe_url = probes$probe_url,
-                probe_cached = probes$probe_cached
+                reachable = checks$reachable,
+                latency_ms = checks$latency_ms,
+                error = checks$error,
+                check_level = checks$check_level,
+                check_url = checks$check_url,
+                check_cached = checks$check_cached
             )
         },
         # }}}
@@ -1933,7 +1901,8 @@ EsgDataset <- R6::R6Class(
 
             time <- private$normalize_region_time(time)
 
-            pieces <- list()
+            pieces <- vector("list", length(private$urls) * length(variable))
+            n_pieces <- 0L
             found <- stats::setNames(rep(FALSE, length(variable)), variable)
 
             for (i in seq_along(private$urls)) {
@@ -1951,9 +1920,11 @@ EsgDataset <- R6::R6Class(
                         timeout = timeout
                     )
                     found[[var]] <- TRUE
-                    pieces[[length(pieces) + 1L]] <- chunk
+                    n_pieces <- n_pieces + 1L
+                    pieces[[n_pieces]] <- chunk
                 }
             }
+            pieces <- pieces[seq_len(n_pieces)]
 
             missing <- names(found)[!found]
             if (length(missing) == length(found)) {
@@ -2285,14 +2256,11 @@ EsgDataset <- R6::R6Class(
 
             vinfo <- self$var_inq(variable, index = index)
             dimids <- vinfo$dimids
-            dnames <- vapply(
-                dimids,
-                function(id) self$dim_inq(id, index = index)$name,
-                character(1L)
-            )
+            dim_info <- lapply(dimids, self$dim_inq, index = index)
+            dnames <- vapply(dim_info, `[[`, character(1L), "name")
             dlens <- vapply(
-                dimids,
-                function(id) as.integer(self$dim_inq(id, index = index)$length),
+                dim_info,
+                function(d) as.integer(d$length),
                 integer(1L)
             )
 
@@ -2427,19 +2395,6 @@ EsgDataset <- R6::R6Class(
             as.integer(ceiling(timeout * 1000))
         },
         # }}}
-        # next_async_compute_profile
-        # next_async_compute_profile {{{
-        next_async_compute_profile = function() {
-            # Different dataset objects can own tasks in the same R process.
-            # A per-object counter would reuse the same compute profile.
-            paste0(
-                "epwshiftr.esgdataset.",
-                Sys.getpid(),
-                ".",
-                basename(tempfile())
-            )
-        },
-        # }}}
         # start_async_operation
         # start_async_operation {{{
         start_async_operation = function(
@@ -2458,43 +2413,21 @@ EsgDataset <- R6::R6Class(
             }
 
             timeout_ms <- private$normalize_async_timeout(timeout)
-            compute_profile <- private$next_async_compute_profile()
             worker_urls <- as.character(urls)
             # Worker setup is an optional liveness enhancement for workflow
             # callers. Classify launch failures distinctly so a caller can
             # continue synchronously without hiding an actual NetCDF error.
-            worker_process <- NULL
+            runtime_pool <- NULL
             mirai_obj <- tryCatch(
                 {
-                    mirai__start_pool(
-                        1L,
+                    runtime_pool <- mirai_runtime__open_pool(
+                        n = 1L,
                         dispatcher = TRUE,
-                        .compute = compute_profile
+                        prefix = "epwshiftr.esgdataset",
+                        bootstrap = FALSE,
+                        output = FALSE
                     )
-                    # Capture this profile's actual worker before the operation
-                    # can be cancelled; PID plus creation time prevents reuse.
-                    pid <- mirai::collect_mirai(mirai::mirai(
-                        Sys.getpid(),
-                        .timeout = 30000L,
-                        .compute = compute_profile
-                    ))
-                    # Mirai errorValue objects can be positive integers (for
-                    # example timeout code 5); reject them before PID lookup.
-                    launch_error <- dataset__async_error(
-                        "identify the owned Dataset worker",
-                        pid,
-                        30000L
-                    )
-                    if (!is.null(launch_error)) {
-                        stop(launch_error)
-                    }
-                    checkmate::assert_count(pid, positive = TRUE)
-                    handle <- ps::ps_handle(pid)
-                    worker_process <- list(
-                        handle = handle,
-                        command = ps::ps_cmdline(handle),
-                        parent = ps::ps_ppid(handle)
-                    )
+                    compute_profile <- runtime_pool$profile
                     if (!is.null(spec)) {
                         mirai::mirai(
                             {
@@ -2620,13 +2553,11 @@ EsgDataset <- R6::R6Class(
                     # Bootstrap cleanup retains the original launch error and
                     # touches only this frame's captured worker/profile.
                     try(
-                        {
-                            dataset__retire_async_worker(
-                                worker_process,
-                                compute_profile
-                            )
-                            mirai::daemons(0L, .compute = compute_profile)
-                        },
+                        mirai_runtime__close_pool(
+                            runtime_pool,
+                            force = TRUE,
+                            quiet = TRUE
+                        ),
                         silent = TRUE
                     )
                     stop(dataset__async_unavailable(operation, e))
@@ -2636,9 +2567,10 @@ EsgDataset <- R6::R6Class(
             task <- DatasetAsyncTask$new(
                 operation = operation,
                 mirai_obj = mirai_obj,
-                compute_profile = compute_profile,
+                compute_profile = runtime_pool$profile,
                 timeout_ms = timeout_ms,
-                worker_process = worker_process
+                worker_process = runtime_pool$workers[[1L]],
+                runtime_pool = runtime_pool
             )
             private$async_task <- task
             private$async_state <- "running"
@@ -2980,15 +2912,18 @@ EsgDataset <- R6::R6Class(
                 grid_dist_km,
                 weight
             )]
-            dt <- merge(
+            dt <- collapse::join(
                 dt,
                 coords_keep,
-                by = c("lat", "lon"),
-                all = FALSE,
+                on = c("lat", "lon"),
+                how = "inner",
+                overid = 2L,
+                verbose = 0L,
+                multiple = TRUE,
                 sort = FALSE
             )
-            dt <- dt[time %in% time_axis[time_idx]]
-            if (!nrow(dt)) {
+            time_keep <- dt$time %iin% time_axis[time_idx]
+            if (!length(time_keep)) {
                 empty <- private$empty_region_data_table()
                 attr(
                     empty,
@@ -2996,6 +2931,7 @@ EsgDataset <- R6::R6Class(
                 ) <- private$empty_grid_sources_data_table()
                 return(empty)
             }
+            dt <- collapse::ss(dt, time_keep, check = FALSE)
 
             value_col <- if (variable %in% names(dt)) {
                 variable
@@ -3011,24 +2947,23 @@ EsgDataset <- R6::R6Class(
                     call. = FALSE
                 )
             }
-            data.table::setnames(dt, value_col, "value")
-            out <- dt[,
-                .(
-                    value = if (anyNA(value)) {
-                        NA_real_
-                    } else {
-                        sum(value * weight)
-                    }
-                ),
-                by = .(time)
-            ]
-            out[, `:=`(
+            # Preserve NA propagation across each time step via na.rm = FALSE.
+            t_grp <- collapse::GRP(dt$time, sort = FALSE, return.order = FALSE)
+            agg_val <- collapse::fsum(
+                as.numeric(dt[[value_col]]) * as.numeric(dt$weight),
+                g = t_grp,
+                na.rm = FALSE,
+                use.g.names = FALSE
+            )
+            out <- data.table::data.table(
+                time = t_grp$groups[[1L]],
+                value = agg_val,
                 file_index = index,
                 variable = variable,
                 lon = lon,
                 lat = lat,
                 method = method
-            )]
+            )
             coordinate_idx <- match(as.numeric(out$time), as.numeric(time_axis))
             if (anyNA(coordinate_idx)) {
                 stop(
@@ -3198,10 +3133,14 @@ EsgDataset <- R6::R6Class(
                 if (
                     !is.null(coord) && length(coord) == as.integer(arr_dim[[j]])
                 ) {
-                    dt[[col]] <- coord[idx_mat[, j]]
+                    data.table::set(dt, j = col, value = coord[idx_mat[, j]])
                 } else {
                     # Fallback to 1-based indices in original NetCDF space
-                    dt[[col]] <- as.integer(dt[[col]]) + starts_arr[[j]] - 1L
+                    data.table::set(
+                        dt,
+                        j = col,
+                        value = as.integer(dt[[col]]) + starts_arr[[j]] - 1L
+                    )
                 }
             }
 

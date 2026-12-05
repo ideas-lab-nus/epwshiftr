@@ -61,28 +61,28 @@ esgdict_option("experiment_id", activity_id = "CMIP")
 esgdict_check(activity = "CMIP", experiment = "historical")
 
 ## ------------------------------------------------
-## Method `EsgDict$new`
+## Method `EsgDict$new()`
 ## ------------------------------------------------
 
 dict <- EsgDict$new(project = "CMIP6")
 dict$status()
 
 ## ------------------------------------------------
-## Method `EsgDict$project`
+## Method `EsgDict$project()`
 ## ------------------------------------------------
 
 dict <- EsgDict$new(project = "CMIP6PLUS")
 dict$project()
 
 ## ------------------------------------------------
-## Method `EsgDict$profile`
+## Method `EsgDict$profile()`
 ## ------------------------------------------------
 
 dict <- EsgDict$new(project = "CMIP6")
 dict$profile()
 
 ## ------------------------------------------------
-## Method `EsgDict$version`
+## Method `EsgDict$version()`
 ## ------------------------------------------------
 
 path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
@@ -91,7 +91,7 @@ suppressMessages(dict$load(path))
 dict$version()
 
 ## ------------------------------------------------
-## Method `EsgDict$sources`
+## Method `EsgDict$sources()`
 ## ------------------------------------------------
 
 path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
@@ -100,7 +100,7 @@ suppressMessages(dict$load(path))
 dict$sources()
 
 ## ------------------------------------------------
-## Method `EsgDict$timestamp`
+## Method `EsgDict$timestamp()`
 ## ------------------------------------------------
 
 path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
@@ -109,7 +109,7 @@ suppressMessages(dict$load(path))
 dict$timestamp()
 
 ## ------------------------------------------------
-## Method `EsgDict$built_time`
+## Method `EsgDict$built_time()`
 ## ------------------------------------------------
 
 path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
@@ -118,28 +118,28 @@ suppressMessages(dict$load(path))
 dict$built_time()
 
 ## ------------------------------------------------
-## Method `EsgDict$status`
+## Method `EsgDict$status()`
 ## ------------------------------------------------
 
 dict <- EsgDict$new(project = "CMIP6")
 dict$status()
 
 ## ------------------------------------------------
-## Method `EsgDict$has_data`
+## Method `EsgDict$has_data()`
 ## ------------------------------------------------
 
 dict <- EsgDict$new(project = "CMIP6")
 dict$has_data()
 
 ## ------------------------------------------------
-## Method `EsgDict$is_empty`
+## Method `EsgDict$is_empty()`
 ## ------------------------------------------------
 
 dict <- EsgDict$new(project = "CMIP6")
 dict$is_empty()
 
 ## ------------------------------------------------
-## Method `EsgDict$build`
+## Method `EsgDict$build()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -149,7 +149,7 @@ dict$is_empty()
 }
 
 ## ------------------------------------------------
-## Method `EsgDict$get`
+## Method `EsgDict$get()`
 ## ------------------------------------------------
 
 path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
@@ -159,7 +159,7 @@ dict$get("experiment_id")
 dict$get("request")
 
 ## ------------------------------------------------
-## Method `EsgDict$capabilities`
+## Method `EsgDict$capabilities()`
 ## ------------------------------------------------
 
 path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
@@ -168,14 +168,14 @@ suppressMessages(dict$load(path))
 dict$capabilities()
 
 ## ------------------------------------------------
-## Method `EsgDict$relation_fields`
+## Method `EsgDict$relation_fields()`
 ## ------------------------------------------------
 
 dict <- EsgDict$new(project = "CMIP6")
 dict$relation_fields()
 
 ## ------------------------------------------------
-## Method `EsgDict$fields`
+## Method `EsgDict$fields()`
 ## ------------------------------------------------
 
 path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
@@ -184,7 +184,7 @@ suppressMessages(dict$load(path))
 dict$fields()
 
 ## ------------------------------------------------
-## Method `EsgDict$indices`
+## Method `EsgDict$indices()`
 ## ------------------------------------------------
 
 path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
@@ -194,7 +194,7 @@ names(dict$indices())
 dict$indices("values")
 
 ## ------------------------------------------------
-## Method `EsgDict$options`
+## Method `EsgDict$options()`
 ## ------------------------------------------------
 
 path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
@@ -203,7 +203,7 @@ suppressMessages(dict$load(path))
 dict$options("experiment_id", activity_id = "CMIP")
 
 ## ------------------------------------------------
-## Method `EsgDict$check`
+## Method `EsgDict$check()`
 ## ------------------------------------------------
 
 path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
@@ -213,7 +213,7 @@ dict$check(activity_id = "CMIP", experiment_id = "historical")
 dict$check(variable_id = "tas", table_id = "Amon")
 
 ## ------------------------------------------------
-## Method `EsgDict$save`
+## Method `EsgDict$save()`
 ## ------------------------------------------------
 
 dict_path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
@@ -225,7 +225,7 @@ dict$save(path)
 file.exists(path)
 
 ## ------------------------------------------------
-## Method `EsgDict$load`
+## Method `EsgDict$load()`
 ## ------------------------------------------------
 
 path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
@@ -234,7 +234,7 @@ suppressMessages(restored$load(path))
 restored$has_data()
 
 ## ------------------------------------------------
-## Method `EsgDict$print`
+## Method `EsgDict$print()`
 ## ------------------------------------------------
 
 path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
@@ -251,221 +251,221 @@ Hongyuan Jia
 }
 \section{Methods}{
 \subsection{Public methods}{
-\itemize{
-\item \href{#method-EsgDict-new}{\code{EsgDict$new()}}
-\item \href{#method-EsgDict-project}{\code{EsgDict$project()}}
-\item \href{#method-EsgDict-profile}{\code{EsgDict$profile()}}
-\item \href{#method-EsgDict-version}{\code{EsgDict$version()}}
-\item \href{#method-EsgDict-sources}{\code{EsgDict$sources()}}
-\item \href{#method-EsgDict-timestamp}{\code{EsgDict$timestamp()}}
-\item \href{#method-EsgDict-built_time}{\code{EsgDict$built_time()}}
-\item \href{#method-EsgDict-status}{\code{EsgDict$status()}}
-\item \href{#method-EsgDict-has_data}{\code{EsgDict$has_data()}}
-\item \href{#method-EsgDict-is_empty}{\code{EsgDict$is_empty()}}
-\item \href{#method-EsgDict-build}{\code{EsgDict$build()}}
-\item \href{#method-EsgDict-get}{\code{EsgDict$get()}}
-\item \href{#method-EsgDict-capabilities}{\code{EsgDict$capabilities()}}
-\item \href{#method-EsgDict-relation_fields}{\code{EsgDict$relation_fields()}}
-\item \href{#method-EsgDict-fields}{\code{EsgDict$fields()}}
-\item \href{#method-EsgDict-indices}{\code{EsgDict$indices()}}
-\item \href{#method-EsgDict-options}{\code{EsgDict$options()}}
-\item \href{#method-EsgDict-check}{\code{EsgDict$check()}}
-\item \href{#method-EsgDict-save}{\code{EsgDict$save()}}
-\item \href{#method-EsgDict-load}{\code{EsgDict$load()}}
-\item \href{#method-EsgDict-print}{\code{EsgDict$print()}}
-}
+  \itemize{
+    \item \href{#method-EsgDict-initialize}{\code{EsgDict$new()}}
+    \item \href{#method-EsgDict-project}{\code{EsgDict$project()}}
+    \item \href{#method-EsgDict-profile}{\code{EsgDict$profile()}}
+    \item \href{#method-EsgDict-version}{\code{EsgDict$version()}}
+    \item \href{#method-EsgDict-sources}{\code{EsgDict$sources()}}
+    \item \href{#method-EsgDict-timestamp}{\code{EsgDict$timestamp()}}
+    \item \href{#method-EsgDict-built_time}{\code{EsgDict$built_time()}}
+    \item \href{#method-EsgDict-status}{\code{EsgDict$status()}}
+    \item \href{#method-EsgDict-has_data}{\code{EsgDict$has_data()}}
+    \item \href{#method-EsgDict-is_empty}{\code{EsgDict$is_empty()}}
+    \item \href{#method-EsgDict-build}{\code{EsgDict$build()}}
+    \item \href{#method-EsgDict-get}{\code{EsgDict$get()}}
+    \item \href{#method-EsgDict-capabilities}{\code{EsgDict$capabilities()}}
+    \item \href{#method-EsgDict-relation_fields}{\code{EsgDict$relation_fields()}}
+    \item \href{#method-EsgDict-fields}{\code{EsgDict$fields()}}
+    \item \href{#method-EsgDict-indices}{\code{EsgDict$indices()}}
+    \item \href{#method-EsgDict-options}{\code{EsgDict$options()}}
+    \item \href{#method-EsgDict-check}{\code{EsgDict$check()}}
+    \item \href{#method-EsgDict-save}{\code{EsgDict$save()}}
+    \item \href{#method-EsgDict-load}{\code{EsgDict$load()}}
+    \item \href{#method-EsgDict-print}{\code{EsgDict$print()}}
+  }
 }
 \if{html}{\out{<hr>}}
-\if{html}{\out{<a id="method-EsgDict-new"></a>}}
-\if{latex}{\out{\hypertarget{method-EsgDict-new}{}}}
-\subsection{Method \code{new()}}{
-Create a new ESG project dictionary.
+\if{html}{\out{<a id="method-EsgDict-initialize"></a>}}
+\if{latex}{\out{\hypertarget{method-EsgDict-initialize}{}}}
+\subsection{\code{EsgDict$new()}}{
+  Create a new ESG project dictionary.
 
 The new dictionary is empty. Use
 \href{#method-EsgDict-build}{\code{$build()}} to fetch and parse
 upstream sources, or \href{#method-EsgDict-load}{\code{$load()}} to
 restore a saved dictionary JSON file.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$new(project = "CMIP6")}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{project}}{ESG project identifier, such as \code{"CMIP6"} or
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$new(project = "CMIP6")}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{project}}{ESG project identifier, such as \code{"CMIP6"} or
 \code{"CMIP6PLUS"}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-An \code{EsgDict} object.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{dict <- EsgDict$new(project = "CMIP6")
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    An \code{EsgDict} object.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{dict <- EsgDict$new(project = "CMIP6")
 dict$status()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-project"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-project}{}}}
-\subsection{Method \code{project()}}{
-Return the normalized ESG project identifier.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$project()}\if{html}{\out{</div>}}
-}
-
-\subsection{Returns}{
-A single string.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{dict <- EsgDict$new(project = "CMIP6PLUS")
+\subsection{\code{EsgDict$project()}}{
+  Return the normalized ESG project identifier.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$project()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A single string.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{dict <- EsgDict$new(project = "CMIP6PLUS")
 dict$project()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-profile"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-profile}{}}}
-\subsection{Method \code{profile()}}{
-Return the internal dictionary profile.
+\subsection{\code{EsgDict$profile()}}{
+  Return the internal dictionary profile.
 
 The profile determines how project-specific vocabulary sources are
 parsed and normalized.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$profile()}\if{html}{\out{</div>}}
-}
-
-\subsection{Returns}{
-A single string.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{dict <- EsgDict$new(project = "CMIP6")
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$profile()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A single string.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{dict <- EsgDict$new(project = "CMIP6")
 dict$profile()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-version"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-version}{}}}
-\subsection{Method \code{version()}}{
-Return vocabulary and request-source versions.
+\subsection{\code{EsgDict$version()}}{
+  Return vocabulary and request-source versions.
 
 Empty or partially loaded dictionaries return \code{NULL}.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$version()}\if{html}{\out{</div>}}
-}
-
-\subsection{Returns}{
-A named list with \code{vocab} and \code{request} elements, or \code{NULL}.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$version()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A named list with \code{vocab} and \code{request} elements, or \code{NULL}.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
 dict <- EsgDict$new(project = "CMIP6")
 suppressMessages(dict$load(path))
 dict$version()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-sources"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-sources}{}}}
-\subsection{Method \code{sources()}}{
-Return upstream source metadata.
+\subsection{\code{EsgDict$sources()}}{
+  Return upstream source metadata.
 
 Source metadata records repository, tag/ref, commit, and local source
 directory information for the data used to build the dictionary.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$sources()}\if{html}{\out{</div>}}
-}
-
-\subsection{Returns}{
-A named list, or \code{NULL} for an empty dictionary.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$sources()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A named list, or \code{NULL} for an empty dictionary.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
 dict <- EsgDict$new(project = "CMIP6")
 suppressMessages(dict$load(path))
 dict$sources()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-timestamp"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-timestamp}{}}}
-\subsection{Method \code{timestamp()}}{
-Return source vocabulary timestamps.
+\subsection{\code{EsgDict$timestamp()}}{
+  Return source vocabulary timestamps.
 
 Timestamps are extracted from source vocabulary metadata when
 available.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$timestamp()}\if{html}{\out{</div>}}
-}
-
-\subsection{Returns}{
-A named list of timestamps, or \code{NULL}.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$timestamp()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A named list of timestamps, or \code{NULL}.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
 dict <- EsgDict$new(project = "CMIP6")
 suppressMessages(dict$load(path))
 dict$timestamp()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-built_time"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-built_time}{}}}
-\subsection{Method \code{built_time()}}{
-Return the time when this dictionary was built.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$built_time()}\if{html}{\out{</div>}}
-}
-
-\subsection{Returns}{
-A \code{POSIXct} value, or \code{NULL}.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
+\subsection{\code{EsgDict$built_time()}}{
+  Return the time when this dictionary was built.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$built_time()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A \code{POSIXct} value, or \code{NULL}.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
 dict <- EsgDict$new(project = "CMIP6")
 suppressMessages(dict$load(path))
 dict$built_time()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-status"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-status}{}}}
-\subsection{Method \code{status()}}{
-Return the dictionary lifecycle status.
+\subsection{\code{EsgDict$status()}}{
+  Return the dictionary lifecycle status.
 
 Status values are:
 \itemize{
@@ -474,410 +474,395 @@ Status values are:
 \item \code{"built"}: the dictionary was built in this R session.
 \item \code{"loaded"}: the dictionary was restored from disk.
 }
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$status()}\if{html}{\out{</div>}}
-}
-
-\subsection{Returns}{
-A single string.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{dict <- EsgDict$new(project = "CMIP6")
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$status()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A single string.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{dict <- EsgDict$new(project = "CMIP6")
 dict$status()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-has_data"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-has_data}{}}}
-\subsection{Method \code{has_data()}}{
-Check whether the dictionary contains usable data.
+\subsection{\code{EsgDict$has_data()}}{
+  Check whether the dictionary contains usable data.
 
 A dictionary has usable data after a complete
 \href{#method-EsgDict-build}{\code{$build()}} or
 \href{#method-EsgDict-load}{\code{$load()}}.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$has_data()}\if{html}{\out{</div>}}
-}
-
-\subsection{Returns}{
-\code{TRUE} or \code{FALSE}.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{dict <- EsgDict$new(project = "CMIP6")
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$has_data()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    \code{TRUE} or \code{FALSE}.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{dict <- EsgDict$new(project = "CMIP6")
 dict$has_data()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-is_empty"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-is_empty}{}}}
-\subsection{Method \code{is_empty()}}{
-Check whether the dictionary is empty.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$is_empty()}\if{html}{\out{</div>}}
-}
-
-\subsection{Returns}{
-\code{TRUE} or \code{FALSE}.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{dict <- EsgDict$new(project = "CMIP6")
+\subsection{\code{EsgDict$is_empty()}}{
+  Check whether the dictionary is empty.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$is_empty()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    \code{TRUE} or \code{FALSE}.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{dict <- EsgDict$new(project = "CMIP6")
 dict$is_empty()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-build"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-build}{}}}
-\subsection{Method \code{build()}}{
-Build the dictionary from upstream source data.
+\subsection{\code{EsgDict$build()}}{
+  Build the dictionary from upstream source data.
 
 \verb{$build()} resolves the configured project vocabulary source, downloads
 or reuses raw source files as needed, parses them into normalized
 tables, and builds query indices for option discovery and validation.
 If the dictionary already has data and \code{force = FALSE}, the object is
 returned unchanged.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$build(
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$build(
   token = NULL,
   force = FALSE,
   cv_tag = NULL,
   request_tag = NULL,
-  dreq_tag = NULL,
   use_cache = TRUE,
   source_dir = dict__source_dir(project = private$m_project)
-)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{token}}{Optional GitHub token used for source resolution and
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{token}}{Optional GitHub token used for source resolution and
 downloads.}
-
-\item{\code{force}}{If \code{TRUE}, rebuild even when the dictionary already has
+      \item{\code{force}}{If \code{TRUE}, rebuild even when the dictionary already has
 data and bypass the parsed dictionary cache.}
-
-\item{\code{cv_tag}}{Optional vocabulary source tag or ref. When \code{NULL}, the
+      \item{\code{cv_tag}}{Optional vocabulary source tag or ref. When \code{NULL}, the
 project default ref or latest tagged source is used.}
-
-\item{\code{request_tag}}{Optional request-table source tag. Used by projects
+      \item{\code{request_tag}}{Optional request-table source tag. Used by projects
 that define a request source, currently CMIP6.}
-
-\item{\code{dreq_tag}}{Deprecated alias for \code{request_tag}.}
-
-\item{\code{use_cache}}{If \code{TRUE}, use the parsed dictionary cache when
+      \item{\code{use_cache}}{If \code{TRUE}, use the parsed dictionary cache when
 available. Raw source files may still be reused from \code{source_dir}.}
-
-\item{\code{source_dir}}{Directory used to read and write raw source files.
+      \item{\code{source_dir}}{Directory used to read and write raw source files.
 The default is the package store source directory for this project.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-The modified \code{EsgDict} object itself.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-    dict <- EsgDict$new(project = "CMIP6")
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The modified \code{EsgDict} object itself.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{    dict <- EsgDict$new(project = "CMIP6")
     dict$build()
     dict$has_data()
 }
+    \if{html}{\out{</div>}}
+  }
 }
-\if{html}{\out{</div>}}
 
-}
-
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-get"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-get}{}}}
-\subsection{Method \code{get()}}{
-Return raw dictionary payload data.
+\subsection{\code{EsgDict$get()}}{
+  Return raw dictionary payload data.
 
 \verb{$get("vocab")} returns the full vocabulary payload list.
 \verb{$get("request")} and \verb{$get("dreq")} return the request table when
 available. Any other value is interpreted as a vocabulary field name,
 such as \code{"experiment_id"} or \code{"source_id"}.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$get(type)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{type}}{Data type to retrieve. Use \code{"vocab"}, \code{"request"},
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$get(type)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{type}}{Data type to retrieve. Use \code{"vocab"}, \code{"request"},
 \code{"dreq"}, or a project vocabulary field name.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A copy of the requested data.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A copy of the requested data.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
 dict <- EsgDict$new(project = "CMIP6")
 suppressMessages(dict$load(path))
 dict$get("experiment_id")
 dict$get("request")
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-capabilities"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-capabilities}{}}}
-\subsection{Method \code{capabilities()}}{
-Return available dictionary capabilities.
+\subsection{\code{EsgDict$capabilities()}}{
+  Return available dictionary capabilities.
 
 Capabilities describe whether vocabulary data, request data, and
 relation indices are currently available.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$capabilities()}\if{html}{\out{</div>}}
-}
-
-\subsection{Returns}{
-A named list with \code{vocab}, \code{request}, and \code{relations}.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$capabilities()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A named list with \code{vocab}, \code{request}, and \code{relations}.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
 dict <- EsgDict$new(project = "CMIP6")
 suppressMessages(dict$load(path))
 dict$capabilities()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-relation_fields"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-relation_fields}{}}}
-\subsection{Method \code{relation_fields()}}{
-Return supported relation-index fields.
+\subsection{\code{EsgDict$relation_fields()}}{
+  Return supported relation-index fields.
 
 Relation fields describe which field combinations can be used for
 constrained option discovery and cross-field legality checks.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$relation_fields()}\if{html}{\out{</div>}}
-}
-
-\subsection{Returns}{
-A named list of character vectors.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{dict <- EsgDict$new(project = "CMIP6")
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$relation_fields()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A named list of character vectors.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{dict <- EsgDict$new(project = "CMIP6")
 dict$relation_fields()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-fields"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-fields}{}}}
-\subsection{Method \code{fields()}}{
-Return normalized dictionary field names.
+\subsection{\code{EsgDict$fields()}}{
+  Return normalized dictionary field names.
 
 Empty dictionaries return \code{character()}.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$fields()}\if{html}{\out{</div>}}
-}
-
-\subsection{Returns}{
-A character vector.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$fields()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A character vector.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
 dict <- EsgDict$new(project = "CMIP6")
 suppressMessages(dict$load(path))
 dict$fields()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-indices"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-indices}{}}}
-\subsection{Method \code{indices()}}{
-Return normalized dictionary indices.
+\subsection{\code{EsgDict$indices()}}{
+  Return normalized dictionary indices.
 
 \verb{$indices()} returns all available indices. \verb{$indices(type)} returns a
 single index table, such as \code{"values"}, \code{"variable"},
 \code{"activity_experiment"}, or \code{"activity_source"}.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$indices(type = NULL)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{type}}{Optional index name.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A named list of indices, or a \code{\link[data.table:data.table]{data.table::data.table()}} when
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$indices(type = NULL)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{type}}{Optional index name.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A named list of indices, or a \code{\link[data.table:data.table]{data.table::data.table()}} when
 \code{type} is supplied.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
 dict <- EsgDict$new(project = "CMIP6")
 suppressMessages(dict$load(path))
 names(dict$indices())
 dict$indices("values")
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-options"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-options}{}}}
-\subsection{Method \code{options()}}{
-Discover valid values for a dictionary field.
+\subsection{\code{EsgDict$options()}}{
+  Discover valid values for a dictionary field.
 
 Constraints supplied through \code{...} are used when a matching relation
 index exists. For example, CMIP6 \code{experiment_id} options can be
 constrained by \code{activity_id}.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$options(field, ...)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{field}}{ESG dictionary field name or supported alias.}
-
-\item{\code{...}}{Optional field constraints.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A \code{\link[data.table:data.table]{data.table::data.table()}} with available values and
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$options(field, ...)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{field}}{ESG dictionary field name or supported alias.}
+      \item{\code{...}}{Optional field constraints.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A \code{\link[data.table:data.table]{data.table::data.table()}} with available values and
 metadata. The \code{ignored_constraints} attribute records constraints
 that could not be applied.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
 dict <- EsgDict$new(project = "CMIP6")
 suppressMessages(dict$load(path))
 dict$options("experiment_id", activity_id = "CMIP")
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-check"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-check}{}}}
-\subsection{Method \code{check()}}{
-Check dictionary values and relationships.
+\subsection{\code{EsgDict$check()}}{
+  Check dictionary values and relationships.
 
 \verb{$check()} validates supplied values against dictionary value indices
 and, when possible, validates cross-field combinations using relation
 indices.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$check(
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$check(
   ...,
   error = FALSE,
   suggest = TRUE,
   n_suggestions = 5L,
   relationship = c("any", "all_pairs")
-)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{...}}{ESG dictionary field values.}
-
-\item{\code{error}}{If \code{TRUE}, throw an error when invalid values or
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{...}}{ESG dictionary field values.}
+      \item{\code{error}}{If \code{TRUE}, throw an error when invalid values or
 relationships are found.}
-
-\item{\code{suggest}}{If \code{TRUE}, include near-match suggestions for invalid
+      \item{\code{suggest}}{If \code{TRUE}, include near-match suggestions for invalid
 values.}
-
-\item{\code{n_suggestions}}{Maximum number of suggestions for each invalid
+      \item{\code{n_suggestions}}{Maximum number of suggestions for each invalid
 value.}
-
-\item{\code{relationship}}{Relationship validation mode. \code{"any"} validates
+      \item{\code{relationship}}{Relationship validation mode. \code{"any"} validates
 ESGF-query style OR semantics. \code{"all_pairs"} requires every supplied
 combination inside each relation index to exist.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-An \code{esgdict_check_result} \code{\link[data.table:data.table]{data.table::data.table()}}.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    An \code{esgdict_check_result} \code{\link[data.table:data.table]{data.table::data.table()}}.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
 dict <- EsgDict$new(project = "CMIP6")
 suppressMessages(dict$load(path))
 dict$check(activity_id = "CMIP", experiment_id = "historical")
 dict$check(variable_id = "tas", table_id = "Amon")
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-save"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-save}{}}}
-\subsection{Method \code{save()}}{
-Save the dictionary to JSON.
+\subsection{\code{EsgDict$save()}}{
+  Save the dictionary to JSON.
 
 If \code{path = NULL}, the dictionary is saved in the package store and
 registered in the store manifest. If \code{path} is supplied, only that JSON
 file is written.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$save(path = NULL, allow_empty = FALSE)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{path}}{Optional JSON file path. If \code{NULL}, use the package store.}
-
-\item{\code{allow_empty}}{If \code{TRUE}, allow saving an empty dictionary.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-The normalized output path.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{dict_path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$save(path = NULL, allow_empty = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{path}}{Optional JSON file path. If \code{NULL}, use the package store.}
+      \item{\code{allow_empty}}{If \code{TRUE}, allow saving an empty dictionary.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The normalized output path.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{dict_path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
 dict <- EsgDict$new(project = "CMIP6")
 suppressMessages(dict$load(dict_path))
 
@@ -885,68 +870,67 @@ path <- tempfile(fileext = ".json")
 dict$save(path)
 file.exists(path)
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-load"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-load}{}}}
-\subsection{Method \code{load()}}{
-Load a dictionary from JSON.
+\subsection{\code{EsgDict$load()}}{
+  Load a dictionary from JSON.
 
 If \code{path = NULL}, the latest stored dictionary for this project is
 located through the package store manifest.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$load(path = NULL)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{path}}{Optional JSON file path. If \code{NULL}, load the latest stored
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$load(path = NULL)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{path}}{Optional JSON file path. If \code{NULL}, load the latest stored
 dictionary for this project.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-The modified \code{EsgDict} object itself.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The modified \code{EsgDict} object itself.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
 restored <- EsgDict$new(project = "CMIP6")
 suppressMessages(restored$load(path))
 restored$has_data()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgDict-print"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgDict-print}{}}}
-\subsection{Method \code{print()}}{
-Print a dictionary summary.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgDict$print()}\if{html}{\out{</div>}}
-}
-
-\subsection{Returns}{
-The \code{EsgDict} object itself, invisibly.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
+\subsection{\code{EsgDict$print()}}{
+  Print a dictionary summary.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgDict$print()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The \code{EsgDict} object itself, invisibly.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
 dict <- EsgDict$new(project = "CMIP6")
 suppressMessages(dict$load(path))
 dict$print()
 }
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 }

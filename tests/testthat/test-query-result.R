@@ -235,7 +235,7 @@ qr_test__mock_reach_nodes <- function(
         data_node,
         timeout = 5,
         network_policy = NULL,
-        probe_concurrency = 1L,
+        check_concurrency = 1L,
         cache_seconds = 3600L,
         cache_failures_seconds = 0L
     ) {
@@ -244,7 +244,7 @@ qr_test__mock_reach_nodes <- function(
                 data_node = data_node,
                 timeout = timeout,
                 network_policy = network_policy,
-                probe_concurrency = probe_concurrency,
+                check_concurrency = check_concurrency,
                 cache_seconds = cache_seconds,
                 cache_failures_seconds = cache_failures_seconds
             )
@@ -260,8 +260,8 @@ qr_test__mock_reach_nodes <- function(
             reachable = good,
             latency_ms = lat,
             error = ifelse(good, NA_character_, error_msg),
-            probe_url = paste0("https://", data_node, "/"),
-            probe_cached = FALSE
+            check_url = paste0("https://", data_node, "/"),
+            check_cached = FALSE
         )
     }
 }
@@ -298,7 +298,7 @@ qr_test__mock_reach_urls <- function(
                 "Missing URL.",
                 data.table::fifelse(good, NA_character_, error_msg)
             ),
-            probe_cached = FALSE
+            check_cached = FALSE
         )
     }
 }
@@ -494,7 +494,8 @@ test_that("EsgResult$slice(), $selection(), and $filter() support local selectio
             cases[[type]],
             context = list(query_url = urls, time_filter = tf)
         )
-        priv(res)$response$response$numFound <- 10L
+        res_priv <- priv(res)
+        res_priv$response$response$numFound <- 10L
         n <- nrow(cases[[type]])
         expect_identical(res[], res)
         expect_identical(
@@ -522,7 +523,8 @@ test_that("EsgResult$slice(), $selection(), and $filter() support local selectio
     }
 
     res <- query_result_test_object("File", query_result_test_file_time_docs())
-    priv(res)$response$response$numFound <- 10L
+    res_priv <- priv(res)
+    res_priv$response$response$numFound <- 10L
     flt <- res$filter(function(dt) grepl("2050", dt$title))
     expect_identical(flt$id, res$id[1L])
     expect_identical(flt$selection()$source_indices, 1L)
@@ -577,7 +579,7 @@ test_that("concurrent URL check wrappers preserve HTTP and OPeNDAP DDS semantics
     node <- query_result__reach_node_urls(
         urls,
         timeout = 5,
-        probe_concurrency = 2L
+        check_concurrency = 2L
     )
     expect_named(node, c(ok_url, miss_url))
     expect_true(all(vapply(node, function(x) isTRUE(x$reachable), logical(1L))))
@@ -585,13 +587,13 @@ test_that("concurrent URL check wrappers preserve HTTP and OPeNDAP DDS semantics
     reach <- query_result__reach_http_urls(
         urls,
         timeout = 5,
-        probe_concurrency = 2L
+        check_concurrency = 2L
     )
     expect_true(reach[[ok_url]]$reachable)
     expect_false(reach[[miss_url]]$reachable)
     expect_match(reach[[miss_url]]$error, "404")
 
-    lat <- query_result__latency_urls(urls, timeout = 5, probe_concurrency = 2L)
+    lat <- query_result__latency_urls(urls, timeout = 5, check_concurrency = 2L)
     expect_true(all(vapply(
         lat,
         function(x) is.finite(x$latency) && is.na(x$throughput),
@@ -647,7 +649,7 @@ test_that("EsgResult$reachable() returns URL-level and default data-node diagnos
     )
     diag <- result$reachable(
         level = "url",
-        probe = list(
+        check = list(
             timeout = 9,
             network_policy = list(useragent = "test-agent")
         )
@@ -663,9 +665,9 @@ test_that("EsgResult$reachable() returns URL-level and default data-node diagnos
             "reachable",
             "latency_ms",
             "error",
-            "probe_level",
-            "probe_url",
-            "probe_cached"
+            "check_level",
+            "check_url",
+            "check_cached"
         )
     )
     expect_identical(diag$reachable, c(TRUE, TRUE, NA, FALSE))
@@ -697,7 +699,7 @@ test_that("EsgResult$reachable() returns URL-level and default data-node diagnos
                         reachable = TRUE,
                         latency_ms = 22,
                         error = NA_character_,
-                        probe_url = u
+                        check_url = u
                     )
                 }),
                 urls
@@ -706,11 +708,11 @@ test_that("EsgResult$reachable() returns URL-level and default data-node diagnos
         .package = "epwshiftr"
     )
     ndiag <- query_result_test_object("File", docs)$reachable(
-        probe = list(cache_seconds = 0L, cache_failures_seconds = 0L)
+        check = list(cache_seconds = 0L, cache_failures_seconds = 0L)
     )
-    expect_identical(ndiag$probe_level, rep("data_node", 4L))
+    expect_identical(ndiag$check_level, rep("data_node", 4L))
     expect_identical(
-        ndiag$probe_url,
+        ndiag$check_url,
         c(
             "https://same.example.org/",
             "https://same.example.org/",
@@ -789,7 +791,7 @@ test_that("EsgResult$repair_urls() repairs OPeNDAP, HTTPServer, and Aggregation 
     )
     rep_res <- result$repair_urls(
         index_node = "replica-index.example.org",
-        probe = list(
+        check = list(
             timeout = 11,
             concurrency = 2L,
             network_policy = list(useragent = "repair-test")
@@ -812,7 +814,7 @@ test_that("EsgResult$repair_urls() repairs OPeNDAP, HTTPServer, and Aggregation 
     )
     expect_true(all(vapply(
         call_log$calls,
-        function(x) x$timeout == 11 && x$probe_concurrency == 2L,
+        function(x) x$timeout == 11 && x$check_concurrency == 2L,
         logical(1L)
     )))
 
@@ -873,7 +875,7 @@ test_that("EsgResult$repair_urls() repairs OPeNDAP, HTTPServer, and Aggregation 
     )
     http_rep <- query_result_test_object("File", http_docs)$repair_urls(
         service = "HTTPServer",
-        probe = list(level = "url")
+        check = list(level = "url")
     )
     expect_identical(
         http_rep$url_opendap,
@@ -942,8 +944,8 @@ test_that("EsgResult$repair_urls() repairs OPeNDAP, HTTPServer, and Aggregation 
     expect_true(any(grepl("No reachable OPENDAP replica", warns)))
     expect_identical(kept$id, unrep$id)
     expect_error(
-        unrep$repair_urls(probe = list(foo = 1)),
-        "Unknown `probe` field"
+        unrep$repair_urls(check = list(foo = 1)),
+        "Unknown `check` field"
     )
 })
 
@@ -1029,7 +1031,7 @@ test_that("File service resolution composes compatible replicas, collapses dupli
         "https://bad.example.org/file.nc"
     )
     expect_true(all(
-        resolved$diagnostics[service == "HTTPServer", probe_level] == "deferred"
+        resolved$diagnostics[service == "HTTPServer", check_level] == "deferred"
     ))
 
     incompat <- data.table::as.data.table(cands)
@@ -1392,7 +1394,8 @@ test_that("EsgResultDataset$collect() batches large and long-ID queries, enforce
         data.frame(id = ds_id, size = seq_along(ds_id))
     )
     callback <- function(event) invisible(event)
-    priv(datasets)$progress_callback <- callback
+    datasets_priv <- priv(datasets)
+    datasets_priv$progress_callback <- callback
 
     calls <- list()
     u_http <- qr_test__svc_url("example.org", "file.nc", "HTTPServer")
@@ -1643,7 +1646,7 @@ test_that("sampled service preflight checks sample per node and keep missing-met
     )))
     expect_length(log$urls, 6L)
     expect_true(all(
-        resolved$diagnostics[service == "OPENDAP", probe_level] ==
+        resolved$diagnostics[service == "OPENDAP", check_level] ==
             "service_node_sample"
     ))
 
@@ -1769,7 +1772,7 @@ test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks
     )
     plan <- files$download_plan(
         replica = "current",
-        probe = FALSE,
+        check = FALSE,
         strategy = "first"
     )
     expect_s3_class(plan, "data.table")
@@ -1785,7 +1788,7 @@ test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks
     expect_identical(
         query_result_test_object("File", chk_docs)$download_plan(
             replica = "current",
-            probe = FALSE
+            check = FALSE
         )$logical_file_id,
         "checksum:abc:1:file.nc"
     )
@@ -1806,13 +1809,13 @@ test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks
     )
     checked <- query_result_test_object("File", dup_docs)$download_plan(
         replica = "current",
-        probe = TRUE,
+        check = TRUE,
         strategy = "first",
-        probe_concurrency = 1L,
-        probe_cache_seconds = 0L
+        check_concurrency = 1L,
+        check_cache_seconds = 0L
     )
     expect_equal(calls, 1L)
-    expect_equal(checked$probe_latency, c(0.5, 0.5))
+    expect_equal(checked$check_latency, c(0.5, 0.5))
 
     cached_stats <- data.table::data.table(
         data_node = "same.example.org",
@@ -1820,20 +1823,20 @@ test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks
         success_count = 1L,
         failure_count = 0L,
         avg_latency = 0.25,
-        probe_success_count = 1L,
-        probe_failure_count = 0L,
-        last_probe_at = Sys.time(),
+        check_success_count = 1L,
+        check_failure_count = 0L,
+        last_check_at = Sys.time(),
         updated_at = Sys.time()
     )
     cached <- query_result_test_object("File", dup_docs[1L, ])$download_plan(
         replica = "current",
-        probe = TRUE,
+        check = TRUE,
         node_stats = cached_stats,
-        probe_cache_seconds = 3600L
+        check_cache_seconds = 3600L
     )
     expect_equal(calls, 1L)
-    expect_true(cached$probe_cached)
-    expect_equal(cached$probe_latency, 0.25)
+    expect_true(cached$check_cached)
+    expect_equal(cached$check_latency, 0.25)
 
     nodes <- c("slow.example.org", "fast.example.org")
     rep_files <- query_result_test_object(
@@ -1853,7 +1856,7 @@ test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks
     )
     ranked <- rep_files$download_plan(
         replica = "current",
-        probe = FALSE,
+        check = FALSE,
         strategy = "fastest",
         node_stats = hist_stats
     )
@@ -1863,8 +1866,8 @@ test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks
     data.table::set(
         cool_stats,
         j = c(
-            "probe_success_count",
-            "probe_failure_count",
+            "check_success_count",
+            "check_failure_count",
             "cooldown_until",
             "updated_at"
         ),
@@ -1877,7 +1880,7 @@ test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks
     )
     cooled <- rep_files$download_plan(
         replica = "current",
-        probe = FALSE,
+        check = FALSE,
         strategy = "fastest",
         node_stats = cool_stats
     )
@@ -1886,7 +1889,7 @@ test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks
     data.table::set(cool_stats, j = "cooldown_until", value = Sys.time() + 3600)
     all_cool <- rep_files$download_plan(
         replica = "current",
-        probe = FALSE,
+        check = FALSE,
         strategy = "fastest",
         node_stats = cool_stats
     )
@@ -2188,8 +2191,9 @@ test_that("EsgResultDataset$save() / EsgResultDataset$load() round-trip offline 
     )
     expect_equal(priv(de)$index_node, priv(datasets)$index_node)
     expect_equal(priv(de)$parameter, priv(datasets)$parameter)
-    priv(de)$response$cache <- priv(datasets)$response$cache
-    priv(de)$response$response$docs <- priv(de)$response$response$docs[,
+    de_priv <- priv(de)
+    de_priv$response$cache <- priv(datasets)$response$cache
+    de_priv$response$response$docs <- de_priv$response$response$docs[,
         names(priv(datasets)$response$response$docs)
     ]
     expect_equal(priv(de)$response, priv(datasets)$response, ignore_attr = TRUE)
@@ -2216,7 +2220,8 @@ test_that("EsgResultDataset$print() snapshots offline fixtures", {
         ),
         "EsgResultDataset"
     )
-    priv(datasets)$response$response$docs$number_of_aggregations <- c(2L, 0L)
+    datasets_priv <- priv(datasets)
+    datasets_priv$response$response$docs$number_of_aggregations <- c(2L, 0L)
 
     expect_snapshot(datasets$print(), transform = transform_print)
 
@@ -2630,6 +2635,112 @@ test_that("live ESGF HTTP recovery downloads one bounded real file", {
     expect_type(value, "double")
     expect_length(value, 1L)
     expect_true(is.finite(value))
+})
+# }}}
+
+# Edge cases: empty inputs, all-NA, and NA non-matching {{{
+test_that("query_result replica and plan helpers handle 0-row and NA-key edges", {
+    empty_docs <- query_result_test_file_docs()[0L, , drop = FALSE]
+    expect_identical(
+        query_result__compatible_file_groups(empty_docs),
+        integer()
+    )
+
+    na_docs <- data.table::data.table(
+        master_id = c(NA_character_, NA_character_),
+        dataset_id = c(NA_character_, NA_character_),
+        filename = c(NA_character_, NA_character_),
+        tracking_id = c(NA_character_, NA_character_),
+        version = c(NA_character_, NA_character_),
+        checksum = c(NA_character_, NA_character_),
+        checksum_type = c(NA_character_, NA_character_),
+        size = c(NA_real_, NA_real_)
+    )
+    expect_length(query_result__compatible_file_groups(na_docs), 2L)
+
+    # NA keys MUST NOT match NA keys in query_result__identity_in()
+    cands <- data.frame(
+        instance_id = c(NA_character_, "inst-1", "inst-2"),
+        master_id = c(NA_character_, "m-1", "m-2"),
+        version = c(NA_character_, "1", "1"),
+        logical_id = c(NA_character_, "drs:1", "drs:2"),
+        has_instance = c(TRUE, TRUE, TRUE),
+        has_master_version = c(TRUE, FALSE, FALSE),
+        has_logical = c(TRUE, FALSE, FALSE),
+        stringsAsFactors = FALSE
+    )
+    targs <- data.frame(
+        instance_id = c(NA_character_, "inst-2"),
+        master_id = c(NA_character_, "m-other"),
+        version = c(NA_character_, "9"),
+        logical_id = c(NA_character_, "drs:other"),
+        has_instance = c(TRUE, TRUE),
+        has_master_version = c(TRUE, FALSE),
+        has_logical = c(TRUE, FALSE),
+        stringsAsFactors = FALSE
+    )
+    expect_identical(
+        query_result__identity_in(cands, targs),
+        c(FALSE, FALSE, TRUE)
+    )
+    expect_identical(query_result__identity_in(cands[0L, ], targs), logical())
+    expect_identical(
+        query_result__identity_in(cands, targs[0L, ]),
+        rep(FALSE, 3L)
+    )
+
+    empty_res <- query_result_test_object("File", empty_docs)
+    expect_identical(
+        nrow(query_result__download_plan(empty_res, service = "HTTPServer")),
+        0L
+    )
+    expect_identical(
+        query_result__repair_urls(
+            empty_res,
+            service = "OPENDAP"
+        )$count(),
+        0L
+    )
+    expect_identical(
+        nrow(query_result__sample_service_nodes(
+            empty_res,
+            service = "OPENDAP"
+        )),
+        0L
+    )
+})
+# }}}
+
+# EsgResult$get_url empty/missing/factor type regression {{{
+test_that("EsgResult$get_url handles NULL, character(0), NA, empty string, and factor inputs", {
+    docs <- data.frame(
+        id = c("d1", "d2"),
+        url = I(list(
+            "https://a.org/1.nc|application/netcdf|HTTPServer",
+            "https://a.org/2.nc|application/netcdf|OPENDAP"
+        )),
+        stringsAsFactors = FALSE
+    )
+    er <- query_result_test_object("File", docs)
+    p <- priv(er)
+    expected <- c(NA_character_, NA_character_)
+    expect_identical(p$get_url(NULL), expected)
+    expect_identical(p$get_url(character(0)), expected)
+    expect_identical(p$get_url(NA_character_), expected)
+    expect_identical(p$get_url(""), expected)
+    expect_identical(p$get_url(c("HTTPServer", "OPENDAP")), expected)
+    expect_identical(
+        p$get_url(factor("HTTPServer")),
+        c("https://a.org/1.nc", NA_character_)
+    )
+    expect_identical(p$get_url(factor(NA_character_)), expected)
+    expect_identical(p$get_url(factor("")), expected)
+    expect_identical(p$get_url(factor(c("HTTPServer", "OPENDAP"))), expected)
+
+    empty_er <- query_result_test_object("File", docs[0L, , drop = FALSE])
+    expect_identical(priv(empty_er)$get_url(NULL), character())
+    expect_identical(priv(empty_er)$get_url(character(0)), character())
+    expect_identical(priv(empty_er)$get_url(factor("HTTPServer")), character())
 })
 # }}}
 

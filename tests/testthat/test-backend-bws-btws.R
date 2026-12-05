@@ -404,7 +404,10 @@ test_that("daily CMIP6 and BTWS composition closes a future EPW year", {
     context <- btws_test__context()
     baseline_data <- morph_test__baseline_weather(context)
 
-    result <- morpher__run_context(context)
+    expect_warning(
+        result <- morpher__run_context(context),
+        "experimental"
+    )
     weather <- result$data
 
     expect_s3_class(result, "epw_morph_result")

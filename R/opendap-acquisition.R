@@ -1,3 +1,6 @@
+#' @include data-node-ranking.R
+NULL
+
 # Check both immutable artifacts without changing manifest or reader state.
 opendap__block_valid <- function(block) {
     opendap__file_verified(block$path, block$sha256) &&
@@ -11,24 +14,66 @@ opendap__record_content <- function(conn, candidates) {
         return(invisible(NULL))
     }
     columns <- c("source_key", "version", "checksum_type", "checksum", "size")
-    current <- unique(candidates[, columns, with = FALSE])
-    prior <- opendap__source_rows(
+    current <- data.table::as.data.table(data.table::copy(
+        collapse::funique(
+            collapse::ss(candidates, j = columns, check = FALSE),
+            sort = FALSE
+        )
+    ))
+    prior <- store_catalog__subset_source_rows(
         conn,
         "subset_content",
-        unique(current$source_key)
+        collapse::funique(current$source_key, sort = FALSE)
     )
-    for (key in unique(current$source_key)) {
-        known <- prior[prior$source_key == key]
-        incoming <- current[current$source_key == key]
-        for (i in seq_len(nrow(incoming))) {
-            if (
-                nrow(known) &&
-                    any(!query_result__compatible_content(incoming[i], known))
-            ) {
-                stop(
-                    "Conflicting published content metadata for saved source identity.",
-                    call. = FALSE
-                )
+    if (nrow(prior) && nrow(current)) {
+        g_p <- collapse::GRP(prior$source_key, sort = FALSE)
+        p_splits <- collapse::gsplit(
+            seq_len(nrow(prior)),
+            g_p,
+            use.g.names = FALSE
+        )
+        g_c <- collapse::GRP(current$source_key, sort = FALSE)
+        c_splits <- collapse::gsplit(
+            seq_len(nrow(current)),
+            g_c,
+            use.g.names = FALSE
+        )
+        p_pos <- collapse::fmatch(g_c$groups[[1L]], g_p$groups[[1L]])
+
+        c_ver <- as.character(current$version)
+        c_csum <- tolower(as.character(current$checksum))
+        c_calgo <- tolower(as.character(current$checksum_type))
+        c_sz <- suppressWarnings(as.numeric(current$size))
+
+        p_ver <- as.character(prior$version)
+        p_csum <- tolower(as.character(prior$checksum))
+        p_calgo <- tolower(as.character(prior$checksum_type))
+        p_sz <- suppressWarnings(as.numeric(prior$size))
+
+        for (k in collapse::whichNA(p_pos, invert = TRUE)) {
+            known_idx <- p_splits[[p_pos[[k]]]]
+            for (i in c_splits[[k]]) {
+                if (
+                    any(
+                        !query_result__compatible_vecs(
+                            i,
+                            known_idx,
+                            c_ver,
+                            c_csum,
+                            c_calgo,
+                            c_sz,
+                            p_ver,
+                            p_csum,
+                            p_calgo,
+                            p_sz
+                        )
+                    )
+                ) {
+                    stop(
+                        "Conflicting published content metadata for saved source identity.",
+                        call. = FALSE
+                    )
+                }
             }
         }
     }
@@ -43,20 +88,37 @@ opendap__record_content <- function(conn, candidates) {
 # window. Older derived selections must be checked again against the native
 # axis, while unchanged raw block contracts still permit exact weather reuse.
 opendap__demand_ids <- function(links) {
-    vapply(
-        seq_len(nrow(links)),
+    n <- nrow(links)
+    if (!n) {
+        return(character())
+    }
+    g <- collapse::GRP(
+        list(
+            links$source_key,
+            links$lon,
+            links$lat,
+            links$time_start,
+            links$time_stop
+        ),
+        sort = FALSE,
+        return.order = FALSE
+    )
+    grp <- g$groups
+    u_ids <- vapply(
+        seq_len(g$N.groups),
         function(i) {
             store__hash(
                 "raw-demand-receipt-v4-cf-boundary-order",
-                links$source_key[[i]],
-                links$lon[[i]],
-                links$lat[[i]],
-                links$time_start[[i]],
-                links$time_stop[[i]]
+                grp[[1L]][[i]],
+                grp[[2L]][[i]],
+                grp[[3L]][[i]],
+                grp[[4L]][[i]],
+                grp[[5L]][[i]]
             )
         },
         character(1L)
     )
+    u_ids[g$group.id]
 }
 
 # Publish independently checked native selection receipts, including an empty
@@ -98,7 +160,7 @@ opendap__save_demands <- function(conn, demands, dest, transaction = TRUE) {
 
     # Register all immutable publications together. A failed replacement leaves
     # prior demand references intact; unregistered files can be reused later.
-    opendap__with_tx(conn, active = transaction, {
+    store_catalog__with_tx(conn, active = transaction, {
         dataset__set_cols(
             records,
             list(
@@ -120,7 +182,7 @@ opendap__save_demands <- function(conn, demands, dest, transaction = TRUE) {
             prior
         )
         if (nrow(changed)) {
-            opendap__delete_in(
+            store_catalog__delete_in(
                 conn,
                 "subset_demands",
                 "demand_id",
@@ -162,33 +224,98 @@ opendap__coverage <- function(
     selections = NULL
 ) {
     ids <- opendap__demand_ids(links)
-    unique_ids <- unique(ids)
-    rows <- links[match(unique_ids, ids)]
-    axis_known <- complete <- logical(length(unique_ids))
-    expected <- available <- rep(NA_real_, length(unique_ids))
-    corner_count <- integer(length(unique_ids))
-    for (i in seq_along(unique_ids)) {
+    if (!length(ids)) {
+        return(data.table::data.table(
+            demand_id = character(),
+            complete = logical(),
+            axis_known = logical(),
+            expected_native_values = numeric(),
+            available_native_values = numeric(),
+            corner_count = integer()
+        ))
+    }
+    g_id <- collapse::GRP(ids, sort = FALSE)
+    unique_ids <- g_id$groups[[1L]]
+    first_pos <- g_id$group.starts
+    rows <- collapse::ss(links, first_pos, check = FALSE)
+    n_unique <- length(unique_ids)
+
+    axis_known <- complete <- logical(n_unique)
+    expected <- available <- rep(NA_real_, n_unique)
+    corner_count <- integer(n_unique)
+
+    # Pre-index demands, membership, and blocks once instead of scanning/joining
+    # per demand inside the loop.
+    dem_keys <- character()
+    dem_splits <- list()
+    if (nrow(demands)) {
+        d_ok <- collapse::whichNA(demands$demand_id, invert = TRUE)
+        if (length(d_ok)) {
+            g_dem <- collapse::GRP(demands$demand_id[d_ok], sort = FALSE)
+            dem_keys <- g_dem$groups[[1L]]
+            dem_splits <- collapse::gsplit(d_ok, g_dem, use.g.names = FALSE)
+        }
+    }
+    dem_pos <- collapse::fmatch(unique_ids, dem_keys)
+
+    mem_keys <- character()
+    mem_splits <- list()
+    if (nrow(membership)) {
+        m_ok <- collapse::whichNA(membership$source_key, invert = TRUE)
+        if (length(m_ok)) {
+            g_mem <- collapse::GRP(membership$source_key[m_ok], sort = FALSE)
+            mem_keys <- g_mem$groups[[1L]]
+            mem_splits <- collapse::gsplit(m_ok, g_mem, use.g.names = FALSE)
+        }
+    }
+
+    blk_keys <- character()
+    blk_splits <- list()
+    if (nrow(blocks)) {
+        b_ok <- collapse::whichNA(blocks$source_key, invert = TRUE)
+        if (length(b_ok)) {
+            g_blk <- collapse::GRP(blocks$source_key[b_ok], sort = FALSE)
+            blk_keys <- g_blk$groups[[1L]]
+            blk_splits <- collapse::gsplit(b_ok, g_blk, use.g.names = FALSE)
+        }
+    }
+
+    row_sk <- rows$source_key
+    sk_ok <- !is.na(row_sk)
+    mem_pos <- rep(NA_integer_, n_unique)
+    blk_pos <- rep(NA_integer_, n_unique)
+    if (any(sk_ok)) {
+        if (length(mem_keys)) {
+            mem_pos[sk_ok] <- collapse::fmatch(row_sk[sk_ok], mem_keys)
+        }
+        if (length(blk_keys)) {
+            blk_pos[sk_ok] <- collapse::fmatch(row_sk[sk_ok], blk_keys)
+        }
+    }
+
+    for (i in seq_len(n_unique)) {
         id <- unique_ids[[i]]
-        row <- rows[i]
-        if (is.na(row$source_key)) {
+        sk <- row_sk[[i]]
+        if (is.na(sk)) {
             next
         }
-        receipt <- demands[demands$demand_id == id]
-        committed <- nrow(receipt) == 1L &&
-            opendap__file_verified(receipt$receipt_path, receipt$receipt_sha256)
-        if (committed) {
-            descriptor <- readRDS(receipt$receipt_path)
-            corners <- membership[
-                list(row$source_key),
-                on = "source_key",
-                nomatch = 0L
-            ]
-        } else if (!is.null(selections)) {
-            pending <- opendap__pending_selection(
-                selections,
-                row$source_key,
-                id
+        dp <- dem_pos[[i]]
+        receipt_idx <- if (is.na(dp)) integer() else dem_splits[[dp]]
+        committed <- length(receipt_idx) == 1L &&
+            opendap__file_verified(
+                demands$receipt_path[[receipt_idx]],
+                demands$receipt_sha256[[receipt_idx]]
             )
+        if (committed) {
+            descriptor <- readRDS(demands$receipt_path[[receipt_idx]])
+            mp <- mem_pos[[i]]
+            corners <- if (is.na(mp)) {
+                membership[0L]
+            } else {
+                collapse::ss(membership, mem_splits[[mp]], check = FALSE)
+            }
+        } else if (!is.null(selections)) {
+            pending <- opendap__pending_selection(selections, sk, id)
             if (is.null(pending)) {
                 next
             }
@@ -213,22 +340,36 @@ opendap__coverage <- function(
         per_corner <- sum(vapply(required, function(x) as.double(x[[2L]]), 0))
         axis_known[[i]] <- TRUE
         expected[[i]] <- 4 * per_corner
-        corners <- unique(corners[
-            corners$target_lon == row$lon & corners$target_lat == row$lat,
-            c("ind_lat", "ind_lon"),
-            with = FALSE
-        ])
+        c_idx <- collapse::whichv(
+            corners$target_lon == rows$lon[[i]] &
+                corners$target_lat == rows$lat[[i]],
+            TRUE
+        )
+        corners <- if (length(c_idx)) {
+            collapse::funique(
+                collapse::ss(
+                    corners,
+                    c_idx,
+                    c("ind_lat", "ind_lon"),
+                    check = FALSE
+                ),
+                sort = FALSE
+            )
+        } else {
+            corners[0L, c("ind_lat", "ind_lon"), with = FALSE]
+        }
         corner_count[[i]] <- nrow(corners)
         available[[i]] <- 0
         if (committed && per_corner > 0 && nrow(corners)) {
-            source <- blocks[
-                list(row$source_key),
-                on = "source_key",
-                nomatch = 0L
-            ]
+            bp <- blk_pos[[i]]
+            source <- if (is.na(bp)) {
+                blocks[0L]
+            } else {
+                collapse::ss(blocks, blk_splits[[bp]], check = FALSE)
+            }
             # Publication and import pin one native contract per climate file.
             # Report contradictory saved evidence explicitly if encountered.
-            if (data.table::uniqueN(source$contract) > 1L) {
+            if (collapse::fnunique(source$contract) > 1L) {
                 stop(
                     "Saved blocks have conflicting native identities.",
                     call. = FALSE
@@ -262,7 +403,7 @@ opendap__coverage <- function(
         available_native_values = available,
         corner_count = corner_count
     )
-    result[match(ids, unique_ids)]
+    result[g_id$group.id]
 }
 
 # Read normalized previously required interval observations from checked local
@@ -395,7 +536,7 @@ opendap__access_plan <- function(files, expand = TRUE) {
     if (expand) {
         files <- files$expand_replicas(service = "OPENDAP", all = TRUE)
     }
-    docs <- priv(files)$get_docs()
+    docs <- query_result__docs(files)
     if (!nrow(docs)) {
         out <- data.table::data.table()
         attr(out, "selection") <- files$selection()
@@ -433,9 +574,14 @@ opendap__access_plan <- function(files, expand = TRUE) {
     # Use the strongest available version within an already compatible group.
     # Known contradictory groups are not silently merged into a source.
     keys <- character(nrow(out))
-    for (group in unique(groups)) {
-        rows <- which(groups == group)
-        version <- unique(out$version[rows])
+    g_grp <- collapse::GRP(groups, sort = FALSE)
+    grp_splits <- collapse::gsplit(
+        seq_len(nrow(out)),
+        g_grp,
+        use.g.names = FALSE
+    )
+    for (rows in grp_splits) {
+        version <- collapse::funique(out$version[rows], sort = FALSE)
         version <- version[!is.na(version) & nzchar(version)]
         keys[rows] <- store__hash(
             "raw-subset-source-v1",
@@ -471,19 +617,30 @@ opendap__access_plan <- function(files, expand = TRUE) {
     missing_node <- is.na(out$data_node) | !nzchar(out$data_node)
     data.table::set(
         out,
-        i = which(missing_node),
+        i = collapse::whichv(missing_node, TRUE),
         j = "data_node",
         value = sub("^https?://([^/]+).*$", "\\1", out$url[missing_node])
+    )
+    g_cand <- collapse::GRP(
+        list(out$source_key, out$url),
+        sort = FALSE,
+        return.order = FALSE
+    )
+    u_cids <- vapply(
+        seq_len(g_cand$N.groups),
+        function(i) {
+            store__hash(
+                g_cand$groups[[1L]][[i]],
+                g_cand$groups[[2L]][[i]]
+            )
+        },
+        character(1L)
     )
     dataset__set_cols(
         out,
         list(
             priority = seq_len(nrow(out)),
-            candidate_id = vapply(
-                seq_len(nrow(out)),
-                function(i) store__hash(out$source_key[[i]], out$url[[i]]),
-                character(1L)
-            )
+            candidate_id = u_cids[g_cand$group.id]
         )
     )
     out <- unique(out, by = "candidate_id")
@@ -516,7 +673,11 @@ opendap__save_membership <- function(conn, source_key, neighborhoods) {
     membership <- unique(neighborhoods[, cols, with = FALSE])
     data.table::set(membership, j = "source_key", value = source_key)
     data.table::setcolorder(membership, c("source_key", cols))
-    existing <- opendap__source_rows(conn, "subset_neighborhoods", source_key)
+    existing <- store_catalog__subset_source_rows(
+        conn,
+        "subset_neighborhoods",
+        source_key
+    )
     additions <- data.table::fsetdiff(membership, existing)
     if (nrow(additions)) {
         ddb_append_table(conn, "subset_neighborhoods", as.data.frame(additions))
@@ -526,7 +687,7 @@ opendap__save_membership <- function(conn, source_key, neighborhoods) {
 # Register only new candidate identities and return the selected prior inventory.
 # Existing pinned candidates win, matching the former first-row deduplication.
 opendap__register_candidates <- function(conn, candidates) {
-    prior <- opendap__source_rows(
+    prior <- store_catalog__subset_source_rows(
         conn,
         "subset_candidates",
         unique(candidates$source_key)
@@ -542,51 +703,15 @@ opendap__register_candidates <- function(conn, candidates) {
     prior
 }
 
-# Create only additive raw-subset tables in the existing single-owner Store.
-opendap__open <- function(dest) {
-    store <- EsgStore$new(dest)
-    opened <- FALSE
-    on.exit(if (!opened) store$close(), add = TRUE)
-    conn <- priv(store)$conn
-    definitions <- list(
-        subset_content = "source_key VARCHAR, version VARCHAR, checksum_type VARCHAR, checksum VARCHAR, size VARCHAR",
-        subset_directory = "request_id VARCHAR PRIMARY KEY, source_count INTEGER, source_num_found INTEGER, directory_complete BOOLEAN",
-        subset_demands = "demand_id VARCHAR PRIMARY KEY, source_key VARCHAR, lon DOUBLE, lat DOUBLE, time_start VARCHAR, time_stop VARCHAR, receipt_path VARCHAR, receipt_sha256 VARCHAR",
-        subset_controls = "source_key VARCHAR PRIMARY KEY, client VARCHAR, replica_cooldown DOUBLE, observed_at DOUBLE",
-        subset_metadata = "source_key VARCHAR, contract VARCHAR, metadata_path VARCHAR, metadata_sha256 VARCHAR, observed_at DOUBLE, open_seconds DOUBLE, metadata_seconds DOUBLE",
-        subset_jobs = "source_key VARCHAR PRIMARY KEY, signature VARCHAR, status VARCHAR, error VARCHAR, contract VARCHAR, expected_blocks VARCHAR",
-        subset_blocks = "block_id VARCHAR PRIMARY KEY, source_key VARCHAR, contract VARCHAR, ind_lat INTEGER, ind_lon INTEGER, lat_count INTEGER, lon_count INTEGER, time_start_index INTEGER, time_count INTEGER, path VARCHAR, sha256 VARCHAR, metadata_path VARCHAR, metadata_sha256 VARCHAR, url VARCHAR, data_node VARCHAR, observed_at DOUBLE",
-        subset_attempts = "source_key VARCHAR, url VARCHAR, data_node VARCHAR, client VARCHAR, observed_at DOUBLE, open_seconds DOUBLE, elapsed_seconds DOUBLE, native_values DOUBLE, success BOOLEAN, error VARCHAR, error_kind VARCHAR",
-        subset_links = "request_id VARCHAR, case_id VARCHAR, source_key VARCHAR, site_id VARCHAR, lon DOUBLE, lat DOUBLE, time_start VARCHAR, time_stop VARCHAR",
-        subset_candidates = "candidate_id VARCHAR, source_key VARCHAR, url VARCHAR, data_node VARCHAR, priority INTEGER, variable_id VARCHAR, version VARCHAR",
-        subset_neighborhoods = "source_key VARCHAR, target_lon DOUBLE, target_lat DOUBLE, ind_lat INTEGER, ind_lon INTEGER, grid_lat DOUBLE, grid_lon DOUBLE, role VARCHAR"
+# Initialize subset schema on an open Store and adopt any verified pending
+# block publication receipts left behind by an interrupted owner.
+opendap__adopt_pending <- function(store, dest = store$path) {
+    dir.create(
+        file.path(dest, "subsets"),
+        recursive = TRUE,
+        showWarnings = FALSE
     )
-    for (table in names(definitions)) {
-        ddb_exec(
-            conn,
-            sprintf(
-                "CREATE TABLE IF NOT EXISTS %s (%s)",
-                ddb_ident(conn, table),
-                definitions[[table]]
-            )
-        )
-    }
-    for (sql in c(
-        "ALTER TABLE subset_attempts ADD COLUMN IF NOT EXISTS error_kind VARCHAR",
-        "ALTER TABLE subset_jobs ADD COLUMN IF NOT EXISTS expected_blocks VARCHAR",
-        "CREATE TABLE IF NOT EXISTS subset_invalid_blocks AS SELECT *, CAST(NULL AS DOUBLE) AS invalidated_at FROM subset_blocks WHERE FALSE",
-        "CREATE TABLE IF NOT EXISTS subset_schema (version INTEGER)"
-    )) {
-        ddb_exec(conn, sql)
-    }
-    version <- ddb_query(conn, "SELECT version FROM subset_schema")$version
-    if (!length(version)) {
-        ddb_exec(conn, "INSERT INTO subset_schema VALUES (1)")
-    }
-    if (length(version) && !identical(as.integer(version), 1L)) {
-        store$close()
-        stop("Unsupported raw subset manifest schema.", call. = FALSE)
-    }
+    conn <- store_catalog__init_subset_schema(store)
     # A checked publication receipt survives a process exit between the atomic
     # artifact rename and manifest commit. Only fully verified pairs are adopted.
     pending <- list.files(
@@ -618,8 +743,13 @@ opendap__open <- function(dest) {
         # A refreshed block can retain its native ID while publishing a new
         # target descriptor. Adopt its complete receipt in one transaction,
         # including replacement of an older reference to that same block ID.
-        opendap__with_tx(conn, {
-            opendap__delete_in(conn, "subset_blocks", "block_id", row$block_id)
+        store_catalog__with_tx(conn, {
+            store_catalog__delete_in(
+                conn,
+                "subset_blocks",
+                "block_id",
+                row$block_id
+            )
             ddb_append_table(conn, "subset_blocks", row)
             info <- readRDS(row$metadata_path)
             opendap__save_membership(conn, row$source_key, info$neighborhoods)
@@ -627,6 +757,15 @@ opendap__open <- function(dest) {
         })
         unlink(c(path, paste0(path, ".json")))
     }
+    conn
+}
+
+# Create only additive raw-subset tables in the existing single-owner Store.
+opendap__open <- function(dest) {
+    store <- EsgStore$new(dest)
+    opened <- FALSE
+    on.exit(if (!opened) store$close(), add = TRUE)
+    opendap__adopt_pending(store, dest)
     opened <- TRUE
     store
 }
@@ -687,69 +826,198 @@ opendap__requests <- function(requests, candidates) {
         ),
         names(requests)
     )
-    rows <- vector("list", nrow(requests))
-    for (i in seq_len(nrow(requests))) {
-        matches <- candidates
-        for (field in selectors) {
-            value <- as.character(requests[[field]][[i]])
-            if (is.na(value)) {
+    n_req <- nrow(requests)
+    if (!n_req) {
+        out <- data.table::as.data.table(data.table::copy(
+            collapse::ss(requests, j = c(required, "case_id"), check = FALSE)
+        ))
+        data.table::set(out, j = "source_key", value = character())
+        return(out[])
+    }
+    has_list_sk <- "source_key" %in% selectors && is.list(requests$source_key)
+    scalar_selectors <- if (has_list_sk) {
+        setdiff(selectors, "source_key")
+    } else {
+        selectors
+    }
+
+    # Validate all selector values and time windows upfront before indexing.
+    req_sel_cols <- vector("list", length(scalar_selectors))
+    for (j in seq_along(scalar_selectors)) {
+        col <- requests[[scalar_selectors[[j]]]]
+        if (is.list(col)) {
+            bad <- vapply(
+                col,
+                function(x) {
+                    v <- as.character(x)
+                    length(v) != 1L || is.na(v)
+                },
+                logical(1L)
+            )
+            if (any(bad)) {
                 stop(
                     "Explicit request selectors cannot be missing.",
                     call. = FALSE
                 )
             }
-            matches <- matches[
-                !is.na(matches[[field]]) & matches[[field]] == value
-            ]
+            req_sel_cols[[j]] <- as.character(unlist(
+                col,
+                recursive = FALSE,
+                use.names = FALSE
+            ))
+        } else {
+            vals_chr <- as.character(col)
+            if (anyNA(vals_chr)) {
+                stop(
+                    "Explicit request selectors cannot be missing.",
+                    call. = FALSE
+                )
+            }
+            req_sel_cols[[j]] <- vals_chr
         }
-        start <- opendap__time_keys(requests$time_start[[i]])
-        stop <- opendap__time_keys(requests$time_stop[[i]])
-        if (is.na(start) || is.na(stop) || start > stop) {
+    }
+    if (has_list_sk) {
+        bad_sk <- vapply(
+            requests$source_key,
+            function(v) anyNA(as.character(v)),
+            logical(1L)
+        )
+        if (any(bad_sk)) {
             stop(
-                "Request windows must have ordered native ISO date endpoints.",
+                "Explicit request selectors cannot be missing.",
                 call. = FALSE
             )
         }
-        # DRS precision can be monthly, daily or subdaily. Native tuple keys
-        # retain that precision without normalizing February 30 through POSIX.
-        # Unknown periods stay eligible until the actual CF axis is inspected.
-        matches <- matches[
-            (is.na(matches$file_start_key) | matches$file_start_key <= stop) &
-                (is.na(matches$file_stop_key) | matches$file_stop_key >= start)
-        ]
-        keys <- unique(matches$source_key)
-        if (!length(keys)) {
-            keys <- NA_character_
-        }
-        row <- requests[
-            rep.int(i, length(keys)),
-            c(required, "case_id"),
-            with = FALSE
-        ]
-        data.table::set(row, j = "source_key", value = keys)
-        rows[[i]] <- row
     }
-    data.table::rbindlist(rows, fill = TRUE)
-}
 
-# Restrict source-local history in DuckDB before materializing it in R. A resumed
-# File must not copy every unrelated File's accumulated blocks or receipts.
-opendap__source_rows <- function(conn, table, source_key) {
-    data.table::as.data.table(ddb_query(
-        conn,
-        sprintf(
-            "SELECT * FROM %s WHERE %s",
-            ddb_ident(conn, table),
-            if (length(source_key)) {
-                sprintf(
-                    "source_key IN (%s)",
-                    paste(ddb_literal(conn, source_key), collapse = ",")
-                )
-            } else {
-                "FALSE"
-            }
+    starts <- opendap__time_keys(requests$time_start)
+    stops <- opendap__time_keys(requests$time_stop)
+    if (anyNA(starts) || anyNA(stops) || any(starts > stops)) {
+        stop(
+            "Request windows must have ordered native ISO date endpoints.",
+            call. = FALSE
         )
+    }
+
+    if (!nrow(candidates)) {
+        out <- data.table::as.data.table(data.table::copy(
+            collapse::ss(requests, j = c(required, "case_id"), check = FALSE)
+        ))
+        data.table::set(out, j = "source_key", value = NA_character_)
+        return(out[])
+    }
+
+    cand_cols <- unique(c(
+        "source_key",
+        selectors,
+        "file_start_key",
+        "file_stop_key"
     ))
+    cand_uniq <- collapse::funique(
+        collapse::ss(candidates, j = cand_cols, check = FALSE),
+        sort = FALSE
+    )
+
+    cand_sk <- cand_uniq$source_key
+    f_start <- cand_uniq$file_start_key
+    f_stop <- cand_uniq$file_stop_key
+
+    keys_list <- vector("list", n_req)
+    if (length(scalar_selectors)) {
+        ok_sc <- !collapse::missing_cases(cand_uniq, scalar_selectors)
+        if (!any(ok_sc)) {
+            keys_list <- rep(list(NA_character_), n_req)
+        } else {
+            sc_idx <- collapse::whichv(ok_sc, TRUE)
+            cand_sc_cols <- lapply(scalar_selectors, function(f) {
+                as.character(cand_uniq[[f]][sc_idx])
+            })
+            cand_grp <- collapse::GRP(cand_sc_cols, sort = FALSE)
+            cand_by_sel <- collapse::gsplit(
+                sc_idx,
+                cand_grp,
+                use.g.names = FALSE
+            )
+            sel_pos <- collapse::fmatch(
+                req_sel_cols,
+                cand_grp$groups,
+                overid = 2L
+            )
+            sk_col <- if (has_list_sk) requests$source_key else NULL
+            for (i in seq_len(n_req)) {
+                sp <- sel_pos[[i]]
+                if (is.na(sp)) {
+                    keys_list[[i]] <- NA_character_
+                    next
+                }
+                m <- cand_by_sel[[sp]]
+                if (has_list_sk) {
+                    vals <- as.character(sk_col[[i]])
+                    m <- m[!is.na(cand_sk[m]) & cand_sk[m] %in% vals]
+                }
+                if (!length(m)) {
+                    keys_list[[i]] <- NA_character_
+                    next
+                }
+                # DRS precision can be monthly, daily or subdaily. Native tuple
+                # keys retain that precision without normalizing February 30.
+                keep <- (is.na(f_start[m]) | f_start[m] <= stops[[i]]) &
+                    (is.na(f_stop[m]) | f_stop[m] >= starts[[i]])
+                keys <- collapse::funique(cand_sk[m[keep]], sort = FALSE)
+                keys_list[[i]] <- if (length(keys)) keys else NA_character_
+            }
+        }
+    } else if (has_list_sk) {
+        sk_ok <- collapse::whichNA(cand_sk, invert = TRUE)
+        if (!length(sk_ok)) {
+            keys_list <- rep(list(NA_character_), n_req)
+        } else {
+            g_sk <- collapse::GRP(cand_sk[sk_ok], sort = FALSE)
+            sk_splits <- collapse::gsplit(sk_ok, g_sk, use.g.names = FALSE)
+            sk_keys <- g_sk$groups[[1L]]
+            sk_col <- requests$source_key
+            for (i in seq_len(n_req)) {
+                vals <- collapse::funique(
+                    as.character(sk_col[[i]]),
+                    sort = FALSE
+                )
+                sk_pos <- collapse::fmatch(vals, sk_keys)
+                sk_pos <- sk_pos[!is.na(sk_pos)]
+                if (!length(sk_pos)) {
+                    keys_list[[i]] <- NA_character_
+                    next
+                }
+                m <- if (length(sk_pos) == 1L) {
+                    sk_splits[[sk_pos]]
+                } else {
+                    sort(unlist(sk_splits[sk_pos], use.names = FALSE))
+                }
+                keep <- (is.na(f_start[m]) | f_start[m] <= stops[[i]]) &
+                    (is.na(f_stop[m]) | f_stop[m] >= starts[[i]])
+                keys <- collapse::funique(cand_sk[m[keep]], sort = FALSE)
+                keys_list[[i]] <- if (length(keys)) keys else NA_character_
+            }
+        }
+    } else {
+        all_m <- seq_len(nrow(cand_uniq))
+        for (i in seq_len(n_req)) {
+            keep <- (is.na(f_start) | f_start <= stops[[i]]) &
+                (is.na(f_stop) | f_stop >= starts[[i]])
+            keys <- collapse::funique(cand_sk[all_m[keep]], sort = FALSE)
+            keys_list[[i]] <- if (length(keys)) keys else NA_character_
+        }
+    }
+
+    rep_idx <- rep.int(seq_len(n_req), lengths(keys_list))
+    out <- data.table::as.data.table(data.table::copy(
+        collapse::ss(requests, rep_idx, c(required, "case_id"), check = FALSE)
+    ))
+    data.table::set(
+        out,
+        j = "source_key",
+        value = unlist(keys_list, use.names = FALSE)
+    )
+    out[]
 }
 
 # Keep scientific identity independent of reusable weather coverage. A damaged
@@ -764,7 +1032,7 @@ opendap__saved_identity <- function(conn, source_key) {
     evidence <- data.table::rbindlist(
         lapply(
             tables,
-            opendap__source_rows,
+            store_catalog__subset_source_rows,
             conn = conn,
             source_key = source_key
         ),
@@ -793,8 +1061,9 @@ opendap__saved_identity <- function(conn, source_key) {
 
 # Reuse committed blocks only after both artifacts pass local integrity checks.
 opendap__valid_blocks <- function(store, source_key = NULL) {
-    blocks <- as.data.frame(opendap__read_table(
-        priv(store)$conn,
+    conn <- store__conn(store)
+    blocks <- as.data.frame(store_catalog__subset_read_table(
+        conn,
         "subset_blocks",
         source_key
     ))
@@ -809,14 +1078,13 @@ opendap__valid_blocks <- function(store, source_key = NULL) {
         logical(1L)
     )
     if (any(!valid)) {
-        conn <- priv(store)$conn
         invalid <- blocks[!valid, , drop = FALSE]
         invalid$invalidated_at <- as.double(Sys.time())
         # Preserve the failed receipt as audit history while excluding it from
         # active coverage. A completed job's expected IDs still reveal the gap.
-        opendap__with_tx(conn, {
+        store_catalog__with_tx(conn, {
             ddb_append_table(conn, "subset_invalid_blocks", invalid)
-            opendap__delete_in(
+            store_catalog__delete_in(
                 conn,
                 "subset_blocks",
                 "block_id",
@@ -871,7 +1139,7 @@ opendap__commit <- function(store, job, path, progress, received = NULL) {
         }
         chunk <- received$chunk
     }
-    conn <- priv(store)$conn
+    conn <- store__conn(store)
     slice <- chunk$read_slices
     block_id <- store__hash(
         job$source_key,
@@ -902,7 +1170,7 @@ opendap__commit <- function(store, job, path, progress, received = NULL) {
         sort = FALSE
     )
     data.table::set(values, j = "source_key", value = job$source_key)
-    priv(store)$write_parquet(values, staged)
+    store__write_parquet(store, values, staged, overwrite = FALSE)
     sha256 <- checksum_file(staged)
     target <- opendap__block_artifact_path(
         job$dest,
@@ -973,8 +1241,8 @@ opendap__commit <- function(store, job, path, progress, received = NULL) {
         paste0("pending-", block_id, ".rds")
     )
     store__extract_cache_write(pending, row)
-    opendap__with_tx(conn, {
-        opendap__delete_in(conn, "subset_blocks", "block_id", block_id)
+    store_catalog__with_tx(conn, {
+        store_catalog__delete_in(conn, "subset_blocks", "block_id", block_id)
         ddb_append_table(conn, "subset_blocks", row)
         opendap__save_membership(conn, job$source_key, chunk$neighborhoods)
         opendap__save_demands(
@@ -1159,129 +1427,6 @@ opendap__read_source <- function(job) {
     )
 }
 
-opendap__recent_attempts <- function(attempts, client, now, upper = TRUE) {
-    keep <- attempts$client == client & attempts$observed_at >= now - 86400
-    if (upper) {
-        keep <- keep & attempts$observed_at <= now
-    }
-    attempts[keep, , drop = FALSE]
-}
-
-# Select candidates from recent actual demand reads on this client only.
-opendap__rank <- function(
-    candidates,
-    attempts,
-    client,
-    now = as.double(Sys.time())
-) {
-    recent <- opendap__recent_attempts(attempts, client, now, upper = FALSE)
-    if (nrow(recent)) {
-        recent <- recent[
-            recent$native_values > 0 |
-                (!is.na(recent$error_kind) & recent$error_kind == "transport"),
-            ,
-            drop = FALSE
-        ]
-    }
-    scores <- lapply(seq_len(nrow(candidates)), function(i) {
-        row <- candidates[i]
-        node <- recent[recent$data_node == row$data_node[[1L]], , drop = FALSE]
-        success <- node$success & node$native_values > 0
-        failed_file <- recent$source_key == row$source_key[[1L]] &
-            recent$url == row$url[[1L]] &
-            !recent$success
-        rate <- if (nrow(node)) {
-            sum(success) / max(1, sum(success) + sum(!node$success))
-        } else {
-            .5
-        }
-        speed <- if (any(success)) {
-            stats::median(
-                (node$elapsed_seconds[success] +
-                    node$open_seconds[success]) /
-                    node$native_values[success],
-                na.rm = TRUE
-            )
-        } else {
-            Inf
-        }
-        c(
-            failed = sum(failed_file, na.rm = TRUE),
-            reliability = -rate,
-            seconds_per_value = speed,
-            original = row$priority[[1L]]
-        )
-    })
-    if (!length(scores)) {
-        return(candidates)
-    }
-    score <- do.call(rbind, scores)
-    candidates[do.call(order, as.data.frame(score))]
-}
-
-# Compute a finite deadline from actual failed reads after the last success.
-# Native DAP and I/O errors are ambiguous for one File. Corroborate them across
-# three distinct Files before cooling a node, excluding known File absences.
-opendap__cooldown_deadline <- function(
-    rows,
-    seconds,
-    node = FALSE,
-    now = as.double(Sys.time())
-) {
-    success <- rows$success & rows$native_values > 0
-    last_success <- max(c(-Inf, rows$observed_at[success]), na.rm = TRUE)
-    # Invalid native offsets can be retried at this endpoint, but they do not
-    # corroborate a node outage or restrict independent Files on that node.
-    kinds <- if (node) "transport" else c("transport", "source_coordinate")
-    failed <- !rows$success &
-        !is.na(rows$error_kind) &
-        rows$error_kind %in% kinds &
-        rows$observed_at > last_success
-    rows <- rows[failed]
-    if (!nrow(rows)) {
-        return(0)
-    }
-    # Protocol-version digits precede the status and must not hide a known
-    # File absence behind the generic DAP condition.
-    absent <- grepl(
-        "(HTTP(/[0-9]+([.][0-9]+)?)?[^0-9]*|status[=: ]+)(404|410)\\b|404 Not Found|410 Gone|file not found|no such file",
-        rows$error,
-        ignore.case = TRUE,
-        perl = TRUE
-    )
-    if (node) {
-        rows <- rows[
-            !absent &
-                grepl(
-                    "timed out|timeout|execution deadline|connection reset|could not connect|failed to connect|could not resolve|HTTP(/[0-9]+([.][0-9]+)?)?[^0-9]*5[0-9]{2}|NetCDF:[[:space:]]*(DAP|I/O) failure",
-                    rows$error,
-                    ignore.case = TRUE
-                )
-        ]
-        # Three slow failed jobs can span more than the fixed cooldown
-        # interval. Keep one corroboration cycle, bounded by the same one-day
-        # ledger horizon; missing/invalid timings retain the existing window.
-        durations <- rows$elapsed_seconds
-        durations <- durations[is.finite(durations) & durations >= 0]
-        evidence_seconds <- min(
-            86400,
-            max(300, seconds * 8, 3 * max(c(0, durations)))
-        )
-        rows <- rows[rows$observed_at >= now - evidence_seconds]
-        if (data.table::uniqueN(rows$source_key) < 3L) return(0)
-    }
-    latest <- which.max(rows$observed_at)
-    # Persisted failures increase recovery spacing without an unbounded sleep
-    # or permanent exclusion. Native success above resets both backoff scopes.
-    failures <- nrow(rows) - if (node) 3L else 1L
-    factor <- if (!node && absent[[latest]]) {
-        8
-    } else {
-        2^min(3L, failures)
-    }
-    rows$observed_at[[latest]] + seconds * factor
-}
-
 # Return one eligibility deadline per candidate in its original order. The
 # existing attempt ledger is the durable, client-specific source of truth;
 # transport partition sizes never become part of raw data or cooldown identity.
@@ -1292,84 +1437,13 @@ opendap__cooling_until <- function(
     seconds,
     now = as.double(Sys.time())
 ) {
-    until <- numeric(nrow(candidates))
-    if (!seconds || !nrow(candidates) || !nrow(attempts)) {
-        return(until)
-    }
-    recent <- data.table::as.data.table(opendap__recent_attempts(
-        attempts,
-        client,
-        now
-    ))
-    if (!nrow(recent)) {
-        return(until)
-    }
-    endpoints <- recent[,
-        list(deadline = opendap__cooldown_deadline(.SD, seconds)),
-        by = c("source_key", "url")
-    ]
-    until <- endpoints[candidates, on = c("source_key", "url")]$deadline
-    until[is.na(until)] <- 0
-    # Each node retains its own bounded failure-cycle evidence. A slow job
-    # on one node must not widen another node's corroboration window.
-    nodes <- recent[,
-        list(
-            deadline = opendap__cooldown_deadline(
-                .SD,
-                seconds,
-                node = TRUE,
-                now = now
-            )
-        ),
-        by = "data_node"
-    ]
-    node_until <- nodes[candidates, on = "data_node"]$deadline
-    node_until[is.na(node_until)] <- 0
-    pmax(until, node_until)
-}
-
-# Allow one recovery read on a corroborated failed node until actual native
-# values succeed. Reconstruct the last failure cycle at its own observation
-# time so expiration does not erase the evidence needed for recovery admission.
-opendap__recovery_limits <- function(
-    candidates,
-    attempts,
-    client,
-    seconds,
-    workers,
-    now = as.double(Sys.time())
-) {
-    limits <- rep.int(as.integer(workers), nrow(candidates))
-    if (!seconds || !nrow(attempts) || !nrow(candidates)) {
-        return(limits)
-    }
-    recent <- opendap__recent_attempts(attempts, client, now)
-    for (node in unique(candidates$data_node)) {
-        rows <- data.table::as.data.table(recent[
-            recent$data_node == node,
-            ,
-            drop = FALSE
-        ])
-        failed <- rows[
-            !rows$success &
-                !is.na(rows$error_kind) &
-                rows$error_kind == "transport"
-        ]
-        if (!nrow(failed)) {
-            next
-        }
-        latest <- max(failed$observed_at)
-        deadline <- opendap__cooldown_deadline(
-            rows,
-            seconds,
-            node = TRUE,
-            now = latest
-        )
-        if (deadline > 0) {
-            limits[candidates$data_node == node] <- 1L
-        }
-    }
-    limits
+    data_node_ranking__cooling_until(
+        candidates = candidates,
+        attempts = attempts,
+        client = client,
+        seconds = seconds,
+        now = now
+    )
 }
 
 # Separate transport failures from metadata conflicts and implementation errors.
@@ -1439,14 +1513,14 @@ opendap__attempt <- function(
         error = error,
         error_kind = error_kind
     )
-    ddb_append_table(priv(store)$conn, "subset_attempts", row)
+    ddb_append_table(store__conn(store), "subset_attempts", row)
 }
 
 # Commit immutable native selection evidence independently of weather blocks.
 # The caller remains the single writer; a failed transaction preserves all
 # earlier demand receipts, raw blocks and pinned native identities.
 opendap__save_metadata <- function(store, job, info) {
-    conn <- priv(store)$conn
+    conn <- store__conn(store)
     known <- opendap__saved_identity(conn, job$source_key)
     if (!is.null(known$contract) && !identical(known$contract, info$contract)) {
         stop(
@@ -1473,8 +1547,12 @@ opendap__save_metadata <- function(store, job, info) {
         open_seconds = info$open_seconds,
         metadata_seconds = info$metadata_seconds
     )
-    existing <- opendap__source_rows(conn, "subset_metadata", job$source_key)
-    opendap__with_tx(conn, {
+    existing <- store_catalog__subset_source_rows(
+        conn,
+        "subset_metadata",
+        job$source_key
+    )
+    store_catalog__with_tx(conn, {
         if (!sha256 %in% existing$metadata_sha256) {
             ddb_append_table(conn, "subset_metadata", row)
         }
@@ -1569,8 +1647,8 @@ opendap__job_state <- function(
     error = NA_character_,
     contract = NA_character_
 ) {
-    conn <- priv(store)$conn
-    opendap__delete_in(conn, "subset_jobs", "source_key", key)
+    conn <- store__conn(store)
+    store_catalog__delete_in(conn, "subset_jobs", "source_key", key)
     expected <- if (status == "done") {
         as.character(jsonlite::toJSON(
             sort(opendap__valid_blocks(store, key)$block_id),
@@ -1603,18 +1681,20 @@ opendap__discover <- function(job) {
 # and its unchanged constraints. The owned pool bounds unavailable indexes.
 opendap__complete_directory <- function(job) {
     files <- job$files
+    files_node <- query_result__index_node(files)
+    files_param <- query_result__parameter(files)
     result <- query_result__collect_batched(
-        priv(files)$index_node,
-        priv(files)$parameter,
+        files_node,
+        files_param,
         facet = "dataset_id",
         required_fields = EsgResultFile$private_fields$required_fields,
         all = TRUE,
-        limit = query_param__value(priv(files)$parameter$limit()),
+        limit = query_param__value(files_param$limit()),
         progress = FALSE
     )
     result$response$response$docs <- result$docs
     list(
-        index_node = priv(files)$index_node,
+        index_node = files_node,
         parameter = result$parameter$state(),
         response = result$response,
         context = result$context
@@ -1640,17 +1720,57 @@ opendap__completed_files <- function(record, known) {
     }
     prior <- opendap__access_plan(known, expand = FALSE)
     current <- opendap__access_plan(files, expand = FALSE)
-    for (key in unique(prior$source_key)) {
-        rows <- current[current$source_key == key]
-        old <- prior[prior$source_key == key]
-        if (!nrow(rows)) {
+    if (nrow(prior)) {
+        g_p <- collapse::GRP(prior$source_key, sort = FALSE)
+        g_c <- if (nrow(current)) {
+            collapse::GRP(current$source_key, sort = FALSE)
+        } else {
+            NULL
+        }
+        c_keys <- if (is.null(g_c)) character() else g_c$groups[[1L]]
+        c_pos <- collapse::fmatch(g_p$groups[[1L]], c_keys)
+        if (anyNA(c_pos)) {
             return(NULL)
         }
-        if (any(!query_result__compatible_content(old[1L], rows))) {
-            stop(
-                "Conflicting published content metadata for saved source identity.",
-                call. = FALSE
-            )
+        p_first <- g_p$group.starts
+        c_splits <- collapse::gsplit(
+            seq_len(nrow(current)),
+            g_c,
+            use.g.names = FALSE
+        )
+
+        p_ver <- as.character(prior$version)
+        p_csum <- tolower(as.character(prior$checksum))
+        p_calgo <- tolower(as.character(prior$checksum_type))
+        p_sz <- suppressWarnings(as.numeric(prior$size))
+
+        c_ver <- as.character(current$version)
+        c_csum <- tolower(as.character(current$checksum))
+        c_calgo <- tolower(as.character(current$checksum_type))
+        c_sz <- suppressWarnings(as.numeric(current$size))
+
+        for (k in seq_along(p_first)) {
+            if (
+                any(
+                    !query_result__compatible_vecs(
+                        p_first[[k]],
+                        c_splits[[c_pos[[k]]]],
+                        p_ver,
+                        p_csum,
+                        p_calgo,
+                        p_sz,
+                        c_ver,
+                        c_csum,
+                        c_calgo,
+                        c_sz
+                    )
+                )
+            ) {
+                stop(
+                    "Conflicting published content metadata for saved source identity.",
+                    call. = FALSE
+                )
+            }
         }
     }
     files
@@ -1658,80 +1778,6 @@ opendap__completed_files <- function(record, known) {
 
 opendap__file_verified <- function(path, sha256) {
     file.exists(path) && identical(checksum_file(path), sha256)
-}
-
-opendap__read_table <- function(conn, table, source_key = NULL) {
-    if (is.null(source_key)) {
-        data.table::as.data.table(ddb_read_table(conn, table))
-    } else {
-        opendap__source_rows(conn, table, source_key)
-    }
-}
-
-opendap__delete_in <- function(conn, table, column, values) {
-    values <- unique(values)
-    if (!length(values)) {
-        return(invisible(NULL))
-    }
-    ddb_exec(
-        conn,
-        sprintf(
-            "DELETE FROM %s WHERE %s IN (%s)",
-            ddb_ident(conn, table),
-            ddb_ident(conn, column),
-            paste(ddb_literal(conn, values), collapse = ",")
-        )
-    )
-}
-
-opendap__replace_rows_tx <- function(
-    conn,
-    replacements,
-    store = NULL,
-    silent_rollback = FALSE
-) {
-    ddb_exec(conn, "BEGIN TRANSACTION")
-    committed <- native_request_error <- FALSE
-    on.exit(
-        if (!committed) {
-            if (silent_rollback) {
-                try(ddb_exec(conn, "ROLLBACK"), silent = TRUE)
-            } else {
-                ddb_exec(conn, "ROLLBACK")
-            }
-            if (native_request_error && !is.null(store)) {
-                # DuckDB 1.5.6 executes a result before dbSendQuery() returns it.
-                # On SQL failure DBI cannot clear that unreturned native result.
-                # After disconnect it can retain a Windows lock, or checkpoint an
-                # old dirty instance over later connections' writes on Unix.
-                # Close only this acquisition's Store, then finalize unreachable
-                # results before a caller reopens it. Successful runs never GC.
-                store$close()
-                gc(FALSE)
-            }
-        },
-        add = TRUE,
-        after = FALSE
-    )
-    run <- function() {
-        for (spec in replacements) {
-            opendap__delete_in(conn, spec$table, spec$column, spec$keys)
-            if (nrow(spec$rows)) {
-                ddb_append_table(conn, spec$table, as.data.frame(spec$rows))
-            }
-        }
-        ddb_exec(conn, "COMMIT")
-        committed <<- TRUE
-    }
-    if (is.null(store)) {
-        run()
-    } else {
-        withCallingHandlers(
-            run(),
-            duckdb_error = function(error) native_request_error <<- TRUE
-        )
-    }
-    invisible(NULL)
 }
 
 opendap__env_has <- function(keys, env) {
@@ -1743,15 +1789,19 @@ opendap__source_complete <- function(
     links,
     key,
     blocks,
-    demands = opendap__source_rows(conn, "subset_demands", key),
-    membership = opendap__source_rows(conn, "subset_neighborhoods", key)
+    demands = store_catalog__subset_source_rows(conn, "subset_demands", key),
+    membership = store_catalog__subset_source_rows(
+        conn,
+        "subset_neighborhoods",
+        key
+    )
 ) {
     all(opendap__coverage(links, demands, membership, blocks)$complete)
 }
 
 opendap__resolve_directory <- function(files, dest, discover) {
     needed <- discover &&
-        isTRUE(priv(files)$context$directory_collection) &&
+        isTRUE(query_result__raw_context(files)$directory_collection) &&
         identical(
             opendap__directory(files$selection())$directory_complete,
             FALSE
@@ -1765,8 +1815,8 @@ opendap__resolve_directory <- function(files, dest, discover) {
         identity <- checksum_bytes(
             serialize(
                 list(
-                    priv(files)$index_node,
-                    priv(files)$parameter$serialize(type = "list"),
+                    query_result__index_node(files),
+                    query_result__parameter(files)$serialize(type = "list"),
                     as.data.frame(files$to_data_table()),
                     files$selection()
                 ),
@@ -1799,17 +1849,103 @@ opendap__resolve_directory <- function(files, dest, discover) {
     list(files = files, needed = needed, path = path)
 }
 
-opendap__with_tx <- function(conn, code, active = TRUE) {
-    if (!active) {
-        return(force(code))
+# Load persisted verified alternate replicas from the store catalog.
+opendap__load_verified_replicas <- function(conn, source_keys = NULL) {
+    if (!"subset_verified_replicas" %in% ddb_list_tables(conn)) {
+        return(NULL)
     }
-    ddb_exec(conn, "BEGIN TRANSACTION")
-    committed <- FALSE
-    on.exit(if (!committed) ddb_exec(conn, "ROLLBACK"), add = TRUE)
-    value <- force(code)
-    ddb_exec(conn, "COMMIT")
-    committed <- TRUE
-    value
+    rows <- store_catalog__subset_read_table(
+        conn,
+        "subset_verified_replicas",
+        source_keys
+    )
+    if (!nrow(rows)) {
+        return(NULL)
+    }
+    data.table::as.data.table(rows)
+}
+
+# Reconstruct candidate rows from subset_candidates and subset_content when
+# resuming a store seeded without a saved EsgResultFile snapshot.
+opendap__saved_candidates <- function(conn) {
+    cand <- data.table::as.data.table(ddb_read_table(conn, "subset_candidates"))
+    if (!nrow(cand)) {
+        return(cand)
+    }
+    cont <- data.table::as.data.table(ddb_read_table(conn, "subset_content"))
+    if (nrow(cont)) {
+        cont <- data.table::copy(collapse::funique(cont, cols = "source_key"))
+        drop_ver <- intersect("version", names(cont))
+        if (length(drop_ver)) {
+            cont <- cont[, setdiff(names(cont), drop_ver), with = FALSE]
+        }
+        cand <- collapse::join(
+            cand,
+            cont,
+            on = "source_key",
+            how = "left",
+            overid = 2L,
+            verbose = 0L,
+            multiple = FALSE
+        )
+    }
+    for (col in c("checksum_type", "checksum", "size")) {
+        if (!col %in% names(cand)) {
+            data.table::set(cand, j = col, value = NA_character_)
+        }
+    }
+    periods <- opendap__file_periods(cand$url)
+    dataset__set_cols(
+        cand,
+        c(periods, list(record_index = seq_len(nrow(cand))))
+    )
+    cand
+}
+
+# Reconstruct request rows from subset_links when resuming a store that has no
+# saved requests payload (e.g., seeded via import_subset_blocks()).
+opendap__saved_requests <- function(conn) {
+    links <- data.table::as.data.table(ddb_read_table(conn, "subset_links"))
+    if (!nrow(links)) {
+        stop("No subset acquisition state found in this store.", call. = FALSE)
+    }
+    meta_cols <- c(
+        "request_id",
+        "case_id",
+        "site_id",
+        "lon",
+        "lat",
+        "time_start",
+        "time_stop"
+    )
+    req <- unique(links[, meta_cols, with = FALSE])
+    if (anyDuplicated(req$request_id)) {
+        stop(
+            "Saved subset links contain conflicting definitions for one request_id.",
+            call. = FALSE
+        )
+    }
+    g <- collapse::GRP(links$request_id, sort = FALSE)
+    keys <- lapply(
+        collapse::gsplit(links$source_key, g, use.g.names = FALSE),
+        function(k) unique(k[!is.na(k)])
+    )
+    group_ids <- g$groups[[1L]]
+    if (!identical(group_ids, req$request_id)) {
+        keys <- keys[match(req$request_id, group_ids)]
+    }
+    # Preserve exact pinned (request_id, source_key) sets across multi-source
+    # stores instead of dropping source_key and cross-matching candidates.
+    if (all(lengths(keys) == 1L)) {
+        data.table::set(
+            req,
+            j = "source_key",
+            value = vapply(keys, `[[`, character(1L), 1L)
+        )
+    } else {
+        data.table::set(req, j = "source_key", value = keys)
+    }
+    as.data.frame(req)
 }
 
 opendap__record_run <- function(dest, requests, files, candidates, config) {
@@ -1830,7 +1966,7 @@ opendap__record_run <- function(dest, requests, files, candidates, config) {
         file.path(dest, "subsets", paste0(run_id, ".rds")),
         list(
             requests = as.data.frame(requests),
-            selection = files$selection(),
+            selection = if (!is.null(files)) files$selection() else NULL,
             candidates = candidates,
             observed_at = as.double(Sys.time()),
             configuration = config,
@@ -1843,49 +1979,248 @@ opendap__record_run <- function(dest, requests, files, candidates, config) {
             )
         )
     )
+    run_id
+}
+
+# Persist immutable run inputs (EsgResultFile snapshot + requests RDS) and
+# register the run in subset_runs so EsgStore$resume_subset() can restart it.
+opendap__save_run <- function(
+    store,
+    conn,
+    dest,
+    requests,
+    files,
+    candidates,
+    config,
+    directory_complete
+) {
+    subsets_dir <- file.path(dest, "subsets")
+    dir.create(subsets_dir, recursive = TRUE, showWarnings = FALSE)
+    files_path <- NA_character_
+    files_sha256 <- NA_character_
+    if (!is.null(files)) {
+        tmp_files <- tempfile(
+            ".epw-files-",
+            tmpdir = subsets_dir,
+            fileext = ".json"
+        )
+        on.exit(if (file.exists(tmp_files)) unlink(tmp_files), add = TRUE)
+        files$save(tmp_files, pretty = FALSE)
+        files_sha256 <- checksum_file(tmp_files)
+        files_path <- file.path(
+            subsets_dir,
+            paste0("files-", files_sha256, ".json")
+        )
+        if (!file.exists(files_path)) {
+            if (!file.rename(tmp_files, files_path)) {
+                stop(
+                    "Could not publish subset File catalog snapshot.",
+                    call. = FALSE
+                )
+            }
+        } else {
+            unlink(tmp_files)
+        }
+        stopifnot(opendap__file_verified(files_path, files_sha256))
+    }
+    req_df <- as.data.frame(requests)
+    req_sha <- checksum_bytes(serialize(req_df, NULL, version = 3L), "sha256")
+    requests_path <- file.path(
+        subsets_dir,
+        paste0("requests-", req_sha, ".rds")
+    )
+    if (!store__extract_cache_available(requests_path)) {
+        store__extract_cache_write(requests_path, req_df)
+    }
+    requests_sha256 <- checksum_file(requests_path)
+    run_id <- opendap__record_run(dest, req_df, files, candidates, config)
+    config_json <- as.character(jsonlite::toJSON(
+        config,
+        auto_unbox = TRUE,
+        null = "null"
+    ))
+    dir_complete <- if (length(directory_complete) == 1L) {
+        as.logical(directory_complete)
+    } else {
+        NA
+    }
+    run_row <- data.frame(
+        run_id = run_id,
+        observed_at = as.double(Sys.time()),
+        files_path = files_path,
+        files_sha256 = files_sha256,
+        requests_path = requests_path,
+        requests_sha256 = requests_sha256,
+        config_json = config_json,
+        status = "running",
+        complete = FALSE,
+        directory_complete = dir_complete,
+        stringsAsFactors = FALSE
+    )
+    store_catalog__replace_rows_tx(
+        conn,
+        list(list(
+            table = "subset_runs",
+            column = "run_id",
+            keys = run_id,
+            rows = run_row
+        )),
+        store = store
+    )
+    run_id
+}
+
+# Update a subset_runs row status and completion flags transactionally.
+opendap__update_run_status <- function(
+    conn,
+    run_id,
+    status,
+    complete,
+    directory_complete
+) {
+    dir_literal <- if (
+        length(directory_complete) == 1L && !is.na(directory_complete)
+    ) {
+        ddb_literal(conn, isTRUE(directory_complete))
+    } else {
+        "NULL"
+    }
+    store_catalog__with_tx(conn, {
+        ddb_exec(
+            conn,
+            sprintf(
+                paste(
+                    "UPDATE subset_runs SET observed_at = %s,",
+                    "status = %s, complete = %s, directory_complete = %s",
+                    "WHERE run_id = %s"
+                ),
+                ddb_literal(conn, as.double(Sys.time())),
+                ddb_literal(conn, status),
+                ddb_literal(conn, isTRUE(complete)),
+                dir_literal,
+                ddb_literal(conn, run_id)
+            )
+        )
+    })
+    invisible(NULL)
 }
 
 opendap__init_states <- function(ctx, keys, links, prior_candidates) {
     # This startup snapshot precedes source work and is immutable during state
-    # initialization. Read the selected sources once, then use indexed slices;
+    # initialization. Read the selected sources once, then use GRP+gsplit slices;
     # later read completions query their own newly committed source rows afresh.
+    states <- stats::setNames(vector("list", length(keys)), keys)
+    if (!length(keys)) {
+        return(states)
+    }
+
     saved_blocks <- ctx$reusable(opendap__valid_blocks(ctx$store, keys))
-    saved_demands <- opendap__source_rows(ctx$conn, "subset_demands", keys)
-    saved_membership <- opendap__source_rows(
+    saved_demands <- store_catalog__subset_source_rows(
+        ctx$conn,
+        "subset_demands",
+        keys
+    )
+    saved_membership <- store_catalog__subset_source_rows(
         ctx$conn,
         "subset_neighborhoods",
         keys
     )
-    for (table in list(saved_blocks, saved_demands, saved_membership)) {
-        data.table::setindexv(table, "source_key")
+
+    valid_url_idx <- collapse::whichv(
+        !is.na(ctx$candidates$url) & grepl("^https?://", ctx$candidates$url),
+        TRUE
+    )
+    valid_cands <- if (length(valid_url_idx)) {
+        collapse::ss(ctx$candidates, valid_url_idx, check = FALSE)
+    } else {
+        ctx$candidates[0L]
     }
-    states <- stats::setNames(vector("list", length(keys)), keys)
-    for (key in keys) {
+
+    group_by_sk <- function(tbl) {
+        if (is.null(tbl) || !nrow(tbl)) {
+            return(list(keys = character(), splits = list(), empty = tbl))
+        }
+        ok <- collapse::whichNA(tbl$source_key, invert = TRUE)
+        if (!length(ok)) {
+            return(list(keys = character(), splits = list(), empty = tbl[0L]))
+        }
+        g <- collapse::GRP(tbl$source_key[ok], sort = FALSE)
+        list(
+            keys = g$groups[[1L]],
+            splits = collapse::gsplit(ok, g, use.g.names = FALSE),
+            empty = tbl[0L]
+        )
+    }
+    slice_grp <- function(tbl, g_info, pos) {
+        if (is.na(pos)) {
+            data.table::as.data.table(data.table::copy(g_info$empty))
+        } else {
+            data.table::as.data.table(data.table::copy(
+                collapse::ss(tbl, g_info$splits[[pos]], check = FALSE)
+            ))
+        }
+    }
+
+    g_links <- group_by_sk(links)
+    g_cands <- group_by_sk(valid_cands)
+    g_prior <- group_by_sk(prior_candidates)
+    g_blocks <- group_by_sk(saved_blocks)
+    g_demands <- group_by_sk(saved_demands)
+    g_member <- group_by_sk(saved_membership)
+
+    p_links <- collapse::fmatch(keys, g_links$keys)
+    p_cands <- collapse::fmatch(keys, g_cands$keys)
+    p_prior <- collapse::fmatch(keys, g_prior$keys)
+    p_blocks <- collapse::fmatch(keys, g_blocks$keys)
+    p_demands <- collapse::fmatch(keys, g_demands$keys)
+    p_member <- collapse::fmatch(keys, g_member$keys)
+
+    rec_idx <- if (!is.null(ctx$files)) {
+        cand_sk_ok <- collapse::whichNA(
+            ctx$candidates$source_key,
+            invert = TRUE
+        )
+        if (length(cand_sk_ok)) {
+            m <- collapse::fmatch(keys, ctx$candidates$source_key[cand_sk_ok])
+            ctx$candidates$record_index[cand_sk_ok[m]]
+        } else {
+            rep(NA_integer_, length(keys))
+        }
+    } else {
+        NULL
+    }
+
+    for (i in seq_along(keys)) {
+        key <- keys[[i]]
         state <- new.env(parent = emptyenv())
         state$key <- key
         state$progress <- ctx$progress
-        state$links <- links[links$source_key == key]
-        demand <- unique(state$links[,
-            c("lon", "lat", "time_start", "time_stop"),
-            with = FALSE
-        ])
+        state$links <- slice_grp(links, g_links, p_links[[i]])
+        demand <- data.table::as.data.table(data.table::copy(
+            collapse::funique(
+                collapse::ss(
+                    state$links,
+                    j = c("lon", "lat", "time_start", "time_stop"),
+                    check = FALSE
+                ),
+                sort = FALSE
+            )
+        ))
         data.table::setorderv(demand, names(demand))
         state$signature <- store__hash(
             "raw-demand-v1",
             key,
             as.data.frame(demand)
         )
-        state$candidates <- ctx$candidates[
-            ctx$candidates$source_key == key &
-                !is.na(ctx$candidates$url) &
-                grepl("^https?://", ctx$candidates$url)
-        ]
+        state$candidates <- slice_grp(valid_cands, g_cands, p_cands[[i]])
         # Reuse previously discovered endpoint inventory only under the exact
         # pinned source identity; directory rows never create a new demand.
-        known <- prior_candidates[prior_candidates$source_key == key]
+        known <- slice_grp(prior_candidates, g_prior, p_prior[[i]])
         if (nrow(known) && nrow(state$candidates)) {
             inherited <- dataset__set_cols(
-                state$candidates[rep.int(1L, nrow(known))],
+                data.table::as.data.table(data.table::copy(
+                    state$candidates[rep.int(1L, nrow(known))]
+                )),
                 as.list(known)
             )
             state$candidates <- unique(
@@ -1896,10 +2231,11 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
                 by = "candidate_id"
             )
         }
-        state$record <- ctx$files$slice(ctx$candidates$record_index[match(
-            key,
-            ctx$candidates$source_key
-        )])
+        state$record <- if (!is.null(ctx$files)) {
+            ctx$files$slice(rec_idx[[i]])
+        } else {
+            NULL
+        }
         state$ticket <- state$job <- state$result <- state$error <- NULL
         state$tried <- new.env(hash = TRUE, parent = emptyenv())
         state$ranked <- NULL
@@ -1907,23 +2243,19 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
         state$round <- 0L
         state$discovered <- !ctx$discover
         state$finished <- state$complete <- FALSE
-        complete <- saved_blocks[list(key), on = "source_key", nomatch = 0L]
+        complete <- slice_grp(saved_blocks, g_blocks, p_blocks[[i]])
         if (nrow(complete)) {
             state$complete <- opendap__source_complete(
                 ctx$conn,
                 state$links,
                 key,
                 complete,
-                demands = saved_demands[
-                    list(key),
-                    on = "source_key",
-                    nomatch = 0L
-                ],
-                membership = saved_membership[
-                    list(key),
-                    on = "source_key",
-                    nomatch = 0L
-                ]
+                demands = slice_grp(saved_demands, g_demands, p_demands[[i]]),
+                membership = slice_grp(
+                    saved_membership,
+                    g_member,
+                    p_member[[i]]
+                )
             )
             state$finished <- state$complete
         }
@@ -2103,7 +2435,7 @@ opendap__select_candidate <- function(ctx, state, states) {
             data_node = unique(c(ctx$candidates$data_node, attempts$data_node))
         )
         ctx$recovery_nodes <- stats::setNames(
-            opendap__recovery_limits(
+            data_node_ranking__recovery_limits(
                 nodes,
                 attempts,
                 ctx$client,
@@ -2123,7 +2455,11 @@ opendap__select_candidate <- function(ctx, state, states) {
     if (
         is.null(state$ranked) || state$history_revision != ctx$history_revision
     ) {
-        state$ranked <- opendap__rank(state$candidates, attempts, ctx$client)
+        state$ranked <- data_node_ranking__rank_opendap_candidates(
+            state$candidates,
+            attempts,
+            ctx$client
+        )
         state$cooling_until <- opendap__cooling_until(
             state$ranked,
             attempts,
@@ -2183,7 +2519,11 @@ opendap__submit_job <- function(ctx, pool, state, choice) {
     job <- list(
         source_key = state$key,
         publish_metadata = ctx$resume ||
-            !nrow(opendap__source_rows(ctx$conn, "subset_blocks", state$key)),
+            !nrow(store_catalog__subset_source_rows(
+                ctx$conn,
+                "subset_blocks",
+                state$key
+            )),
         kind = kind,
         dest = ctx$dest,
         url = if (has_row) row$url[[1L]] else NA_character_,
@@ -2201,18 +2541,29 @@ opendap__submit_job <- function(ctx, pool, state, choice) {
     )
     if (kind == "read") {
         state$tried[[row$candidate_id[[1L]]]] <- TRUE
-        proof <- which(
-            ctx$verified_replicas$source_key == state$key &
-                ctx$verified_replicas$url == job$url
-        )
+        proof <- if (!is.null(ctx$verified_replicas)) {
+            which(
+                ctx$verified_replicas$source_key == state$key &
+                    ctx$verified_replicas$url == job$url
+            )
+        } else {
+            integer()
+        }
         if (length(proof)) {
+            col_or_na <- function(df, name) {
+                if (name %in% names(df)) {
+                    as.character(df[[name]][[1L]])
+                } else {
+                    NA_character_
+                }
+            }
             replica_id <- c(
-                source_id = row$source_id[[1L]],
-                experiment_id = row$experiment_id[[1L]],
-                variant_label = row$member_id[[1L]],
-                grid_label = row$grid_label[[1L]],
-                table_id = row$table_id[[1L]],
-                tracking_id = ctx$verified_replicas$tracking_id[[proof]]
+                source_id = col_or_na(row, "source_id"),
+                experiment_id = col_or_na(row, "experiment_id"),
+                variant_label = col_or_na(row, "member_id"),
+                grid_label = col_or_na(row, "grid_label"),
+                table_id = col_or_na(row, "table_id"),
+                tracking_id = ctx$verified_replicas$tracking_id[[proof[[1L]]]]
             )
             job$replica_identity <- replica_id[
                 !is.na(replica_id) & nzchar(replica_id)
@@ -2344,23 +2695,18 @@ opendap__run_pool <- function(
     list(directory_result = directory_result, directory_error = directory_error)
 }
 
-# Keep the public orchestration small by reusing Store writes and source__pool.
-opendap__fetch <- function(
-    files,
-    requests,
-    dest,
-    workers = 4L,
-    resume = TRUE,
-    timeout = 180,
-    retries = 2L,
-    discover = TRUE,
-    network_id = "default",
-    node_workers = 2L,
-    progress = NULL,
-    max_values = DATASET_REQUEST_MAX_VALUES,
-    replica_cooldown = 0,
-    session = NULL,
-    verified_replicas = NULL
+# Validate shared OPeNDAP subset acquisition arguments before locking or opening.
+opendap__validate_fetch_args <- function(
+    workers,
+    resume,
+    timeout,
+    retries,
+    discover,
+    network_id,
+    node_workers,
+    max_values,
+    replica_cooldown,
+    session
 ) {
     checkmate::assert_int(max_values, lower = 4L)
     checkmate::assert_number(
@@ -2379,51 +2725,261 @@ opendap__fetch <- function(
         stopifnot(inherits(session, "epwshiftr_subset_session"))
         session$validate(workers, timeout)
     }
+    invisible(NULL)
+}
+
+# Keep the public orchestration small by reusing Store writes and source__pool.
+opendap__fetch <- function(
+    files,
+    requests,
+    dest,
+    workers = 4L,
+    resume = TRUE,
+    timeout = 180,
+    retries = 2L,
+    discover = TRUE,
+    network_id = "default",
+    node_workers = 2L,
+    progress = NULL,
+    max_values = DATASET_REQUEST_MAX_VALUES,
+    replica_cooldown = 0,
+    session = NULL,
+    verified_replicas = NULL
+) {
+    opendap__validate_fetch_args(
+        workers = workers,
+        resume = resume,
+        timeout = timeout,
+        retries = retries,
+        discover = discover,
+        network_id = network_id,
+        node_workers = node_workers,
+        max_values = max_values,
+        replica_cooldown = replica_cooldown,
+        session = session
+    )
+    if (is.null(progress)) {
+        progress <- new.env(hash = TRUE, parent = emptyenv())
+    }
+    dest <- store_abs_path(path.expand(dest), getwd())
+    dir.create(
+        file.path(dest, "subsets"),
+        recursive = TRUE,
+        showWarnings = FALSE
+    )
+    state__with_lock(
+        file.path(dest, "manifest.duckdb"),
+        local({
+            store <- opendap__open(dest)
+            on.exit(store$close(), add = TRUE)
+            opendap__fetch_locked(
+                files = files,
+                requests = requests,
+                dest = dest,
+                store = store,
+                workers = workers,
+                resume = resume,
+                timeout = timeout,
+                retries = retries,
+                discover = discover,
+                network_id = network_id,
+                node_workers = node_workers,
+                progress = progress,
+                max_values = max_values,
+                replica_cooldown = replica_cooldown,
+                session = session,
+                verified_replicas = verified_replicas
+            )
+        })
+    )
+}
+
+# Execute subset acquisition under an already-held manifest lock, reusing the
+# open EsgStore across directory-completion phases without lock re-acquisition.
+opendap__fetch_locked <- function(
+    files,
+    requests,
+    dest,
+    store,
+    workers = 4L,
+    resume = TRUE,
+    timeout = 180,
+    retries = 2L,
+    discover = TRUE,
+    network_id = "default",
+    node_workers = 2L,
+    progress = NULL,
+    max_values = DATASET_REQUEST_MAX_VALUES,
+    replica_cooldown = 0,
+    session = NULL,
+    verified_replicas = NULL
+) {
     # With resume=FALSE, a new public invocation ignores earlier coverage.
     # Its own committed block identities survive endpoint retries and
     # directory-completion phases.
     if (is.null(progress)) {
         progress <- new.env(hash = TRUE, parent = emptyenv())
     }
-    dest <- store_abs_path(path.expand(dest), getwd())
-    resolved <- opendap__resolve_directory(files, dest, discover)
+    conn <- store__conn(store)
+    resolved <- if (!is.null(files)) {
+        opendap__resolve_directory(files, dest, discover)
+    } else {
+        list(files = NULL, needed = FALSE, path = NULL)
+    }
     files <- resolved$files
-    candidates <- opendap_recovery__add_replicas(
-        files,
-        opendap__access_plan(files, expand = FALSE),
-        verified_replicas
-    )
+    incoming_replicas <- opendap_recovery__validate_replicas(verified_replicas)
+    if (!is.null(files)) {
+        base_candidates <- opendap__access_plan(files, expand = FALSE)
+        if (!is.null(incoming_replicas)) {
+            opendap_recovery__add_replicas(
+                files,
+                base_candidates,
+                incoming_replicas
+            )
+        }
+        saved_replicas <- opendap__load_verified_replicas(
+            conn,
+            unique(base_candidates$source_key)
+        )
+        effective_replicas <- opendap_recovery__merge_replicas(
+            saved_replicas,
+            incoming_replicas
+        )
+        candidates <- opendap_recovery__add_replicas(
+            files,
+            base_candidates,
+            effective_replicas
+        )
+    } else {
+        base_candidates <- opendap__saved_candidates(conn)
+        checkmate::assert_data_frame(requests, min.rows = 1L)
+        if (!nrow(base_candidates)) {
+            stop(
+                "No subset acquisition state found in this store.",
+                call. = FALSE
+            )
+        }
+        req_selectors <- intersect(
+            c(
+                "source_id",
+                "experiment_id",
+                "member_id",
+                "grid_label",
+                "table_id",
+                "variable_id",
+                "version",
+                "source_key"
+            ),
+            names(requests)
+        )
+        missing_selectors <- setdiff(req_selectors, names(base_candidates))
+        if (length(missing_selectors)) {
+            stop(
+                sprintf(
+                    "Resuming with request selector column(s) (%s) requires `files` or a saved EsgResultFile snapshot.",
+                    paste(missing_selectors, collapse = ", ")
+                ),
+                call. = FALSE
+            )
+        }
+        saved_replicas <- opendap__load_verified_replicas(
+            conn,
+            unique(base_candidates$source_key)
+        )
+        if (!is.null(incoming_replicas)) {
+            if (is.null(saved_replicas)) {
+                stop(
+                    "Verified replica requires an EsgResultFile catalog when not already recorded in the store.",
+                    call. = FALSE
+                )
+            }
+            saved_keys <- paste(
+                saved_replicas$source_key,
+                saved_replicas$url,
+                sep = "\r"
+            )
+            incoming_keys <- paste(
+                incoming_replicas$source_key,
+                incoming_replicas$url,
+                sep = "\r"
+            )
+            if (any(!incoming_keys %in% saved_keys)) {
+                stop(
+                    "Verified replica requires an EsgResultFile catalog when not already recorded in the store.",
+                    call. = FALSE
+                )
+            }
+        }
+        effective_replicas <- opendap_recovery__merge_replicas(
+            saved_replicas,
+            incoming_replicas
+        )
+        candidates <- opendap_recovery__add_replicas(
+            NULL,
+            base_candidates,
+            effective_replicas
+        )
+    }
     links <- opendap__requests(requests, candidates)
-    store <- opendap__open(dest)
-    on.exit(store$close(), add = TRUE)
-    conn <- priv(store)$conn
     opendap__record_content(conn, candidates)
-    opendap_recovery__record_replicas(conn, verified_replicas)
-    directory <- opendap__directory(files$selection())
-    directory_rows <- dataset__set_cols(
-        data.table::data.table(request_id = requests$request_id),
-        directory
-    )
-    # Publish provenance and links together: an interrupted replacement must not
-    # pair a new directory claim with an earlier request's association rows.
-    # Each request retains its originating directory, so a later complete but
-    # unrelated selection cannot erase an earlier request's directory gap.
+    opendap_recovery__record_replicas(conn, effective_replicas)
     tx <- function(table, column, keys, rows) {
         list(table = table, column = column, keys = keys, rows = rows)
     }
-    opendap__replace_rows_tx(
-        conn,
-        list(
-            tx(
-                "subset_directory",
-                "request_id",
-                directory_rows$request_id,
-                directory_rows
+    if (!is.null(files)) {
+        directory <- opendap__directory(files$selection())
+        directory_rows <- dataset__set_cols(
+            data.table::data.table(request_id = requests$request_id),
+            directory
+        )
+        # Publish provenance and links together: an interrupted replacement must not
+        # pair a new directory claim with an earlier request's association rows.
+        # Each request retains its originating directory, so a later complete but
+        # unrelated selection cannot erase an earlier request's directory gap.
+        store_catalog__replace_rows_tx(
+            conn,
+            list(
+                tx(
+                    "subset_directory",
+                    "request_id",
+                    directory_rows$request_id,
+                    directory_rows
+                ),
+                tx(
+                    "subset_links",
+                    "request_id",
+                    requests$request_id,
+                    unique(links)
+                )
             ),
-            tx("subset_links", "request_id", requests$request_id, unique(links))
-        ),
-        store = store
-    )
+            store = store
+        )
+    } else {
+        saved_dir <- opendap__saved_directory(conn, requests$request_id)
+        directory <- list(
+            source_count = NA_integer_,
+            source_num_found = NA_integer_,
+            directory_complete = if (
+                nrow(saved_dir) && !anyNA(saved_dir$directory_complete)
+            ) {
+                all(saved_dir$directory_complete)
+            } else {
+                NA
+            }
+        )
+        store_catalog__replace_rows_tx(
+            conn,
+            list(
+                tx(
+                    "subset_links",
+                    "request_id",
+                    requests$request_id,
+                    unique(links)
+                )
+            ),
+            store = store
+        )
+    }
     prior_candidates <- opendap__register_candidates(conn, candidates)
     # Preserve the caller's exact selection and configuration independently of
     # mutable case links. Each run has checked provenance, including code identity.
@@ -2438,7 +2994,32 @@ opendap__fetch <- function(
         discover = discover,
         network_id = network_id
     )
-    opendap__record_run(dest, requests, files, candidates, config)
+    run_id <- opendap__save_run(
+        store = store,
+        conn = conn,
+        dest = dest,
+        requests = requests,
+        files = files,
+        candidates = candidates,
+        config = config,
+        directory_complete = directory$directory_complete
+    )
+    run_finalized <- FALSE
+    on.exit(
+        if (!run_finalized && ddb_is_valid(conn)) {
+            try(
+                opendap__update_run_status(
+                    conn,
+                    run_id,
+                    "failed",
+                    FALSE,
+                    directory$directory_complete
+                ),
+                silent = TRUE
+            )
+        },
+        add = TRUE
+    )
     ctx <- list2env(
         c(
             config,
@@ -2450,7 +3031,7 @@ opendap__fetch <- function(
                 candidates = candidates,
                 files = files,
                 progress = progress,
-                verified_replicas = verified_replicas,
+                verified_replicas = effective_replicas,
                 history = NULL,
                 history_dirty = TRUE,
                 history_revision = 0L,
@@ -2480,7 +3061,7 @@ opendap__fetch <- function(
     keys <- unique(links$source_key[!is.na(links$source_key)])
     # Save the source-local caller policy so closed-writer inspection can
     # compute eligibility from durable observations instead of parsing errors.
-    opendap__replace_rows_tx(
+    store_catalog__replace_rows_tx(
         conn,
         list(tx(
             "subset_controls",
@@ -2519,21 +3100,30 @@ opendap__fetch <- function(
         completed <- opendap__completed_files(pool_out$directory_result, files)
         if (!is.null(completed)) {
             store__extract_cache_write(resolved$path, pool_out$directory_result)
-            store$close()
-            # Reuse the same acquisition implementation for newly found sources.
-            # Carry only this invocation's durable block identities across phases;
-            # an attempted source never authorizes reuse of its earlier cache.
-            return(opendap__fetch(
-                completed,
-                requests,
-                dest,
-                workers,
-                resume,
-                timeout,
-                retries,
-                discover,
-                network_id,
-                node_workers,
+            opendap__update_run_status(
+                conn,
+                run_id,
+                "superseded",
+                FALSE,
+                directory$directory_complete
+            )
+            run_finalized <- TRUE
+            # Reuse the same acquisition implementation and held lock for newly
+            # found sources. Carry only this invocation's durable block
+            # identities across phases; an attempted source never authorizes
+            # reuse of its earlier cache.
+            return(opendap__fetch_locked(
+                files = completed,
+                requests = requests,
+                dest = dest,
+                store = store,
+                workers = workers,
+                resume = resume,
+                timeout = timeout,
+                retries = retries,
+                discover = discover,
+                network_id = network_id,
+                node_workers = node_workers,
                 progress = progress,
                 max_values = max_values,
                 replica_cooldown = replica_cooldown,
@@ -2542,14 +3132,180 @@ opendap__fetch <- function(
             ))
         }
     }
+    complete_flag <- all(vapply(states, function(s) s$complete, logical(1L))) &&
+        !anyNA(links$source_key)
+    opendap__update_run_status(
+        conn,
+        run_id,
+        if (complete_flag) "complete" else "incomplete",
+        complete_flag,
+        directory$directory_complete
+    )
+    run_finalized <- TRUE
     list(
         dest = dest,
         jobs = ddb_read_table(conn, "subset_jobs"),
         unmatched_requests = links[is.na(links$source_key)],
         directory_complete = directory$directory_complete,
-        complete = all(vapply(states, function(s) s$complete, logical(1L))) &&
-            !anyNA(links$source_key)
+        complete = complete_flag
     )
+}
+
+# Resume an interrupted or partial OPeNDAP subset acquisition from an open
+# EsgStore using persisted subset_runs inputs or imported subset catalog tables.
+opendap__resume_store <- function(
+    store,
+    files = NULL,
+    requests = NULL,
+    workers = NULL,
+    resume = TRUE,
+    timeout = NULL,
+    retries = NULL,
+    discover = NULL,
+    network_id = NULL,
+    node_workers = NULL,
+    max_values = NULL,
+    replica_cooldown = NULL,
+    verified_replicas = NULL,
+    session = NULL
+) {
+    checkmate::assert_r6(store, "EsgStore")
+    checkmate::assert_flag(resume)
+    if (!is.null(files) && !inherits(files, "EsgResultFile")) {
+        stop("`files` must be an EsgResultFile object.", call. = FALSE)
+    }
+    discover_arg <- discover
+    store__with_store_lock(store, {
+        dest <- store$path
+        conn <- opendap__adopt_pending(store, dest)
+        latest_run <- data.table::as.data.table(ddb_query(
+            conn,
+            "SELECT * FROM subset_runs ORDER BY observed_at DESC, rowid DESC LIMIT 1"
+        ))
+        saved_cfg <- list()
+        if (
+            nrow(latest_run) == 1L &&
+                !is.na(latest_run$config_json[[1L]]) &&
+                nzchar(latest_run$config_json[[1L]])
+        ) {
+            saved_cfg <- jsonlite::fromJSON(
+                latest_run$config_json[[1L]],
+                simplifyVector = TRUE
+            )
+        }
+        if (
+            is.null(files) &&
+                nrow(latest_run) == 1L &&
+                !is.na(latest_run$files_path[[1L]]) &&
+                nzchar(latest_run$files_path[[1L]])
+        ) {
+            if (
+                is.na(latest_run$files_sha256[[1L]]) ||
+                    !opendap__file_verified(
+                        latest_run$files_path[[1L]],
+                        latest_run$files_sha256[[1L]]
+                    )
+            ) {
+                stop(
+                    sprintf(
+                        "Saved subset File catalog failed checksum verification: '%s'.",
+                        latest_run$files_path[[1L]]
+                    ),
+                    call. = FALSE
+                )
+            }
+            files <- esg_result("file")$load(latest_run$files_path[[1L]])
+        }
+        if (is.null(requests)) {
+            if (
+                nrow(latest_run) == 1L &&
+                    !is.na(latest_run$requests_path[[1L]]) &&
+                    nzchar(latest_run$requests_path[[1L]])
+            ) {
+                if (
+                    !store__extract_cache_available(
+                        latest_run$requests_path[[1L]]
+                    ) ||
+                        !identical(
+                            checksum_file(latest_run$requests_path[[1L]]),
+                            latest_run$requests_sha256[[1L]]
+                        )
+                ) {
+                    stop(
+                        sprintf(
+                            "Saved subset requests failed checksum verification: '%s'.",
+                            latest_run$requests_path[[1L]]
+                        ),
+                        call. = FALSE
+                    )
+                }
+                requests <- readRDS(latest_run$requests_path[[1L]])
+            } else {
+                requests <- opendap__saved_requests(conn)
+            }
+        }
+        pick_cfg <- function(val, name, default) {
+            if (!is.null(val)) {
+                val
+            } else if (!is.null(saved_cfg[[name]])) {
+                saved_cfg[[name]]
+            } else {
+                default
+            }
+        }
+        workers_val <- pick_cfg(workers, "workers", 4L)
+        timeout_val <- pick_cfg(timeout, "timeout", 180)
+        retries_val <- pick_cfg(retries, "retries", 2L)
+        network_val <- pick_cfg(network_id, "network_id", "default")
+        node_workers_val <- pick_cfg(node_workers, "node_workers", 2L)
+        max_values_val <- pick_cfg(
+            max_values,
+            "max_values",
+            DATASET_REQUEST_MAX_VALUES
+        )
+        cooldown_val <- pick_cfg(replica_cooldown, "replica_cooldown", 0)
+        if (is.null(files)) {
+            if (isTRUE(discover_arg)) {
+                stop(
+                    "Replica or directory discovery requires an EsgResultFile catalog.",
+                    call. = FALSE
+                )
+            }
+            discover_val <- FALSE
+        } else {
+            discover_val <- pick_cfg(discover_arg, "discover", TRUE)
+        }
+        opendap__validate_fetch_args(
+            workers = workers_val,
+            resume = resume,
+            timeout = timeout_val,
+            retries = retries_val,
+            discover = discover_val,
+            network_id = network_val,
+            node_workers = node_workers_val,
+            max_values = max_values_val,
+            replica_cooldown = cooldown_val,
+            session = session
+        )
+        opendap__fetch_locked(
+            files = files,
+            requests = requests,
+            dest = dest,
+            store = store,
+            workers = workers_val,
+            resume = resume,
+            timeout = timeout_val,
+            retries = retries_val,
+            discover = discover_val,
+            network_id = network_val,
+            node_workers = node_workers_val,
+            progress = new.env(hash = TRUE, parent = emptyenv()),
+            max_values = max_values_val,
+            replica_cooldown = cooldown_val,
+            session = session,
+            verified_replicas = verified_replicas
+        )
+    })
 }
 
 # Translate package-owned deferred receipts and native errors into retry policy.
@@ -2632,8 +3388,16 @@ opendap__retry_times <- function(conn, keys, now = as.double(Sys.time())) {
     if (!"subset_controls" %in% ddb_list_tables(conn) || !length(keys)) {
         return(out)
     }
-    controls <- opendap__source_rows(conn, "subset_controls", keys)
-    candidates <- opendap__source_rows(conn, "subset_candidates", keys)
+    controls <- store_catalog__subset_source_rows(
+        conn,
+        "subset_controls",
+        keys
+    )
+    candidates <- store_catalog__subset_source_rows(
+        conn,
+        "subset_candidates",
+        keys
+    )
     if (!nrow(controls) || !nrow(candidates)) {
         return(out)
     }
@@ -2714,16 +3478,28 @@ opendap__retry_times <- function(conn, keys, now = as.double(Sys.time())) {
 # acquisition coverage does not certify scientific quality of native missing data.
 opendap__coverage_status <- function(conn, source_key = NULL) {
     # Restrict before materialization and hashing for a closed batch update.
-    links <- opendap__read_table(conn, "subset_links", source_key)
-    jobs <- opendap__read_table(conn, "subset_jobs", source_key)
-    demands <- opendap__read_table(conn, "subset_demands", source_key)
-    membership <- opendap__read_table(conn, "subset_neighborhoods", source_key)
+    links <- store_catalog__subset_read_table(conn, "subset_links", source_key)
+    jobs <- store_catalog__subset_read_table(conn, "subset_jobs", source_key)
+    demands <- store_catalog__subset_read_table(
+        conn,
+        "subset_demands",
+        source_key
+    )
+    membership <- store_catalog__subset_read_table(
+        conn,
+        "subset_neighborhoods",
+        source_key
+    )
     selections <- if ("subset_metadata" %in% ddb_list_tables(conn)) {
-        opendap__read_table(conn, "subset_metadata", source_key)
+        store_catalog__subset_read_table(conn, "subset_metadata", source_key)
     } else {
         data.table::data.table()
     }
-    blocks <- opendap__read_table(conn, "subset_blocks", source_key)
+    blocks <- store_catalog__subset_read_table(
+        conn,
+        "subset_blocks",
+        source_key
+    )
     valid <- vapply(
         seq_len(nrow(blocks)),
         function(i) opendap__block_valid(blocks[i]),
@@ -2744,6 +3520,15 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
         conn,
         unique(stats::na.omit(links$source_key))
     )
+    job_pos <- rep(NA_integer_, nrow(links))
+    link_sk_ok <- collapse::whichNA(links$source_key, invert = TRUE)
+    job_sk_ok <- collapse::whichNA(jobs$source_key, invert = TRUE)
+    if (length(link_sk_ok) && length(job_sk_ok)) {
+        job_pos[link_sk_ok] <- job_sk_ok[collapse::fmatch(
+            links$source_key[link_sk_ok],
+            jobs$source_key[job_sk_ok]
+        )]
+    }
     out <- dataset__set_cols(
         data.table::copy(links),
         c(
@@ -2753,28 +3538,46 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
                 gap_kind = rep(NA_character_, nrow(links)),
                 retryable = rep(TRUE, nrow(links)),
                 retry_after = rep(NA_real_, nrow(links)),
-                job_status = jobs$status[match(
-                    links$source_key,
-                    jobs$source_key
-                )],
-                error = jobs$error[match(links$source_key, jobs$source_key)]
+                job_status = jobs$status[job_pos],
+                error = jobs$error[job_pos]
             )
         )
     )
-    for (id in unique(ids)) {
-        positions <- which(ids == id)
-        row <- out[positions[[1L]]]
-        reason <- opendap__gap_reason(row$error)
+    if (!nrow(out)) {
+        return(out[])
+    }
+
+    n_out <- nrow(out)
+    status_vec <- rep("pending", n_out)
+    gap_vec <- rep(NA_character_, n_out)
+    retry_vec <- rep(TRUE, n_out)
+    retry_after_vec <- rep(NA_real_, n_out)
+
+    id_grp <- collapse::GRP(ids, sort = FALSE)
+    id_pos_list <- collapse::gsplit(
+        seq_len(n_out),
+        id_grp,
+        use.g.names = FALSE
+    )
+    for (positions in id_pos_list) {
+        pos1 <- positions[[1L]]
+        sk <- out$source_key[[pos1]]
+        err <- out$error[[pos1]]
+        jstatus <- out$job_status[[pos1]]
+        reason <- opendap__gap_reason(err)
         if (
-            !is.na(row$source_key) &&
+            !is.na(sk) &&
                 reason$retryable &&
-                is.finite(retry_times[[row$source_key]])
+                is.finite(retry_times[[sk]])
         ) {
             reason$kind <- "deferred"
-            reason$retry_after <- retry_times[[row$source_key]]
+            reason$retry_after <- retry_times[[sk]]
         }
-        facts <- coverage[positions[[1L]]]
-        if (is.na(row$source_key)) {
+        cov_complete <- coverage$complete[[pos1]]
+        cov_axis <- coverage$axis_known[[pos1]]
+        cov_exp <- coverage$expected_native_values[[pos1]]
+        cov_avail <- coverage$available_native_values[[pos1]]
+        if (is.na(sk)) {
             status <- "unmatched"
             reason <- list(
                 kind = "unmatched",
@@ -2782,50 +3585,49 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
                 retry_after = NA_real_
             )
         } else {
-            if (isTRUE(facts$expected_native_values == 0)) {
+            if (isTRUE(cov_exp == 0)) {
                 reason <- list(
                     kind = "empty_selection",
                     retryable = FALSE,
                     retry_after = NA_real_
                 )
             }
-            status <- if (facts$complete) {
+            status <- if (cov_complete) {
                 "complete"
-            } else if (isTRUE(facts$available_native_values > 0)) {
+            } else if (isTRUE(cov_avail > 0)) {
                 "partial"
             } else if (identical(reason$kind, "deferred")) {
                 "deferred"
-            } else if (isTRUE(row$job_status == "failed")) {
+            } else if (isTRUE(jstatus == "failed")) {
                 "failed"
             } else {
                 "pending"
             }
-            if (!facts$axis_known && is.na(reason$kind)) {
+            if (!cov_axis && is.na(reason$kind)) {
                 reason$kind <- "unknown_selection"
             }
         }
-        if (facts$complete) {
+        if (cov_complete) {
             reason <- list(
                 kind = NA_character_,
                 retryable = FALSE,
                 retry_after = NA_real_
             )
         }
-        result <- list(
-            status = status,
-            gap_kind = reason$kind,
-            retryable = reason$retryable,
-            retry_after = reason$retry_after
-        )
-        for (name in names(result)) {
-            data.table::set(
-                out,
-                i = positions,
-                j = name,
-                value = result[[name]]
-            )
-        }
+        status_vec[positions] <- status
+        gap_vec[positions] <- reason$kind
+        retry_vec[positions] <- reason$retryable
+        retry_after_vec[positions] <- reason$retry_after
     }
+    dataset__set_cols(
+        out,
+        list(
+            status = status_vec,
+            gap_kind = gap_vec,
+            retryable = retry_vec,
+            retry_after = retry_after_vec
+        )
+    )
     out[]
 }
 
@@ -2834,10 +3636,26 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
 # read/metadata time or labelled pure waste. Missing historical phases stay NA.
 opendap__timing_status <- function(conn, source_key = NULL) {
     # Phase rows are source-local; unrelated Files are never scanned for a batch.
-    jobs <- opendap__read_table(conn, "subset_jobs", source_key)
-    attempts <- opendap__read_table(conn, "subset_attempts", source_key)
+    jobs <- store_catalog__subset_read_table(conn, "subset_jobs", source_key)
+    if (!nrow(jobs)) {
+        return(data.table::data.table(
+            source_key = character(),
+            recorded_open_seconds = numeric(),
+            recorded_metadata_seconds = numeric(),
+            successful_read_seconds = numeric(),
+            successful_native_values = numeric(),
+            failed_task_seconds = numeric(),
+            failed_tasks = integer()
+        ))
+    }
+
+    attempts <- store_catalog__subset_read_table(
+        conn,
+        "subset_attempts",
+        source_key
+    )
     metadata <- if ("subset_metadata" %in% ddb_list_tables(conn)) {
-        opendap__read_table(conn, "subset_metadata", source_key)
+        store_catalog__subset_read_table(conn, "subset_metadata", source_key)
     } else {
         NULL
     }
@@ -2855,37 +3673,115 @@ opendap__timing_status <- function(conn, source_key = NULL) {
         )
         metadata <- metadata[checked]
     }
-    rows <- vector("list", nrow(jobs))
-    for (i in seq_len(nrow(jobs))) {
-        key <- jobs$source_key[[i]]
-        observed <- attempts[attempts$source_key == key]
-        reads <- observed[observed$success & observed$native_values > 0]
-        failures <- observed[
-            !observed$success & observed$error_kind == "transport"
-        ]
-        selected <- if (!is.null(metadata)) {
-            metadata[metadata$source_key == key]
+
+    keys <- jobs$source_key
+    n_jobs <- length(keys)
+    rec_open <- rep(NA_real_, n_jobs)
+    rec_meta <- rep(NA_real_, n_jobs)
+    if (!is.null(metadata) && nrow(metadata)) {
+        m_ok <- collapse::whichNA(metadata$source_key, invert = TRUE)
+        if (length(m_ok)) {
+            g_m <- collapse::GRP(
+                metadata$source_key[m_ok],
+                sort = FALSE,
+                return.order = FALSE
+            )
+            m_open <- collapse::fsum(
+                as.numeric(metadata$open_seconds[m_ok]),
+                g = g_m,
+                na.rm = FALSE,
+                use.g.names = FALSE
+            )
+            m_meta <- collapse::fsum(
+                as.numeric(metadata$metadata_seconds[m_ok]),
+                g = g_m,
+                na.rm = FALSE,
+                use.g.names = FALSE
+            )
+            m_pos <- collapse::fmatch(keys, g_m$groups[[1L]])
+            has_m <- collapse::whichNA(m_pos, invert = TRUE)
+            if (length(has_m)) {
+                rec_open[has_m] <- m_open[m_pos[has_m]]
+                rec_meta[has_m] <- m_meta[m_pos[has_m]]
+            }
         }
-        has_meta <- !is.null(selected) && nrow(selected)
-        rows[[i]] <- data.frame(
-            source_key = key,
-            recorded_open_seconds = if (has_meta) {
-                sum(selected$open_seconds)
-            } else {
-                NA_real_
-            },
-            recorded_metadata_seconds = if (has_meta) {
-                sum(selected$metadata_seconds)
-            } else {
-                NA_real_
-            },
-            successful_read_seconds = sum(reads$elapsed_seconds),
-            successful_native_values = sum(reads$native_values),
-            failed_task_seconds = sum(failures$elapsed_seconds),
-            failed_tasks = nrow(failures)
-        )
     }
-    data.table::rbindlist(rows)
+
+    read_sec <- numeric(n_jobs)
+    read_val <- numeric(n_jobs)
+    fail_sec <- numeric(n_jobs)
+    fail_cnt <- integer(n_jobs)
+    if (nrow(attempts)) {
+        is_read <- collapse::whichv(
+            !is.na(attempts$source_key) &
+                attempts$success %in% TRUE &
+                !is.na(attempts$native_values) &
+                attempts$native_values > 0,
+            TRUE
+        )
+        if (length(is_read)) {
+            g_r <- collapse::GRP(
+                attempts$source_key[is_read],
+                sort = FALSE,
+                return.order = FALSE
+            )
+            r_sec <- collapse::fsum(
+                as.numeric(attempts$elapsed_seconds[is_read]),
+                g = g_r,
+                na.rm = FALSE,
+                use.g.names = FALSE
+            )
+            r_val <- collapse::fsum(
+                as.numeric(attempts$native_values[is_read]),
+                g = g_r,
+                na.rm = FALSE,
+                use.g.names = FALSE
+            )
+            r_pos <- collapse::fmatch(keys, g_r$groups[[1L]])
+            has_r <- collapse::whichNA(r_pos, invert = TRUE)
+            if (length(has_r)) {
+                read_sec[has_r] <- r_sec[r_pos[has_r]]
+                read_val[has_r] <- r_val[r_pos[has_r]]
+            }
+        }
+
+        is_fail <- collapse::whichv(
+            !is.na(attempts$source_key) &
+                attempts$success %in% FALSE &
+                !is.na(attempts$error_kind) &
+                attempts$error_kind == "transport",
+            TRUE
+        )
+        if (length(is_fail)) {
+            g_f <- collapse::GRP(
+                attempts$source_key[is_fail],
+                sort = FALSE,
+                return.order = FALSE
+            )
+            f_sec <- collapse::fsum(
+                as.numeric(attempts$elapsed_seconds[is_fail]),
+                g = g_f,
+                na.rm = FALSE,
+                use.g.names = FALSE
+            )
+            f_pos <- collapse::fmatch(keys, g_f$groups[[1L]])
+            has_f <- collapse::whichNA(f_pos, invert = TRUE)
+            if (length(has_f)) {
+                fail_sec[has_f] <- f_sec[f_pos[has_f]]
+                fail_cnt[has_f] <- g_f$group.sizes[f_pos[has_f]]
+            }
+        }
+    }
+
+    data.table::data.table(
+        source_key = keys,
+        recorded_open_seconds = rec_open,
+        recorded_metadata_seconds = rec_meta,
+        successful_read_seconds = read_sec,
+        successful_native_values = read_val,
+        failed_task_seconds = fail_sec,
+        failed_tasks = fail_cnt
+    )
 }
 
 #' Inspect saved OPeNDAP subset acquisition

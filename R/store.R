@@ -1,4 +1,7 @@
-STORE_SCHEMA_VERSION <- "2.8.0"
+#' @include data-node-ranking.R state-primitives.R
+NULL
+
+STORE_SCHEMA_VERSION <- STATE_STORE_SCHEMA_VERSION
 STORE_DOWNLOAD_LAYOUT_DEFAULT <- list(
     layout = "flat",
     template = NULL,
@@ -818,13 +821,14 @@ EsgStore <- R6::R6Class(
         #'        enqueuing.
         #' @param session_label Optional download session label.
         #' @param service ESGF URL service used for the download plan.
-        #' @param probe Whether to probe candidate URLs before ranking.
-        #' @param probe_concurrency Maximum concurrent URL probes when
-        #'        `probe = TRUE`. Default comes from the downloader worker count
+        #' @param check Whether to check candidate URLs before ranking.
+        #' @param check_concurrency Maximum concurrent URL checks when
+        #'        `check = TRUE`. Default comes from the downloader worker count
         #'        when `enqueue = TRUE`.
-        #' @param probe_cache_seconds Seconds to reuse fresh data-node probe
-        #'        history before probing a URL again. Default: `3600`.
-        #' @param strategy Candidate ranking strategy.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
+        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
+        #'        or `"stable"`).
         #' @param all,limit,fields Arguments passed to `EsgQuery$collect()`.
         #' @param ... Additional File query filters passed to `EsgQuery$collect()`.
         #'
@@ -840,10 +844,10 @@ EsgStore <- R6::R6Class(
             replica = "auto",
             session_label = NULL,
             service = "HTTPServer",
-            probe = TRUE,
-            probe_concurrency = NULL,
-            probe_cache_seconds = 3600L,
-            strategy = c("fastest", "first", "stable"),
+            check = TRUE,
+            check_concurrency = NULL,
+            check_cache_seconds = 3600L,
+            strategy = DATA_NODE_STRATEGIES,
             all = TRUE,
             limit = FALSE,
             fields = "*",
@@ -861,9 +865,9 @@ EsgStore <- R6::R6Class(
                 replica = replica,
                 session_label = session_label,
                 service = service,
-                probe = probe,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds,
+                check = check,
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds,
                 strategy = strategy,
                 all = all,
                 limit = limit,
@@ -880,11 +884,12 @@ EsgStore <- R6::R6Class(
         #' @param downloader Optional [Downloader] used only for node
         #'        history, network policy, and cooldown policy.
         #' @param replica Replica policy passed to `$download_plan()`.
-        #' @param service,probe,strategy Download plan arguments.
-        #' @param probe_concurrency Maximum concurrent URL probes when
-        #'        `probe = TRUE`. Default comes from `downloader` when supplied.
-        #' @param probe_cache_seconds Seconds to reuse fresh data-node probe
-        #'        history before probing a URL again. Default: `3600`.
+        #' @param service,check,strategy Download plan arguments (`strategy`:
+        #'        `"fastest"`, `"first"`, or `"stable"`).
+        #' @param check_concurrency Maximum concurrent URL checks when
+        #'        `check = TRUE`. Default comes from `downloader` when supplied.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
         #' @param all,limit,fields Arguments passed to `EsgQuery$collect()`.
         #' @param ... Additional File query filters passed to `EsgQuery$collect()`.
         #'
@@ -895,10 +900,10 @@ EsgStore <- R6::R6Class(
             downloader = NULL,
             replica = "auto",
             service = "HTTPServer",
-            probe = TRUE,
-            probe_concurrency = NULL,
-            probe_cache_seconds = 3600L,
-            strategy = c("fastest", "first", "stable"),
+            check = TRUE,
+            check_concurrency = NULL,
+            check_cache_seconds = 3600L,
+            strategy = DATA_NODE_STRATEGIES,
             all = TRUE,
             limit = FALSE,
             fields = "*",
@@ -911,9 +916,9 @@ EsgStore <- R6::R6Class(
                 downloader = downloader,
                 replica = replica,
                 service = service,
-                probe = probe,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds,
+                check = check,
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds,
                 strategy = strategy,
                 all = all,
                 limit = limit,
@@ -940,11 +945,12 @@ EsgStore <- R6::R6Class(
         #'        `Rscript`; `"daemon"` submits the job to a running downloader
         #'        daemon.
         #' @param session_label Optional download session label.
-        #' @param service,probe,strategy Download plan arguments.
-        #' @param probe_concurrency Maximum concurrent URL probes when
-        #'        `probe = TRUE`. Default comes from the downloader worker count.
-        #' @param probe_cache_seconds Seconds to reuse fresh data-node probe
-        #'        history before probing a URL again. Default: `3600`.
+        #' @param service,check,strategy Download plan arguments (`strategy`:
+        #'        `"fastest"`, `"first"`, or `"stable"`).
+        #' @param check_concurrency Maximum concurrent URL checks when
+        #'        `check = TRUE`. Default comes from the downloader worker count.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
         #' @param progress,overwrite,resume Run arguments.
         #' @param all,limit,fields Arguments passed to `EsgQuery$collect()`.
         #' @param ... Additional File query filters passed to `EsgQuery$collect()`.
@@ -963,10 +969,10 @@ EsgStore <- R6::R6Class(
             mode = c("process", "daemon"),
             session_label = NULL,
             service = "HTTPServer",
-            probe = TRUE,
-            probe_concurrency = NULL,
-            probe_cache_seconds = 3600L,
-            strategy = c("fastest", "first", "stable"),
+            check = TRUE,
+            check_concurrency = NULL,
+            check_cache_seconds = 3600L,
+            strategy = DATA_NODE_STRATEGIES,
             progress = TRUE,
             overwrite = FALSE,
             resume = TRUE,
@@ -987,9 +993,9 @@ EsgStore <- R6::R6Class(
                 mode = mode,
                 session_label = session_label,
                 service = service,
-                probe = probe,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds,
+                check = check,
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds,
                 strategy = strategy,
                 progress = progress,
                 overwrite = overwrite,
@@ -1355,12 +1361,13 @@ EsgStore <- R6::R6Class(
         #' @param session_label Optional download session label.
         #' @param service ESGF URL service to download from. Default:
         #'        `"HTTPServer"`.
-        #' @param probe Whether to lightly probe URLs before ranking them.
-        #' @param strategy Candidate ranking strategy.
-        #' @param probe_concurrency Maximum concurrent URL probes when
-        #'        `probe = TRUE`. Default comes from the downloader worker count.
-        #' @param probe_cache_seconds Seconds to reuse fresh data-node probe
-        #'        history before probing a URL again. Default: `3600`.
+        #' @param check Whether to lightly check URLs before ranking them.
+        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
+        #'        or `"stable"`).
+        #' @param check_concurrency Maximum concurrent URL checks when
+        #'        `check = TRUE`. Default comes from the downloader worker count.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
         #' @param progress Whether to show per-file download progress.
         #' @param overwrite Whether to overwrite existing final files.
         #' @param resume Whether to resume interrupted `.part` files.
@@ -1380,10 +1387,10 @@ EsgStore <- R6::R6Class(
             mode = c("process", "daemon"),
             session_label = NULL,
             service = "HTTPServer",
-            probe = TRUE,
-            probe_concurrency = NULL,
-            probe_cache_seconds = 3600L,
-            strategy = c("fastest", "first", "stable"),
+            check = TRUE,
+            check_concurrency = NULL,
+            check_cache_seconds = 3600L,
+            strategy = DATA_NODE_STRATEGIES,
             progress = TRUE,
             overwrite = FALSE,
             resume = TRUE,
@@ -1401,9 +1408,9 @@ EsgStore <- R6::R6Class(
                 mode = mode,
                 session_label = session_label,
                 service = service,
-                probe = probe,
-                probe_concurrency = probe_concurrency,
-                probe_cache_seconds = probe_cache_seconds,
+                check = check,
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds,
                 strategy = strategy,
                 progress = progress,
                 overwrite = overwrite,
@@ -1732,6 +1739,83 @@ EsgStore <- R6::R6Class(
             invisible(self)
         },
         # }}}
+        # resume_subset
+        #' @description
+        #' Resume an interrupted or partial OPeNDAP subset acquisition stored in
+        #' this `EsgStore`. Pending verified block receipts are adopted,
+        #' persisted `subset_verified_replicas` entries are reloaded and checked
+        #' for conflicts, and missing native blocks or directory pages are
+        #' acquired using the stored `subset_runs` inputs (or reconstructed
+        #' from imported `subset_*` catalog tables when no `subset_runs` row
+        #' exists).
+        #'
+        #' @param files Optional [EsgResultFile] catalog overriding the saved
+        #'   run catalog (or supplying one when resuming a store populated via
+        #'   [import_subset_blocks()]).
+        #' @param requests Optional request table overriding the saved run
+        #'   requests (or supplying expanded requests after
+        #'   [import_subset_blocks()]).
+        #' @param workers Optional number of persistent source readers.
+        #'   Defaults to the saved run configuration or `4L`.
+        #' @param resume Reuse locally verified native blocks. Default: `TRUE`.
+        #' @param timeout Optional maximum seconds without saved-block
+        #'   progress. Defaults to the saved run configuration or `180`.
+        #' @param retries Optional number of later rounds after the first
+        #'   candidate round. Defaults to the saved run configuration or `2L`.
+        #' @param discover Optional logical flag controlling replica and
+        #'   directory discovery. Defaults to the saved run configuration when
+        #'   an [EsgResultFile] catalog is available, or `FALSE` when resuming
+        #'   an imported catalog without `files`.
+        #' @param network_id Optional user-defined network identity for local
+        #'   timing history. Defaults to the saved run configuration or
+        #'   `"default"`.
+        #' @param node_workers Optional maximum simultaneous readers for one
+        #'   data node. Defaults to the saved run configuration or `2L`.
+        #' @param max_values Optional maximum native weather values per OPeNDAP
+        #'   request. Defaults to the saved run configuration or `8192L`.
+        #' @param replica_cooldown Optional seconds to defer a failed endpoint,
+        #'   from `0` to `3600`. Defaults to the saved run configuration or `0`.
+        #' @param verified_replicas Optional table of verified alternate
+        #'   endpoints with character columns `source_key`, `url`,
+        #'   `logical_version`, `physical_version`, `tracking_id`, `checksum`
+        #'   (SHA-256), `size`, and `receipt_sha256`.
+        #'
+        #' @return A lightweight acquisition summary list (`dest`, `jobs`,
+        #'   `unmatched_requests`, `directory_complete`, `complete`) matching
+        #'   `EsgResultFile$fetch_subset()`. `complete` reports verified native
+        #'   coverage only, independently of study-specific acceptance rules.
+        # resume_subset {{{
+        resume_subset = function(
+            files = NULL,
+            requests = NULL,
+            workers = NULL,
+            resume = TRUE,
+            timeout = NULL,
+            retries = NULL,
+            discover = NULL,
+            network_id = NULL,
+            node_workers = NULL,
+            max_values = NULL,
+            replica_cooldown = NULL,
+            verified_replicas = NULL
+        ) {
+            opendap__resume_store(
+                store = self,
+                files = files,
+                requests = requests,
+                workers = workers,
+                resume = resume,
+                timeout = timeout,
+                retries = retries,
+                discover = discover,
+                network_id = network_id,
+                node_workers = node_workers,
+                max_values = max_values,
+                replica_cooldown = replica_cooldown,
+                verified_replicas = verified_replicas
+            )
+        },
+        # }}}
         # print
         #' @description
         #' Print a concise summary of the local store.
@@ -1986,27 +2070,32 @@ EsgStore <- R6::R6Class(
         delete_by_key = function(table, key, values) {
             checkmate::assert_string(table)
             checkmate::assert_string(key)
-            values <- unique(as.character(values))
+            values <- collapse::funique(as.character(values), sort = FALSE)
             values <- values[!is.na(values)]
-            if (!length(values)) {
+            n <- length(values)
+            if (!n) {
                 return(invisible(NULL))
             }
 
             q_table <- ddb_ident(private$conn, table)
             q_key <- ddb_ident(private$conn, key)
-            q_values <- paste(
-                ddb_literal(private$conn, values),
-                collapse = ", "
-            )
-            ddb_exec(
-                private$conn,
-                sprintf(
-                    "DELETE FROM %s WHERE %s IN (%s)",
-                    q_table,
-                    q_key,
-                    q_values
+            chunk_size <- 2000L
+            for (start in seq.int(1L, n, by = chunk_size)) {
+                end <- min(start + chunk_size - 1L, n)
+                q_values <- paste(
+                    ddb_literal(private$conn, values[start:end]),
+                    collapse = ", "
                 )
-            )
+                ddb_exec(
+                    private$conn,
+                    sprintf(
+                        "DELETE FROM %s WHERE %s IN (%s)",
+                        q_table,
+                        q_key,
+                        q_values
+                    )
+                )
+            }
             invisible(NULL)
         },
         # }}}
@@ -2032,8 +2121,20 @@ EsgStore <- R6::R6Class(
         },
         # }}}
         # catalog_download_plan {{{
-        catalog_download_plan = function(query_id = NULL) {
-            store_download__catalog_plan(self, private, query_id = query_id)
+        catalog_download_plan = function(
+            query_id = NULL,
+            node_stats = NULL,
+            strategy = DATA_NODE_STRATEGIES,
+            node_policy = NULL
+        ) {
+            store_download__catalog_plan(
+                self,
+                private,
+                query_id = query_id,
+                node_stats = node_stats,
+                strategy = strategy,
+                node_policy = node_policy
+            )
         },
         # }}}
         # decorate_download_plan {{{
@@ -2188,78 +2289,239 @@ store__result_type <- function(files) {
 }
 # }}}
 
+# Resolve the private environment of an EsgStore strictly inside R/store.R.
+# store__private {{{
+store__private <- function(store) {
+    checkmate::assert_r6(store, "EsgStore")
+    store$.__enclos_env__[["private"]]
+}
+# }}}
+
+# Ensure an EsgStore handle has an open DuckDB manifest connection.
+# store__check_open {{{
+store__check_open <- function(store) {
+    store__private(store)$check_open()
+}
+# }}}
+
+# Return the active DuckDB connection for an open EsgStore.
+# store__conn {{{
+store__conn <- function(store) {
+    private <- store__private(store)
+    private$check_open()
+    private$conn
+}
+# }}}
+
+# Evaluate an expression while holding the manifest file lock of an open store.
+# store__with_store_lock {{{
+store__with_store_lock <- function(store, expr) {
+    store__private(store)$with_store_lock(expr)
+}
+# }}}
+
+# Read a manifest table from an open EsgStore as a data.table.
+# store__read_table {{{
+store__read_table <- function(store, table) {
+    private <- store__private(store)
+    private$check_open()
+    private$read_table(table)
+}
+# }}}
+
+# Replace keyed rows in a manifest table of an open EsgStore.
+# store__replace_rows {{{
+store__replace_rows <- function(store, table, rows, key) {
+    private <- store__private(store)
+    private$check_open()
+    private$replace_rows(table, rows, key)
+}
+# }}}
+
+# Append rows to a manifest table of an open EsgStore.
+# store__append_rows {{{
+store__append_rows <- function(store, table, rows) {
+    private <- store__private(store)
+    private$check_open()
+    private$append_rows(table, rows)
+}
+# }}}
+
+# Append only rows whose key values do not already exist in the manifest table.
+# store__append_new_rows {{{
+store__append_new_rows <- function(store, table, rows, key) {
+    private <- store__private(store)
+    private$check_open()
+    private$append_new_rows(table, rows, key)
+}
+# }}}
+
+# Delete rows matching a set of key values from a manifest table.
+# store__delete_by_key {{{
+store__delete_by_key <- function(store, table, key, values) {
+    private <- store__private(store)
+    private$check_open()
+    private$delete_by_key(table, key, values)
+}
+# }}}
+
+# Write extraction output partitions through an open EsgStore.
+# store__write_extract_partitions {{{
+store__write_extract_partitions <- function(
+    store,
+    dt,
+    plan,
+    file,
+    overwrite = FALSE,
+    project = "CMIP6",
+    source_lineage = NULL
+) {
+    private <- store__private(store)
+    private$check_open()
+    private$write_extract_partitions(
+        dt,
+        plan,
+        file,
+        overwrite = overwrite,
+        project = project,
+        source_lineage = source_lineage
+    )
+}
+# }}}
+
+# Synchronize a tracked file download record and artifact into an open EsgStore.
+# store__sync_tracked_file_download {{{
+store__sync_tracked_file_download <- function(
+    store,
+    file_key,
+    local_path,
+    artifact_id
+) {
+    private <- store__private(store)
+    private$check_open()
+    private$sync_tracked_file_download(
+        file_key = file_key,
+        local_path = local_path,
+        artifact_id = artifact_id
+    )
+}
+# }}}
+
+# Write a Parquet file using an open EsgStore's DuckDB Parquet writer hook.
+# store__write_parquet {{{
+store__write_parquet <- function(store, dt, path, overwrite = FALSE) {
+    private <- store__private(store)
+    private$check_open()
+    private$write_parquet(dt, path, overwrite = overwrite)
+}
+# }}}
+
+# Return the download directory paths configured for an EsgStore.
+# store__download_paths {{{
+store__download_paths <- function(store) {
+    if (!inherits(store, "EsgStore")) {
+        cli::cli_abort("Cannot resolve store downloader paths.")
+    }
+    private <- store__private(store)
+    if (
+        is.null(private) ||
+            is.null(private$download_dir) ||
+            is.null(private$tmp_download_dir)
+    ) {
+        cli::cli_abort("Cannot resolve store downloader paths.")
+    }
+    list(
+        dest = private$download_dir,
+        temp = private$tmp_download_dir,
+        manifest = file.path(
+            private$download_dir,
+            "_downloader",
+            "manifest.duckdb"
+        )
+    )
+}
+# }}}
+
+# Expose a narrow capability surface for sibling modules without returning the
+# raw R6 private environment.
+# store__interface {{{
+store__interface <- function(store) {
+    private <- store__private(store)
+    private$check_open()
+    list(
+        conn = private$conn,
+        check_open = function() store__check_open(store),
+        with_store_lock = private$with_store_lock,
+        read_table = function(table) {
+            store__read_table(store, table)
+        },
+        replace_rows = function(table, rows, key) {
+            store__replace_rows(store, table, rows, key)
+        },
+        append_rows = function(table, rows) {
+            store__append_rows(store, table, rows)
+        },
+        append_new_rows = function(table, rows, key) {
+            store__append_new_rows(store, table, rows, key)
+        },
+        delete_by_key = function(table, key, values) {
+            store__delete_by_key(store, table, key, values)
+        },
+        write_extract_partitions = function(
+            dt,
+            plan,
+            file,
+            overwrite = FALSE,
+            project = "CMIP6",
+            source_lineage = NULL
+        ) {
+            store__write_extract_partitions(
+                store,
+                dt = dt,
+                plan = plan,
+                file = file,
+                overwrite = overwrite,
+                project = project,
+                source_lineage = source_lineage
+            )
+        }
+    )
+}
+# }}}
+
 # store__now {{{
 store__now <- function() {
-    as.POSIXct(Sys.time(), tz = "UTC")
+    state__now_utc()
 }
 # }}}
 
 # store__hash {{{
 store__hash <- function(...) {
-    text <- paste(
-        vapply(list(...), store__hash_piece, character(1L)),
-        collapse = "\n"
-    )
-    checksum_bytes(charToRaw(text), "sha256")
-}
-# }}}
-
-# store__hash_piece {{{
-store__hash_piece <- function(x) {
-    if (is.null(x)) {
-        return("<NULL>")
-    }
-
-    x <- unlist(x, recursive = TRUE, use.names = FALSE)
-    x <- as.character(x)
-    x[is.na(x)] <- "<NA>"
-    paste(x, collapse = "\r")
+    state__hash(...)
 }
 # }}}
 
 # store__chr1 {{{
 store__chr1 <- function(x) {
-    if (!length(x)) {
-        return(NA_character_)
-    }
-
-    value <- x[[1L]]
-    if (!length(value) || is.na(value[[1L]])) {
-        return(NA_character_)
-    }
-
-    as.character(value[[1L]])
+    state__chr1(x)
 }
 # }}}
 
 # store__chr {{{
 store__chr <- function(x) {
-    if (is.null(x)) {
-        return(character())
-    }
-    x <- as.character(x)
-    x[is.na(x)] <- NA_character_
-    x
+    state__chr(x)
 }
 # }}}
 
 # store__flag {{{
 store__flag <- function(x) {
-    if (!length(x) || is.na(x[[1L]])) {
-        return(FALSE)
-    }
-
-    isTRUE(as.logical(x[[1L]]))
+    state__flag(x)
 }
 # }}}
 
 # store__pluck {{{
 store__pluck <- function(x, name) {
-    if (is.null(x) || !is.list(x) || !name %in% names(x)) {
-        return(NA_character_)
-    }
-
-    x[[name]]
+    state__pluck(x, name)
 }
 # }}}
 
@@ -2324,16 +2586,6 @@ store__col <- function(dt, name, n = nrow(dt)) {
 }
 # }}}
 
-# store__cell {{{
-store__cell <- function(dt, name, i) {
-    if (!name %in% names(dt)) {
-        return(NA_character_)
-    }
-
-    store__chr1(dt[[name]][[i]])
-}
-# }}}
-
 # store__lgl {{{
 store__lgl <- function(x) {
     if (is.null(x)) {
@@ -2365,10 +2617,18 @@ store__version_rank <- function(x) {
 
 # store__match_chr {{{
 store__match_chr <- function(values, keys) {
-    if (!length(values)) {
+    nm <- names(values)
+    if (!length(values) || is.null(nm)) {
         return(rep(NA_character_, length(keys)))
     }
-    out <- unname(values[as.character(keys)])
+    k_chr <- as.character(keys)
+    idx <- rep(NA_integer_, length(k_chr))
+    k_ok <- collapse::whichNA(k_chr, invert = TRUE)
+    nm_ok <- collapse::whichNA(nm, invert = TRUE)
+    if (length(k_ok) && length(nm_ok)) {
+        idx[k_ok] <- nm_ok[collapse::fmatch(k_chr[k_ok], nm[nm_ok])]
+    }
+    out <- unname(values[idx])
     out[is.na(out)] <- NA_character_
     as.character(out)
 }
@@ -2376,10 +2636,18 @@ store__match_chr <- function(values, keys) {
 
 # store__match_time {{{
 store__match_time <- function(values, keys, default) {
-    if (!length(values)) {
+    nm <- names(values)
+    if (!length(values) || is.null(nm)) {
         return(rep(default, length(keys)))
     }
-    out <- unname(values[as.character(keys)])
+    k_chr <- as.character(keys)
+    idx <- rep(NA_integer_, length(k_chr))
+    k_ok <- collapse::whichNA(k_chr, invert = TRUE)
+    nm_ok <- collapse::whichNA(nm, invert = TRUE)
+    if (length(k_ok) && length(nm_ok)) {
+        idx[k_ok] <- nm_ok[collapse::fmatch(k_chr[k_ok], nm[nm_ok])]
+    }
+    out <- unname(values[idx])
     out[is.na(out)] <- default
     out
 }
@@ -2443,86 +2711,116 @@ store__file_table <- function(files) {
 # with the filename so separate native time slices cannot share one store key.
 # store__file_keys {{{
 store__file_keys <- function(dt) {
-    if (!nrow(dt)) {
+    n <- nrow(dt)
+    if (!n) {
         return(character())
     }
 
-    vapply(
-        seq_len(nrow(dt)),
-        function(i) {
-            master_id <- store__cell(dt, "master_id", i)
-            dataset_id <- store__cell(dt, "dataset_id", i)
-            dataset_master <- sub(
-                "\\.v[0-9]+$",
-                "",
-                sub("\\|.*$", "", dataset_id)
+    master_id <- store__col(dt, "master_id", n)
+    dataset_id <- store__col(dt, "dataset_id", n)
+    filename_raw <- store__col(dt, "filename", n)
+    title <- store__col(dt, "title", n)
+    tracking_id <- store__col(dt, "tracking_id", n)
+    checksum <- store__col(dt, "checksum", n)
+    size <- store__col(dt, "size", n)
+    id <- store__col(dt, "id", n)
+    esgf_id <- store__col(dt, "esgf_id", n)
+    file_key <- store__col(dt, "file_key", n)
+
+    # Some ESGF bridges return the dataset's master_id on every File record.
+    # Qualify with filename (or title fallback) only in that case; checksum tier
+    # below retains raw filename without title fallback.
+    dataset_master <- sub("\\.v[0-9]+$", "", sub("\\|.*$", "", dataset_id))
+    needs_qual <- !is.na(master_id) &
+        nzchar(master_id) &
+        !is.na(dataset_master) &
+        master_id == dataset_master
+    if (any(needs_qual)) {
+        q_idx <- collapse::whichv(needs_qual, TRUE)
+        q_fn <- filename_raw[q_idx]
+        q_title <- title[q_idx]
+        qual_name <- data.table::fifelse(
+            !is.na(q_fn) & nzchar(q_fn),
+            q_fn,
+            q_title
+        )
+        master_id[q_idx] <- data.table::fifelse(
+            !is.na(qual_name) & nzchar(qual_name),
+            paste0(master_id[q_idx], ".", qual_name),
+            NA_character_
+        )
+    }
+
+    out <- rep(NA_character_, n)
+    m1 <- collapse::whichv(!is.na(master_id) & nzchar(master_id), TRUE)
+    if (length(m1)) {
+        out[m1] <- paste0("master:", master_id[m1])
+    }
+
+    rem <- collapse::whichNA(out)
+    if (length(rem)) {
+        m2 <- rem[!is.na(tracking_id[rem]) & nzchar(tracking_id[rem])]
+        if (length(m2)) {
+            out[m2] <- paste0("tracking:", tracking_id[m2])
+        }
+    }
+
+    rem <- collapse::whichNA(out)
+    if (length(rem)) {
+        m3 <- rem[
+            !is.na(checksum[rem]) &
+                nzchar(checksum[rem]) &
+                !is.na(filename_raw[rem]) &
+                nzchar(filename_raw[rem])
+        ]
+        if (length(m3)) {
+            out[m3] <- paste(
+                "checksum",
+                checksum[m3],
+                size[m3],
+                filename_raw[m3],
+                sep = ":"
             )
-            if (
-                !is.na(master_id) &&
-                    nzchar(master_id) &&
-                    identical(master_id, dataset_master)
-            ) {
-                # Some ESGF bridges return the dataset's master_id on every
-                # File record. Keep the raw metadata, but restore file scope
-                # for storage. Without a filename, use the existing fallbacks.
-                filename <- store__cell(dt, "filename", i)
-                if (is.na(filename) || !nzchar(filename)) {
-                    filename <- store__cell(dt, "title", i)
-                }
-                master_id <- if (!is.na(filename) && nzchar(filename)) {
-                    paste0(master_id, ".", filename)
-                } else {
-                    NA_character_
-                }
-            }
-            if (!is.na(master_id) && nzchar(master_id)) {
-                return(paste0("master:", master_id))
-            }
+        }
+    }
 
-            tracking_id <- store__cell(dt, "tracking_id", i)
-            if (!is.na(tracking_id) && nzchar(tracking_id)) {
-                return(paste0("tracking:", tracking_id))
-            }
+    rem <- collapse::whichNA(out)
+    if (length(rem)) {
+        id_val <- data.table::fifelse(
+            !is.na(id[rem]) & nzchar(id[rem]),
+            id[rem],
+            esgf_id[rem]
+        )
+        ok4 <- !is.na(id_val) & nzchar(id_val)
+        if (any(ok4)) {
+            out[rem[ok4]] <- paste0("id:", id_val[ok4])
+        }
+    }
 
-            checksum <- store__cell(dt, "checksum", i)
-            size <- store__cell(dt, "size", i)
-            filename <- store__cell(dt, "filename", i)
-            if (
-                !is.na(checksum) &&
-                    nzchar(checksum) &&
-                    !is.na(filename) &&
-                    nzchar(filename)
-            ) {
-                return(paste("checksum", checksum, size, filename, sep = ":"))
-            }
+    rem <- collapse::whichNA(out)
+    if (length(rem)) {
+        m5 <- rem[!is.na(file_key[rem]) & nzchar(file_key[rem])]
+        if (length(m5)) {
+            out[m5] <- paste0("file-key:", file_key[m5])
+        }
+    }
 
-            id <- store__cell(dt, "id", i)
-            if (is.na(id) || !nzchar(id)) {
-                id <- store__cell(dt, "esgf_id", i)
-            }
-            if (!is.na(id) && nzchar(id)) {
-                return(paste0("id:", id))
-            }
-
-            file_key <- store__cell(dt, "file_key", i)
-            if (!is.na(file_key) && nzchar(file_key)) {
-                return(paste0("file-key:", file_key))
-            }
-
-            pieces <- c(
-                store__cell(dt, "url_opendap", i),
-                store__cell(dt, "url_download", i),
-                store__cell(dt, "title", i)
-            )
+    rem <- collapse::whichNA(out)
+    if (length(rem)) {
+        url_opendap <- store__col(dt, "url_opendap", n)
+        url_download <- store__col(dt, "url_download", n)
+        for (i in rem) {
+            pieces <- c(url_opendap[[i]], url_download[[i]], title[[i]])
             if (all(is.na(pieces) | !nzchar(pieces))) {
                 cli::cli_abort(
                     "Cannot create a stable file key because file record {i} has no master ID, tracking ID, checksum, ID, URL, or title."
                 )
             }
-            paste0("fallback:", store__hash(pieces))
-        },
-        character(1L)
-    )
+            out[[i]] <- paste0("fallback:", store__hash(pieces))
+        }
+    }
+
+    out
 }
 # }}}
 
@@ -2563,8 +2861,11 @@ store__logical_file_id <- function(catalog) {
     use_drs <- !is.na(drs) & nzchar(drs)
     identity <- rep(NA_character_, nrow(catalog))
     identity[use_drs] <- paste0("drs:", drs[use_drs])
-    if (any(!use_drs)) {
-        identity[!use_drs] <- store__file_keys(catalog[!use_drs])
+    non_drs <- collapse::whichv(use_drs, FALSE)
+    if (length(non_drs)) {
+        identity[non_drs] <- store__file_keys(
+            collapse::ss(catalog, non_drs, check = FALSE)
+        )
     }
     identity
 }

@@ -1,4 +1,4 @@
-#' @include source-reanalysis.R
+#' @include cds-adapter.R source-reanalysis.R
 NULL
 
 #' Plan independent hourly ERA5 point requests
@@ -417,239 +417,235 @@ shift_download_reanalysis <- function(
     reanalysis_plan__validate(plan)
     settings <- reanalysis_transfer__limits(limits)
     config <- cds__config(require_key = FALSE)
-    # Store only a plain origin/base path; URL credentials, query strings and
-    # fragments are never valid persistent provider identities.
-    if (
-        !grepl("^https?://[^/@?#]+(/[^?#]*)?$", config$url) ||
-            (nzchar(config$key) && grepl(config$key, config$url, fixed = TRUE))
-    ) {
-        cli::cli_abort(
-            "Provider URL must not contain credentials, queries or fragments."
-        )
-    }
+    cds__validate_origin(config)
     dir.create(dir, recursive = TRUE, showWarnings = FALSE)
     dir <- normalizePath(dir, mustWork = TRUE)
-    lock <- file.path(dir, ".transfer-lock")
-    if (!dir.create(lock, showWarnings = FALSE)) {
-        cli::cli_abort(
-            "Transfer directory is locked; verify the recorded owner before recovering it."
-        )
-    }
-    owner <- list(
-        pid = Sys.getpid(),
-        host = Sys.info()[["nodename"]],
-        nonce = basename(tempfile()),
-        started_at = reanalysis_transfer__time()
-    )
-    reanalysis_transfer__write(owner, file.path(lock, "owner.json"))
-    on.exit(
+    state__with_lock(
+        file.path(dir, ".transfer"),
         {
-            current <- tryCatch(
-                jsonlite::read_json(file.path(lock, "owner.json")),
-                error = function(e) NULL
-            )
-            if (identical(current$nonce, owner$nonce)) {
-                unlink(lock, recursive = TRUE)
+            ledger_path <- file.path(dir, "transfer.json")
+            if (file.exists(ledger_path) && !resume) {
+                cli::cli_abort("A transfer ledger already exists.")
             }
-        },
-        add = TRUE
-    )
-    ledger_path <- file.path(dir, "transfer.json")
-    if (file.exists(ledger_path) && !resume) {
-        cli::cli_abort("A transfer ledger already exists.")
-    }
-    if (file.exists(ledger_path)) {
-        ledger <- jsonlite::read_json(ledger_path, simplifyVector = FALSE)
-        if (
-            !identical(ledger$schema_version, 1L) ||
-                !identical(ledger$provider_origin, config$url) ||
-                !identical(
-                    unlist(ledger$request_ids, use.names = FALSE),
-                    plan$requests$request_id
-                ) ||
-                length(ledger$requests) != nrow(plan$requests)
-        ) {
-            cli::cli_abort(
-                "Existing ledger has a different plan, provider or schema."
-            )
-        }
-        # A matching list of IDs is insufficient: each saved request body and
-        # locator must still describe the public plan that the caller supplied.
-        for (i in seq_along(ledger$requests)) {
-            row <- ledger$requests[[i]]
-            identity <- jsonlite::toJSON(
-                list(dataset = row$dataset, request = row$request),
-                auto_unbox = TRUE,
-                digits = NA
-            )
-            if (
-                !identical(row$request_id, plan$requests$request_id[[i]]) ||
-                    !identical(
-                        checksum_bytes(charToRaw(identity)),
-                        row$request_id
-                    ) ||
-                    (!is.null(row$locator) &&
-                        (length(row$locator) != 1L ||
-                            !is.character(row$locator) ||
-                            !grepl("^[A-Za-z0-9_-]+$", row$locator)))
-            ) {
-                cli::cli_abort("Invalid persisted request receipt.")
-            }
-        }
-        for (execution in ledger$executions) {
-            for (name in c(
-                "submissions",
-                "bytes_received",
-                "asset_bytes_written"
-            )) {
+            if (file.exists(ledger_path)) {
+                ledger <- jsonlite::read_json(
+                    ledger_path,
+                    simplifyVector = FALSE
+                )
                 if (
-                    !checkmate::test_number(
-                        execution[[name]],
-                        lower = 0,
-                        finite = TRUE
+                    !identical(ledger$schema_version, 1L) ||
+                        !identical(ledger$provider_origin, config$url) ||
+                        !identical(
+                            unlist(ledger$request_ids, use.names = FALSE),
+                            plan$requests$request_id
+                        ) ||
+                        length(ledger$requests) != nrow(plan$requests)
+                ) {
+                    cli::cli_abort(
+                        "Existing ledger has a different plan, provider or schema."
+                    )
+                }
+                # A matching list of IDs is insufficient: each saved request body and
+                # locator must still describe the public plan that the caller supplied.
+                for (i in seq_along(ledger$requests)) {
+                    row <- ledger$requests[[i]]
+                    identity <- jsonlite::toJSON(
+                        list(dataset = row$dataset, request = row$request),
+                        auto_unbox = TRUE,
+                        digits = NA
+                    )
+                    if (
+                        !identical(
+                            row$request_id,
+                            plan$requests$request_id[[i]]
+                        ) ||
+                            !identical(
+                                checksum_bytes(charToRaw(identity)),
+                                row$request_id
+                            ) ||
+                            (!is.null(row$locator) &&
+                                (length(row$locator) != 1L ||
+                                    !is.character(row$locator) ||
+                                    !grepl(
+                                        "^[A-Za-z0-9_-]+$",
+                                        row$locator
+                                    )))
+                    ) {
+                        cli::cli_abort("Invalid persisted request receipt.")
+                    }
+                }
+                for (execution in ledger$executions) {
+                    for (name in c(
+                        "submissions",
+                        "bytes_received",
+                        "asset_bytes_written"
+                    )) {
+                        if (
+                            !checkmate::test_number(
+                                execution[[name]],
+                                lower = 0,
+                                finite = TRUE
+                            )
+                        ) {
+                            cli::cli_abort("Invalid transfer ledger counters.")
+                        }
+                    }
+                }
+                inherited <- lapply(ledger$limits, function(x) {
+                    if (identical(x, "unlimited")) Inf else x
+                })
+                if (!setequal(names(inherited), names(settings))) {
+                    cli::cli_abort("Invalid persisted limits.")
+                }
+                inherited[names(limits)] <- limits
+                settings <- reanalysis_transfer__limits(inherited)
+            } else {
+                ledger <- list(
+                    schema_version = 1L,
+                    provider_origin = config$url,
+                    request_ids = plan$requests$request_id,
+                    requests = lapply(
+                        seq_len(nrow(plan$requests)),
+                        function(i) {
+                            list(
+                                schema_version = 1L,
+                                request_id = plan$requests$request_id[[i]],
+                                provider_origin = config$url,
+                                updated_at = cds__timestamp(),
+                                dataset = plan$requests$dataset[[i]],
+                                request = plan$requests$request[[i]],
+                                state = "not_submitted",
+                                submission_attempted = FALSE,
+                                locator = NULL,
+                                raw_asset = NULL,
+                                validation = NULL,
+                                attempts = list(),
+                                error = NULL
+                            )
+                        }
+                    ),
+                    executions = list()
+                )
+            }
+            dir.create(file.path(dir, "raw"), showWarnings = FALSE)
+            # The environment owns one invocation's counters; every state/byte update is
+            # published as one atomic ledger replacement before further network work.
+            e <- new.env(parent = emptyenv())
+            e$ledger <- ledger
+            e$path <- ledger_path
+            e$config <- config
+            e$limits <- settings
+            e$ledger$limits <- lapply(settings, function(x) {
+                if (is.infinite(x)) "unlimited" else x
+            })
+            e$prior <- list(
+                submissions = sum(vapply(
+                    ledger$executions,
+                    function(x) x$submissions,
+                    numeric(1)
+                )),
+                bytes_received = sum(vapply(
+                    ledger$executions,
+                    function(x) x$bytes_received,
+                    numeric(1)
+                )),
+                asset_bytes_written = sum(vapply(
+                    ledger$executions,
+                    function(x) x$asset_bytes_written,
+                    numeric(1)
+                ))
+            )
+            e$start <- proc.time()[["elapsed"]]
+            e$run <- length(ledger$executions) + 1L
+            e$execution <- list(
+                started_at = cds__timestamp(),
+                status = "running",
+                submissions = 0,
+                bytes_received = 0,
+                asset_bytes_written = 0,
+                limits = lapply(settings, function(x) {
+                    if (is.infinite(x)) "unlimited" else x
+                })
+            )
+            # No locator can be inferred after a killed POST. Preserve the uncertainty
+            # even if a server might have accepted and completed the request.
+            for (i in seq_along(e$ledger$requests)) {
+                row <- e$ledger$requests[[i]]
+                if (row$state == "submitting") {
+                    row$state <- "ambiguous"
+                }
+                if (
+                    is.null(row$locator) &&
+                        identical(row$submission_attempted, FALSE)
+                ) {
+                    row$state <- "not_submitted"
+                }
+                for (j in seq_along(row$attempts)) {
+                    if (identical(row$attempts[[j]]$outcome, "in_flight")) {
+                        row$attempts[[
+                            j
+                        ]]$outcome <- "interrupted_accounting_lower_bound"
+                        e$ledger$accounting_uncertain <- TRUE
+                    }
+                }
+                e$ledger$requests[[i]] <- row
+            }
+            reanalysis_transfer__save(e)
+            # A historical downloaded state is not evidence that the file is unchanged
+            # now. An early failure must not return later, unvisited cache entries.
+            verified <- rep(FALSE, length(e$ledger$requests))
+            eligible <- if (isTRUE(e$ledger$accounting_uncertain)) {
+                integer()
+            } else {
+                seq_along(e$ledger$requests)
+            }
+            for (i in eligible) {
+                if (
+                    reanalysis_transfer__process_request(
+                        e,
+                        i,
+                        dir,
+                        poll_interval
                     )
                 ) {
-                    cli::cli_abort("Invalid transfer ledger counters.")
+                    verified[[i]] <- TRUE
+                } else {
+                    break
                 }
             }
-        }
-        inherited <- lapply(ledger$limits, function(x) {
-            if (identical(x, "unlimited")) Inf else x
-        })
-        if (!setequal(names(inherited), names(settings))) {
-            cli::cli_abort("Invalid persisted limits.")
-        }
-        inherited[names(limits)] <- limits
-        settings <- reanalysis_transfer__limits(inherited)
-    } else {
-        ledger <- list(
-            schema_version = 1L,
-            provider_origin = config$url,
-            request_ids = plan$requests$request_id,
-            requests = lapply(seq_len(nrow(plan$requests)), function(i) {
-                list(
-                    schema_version = 1L,
-                    request_id = plan$requests$request_id[[i]],
-                    provider_origin = config$url,
-                    updated_at = reanalysis_transfer__time(),
-                    dataset = plan$requests$dataset[[i]],
-                    request = plan$requests$request[[i]],
-                    state = "not_submitted",
-                    submission_attempted = FALSE,
-                    locator = NULL,
-                    raw_asset = NULL,
-                    validation = NULL,
-                    attempts = list(),
-                    error = NULL
+            complete <- verified &
+                vapply(
+                    e$ledger$requests,
+                    function(x) identical(x$state, "downloaded"),
+                    logical(1)
                 )
-            }),
-            executions = list()
-        )
-    }
-    dir.create(file.path(dir, "raw"), showWarnings = FALSE)
-    # The environment owns one invocation's counters; every state/byte update is
-    # published as one atomic ledger replacement before further network work.
-    e <- new.env(parent = emptyenv())
-    e$ledger <- ledger
-    e$path <- ledger_path
-    e$config <- config
-    e$limits <- settings
-    e$ledger$limits <- lapply(settings, function(x) {
-        if (is.infinite(x)) "unlimited" else x
-    })
-    e$prior <- list(
-        submissions = sum(vapply(
-            ledger$executions,
-            function(x) x$submissions,
-            numeric(1)
-        )),
-        bytes_received = sum(vapply(
-            ledger$executions,
-            function(x) x$bytes_received,
-            numeric(1)
-        )),
-        asset_bytes_written = sum(vapply(
-            ledger$executions,
-            function(x) x$asset_bytes_written,
-            numeric(1)
-        ))
-    )
-    e$start <- proc.time()[["elapsed"]]
-    e$run <- length(ledger$executions) + 1L
-    e$execution <- list(
-        started_at = reanalysis_transfer__time(),
-        status = "running",
-        submissions = 0,
-        bytes_received = 0,
-        asset_bytes_written = 0,
-        limits = lapply(settings, function(x) {
-            if (is.infinite(x)) "unlimited" else x
-        })
-    )
-    # No locator can be inferred after a killed POST. Preserve the uncertainty
-    # even if a server might have accepted and completed the request.
-    for (i in seq_along(e$ledger$requests)) {
-        row <- e$ledger$requests[[i]]
-        if (row$state == "submitting") {
-            row$state <- "ambiguous"
-        }
-        if (
-            is.null(row$locator) && identical(row$submission_attempted, FALSE)
-        ) {
-            row$state <- "not_submitted"
-        }
-        for (j in seq_along(row$attempts)) {
-            if (identical(row$attempts[[j]]$outcome, "in_flight")) {
-                row$attempts[[
-                    j
-                ]]$outcome <- "interrupted_accounting_lower_bound"
-                e$ledger$accounting_uncertain <- TRUE
+            e$execution$status <- if (all(complete)) {
+                "downloaded"
+            } else {
+                "incomplete"
             }
-        }
-        e$ledger$requests[[i]] <- row
-    }
-    reanalysis_transfer__save(e)
-    # A historical downloaded state is not evidence that the file is unchanged
-    # now. An early failure must not return later, unvisited cache entries.
-    verified <- rep(FALSE, length(e$ledger$requests))
-    eligible <- if (isTRUE(e$ledger$accounting_uncertain)) {
-        integer()
-    } else {
-        seq_along(e$ledger$requests)
-    }
-    for (i in eligible) {
-        if (reanalysis_transfer__process_request(e, i, dir, poll_interval)) {
-            verified[[i]] <- TRUE
-        } else {
-            break
-        }
-    }
-    complete <- verified &
-        vapply(
-            e$ledger$requests,
-            function(x) identical(x$state, "downloaded"),
-            logical(1)
-        )
-    e$execution$status <- if (all(complete)) "downloaded" else "incomplete"
-    e$execution$finished_at <- reanalysis_transfer__time()
-    reanalysis_transfer__save(e)
-    files <- stats::setNames(character(), character())
-    if (any(complete)) {
-        files <- file.path(
-            dir,
-            "raw",
-            paste0(plan$requests$request_id[complete], ".asset")
-        )
-        names(files) <- plan$requests$request_id[complete]
-    }
-    list(
-        status = e$execution$status,
-        files = files,
-        requests = e$ledger$requests,
-        execution = e$execution,
-        cumulative = e$ledger$cumulative,
-        accounting_uncertain = isTRUE(e$ledger$accounting_uncertain),
-        receipt = ledger_path
+            e$execution$finished_at <- cds__timestamp()
+            reanalysis_transfer__save(e)
+            files <- stats::setNames(character(), character())
+            if (any(complete)) {
+                files <- file.path(
+                    dir,
+                    "raw",
+                    paste0(plan$requests$request_id[complete], ".asset")
+                )
+                names(files) <- plan$requests$request_id[complete]
+            }
+            list(
+                status = e$execution$status,
+                files = files,
+                requests = e$ledger$requests,
+                execution = e$execution,
+                cumulative = e$ledger$cumulative,
+                accounting_uncertain = isTRUE(e$ledger$accounting_uncertain),
+                receipt = ledger_path
+            )
+        },
+        timeout = 0
     )
 }
 # }}}
@@ -676,10 +672,12 @@ reanalysis_transfer__process_request <- function(e, i, dir, poll_interval) {
     }
     if (
         row$state == "ambiguous" ||
-            (is.null(row$locator) && row$state != "not_submitted")
+            (is.null(row$locator) &&
+                !row$state %in% c("not_submitted", "failed"))
     ) {
         return(FALSE)
     }
+    pre_job_rejected <- FALSE
     failure <- tryCatch(
         {
             if (is.null(row$locator)) {
@@ -698,110 +696,74 @@ reanalysis_transfer__process_request <- function(e, i, dir, poll_interval) {
                 e$ledger$requests[[i]]$submission_attempted <- TRUE
                 e$ledger$requests[[i]]$state <- "submitting"
                 reanalysis_transfer__save(e)
-                submit_url <- paste0(
-                    config$url,
-                    "/retrieve/v1/processes/",
+                submitted <- cds__submit(
                     row$dataset,
-                    "/execution"
-                )
-                response <- reanalysis_transfer__http(
-                    e,
-                    i,
-                    "submit",
-                    "POST",
-                    submit_url,
-                    body = list(inputs = row$request),
-                    timeout = settings$wait_timeout
-                )
-                monitor <- cds__absolute_url(
-                    cds__link(response, "monitor"),
-                    submit_url
+                    row$request,
+                    config = config,
+                    timeout = settings$wait_timeout,
+                    http_options = reanalysis_transfer__http_options(
+                        e,
+                        i,
+                        "submit"
+                    )
                 )
                 prefix <- paste0(config$url, "/retrieve/v1/jobs/")
-                id <- substring(monitor, nchar(prefix) + 1L)
                 if (
-                    !startsWith(monitor, prefix) ||
-                        !grepl("^[A-Za-z0-9_-]+$", id)
+                    !startsWith(submitted$monitor_url, prefix) ||
+                        !grepl("^[A-Za-z0-9_-]+$", submitted$request_id)
                 ) {
                     reanalysis_transfer__abort("invalid_locator")
                 }
-                e$ledger$requests[[i]]$locator <- id
+                e$ledger$requests[[i]]$locator <- submitted$request_id
                 e$ledger$requests[[i]]$state <- "submitted"
                 reanalysis_transfer__save(e)
             }
-            job_url <- paste0(
-                config$url,
-                "/retrieve/v1/jobs/",
-                e$ledger$requests[[i]]$locator
-            )
-            wait_start <- proc.time()[["elapsed"]]
-            repeat {
-                remaining <- settings$wait_timeout -
-                    (proc.time()[["elapsed"]] - wait_start)
-                if (remaining <= 0) {
-                    reanalysis_transfer__abort("wait_timeout")
-                }
-                status <- reanalysis_transfer__http(
-                    e,
-                    i,
-                    "poll",
-                    "GET",
-                    job_url,
-                    timeout = remaining
+            job <- list(
+                dataset_id = row$dataset,
+                request_id = e$ledger$requests[[i]]$locator,
+                monitor_url = paste0(
+                    config$url,
+                    "/retrieve/v1/jobs/",
+                    e$ledger$requests[[i]]$locator
                 )
-                if (identical(status$status, "successful")) {
-                    break
-                }
-                if (!status$status %in% c("accepted", "running", "queued")) {
-                    reanalysis_transfer__abort("provider_job_failed")
-                }
-                Sys.sleep(min(
-                    poll_interval,
-                    remaining,
-                    reanalysis_transfer__remaining(e)
-                ))
-            }
-            result_url <- paste0(job_url, "/results")
-            result <- reanalysis_transfer__http(
-                e,
-                i,
-                "result",
-                "GET",
-                result_url,
-                timeout = settings$wait_timeout
             )
-            asset <- result$asset$value
-            url <- cds__absolute_url(asset$href, result_url)
-            if (!grepl("^https?://[^/@?#]+([/?#]|$)", url)) {
-                reanalysis_transfer__abort("invalid_asset_url")
-            }
+            completed <- cds__wait(
+                job,
+                config = config,
+                timeout = settings$wait_timeout,
+                poll_interval = poll_interval,
+                backoff = FALSE,
+                remaining_fn = function() reanalysis_transfer__remaining(e),
+                http_options = reanalysis_transfer__http_options(e, i, "poll")
+            )
+            asset <- cds__result(
+                completed,
+                config = config,
+                timeout = settings$wait_timeout,
+                http_options = reanalysis_transfer__http_options(e, i, "result")
+            )
             e$ledger$requests[[i]]$state <- "downloading"
             reanalysis_transfer__save(e)
             part <- paste0(target, ".part")
-            reanalysis_transfer__http(
-                e,
-                i,
-                "download",
-                "GET",
-                url,
-                target = part,
-                timeout = settings$download_timeout
+            on.exit(
+                if (file.exists(part)) unlink(part, force = TRUE),
+                add = TRUE
             )
-            size <- file.info(part)$size
-            expected <- asset[["file:size"]]
-            if (
-                !is.null(expected) &&
-                    (!is.numeric(expected) ||
-                        length(expected) != 1L ||
-                        !is.finite(expected) ||
-                        size != expected)
-            ) {
-                reanalysis_transfer__abort("asset_size_mismatch")
-            }
-            hash <- checksum_file(part)
-            if (!file.rename(part, target)) {
-                reanalysis_transfer__abort("asset_publish_failed")
-            }
+            cds__download(
+                asset,
+                target,
+                config = config,
+                timeout = settings$download_timeout,
+                extract_zip = FALSE,
+                part_path = part,
+                http_options = reanalysis_transfer__http_options(
+                    e,
+                    i,
+                    "download"
+                )
+            )
+            size <- file.info(target)$size
+            hash <- checksum_file(target)
             e$ledger$requests[[i]]$raw_asset <- list(
                 bytes = size,
                 sha256 = hash
@@ -812,8 +774,21 @@ reanalysis_transfer__process_request <- function(e, i, dir, poll_interval) {
             NULL
         },
         error = function(error) {
+            pre_job_rejected <<- inherits(
+                error,
+                "epwshiftr_cds_license_error"
+            ) ||
+                inherits(error, "epwshiftr_cds_auth_error") ||
+                (inherits(error, "epwshiftr_cds_request_error") &&
+                    !is.null(error$status_code) &&
+                    as.integer(error$status_code) %in%
+                        c(400L, 401L, 403L, 404L, 422L))
             if (inherits(error, "epwshiftr_transfer_error")) {
                 error$code
+            } else if (
+                !is.null(error$code) && nzchar(as.character(error$code))
+            ) {
+                as.character(error$code)
             } else {
                 "transport_failed"
             }
@@ -821,7 +796,10 @@ reanalysis_transfer__process_request <- function(e, i, dir, poll_interval) {
         interrupt = function(error) "interrupted"
     )
     if (!is.null(failure)) {
-        state <- if (e$ledger$requests[[i]]$state == "submitting") {
+        state <- if (
+            e$ledger$requests[[i]]$state == "submitting" &&
+                !isTRUE(pre_job_rejected)
+        ) {
             "ambiguous"
         } else if (grepl("budget|timeout", failure)) {
             "budget_exhausted"
@@ -871,32 +849,10 @@ reanalysis_transfer__limits <- function(limits) {
     defaults
 }
 
-# Record UTC timestamps without inheriting the host's local time zone.
-reanalysis_transfer__time <- function() {
-    format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
-}
-
-# Same-directory temporary writes and rename prevent half-written JSON records.
-reanalysis_transfer__write <- function(value, path) {
-    temp <- tempfile("ledger-", tmpdir = dirname(path))
-    on.exit(unlink(temp), add = TRUE)
-    jsonlite::write_json(
-        value,
-        temp,
-        auto_unbox = TRUE,
-        pretty = TRUE,
-        null = "null",
-        digits = NA
-    )
-    if (!file.rename(temp, path)) {
-        cli::cli_abort("Cannot publish transfer ledger.")
-    }
-}
-
 # Save counters and request state as one atomic snapshot, not separate files.
 reanalysis_transfer__save <- function(e) {
     if (!is.null(e$current)) {
-        e$ledger$requests[[e$current]]$updated_at <- reanalysis_transfer__time()
+        e$ledger$requests[[e$current]]$updated_at <- cds__timestamp()
     }
     e$execution$elapsed_seconds <- proc.time()[["elapsed"]] - e$start
     e$ledger$executions[[e$run]] <- e$execution
@@ -906,7 +862,16 @@ reanalysis_transfer__save <- function(e) {
         asset_bytes_written = e$prior$asset_bytes_written +
             e$execution$asset_bytes_written
     )
-    reanalysis_transfer__write(e$ledger, e$path)
+    state__write_json_atomic(
+        e$ledger,
+        e$path,
+        auto_unbox = TRUE,
+        pretty = TRUE,
+        null = "null",
+        digits = NA,
+        allow_copy = FALSE,
+        error_message = "Cannot publish transfer ledger."
+    )
 }
 
 # A resumed call cannot refill a previously consumed response-byte allowance.
@@ -936,173 +901,69 @@ reanalysis_transfer__remaining <- function(e) {
     remaining
 }
 
-# Stream response bodies directly and persist every observed block. Never trust
-# Content-Length alone, silently discard failed bytes, or retain signed URLs.
-reanalysis_transfer__http <- function(
+# Build streaming observer callbacks so unified cds__http() updates per-attempt
+# transfer.json accounting and cumulative byte budgets atomically.
+reanalysis_transfer__http_options <- function(
     e,
     i,
     phase,
-    method,
-    url,
-    body = NULL,
-    target = NULL,
-    timeout
+    max_bytes = if (identical(phase, "download")) {
+        e$limits$max_file_bytes
+    } else {
+        1024^2
+    }
 ) {
-    timeout <- min(timeout, reanalysis_transfer__remaining(e))
-    reanalysis_transfer__budget(e)
-    # Authenticate and prepare local resources before declaring a network
-    # attempt. Missing credentials or an unwritable target are known preflight
-    # failures, not interrupted transfers with an unknown byte count.
-    handle <- curl::new_handle(
-        timeout_ms = min(.Machine$integer.max, ceiling(timeout * 1000)),
-        connecttimeout_ms = min(30000, ceiling(timeout * 1000)),
-        followlocation = FALSE,
-        customrequest = method,
-        accept_encoding = "identity"
-    )
-    if (startsWith(url, paste0(e$config$url, "/"))) {
-        if (!nzchar(e$config$key)) {
-            reanalysis_transfer__abort("missing_credentials")
-        }
-        curl::handle_setheaders(handle, `PRIVATE-TOKEN` = e$config$key)
-    }
-    if (!is.null(body)) {
-        curl::handle_setheaders(
-            handle,
-            `PRIVATE-TOKEN` = e$config$key,
-            `Content-Type` = "application/json"
-        )
-        curl::handle_setopt(
-            handle,
-            postfields = as.character(jsonlite::toJSON(body, auto_unbox = TRUE))
-        )
-    }
-    con <- if (is.null(target)) {
-        rawConnection(raw(), "wb")
-    } else {
-        file(target, "wb")
-    }
-    on.exit(close(con), add = TRUE)
-    index <- length(e$ledger$requests[[i]]$attempts) + 1L
-    e$ledger$requests[[i]]$attempts[[index]] <- list(
-        phase = phase,
-        started_at = reanalysis_transfer__time(),
-        bytes_received = 0,
-        bytes_written = 0,
-        outcome = "in_flight",
-        execution = e$run
-    )
-    reanalysis_transfer__save(e)
-    code <- NULL
-    timeout_warning <- FALSE
-    received <- 0
-    response <- tryCatch(
-        withCallingHandlers(
-            curl::curl_fetch_stream(
-                url,
-                function(chunk) {
-                    count <- length(chunk)
-                    received <<- received + count
-                    e$execution$bytes_received <- e$execution$bytes_received +
-                        count
-                    e$ledger$requests[[i]]$attempts[[
-                        index
-                    ]]$bytes_received <- received
-                    cap <- if (is.null(target)) {
-                        1024^2
-                    } else {
-                        e$limits$max_file_bytes
-                    }
-                    total <- e$prior$bytes_received + e$execution$bytes_received
-                    if (received > cap || total > e$limits$max_total_bytes) {
-                        code <<- if (total > e$limits$max_total_bytes) {
-                            "total_budget"
-                        } else if (is.null(target)) {
-                            "control_response_budget"
-                        } else {
-                            "file_budget"
-                        }
-                        reanalysis_transfer__save(e)
-                        # curl_fetch_stream ignores callback return values. Raise a
-                        # condition so the connection closes before the next read.
-                        reanalysis_transfer__abort(code)
-                    }
-                    writeBin(chunk, con)
-                    e$ledger$requests[[i]]$attempts[[
-                        index
-                    ]]$bytes_written <- received
-                    if (!is.null(target)) {
-                        e$execution$asset_bytes_written <- e$execution$asset_bytes_written +
-                            count
-                    }
-                    reanalysis_transfer__save(e)
-                    TRUE
-                },
-                handle = handle
-            ),
-            warning = function(warning) {
-                # Connection opening may expose timeout only as a warning followed
-                # by a generic R connection error. Classify it transiently, without
-                # recording messages that may contain credentials or signed URLs.
-                timeout_warning <<- timeout_warning ||
-                    grepl(
-                        "(Operation|Connection|Resolving) timed out|Timeout was reached",
-                        conditionMessage(warning)
-                    )
-                invokeRestart("muffleWarning")
+    attempt_index <- NULL
+    list(
+        max_bytes = max_bytes,
+        remaining_fn = function() reanalysis_transfer__remaining(e),
+        on_start = function() {
+            reanalysis_transfer__budget(e)
+            index <- length(e$ledger$requests[[i]]$attempts) + 1L
+            attempt_index <<- index
+            e$ledger$requests[[i]]$attempts[[index]] <- list(
+                phase = phase,
+                started_at = cds__timestamp(),
+                bytes_received = 0,
+                bytes_written = 0,
+                outcome = "in_flight",
+                execution = e$run
+            )
+            reanalysis_transfer__save(e)
+        },
+        on_receive = function(count, received) {
+            e$execution$bytes_received <- e$execution$bytes_received + count
+            e$ledger$requests[[i]]$attempts[[
+                attempt_index
+            ]]$bytes_received <- received
+            total <- e$prior$bytes_received + e$execution$bytes_received
+            if (total > e$limits$max_total_bytes) {
+                reanalysis_transfer__save(e)
+                reanalysis_transfer__abort("total_budget")
             }
-        ),
-        error = function(error) {
-            if (inherits(error, "epwshiftr_transfer_error")) {
-                code <<- error$code
-            } else if (
-                inherits(error, "curl_error_operation_timedout") ||
-                    timeout_warning
-            ) {
-                code <<- if (
-                    proc.time()[["elapsed"]] - e$start >= e$limits$total_timeout
-                ) {
-                    "total_timeout"
-                } else if (phase == "download") {
-                    "download_timeout"
-                } else {
-                    "wait_timeout"
-                }
+        },
+        on_write = function(count, received) {
+            e$ledger$requests[[i]]$attempts[[
+                attempt_index
+            ]]$bytes_written <- received
+            if (identical(phase, "download")) {
+                e$execution$asset_bytes_written <- e$execution$asset_bytes_written +
+                    count
             }
-            NULL
+            reanalysis_transfer__save(e)
+        },
+        on_finish = function(outcome) {
+            if (!is.null(attempt_index)) {
+                e$ledger$requests[[i]]$attempts[[
+                    attempt_index
+                ]]$outcome <- outcome
+                e$ledger$requests[[i]]$attempts[[
+                    attempt_index
+                ]]$finished_at <- cds__timestamp()
+                reanalysis_transfer__save(e)
+            }
         }
     )
-    if (is.null(response) && is.null(code)) {
-        code <- "transport_failed"
-    }
-    if (
-        !is.null(response) &&
-            (response$status_code < 200L ||
-                response$status_code >= 300L ||
-                (phase == "download" && response$status_code != 200L))
-    ) {
-        code <- paste0("HTTP_", response$status_code)
-    }
-    e$ledger$requests[[i]]$attempts[[index]]$outcome <- if (is.null(code)) {
-        "received"
-    } else {
-        code
-    }
-    e$ledger$requests[[i]]$attempts[[
-        index
-    ]]$finished_at <- reanalysis_transfer__time()
-    reanalysis_transfer__save(e)
-    if (!is.null(code)) {
-        reanalysis_transfer__abort(code)
-    }
-    if (is.null(target)) {
-        jsonlite::fromJSON(
-            rawToChar(rawConnectionValue(con)),
-            simplifyVector = FALSE
-        )
-    } else {
-        invisible(NULL)
-    }
 }
 
 # vim: fdm=marker :

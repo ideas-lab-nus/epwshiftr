@@ -1257,9 +1257,9 @@ shift_spec__plan <- function(
             "session_label",
             "replica",
             "service",
-            "probe",
-            "probe_concurrency",
-            "probe_cache_seconds",
+            "check",
+            "check_concurrency",
+            "check_cache_seconds",
             "strategy",
             "mode"
         )
@@ -1445,7 +1445,7 @@ shift_climate__derive_hurs_climate <- function(
     }
 
     store <- shift_inspect__store(climate)
-    private <- priv(store)
+    store__check_open(store)
     coverage <- store$coverage(plan_id = climate@ids$plan_id)
     coverage <- coverage[complete %in% TRUE]
     if (!nrow(coverage)) {
@@ -1574,7 +1574,7 @@ shift_climate__derive_hurs_climate <- function(
             stringsAsFactors = FALSE
         )
         file_catalog <- data.table::as.data.table(
-            private$read_table("file_catalog")
+            store__read_table(store, "file_catalog")
         )
         file <- file_catalog[
             file_catalog[["file_key"]] == plan$file_key[[1L]]
@@ -1593,15 +1593,22 @@ shift_climate__derive_hurs_climate <- function(
 
         # Write the plan before its result rows so a crash leaves an explicit,
         # resumable incomplete plan instead of an orphaned Parquet artifact.
-        private$replace_rows("extraction_plan", plan, "plan_id")
-        private$delete_by_key("extraction_result", "plan_id", derived_plan_id)
-        results <- private$write_extract_partitions(
+        store__replace_rows(store, "extraction_plan", plan, "plan_id")
+        store__delete_by_key(
+            store,
+            "extraction_result",
+            "plan_id",
+            derived_plan_id
+        )
+        results <- store__write_extract_partitions(
+            store,
             derived,
             data.table::as.data.table(plan),
             file,
             overwrite = overwrite
         )
-        private$replace_rows(
+        store__replace_rows(
+            store,
             "extraction_result",
             as.data.frame(results),
             "result_id"

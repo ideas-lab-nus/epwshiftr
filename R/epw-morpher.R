@@ -34,7 +34,7 @@ epw_morpher <- function(
 
 # morpher__now {{{
 morpher__now <- function() {
-    as.POSIXct(Sys.time(), tz = "UTC")
+    state__now_utc()
 }
 # }}}
 
@@ -96,7 +96,7 @@ morpher__epw_output_root <- function(dir, store_path) {
 
 # morpher__hash {{{
 morpher__hash <- function(...) {
-    store__hash(...)
+    state__hash(...)
 }
 # }}}
 
@@ -133,9 +133,7 @@ morpher__private_store <- function(store) {
     if (!inherits(store, "EsgStore")) {
         cli::cli_abort("`store` must be an {.cls EsgStore} object.")
     }
-    private <- priv(store)
-    private$check_open()
-    private
+    store__interface(store)
 }
 # }}}
 
@@ -413,54 +411,13 @@ morpher__parquet_read_many <- function(
 }
 # }}}
 
-# Persist a morphed member table via the existing store DuckDB connection using
-# zero-copy duckdb_register() and ZSTD-compressed atomic Parquet export.
+# Persist a morphed member table via the store's atomic DuckDB Parquet writer.
 # morpher__parquet_write {{{
 morpher__parquet_write <- function(store, dt, path) {
-    checkmate::assert_data_frame(dt)
-    checkmate::assert_string(path, min.chars = 1L)
-
-    conn <- morpher__private_store(store)$conn
-    path <- normalizePath(path, mustWork = FALSE, winslash = "/")
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-
-    tmp_file <- tempfile(tmpdir = dirname(path), fileext = ".parquet")
-    tmp_table <- sprintf(
-        "tmp_morph_%s",
-        substr(store__hash(path, Sys.time(), stats::runif(1L)), 1L, 16L)
-    )
-    on.exit(
-        {
-            try(
-                duckdb::duckdb_unregister(conn, tmp_table),
-                silent = TRUE
-            )
-            if (file.exists(tmp_file)) {
-                unlink(tmp_file)
-            }
-        },
-        add = TRUE
-    )
-
-    duckdb::duckdb_register(conn, tmp_table, dt)
-    ddb_exec(
-        conn,
-        sprintf(
-            "COPY %s TO %s (FORMAT PARQUET, COMPRESSION ZSTD)",
-            ddb_ident(conn, tmp_table),
-            ddb_literal(conn, tmp_file)
-        )
-    )
-
-    if (file.exists(path)) {
-        unlink(path)
+    if (!inherits(store, "EsgStore")) {
+        cli::cli_abort("`store` must be an {.cls EsgStore} object.")
     }
-    ok <- file.rename(tmp_file, path)
-    if (!isTRUE(ok)) {
-        cli::cli_abort("Failed to write Parquet file {.path {path}}.")
-    }
-
-    invisible(path)
+    store__write_parquet(store, dt = dt, path = path, overwrite = TRUE)
 }
 # }}}
 
@@ -475,7 +432,7 @@ morpher__monthly_long <- function(data, id_cols, value_cols, units_map) {
             next
         }
         value <- collapse::replace_inf(
-            as.numeric(morpher__drop_units(data[[field]])),
+            as.numeric(data[[field]]),
             value = NA_real_
         )
         units <- units_map[[field]]
@@ -1184,17 +1141,41 @@ morpher__convert_factor_values <- function(
             status <- "zero_reference_precip"
         }
     } else if (identical(status, "ok")) {
-        future_value <- convert_step(morpher__convert_value_checked(
-            future_value,
-            future_units,
-            base_units
-        ))
+        future_value <- convert_step(
+            if (is.na(base_units) || !nzchar(base_units)) {
+                physical_units__convert_checked(
+                    future_value,
+                    future_units,
+                    "%",
+                    quantity = "fraction"
+                )
+            } else {
+                physical_units__convert_checked(
+                    future_value,
+                    future_units,
+                    base_units,
+                    step_seconds = 3600
+                )
+            }
+        )
         if (identical(status, "ok") && isTRUE(external_reference)) {
-            reference_value <- convert_step(morpher__convert_value_checked(
-                reference_value,
-                reference_units,
-                base_units
-            ))
+            reference_value <- convert_step(
+                if (is.na(base_units) || !nzchar(base_units)) {
+                    physical_units__convert_checked(
+                        reference_value,
+                        reference_units,
+                        "%",
+                        quantity = "fraction"
+                    )
+                } else {
+                    physical_units__convert_checked(
+                        reference_value,
+                        reference_units,
+                        base_units,
+                        step_seconds = 3600
+                    )
+                }
+            )
         }
     }
     list(
@@ -1574,7 +1555,7 @@ EpwMorpher <- R6::R6Class(
             )
             fields <- intersect(fields, names(data))
             units_map <- stats::setNames(
-                lapply(fields, morpher__default_epw_units),
+                lapply(fields, epw_file_unit),
                 fields
             )
             rows <- morpher__monthly_long(data, character(), fields, units_map)
@@ -2885,7 +2866,7 @@ EpwMorpher <- R6::R6Class(
             if (store_open) {
                 counts <- tryCatch(
                     {
-                        conn <- priv(private$store)$conn
+                        conn <- store__conn(private$store)
                         has_epw <- !is.null(private$epw_id) &&
                             !is.na(private$epw_id) &&
                             nzchar(private$epw_id)
@@ -3153,13 +3134,19 @@ EpwMorpher <- R6::R6Class(
         },
         # }}}
 
+        # Filter climate summary rows for summary_id and optional stat outside
+        # data.table column scope so argument names cannot be shadowed by columns.
         # summary_rows {{{
         summary_rows = function(summary_id, stat = NULL) {
             climate <- morpher__read_table(private$store, "epw_climate_summary")
             target_summary_id <- summary_id
             climate <- climate[climate[["summary_id"]] == target_summary_id]
             if (!is.null(stat)) {
-                climate <- climate[climate[["stat"]] %in% stat]
+                target_stat <- as.character(stat)
+                if (!length(target_stat)) {
+                    return(climate[0L])
+                }
+                climate <- climate[climate[["stat"]] %in% target_stat]
             }
             climate[]
         },
@@ -4340,7 +4327,7 @@ EpwMorpher <- R6::R6Class(
                         base_units <- if (
                             is.na(raw_base_units) || !nzchar(raw_base_units)
                         ) {
-                            morpher__default_epw_units(target_epw_field)
+                            epw_file_unit(target_epw_field)
                         } else {
                             raw_base_units
                         }

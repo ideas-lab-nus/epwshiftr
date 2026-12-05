@@ -20,34 +20,6 @@ source__read_json_or_null <- function(path, simplify = TRUE) {
 }
 # }}}
 
-# Collect a resolved mirai task and normalize worker/transport errors into an R
-# error condition so callers share one error-handling path.
-# source__collect_mirai {{{
-source__collect_mirai <- function(task) {
-    value <- mirai::collect_mirai(task)
-    message <- mirai_error_message(value)
-    if (nzchar(message)) {
-        return(simpleError(message))
-    }
-    value
-}
-# }}}
-
-# Build deterministic single-threaded worker options for source readers.
-# Immediate transfer warnings ride in the serialized option list so static
-# checks see no unevaluated worker globals.
-# source__worker_settings {{{
-source__worker_settings <- function(output = FALSE) {
-    settings <- shift_execution__options()
-    settings$epwshiftr.progress <- FALSE
-    settings$epwshiftr.mirai_workers <- 1L
-    if (isTRUE(output)) {
-        settings$warn <- 1L
-    }
-    settings
-}
-# }}}
-
 # Remove a dispatched job's request-local progress handoff file after completion
 # or confirmed worker retirement so a replacement reader never reuses stale state.
 # source__unlink_progress {{{
@@ -135,121 +107,44 @@ source__pool <- function(
     guard <- function() {
         stopifnot(!closed, Sys.getpid() == owner)
     }
-    # Poll only unresolved bootstrap requests; a native lifecycle stall is also
-    # bounded by the independently owned coordinator supervisor at deployment.
-    await <- function(task) {
-        end <- clock() + 30
-        while (mirai::unresolved(task)) {
-            if (clock() > end) {
-                stop("Source worker bootstrap timed out.")
-            }
-            Sys.sleep(.01)
-        }
-        value <- source__collect_mirai(task)
-        if (inherits(value, "error")) {
-            stop(conditionMessage(value))
-        }
-        value
-    }
-    # Disconnect direct readers so they exit without deserializing the
-    # shutdown message, which can raise R_UnboundValue in the daemon.
-    close_idle <- function(profile) {
-        mirai::daemons(0L, .compute = profile)
-    }
-    # Capture the worker's process identity before loading application code.
+    # Start one direct per-slot reader and bootstrap epwshiftr via the shared
+    # runtime before dispatching source reads to the slot.
     start <- function(i) {
-        profile <- paste0(
-            "epwshiftr-pool-",
-            owner,
-            "-",
-            basename(tempfile()),
-            "-",
-            i
+        connect_timeout <- getOption(
+            "epwshiftr.mirai_connect_timeout",
+            max(30, min(60, timeout))
         )
-        # Native C-library messages bypass R's message handlers. Opt-in mirai
-        # forwarding preserves those diagnostics in the owning process's logs.
-        mirai__start_pool(
-            1L,
+        runtime <- mirai_runtime__open_pool(
+            n = 1L,
             dispatcher = FALSE,
-            .compute = profile,
-            output = output
+            prefix = "epwshiftr-pool",
+            slot = i,
+            bootstrap = TRUE,
+            output = output,
+            timeout = connect_timeout,
+            clock = clock
         )
-        # Until its process identity reaches a slot, this frame owns the profile.
-        # Constructor cleanup can only retire registered slots, so inspection
-        # and bootstrap failures must release this exact profile here.
-        registered <- FALSE
-        on.exit(
-            if (!registered) close_idle(profile),
-            add = TRUE
-        )
-        pid <- await(mirai::mirai(Sys.getpid(), .compute = profile))
-        handle <- ps::ps_handle(pid)
         slots[[i]] <<- list(
-            profile = profile,
-            handle = handle,
-            command = ps::ps_cmdline(handle),
-            parent = ps::ps_ppid(handle),
+            runtime = runtime,
             active = NULL
         )
-        registered <- TRUE
-        libraries <- shift_execution__library_paths()
-        settings <- source__worker_settings(output = output)
-        ready <- await(mirai::mirai(
-            {
-                .libPaths(libraries)
-                loadNamespace("epwshiftr")
-                options(settings)
-                data.table::setDTthreads(1L)
-                TRUE
-            },
-            libraries = libraries,
-            settings = settings,
-            .compute = profile
-        ))
-        stopifnot(isTRUE(ready))
     }
     # A mirai timeout resolves a result but does not prove a native read stopped.
-    # Terminate only this captured process tree and verify exit before key reuse.
+    # Delegate retirement to the shared runtime and confirm exit before key reuse.
     retire <- function(i) {
         slot <- slots[[i]]
-        h <- slot$handle
-        if (is.null(slot$active)) {
-            # Idle readers can exit through their transport. Busy or timed-out
-            # readers still require owned kill before the next source is admitted.
-            close_idle(slot$profile)
-            deadline <- clock() + 5
-            while (ps::ps_is_running(h) && clock() < deadline) {
-                Sys.sleep(.01)
-            }
+        if (is.null(slot)) {
+            return(invisible(NULL))
         }
-        if (ps::ps_is_running(h)) {
-            stopifnot(
-                identical(ps::ps_cmdline(h), slot$command),
-                identical(ps::ps_ppid(h), slot$parent)
-            )
-            children <- ps::ps_children(h, recursive = TRUE)
-            for (child in rev(children)) {
-                if (ps::ps_is_running(child)) ps::ps_kill(child)
-            }
-            ps::ps_kill(h)
-            deadline <- clock() + 5
-            while (
-                any(vapply(
-                    c(children, list(h)),
-                    ps::ps_is_running,
-                    logical(1L)
-                ))
-            ) {
-                if (clock() > deadline) {
-                    stop("Owned source worker did not exit.")
-                }
-                Sys.sleep(.01)
-            }
-        }
+        mirai_runtime__close_pool(
+            slot$runtime,
+            force = !is.null(slot$active),
+            timeout = 5,
+            clock = clock
+        )
         # An active reader cannot publish after confirmed retirement. Its
         # request-local descriptor must not be reused by a replacement reader.
         source__unlink_progress(slot$active$entry$job$http)
-        mirai::daemons(0L, .compute = slot$profile)
         slots[i] <<- list(NULL)
     }
     pool <- new.env(parent = emptyenv())
@@ -401,7 +296,7 @@ source__pool <- function(
                 )
                 start(i)
             } else {
-                value <- source__collect_mirai(active$task)
+                value <- mirai_runtime__collect(active$task)
                 source__unlink_progress(http)
                 slots[[i]]$active <<- NULL
             }
@@ -465,7 +360,7 @@ source__pool <- function(
             task <- mirai::mirai(
                 tryCatch(request$read(request$job), error = base::identity),
                 request = request,
-                .compute = slots[[i]]$profile
+                .compute = slots[[i]]$runtime$profile
             )
             slots[[i]]$active <<- list(
                 entry = entry,
@@ -490,7 +385,7 @@ source__pool <- function(
         guard()
         lapply(slots, function(s) {
             list(
-                pid = ps::ps_pid(s$handle),
+                pid = mirai_runtime__pool_pids(s$runtime)[[1L]],
                 active = !is.null(s$active),
                 source_key = if (is.null(s$active)) {
                     NULL

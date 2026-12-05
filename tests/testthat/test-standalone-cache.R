@@ -1,7 +1,8 @@
 # cache_disk_deterministic / cache_set_seq {{{
 cache_disk_deterministic <- function(dir, ...) {
     cache <- DiskCache$new(dir = dir, ...)
-    priv(cache)$set_count <- 0L
+    cache_priv <- priv(cache)
+    cache_priv$set_count <- 0L
     cache
 }
 

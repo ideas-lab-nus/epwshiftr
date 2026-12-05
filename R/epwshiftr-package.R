@@ -11,7 +11,7 @@
 #' * `epwshiftr.verbose`: If `TRUE`, more detailed message will be printed.
 #'   Default: `FALSE`.
 #' * `epwshiftr.progress`: If `TRUE`, progress bars are shown for long-running
-#'   operations that support them. Default: [interactive()].
+#'   operations that support them. Default: [base::interactive()].
 #' * `epwshiftr.threshold_alpha`: the threshold of the absolute value for alpha,
 #'   i.e. monthly-mean fractional change, when performing morphing operations.
 #'   The default value is set to `3`. If the morphing methods are set
@@ -64,7 +64,6 @@
 
 # package internal environment
 this <- new.env(parent = emptyenv())
-this$index_db <- NULL
 this$dicts <- new.env(parent = emptyenv())
 this$data_max_limit <- 10000L
 

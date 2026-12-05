@@ -1,4 +1,4 @@
-#' @include query-result.R
+#' @include data-node-ranking.R query-result.R
 NULL
 
 # Check source endpoints and reuse their reachability and latency evidence.
@@ -79,7 +79,7 @@ query_result__reach_local <- function(url) {
 
 # query_result__reach_config {{{
 query_result__reach_config <- function(
-    probe = NULL,
+    check = NULL,
     include_level = FALSE,
     default_level = "data_node"
 ) {
@@ -93,27 +93,27 @@ query_result__reach_config <- function(
     if (isTRUE(include_level)) {
         defaults$level <- default_level
     }
-    if (!is.null(probe)) {
-        if (!is.list(probe) || is.data.frame(probe)) {
-            cli::cli_abort("`probe` must be `NULL` or a named list.")
+    if (!is.null(check)) {
+        if (!is.list(check) || is.data.frame(check)) {
+            cli::cli_abort("`check` must be `NULL` or a named list.")
         }
-        if (length(probe)) {
-            names <- names(probe)
+        if (length(check)) {
+            names <- names(check)
             if (is.null(names) || any(!nzchar(names))) {
-                cli::cli_abort("`probe` must be a named list.")
+                cli::cli_abort("`check` must be a named list.")
             }
             unknown <- setdiff(names, names(defaults))
             if (length(unknown)) {
-                cli::cli_abort("Unknown `probe` field{?s}: {.field {unknown}}.")
+                cli::cli_abort("Unknown `check` field{?s}: {.field {unknown}}.")
             }
-            defaults[names] <- probe
+            defaults[names] <- check
         }
     }
 
     query_result__reach_check(
         timeout = defaults$timeout,
         network_policy = defaults$network_policy,
-        probe_concurrency = defaults$concurrency
+        check_concurrency = defaults$concurrency
     )
     checkmate::assert_count(defaults$cache_seconds, positive = FALSE)
     checkmate::assert_count(defaults$cache_failures_seconds, positive = FALSE)
@@ -134,7 +134,7 @@ query_result__reach_config <- function(
 query_result__reach_check <- function(
     timeout = 5,
     network_policy = NULL,
-    probe_concurrency = NULL
+    check_concurrency = NULL
 ) {
     checkmate::assert_number(timeout, lower = 0, finite = TRUE)
     if (timeout <= 0) {
@@ -143,8 +143,8 @@ query_result__reach_check <- function(
     if (!is.null(network_policy)) {
         checkmate::assert_list(network_policy, names = "unique")
     }
-    if (!is.null(probe_concurrency)) {
-        checkmate::assert_count(probe_concurrency, positive = TRUE)
+    if (!is.null(check_concurrency)) {
+        checkmate::assert_count(check_concurrency, positive = TRUE)
     }
 
     invisible(NULL)
@@ -238,7 +238,7 @@ query_result__node_try <- function(url, timeout = 5, network_policy = NULL) {
         reachable = isTRUE(res$ok),
         latency_ms = res$latency_ms,
         error = res$error,
-        probe_url = url
+        check_url = url
     )
 }
 # }}}
@@ -251,14 +251,14 @@ query_result__reach_node_url <- function(
 ) {
     query_result__reach_check(timeout, network_policy)
     if (is.na(url) || !nzchar(url)) {
-        probe <- query_result__reach_missing("Missing URL.")
-        probe$probe_url <- NA_character_
-        return(probe)
+        check <- query_result__reach_missing("Missing URL.")
+        check$check_url <- NA_character_
+        return(check)
     }
     if (!query_result__url_http(url)) {
-        probe <- query_result__reach_missing("Unsupported URL scheme.")
-        probe$probe_url <- url
-        return(probe)
+        check <- query_result__reach_missing("Unsupported URL scheme.")
+        check$check_url <- url
+        return(check)
     }
 
     query_result__node_try(
@@ -432,7 +432,7 @@ query_result__reach_node_urls <- function(
     urls,
     timeout = 5,
     network_policy = NULL,
-    probe_concurrency = 1L
+    check_concurrency = 1L
 ) {
     urls <- unique(urls[!is.na(urls) & nzchar(urls)])
     urls <- urls[query_result__url_http(urls)]
@@ -440,7 +440,7 @@ query_result__reach_node_urls <- function(
         urls = urls,
         timeout = timeout,
         network_policy = network_policy,
-        concurrency = probe_concurrency,
+        concurrency = check_concurrency,
         # Keep data-node response handling independent of HTTP status.
         serial_check = function(url) {
             query_result__reach_node_url(
@@ -455,7 +455,7 @@ query_result__reach_node_urls <- function(
                 reachable = TRUE,
                 latency_ms = (proc.time()[["elapsed"]] - started_at) * 1000,
                 error = NA_character_,
-                probe_url = url
+                check_url = url
             )
         },
         failonerror = FALSE
@@ -508,7 +508,7 @@ query_result__reach_cache_get <- function(
     if (cache__missing(cached)) {
         if (cache__mode() == "offline") {
             cli::cli_abort(
-                "Cache miss in offline mode for reachability probe target {.val {target}}."
+                "Cache miss in offline mode for reachability check target {.val {target}}."
             )
         }
         return(NULL)
@@ -528,7 +528,7 @@ query_result__reach_cache_get <- function(
     }
 
     result <- cached$result
-    result$probe_cached <- TRUE
+    result$check_cached <- TRUE
     result
 }
 # }}}
@@ -558,7 +558,7 @@ query_result__reach_cache_set <- function(
             reachable = as.logical(result$reachable),
             latency_ms = as.numeric(result$latency_ms),
             error = as.character(result$error),
-            probe_url = as.character(result$probe_url)
+            check_url = as.character(result$check_url)
         )
     )
     cache__get()$set(key, value)
@@ -654,7 +654,11 @@ query_result__reach_url <- function(url, timeout = 5, network_policy = NULL) {
 query_result__opendap_dds_url <- function(url) {
     url <- sub("[?#].*$", "", as.character(url))
     url <- sub("\\.html$", "", url, ignore.case = TRUE)
-    ifelse(grepl("\\.dds$", url, ignore.case = TRUE), url, paste0(url, ".dds"))
+    data.table::fifelse(
+        grepl("\\.dds$", url, ignore.case = TRUE),
+        url,
+        paste0(url, ".dds")
+    )
 }
 # }}}
 
@@ -776,7 +780,7 @@ query_result__reach_http_urls <- function(
     urls,
     timeout = 5,
     network_policy = NULL,
-    probe_concurrency = 1L
+    check_concurrency = 1L
 ) {
     urls <- unique(urls[!is.na(urls) & nzchar(urls)])
     urls <- urls[query_result__url_http(urls)]
@@ -784,7 +788,7 @@ query_result__reach_http_urls <- function(
         urls = urls,
         timeout = timeout,
         network_policy = network_policy,
-        concurrency = probe_concurrency,
+        concurrency = check_concurrency,
         # Retain the HEAD-then-Range behavior for failed service URL checks.
         serial_check = function(url) {
             query_result__reach_url(
@@ -826,24 +830,36 @@ query_result__reach_service_urls <- function(
         reachable = rep(NA, length(urls)),
         latency_ms = rep(NA_real_, length(urls)),
         error = rep(NA_character_, length(urls)),
-        probe_cached = rep(FALSE, length(urls))
+        check_cached = rep(FALSE, length(urls))
     )
     if (!length(urls)) {
         return(out)
     }
 
-    unique_urls <- unique(urls)
-    pending <- character()
+    g <- collapse::GRP(urls, sort = FALSE)
+    unique_urls <- g$groups[[1L]]
+    pos_list <- collapse::gsplit(seq_along(urls), g, use.g.names = FALSE)
+    pending <- character(length(unique_urls))
+    n_pending <- 0L
     cache_level <- paste0("url:", toupper(service))
-    for (url in unique_urls) {
+
+    reach_vec <- out$reachable
+    lat_vec <- out$latency_ms
+    err_vec <- out$error
+    chk_cached_vec <- out$check_cached
+
+    for (k in seq_along(unique_urls)) {
+        url <- unique_urls[[k]]
+        rows <- pos_list[[k]]
         if (is.na(url) || !nzchar(url) || !query_result__url_http(url)) {
             result <- query_result__reach_url(
                 url,
                 timeout = timeout,
                 network_policy = network_policy
             )
-            idx <- if (is.na(url)) is.na(out$url) else out$url == url
-            query_result__set_reach_rows(out, idx, result)
+            reach_vec[rows] <- as.logical(result$reachable)
+            lat_vec[rows] <- as.numeric(result$latency_ms)
+            err_vec[rows] <- as.character(result$error)
             next
         }
         cached <- query_result__reach_cache_get(
@@ -855,18 +871,18 @@ query_result__reach_service_urls <- function(
             cache_failures_seconds = cache_failures_seconds
         )
         if (is.null(cached)) {
-            pending <- c(pending, url)
+            n_pending <- n_pending + 1L
+            pending[[n_pending]] <- url
             next
         }
-        query_result__set_reach_rows(
-            out,
-            !is.na(out$url) & out$url == url,
-            cached,
-            list(probe_cached = TRUE)
-        )
+        reach_vec[rows] <- as.logical(cached$reachable)
+        lat_vec[rows] <- as.numeric(cached$latency_ms)
+        err_vec[rows] <- as.character(cached$error)
+        chk_cached_vec[rows] <- TRUE
     }
 
-    if (length(pending)) {
+    if (n_pending > 0L) {
+        pending <- pending[seq_len(n_pending)]
         checked <- if (identical(toupper(service), "OPENDAP")) {
             query_result__check_opendap_urls(
                 pending,
@@ -879,12 +895,15 @@ query_result__reach_service_urls <- function(
                 pending,
                 timeout = timeout,
                 network_policy = network_policy,
-                probe_concurrency = concurrency
+                check_concurrency = concurrency
             )
         }
-        for (url in names(checked)) {
-            result <- checked[[url]]
-            result$probe_url <- url
+        chk_names <- names(checked)
+        hit_k <- collapse::fmatch(chk_names, unique_urls)
+        for (j in seq_along(checked)) {
+            url <- chk_names[[j]]
+            result <- checked[[j]]
+            result$check_url <- url
             query_result__reach_cache_set(
                 cache_level,
                 url,
@@ -894,14 +913,21 @@ query_result__reach_service_urls <- function(
                 cache_seconds = cache_seconds,
                 cache_failures_seconds = cache_failures_seconds
             )
-            query_result__set_reach_rows(
-                out,
-                !is.na(out$url) & out$url == url,
-                result,
-                list(probe_cached = FALSE)
-            )
+            gk <- hit_k[[j]]
+            if (!is.na(gk)) {
+                rows <- pos_list[[gk]]
+                reach_vec[rows] <- as.logical(result$reachable)
+                lat_vec[rows] <- as.numeric(result$latency_ms)
+                err_vec[rows] <- as.character(result$error)
+                chk_cached_vec[rows] <- FALSE
+            }
         }
     }
+
+    data.table::set(out, j = "reachable", value = reach_vec)
+    data.table::set(out, j = "latency_ms", value = lat_vec)
+    data.table::set(out, j = "error", value = err_vec)
+    data.table::set(out, j = "check_cached", value = chk_cached_vec)
     out[]
 }
 # }}}
@@ -911,12 +937,12 @@ query_result__reach_nodes <- function(
     data_node,
     timeout = 5,
     network_policy = NULL,
-    probe_concurrency = 1L,
+    check_concurrency = 1L,
     cache_seconds = 3600L,
     cache_failures_seconds = 0L
 ) {
     checkmate::assert_character(data_node, any.missing = TRUE)
-    query_result__reach_check(timeout, network_policy, probe_concurrency)
+    query_result__reach_check(timeout, network_policy, check_concurrency)
     checkmate::assert_count(cache_seconds, positive = FALSE)
     checkmate::assert_count(cache_failures_seconds, positive = FALSE)
 
@@ -925,23 +951,30 @@ query_result__reach_nodes <- function(
         reachable = rep(NA, length(data_node)),
         latency_ms = rep(NA_real_, length(data_node)),
         error = rep(NA_character_, length(data_node)),
-        probe_url = rep(NA_character_, length(data_node)),
-        probe_cached = rep(FALSE, length(data_node))
+        check_url = rep(NA_character_, length(data_node)),
+        check_cached = rep(FALSE, length(data_node))
     )
     if (!length(data_node)) {
         return(out)
     }
 
-    unique_nodes <- unique(data_node)
-    probes <- vector("list", length(unique_nodes))
-    network_pos <- integer()
+    g_nodes <- collapse::GRP(data_node, sort = FALSE)
+    unique_nodes <- g_nodes$groups[[1L]]
+    node_pos_list <- collapse::gsplit(
+        seq_along(data_node),
+        g_nodes,
+        use.g.names = FALSE
+    )
+    checks <- vector("list", length(unique_nodes))
+    network_pos <- integer(length(unique_nodes))
+    n_net <- 0L
     for (k in seq_along(unique_nodes)) {
         node <- unique_nodes[[k]]
         if (is.na(node) || !nzchar(node)) {
-            probe <- query_result__reach_missing("Missing data node.")
-            probe$probe_url <- NA_character_
-            probe$probe_cached <- FALSE
-            probes[[k]] <- probe
+            check <- query_result__reach_missing("Missing data node.")
+            check$check_url <- NA_character_
+            check$check_cached <- FALSE
+            checks[[k]] <- check
             next
         }
         cached <- query_result__reach_cache_get(
@@ -953,12 +986,14 @@ query_result__reach_nodes <- function(
             cache_failures_seconds = cache_failures_seconds
         )
         if (!is.null(cached)) {
-            probes[[k]] <- cached
+            checks[[k]] <- cached
             next
         }
 
-        network_pos <- c(network_pos, k)
+        n_net <- n_net + 1L
+        network_pos[[n_net]] <- k
     }
+    network_pos <- network_pos[seq_len(n_net)]
 
     if (length(network_pos)) {
         node_values <- unique_nodes[network_pos]
@@ -970,11 +1005,11 @@ query_result__reach_nodes <- function(
             },
             character(1L)
         )
-        first_probes <- query_result__reach_node_urls(
+        first_checks <- query_result__reach_node_urls(
             first_urls,
             timeout = timeout,
             network_policy = network_policy,
-            probe_concurrency = probe_concurrency
+            check_concurrency = check_concurrency
         )
 
         normalize_node_check <- function(check, url) {
@@ -982,14 +1017,14 @@ query_result__reach_nodes <- function(
                 check <- query_result__reach_missing(
                     "Unsupported data node URL scheme."
                 )
-                check$probe_url <- url
+                check$check_url <- url
             }
             check
         }
         format_node_error <- function(check, url) {
             err <- as.character(check$error)
             if (!length(err) || is.na(err[[1L]]) || !nzchar(err[[1L]])) {
-                err <- "Data node probe failed."
+                err <- "Data node check failed."
             }
             sprintf("%s: %s", url, err[[1L]])
         }
@@ -1001,19 +1036,19 @@ query_result__reach_nodes <- function(
             urls <- node_urls[[j]]
             if (!length(urls)) {
                 check <- query_result__reach_missing("Missing data node.")
-                check$probe_url <- NA_character_
-                check$probe_cached <- FALSE
-                probes[[k]] <- check
+                check$check_url <- NA_character_
+                check$check_cached <- FALSE
+                checks[[k]] <- check
                 next
             }
 
             check <- normalize_node_check(
-                first_probes[[first_urls[[j]]]],
+                first_checks[[first_urls[[j]]]],
                 first_urls[[j]]
             )
             if (isTRUE(check$reachable)) {
-                check$probe_cached <- FALSE
-                probes[[k]] <- check
+                check$check_cached <- FALSE
+                checks[[k]] <- check
                 next
             }
 
@@ -1021,8 +1056,8 @@ query_result__reach_nodes <- function(
             if (length(urls) > 1L) {
                 second_pos <- c(second_pos, j)
             } else {
-                check$probe_cached <- FALSE
-                probes[[k]] <- check
+                check$check_cached <- FALSE
+                checks[[k]] <- check
             }
         }
 
@@ -1037,7 +1072,7 @@ query_result__reach_nodes <- function(
                 second_urls,
                 timeout = timeout,
                 network_policy = network_policy,
-                probe_concurrency = probe_concurrency
+                check_concurrency = check_concurrency
             )
             for (j in second_pos) {
                 k <- network_pos[[j]]
@@ -1054,10 +1089,10 @@ query_result__reach_nodes <- function(
                         ),
                         collapse = " | "
                     )
-                    check$probe_url <- node_urls[[j]][[1L]]
+                    check$check_url <- node_urls[[j]][[1L]]
                 }
-                check$probe_cached <- FALSE
-                probes[[k]] <- check
+                check$check_cached <- FALSE
+                checks[[k]] <- check
             }
         }
 
@@ -1067,54 +1102,61 @@ query_result__reach_nodes <- function(
                 unique_nodes[[k]],
                 timeout = timeout,
                 network_policy = network_policy,
-                result = probes[[k]],
+                result = checks[[k]],
                 cache_seconds = cache_seconds,
                 cache_failures_seconds = cache_failures_seconds
             )
         }
     }
 
+    reach_vec <- out$reachable
+    lat_vec <- out$latency_ms
+    err_vec <- out$error
+    chk_url_vec <- out$check_url
+    chk_cached_vec <- out$check_cached
     for (k in seq_along(unique_nodes)) {
-        node <- unique_nodes[[k]]
-        check <- probes[[k]]
-        idx <- if (is.na(node)) {
-            is.na(out$data_node)
-        } else {
-            !is.na(out$data_node) & out$data_node == node
-        }
-        query_result__set_reach_rows(
-            out,
-            idx,
-            check,
-            list(
-                probe_url = as.character(check$probe_url),
-                probe_cached = isTRUE(check$probe_cached)
-            )
-        )
+        check <- checks[[k]]
+        rows <- node_pos_list[[k]]
+        reach_vec[rows] <- as.logical(check$reachable)
+        lat_vec[rows] <- as.numeric(check$latency_ms)
+        err_vec[rows] <- as.character(check$error)
+        chk_url_vec[rows] <- as.character(check$check_url)
+        chk_cached_vec[rows] <- isTRUE(check$check_cached)
     }
+    data.table::set(out, j = "reachable", value = reach_vec)
+    data.table::set(out, j = "latency_ms", value = lat_vec)
+    data.table::set(out, j = "error", value = err_vec)
+    data.table::set(out, j = "check_url", value = chk_url_vec)
+    data.table::set(out, j = "check_cached", value = chk_cached_vec)
 
     out[]
 }
 # }}}
 
+# Normalize a URL-level reachability check table by populating default
+# check_level, check_url, and check_cached columns when absent.
 # query_result__reach_url_table {{{
-query_result__reach_url_table <- function(probes, urls) {
-    if (!"probe_level" %in% names(probes)) {
-        probes[,
-            probe_level := data.table::fifelse(
-                !is.na(url) & nzchar(url) & query_result__url_local(url),
+query_result__reach_url_table <- function(checks, urls) {
+    if (!"check_level" %in% names(checks)) {
+        data.table::set(
+            checks,
+            j = "check_level",
+            value = data.table::fifelse(
+                !is.na(checks$url) &
+                    nzchar(checks$url) &
+                    query_result__url_local(checks$url),
                 "local",
                 "url"
             )
-        ]
+        )
     }
-    if (!"probe_url" %in% names(probes)) {
-        probes[, probe_url := url]
+    if (!"check_url" %in% names(checks)) {
+        data.table::set(checks, j = "check_url", value = checks$url)
     }
-    if (!"probe_cached" %in% names(probes)) {
-        probes[, probe_cached := FALSE]
+    if (!"check_cached" %in% names(checks)) {
+        data.table::set(checks, j = "check_cached", value = FALSE)
     }
-    probes[]
+    checks[]
 }
 # }}}
 
@@ -1126,13 +1168,13 @@ query_result__reach_targets <- function(
     level = c("data_node", "url"),
     timeout = 5,
     network_policy = NULL,
-    probe_concurrency = 1L,
+    check_concurrency = 1L,
     cache_seconds = 3600L,
     cache_failures_seconds = 0L
 ) {
     level <- match.arg(level)
     checkmate::assert_character(urls, any.missing = TRUE)
-    query_result__reach_check(timeout, network_policy, probe_concurrency)
+    query_result__reach_check(timeout, network_policy, check_concurrency)
     n <- length(urls)
     if (is.null(data_node)) {
         data_node <- rep(NA_character_, n)
@@ -1145,7 +1187,7 @@ query_result__reach_targets <- function(
             service = service,
             timeout = timeout,
             network_policy = network_policy,
-            concurrency = probe_concurrency,
+            concurrency = check_concurrency,
             cache_seconds = cache_seconds,
             cache_failures_seconds = cache_failures_seconds
         )
@@ -1157,9 +1199,9 @@ query_result__reach_targets <- function(
         reachable = rep(NA, n),
         latency_ms = rep(NA_real_, n),
         error = rep(NA_character_, n),
-        probe_level = rep("data_node", n),
-        probe_url = rep(NA_character_, n),
-        probe_cached = rep(FALSE, n)
+        check_level = rep("data_node", n),
+        check_url = rep(NA_character_, n),
+        check_cached = rep(FALSE, n)
     )
     if (!n) {
         return(out)
@@ -1181,9 +1223,9 @@ query_result__reach_targets <- function(
             i,
             query_result__reach_local(urls[[i]]),
             list(
-                probe_level = "local",
-                probe_url = urls[[i]],
-                probe_cached = FALSE
+                check_level = "local",
+                check_url = urls[[i]],
+                check_cached = FALSE
             )
         )
     }
@@ -1195,7 +1237,7 @@ query_result__reach_targets <- function(
             out,
             unsupported,
             query_result__reach_missing("Unsupported URL scheme."),
-            list(probe_url = urls[unsupported])
+            list(check_url = urls[unsupported])
         )
     }
 
@@ -1207,7 +1249,7 @@ query_result__reach_targets <- function(
             nodes[remote],
             timeout = timeout,
             network_policy = network_policy,
-            probe_concurrency = probe_concurrency,
+            check_concurrency = check_concurrency,
             cache_seconds = cache_seconds,
             cache_failures_seconds = cache_failures_seconds
         )
@@ -1216,8 +1258,8 @@ query_result__reach_targets <- function(
             which(remote),
             node_checks,
             list(
-                probe_url = node_checks$probe_url,
-                probe_cached = node_checks$probe_cached
+                check_url = node_checks$check_url,
+                check_cached = node_checks$check_cached
             )
         )
     }
@@ -1260,7 +1302,7 @@ query_result__latency_urls <- function(
     urls,
     timeout = 5,
     network_policy = NULL,
-    probe_concurrency = 1L
+    check_concurrency = 1L
 ) {
     urls <- unique(urls[!is.na(urls) & nzchar(urls)])
     urls <- urls[!startsWith(urls, "file://")]
@@ -1268,7 +1310,7 @@ query_result__latency_urls <- function(
         urls = urls,
         timeout = timeout,
         network_policy = network_policy,
-        concurrency = probe_concurrency,
+        concurrency = check_concurrency,
         # Retain the existing latency check and its Range fallback.
         serial_check = function(url) {
             query_result__latency_url(
@@ -1302,20 +1344,20 @@ query_result__latency_table <- function(
     network_policy = NULL,
     node_stats = NULL,
     node_policy = NULL,
-    probe_concurrency = 1L,
-    probe_cache_seconds = 3600L
+    check_concurrency = 1L,
+    check_cache_seconds = DATA_NODE_TELEMETRY_DEFAULTS$check_cache_seconds
 ) {
     checkmate::assert_character(urls, any.missing = TRUE)
-    checkmate::assert_count(probe_concurrency, positive = TRUE)
-    if (!is.null(probe_cache_seconds)) {
-        checkmate::assert_count(probe_cache_seconds, positive = FALSE)
+    checkmate::assert_count(check_concurrency, positive = TRUE)
+    if (!is.null(check_cache_seconds)) {
+        checkmate::assert_count(check_cache_seconds, positive = FALSE)
     }
     n <- length(urls)
     out <- data.table::data.table(
         url = urls,
-        probe_latency = rep(NA_real_, n),
-        probe_throughput = rep(NA_real_, n),
-        probe_cached = rep(FALSE, n)
+        check_latency = rep(NA_real_, n),
+        check_throughput = rep(NA_real_, n),
+        check_cached = rep(FALSE, n)
     )
     if (!n) {
         return(out)
@@ -1324,73 +1366,74 @@ query_result__latency_table <- function(
     if (
         !is.null(data_node) &&
             !is.null(node_stats) &&
-            !is.null(probe_cache_seconds) &&
-            probe_cache_seconds > 0L
+            !is.null(check_cache_seconds) &&
+            check_cache_seconds > 0L
     ) {
-        stats <- query_result__node_stats(
-            node_stats,
+        cached <- data_node_ranking__cached_check_metrics(
+            data_node,
+            node_stats = node_stats,
             service = service,
+            check_cache_seconds = check_cache_seconds,
             node_policy = node_policy
         )
-        if (!is.null(stats) && nrow(stats)) {
-            data_node <- as.character(data_node)
-            stats <- stats[!duplicated(data_node)]
-            idx <- match(data_node, stats$data_node)
-            has <- !is.na(idx)
-            cache_time <- as.POSIXct(
-                rep(NA, n),
-                origin = "1970-01-01",
-                tz = "UTC"
+        use_cache <- which(cached$check_cached %in% TRUE)
+        if (length(use_cache)) {
+            data.table::set(
+                out,
+                i = use_cache,
+                j = "check_latency",
+                value = cached$check_latency[use_cache]
             )
-            if (any(has)) {
-                last_probe <- stats$node_last_probe_at[idx[has]]
-                updated <- stats$node_updated_at[idx[has]]
-                cache_time[has] <- last_probe
-                missing_time <- is.na(cache_time[has])
-                cache_time[which(has)[missing_time]] <- updated[missing_time]
-            }
-            fresh <- !is.na(cache_time) &
-                cache_time >= Sys.time() - probe_cache_seconds
-            success <- has &
-                (suppressWarnings(as.integer(stats$node_probe_success_count[
-                    idx
-                ])) >
-                    0L |
-                    suppressWarnings(as.integer(stats$node_success_count[
-                        idx
-                    ])) >
-                        0L)
-            latency <- suppressWarnings(as.numeric(stats$node_avg_latency[idx]))
-            use_cache <- fresh & success & !is.na(latency)
-            out[
-                use_cache,
-                `:=`(
-                    probe_latency = latency[use_cache],
-                    probe_throughput = NA_real_,
-                    probe_cached = TRUE
-                )
-            ]
+            data.table::set(
+                out,
+                i = use_cache,
+                j = "check_throughput",
+                value = cached$check_throughput[use_cache]
+            )
+            data.table::set(
+                out,
+                i = use_cache,
+                j = "check_cached",
+                value = TRUE
+            )
         }
     }
 
-    probe_urls <- unique(out[!probe_cached & !is.na(url) & nzchar(url), url])
-    probes <- query_result__latency_urls(
-        probe_urls,
-        timeout = timeout,
-        network_policy = network_policy,
-        probe_concurrency = as.integer(probe_concurrency)
+    uncached_idx <- collapse::whichv(
+        !out$check_cached & !is.na(out$url) & nzchar(out$url),
+        TRUE
     )
-    if (length(probes)) {
-        for (url in names(probes)) {
-            probe <- probes[[url]]
-            target_url <- url
-            out[
-                out[["url"]] == target_url & !out[["probe_cached"]],
-                `:=`(
-                    probe_latency = as.numeric(probe$latency),
-                    probe_throughput = as.numeric(probe$throughput)
-                )
-            ]
+    if (length(uncached_idx)) {
+        check_urls <- collapse::funique(out$url[uncached_idx], sort = FALSE)
+        checks <- query_result__latency_urls(
+            check_urls,
+            timeout = timeout,
+            network_policy = network_policy,
+            check_concurrency = as.integer(check_concurrency)
+        )
+        if (length(checks)) {
+            g_u <- collapse::GRP(out$url[uncached_idx], sort = FALSE)
+            pos_list <- collapse::gsplit(
+                uncached_idx,
+                g_u,
+                use.g.names = FALSE
+            )
+            chk_names <- names(checks)
+            hit_g <- collapse::fmatch(chk_names, g_u$groups[[1L]])
+            lat_vec <- out$check_latency
+            thr_vec <- out$check_throughput
+            for (j in seq_along(checks)) {
+                gk <- hit_g[[j]]
+                if (is.na(gk)) {
+                    next
+                }
+                chk <- checks[[j]]
+                rows <- pos_list[[gk]]
+                lat_vec[rows] <- as.numeric(chk$latency)
+                thr_vec[rows] <- as.numeric(chk$throughput)
+            }
+            data.table::set(out, j = "check_latency", value = lat_vec)
+            data.table::set(out, j = "check_throughput", value = thr_vec)
         }
     }
     out[]

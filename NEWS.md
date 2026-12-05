@@ -29,6 +29,14 @@
 * Replaced the grid-extraction `nearest` count option with explicit spatial
   extraction methods: `"nearest"`, `"idw"`, `"bilinear"`, and `"mean"` (#123).
 
+* Folded dev-only `resume_subsets()` into `EsgStore$resume_subset()` and
+  standard `EsgResultFile$fetch_subset()` acquisition, removing the exported
+  `resume_subsets()` function and local study-harness configuration.
+
+* Removed the dev-only `EsgDict$build(dreq_tag)` parameter alias (use
+  `request_tag` instead) and consolidated internal morphing, UI, and solar
+  geometry helpers without changing published APIs.
+
 ## New features
 
 ### High-level & staged future EPW workflows
@@ -130,8 +138,8 @@
 
 * Added raw native 2x2 neighborhood subset acquisition and recovery tools via
   `EsgResultFile$access_plan()`, `fetch_subset()`, `subset_status()`,
-  `read_subset()`, `resume_subsets()`, and `import_subset_blocks()` (#297,
-  #299, #305, #312, #321).
+  `read_subset()`, `import_subset_blocks()`, and `EsgStore$resume_subset()`
+  (#297, #299, #305, #312, #321).
 
 ### Command-line interface
 
@@ -160,6 +168,14 @@
 * Standardized local `mirai` worker pools on loopback TCP across platforms and
   hardened async worker retirement and Store transaction publishing (#285, #324,
   #326, #331, #334).
+
+* Unified ESGF replica and data-node ranking across download plans, catalog
+  candidate selection, and OPeNDAP subsetting (`"fastest"`, `"first"`, and
+  `"stable"`), recording real HTTP transfer latency and throughput in
+  `Downloader` (`download_node` schema `1.3.0`) and renaming dev-only
+  check parameters, methods (`Downloader$record_checks()`), columns
+  (`check_*`), and CLI flags (`--check`/`--no-check`, `--check-concurrency`,
+  `--check-cache-seconds`) consistently.
 
 ## Documentation
 

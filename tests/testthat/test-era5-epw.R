@@ -257,7 +257,7 @@ test_that("public reference conversion is offline, resumable and failure preserv
     expect_identical(failed$status, "failed")
     expect_true(is.na(failed$epw))
     expect_true(file.exists(failed$receipt))
-    expect_false(dir.exists(file.path(dir, ".reference-lock")))
+    expect_false(dir.exists(state__lock_path(file.path(dir, ".reference"))))
     expect_error(
         shift_epw_reanalysis(
             shift_era5(2001, product = "land"),
@@ -407,7 +407,7 @@ test_that("CDS interruption resumes the original job and validates cached bytes"
 
 test_that("batch results retain absent years and lock ownership is respected", {
     dir <- withr::local_tempdir()
-    lock <- file.path(dir, ".reference-lock")
+    lock <- state__lock_path(file.path(dir, ".reference"))
     dir.create(lock)
     writeLines("active test owner", file.path(lock, "owner.json"))
     expect_error(reference_test__run(dir), "locked")
@@ -1071,5 +1071,99 @@ test_that("ERA5 can be retrieved, normalized, persisted, and reused", {
     )
 })
 # }}}
+
+test_that("era_epw__normalize keeps sha256 invariant to extra columns and align_local preserves caller immutability", {
+    utc_time <- seq(
+        as.POSIXct("2019-12-31 12:00:00", tz = "UTC"),
+        as.POSIXct("2020-01-01 18:00:00", tz = "UTC"),
+        by = 3600
+    )
+    n <- length(utc_time)
+    df <- data.frame(
+        utc_time = utc_time,
+        tas = rep(300, n),
+        tdps = rep(290, n),
+        ps = rep(101325, n),
+        uas = rep(2, n),
+        vas = rep(1, n),
+        clt = rep(0.4, n),
+        pr = rep(0, n),
+        rsds = rep(180, n),
+        fdir = rep(90, n),
+        rlds = rep(380, n)
+    )
+    units <- stats::setNames(
+        c(
+            "K",
+            "K",
+            "Pa",
+            "m s-1",
+            "m s-1",
+            "1",
+            "m",
+            "J m-2",
+            "J m-2",
+            "J m-2"
+        ),
+        c(
+            "tas",
+            "tdps",
+            "ps",
+            "uas",
+            "vas",
+            "clt",
+            "pr",
+            "rsds",
+            "fdir",
+            "rlds"
+        )
+    )
+    bundle_a <- list(
+        data = df,
+        units = units,
+        grid = list(latitude = 1.37, longitude = 103.98),
+        interval_seconds = 3600
+    )
+    df_extra <- df
+    df_extra$extra_note <- seq_len(n)
+    bundle_b <- utils::modifyList(bundle_a, list(data = df_extra))
+    norm_a <- era_epw__normalize(bundle_a)
+    norm_b <- era_epw__normalize(bundle_b)
+    expect_identical(norm_a$sha256, norm_b$sha256)
+
+    # Fractional timezone (-5.5) across New Year boundary: verify interpolation & immutability
+    cal_frac <- list(
+        year = c(2019L, 2020L),
+        month = c(12L, 1L),
+        day = c(31L, 1L),
+        hour = c(18L, 19L),
+        utc_time = as.POSIXct(
+            c("2019-12-31 23:30:00", "2020-01-01 00:30:00"),
+            tz = "UTC"
+        ),
+        retained = c(TRUE, TRUE)
+    )
+    src_copy <- data.table::copy(norm_a$data)
+    aligned_frac <- era_epw__align_local(norm_a$data, cal_frac)
+    expect_identical(norm_a$data, src_copy)
+    data.table::set(aligned_frac$data, j = "tas", value = c(0, 0))
+    expect_identical(norm_a$data, src_copy)
+
+    # Whole-hour calendar (weight == 0) must also protect caller via copy
+    cal_whole <- list(
+        year = c(2019L, 2020L),
+        month = c(12L, 1L),
+        day = c(31L, 1L),
+        hour = c(23L, 0L),
+        utc_time = as.POSIXct(
+            c("2019-12-31 23:00:00", "2020-01-01 00:00:00"),
+            tz = "UTC"
+        ),
+        retained = c(TRUE, TRUE)
+    )
+    aligned_whole <- era_epw__align_local(norm_a$data, cal_whole)
+    data.table::set(aligned_whole$data, j = "tas", value = c(0, 0))
+    expect_identical(norm_a$data, src_copy)
+})
 
 # vim: fdm=marker :

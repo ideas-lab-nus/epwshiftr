@@ -41,6 +41,79 @@ solar__cos_zenith <- function(latitude, declination, hour_angle) {
 }
 # }}}
 
+# Compute the annual Earth orbital day angle in radians using a 365-day year.
+# Default `hour = 12` gives the daily midpoint convention used by legacy morphing.
+# solar__day_angle {{{
+solar__day_angle <- function(day_of_year, hour = 12) {
+    2 * pi * ((day_of_year - 1) + (hour - 12) / 24) / 365
+}
+# }}}
+
+# Evaluate the legacy two-term equation-of-time approximation in minutes.
+# Preserved alongside `solar__spencer_equation_of_time()` so `legacy` EPW
+# morphing reproduces its historical direct-normal radiation outputs.
+# solar__two_term_equation_of_time {{{
+solar__two_term_equation_of_time <- function(day_angle) {
+    -7.659 * sin(day_angle) + 9.863 * sin(2 * day_angle + 3.5932)
+}
+# }}}
+
+# Compute apparent solar time in hours at the midpoint of each EPW interval
+# (`hour - 0.5` modulo 24) without wrapping the resulting solar time modulo 24
+# so hour angles around midnight remain continuous.
+# solar__apparent_solar_time {{{
+solar__apparent_solar_time <- function(
+    day_angle,
+    hour,
+    longitude,
+    timezone,
+    equation_of_time = c("spencer", "two_term")
+) {
+    equation_of_time <- match.arg(equation_of_time)
+    eot_minutes <- if (identical(equation_of_time, "spencer")) {
+        solar__spencer_equation_of_time(day_angle)
+    } else {
+        solar__two_term_equation_of_time(day_angle)
+    }
+    local_standard_time <- (hour - 0.5) %% 24
+    local_standard_time + (longitude - timezone * 15) / 15 + eot_minutes / 60
+}
+# }}}
+
+# Convert apparent solar time in hours to solar hour angle in radians
+# (negative before solar noon, zero at solar noon, positive in the afternoon).
+# solar__hour_angle {{{
+solar__hour_angle <- function(apparent_solar_time) {
+    solar__radians(15 * (apparent_solar_time - 12))
+}
+# }}}
+
+# Evaluate cosine of solar zenith angle at each EPW hour midpoint from
+# location coordinates, day of year, EPW hour (1-24), and time zone offset.
+# solar__midpoint_cos_zenith {{{
+solar__midpoint_cos_zenith <- function(
+    latitude,
+    longitude,
+    day_of_year,
+    hour,
+    timezone,
+    equation_of_time = c("spencer", "two_term")
+) {
+    equation_of_time <- match.arg(equation_of_time)
+    day_angle <- solar__day_angle(day_of_year)
+    declination <- solar__spencer_declination(day_angle)
+    apparent_solar_time <- solar__apparent_solar_time(
+        day_angle,
+        hour,
+        longitude,
+        timezone,
+        equation_of_time = equation_of_time
+    )
+    hour_angle <- solar__hour_angle(apparent_solar_time)
+    solar__cos_zenith(solar__radians(latitude), declination, hour_angle)
+}
+# }}}
+
 # Preserve the baseline diffuse fraction after a method changes GHI. Zero-GHI
 # hours remain fully diffuse so no beam component is synthesized from darkness.
 # radiation__preserved_diffuse {{{
@@ -53,7 +126,7 @@ radiation__preserved_diffuse <- function(data_epw, ghi) {
         0,
         as.numeric(data_epw[["diffuse_horizontal_radiation"]])
     )
-    fraction <- ifelse(
+    fraction <- data.table::fifelse(
         baseline_ghi > .Machine$double.eps,
         pmin(1, baseline_dhi / baseline_ghi),
         1
@@ -447,23 +520,31 @@ epwphys__recipe_policy <- function(recipe) {
 # epwphys__psychro_ln_pws {{{
 epwphys__psychro_ln_pws <- function(t_c) {
     t_k <- as.numeric(t_c) + 273.15
-    ice <- t_k <= 273.16
-    out <- numeric(length(t_k))
-    out[ice] <- -5.6745359e3 /
-        t_k[ice] +
-        6.3925247 -
-        9.677843e-3 * t_k[ice] +
-        6.2215701e-7 * t_k[ice]^2 +
-        2.0747825e-9 * t_k[ice]^3 -
-        9.484024e-13 * t_k[ice]^4 +
-        4.1635019 * log(t_k[ice])
-    out[!ice] <- -5.8002206e3 /
-        t_k[!ice] +
-        1.3914993 -
-        4.8640239e-2 * t_k[!ice] +
-        4.1764768e-5 * t_k[!ice]^2 -
-        1.4452093e-8 * t_k[!ice]^3 +
-        6.5459673 * log(t_k[!ice])
+    out <- rep(NA_real_, length(t_k))
+    # Guard missing temperatures before logical indexing so NA values propagate
+    # cleanly instead of raising subscripted-assignment errors.
+    valid <- !is.na(t_k)
+    ice <- valid & t_k <= 273.16
+    liquid <- valid & t_k > 273.16
+    if (any(ice)) {
+        out[ice] <- -5.6745359e3 /
+            t_k[ice] +
+            6.3925247 -
+            9.677843e-3 * t_k[ice] +
+            6.2215701e-7 * t_k[ice]^2 +
+            2.0747825e-9 * t_k[ice]^3 -
+            9.484024e-13 * t_k[ice]^4 +
+            4.1635019 * log(t_k[ice])
+    }
+    if (any(liquid)) {
+        out[liquid] <- -5.8002206e3 /
+            t_k[liquid] +
+            1.3914993 -
+            4.8640239e-2 * t_k[liquid] +
+            4.1764768e-5 * t_k[liquid]^2 -
+            1.4452093e-8 * t_k[liquid]^3 +
+            6.5459673 * log(t_k[liquid])
+    }
     out
 }
 # }}}
@@ -473,21 +554,29 @@ epwphys__psychro_ln_pws <- function(t_c) {
 # epwphys__psychro_d_ln_pws {{{
 epwphys__psychro_d_ln_pws <- function(t_c) {
     t_k <- as.numeric(t_c) + 273.15
-    ice <- t_k <= 273.16
-    out <- numeric(length(t_k))
-    out[ice] <- 5.6745359e3 /
-        t_k[ice]^2 -
-        9.677843e-3 +
-        2 * 6.2215701e-7 * t_k[ice] +
-        3 * 2.0747825e-9 * t_k[ice]^2 -
-        4 * 9.484024e-13 * t_k[ice]^3 +
-        4.1635019 / t_k[ice]
-    out[!ice] <- 5.8002206e3 /
-        t_k[!ice]^2 -
-        4.8640239e-2 +
-        2 * 4.1764768e-5 * t_k[!ice] -
-        3 * 1.4452093e-8 * t_k[!ice]^2 +
-        6.5459673 / t_k[!ice]
+    out <- rep(NA_real_, length(t_k))
+    # Guard missing temperatures before logical indexing so NA values propagate
+    # cleanly instead of raising subscripted-assignment errors.
+    valid <- !is.na(t_k)
+    ice <- valid & t_k <= 273.16
+    liquid <- valid & t_k > 273.16
+    if (any(ice)) {
+        out[ice] <- 5.6745359e3 /
+            t_k[ice]^2 -
+            9.677843e-3 +
+            2 * 6.2215701e-7 * t_k[ice] +
+            3 * 2.0747825e-9 * t_k[ice]^2 -
+            4 * 9.484024e-13 * t_k[ice]^3 +
+            4.1635019 / t_k[ice]
+    }
+    if (any(liquid)) {
+        out[liquid] <- 5.8002206e3 /
+            t_k[liquid]^2 -
+            4.8640239e-2 +
+            2 * 4.1764768e-5 * t_k[liquid] -
+            3 * 1.4452093e-8 * t_k[liquid]^2 +
+            6.5459673 / t_k[liquid]
+    }
     out
 }
 # }}}
@@ -556,18 +645,39 @@ epwphys__saturation_huss_si <- function(t_c, ps) {
 # epwphys__dew_point_from_rh {{{
 epwphys__dew_point_from_rh <- function(t_c, rh) {
     t_c <- as.numeric(t_c)
-    rh <- pmin(1, pmax(as.numeric(rh), .Machine$double.eps))
-    target <- log(rh) + epwphys__psychro_ln_pws(t_c)
-    dew <- pmin(t_c, 100)
-    for (i in seq_len(20L)) {
-        step <- (epwphys__psychro_ln_pws(dew) - target) /
-            epwphys__psychro_d_ln_pws(dew)
-        updated <- pmin(t_c, pmax(-100, pmin(200, dew - step)))
-        if (all(abs(updated - dew) <= 1e-9)) {
-            dew <- updated
-            break
+    rh <- as.numeric(rh)
+    if (!length(t_c) || !length(rh)) {
+        return(numeric(0))
+    }
+    n <- max(length(t_c), length(rh))
+    if (length(t_c) != n) {
+        t_c <- rep_len(t_c, n)
+    }
+    if (length(rh) != n) {
+        rh <- rep_len(rh, n)
+    }
+
+    dew <- rep(NA_real_, n)
+    # Restrict Newton iteration to finite inputs so NA, NaN, Inf, and -Inf
+    # propagate as NA_real_ without missing-value convergence errors or warnings.
+    valid <- is.finite(t_c) & is.finite(rh)
+    if (any(valid)) {
+        t_v <- t_c[valid]
+        rh_v <- pmin(1, pmax(rh[valid], .Machine$double.eps))
+        target_v <- log(rh_v) + epwphys__psychro_ln_pws(t_v)
+        dew_v <- pmin(t_v, 100)
+        for (i in seq_len(20L)) {
+            step <- (epwphys__psychro_ln_pws(dew_v) - target_v) /
+                epwphys__psychro_d_ln_pws(dew_v)
+            updated <- pmin(t_v, pmax(-100, pmin(200, dew_v - step)))
+            diff <- abs(updated - dew_v)
+            if (all(is.finite(diff) & diff <= 1e-9)) {
+                dew_v <- updated
+                break
+            }
+            dew_v <- updated
         }
-        dew <- updated
+        dew[valid] <- dew_v
     }
     dew
 }
@@ -623,7 +733,7 @@ epwphys__opaque_sky_cover <- function(
     checkmate::assert_flag(integer)
     lengths <- c(length(total), length(baseline_total), length(baseline_opaque))
     if (
-        length(unique(lengths)) != 1L ||
+        collapse::fnunique(lengths) != 1L ||
             any(is.infinite(c(total, baseline_total, baseline_opaque))) ||
             any(is.nan(c(total, baseline_total, baseline_opaque)))
     ) {
@@ -663,11 +773,11 @@ epwphys__close_specific_humidity <- function(
     pressure <- as.numeric(pressure)
     target <- as.numeric(target_specific_humidity)
     if (
-        length(unique(c(
+        collapse::fnunique(c(
             length(temperature),
             length(pressure),
             length(target)
-        ))) !=
+        )) !=
             1L
     ) {
         cli::cli_abort(
@@ -865,13 +975,14 @@ epwphys__close_shortwave <- function(
         projection <= .Machine$double.eps
     beam_horizontal[no_projection] <- 0
     closed_diffuse <- global - beam_horizontal
-    direct <- ifelse(
+    direct <- data.table::fifelse(
         no_projection,
         0,
         beam_horizontal / projection
     )
     direct <- pmin(ext_direct, pmax(0, direct))
     closure_error <- global - (closed_diffuse + direct * pmax(projection, 0))
+    finite_error <- is.finite(closure_error)
     list(
         ghi = global,
         dhi = closed_diffuse,
@@ -890,7 +1001,11 @@ epwphys__close_shortwave <- function(
             closed_diffuse - constrained_diffuse > 1e-9,
             na.rm = TRUE
         )),
-        maximum_closure_error = max(abs(closure_error), na.rm = TRUE)
+        maximum_closure_error = if (any(finite_error)) {
+            max(abs(closure_error[finite_error]))
+        } else {
+            0
+        }
     )
 }
 # }}}
@@ -1288,35 +1403,57 @@ epwphys__apply_groups <- function(
     weather <- data.table::as.data.table(data.table::copy(weather))
     checkmate::assert_subset(group_columns, names(weather))
     checkmate::assert_count(expected_rows, positive = TRUE, null.ok = TRUE)
+    n <- nrow(weather)
+    if (!n) {
+        return(list(weather = weather[], results = list()))
+    }
+    if (!length(group_columns)) {
+        if (!is.null(expected_rows) && n != expected_rows) {
+            cli::cli_abort(
+                "EPW physical case contains {n} rows; expected {expected_rows}."
+            )
+        }
+        res <- epwphys__apply(
+            EpwPhysicalRequest(template = weather),
+            policy
+        )
+        return(list(weather = res@weather, results = list(res)))
+    }
+    g <- collapse::GRP(
+        collapse::get_vars(weather, group_columns),
+        sort = FALSE,
+        return.groups = FALSE,
+        return.order = FALSE
+    )
+    if (g$N.groups == 1L) {
+        if (!is.null(expected_rows) && n != expected_rows) {
+            cli::cli_abort(
+                "EPW physical case contains {n} rows; expected {expected_rows}."
+            )
+        }
+        res <- epwphys__apply(
+            EpwPhysicalRequest(template = weather),
+            policy
+        )
+        return(list(weather = res@weather, results = list(res)))
+    }
     data.table::set(
         weather,
         j = ".epwphys_order",
-        value = seq_len(nrow(weather))
+        value = seq_len(n)
     )
-    indices <- if (length(group_columns)) {
-        # Use an explicit character-column selection so package checks do not
-        # depend on data.table's `..` lookup in this internal adapter.
-        interaction(
-            lapply(weather[, group_columns, with = FALSE], function(value) {
-                value <- as.character(value)
-                value[is.na(value)] <- "<NA>"
-                value
-            }),
-            drop = TRUE,
-            lex.order = TRUE
-        )
-    } else {
-        factor(rep.int("case", nrow(weather)))
-    }
-    rows <- split(seq_len(nrow(weather)), indices)
+    rows <- collapse::gsplit(seq_len(n), g, use.g.names = FALSE)
     results <- lapply(rows, function(index) {
         if (!is.null(expected_rows) && length(index) != expected_rows) {
             cli::cli_abort(
                 "EPW physical case contains {length(index)} rows; expected {expected_rows}."
             )
         }
+        subset_dt <- collapse::ss(weather, index, check = FALSE) |>
+            data.table::copy() |>
+            data.table::setDT()
         epwphys__apply(
-            EpwPhysicalRequest(template = weather[index]),
+            EpwPhysicalRequest(template = subset_dt),
             policy
         )
     })
@@ -1398,16 +1535,22 @@ solar__epw_interval_geometry <- function(
             max(hour_i) <= 24L
     }
 
-    if (fast_key) {
-        key <- ((year_i * 13L + month_i) * 32L + day_i) * 25L + hour_i
+    key_input <- if (fast_key) {
+        ((year_i * 13L + month_i) * 32L + day_i) * 25L + hour_i
     } else {
-        key <- sprintf("%s\r%s\r%s\r%.17g", year_i, month_i, day_i, hour_num)
+        list(year_i, month_i, day_i, hour_num)
     }
-    uniq_pos <- which(!duplicated(key))
-    m <- length(uniq_pos)
+    g_key <- collapse::GRP(
+        key_input,
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    uniq_pos <- g_key$group.starts
+    m <- g_key$N.groups
     expand_needed <- m < n
     back_idx <- if (expand_needed) {
-        match(key, key[uniq_pos])
+        g_key$group.id
     } else {
         NULL
     }

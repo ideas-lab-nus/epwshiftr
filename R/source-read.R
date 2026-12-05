@@ -413,36 +413,23 @@ source__apply <- function(
         }
         return(invisible(NULL))
     }
-    profile <- paste0(
-        "epwshiftr-source-",
-        Sys.getpid(),
-        "-",
-        basename(tempfile())
-    )
     # One reader needs no dispatcher; retain it only for distributing work
     # between several independent source connections.
-    mirai__start_pool(workers, dispatcher = workers > 1L, .compute = profile)
-    on.exit(mirai::daemons(0L, .compute = profile), add = TRUE)
-    library_paths <- shift_execution__library_paths()
-    worker_options <- source__worker_settings()
-    setup <- mirai::everywhere(
-        {
-            .libPaths(library_paths)
-            loadNamespace("epwshiftr")
-            options(worker_options)
-            data.table::setDTthreads(1L)
-            TRUE
-        },
-        .args = list(
-            library_paths = library_paths,
-            worker_options = worker_options
-        ),
-        .compute = profile
+    pool <- mirai_runtime__open_pool(
+        n = workers,
+        dispatcher = workers > 1L,
+        prefix = "epwshiftr-source",
+        bootstrap = TRUE,
+        output = FALSE
     )
-    setup <- mirai::collect_mirai(setup)
-    if (!all(vapply(setup, isTRUE, logical(1L)))) {
-        cli::cli_abort("Could not initialize the source-reading workers.")
-    }
+    # Normal completion or normal reader/collector failure drains in-flight
+    # tasks first (`drained <- TRUE`), allowing graceful worker retirement;
+    # cancellation or unexpected interrupts force ps-backed teardown.
+    drained <- FALSE
+    on.exit(
+        mirai_runtime__close_pool(pool, force = !drained, quiet = TRUE),
+        add = TRUE
+    )
     tasks <- vector("list", workers)
     indices <- integer(workers)
     next_job <- 1L
@@ -454,7 +441,7 @@ source__apply <- function(
         for (slot in seq_len(workers)) {
             task <- tasks[[slot]]
             if (!is.null(task) && !mirai::unresolved(task)) {
-                value <- source__collect_mirai(task)
+                value <- mirai_runtime__collect(task)
                 # Collector failures must drain peers just like reader failures.
                 # A file-isolation callback may record an expected source error
                 # and permit independent files to continue.
@@ -485,7 +472,7 @@ source__apply <- function(
                     tryCatch(read(job), error = base::identity),
                     read = read,
                     job = jobs[[next_job]],
-                    .compute = profile
+                    .compute = pool$profile
                 )
                 next_job <- next_job + 1L
             }
@@ -507,6 +494,7 @@ source__apply <- function(
         }
         Sys.sleep(0.02)
     }
+    drained <- TRUE
     if (!is.null(failure)) {
         stop(failure)
     }

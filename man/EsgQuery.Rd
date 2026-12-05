@@ -207,7 +207,7 @@ and all query parameters.
 \examples{
 
 ## ------------------------------------------------
-## Method `EsgQuery$new`
+## Method `EsgQuery$new()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -216,7 +216,7 @@ q
 }
 
 ## ------------------------------------------------
-## Method `EsgQuery$index_node`
+## Method `EsgQuery$index_node()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -225,7 +225,7 @@ q$index_node("https://esgf.ceda.ac.uk")
 }
 
 ## ------------------------------------------------
-## Method `EsgQuery$list_facets`
+## Method `EsgQuery$list_facets()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -233,7 +233,7 @@ q$list_facets()
 }
 
 ## ------------------------------------------------
-## Method `EsgQuery$list_fields`
+## Method `EsgQuery$list_fields()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -241,7 +241,7 @@ q$list_fields()
 }
 
 ## ------------------------------------------------
-## Method `EsgQuery$list_shards`
+## Method `EsgQuery$list_shards()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -249,7 +249,7 @@ q$list_shards()
 }
 
 ## ------------------------------------------------
-## Method `EsgQuery$list_values`
+## Method `EsgQuery$list_values()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -257,7 +257,7 @@ q$list_values(c("activity_id", "experiment_id"))
 }
 
 ## ------------------------------------------------
-## Method `EsgQuery$url`
+## Method `EsgQuery$url()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -274,7 +274,7 @@ download.file(q$url(TRUE), file.path(tempdir(), "wget.sh"), mode = "wb")
 }
 
 ## ------------------------------------------------
-## Method `EsgQuery$count`
+## Method `EsgQuery$count()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -289,7 +289,7 @@ q$count(facets = c("activity_id", "source_id"))
 }
 
 ## ------------------------------------------------
-## Method `EsgQuery$collect`
+## Method `EsgQuery$collect()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -317,7 +317,7 @@ identical(res2$count(), res4$count())
 }
 
 ## ------------------------------------------------
-## Method `EsgQuery$state`
+## Method `EsgQuery$state()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -326,7 +326,7 @@ q$state(null = TRUE)
 }
 
 ## ------------------------------------------------
-## Method `EsgQuery$reset`
+## Method `EsgQuery$reset()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -334,7 +334,7 @@ q$experiment_id("ssp585")$reset()
 }
 
 ## ------------------------------------------------
-## Method `EsgQuery$save`
+## Method `EsgQuery$save()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -342,7 +342,7 @@ q$save(tempfile(fileext = ".json"))
 }
 
 ## ------------------------------------------------
-## Method `EsgQuery$load`
+## Method `EsgQuery$load()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -354,7 +354,7 @@ q$load(f)
 }
 
 ## ------------------------------------------------
-## Method `EsgQuery$print`
+## Method `EsgQuery$print()`
 ## ------------------------------------------------
 
 \dontrun{
@@ -366,58 +366,59 @@ Hongyuan Jia
 }
 \section{Methods}{
 \subsection{Public methods}{
-\itemize{
-\item \href{#method-EsgQuery-new}{\code{EsgQuery$new()}}
-\item \href{#method-EsgQuery-index_node}{\code{EsgQuery$index_node()}}
-\item \href{#method-EsgQuery-list_facets}{\code{EsgQuery$list_facets()}}
-\item \href{#method-EsgQuery-list_fields}{\code{EsgQuery$list_fields()}}
-\item \href{#method-EsgQuery-list_shards}{\code{EsgQuery$list_shards()}}
-\item \href{#method-EsgQuery-list_values}{\code{EsgQuery$list_values()}}
-\item \href{#method-EsgQuery-project}{\code{EsgQuery$project()}}
-\item \href{#method-EsgQuery-activity_id}{\code{EsgQuery$activity_id()}}
-\item \href{#method-EsgQuery-experiment_id}{\code{EsgQuery$experiment_id()}}
-\item \href{#method-EsgQuery-source_id}{\code{EsgQuery$source_id()}}
-\item \href{#method-EsgQuery-variable_id}{\code{EsgQuery$variable_id()}}
-\item \href{#method-EsgQuery-frequency}{\code{EsgQuery$frequency()}}
-\item \href{#method-EsgQuery-variant_label}{\code{EsgQuery$variant_label()}}
-\item \href{#method-EsgQuery-nominal_resolution}{\code{EsgQuery$nominal_resolution()}}
-\item \href{#method-EsgQuery-data_node}{\code{EsgQuery$data_node()}}
-\item \href{#method-EsgQuery-facets}{\code{EsgQuery$facets()}}
-\item \href{#method-EsgQuery-fields}{\code{EsgQuery$fields()}}
-\item \href{#method-EsgQuery-shards}{\code{EsgQuery$shards()}}
-\item \href{#method-EsgQuery-datetime_range}{\code{EsgQuery$datetime_range()}}
-\item \href{#method-EsgQuery-timestamp_range}{\code{EsgQuery$timestamp_range()}}
-\item \href{#method-EsgQuery-version_range}{\code{EsgQuery$version_range()}}
-\item \href{#method-EsgQuery-replica}{\code{EsgQuery$replica()}}
-\item \href{#method-EsgQuery-latest}{\code{EsgQuery$latest()}}
-\item \href{#method-EsgQuery-limit}{\code{EsgQuery$limit()}}
-\item \href{#method-EsgQuery-offset}{\code{EsgQuery$offset()}}
-\item \href{#method-EsgQuery-distrib}{\code{EsgQuery$distrib()}}
-\item \href{#method-EsgQuery-params}{\code{EsgQuery$params()}}
-\item \href{#method-EsgQuery-url}{\code{EsgQuery$url()}}
-\item \href{#method-EsgQuery-count}{\code{EsgQuery$count()}}
-\item \href{#method-EsgQuery-collect}{\code{EsgQuery$collect()}}
-\item \href{#method-EsgQuery-state}{\code{EsgQuery$state()}}
-\item \href{#method-EsgQuery-reset}{\code{EsgQuery$reset()}}
-\item \href{#method-EsgQuery-save}{\code{EsgQuery$save()}}
-\item \href{#method-EsgQuery-load}{\code{EsgQuery$load()}}
-\item \href{#method-EsgQuery-print}{\code{EsgQuery$print()}}
-\item \href{#method-EsgQuery-clone}{\code{EsgQuery$clone()}}
-}
+  \itemize{
+    \item \href{#method-EsgQuery-initialize}{\code{EsgQuery$new()}}
+    \item \href{#method-EsgQuery-index_node}{\code{EsgQuery$index_node()}}
+    \item \href{#method-EsgQuery-list_facets}{\code{EsgQuery$list_facets()}}
+    \item \href{#method-EsgQuery-list_fields}{\code{EsgQuery$list_fields()}}
+    \item \href{#method-EsgQuery-list_shards}{\code{EsgQuery$list_shards()}}
+    \item \href{#method-EsgQuery-list_values}{\code{EsgQuery$list_values()}}
+    \item \href{#method-EsgQuery-project}{\code{EsgQuery$project()}}
+    \item \href{#method-EsgQuery-activity_id}{\code{EsgQuery$activity_id()}}
+    \item \href{#method-EsgQuery-experiment_id}{\code{EsgQuery$experiment_id()}}
+    \item \href{#method-EsgQuery-source_id}{\code{EsgQuery$source_id()}}
+    \item \href{#method-EsgQuery-variable_id}{\code{EsgQuery$variable_id()}}
+    \item \href{#method-EsgQuery-frequency}{\code{EsgQuery$frequency()}}
+    \item \href{#method-EsgQuery-variant_label}{\code{EsgQuery$variant_label()}}
+    \item \href{#method-EsgQuery-nominal_resolution}{\code{EsgQuery$nominal_resolution()}}
+    \item \href{#method-EsgQuery-data_node}{\code{EsgQuery$data_node()}}
+    \item \href{#method-EsgQuery-facets}{\code{EsgQuery$facets()}}
+    \item \href{#method-EsgQuery-fields}{\code{EsgQuery$fields()}}
+    \item \href{#method-EsgQuery-shards}{\code{EsgQuery$shards()}}
+    \item \href{#method-EsgQuery-datetime_range}{\code{EsgQuery$datetime_range()}}
+    \item \href{#method-EsgQuery-timestamp_range}{\code{EsgQuery$timestamp_range()}}
+    \item \href{#method-EsgQuery-version_range}{\code{EsgQuery$version_range()}}
+    \item \href{#method-EsgQuery-replica}{\code{EsgQuery$replica()}}
+    \item \href{#method-EsgQuery-latest}{\code{EsgQuery$latest()}}
+    \item \href{#method-EsgQuery-limit}{\code{EsgQuery$limit()}}
+    \item \href{#method-EsgQuery-offset}{\code{EsgQuery$offset()}}
+    \item \href{#method-EsgQuery-distrib}{\code{EsgQuery$distrib()}}
+    \item \href{#method-EsgQuery-params}{\code{EsgQuery$params()}}
+    \item \href{#method-EsgQuery-url}{\code{EsgQuery$url()}}
+    \item \href{#method-EsgQuery-count}{\code{EsgQuery$count()}}
+    \item \href{#method-EsgQuery-collect}{\code{EsgQuery$collect()}}
+    \item \href{#method-EsgQuery-state}{\code{EsgQuery$state()}}
+    \item \href{#method-EsgQuery-reset}{\code{EsgQuery$reset()}}
+    \item \href{#method-EsgQuery-save}{\code{EsgQuery$save()}}
+    \item \href{#method-EsgQuery-load}{\code{EsgQuery$load()}}
+    \item \href{#method-EsgQuery-print}{\code{EsgQuery$print()}}
+    \item \href{#method-EsgQuery-clone}{\code{EsgQuery$clone()}}
+  }
 }
 \if{html}{\out{<hr>}}
-\if{html}{\out{<a id="method-EsgQuery-new"></a>}}
-\if{latex}{\out{\hypertarget{method-EsgQuery-new}{}}}
-\subsection{Method \code{new()}}{
-Create a new EsgQuery object
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$new(index_node = "https://esgf-node.ornl.gov")}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{index_node}}{The URL to the ESGF Index Node. Default is to use the
+\if{html}{\out{<a id="method-EsgQuery-initialize"></a>}}
+\if{latex}{\out{\hypertarget{method-EsgQuery-initialize}{}}}
+\subsection{\code{EsgQuery$new()}}{
+  Create a new EsgQuery object
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$new(index_node = "https://esgf-node.ornl.gov")}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{index_node}}{The URL to the ESGF Index Node. Default is to use the
 \href{https://esgf-node.ornl.gov}{ORNL (Oak Ridge National Laboratory)}
 Index Node. Current possible values could be:
 \itemize{
@@ -436,657 +437,683 @@ Index Node. Current possible values could be:
 \item CEDA (Centre for Environmental Data Analysis), UK:
 \verb{https://esgf.ceda.ac.uk}
 }}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-An \code{EsgQuery} object.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-q <- EsgQuery$new(index_node = "https://esgf-node.ornl.gov")
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    An \code{EsgQuery} object.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{q <- EsgQuery$new(index_node = "https://esgf-node.ornl.gov")
 q
 }
+    \if{html}{\out{</div>}}
+  }
 }
-\if{html}{\out{</div>}}
 
-}
-
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-index_node"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-index_node}{}}}
-\subsection{Method \code{index_node()}}{
-Get or set the ESGF index node.
+\subsection{\code{EsgQuery$index_node()}}{
+  Get or set the ESGF index node.
 
 \verb{$index_node()} returns the current normalized index node URL.
 \verb{$index_node(value)} updates the index node after applying the same
-normalization used by \href{#method-EsgQuery-new}{\code{EsgQuery$new()}}.
+normalization used by \href{#method-EsgQuery-initialize}{\code{EsgQuery$new()}}.
 Existing query parameters are kept unchanged.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$index_node(value)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A string giving the new index node URL. If omitted, the
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$index_node(value)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A string giving the new index node URL. If omitted, the
 current index node is returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
 Otherwise, a string.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-q$index_node()
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{q$index_node()
 q$index_node("https://esgf.ceda.ac.uk")
 }
+    \if{html}{\out{</div>}}
+  }
 }
-\if{html}{\out{</div>}}
 
-}
-
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-list_facets"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-list_facets}{}}}
-\subsection{Method \code{list_facets()}}{
-List all available facet names
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$list_facets(force = FALSE)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{force}}{By default, every facet listing query is cached and
+\subsection{\code{EsgQuery$list_facets()}}{
+  List all available facet names
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$list_facets(force = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{force}}{By default, every facet listing query is cached and
 reused when possible. If \code{TRUE}, the previous cache is
 abandoned and a new query is re-sent and cached. Default:
 \code{FALSE}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A character vector.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{q$list_facets()
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A character vector.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-q$list_facets()
-}
-}
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-list_fields"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-list_fields}{}}}
-\subsection{Method \code{list_fields()}}{
-List all available field names
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$list_fields(force = FALSE)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{force}}{By default, every field listing query is cached and
+\subsection{\code{EsgQuery$list_fields()}}{
+  List all available field names
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$list_fields(force = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{force}}{By default, every field listing query is cached and
 reused when possible. If \code{TRUE}, the previous cache is
 abandoned and a new query is re-sent and cached. Default:
 \code{FALSE}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A character vector or \code{NULL} if no facet listing is found.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{q$list_fields()
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A character vector or \code{NULL} if no facet listing is found.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-q$list_fields()
-}
-}
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-list_shards"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-list_shards}{}}}
-\subsection{Method \code{list_shards()}}{
-List all available shards.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$list_shards(force = FALSE)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{force}}{By default, every shard listing query is cached and
+\subsection{\code{EsgQuery$list_shards()}}{
+  List all available shards.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$list_shards(force = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{force}}{By default, every shard listing query is cached and
 reused when possible. If \code{TRUE}, the previous cache is
 abandoned and a new query is re-sent and cached. Default:
 \code{FALSE}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A character vector or \code{NULL} if no shard listing is found.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{q$list_shards()
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A character vector or \code{NULL} if no shard listing is found.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-q$list_shards()
-}
-}
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-list_values"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-list_values}{}}}
-\subsection{Method \code{list_values()}}{
-List all available values of specific facets.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$list_values(facets, force = FALSE)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{facets}}{A character vector giving the facet names.}
-
-\item{\code{force}}{By default, every value listing query is cached and
+\subsection{\code{EsgQuery$list_values()}}{
+  List all available values of specific facets.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$list_values(facets, force = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{facets}}{A character vector giving the facet names.}
+      \item{\code{force}}{By default, every value listing query is cached and
 reused when possible. If \code{TRUE}, the previous cache is
 abandoned and a new query is re-sent and cached. Default:
 \code{FALSE}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{length(facets) == 1}, a named integer vector giving
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{length(facets) == 1}, a named integer vector giving
 the facet value counts. Otherwise, a list of named integer
 vectors of the same length as \code{facets}.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{q$list_values(c("activity_id", "experiment_id"))
 }
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-q$list_values(c("activity_id", "experiment_id"))
-}
-}
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-project"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-project}{}}}
-\subsection{Method \code{project()}}{
-Get or set the \code{project} facet parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$project(value = "CMIP6")}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A character vector, \code{NULL}, or a negated character
+\subsection{\code{EsgQuery$project()}}{
+  Get or set the \code{project} facet parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$project(value = "CMIP6")}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A character vector, \code{NULL}, or a negated character
 expression such as \code{!"CMIP6"}. If omitted, the current value is
 returned. Default when setting without an explicit value:
 \code{"CMIP6"}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
 Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-activity_id"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-activity_id}{}}}
-\subsection{Method \code{activity_id()}}{
-Get or set the \code{activity_id} facet parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$activity_id(value)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A character vector, \code{NULL}, or a negated character
+\subsection{\code{EsgQuery$activity_id()}}{
+  Get or set the \code{activity_id} facet parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$activity_id(value)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A character vector, \code{NULL}, or a negated character
 expression such as \code{!c("CFMIP", "ScenarioMIP")}. If omitted,
 the current value is returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
 Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-experiment_id"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-experiment_id}{}}}
-\subsection{Method \code{experiment_id()}}{
-Get or set the \code{experiment_id} facet parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$experiment_id(value)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A character vector, \code{NULL}, or a negated character
+\subsection{\code{EsgQuery$experiment_id()}}{
+  Get or set the \code{experiment_id} facet parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$experiment_id(value)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A character vector, \code{NULL}, or a negated character
 expression such as \code{!c("ssp126", "ssp585")}. If omitted, the
 current value is returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
 Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-source_id"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-source_id}{}}}
-\subsection{Method \code{source_id()}}{
-Get or set the \code{source_id} facet parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$source_id(value)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$source_id()}}{
+  Get or set the \code{source_id} facet parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$source_id(value)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A character vector, \code{NULL}, or a negated character
+expression. If omitted, the current value is returned.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
+Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A character vector, \code{NULL}, or a negated character
-expression. If omitted, the current value is returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
-Otherwise, a \code{QueryParam} object or \code{NULL}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-variable_id"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-variable_id}{}}}
-\subsection{Method \code{variable_id()}}{
-Get or set the \code{variable_id} facet parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$variable_id(value)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$variable_id()}}{
+  Get or set the \code{variable_id} facet parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$variable_id(value)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A character vector, \code{NULL}, or a negated character
+expression. If omitted, the current value is returned.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
+Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A character vector, \code{NULL}, or a negated character
-expression. If omitted, the current value is returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
-Otherwise, a \code{QueryParam} object or \code{NULL}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-frequency"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-frequency}{}}}
-\subsection{Method \code{frequency()}}{
-Get or set the \code{frequency} facet parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$frequency(value)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$frequency()}}{
+  Get or set the \code{frequency} facet parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$frequency(value)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A character vector, \code{NULL}, or a negated character
+expression. If omitted, the current value is returned.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
+Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A character vector, \code{NULL}, or a negated character
-expression. If omitted, the current value is returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
-Otherwise, a \code{QueryParam} object or \code{NULL}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-variant_label"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-variant_label}{}}}
-\subsection{Method \code{variant_label()}}{
-Get or set the \code{variant_label} facet parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$variant_label(value)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$variant_label()}}{
+  Get or set the \code{variant_label} facet parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$variant_label(value)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A character vector, \code{NULL}, or a negated character
+expression. If omitted, the current value is returned.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
+Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A character vector, \code{NULL}, or a negated character
-expression. If omitted, the current value is returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
-Otherwise, a \code{QueryParam} object or \code{NULL}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-nominal_resolution"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-nominal_resolution}{}}}
-\subsection{Method \code{nominal_resolution()}}{
-Get or set the \code{nominal_resolution} facet parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$nominal_resolution(value)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$nominal_resolution()}}{
+  Get or set the \code{nominal_resolution} facet parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$nominal_resolution(value)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A character vector, \code{NULL}, or a negated character
+expression. If omitted, the current value is returned.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
+Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A character vector, \code{NULL}, or a negated character
-expression. If omitted, the current value is returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
-Otherwise, a \code{QueryParam} object or \code{NULL}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-data_node"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-data_node}{}}}
-\subsection{Method \code{data_node()}}{
-Get or set the \code{data_node} facet parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$data_node(value)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$data_node()}}{
+  Get or set the \code{data_node} facet parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$data_node(value)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A character vector, \code{NULL}, or a negated character
+expression. If omitted, the current value is returned.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
+Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A character vector, \code{NULL}, or a negated character
-expression. If omitted, the current value is returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
-Otherwise, a \code{QueryParam} object or \code{NULL}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-facets"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-facets}{}}}
-\subsection{Method \code{facets()}}{
-Get or set the \code{facets} parameter used by \verb{$count()}.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$facets(value)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$facets()}}{
+  Get or set the \code{facets} parameter used by \verb{$count()}.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$facets(value)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A character vector, \code{"*"}, or \code{NULL}. If omitted, the
+current value is returned.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
+Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A character vector, \code{"*"}, or \code{NULL}. If omitted, the
-current value is returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
-Otherwise, a \code{QueryParam} object or \code{NULL}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-fields"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-fields}{}}}
-\subsection{Method \code{fields()}}{
-Get or set the \code{fields} parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$fields(value = "*")}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A character vector, \code{"*"}, or \code{NULL}. If omitted, the
+\subsection{\code{EsgQuery$fields()}}{
+  Get or set the \code{fields} parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$fields(value = "*")}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A character vector, \code{"*"}, or \code{NULL}. If omitted, the
 current value is returned. Default when setting without an
 explicit value: \code{"*"}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
 Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-shards"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-shards}{}}}
-\subsection{Method \code{shards()}}{
-Get or set the \code{shards} parameter for distributed searches.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$shards(value)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$shards()}}{
+  Get or set the \code{shards} parameter for distributed searches.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$shards(value)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A character vector or \code{NULL}. If omitted, the current
+value is returned.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
+Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A character vector or \code{NULL}. If omitted, the current
-value is returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
-Otherwise, a \code{QueryParam} object or \code{NULL}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-datetime_range"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-datetime_range}{}}}
-\subsection{Method \code{datetime_range()}}{
-Get or set temporal coverage overlap constraints.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$datetime_range(start, stop)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{start, stop}}{Temporal boundary strings accepted by \code{solr_date()},
+\subsection{\code{EsgQuery$datetime_range()}}{
+  Get or set temporal coverage overlap constraints.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$datetime_range(start, stop)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{start, stop}}{Temporal boundary strings accepted by \code{solr_date()},
 complete Solr range expressions, \code{"*"}, or \code{NULL}. If both are
 omitted, the current range state is returned. The helper renders
 Solr constraints for the ESGF REST \code{start}/\code{end} temporal
 coverage keyword semantics.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If either boundary is supplied, the modified \code{EsgQuery}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If either boundary is supplied, the modified \code{EsgQuery}
 object. Otherwise, a list with \code{start} and \code{stop} elements.
+  }
 }
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-timestamp_range"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-timestamp_range}{}}}
-\subsection{Method \code{timestamp_range()}}{
-Get or set Solr index timestamp range constraints.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$timestamp_range(from, to)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{from, to}}{Timestamp boundary strings accepted by \code{solr_date()},
+\subsection{\code{EsgQuery$timestamp_range()}}{
+  Get or set Solr index timestamp range constraints.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$timestamp_range(from, to)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{from, to}}{Timestamp boundary strings accepted by \code{solr_date()},
 \code{"*"}, or \code{NULL}. Complete Solr range expressions are not
 accepted here. If both are omitted, the current range state is
 returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If either boundary is supplied, the modified \code{EsgQuery}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If either boundary is supplied, the modified \code{EsgQuery}
 object. Otherwise, a list with \code{from} and \code{to} elements.
+  }
 }
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-version_range"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-version_range}{}}}
-\subsection{Method \code{version_range()}}{
-Get or set version range constraints.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$version_range(min, max)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{min, max}}{Version boundaries such as \code{20200101}, \code{"20200101"},
+\subsection{\code{EsgQuery$version_range()}}{
+  Get or set version range constraints.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$version_range(min, max)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{min, max}}{Version boundaries such as \code{20200101}, \code{"20200101"},
 simplified dates, \code{"*"}, or \code{NULL}. ESGF \code{version} is queried
 as a numeric field; simplified date inputs are normalized to
 comparable \code{YYYYMMDD} integer boundaries before rendering.
 Solr Date Math and complete range expressions are not accepted
 here. If both are omitted, the current range state is returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If either boundary is supplied, the modified \code{EsgQuery}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If either boundary is supplied, the modified \code{EsgQuery}
 object. Otherwise, a list with \code{min} and \code{max} elements.
+  }
 }
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-replica"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-replica}{}}}
-\subsection{Method \code{replica()}}{
-Get or set the \code{replica} parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$replica(value)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$replica()}}{
+  Get or set the \code{replica} parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$replica(value)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A flag or \code{NULL}. If omitted, the current value is
+returned.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
+Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A flag or \code{NULL}. If omitted, the current value is
-returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
-Otherwise, a \code{QueryParam} object or \code{NULL}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-latest"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-latest}{}}}
-\subsection{Method \code{latest()}}{
-Get or set the \code{latest} parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$latest(value = NULL)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$latest()}}{
+  Get or set the \code{latest} parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$latest(value = NULL)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A flag, or \code{NULL} to remove the \code{latest} constraint. If
+omitted, the current value is returned.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
+Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A flag, or \code{NULL} to remove the \code{latest} constraint. If
-omitted, the current value is returned.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
-Otherwise, a \code{QueryParam} object or \code{NULL}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-limit"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-limit}{}}}
-\subsection{Method \code{limit()}}{
-Get or set the \code{limit} parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$limit(value = 10L)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$limit()}}{
+  Get or set the \code{limit} parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$limit(value = 10L)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A positive integer. If omitted, the current value is
+returned. Default when setting without an explicit value: \code{10L}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
+Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A positive integer. If omitted, the current value is
-returned. Default when setting without an explicit value: \code{10L}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
-Otherwise, a \code{QueryParam} object or \code{NULL}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-offset"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-offset}{}}}
-\subsection{Method \code{offset()}}{
-Get or set the \code{offset} parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$offset(value = 0L)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$offset()}}{
+  Get or set the \code{offset} parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$offset(value = 0L)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A non-negative integer. If omitted, the current value is
+returned. Default when setting without an explicit value: \code{0L}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
+Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A non-negative integer. If omitted, the current value is
-returned. Default when setting without an explicit value: \code{0L}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
-Otherwise, a \code{QueryParam} object or \code{NULL}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-distrib"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-distrib}{}}}
-\subsection{Method \code{distrib()}}{
-Get or set the \code{distrib} parameter.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$distrib(value = TRUE)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$distrib()}}{
+  Get or set the \code{distrib} parameter.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$distrib(value = TRUE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{value}}{A flag. If omitted, the current value is returned.
+Default when setting without an explicit value: \code{TRUE}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If \code{value} is supplied, the modified \code{EsgQuery} object.
+Otherwise, a \code{QueryParam} object or \code{NULL}.
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{value}}{A flag. If omitted, the current value is returned.
-Default when setting without an explicit value: \code{TRUE}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If \code{value} is supplied, the modified \code{EsgQuery} object.
-Otherwise, a \code{QueryParam} object or \code{NULL}.
-}
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-params"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-params}{}}}
-\subsection{Method \code{params()}}{
-Get or set ad hoc query parameters.
+\subsection{\code{EsgQuery$params()}}{
+  Get or set ad hoc query parameters.
 
 \verb{$params()} handles parameters without dedicated methods and can also
 update supported dedicated parameters by name.
@@ -1094,54 +1121,56 @@ The \code{type} and \code{format} control parameters cannot be changed here:
 \code{EsgQuery} always performs Dataset queries and always parses JSON
 responses. Use \code{EsgResultDataset$collect()} to collect File or
 Aggregation records from Dataset results.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$params(...)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{...}}{Named parameter values. If omitted, existing ad hoc
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$params(...)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{...}}{Named parameter values. If omitted, existing ad hoc
 parameters are returned. If a single unnamed \code{NULL} is supplied,
 all ad hoc parameters are removed.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-If parameters are supplied, the modified \code{EsgQuery} object.
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    If parameters are supplied, the modified \code{EsgQuery} object.
 Otherwise, a named list of \code{QueryParam} objects.
+  }
 }
-}
+
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-url"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-url}{}}}
-\subsection{Method \code{url()}}{
-Get the URL of actual query or wget script
+\subsection{\code{EsgQuery$url()}}{
+  Get the URL of actual query or wget script
 
 The wget script URL can be used to download a bash script that
 contains wget commands for downloading all files matching the query
 constraints. This is useful for batch downloading large amounts of
 data.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$url(wget = FALSE)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{wget}}{Whether to return the URL of the wget script that can be
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$url(wget = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{wget}}{Whether to return the URL of the wget script that can be
 used to download all files matching the given constraints.
 Default: \code{FALSE}.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A single string.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-q$url()
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A single string.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{q$url()
 
 # get the wget script URL
 q$url(wget = TRUE)
@@ -1150,27 +1179,25 @@ q$url(wget = TRUE)
 # example, the code below downloads the script and save it as
 # 'wget.sh' in R's temporary folder:
 download.file(q$url(TRUE), file.path(tempdir(), "wget.sh"), mode = "wb")
-
 }
-}
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-count"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-count}{}}}
-\subsection{Method \code{count()}}{
-Send a query of facet counting and fetch the results
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$count(facets = TRUE)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{facets}}{\code{NULL}, a flag or a character vector. There are three
+\subsection{\code{EsgQuery$count()}}{
+  Send a query of facet counting and fetch the results
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$count(facets = TRUE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{facets}}{\code{NULL}, a flag or a character vector. There are three
 options:
 \itemize{
 \item If \code{NULL} or \code{FALSE}, only the total number of matched records is
@@ -1180,22 +1207,21 @@ is used to limit the facets. If \verb{$facets()} returns \code{NULL}, only the
 total count is returned. This is the default value.
 \item If a character vector, it is used to limit the facets.
 }}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-\itemize{
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    \itemize{
 \item If \code{facets} equals \code{NULL} or \code{FALSE}, or \verb{$facets()} returns \code{NULL},
 an integer.
 \item Otherwise, a named list with the first element always being \code{total}
 which is the total number of matched records. Other elements have
 the same length as input facets and are all named integer vectors.
 }
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-# get the total number of matched records
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{# get the total number of matched records
 q$count(NULL) # or q$count(facets = FALSE)
 
 # count records for specific facets
@@ -1204,17 +1230,15 @@ q$facets(c("activity_id", "source_id"))$count()
 # same as above
 q$count(facets = c("activity_id", "source_id"))
 }
+    \if{html}{\out{</div>}}
+  }
 }
-\if{html}{\out{</div>}}
 
-}
-
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-collect"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-collect}{}}}
-\subsection{Method \code{collect()}}{
-Send the actual query and fetch the results
+\subsection{\code{EsgQuery$collect()}}{
+  Send the actual query and fetch the results
 
 \verb{$collect()} sends the actual query to the ESGF search services.
 By default it collects \strong{\code{type=Dataset}} results and returns an
@@ -1227,8 +1251,9 @@ However, the following fields are always included in the results:
 When a local \link{EsgDict} is available for the query project, \verb{$collect()}
 also performs a warning-only dictionary check before sending the query.
 Missing local dictionaries are ignored and never downloaded.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$collect(
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$collect(
   all = FALSE,
   limit = TRUE,
   params = TRUE,
@@ -1236,58 +1261,51 @@ Missing local dictionaries are ignored and never downloaded.
   fields = NULL,
   progress = getOption("epwshiftr.progress", interactive()),
   ...
-)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{all}}{Whether to collect all results despite of the value of
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{all}}{Whether to collect all results despite of the value of
 \code{offset}. Default: \code{FALSE}.}
-
-\item{\code{limit}}{If \code{all = FALSE}, the maximum number of records to
+      \item{\code{limit}}{If \code{all = FALSE}, the maximum number of records to
 collect in this request. If \code{all = TRUE}, the page size used
 for each paginated request, not a total cap. When \code{all = TRUE}
 and \code{limit = TRUE}, the current query \code{limit} value is used;
 if \code{limit = FALSE}, the allowed maximum limit number
 10000 is used. It can also be a positive
 integer used as a temporary page size. Default: \code{TRUE}.}
-
-\item{\code{params}}{Whether to include facet fields that have parameter
+      \item{\code{params}}{Whether to include facet fields that have parameter
 constraints explicitly set using \code{EsgQuery$project()},
 \code{EsgQuery$activity_id()}, \code{EsgQuery$params()} and etc. in the
 returned fields. For example, if you set \verb{$experiment_id("ssp585")},
 the \code{experiment_id} field will be included in the results when
 \code{params = TRUE}. Default: \code{TRUE}.}
-
-\item{\code{type}}{Result type to collect. One of \code{"Dataset"}, \code{"File"},
+      \item{\code{type}}{Result type to collect. One of \code{"Dataset"}, \code{"File"},
 or \code{"Aggregation"}. Default: \code{"Dataset"}.}
-
-\item{\code{fields}}{Optional fields used only when \code{type} is \code{"File"} or
+      \item{\code{fields}}{Optional fields used only when \code{type} is \code{"File"} or
 \code{"Aggregation"}. Dataset fields should be configured with
 \verb{$fields()} before collecting.}
-
-\item{\code{progress}}{Whether to show a progress bar while collecting ESGF
+      \item{\code{progress}}{Whether to show a progress bar while collecting ESGF
 JSON search pages. By default, the value of option
-\code{epwshiftr.progress} is used, falling back to \code{\link[=interactive]{interactive()}}.}
-
-\item{\code{...}}{Arguments passed to \link{EsgResultDataset} child collection
+\code{epwshiftr.progress} is used, falling back to \code{\link[base:interactive]{base::interactive()}}.}
+      \item{\code{...}}{Arguments passed to \link{EsgResultDataset} child collection
 when \code{type} is \code{"File"} or \code{"Aggregation"}, including the
 \code{data_node} scope filter and child-query controls.
 File/Aggregation collection does not use ESGF datetime search
 parameters; use \verb{$filter_time()} on the returned result for
 time filtering.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-An \link{EsgResultDataset}, \link{EsgResultFile}, or
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    An \link{EsgResultDataset}, \link{EsgResultFile}, or
 \link{EsgResultAggregation} object.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-# by default, all fields with constrains are included in the results
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{# by default, all fields with constrains are included in the results
 query <- esg_query()$experiment_id("ssp585")$frequency("1hr")$fields("source_id")
 res1 <- query$collect()
 res1$fields
@@ -1309,194 +1327,182 @@ identical(res2$count(), res3$count())
 res4 <- query$collect(all = TRUE, limit = 30)
 identical(res2$count(), res4$count())
 }
+    \if{html}{\out{</div>}}
+  }
 }
-\if{html}{\out{</div>}}
 
-}
-
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-state"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-state}{}}}
-\subsection{Method \code{state()}}{
-Get the current query state.
+\subsection{\code{EsgQuery$state()}}{
+  Get the current query state.
 
 \verb{$state()} returns a read-only snapshot containing the current index
 node and the current parameter state.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$state(name = NULL, null = FALSE)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{name}}{A character vector of parameter names to include, or
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$state(name = NULL, null = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{name}}{A character vector of parameter names to include, or
 \code{NULL} to include all parameters.}
-
-\item{\code{null}}{If \code{TRUE}, include parameters whose current value is
+      \item{\code{null}}{If \code{TRUE}, include parameters whose current value is
 \code{NULL}. Otherwise, omit unset parameters.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-A named list with elements \code{index_node} and \code{parameter}.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-q$state()
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A named list with elements \code{index_node} and \code{parameter}.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{q$state()
 q$state(null = TRUE)
 }
+    \if{html}{\out{</div>}}
+  }
 }
-\if{html}{\out{</div>}}
 
-}
-
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-reset"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-reset}{}}}
-\subsection{Method \code{reset()}}{
-Reset query parameters to their defaults.
+\subsection{\code{EsgQuery$reset()}}{
+  Reset query parameters to their defaults.
 
 \verb{$reset()} clears the current parameter store and restores the default
 query parameters. The current index node is kept unchanged.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$reset()}\if{html}{\out{</div>}}
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$reset()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The modified \code{EsgQuery} object itself.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{q$experiment_id("ssp585")$reset()
+}
+    \if{html}{\out{</div>}}
+  }
 }
 
-\subsection{Returns}{
-The modified \code{EsgQuery} object itself.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-q$experiment_id("ssp585")$reset()
-}
-}
-\if{html}{\out{</div>}}
-
-}
-
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-save"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-save}{}}}
-\subsection{Method \code{save()}}{
-Save the query into a JSON file
+\subsection{\code{EsgQuery$save()}}{
+  Save the query into a JSON file
 
 \verb{$save()} puts main data of an \code{EsgQuery} object into a JSON file
 which can be loaded to restore the current state of query using
 \href{#method-EsgQuery-load}{\code{EsgQuery$load()}}.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$save(file = "query.json", pretty = TRUE)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{file}}{A string indicating the JSON file path to save the data
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$save(file = "query.json", pretty = TRUE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{file}}{A string indicating the JSON file path to save the data
 to.}
-
-\item{\code{pretty}}{Whether to add indentation whitespace to JSON output.
-For details, please see \code{\link[jsonlite:fromJSON]{jsonlite::toJSON()}}. Default: \code{TRUE}.}
+      \item{\code{pretty}}{Whether to add indentation whitespace to JSON output.
+For details, please see \code{\link[jsonlite:toJSON]{jsonlite::toJSON()}}. Default: \code{TRUE}.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The full path of the output JSON file.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{q$save(tempfile(fileext = ".json"))
 }
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-The full path of the output JSON file.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-q$save(tempfile(fileext = ".json"))
-}
-}
-\if{html}{\out{</div>}}
-
+    \if{html}{\out{</div>}}
+  }
 }
 
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-load"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-load}{}}}
-\subsection{Method \code{load()}}{
-Restore the query state from an JSON file
+\subsection{\code{EsgQuery$load()}}{
+  Restore the query state from an JSON file
 
 \verb{$load()} reads data of an \code{EsgQuery} object from a JSON file
 created using
 \href{#method-EsgQuery-save}{\code{EsgQuery$save()}}.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$load(file)}\if{html}{\out{</div>}}
-}
-
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{file}}{A string indicating the JSON file path to read the data
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$load(file)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{file}}{A string indicating the JSON file path to read the data
 from.}
-}
-\if{html}{\out{</div>}}
-}
-\subsection{Returns}{
-The modified \code{EsgQuery} object itself.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-f <- tempfile(fileext = "json")
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The modified \code{EsgQuery} object itself.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{f <- tempfile(fileext = "json")
 
 q <- esg_query()
 json <- q$save(f)
 q$load(f)
 }
+    \if{html}{\out{</div>}}
+  }
 }
-\if{html}{\out{</div>}}
 
-}
-
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-print"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-print}{}}}
-\subsection{Method \code{print()}}{
-Print a summary of the current \code{EsgQuery} object
+\subsection{\code{EsgQuery$print()}}{
+  Print a summary of the current \code{EsgQuery} object
 
 \verb{$print()} gives the summary of current \code{EsgQuery} object including
 the index node URL and all query parameters.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$print()}\if{html}{\out{</div>}}
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$print()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The \code{EsgQuery} object itself, invisibly.
+  }
+  \subsection{Examples}{
+    \if{html}{\out{<div class="r example copy">}}
+    \preformatted{q$print()
+}
+    \if{html}{\out{</div>}}
+  }
 }
 
-\subsection{Returns}{
-The \code{EsgQuery} object itself, invisibly.
-}
-\subsection{Examples}{
-\if{html}{\out{<div class="r example copy">}}
-\preformatted{\dontrun{
-q$print()
-}
-}
-\if{html}{\out{</div>}}
-
-}
-
-}
 \if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-EsgQuery-clone"></a>}}
 \if{latex}{\out{\hypertarget{method-EsgQuery-clone}{}}}
-\subsection{Method \code{clone()}}{
-The objects of this class are cloneable with this method.
-\subsection{Usage}{
-\if{html}{\out{<div class="r">}}\preformatted{EsgQuery$clone(deep = FALSE)}\if{html}{\out{</div>}}
+\subsection{\code{EsgQuery$clone()}}{
+  The objects of this class are cloneable with this method.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgQuery$clone(deep = FALSE)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{deep}}{Whether to make a deep clone.}
+    }
+    \if{html}{\out{</div>}}
+  }
 }
 
-\subsection{Arguments}{
-\if{html}{\out{<div class="arguments">}}
-\describe{
-\item{\code{deep}}{Whether to make a deep clone.}
-}
-\if{html}{\out{</div>}}
-}
-}
 }

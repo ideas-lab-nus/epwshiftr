@@ -68,8 +68,8 @@ test_that("ERA normalization closes humidity, wind, flux, and local-day fields",
     expect_true(all(canonical$data$hurs >= 0 & canonical$data$hurs <= 100))
     expect_true(all(canonical$data$huss >= 0))
 
-    rsds <- era__convert_source(raw$rsds, "rsds")
-    pr <- era__convert_source(raw$pr, "pr")
+    rsds <- era__convert_source(raw$rsds, "rsds", step_seconds = 3600)
+    pr <- era__convert_source(raw$pr, "pr", step_seconds = 3600)
     expect_equal(rsds$value, rep(1000, length(utc_time)))
     expect_equal(pr$value, rep(1e-3, length(utc_time)))
 
@@ -286,6 +286,237 @@ test_that("reanalysis identities invalidate legacy reference caches", {
         ids,
         reanalysis__identities(spec, site, "tas", c(tas = "hour"), "cds")
     )
+})
+
+test_that("era__convert_source requires explicit step_seconds and unit metadata without guessing", {
+    utc_time <- as.POSIXct("2001-01-01 00:00:00", tz = "UTC") + 0:2 * 3600
+    make_src <- function(value, units, step_seconds = NULL) {
+        out <- list(
+            data = data.table::data.table(utc_time = utc_time, value = value),
+            units = units
+        )
+        if (!is.null(step_seconds)) {
+            out$step_seconds <- step_seconds
+        }
+        out
+    }
+
+    expect_error(
+        era__convert_source(make_src(c(3600, 7200, 10800), "J m-2"), "rsds"),
+        "step_seconds"
+    )
+    expect_error(
+        era__convert_source(make_src(c(0.0036, 0.0036, 0.0036), "m"), "pr"),
+        "step_seconds"
+    )
+
+    three_hr <- era__convert_source(
+        make_src(c(10800, 21600, 32400), "J m-2", step_seconds = 10800),
+        "rsds"
+    )
+    expect_equal(three_hr$value, c(1, 2, 3))
+
+    clt_pct <- era__convert_source(make_src(c(0.2, 0.4, 0.8), "%"), "clt")
+    expect_equal(clt_pct$value, c(0.2, 0.4, 0.8))
+
+    clt_frac <- era__convert_source(
+        make_src(c(0.2, 0.4, 0.8), "fraction"),
+        "clt"
+    )
+    expect_equal(clt_frac$value, c(20, 40, 80))
+
+    expect_error(
+        era__convert_source(make_src(c(280, 281, 282), ""), "tas"),
+        "Unknown temperature units"
+    )
+    expect_error(
+        era__convert_source(make_src(c(101325, 101325, 101325), "bad"), "ps"),
+        "Unknown pressure units"
+    )
+    expect_error(
+        era__convert_source(make_src(c(3, 4, 5), NA_character_), "uas"),
+        "Unknown wind units"
+    )
+})
+
+test_that("reanalysis__retrieve_cached respects state__with_lock and reclaims stale local locks", {
+    cache <- withr::local_tempdir()
+    withr::local_options(list(epwshiftr.dir_cache = cache))
+    spec <- shift_era5(2001)
+    request <- list(
+        product_type = "reanalysis",
+        variable = "2m_temperature",
+        year = "2001"
+    )
+    dataset_id <- "reanalysis-era5-single-levels"
+    cache_target <- reanalysis__cache_path(
+        dataset_id,
+        request,
+        spec,
+        "cds",
+        "tas",
+        2001
+    )
+    lock_dir <- state__lock_path(cache_target)
+    dir.create(lock_dir, recursive = TRUE, showWarnings = FALSE)
+    jsonlite::write_json(
+        list(
+            pid = 99999999L,
+            hostname = unname(Sys.info()[["nodename"]]),
+            token = "dead-process-token",
+            created_at = "2020-01-01T00:00:00Z"
+        ),
+        file.path(lock_dir, "owner.json"),
+        auto_unbox = TRUE
+    )
+    target <- file.path(withr::local_tempdir(), "tas.nc")
+    retrieve <- function(dataset_id, request, target, reporter = NULL, ...) {
+        dir.create(dirname(target), recursive = TRUE, showWarnings = FALSE)
+        writeBin(as.raw(1:10), target)
+        list(
+            path = target,
+            job = list(request_id = "reclaimed-job"),
+            reused = FALSE
+        )
+    }
+    res <- reanalysis__retrieve_cached(
+        retrieve,
+        dataset_id,
+        request,
+        target,
+        spec,
+        "cds",
+        "tas",
+        2001
+    )
+    expect_false(res$reused)
+    expect_true(file.exists(target))
+    expect_false(dir.exists(lock_dir))
+})
+
+test_that("era__aggregate_variable handles mon, 3hr, 3hrPt, tasmax, leap day, fractional tz, and all-NA/partial-NA", {
+    # Span Feb 28 - Mar 2 of leap year 2020 (plus Jan-Dec 2020 for mon check)
+    utc_time <- seq(
+        as.POSIXct("2020-02-28 00:00:00", tz = "UTC"),
+        as.POSIXct("2020-03-02 23:00:00", tz = "UTC"),
+        by = 3600
+    )
+    dt <- data.table::data.table(
+        utc_time = utc_time,
+        tas = 290 + seq_along(utc_time) * 0.1,
+        tasmax = 295 + seq_along(utc_time) * 0.2
+    )
+    dt$tas[25:48] <- NA_real_
+
+    daily_max <- era__aggregate_variable(
+        dt,
+        "tasmax",
+        "day",
+        timezone = -5.5,
+        years = 2020L,
+        lon = -75,
+        lat = 40
+    )
+    expect_true(any(daily_max$cf_month == 2L & daily_max$cf_day == 29L))
+
+    daily_na <- era__aggregate_variable(
+        dt,
+        "tas",
+        "day",
+        timezone = 0,
+        years = 2020L,
+        lon = 0,
+        lat = 0
+    )
+    # 2020-02-29 is all NA (rows 25:48), so it is filtered out by is.finite()
+    expect_false(any(daily_na$cf_month == 2L & daily_na$cf_day == 29L))
+
+    sub_3hr <- era__aggregate_variable(
+        dt,
+        "tasmax",
+        "3hr",
+        timezone = 0,
+        years = 2020L,
+        lon = 0,
+        lat = 0
+    )
+    expect_equal(sub_3hr$value[[1L]], max(dt$tasmax[1:3]))
+
+    sub_3hrpt <- era__aggregate_variable(
+        dt,
+        "tas",
+        "3hrPt",
+        timezone = 0,
+        years = 2020L,
+        lon = 0,
+        lat = 0
+    )
+    expect_equal(sub_3hrpt$value[[1L]], dt$tas[[1L]])
+
+    mon <- era__aggregate_variable(
+        dt,
+        "tasmax",
+        "mon",
+        timezone = 0,
+        years = 2020L,
+        lon = 0,
+        lat = 0
+    )
+    expect_identical(sort(unique(mon$cf_month)), c(2L, 3L))
+})
+
+test_that("era__canonical_hourly inner-joins partial overlaps cleanly", {
+    t1 <- as.POSIXct("2020-01-01 00:00:00", tz = "UTC") + c(0, 3600, 7200)
+    t2 <- as.POSIXct("2020-01-01 00:00:00", tz = "UTC") + c(3600, 7200, 10800)
+    mk <- function(tm, val, u) {
+        list(
+            data = data.table::data.table(
+                utc_time = tm,
+                grid_lon = 100,
+                grid_lat = 1,
+                grid_distance_km = 0,
+                value = val
+            ),
+            units = u,
+            step_seconds = 3600
+        )
+    }
+    raw <- list(
+        tas = mk(t1, c(290, 291, 292), "K"),
+        ps = mk(t2, c(101000, 101100, 101200), "Pa")
+    )
+    out <- era__canonical_hourly(raw, c("tas", "ps"))
+    expect_identical(
+        out$data$utc_time,
+        as.POSIXct(c("2020-01-01 01:00:00", "2020-01-01 02:00:00"), tz = "UTC")
+    )
+    expect_equal(out$data$tas, c(291, 292))
+    expect_equal(out$data$ps, c(101000, 101100))
+})
+
+test_that("era__canonical_hourly falls back to Cartesian join when identical utc_time has duplicates", {
+    t_dup <- as.POSIXct("2020-01-01 00:00:00", tz = "UTC") + c(0, 0, 3600)
+    mk <- function(tm, val, u) {
+        list(
+            data = data.table::data.table(
+                utc_time = tm,
+                grid_lon = 100,
+                grid_lat = 1,
+                grid_dist_km = 0,
+                value = val
+            ),
+            units = u,
+            step_seconds = 3600
+        )
+    }
+    raw <- list(
+        tas = mk(t_dup, c(290, 295, 291), "K"),
+        ps = mk(t_dup, c(101000, 101500, 101100), "Pa")
+    )
+    out <- era__canonical_hourly(raw, c("tas", "ps"))
+    expect_identical(nrow(out$data), 5L)
+    expect_equal(out$data$tas, c(290, 290, 295, 295, 291))
+    expect_equal(out$data$ps, c(101000, 101500, 101000, 101500, 101100))
 })
 
 # vim: fdm=marker :

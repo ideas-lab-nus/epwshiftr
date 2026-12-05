@@ -30,10 +30,10 @@ test_that("data_node_status() returns node states from metagrid status", {
     expect_equal(res$status, c("UP", "DOWN"))
 })
 
-test_that("data_node_status() probes UP nodes when requested", {
+test_that("data_node_status() checks UP nodes when requested", {
     testthat::with_mocked_bindings(
         cache__url = function(...) local_data_node_status_response(),
-        data_node_http_probe = function(node, timeout = 3) {
+        data_node__http_check = function(node, timeout = 3) {
             expect_equal(node, "node-up.example")
             expect_equal(timeout, 0.25)
             12.5
@@ -48,9 +48,9 @@ test_that("data_node_status() probes UP nodes when requested", {
         .package = "epwshiftr"
     )
 
-    expect_named(res, c("data_node", "status", "probe_ms"))
-    expect_equal(res$probe_ms[res$data_node == "node-up.example"], 12.5)
-    expect_true(is.na(res$probe_ms[res$data_node == "node-down.example"]))
+    expect_named(res, c("data_node", "status", "check_ms"))
+    expect_equal(res$check_ms[res$data_node == "node-up.example"], 12.5)
+    expect_true(is.na(res$check_ms[res$data_node == "node-down.example"]))
 })
 
 test_that("data_node_status() returns an empty table when status lookup fails", {

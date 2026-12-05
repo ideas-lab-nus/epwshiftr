@@ -2,145 +2,106 @@
 NULL
 
 # EPW morphing execution context
-# morpher__drop_units {{{
-morpher__drop_units <- function(x) {
-    as.numeric(x)
-}
-# }}}
-
-# morpher__unit_alias {{{
-morpher__unit_alias <- function(x) {
-    x <- store__chr1(x)
-    if (is.na(x) || !nzchar(x)) {
-        return(NA_character_)
-    }
-    switch(
-        x,
-        "K" = "K",
-        "kelvin" = "K",
-        "\u00b0C" = "degC",
-        "degC" = "degC",
-        "degree_Celsius" = "degC",
-        "C" = "degC",
-        "celsius" = "degC",
-        "%" = "%",
-        "percent" = "%",
-        "Pa" = "Pa",
-        "pascal" = "Pa",
-        "hPa" = "hPa",
-        "hectopascal" = "hPa",
-        "W/m2" = "W/m^2",
-        "W m-2" = "W/m^2",
-        "W h m-2" = "W/m^2",
-        "Wh/m2" = "W/m^2",
-        "Wh/m^2" = "W/m^2",
-        "m s-1" = "m/s",
-        "m/s" = "m/s",
-        "m" = "m",
-        "meter" = "m",
-        "metre" = "m",
-        "cm" = "cm",
-        "centimeter" = "cm",
-        "centimetre" = "cm",
-        "mm" = "mm",
-        "millimeter" = "mm",
-        "millimetre" = "mm",
-        "kg m-2 s-1" = "kg m-2 s-1",
-        "kg m^-2 s^-1" = "kg m-2 s-1",
-        "kg kg-1" = "kg/kg",
-        "kg kg^-1" = "kg/kg",
-        "kg/kg" = "kg/kg",
-        "1" = "1",
-        x
-    )
-}
-# }}}
-
-# morpher__convert_value {{{
-morpher__convert_value <- function(value, from, to) {
-    morpher__convert_value_checked(value, from, to)$value
-}
-# }}}
-
-# Apply one supported unit conversion to either a scalar or a complete series.
-# morpher__convert_value_checked {{{
-morpher__convert_value_checked <- function(value, from, to) {
-    value <- as.numeric(value)
-    from <- morpher__unit_alias(from)
-    to <- morpher__unit_alias(to)
-    if (
-        all(is.na(value)) ||
-            is.na(from) ||
-            is.na(to) ||
-            !nzchar(from) ||
-            !nzchar(to) ||
-            identical(from, to)
-    ) {
-        return(list(value = value, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "K") && identical(to, "degC")) {
-        return(list(value = value - 273.15, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "degC") && identical(to, "K")) {
-        return(list(value = value + 273.15, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "hPa") && identical(to, "Pa")) {
-        return(list(value = value * 100, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "Pa") && identical(to, "hPa")) {
-        return(list(value = value / 100, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "1") && identical(to, "%")) {
-        return(list(value = value * 100, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "%") && identical(to, "1")) {
-        return(list(value = value / 100, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "m") && identical(to, "cm")) {
-        return(list(value = value * 100, ok = TRUE, message = NA_character_))
-    }
-    if (identical(from, "cm") && identical(to, "m")) {
-        return(list(value = value / 100, ok = TRUE, message = NA_character_))
-    }
-    list(
-        value = value,
-        ok = FALSE,
-        message = sprintf(
-            "Unsupported unit conversion from %s to %s.",
-            from,
-            to
-        )
-    )
-}
-# }}}
-
-# morpher__default_epw_units {{{
-morpher__default_epw_units <- function(field) {
-    epw_file_unit(field)
-}
-# }}}
-
 # morpher__humidity_input_si {{{
 morpher__humidity_input_si <- function(value, units, variable_id) {
-    units <- vapply(units, morpher__unit_alias, character(1L))
-    allowed <- switch(
+    spec <- switch(
         variable_id,
-        huss = c("1", "kg/kg"),
-        tas = c("K", "degC"),
-        ps = c("Pa", "hPa")
+        huss = list(allowed = c("1", "kg/kg"), target = "1"),
+        tas = list(allowed = c("K", "degC"), target = "K"),
+        ps = list(allowed = c("Pa", "hPa"), target = "Pa"),
+        cli::cli_abort(
+            "Cannot derive hurs from unsupported variable {.val {variable_id}}.",
+            class = "epwshiftr_hurs_derivation_error"
+        )
     )
-    unknown <- unique(units[is.na(units) | !units %in% allowed])
-    if (length(unknown)) {
+    if (length(units) == 1L) {
+        alias <- physical_units__alias(units)
+        if (is.na(alias) || !alias %in% spec$allowed) {
+            unknown <- as.character(units)
+            cli::cli_abort(
+                "Cannot derive hurs from {.val {variable_id}} with unsupported unit(s): {.val {unknown}}.",
+                class = "epwshiftr_hurs_derivation_error"
+            )
+        }
+        out <- as.numeric(value)
+        if (!length(out)) {
+            return(out)
+        }
+        res <- physical_units__convert_checked(
+            out,
+            alias[[1L]],
+            spec$target,
+            variable = variable_id
+        )
+        if (!isTRUE(res$ok)) {
+            cli::cli_abort(
+                "{res$message}",
+                class = "epwshiftr_hurs_derivation_error"
+            )
+        }
+        return(res$value)
+    }
+
+    raw_chr <- as.character(units)
+    u_raw <- collapse::funique(raw_chr)
+    u_alias <- physical_units__alias(u_raw)
+    bad_u <- is.na(u_alias) | !u_alias %in% spec$allowed
+    if (any(bad_u)) {
+        unknown <- u_raw[bad_u]
         cli::cli_abort(
             "Cannot derive hurs from {.val {variable_id}} with unsupported unit(s): {.val {unknown}}.",
             class = "epwshiftr_hurs_derivation_error"
         )
     }
     out <- as.numeric(value)
-    if (identical(variable_id, "tas")) {
-        out[units == "degC"] <- out[units == "degC"] + 273.15
-    } else if (identical(variable_id, "ps")) {
-        out[units == "hPa"] <- out[units == "hPa"] * 100
+    if (!length(out)) {
+        return(out)
+    }
+    if (length(raw_chr) != length(out)) {
+        cli::cli_abort(
+            "Cannot derive hurs from {.val {variable_id}} because unit length does not match value length.",
+            class = "epwshiftr_hurs_derivation_error"
+        )
+    }
+    if (length(u_raw) == 1L) {
+        res <- physical_units__convert_checked(
+            out,
+            u_alias[[1L]],
+            spec$target,
+            variable = variable_id
+        )
+        if (!isTRUE(res$ok)) {
+            cli::cli_abort(
+                "{res$message}",
+                class = "epwshiftr_hurs_derivation_error"
+            )
+        }
+        return(res$value)
+    }
+    row_alias <- u_alias[collapse::fmatch(raw_chr, u_raw)]
+    g <- collapse::GRP(
+        row_alias,
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    grp_idx <- collapse::gsplit(seq_len(length(out)), g, use.g.names = FALSE)
+    g_units <- g$groups[[1L]]
+    for (k in seq_along(grp_idx)) {
+        index <- grp_idx[[k]]
+        res <- physical_units__convert_checked(
+            out[index],
+            g_units[[k]],
+            spec$target,
+            variable = variable_id
+        )
+        if (!isTRUE(res$ok)) {
+            cli::cli_abort(
+                "{res$message}",
+                class = "epwshiftr_hurs_derivation_error"
+            )
+        }
+        out[index] <- res$value
     }
     out
 }
@@ -160,13 +121,13 @@ morpher__derive_hurs_rows <- function(climate) {
         )
     }
     required_inputs <- c("huss", "tas", "ps")
-    absent <- setdiff(required_inputs, unique(climate$variable_id))
+    present_vars <- collapse::funique(as.character(climate$variable_id))
+    absent <- setdiff(required_inputs, present_vars)
     if (length(absent)) {
-        present <- unique(as.character(climate$variable_id))
         cli::cli_abort(
             c(
                 "Cannot derive hurs because input variable(s) are missing: {.val {absent}}.",
-                "i" = "Available aligned input variable(s): {.val {present}}."
+                "i" = "Available aligned input variable(s): {.val {present_vars}}."
             ),
             class = "epwshiftr_hurs_derivation_error"
         )
@@ -192,35 +153,75 @@ morpher__derive_hurs_rows <- function(climate) {
     # Collapse identical rows from overlapping source files, but fail when two
     # files disagree at the same identity and timestamp.
     prepare <- function(variable_id) {
-        target_variable <- variable_id
-        rows <- climate[climate[["variable_id"]] == target_variable]
-        rows[["value_si"]] <- morpher__humidity_input_si(
+        idx <- collapse::whichv(climate[["variable_id"]], variable_id)
+        rows <- collapse::ss(climate, idx, check = FALSE)
+        value_si <- morpher__humidity_input_si(
             rows[["value"]],
             rows[["units"]],
-            target_variable
+            variable_id
         )
-        conflicts <- rows[,
-            list(
-                values = data.table::uniqueN(get("value_si"))
-            ),
-            by = key
-        ]
-        conflicts <- conflicts[conflicts[["values"]] > 1L]
-        if (nrow(conflicts)) {
-            cli::cli_abort(
-                "Cannot derive hurs because {.val {variable_id}} has conflicting values at aligned timestamps.",
-                class = "epwshiftr_hurs_derivation_error"
+        key_df <- collapse::get_vars(rows, key)
+        if (collapse::any_duplicated(key_df)) {
+            g_key <- collapse::GRP(
+                key_df,
+                sort = FALSE,
+                return.groups = FALSE,
+                return.order = FALSE
             )
+            counts <- collapse::fndistinct(
+                value_si,
+                g_key,
+                use.g.names = FALSE,
+                na.rm = FALSE
+            )
+            if (any(counts > 1L)) {
+                cli::cli_abort(
+                    "Cannot derive hurs because {.val {variable_id}} has conflicting values at aligned timestamps.",
+                    class = "epwshiftr_hurs_derivation_error"
+                )
+            }
+            keep <- collapse::whichv(
+                collapse::fduplicated(key_df),
+                FALSE
+            )
+            rows <- collapse::ss(rows, keep, check = FALSE)
+            value_si <- value_si[keep]
         }
-        rows[!duplicated(rows, by = key)]
+        list(rows = rows, value_si = value_si)
     }
-    huss <- prepare("huss")
-    tas <- prepare("tas")[, c(key, "value_si"), with = FALSE]
-    data.table::setnames(tas, "value_si", "tas_si")
-    ps <- prepare("ps")[, c(key, "value_si"), with = FALSE]
-    data.table::setnames(ps, "value_si", "ps_si")
-    out <- tas[huss, on = key, nomatch = 0L]
-    out <- ps[out, on = key, nomatch = 0L]
+    huss_res <- prepare("huss")
+    huss <- huss_res$rows |> data.table::copy() |> data.table::setDT()
+    data.table::set(huss, j = "value_si", value = huss_res$value_si)
+
+    tas_res <- prepare("tas")
+    tas <- collapse::get_vars(tas_res$rows, key) |>
+        data.table::copy() |>
+        data.table::setDT()
+    data.table::set(tas, j = "tas_si", value = tas_res$value_si)
+
+    ps_res <- prepare("ps")
+    ps <- collapse::get_vars(ps_res$rows, key) |>
+        data.table::copy() |>
+        data.table::setDT()
+    data.table::set(ps, j = "ps_si", value = ps_res$value_si)
+
+    out <- huss |>
+        collapse::join(
+            tas,
+            on = key,
+            how = "inner",
+            verbose = 0L,
+            overid = 2L
+        ) |>
+        collapse::join(
+            ps,
+            on = key,
+            how = "inner",
+            verbose = 0L,
+            overid = 2L
+        ) |>
+        data.table::copy() |>
+        data.table::setDT()
     if (nrow(out) != nrow(huss)) {
         cli::cli_abort(
             "Cannot derive hurs because huss, tas, and ps timestamps are not fully aligned.",
@@ -228,67 +229,53 @@ morpher__derive_hurs_rows <- function(climate) {
         )
     }
 
-    source_plan_ids <- sort(unique(as.character(climate$plan_id)))
-    source_plan_ids <- source_plan_ids[
-        !is.na(source_plan_ids) & nzchar(source_plan_ids)
-    ]
-    out[["variable_id"]] <- "hurs"
-    out[["variable"]] <- "hurs"
-    out[["value"]] <- epwphys__hurs_from_huss_si(
-        out[["value_si"]],
-        out[["tas_si"]],
-        out[["ps_si"]]
+    source_plan_ids <- if ("plan_id" %in% names(climate)) {
+        ids <- collapse::funique(
+            as.character(climate$plan_id),
+            sort = TRUE
+        ) |>
+            collapse::na_rm()
+        ids[nzchar(ids)]
+    } else {
+        character()
+    }
+    data.table::set(out, j = "variable_id", value = "hurs")
+    data.table::set(out, j = "variable", value = "hurs")
+    data.table::set(
+        out,
+        j = "value",
+        value = epwphys__hurs_from_huss_si(
+            out[["value_si"]],
+            out[["tas_si"]],
+            out[["ps_si"]]
+        )
     )
-    out[["units"]] <- "%"
-    out[["derived_from"]] <- "huss,tas,ps"
-    out[["derivation"]] <-
-        "q-to-vapour-pressure + ASHRAE saturation pressure"
-    out[["source_plan_ids"]] <- paste(source_plan_ids, collapse = ",")
-    out[, c("value_si", "tas_si", "ps_si") := NULL]
+    data.table::set(out, j = "units", value = "%")
+    data.table::set(out, j = "derived_from", value = "huss,tas,ps")
+    data.table::set(
+        out,
+        j = "derivation",
+        value = "q-to-vapour-pressure + ASHRAE saturation pressure"
+    )
+    data.table::set(
+        out,
+        j = "source_plan_ids",
+        value = paste(source_plan_ids, collapse = ",")
+    )
+    data.table::set(out, j = c("value_si", "tas_si", "ps_si"), value = NULL)
     out[]
 }
 # }}}
 
 # morpher__diagnostic_columns {{{
 morpher__diagnostic_columns <- function() {
-    c(
-        "stage",
-        "severity",
-        "code",
-        "message",
-        "plan_id",
-        "summary_id",
-        "baseline_id",
-        "morph_id",
-        "case_id",
-        "variable_id",
-        "epw_field",
-        "period",
-        "month",
-        "action"
-    )
+    STATE_MORPHER_DIAGNOSTIC_COLUMNS
 }
 # }}}
 
 # morpher__empty_diagnostics {{{
 morpher__empty_diagnostics <- function() {
-    out <- data.table::data.table(
-        stage = character(),
-        severity = character(),
-        code = character(),
-        message = character(),
-        plan_id = character(),
-        summary_id = character(),
-        baseline_id = character(),
-        morph_id = character(),
-        case_id = character(),
-        variable_id = character(),
-        epw_field = character(),
-        period = character(),
-        month = integer(),
-        action = character()
-    )
-    out[, morpher__diagnostic_columns(), with = FALSE]
+    state__diagnostics_empty(STATE_MORPHER_DIAGNOSTIC_SCHEMA)
 }
 # }}}
 
@@ -309,47 +296,29 @@ morpher__diagnostic <- function(
     month = NA_integer_,
     action = NA_character_
 ) {
-    out <- data.table::data.table(
+    state__diagnostic(
         stage = stage,
         severity = severity,
         code = code,
         message = message,
-        plan_id = store__chr1(plan_id),
-        summary_id = store__chr1(summary_id),
-        baseline_id = store__chr1(baseline_id),
-        morph_id = store__chr1(morph_id),
-        case_id = store__chr1(case_id),
-        variable_id = store__chr1(variable_id),
-        epw_field = store__chr1(epw_field),
-        period = store__chr1(period),
-        month = as.integer(month),
-        action = store__chr1(action)
+        plan_id = plan_id,
+        summary_id = summary_id,
+        baseline_id = baseline_id,
+        morph_id = morph_id,
+        case_id = case_id,
+        variable_id = variable_id,
+        epw_field = epw_field,
+        period = period,
+        month = month,
+        action = action,
+        schema = STATE_MORPHER_DIAGNOSTIC_SCHEMA
     )
-    out[, morpher__diagnostic_columns(), with = FALSE]
 }
 # }}}
 
 # morpher__bind_diagnostics {{{
 morpher__bind_diagnostics <- function(...) {
-    args <- list(...)
-    parts <- list()
-    for (arg in args) {
-        if (is.data.frame(arg)) {
-            parts[[length(parts) + 1L]] <- arg
-        } else if (is.list(arg)) {
-            for (part in arg) {
-                if (is.data.frame(part)) {
-                    parts[[length(parts) + 1L]] <- part
-                }
-            }
-        }
-    }
-    parts <- parts[vapply(parts, nrow, integer(1L)) > 0L]
-    if (!length(parts)) {
-        return(morpher__empty_diagnostics())
-    }
-    out <- data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
-    out[, morpher__diagnostic_columns(), with = FALSE]
+    state__bind_diagnostics(..., schema = STATE_MORPHER_DIAGNOSTIC_SCHEMA)
 }
 # }}}
 
@@ -509,14 +478,13 @@ morpher__abort_diagnostics <- function(
     diagnostics,
     message = "EPW morphing preflight has blocking issues."
 ) {
-    errors <- diagnostics[diagnostics$severity == "error"]
-    if (!nrow(errors)) {
-        return(invisible(NULL))
-    }
-    cli::cli_abort(c(
-        message,
-        "x" = "{errors$message[[1L]]}"
-    ))
+    state__abort_diagnostics(
+        diagnostics,
+        message = message,
+        schema = STATE_MORPHER_DIAGNOSTIC_SCHEMA,
+        max_errors = 1L
+    )
+    invisible(NULL)
 }
 # }}}
 
@@ -560,55 +528,51 @@ morpher__resolve_calendar_columns <- function(
 ) {
     n <- nrow(climate)
     time <- if ("time" %in% names(climate)) climate$time else NULL
+    lt <- NULL
+    get_lt <- function() {
+        if (is.null(lt)) {
+            lt <<- as.POSIXlt(time, tz = "UTC")
+        }
+        lt
+    }
 
     # Resolve one field without replacing usable legacy values when a mixed
     # collection contains both old and current Parquet schemas.
-    resolve <- function(target, canonical, fallback) {
+    resolve <- function(target, canonical, fallback_fn) {
         value <- if (target %in% names(climate)) {
             as.integer(climate[[target]])
         } else {
             rep.int(NA_integer_, n)
         }
-        missing <- is.na(value)
-        value[missing] <- fallback[missing]
         if (canonical %in% names(climate)) {
             canonical_value <- as.integer(climate[[canonical]])
-            present <- !is.na(canonical_value)
-            value[present] <- canonical_value[present]
+            present <- collapse::whichNA(canonical_value, invert = TRUE)
+            if (length(present)) {
+                value[present] <- canonical_value[present]
+            }
+        }
+        if (!is.null(time) && anyNA(value)) {
+            missing <- collapse::whichNA(value)
+            value[missing] <- fallback_fn(get_lt())[missing]
         }
         data.table::set(climate, j = target, value = value)
     }
 
     if (any(c("year", "cf_year") %in% names(climate)) || !is.null(time)) {
-        fallback_year <- if (is.null(time)) {
-            rep.int(NA_integer_, n)
-        } else {
-            as.integer(format(time, "%Y", tz = "UTC"))
-        }
-        resolve("year", "cf_year", fallback_year)
+        resolve("year", "cf_year", function(x) x$year + 1900L)
     }
 
     if (
         isTRUE(month) &&
             (any(c("month", "cf_month") %in% names(climate)) || !is.null(time))
     ) {
-        fallback_month <- if (is.null(time)) {
-            rep.int(NA_integer_, n)
-        } else {
-            as.integer(format(time, "%m", tz = "UTC"))
-        }
-        resolve("month", "cf_month", fallback_month)
+        resolve("month", "cf_month", function(x) x$mon + 1L)
     }
     if (
         isTRUE(day) &&
             (any(c("day", "cf_day") %in% names(climate)) || !is.null(time))
     ) {
-        fallback_day <- if (is.null(time)) {
-            rep.int(NA_integer_, n)
-        } else {
-            as.integer(format(time, "%d", tz = "UTC"))
-        }
-        resolve("day", "cf_day", fallback_day)
+        resolve("day", "cf_day", function(x) x$mday)
     }
 
     climate[]
@@ -623,37 +587,54 @@ morpher__normalize_context_climate <- function(
 ) {
     climate <- data.table::as.data.table(data.table::copy(climate))
     if (!"time" %in% names(climate) && "datetime" %in% names(climate)) {
-        climate[, time := datetime]
+        data.table::set(climate, j = "time", value = climate[["datetime"]])
     }
     if ("variable" %in% names(climate)) {
-        climate[, variable_id := variable]
+        data.table::set(
+            climate,
+            j = "variable_id",
+            value = climate[["variable"]]
+        )
     }
     if (
         !"variant_label" %in% names(climate) && "member_id" %in% names(climate)
     ) {
-        climate[, variant_label := member_id]
+        data.table::set(
+            climate,
+            j = "variant_label",
+            value = climate[["member_id"]]
+        )
     }
     if (!"period" %in% names(climate) && "interval" %in% names(climate)) {
-        climate[, period := as.character(interval)]
+        data.table::set(
+            climate,
+            j = "period",
+            value = as.character(climate[["interval"]])
+        )
     }
     climate <- morpher__resolve_calendar_columns(climate)
     if (!"period" %in% names(climate) && "year" %in% names(climate)) {
         if (!is.null(years) && !is.null(labels)) {
-            label_map <- data.table::data.table(
-                year = as.integer(years),
-                period = as.character(labels)
+            idx <- collapse::fmatch(climate[["year"]], as.integer(years))
+            data.table::set(
+                climate,
+                j = "period",
+                value = as.character(labels)[idx]
             )
-            climate <- label_map[climate, on = "year"]
         } else {
-            climate[, period := as.character(year)]
+            data.table::set(
+                climate,
+                j = "period",
+                value = as.character(climate[["year"]])
+            )
         }
     }
     if (!"units" %in% names(climate)) {
-        climate[, units := NA_character_]
+        data.table::set(climate, j = "units", value = NA_character_)
     }
     for (col in c("lon", "lat")) {
         if (!col %in% names(climate)) {
-            climate[, (col) := NA_real_]
+            data.table::set(climate, j = col, value = NA_real_)
         }
     }
     climate[]
@@ -791,20 +772,35 @@ morpher__context_year_labels <- function(context) {
     if (!all(c("year", "period") %in% names(climate))) {
         return(list(years = NULL, labels = NULL))
     }
-    period_years <- unique(climate[, .(
-        year = as.integer(year),
-        period = as.character(period)
-    )])
-    data.table::setorder(period_years, year, period)
-    years <- sort(unique(period_years$year))
-    labels <- vapply(
-        years,
-        function(year) {
-            period_years$period[match(year, period_years$year)]
-        },
-        character(1L)
+    period_years <- collapse::get_vars(climate, c("year", "period")) |>
+        collapse::funique() |>
+        data.table::copy() |>
+        data.table::setDT()
+    data.table::set(
+        period_years,
+        j = "year",
+        value = as.integer(period_years[["year"]])
     )
-    list(years = years, labels = labels)
+    data.table::set(
+        period_years,
+        j = "period",
+        value = as.character(period_years[["period"]])
+    )
+    if (anyNA(period_years[["year"]])) {
+        period_years <- collapse::ss(
+            period_years,
+            collapse::whichNA(period_years[["year"]], invert = TRUE),
+            check = FALSE
+        ) |>
+            data.table::copy() |>
+            data.table::setDT()
+    }
+    data.table::setorderv(period_years, c("year", "period"))
+    keep <- !collapse::fduplicated(period_years[["year"]])
+    list(
+        years = period_years[["year"]][keep],
+        labels = period_years[["period"]][keep]
+    )
 }
 # }}}
 
@@ -896,8 +892,10 @@ morpher__monthly_climate <- function(
         )
     }
     data <- morpher__resolve_calendar_columns(data, month = TRUE, day = TRUE)
-    data[, year := as.integer(year)]
-    data <- data[!(month == 2L & day == 29L)]
+    data.table::set(data, j = "year", value = as.integer(data[["year"]]))
+    data <- collapse::fsubset(data, !(month == 2L & day == 29L)) |>
+        data.table::copy() |>
+        data.table::setDT()
 
     checkmate::assert_integerish(
         years,
@@ -908,10 +906,14 @@ morpher__monthly_climate <- function(
         null.ok = TRUE
     )
     if (is.null(years)) {
-        data[, interval := as.factor(period)]
+        data.table::set(
+            data,
+            j = "interval",
+            value = as.factor(data[["period"]])
+        )
     } else {
         years <- as.integer(years)
-        missing_years <- setdiff(years, unique(data$year))
+        missing_years <- setdiff(years, collapse::funique(data[["year"]]))
         if (length(missing_years)) {
             stop(
                 "Input data does not contain any data of year ",
@@ -919,9 +921,19 @@ morpher__monthly_climate <- function(
                 "."
             )
         }
-        data <- data[year %in% years]
+        data <- collapse::ss(
+            data,
+            data[["year"]] %iin% years,
+            check = FALSE
+        ) |>
+            data.table::copy() |>
+            data.table::setDT()
         if (is.null(labels)) {
-            data[, interval := as.factor(year)]
+            data.table::set(
+                data,
+                j = "interval",
+                value = as.factor(data[["year"]])
+            )
         } else {
             if (is.factor(labels)) {
                 labels <- as.character(labels)
@@ -931,12 +943,26 @@ morpher__monthly_climate <- function(
                 any.missing = FALSE,
                 len = length(years)
             )
-            label_map <- data.table::data.table(
-                year = years,
-                interval = as.factor(labels)
-            )
-            data <- label_map[data, on = "year"]
+            lvl <- as.factor(labels)
+            idx <- collapse::fmatch(data[["year"]], years)
+            data.table::set(data, j = "interval", value = lvl[idx])
         }
+    }
+    if (!nrow(data)) {
+        return(data.table::data.table(
+            activity_drs = character(),
+            institution_id = character(),
+            source_id = character(),
+            experiment_id = character(),
+            member_id = character(),
+            table_id = character(),
+            lon = numeric(),
+            lat = numeric(),
+            units = character(),
+            value = numeric(),
+            month = integer(),
+            interval = factor()
+        ))
     }
 
     if (isTRUE(warning)) {
@@ -953,31 +979,40 @@ morpher__monthly_climate <- function(
             names(data)
         )
         if (length(by_cols)) {
-            rng_year <- data[,
-                list(
-                    years = list(sort(unique(year))),
-                    num_years = length(unique(year))
-                ),
-                by = by_cols
-            ][num_years < 10L]
-            if (nrow(rng_year)) {
-                data.table::set(
-                    rng_year,
-                    NULL,
-                    "index_case",
-                    seq.int(nrow(rng_year))
+            g_warn <- collapse::GRP(
+                data,
+                by_cols,
+                sort = TRUE,
+                return.groups = TRUE,
+                return.order = FALSE
+            )
+            n_yrs <- collapse::fndistinct(
+                data[["year"]],
+                g_warn,
+                na.rm = FALSE,
+                use.g.names = FALSE
+            )
+            bad_cases <- which(n_yrs < 10L)
+            if (length(bad_cases)) {
+                yr_splits <- collapse::gsplit(
+                    data[["year"]],
+                    g_warn,
+                    use.g.names = FALSE
                 )
-                mes <- rng_year[, by = "index_case", {
-                    yrs <- paste0("'", years[[1L]], "'", collapse = ", ")
-                    list(
-                        message = sprintf(
-                            "#%i | [%i] %s",
-                            .BY$index_case,
-                            num_years,
-                            yrs
+                mes <- vapply(
+                    seq_along(bad_cases),
+                    function(k) {
+                        ci <- bad_cases[[k]]
+                        yrs <- paste0(
+                            "'",
+                            collapse::funique(yr_splits[[ci]], sort = TRUE),
+                            "'",
+                            collapse = ", "
                         )
-                    )
-                }]$message
+                        sprintf("#%i | [%i] %s", k, n_yrs[[ci]], yrs)
+                    },
+                    character(1L)
+                )
                 warning(
                     "Case(s) shown below contains CMIP data less than a decade. ",
                     "The morphed data may not be able to capture average weather of the future climate.\n",
@@ -1007,14 +1042,22 @@ morpher__monthly_climate <- function(
         "month",
         "interval"
     )
-    out <- data[,
-        .(
-            lon = mean(lon, na.rm = TRUE),
-            lat = mean(lat, na.rm = TRUE),
-            value = mean(value, na.rm = TRUE)
-        ),
-        by = group_cols
-    ]
+    g_out <- collapse::GRP(
+        data,
+        group_cols,
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    agg <- collapse::fmean(
+        collapse::get_vars(data, c("lon", "lat", "value")),
+        g_out,
+        na.rm = TRUE,
+        use.g.names = FALSE
+    )
+    out <- collapse::add_vars(g_out$groups, agg) |>
+        data.table::copy() |>
+        data.table::setDT()
     data.table::setcolorder(
         out,
         c(
@@ -1086,8 +1129,116 @@ morpher__engine_complete_data <- function(epw, parts, by = character()) {
     }
 
     merge_by <- c(cols_by, cols_dt)
-    merged <- Reduce(function(x, y) merge(x, y, by = merge_by), parts)
-    merged <- merged[, lapply(.SD, mean), by = merge_by]
+    parts <- lapply(parts, function(part) {
+        val_cols <- setdiff(names(part), merge_by)
+        if (collapse::any_duplicated(collapse::get_vars(part, merge_by))) {
+            if (!length(val_cols)) {
+                keep <- collapse::whichv(
+                    collapse::fduplicated(collapse::get_vars(part, merge_by)),
+                    FALSE
+                )
+                return(
+                    collapse::ss(part, keep, check = FALSE) |>
+                        data.table::copy() |>
+                        data.table::setDT()
+                )
+            }
+            g_p <- collapse::GRP(
+                part,
+                merge_by,
+                sort = FALSE,
+                return.groups = TRUE,
+                return.order = FALSE
+            )
+            # Only numeric/logical columns can be averaged; preserve non-numeric
+            # fields (e.g., character/factor) via first value without corruption.
+            is_num <- vapply(
+                collapse::get_vars(part, val_cols),
+                function(x) is.numeric(x) || is.logical(x),
+                logical(1L)
+            )
+            num_cols <- val_cols[is_num]
+            other_cols <- val_cols[!is_num]
+            agg_list <- list(g_p$groups)
+            if (length(num_cols)) {
+                agg_list <- c(
+                    agg_list,
+                    list(collapse::fmean(
+                        collapse::get_vars(part, num_cols),
+                        g_p,
+                        na.rm = FALSE,
+                        use.g.names = FALSE
+                    ))
+                )
+            }
+            if (length(other_cols)) {
+                agg_list <- c(
+                    agg_list,
+                    list(collapse::ffirst(
+                        collapse::get_vars(part, other_cols),
+                        g_p,
+                        na.rm = FALSE,
+                        use.g.names = FALSE
+                    ))
+                )
+            }
+            out_part <- do.call(collapse::add_vars, agg_list) |>
+                data.table::copy() |>
+                data.table::setDT()
+            data.table::setcolorder(out_part, names(part))
+            return(out_part)
+        }
+        part
+    })
+    key_ref <- collapse::get_vars(parts[[1L]], merge_by)
+    all_val_cols <- unlist(
+        lapply(parts, function(p) setdiff(names(p), merge_by)),
+        use.names = FALSE
+    )
+    same_keys <- !collapse::any_duplicated(all_val_cols) &&
+        (length(parts) == 1L ||
+            all(vapply(
+                parts[-1L],
+                function(p) {
+                    identical(collapse::get_vars(p, merge_by), key_ref)
+                },
+                logical(1L)
+            )))
+    if (same_keys) {
+        extra_parts <- Filter(
+            Negate(is.null),
+            lapply(parts[-1L], function(p) {
+                cols <- setdiff(names(p), merge_by)
+                if (length(cols)) collapse::get_vars(p, cols) else NULL
+            })
+        )
+        merged <- if (!length(extra_parts)) {
+            parts[[1L]]
+        } else {
+            do.call(
+                collapse::add_vars,
+                c(list(parts[[1L]]), unname(extra_parts))
+            ) |>
+                data.table::copy() |>
+                data.table::setDT()
+        }
+    } else {
+        merged <- Reduce(
+            function(x, y) {
+                collapse::join(
+                    x,
+                    y,
+                    on = merge_by,
+                    how = "inner",
+                    verbose = 0L,
+                    overid = 2L
+                )
+            },
+            parts
+        ) |>
+            data.table::copy() |>
+            data.table::setDT()
+    }
 
     if ("total_sky_cover" %in% names(merged)) {
         data.table::set(
@@ -1106,29 +1257,39 @@ morpher__engine_complete_data <- function(epw, parts, by = character()) {
 
     value_cols <- setdiff(intersect(names(merged), names(data_epw)), cols_dt)
     complete_base <- data.table::copy(data_epw)
-    complete_base[, .epw_order := .I]
-    complete <- merge(
+    data.table::set(
+        complete_base,
+        j = ".epw_order",
+        value = seq_len(nrow(complete_base))
+    )
+    complete <- collapse::join(
         complete_base,
         merged,
-        by = cols_dt,
-        all.x = TRUE,
-        sort = FALSE,
-        suffixes = c("", ".morphed")
-    )
+        on = cols_dt,
+        how = "left",
+        multiple = TRUE,
+        suffix = ".morphed",
+        verbose = 0L,
+        overid = 2L
+    ) |>
+        data.table::copy() |>
+        data.table::setDT()
     for (col in value_cols) {
         morphed_col <- paste0(col, ".morphed")
         if (morphed_col %in% names(complete)) {
-            idx <- !is.na(complete[[morphed_col]])
-            data.table::set(
-                complete,
-                i = which(idx),
-                j = col,
-                value = complete[[morphed_col]][idx]
-            )
+            idx <- collapse::whichNA(complete[[morphed_col]], invert = TRUE)
+            if (length(idx)) {
+                data.table::set(
+                    complete,
+                    i = idx,
+                    j = col,
+                    value = complete[[morphed_col]][idx]
+                )
+            }
             data.table::set(complete, j = morphed_col, value = NULL)
         }
     }
-    data.table::setorder(complete, .epw_order)
+    data.table::setorderv(complete, ".epw_order")
     data.table::set(complete, j = ".epw_order", value = NULL)
     complete[]
 }

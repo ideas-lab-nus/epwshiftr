@@ -20,12 +20,14 @@ Description:
     platform <https://esgf.llnl.gov>, and create future 'EnergyPlus'
     <https://energyplus.net> Weather ('EPW') files adjusted from climate changes
     using data from Global Climate Models ('GCM').
+Depends:
+    R (>= 4.1.0)
 Imports:
     checkmate (>= 2.0.0),
     cli (>= 3.4.0),
     collapse (>= 2.1.0),
     curl,
-    data.table (>= 1.12.4),
+    data.table (>= 1.13.0),
     duckdb,
     jsonlite,
     mirai (>= 2.7.3),
@@ -58,6 +60,8 @@ Collate:
     'weather-sequence.R'
     'adapter-direct-model.R'
     'utils.R'
+    'state-primitives.R'
+    'cds-adapter.R'
     'source-reanalysis.R'
     'weather-pipeline.R'
     'weather-recipe.R'
@@ -71,6 +75,7 @@ Collate:
     'epw-morph-recipe.R'
     'weather-transform.R'
     'backend-original-morphing.R'
+    'data-node-ranking.R'
     'store.R'
     'epw-morpher.R'
     'query-result.R'
@@ -110,17 +115,17 @@ Collate:
     'import-standalone-schema.R'
     'method-cdf-transform.R'
     'method-daily-temperature.R'
-    'method-delta-change.R'
     'method-equidistant-cdf-matching.R'
     'method-isimip3basd.R'
     'method-kernel-qdm.R'
-    'method-linear-scaling.R'
     'method-quantile-delta-mapping.R'
     'method-quantile-mapping.R'
     'method-scaled-distribution-mapping.R'
+    'mirai-runtime.R'
     'netcdf.R'
     'opendap-acquisition.R'
     'opendap-recovery.R'
+    'physical-units.R'
     'query-result-access.R'
     'query-result-plan.R'
     'query-result-replicas.R'

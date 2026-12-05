@@ -497,8 +497,8 @@ store_test__lock_check_downloader <- function(store) {
                 self$assert_unlocked("data_nodes")
                 NULL
             },
-            record_probes = function(plan, probed = TRUE) {
-                self$assert_unlocked("record_probes")
+            record_checks = function(plan, checked = TRUE) {
+                self$assert_unlocked("record_checks")
                 invisible(NULL)
             },
             enqueue = function(plan, session_label = NULL) {
@@ -1013,10 +1013,10 @@ test_that("EsgStore query update and download workflows release store lock aroun
                 enqueue = TRUE,
                 downloader = dl,
                 replica = "current",
-                probe = FALSE
+                check = FALSE
             )
         },
-        c("data_nodes", "record_probes", "enqueue")
+        c("data_nodes", "record_checks", "enqueue")
     )
     expect_equal(nrow(r1$res), 1L)
     expect_equal(r1$res$download_session_id, "session-lock-check")
@@ -1029,10 +1029,10 @@ test_that("EsgStore query update and download workflows release store lock aroun
                 downloader = dl,
                 replica = "current",
                 run = FALSE,
-                probe = FALSE
+                check = FALSE
             )
         },
-        c("data_nodes", "record_probes", "enqueue"),
+        c("data_nodes", "record_checks", "enqueue"),
         forbid_run = TRUE
     )
     expect_equal(r2$res, "session-lock-check")
@@ -1045,10 +1045,10 @@ test_that("EsgStore query update and download workflows release store lock aroun
                 downloader = dl,
                 replica = "current",
                 run = TRUE,
-                probe = FALSE
+                check = FALSE
             )
         },
-        c("record_probes", "enqueue", "run")
+        c("record_checks", "enqueue", "run")
     )
     expect_equal(r3$res, "session-lock-check")
 
@@ -1060,10 +1060,10 @@ test_that("EsgStore query update and download workflows release store lock aroun
                 replica = "current",
                 run = TRUE,
                 background = TRUE,
-                probe = FALSE
+                check = FALSE
             )
         },
-        c("record_probes", "enqueue", "start"),
+        c("record_checks", "enqueue", "start"),
         forbid_run = TRUE
     )
     expect_equal(r4$res$job_id, "job-lock-check")
@@ -1094,7 +1094,7 @@ test_that("EsgStore$download_preflight()", {
         query_id,
         downloader = dl,
         replica = "current",
-        probe = FALSE
+        check = FALSE
     )
     expect_named(preflight, c("summary", "changes", "files", "candidates"))
     expect_equal(preflight$summary$query_id, query_id)
@@ -1120,7 +1120,7 @@ test_that("EsgStore$download_preflight()", {
         downloader = dl,
         replica = "current",
         dry_run = TRUE,
-        probe = FALSE
+        check = FALSE
     )
     expect_equal(dry_run$summary$needs_download, 1L)
     expect_equal(nrow(dl$sessions()), 0L)
@@ -1145,7 +1145,7 @@ test_that("EsgStore download layout policy, DRS paths, and collision preflight",
         downloader = dl,
         replica = "current",
         run = FALSE,
-        probe = FALSE
+        check = FALSE
     )
     tasks <- dl$tasks(session_id = session_id)
     expect_equal(
@@ -1184,7 +1184,7 @@ test_that("EsgStore download layout policy, DRS paths, and collision preflight",
     preflight <- store$download_preflight(
         q2,
         replica = "current",
-        probe = FALSE
+        check = FALSE
     )
     expect_equal(preflight$summary$target_path_collision_count, 1L)
     expect_true(all(preflight$candidates$target_path_collision))
@@ -1199,7 +1199,7 @@ test_that("EsgStore download layout policy, DRS paths, and collision preflight",
     preflight <- store$download_preflight(
         q2,
         replica = "current",
-        probe = FALSE
+        check = FALSE
     )
     expect_equal(preflight$summary$missing_layout_field_count, 2L)
     expect_true(all(startsWith(preflight$candidates$subdir, "datasets/")))
@@ -1231,7 +1231,7 @@ test_that("EsgStore downloaded-query workflow, status, report, and retry", {
         query_id,
         downloader = dl,
         replica = "current",
-        probe = FALSE,
+        check = FALSE,
         progress = FALSE
     )
 
@@ -1712,7 +1712,7 @@ test_that("EsgStore$download_files() / sync_downloads() and catalog candidate se
         downloader = dl1,
         run = TRUE,
         session_label = "local-download",
-        probe = FALSE,
+        check = FALSE,
         progress = FALSE
     )
     expect_equal(dl1$tasks(session_id = sid1)$status, "done")
@@ -1772,7 +1772,7 @@ test_that("EsgStore$download_files() / sync_downloads() and catalog candidate se
         query_id = q2,
         downloader = dl2,
         run = FALSE,
-        probe = FALSE
+        check = FALSE
     )
     tasks2 <- dl2$tasks(session_id = sid2)
     expect_equal(nrow(plan), 1L)
@@ -1812,7 +1812,7 @@ test_that("EsgStore$download_files() / sync_downloads() and catalog candidate se
             query_id = q3,
             downloader = s3$downloader(n_workers = 0L),
             run = FALSE,
-            probe = FALSE
+            check = FALSE
         ),
         "different checksums"
     )
@@ -1834,12 +1834,12 @@ test_that("EsgStore$download_files() releases store lock around downloader work"
             replica = "current",
             downloader = dl_files,
             run = FALSE,
-            probe = FALSE
+            check = FALSE
         ),
         "session-lock-check"
     )
     expect_true(all(
-        c("data_nodes", "record_probes", "enqueue") %in% dl_files$calls
+        c("data_nodes", "record_checks", "enqueue") %in% dl_files$calls
     ))
     expect_false("run" %in% dl_files$calls)
 
@@ -1851,12 +1851,12 @@ test_that("EsgStore$download_files() releases store lock around downloader work"
             query_id = query_id,
             downloader = dl_catalog,
             run = TRUE,
-            probe = FALSE,
+            check = FALSE,
             progress = FALSE
         ),
         "session-lock-check"
     )
-    expect_true(all(c("record_probes", "enqueue", "run") %in% dl_catalog$calls))
+    expect_true(all(c("record_checks", "enqueue", "run") %in% dl_catalog$calls))
 })
 
 test_that("store download plan helpers and decoration preserve catalog identity", {
@@ -1888,7 +1888,7 @@ test_that("store download plan helpers and decoration preserve catalog identity"
     expect_identical(
         names(plan),
         strsplit(
-            "logical_file_id file_key esgf_id dataset_id filename subdir checksum checksum_type size url service data_node priority probe_latency probe_throughput",
+            "logical_file_id file_key esgf_id dataset_id filename subdir checksum checksum_type size url service data_node priority check_latency check_throughput",
             " ",
             fixed = TRUE
         )[[1L]]
@@ -1899,12 +1899,18 @@ test_that("store download plan helpers and decoration preserve catalog identity"
     expect_identical(plan$service, rep("HTTPServer", 3L))
     expect_identical(
         plan$data_node,
-        c("example.org", "example.org", NA_character_)
+        c("a.example.org", "b.example.org", NA_character_)
+    )
+    fallback_cat <- catalog[1L, ]
+    fallback_cat$data_node <- NA_character_
+    expect_identical(
+        store__download_plan_rows(fallback_cat)$data_node,
+        "example.org"
     )
     expect_true(all(
         is.na(plan$subdir) &
-            is.na(plan$probe_latency) &
-            is.na(plan$probe_throughput)
+            is.na(plan$check_latency) &
+            is.na(plan$check_throughput)
     ))
 
     store <- store_test__new()
@@ -4081,6 +4087,914 @@ test_that("EsgStore$print() displays informative summary for open and closed sto
     expect_match(closed_text, "<EsgStore>", fixed = TRUE)
     expect_match(closed_text, "closed", fixed = TRUE)
     expect_false(grepl("Queries:", closed_text, fixed = TRUE))
+})
+# }}}
+
+# Internal encapsulation seam, subset catalog & unified Parquet writer {{{
+test_that("store__*, query_result__*, and query__* internal accessors seal priv() bypasses", {
+    store <- store_test__new()
+    expect_true(ddb_is_valid(store__conn(store)))
+    expect_invisible(store__check_open(store))
+
+    rows <- data.frame(
+        key = c("k1", "k2"),
+        value = c("v1", "v2"),
+        updated_at = store__now(),
+        stringsAsFactors = FALSE
+    )
+    store__append_rows(store, "store_meta", rows)
+    store__append_new_rows(
+        store,
+        "store_meta",
+        rbind(
+            rows,
+            data.frame(
+                key = "k3",
+                value = "v3",
+                updated_at = store__now(),
+                stringsAsFactors = FALSE
+            )
+        ),
+        "key"
+    )
+    meta <- store__read_table(store, "store_meta")
+    expect_true(all(c("k1", "k2", "k3") %in% meta$key))
+
+    store__replace_rows(
+        store,
+        "store_meta",
+        data.frame(
+            key = "k1",
+            value = "v1-updated",
+            updated_at = store__now(),
+            stringsAsFactors = FALSE
+        ),
+        "key"
+    )
+    expect_identical(
+        store__read_table(store, "store_meta")[key == "k1"]$value,
+        "v1-updated"
+    )
+    store__delete_by_key(store, "store_meta", "key", c("k2", "k3"))
+    expect_false(any(
+        c("k2", "k3") %in% store__read_table(store, "store_meta")$key
+    ))
+
+    iface <- store__interface(store)
+    expect_true(is.list(iface))
+    expect_true(all(
+        c(
+            "conn",
+            "check_open",
+            "with_store_lock",
+            "read_table",
+            "replace_rows",
+            "append_rows",
+            "append_new_rows",
+            "delete_by_key",
+            "write_extract_partitions"
+        ) %in%
+            names(iface)
+    ))
+    expect_identical(iface$with_store_lock("ok"), "ok")
+
+    paths <- epwshiftr_cli_downloader_paths(store)
+    expect_identical(paths, store__download_paths(store))
+    expect_identical(
+        names(paths),
+        c("dest", "temp", "manifest")
+    )
+    expect_error(
+        epwshiftr_cli_downloader_paths(list()),
+        "Cannot resolve store downloader paths."
+    )
+
+    store$close()
+    expect_error(store__conn(store), "closed")
+    expect_error(store__interface(store), "closed")
+
+    files <- store_test__result("File", store_test__file_docs())
+    expect_identical(query_result__result_type(files), "File")
+    expect_true(is.character(query_result__index_node(files)))
+    expect_true(inherits(query_result__parameter(files), "QueryParamStore"))
+    expect_true(is.list(query_result__raw_context(files)))
+    expect_identical(nrow(query_result__docs(files)), 1L)
+    expect_identical(
+        length(query_result__service_url(files, "OPENDAP")),
+        1L
+    )
+    expect_true(is.character(query_result__query_url_context(files)))
+    expect_match(query_result__record_labels(files, 1L), "^record 1")
+    expect_true(is.list(query_result__update_selection_context(files, 1L)))
+
+    empty_copy <- query_result__with_docs(
+        files,
+        query_result__docs(files)[0L, ]
+    )
+    expect_identical(empty_copy$count(), 0L)
+    expect_identical(
+        query_result__raw_context(empty_copy),
+        query_result__raw_context(files)
+    )
+    custom_copy <- query_result__with_docs(
+        files,
+        query_result__docs(files),
+        context = list(custom_tag = TRUE)
+    )
+    expect_identical(
+        query_result__raw_context(custom_copy),
+        list(custom_tag = TRUE)
+    )
+
+    ds <- esg_result("dataset")
+    cb <- function(p) NULL
+    query_result__set_progress_callback(ds, cb)
+    expect_identical(query_result__get_progress_callback(ds), cb)
+
+    q <- esg_query()
+    expect_true(inherits(query__parameter(q), "QueryParamStore"))
+    query__set_progress_callback(q, cb)
+    expect_identical(query__get_progress_callback(q), cb)
+})
+
+test_that("store_catalog subset_* schema and transaction helpers are centralized and lazy", {
+    store <- store_test__new()
+    # Base EsgStore$new() must NOT eagerly create subset_* tables.
+    expect_false(any(startsWith(
+        ddb_list_tables(store__conn(store)),
+        "subset_"
+    )))
+
+    conn <- store_catalog__init_subset_schema(store)
+    expected_subset <- c(
+        names(store_catalog__subset_definitions()),
+        "subset_invalid_blocks"
+    )
+    expect_true(all(expected_subset %in% ddb_list_tables(conn)))
+    expect_identical(
+        ddb_query(conn, "SELECT version FROM subset_schema")$version,
+        1L
+    )
+    # Idempotent re-initialization succeeds.
+    expect_no_error(store_catalog__init_subset_schema(store))
+
+    # Unsupported schema version closes the store and errors cleanly.
+    ddb_exec(conn, "UPDATE subset_schema SET version = 2")
+    expect_error(
+        store_catalog__init_subset_schema(store),
+        "Unsupported raw subset manifest schema"
+    )
+    expect_false(store$is_open)
+
+    # Unsupported manifest version is checked BEFORE schema$flush() creates missing tables.
+    dir_bad <- withr::local_tempdir()
+    store_bad <- store_test__new(dir = dir_bad)
+    ddb_exec(
+        store__conn(store_bad),
+        "CREATE TABLE subset_schema (version INTEGER); INSERT INTO subset_schema VALUES (99)"
+    )
+    expect_error(
+        store_catalog__init_subset_schema(store_bad),
+        "Unsupported raw subset manifest schema"
+    )
+    expect_false(store_bad$is_open)
+    chk_bad <- ddb_connect(file.path(dir_bad, "manifest.duckdb"))
+    on.exit(ddb_disconnect(chk_bad), add = TRUE)
+    expect_false(any(
+        c("subset_jobs", "subset_blocks", "subset_invalid_blocks") %in%
+            ddb_list_tables(chk_bad)
+    ))
+
+    # Standalone raw DuckDB connection supports ensure_subset_table and tx helpers.
+    mem <- ddb_connect(":memory:")
+    on.exit(ddb_disconnect(mem), add = TRUE)
+    store_catalog__ensure_subset_table(mem, "subset_verified_replicas")
+    expect_true("subset_verified_replicas" %in% ddb_list_tables(mem))
+    store_catalog__ensure_subset_table(mem, "subset_invalid_blocks")
+    expect_true(all(
+        c("subset_blocks", "subset_invalid_blocks") %in% ddb_list_tables(mem)
+    ))
+    expect_error(
+        store_catalog__ensure_subset_table(mem, "subset_nonexistent"),
+        "Unknown subset catalog table"
+    )
+
+    store_catalog__ensure_subset_table(mem, "subset_jobs")
+    expect_error(
+        store_catalog__with_tx(mem, {
+            ddb_append_table(
+                mem,
+                "subset_jobs",
+                data.frame(
+                    source_key = "src-1",
+                    signature = "sig-1",
+                    status = "running",
+                    error = NA_character_,
+                    contract = NA_character_,
+                    expected_blocks = NA_character_,
+                    stringsAsFactors = FALSE
+                )
+            )
+            stop("abort tx")
+        }),
+        "abort tx"
+    )
+    expect_identical(
+        nrow(store_catalog__subset_read_table(mem, "subset_jobs")),
+        0L
+    )
+
+    store_catalog__replace_rows_tx(
+        mem,
+        list(list(
+            table = "subset_jobs",
+            column = "source_key",
+            keys = "src-1",
+            rows = data.frame(
+                source_key = "src-1",
+                signature = "sig-1",
+                status = "done",
+                error = NA_character_,
+                contract = "c1",
+                expected_blocks = "[]",
+                stringsAsFactors = FALSE
+            )
+        ))
+    )
+    expect_identical(
+        store_catalog__subset_source_rows(mem, "subset_jobs", "src-1")$status,
+        "done"
+    )
+
+    # Chunked DELETE IN (> 2,000 keys) deletes all target keys and preserves others.
+    del_keys <- sprintf("del-%04d", seq_len(2500L))
+    keep_keys <- sprintf("keep-%d", seq_len(5L))
+    all_keys <- c(del_keys, keep_keys)
+    store_catalog__delete_in(mem, "subset_jobs", "source_key", "src-1")
+    ddb_append_table(
+        mem,
+        "subset_jobs",
+        data.frame(
+            source_key = all_keys,
+            signature = paste0("sig-", all_keys),
+            status = "done",
+            error = NA_character_,
+            contract = "c1",
+            expected_blocks = "[]",
+            stringsAsFactors = FALSE
+        )
+    )
+    store_catalog__delete_in(mem, "subset_jobs", "source_key", del_keys)
+    remaining <- store_catalog__subset_read_table(mem, "subset_jobs")
+    expect_identical(sort(remaining$source_key), sort(keep_keys))
+
+    # duckdb_error inside store_catalog__replace_rows_tx with store closes store.
+    store2 <- store_test__new()
+    store_catalog__init_subset_schema(store2)
+    local({
+        local_mocked_bindings(
+            ddb_append_table = function(...) {
+                rlang::abort("simulated duckdb failure", class = "duckdb_error")
+            },
+            .package = "epwshiftr"
+        )
+        expect_error(
+            store_catalog__replace_rows_tx(
+                store__conn(store2),
+                list(list(
+                    table = "subset_jobs",
+                    column = "source_key",
+                    keys = "k1",
+                    rows = data.frame(
+                        source_key = "k1",
+                        signature = "s1",
+                        status = "done",
+                        error = NA_character_,
+                        contract = "c1",
+                        expected_blocks = "[]",
+                        stringsAsFactors = FALSE
+                    )
+                )),
+                store = store2,
+                silent_rollback = TRUE
+            ),
+            "simulated duckdb failure"
+        )
+    })
+    expect_false(store2$is_open)
+
+    # Real DuckDB Catalog Error inside replace_rows_tx closes store and rolls back atomically.
+    dir_cat <- withr::local_tempdir()
+    store_cat <- store_test__new(dir = dir_cat)
+    store_catalog__init_subset_schema(store_cat)
+    ddb_append_table(
+        store__conn(store_cat),
+        "subset_jobs",
+        data.frame(
+            source_key = "keep-cat",
+            signature = "s0",
+            status = "done",
+            error = NA_character_,
+            contract = "c0",
+            expected_blocks = "[]",
+            stringsAsFactors = FALSE
+        )
+    )
+    expect_error(
+        store_catalog__replace_rows_tx(
+            store__conn(store_cat),
+            list(
+                list(
+                    table = "subset_jobs",
+                    column = "source_key",
+                    keys = "keep-cat",
+                    rows = data.frame(
+                        source_key = "updated-cat",
+                        signature = "s1",
+                        status = "done",
+                        error = NA_character_,
+                        contract = "c1",
+                        expected_blocks = "[]",
+                        stringsAsFactors = FALSE
+                    )
+                ),
+                list(
+                    table = "subset_nonexistent",
+                    column = "source_key",
+                    keys = "k1",
+                    rows = data.frame()
+                )
+            ),
+            store = store_cat
+        ),
+        "Catalog Error"
+    )
+    expect_false(store_cat$is_open)
+    store_cat_reopen <- store_test__new(dir = dir_cat)
+    expect_identical(
+        store_catalog__subset_read_table(
+            store__conn(store_cat_reopen),
+            "subset_jobs"
+        )$source_key,
+        "keep-cat"
+    )
+
+    # Real DuckDB Constraint Error in ddb_append_table is not masked by
+    # TransactionContext Error, rolls back atomically, and closes store.
+    dir_pk <- withr::local_tempdir()
+    store_pk <- store_test__new(dir = dir_pk)
+    store_catalog__init_subset_schema(store_pk)
+    ddb_append_table(
+        store__conn(store_pk),
+        "subset_controls",
+        data.frame(
+            source_key = "ctrl-keep",
+            client = "c0",
+            replica_cooldown = 0,
+            observed_at = 1,
+            stringsAsFactors = FALSE
+        )
+    )
+    expect_error(
+        store_catalog__replace_rows_tx(
+            store__conn(store_pk),
+            list(
+                list(
+                    table = "subset_jobs",
+                    column = "source_key",
+                    keys = "pk-job",
+                    rows = data.frame(
+                        source_key = "pk-job",
+                        signature = "s1",
+                        status = "done",
+                        error = NA_character_,
+                        contract = "c1",
+                        expected_blocks = "[]",
+                        stringsAsFactors = FALSE
+                    )
+                ),
+                list(
+                    table = "subset_controls",
+                    column = "source_key",
+                    keys = "ctrl-dup",
+                    rows = data.frame(
+                        source_key = c("ctrl-dup", "ctrl-dup"),
+                        client = c("c1", "c1"),
+                        replica_cooldown = c(10, 10),
+                        observed_at = c(2, 2),
+                        stringsAsFactors = FALSE
+                    )
+                )
+            ),
+            store = store_pk
+        ),
+        "Constraint Error"
+    )
+    expect_false(store_pk$is_open)
+    store_pk_reopen <- store_test__new(dir = dir_pk)
+    expect_identical(
+        nrow(store_catalog__subset_read_table(
+            store__conn(store_pk_reopen),
+            "subset_jobs"
+        )),
+        0L
+    )
+    expect_identical(
+        store_catalog__subset_read_table(
+            store__conn(store_pk_reopen),
+            "subset_controls"
+        )$source_key,
+        "ctrl-keep"
+    )
+
+    # Ordinary non-DuckDB R validation errors roll back without closing store.
+    store_r <- store_test__new()
+    store_catalog__init_subset_schema(store_r)
+    ddb_append_table(
+        store__conn(store_r),
+        "subset_jobs",
+        data.frame(
+            source_key = "keep-r",
+            signature = "s0",
+            status = "done",
+            error = NA_character_,
+            contract = "c0",
+            expected_blocks = "[]",
+            stringsAsFactors = FALSE
+        )
+    )
+    expect_error(
+        store_catalog__replace_rows_tx(
+            store__conn(store_r),
+            list(list(
+                table = "subset_jobs",
+                column = "source_key",
+                keys = "keep-r",
+                rows = data.frame(unknown_col = "x", stringsAsFactors = FALSE)
+            )),
+            store = store_r
+        ),
+        "does not exist in target table"
+    )
+    expect_true(store_r$is_open)
+    expect_identical(
+        store_catalog__subset_read_table(
+            store__conn(store_r),
+            "subset_jobs"
+        )$source_key,
+        "keep-r"
+    )
+})
+
+test_that("unified DuckDB Parquet writer enforces ZSTD, atomic rename, and edge cases", {
+    store <- store_test__new()
+    dir <- withr::local_tempdir()
+
+    # 1. store_catalog__write_parquet() uses ZSTD compression and atomic overwrite.
+    pq_path <- file.path(dir, "o'hare", "sample.parquet")
+    dt1 <- data.table::data.table(
+        idx = 1:3,
+        val = c(1.5, NA_real_, 3.5),
+        label = c("a", "b", "c")
+    )
+    res_path <- store_catalog__write_parquet(
+        dt = dt1,
+        path = pq_path,
+        conn = NULL,
+        overwrite = TRUE,
+        compression = "ZSTD"
+    )
+    expect_true(file.exists(res_path))
+    expect_identical(
+        list.files(dirname(pq_path), pattern = "\\.parquet$"),
+        "sample.parquet"
+    )
+
+    quoted <- ddb_literal(store__conn(store), res_path)
+    codec <- store$query(paste0(
+        "SELECT DISTINCT compression FROM parquet_metadata(",
+        quoted,
+        ")"
+    ))
+    expect_identical(codec$compression, "ZSTD")
+    read_back <- store$query(paste0("SELECT * FROM read_parquet(", quoted, ")"))
+    expect_identical(read_back$val, dt1$val)
+
+    # 2. store_catalog__write_parquet respects overwrite = FALSE vs TRUE and 0-row typed data.
+    expect_error(
+        store_catalog__write_parquet(dt1, pq_path, overwrite = FALSE),
+        "already exists"
+    )
+    dt_zero <- data.table::data.table(
+        idx = integer(),
+        ts = as.POSIXct(numeric(), origin = "1970-01-01", tz = "UTC"),
+        val = numeric()
+    )
+    store_catalog__write_parquet(
+        dt_zero,
+        pq_path,
+        conn = store__conn(store),
+        overwrite = TRUE
+    )
+    read_zero <- store$query(paste0("SELECT * FROM read_parquet(", quoted, ")"))
+    expect_identical(nrow(read_zero), 0L)
+    expect_identical(names(read_zero), c("idx", "ts", "val"))
+
+    # 3. 0-column data frame fails cleanly; morpher__parquet_write delegates to store__write_parquet.
+    expect_error(
+        store_catalog__write_parquet(
+            data.frame(),
+            file.path(dir, "empty.parquet")
+        )
+    )
+    morph_path <- file.path(dir, "morph.parquet")
+    morpher__parquet_write(store, dt1, morph_path)
+    expect_true(file.exists(morph_path))
+    morph_codec <- store$query(paste0(
+        "SELECT DISTINCT compression FROM parquet_metadata(",
+        ddb_literal(store__conn(store), morph_path),
+        ")"
+    ))
+    expect_identical(morph_codec$compression, "ZSTD")
+    expect_error(morpher__parquet_write(list(), dt1, morph_path), "EsgStore")
+})
+# }}}
+# catalog candidate ranking with node_stats and strategy {{{
+test_that("store catalog candidate selection honors node_stats and strategy without overriding metadata", {
+    make_cand <- function(path, tag, node, csum, ver, replica = TRUE) {
+        d <- store_test__file_docs(
+            path = path,
+            download_url = sprintf("https://%s/fileServer/%s", node, path)
+        )
+        d$master_id <- paste0(sub("[.]nc$", "", path), ".", tag)
+        d$tracking_id <- paste0(
+            "hdl:21.14100/",
+            sub("[.]nc$", "", path),
+            "-",
+            tag
+        )
+        d$checksum <- csum
+        d$version <- ver
+        d$data_node <- node
+        d$replica <- replica
+        d
+    }
+
+    s <- store_test__new()
+    q <- s$add_files(store_test__result(
+        docs = data.table::rbindlist(
+            list(
+                make_cand(
+                    "rep.nc",
+                    "slow",
+                    "slow.example.org",
+                    "same-csum",
+                    20260101L,
+                    replica = FALSE
+                ),
+                make_cand(
+                    "rep.nc",
+                    "fast",
+                    "fast.example.org",
+                    "same-csum",
+                    20260101L,
+                    replica = TRUE
+                ),
+                make_cand(
+                    "old.nc",
+                    "old-fast",
+                    "fast.example.org",
+                    "old-csum",
+                    20240101L,
+                    replica = FALSE
+                ),
+                make_cand(
+                    "old.nc",
+                    "new-slow",
+                    "slow.example.org",
+                    "new-csum",
+                    20260101L,
+                    replica = FALSE
+                )
+            ),
+            fill = TRUE
+        )
+    ))
+
+    dl <- s$downloader(n_workers = 0L)
+    conn <- ddb_connect(dl$manifest, read_only = FALSE)
+    on.exit(
+        if (!is.null(conn) && ddb_is_valid(conn)) {
+            ddb_disconnect(conn, shutdown = TRUE)
+        },
+        add = TRUE
+    )
+    now <- Sys.time()
+    ddb_append_table(
+        conn,
+        "download_node",
+        data.frame(
+            node_id = c("n-slow", "n-fast"),
+            data_node = c("slow.example.org", "fast.example.org"),
+            service = c("HTTPServer", "HTTPServer"),
+            success_count = c(1L, 10L),
+            failure_count = c(9L, 0L),
+            bytes_done = c(100, 10000),
+            avg_latency = c(5.0, 0.2),
+            avg_throughput = c(20, 50000),
+            check_success_count = c(0L, 0L),
+            check_failure_count = c(0L, 0L),
+            last_success_at = c(now, now),
+            last_failure_at = c(now, as.POSIXct(NA)),
+            last_check_at = c(as.POSIXct(NA), as.POSIXct(NA)),
+            cooldown_until = c(now + 3600, as.POSIXct(NA)),
+            updated_at = c(now, now),
+            stringsAsFactors = FALSE
+        )
+    )
+    ddb_disconnect(conn, shutdown = TRUE)
+    conn <- NULL
+
+    sid <- s$download_files(
+        query_id = q,
+        downloader = dl,
+        run = FALSE,
+        check = FALSE,
+        strategy = "fastest"
+    )
+    tasks <- dl$tasks(session_id = sid)
+    rm(dl)
+    gc()
+
+    ro_conn <- ddb_connect(
+        file.path(s$path, "downloads", "_downloader", "manifest.duckdb"),
+        read_only = TRUE
+    )
+    on.exit(
+        if (!is.null(ro_conn) && ddb_is_valid(ro_conn)) {
+            ddb_disconnect(ro_conn, shutdown = TRUE)
+        },
+        add = TRUE
+    )
+    cands <- ddb_read_table(ro_conn, "download_candidate")
+    ddb_disconnect(ro_conn, shutdown = TRUE)
+    ro_conn <- NULL
+
+    cands_rep <- cands[
+        cands$task_id == tasks$task_id[tasks$filename == "rep.nc"],
+    ]
+    expect_identical(cands_rep$data_node[[1L]], "fast.example.org")
+
+    cands_old <- cands[
+        cands$task_id == tasks$task_id[tasks$filename == "old.nc"],
+    ]
+    expect_identical(cands_old$data_node[[1L]], "slow.example.org")
+})
+
+test_that("EsgStore catalog ranking preserves catalog data_node when URL host differs and allows agreeing top candidates over older versions", {
+    make_cand <- function(path, tag, node, url_host, csum, ver, latest) {
+        d <- store_test__file_docs(
+            path = path,
+            download_url = sprintf(
+                "http://%s:18080/fileServer/%s/%s",
+                url_host,
+                tag,
+                path
+            )
+        )
+        d$master_id <- paste0(sub("[.]nc$", "", path), ".", tag)
+        d$tracking_id <- paste0(
+            "hdl:21.14100/",
+            sub("[.]nc$", "", path),
+            "-",
+            tag
+        )
+        d$checksum <- csum
+        d$version <- ver
+        d$latest <- latest
+        d$data_node <- node
+        d$replica <- FALSE
+        d
+    }
+
+    s <- store_test__new()
+    q <- s$add_files(store_test__result(
+        docs = data.table::rbindlist(
+            list(
+                make_cand(
+                    "tri.nc",
+                    "slow-top",
+                    "slow.esgf.test",
+                    "127.0.0.1",
+                    "cs_new",
+                    20260101L,
+                    TRUE
+                ),
+                make_cand(
+                    "tri.nc",
+                    "fast-top",
+                    "fast.esgf.test",
+                    "127.0.0.1",
+                    "cs_new",
+                    20260101L,
+                    TRUE
+                ),
+                make_cand(
+                    "tri.nc",
+                    "older",
+                    "old.esgf.test",
+                    "127.0.0.1",
+                    "cs_old",
+                    20240101L,
+                    FALSE
+                )
+            ),
+            fill = TRUE
+        )
+    ))
+
+    dl <- s$downloader(n_workers = 0L)
+    conn <- ddb_connect(dl$manifest, read_only = FALSE)
+    on.exit(
+        if (!is.null(conn) && ddb_is_valid(conn)) {
+            ddb_disconnect(conn, shutdown = TRUE)
+        },
+        add = TRUE
+    )
+    now <- Sys.time()
+    ddb_append_table(
+        conn,
+        "download_node",
+        data.frame(
+            node_id = c("n-slow", "n-fast"),
+            data_node = c("slow.esgf.test", "fast.esgf.test"),
+            service = c("HTTPServer", "HTTPServer"),
+            success_count = c(1L, 10L),
+            failure_count = c(4L, 0L),
+            bytes_done = c(100, 10000),
+            avg_latency = c(4.0, 0.1),
+            avg_throughput = c(50, 50000),
+            check_success_count = c(0L, 0L),
+            check_failure_count = c(0L, 0L),
+            last_success_at = c(now, now),
+            last_failure_at = c(now, as.POSIXct(NA)),
+            last_check_at = c(as.POSIXct(NA), as.POSIXct(NA)),
+            cooldown_until = c(now + 3600, as.POSIXct(NA)),
+            updated_at = c(now, now),
+            stringsAsFactors = FALSE
+        )
+    )
+    ddb_disconnect(conn, shutdown = TRUE)
+    conn <- NULL
+
+    sid <- s$download_files(
+        query_id = q,
+        downloader = dl,
+        run = FALSE,
+        check = FALSE,
+        strategy = "fastest"
+    )
+    tasks <- dl$tasks(session_id = sid)
+    rm(dl)
+    gc()
+
+    ro_conn <- ddb_connect(
+        file.path(s$path, "downloads", "_downloader", "manifest.duckdb"),
+        read_only = TRUE
+    )
+    on.exit(
+        if (!is.null(ro_conn) && ddb_is_valid(ro_conn)) {
+            ddb_disconnect(ro_conn, shutdown = TRUE)
+        },
+        add = TRUE
+    )
+    cands <- ddb_read_table(ro_conn, "download_candidate")
+    ddb_disconnect(ro_conn, shutdown = TRUE)
+    ro_conn <- NULL
+
+    cands_tri <- cands[cands$task_id == tasks$task_id[[1L]], ]
+    expect_identical(cands_tri$data_node[[1L]], "fast.esgf.test")
+    expect_match(cands_tri$url[[1L]], "fast-top")
+})
+# }}}
+
+# EsgStore$resume_subset {{{
+test_that("EsgStore$resume_subset validates empty stores and resumes persisted runs", {
+    expect_true("subset_runs" %in% names(store_catalog__subset_definitions()))
+
+    empty_store <- store_test__new()
+    expect_error(
+        empty_store$resume_subset(),
+        "No subset acquisition state found in this store"
+    )
+    expect_true(empty_store$is_open)
+
+    expect_error(
+        empty_store$resume_subset(files = list()),
+        "EsgResultFile"
+    )
+})
+# }}}
+
+# Edge cases: match_chr/time, decorate_plan, query_update_changes, >2000L delete_by_key {{{
+test_that("store matching, decoration, update diffing, and chunked deletes handle edge cases", {
+    expect_identical(
+        store__match_chr(character(), c("a", NA_character_)),
+        c(NA_character_, NA_character_)
+    )
+    vals <- stats::setNames(c("v1", "v2"), c("k1", NA_character_))
+    expect_identical(
+        store__match_chr(vals, c(NA_character_, "k1", "missing")),
+        c(NA_character_, "v1", NA_character_)
+    )
+
+    t0 <- as.POSIXct("2026-01-01 00:00:00", tz = "UTC")
+    t_vals <- stats::setNames(c(t0, t0 + 60), c("k1", NA_character_))
+    matched_t <- store__match_time(
+        t_vals,
+        c(NA_character_, "k1"),
+        default = t0 + 999
+    )
+    expect_identical(as.numeric(matched_t), as.numeric(c(t0 + 999, t0)))
+
+    # store_download__decorate_plan: 0-row and NA non-matching
+    s <- store_test__new()
+    plan <- data.table::data.table(
+        esgf_id = c(NA_character_, "id-1", NA_character_),
+        filename = c(NA_character_, "a.nc", "b.nc"),
+        checksum = c(NA_character_, "c1", "c2")
+    )
+    frows <- data.table::data.table(
+        file_key = c("fk-na", "fk-1", "fk-2"),
+        esgf_id = c(NA_character_, "id-1", "other"),
+        filename = c(NA_character_, "x.nc", "b.nc"),
+        checksum = c(NA_character_, "x", "c2")
+    )
+    dec <- store_download__decorate_plan(s, priv(s), plan, frows)
+    expect_identical(dec$file_key, c(NA_character_, "fk-1", "fk-2"))
+    expect_identical(
+        nrow(store_download__decorate_plan(s, priv(s), plan[0L], frows)),
+        0L
+    )
+
+    # store_catalog__query_update_changes: empty and mixed changes
+    now <- as.POSIXct("2026-01-01 00:00:00", tz = "UTC")
+    empty_dt <- data.table::data.table(
+        file_key = character(),
+        status = character(),
+        version = character(),
+        checksum = character(),
+        checksum_type = character(),
+        size = numeric(),
+        latest = logical(),
+        replica = logical(),
+        retracted = logical(),
+        deprecated = logical(),
+        local_path = character()
+    )
+    expect_identical(
+        nrow(store_catalog__query_update_changes(
+            "u0",
+            "q0",
+            empty_dt,
+            empty_dt,
+            empty_dt,
+            now
+        )),
+        0L
+    )
+
+    # >2000L delete_by_key chunking
+    conn <- priv(s)$conn
+    n <- 2205L
+    ids <- sprintf("dk-%04d", seq_len(n))
+    df <- data.frame(
+        file_key = ids,
+        query_id = rep("q-del", n),
+        esgf_id = paste0("esgf-", seq_len(n)),
+        dataset_id = paste0("ds-", seq_len(n)),
+        master_id = paste0("m-", seq_len(n)),
+        instance_id = paste0("inst-", seq_len(n)),
+        version = rep("1", n),
+        title = paste0("t-", seq_len(n)),
+        filename = paste0("f-", seq_len(n), ".nc"),
+        tracking_id = paste0("t-", seq_len(n)),
+        checksum = rep("abc", n),
+        checksum_type = rep("sha256", n),
+        size = rep(10, n),
+        latest = rep(TRUE, n),
+        replica = rep(FALSE, n),
+        retracted = rep(FALSE, n),
+        deprecated = rep(FALSE, n),
+        created_at = rep(now, n),
+        stringsAsFactors = FALSE
+    )
+    priv(s)$append_rows("file_catalog", df)
+    priv(s)$delete_by_key("file_catalog", "file_key", ids)
+    expect_identical(
+        nrow(ddb_query(conn, "SELECT file_key FROM file_catalog")),
+        0L
+    )
 })
 # }}}
 

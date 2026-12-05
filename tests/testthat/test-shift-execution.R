@@ -290,7 +290,7 @@ test_that("background launch preserves strings and reports launch failure", {
 test_that("process liveness checks do not terminate a worker", {
     skip_on_cran()
     profile <- paste0("pid-check-", basename(tempfile()))
-    mirai__start_pool(1L, dispatcher = FALSE, .compute = profile)
+    mirai_runtime__start_pool(1L, dispatcher = FALSE, .compute = profile)
     on.exit(mirai::daemons(0L, .compute = profile), add = TRUE)
     first <- mirai::collect_mirai(mirai::mirai(
         Sys.getpid(),
@@ -299,16 +299,16 @@ test_that("process liveness checks do not terminate a worker", {
     ))
     expect_type(first, "integer")
     expect_false(identical(first, Sys.getpid()))
-    expect_true(downloader__pid_alive(first))
+    expect_true(state__pid_alive(first))
     second <- mirai::collect_mirai(mirai::mirai(
         Sys.getpid(),
         .compute = profile,
         .timeout = 60000L
     ))
     expect_identical(second, first)
-    expect_true(downloader__pid_alive(first))
-    expect_false(downloader__pid_alive(NA_integer_))
-    expect_false(downloader__pid_alive(0L))
+    expect_true(state__pid_alive(first))
+    expect_false(state__pid_alive(NA_integer_))
+    expect_false(state__pid_alive(0L))
 })
 
 # Use a real detached process to exercise the receipt handoff, source pool and
@@ -376,10 +376,10 @@ test_that("background batches share reads through one coordinator", {
     )
     # Completion is published before R releases handles and removes temporary
     # launch files. Observe normal process exit before disposing this fixture.
-    while (downloader__pid_alive(job$pid) && Sys.time() < deadline) {
+    while (state__pid_alive(job$pid) && Sys.time() < deadline) {
         Sys.sleep(0.1)
     }
-    expect_false(downloader__pid_alive(job$pid))
+    expect_false(state__pid_alive(job$pid))
     expect_null(job$progress)
     expect_false(identical(job$pid, Sys.getpid()))
     expect_true(observed)
@@ -494,8 +494,8 @@ test_that("batch readers cannot enter an incomplete receipt publication", {
     root <- withr::local_tempdir()
     expected <- list(id = "receipt-test", status = "finished", pid = 123L)
     shift_batch_execution__job_write(root, expected)
-    with_lock <- manifest_with_lock
-    local_mocked_bindings(manifest_with_lock = function(path, expr, ...) {
+    with_lock <- state__with_lock
+    local_mocked_bindings(state__with_lock = function(path, expr, ...) {
         with_lock(path, expr, timeout = 0)
     })
     copy_file <- base::file.copy
@@ -516,7 +516,7 @@ test_that("batch readers cannot enter an incomplete receipt publication", {
     shift_batch_execution__job_write(root, expected)
     expect_true(copied)
     expect_identical(shift_batch_execution__job_read(root), expected)
-    expect_false(dir.exists(manifest_lock_path(file.path(
+    expect_false(dir.exists(state__lock_path(file.path(
         root,
         "batch-job.json"
     ))))
@@ -552,7 +552,7 @@ test_that("missing and corrupt batch receipts remain distinguishable", {
     expect_null(shift_batch_execution__job_read(root))
     writeLines('{"status":', file.path(root, "batch-job.json"))
     expect_error(shift_batch_execution__job_read(root), "parse error")
-    expect_false(dir.exists(manifest_lock_path(file.path(
+    expect_false(dir.exists(state__lock_path(file.path(
         root,
         "batch-job.json"
     ))))

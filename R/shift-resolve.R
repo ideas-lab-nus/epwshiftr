@@ -2443,14 +2443,6 @@ shift_resolve__resolve_file_services <- function(
 }
 # }}}
 
-# Render a stable node name inside messages. Debug renderers obtain the full URL
-# from structured event details, avoiding duplicated label-plus-URL text.
-# shift_resolve__report_node {{{
-shift_resolve__report_node <- function(reporter, node) {
-    shift_ui_view__node_label(node)
-}
-# }}}
-
 # Install a query callback only for the duration of one catalog collection.
 # This keeps low-level EsgQuery APIs independent of workflow reporter classes.
 # shift_resolve__with_query_reporter {{{
@@ -2461,7 +2453,7 @@ shift_resolve__with_query_reporter <- function(reporter, query, phase, expr) {
     node <- if (inherits(query, "EsgQuery")) {
         query$index_node()
     } else {
-        priv(query)$index_node
+        query_result__index_node(query)
     }
     started <- as.numeric(Sys.time())
     last_response <- NULL
@@ -2525,10 +2517,15 @@ shift_resolve__with_query_reporter <- function(reporter, query, phase, expr) {
         )
         invisible(TRUE)
     }
-    query_private <- priv(query)
-    old <- query_private$progress_callback
-    query_private$progress_callback <- callback
-    on.exit(query_private$progress_callback <- old, add = TRUE)
+    if (inherits(query, "EsgQuery")) {
+        old <- query__get_progress_callback(query)
+        query__set_progress_callback(query, callback)
+        on.exit(query__set_progress_callback(query, old), add = TRUE)
+    } else {
+        old <- query_result__get_progress_callback(query)
+        query_result__set_progress_callback(query, callback)
+        on.exit(query_result__set_progress_callback(query, old), add = TRUE)
+    }
     force(expr)
 }
 # }}}
@@ -3675,7 +3672,7 @@ shift_selection <- function(x) {
         ))
     }
     x <- shift_run_get(x)
-    if (x@meta$run$status[[1L]] %in% c("queued", "running", "stopping")) {
+    if (x@meta$run$status[[1L]] %in% STATE_ACTIVE_STATUSES) {
         cli::cli_abort("Read durable input selection after the run finishes.")
     }
     row <- x@meta$run

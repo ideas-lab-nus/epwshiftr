@@ -73,7 +73,7 @@ test_that("shift_* stages run through extract, relaxed morph, and EPW output", {
         shift_cancel(climate_resumed),
         ui = shift_ui("none")
     )
-    dl <- shift_download(files, run = FALSE, probe = FALSE)
+    dl <- shift_download(files, run = FALSE, check = FALSE)
     climate_after_download <- shift_extract(
         dl,
         site = site,
@@ -81,11 +81,14 @@ test_that("shift_* stages run through extract, relaxed morph, and EPW output", {
         time = time_window
     )
     transform <- daily_transform("epwshiftr")
-    morphed <- shift_morph(
-        climate,
-        transform = transform,
-        reference = climate,
-        strict = FALSE
+    expect_warning(
+        morphed <- shift_morph(
+            climate,
+            transform = transform,
+            reference = climate,
+            strict = FALSE
+        ),
+        "experimental"
     )
     morphed <- shift_resume(shift_cancel(morphed), ui = shift_ui("none"))
     epws <- shift_epw_write(morphed, dir = "shift-epw")

@@ -52,7 +52,7 @@ Rscript -e 'epwshiftr::epwshiftr_cli(c("doctor"), exit = TRUE)'
 ```
 
 Use `doctor` before longer runs. The default checks are local and read-only.
-Add `--network` only when you want to probe an ESGF index node.
+Add `--network` only when you want to check an ESGF index node.
 
 ```sh
 epwshiftr doctor
@@ -518,10 +518,10 @@ epwshiftr --store ~/cmip6-store download preflight <query_id> \
   --strategy fastest
 ```
 
-For a conservative dry check, disable network probing:
+For a conservative dry check, disable network checking:
 
 ```sh
-epwshiftr --store ~/cmip6-store download preflight <query_id> --no-probe
+epwshiftr --store ~/cmip6-store download preflight <query_id> --no-check
 ```
 
 `download run` performs the full store-aware path: refresh, plan, enqueue, run,

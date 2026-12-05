@@ -78,19 +78,14 @@ shift_ui__ui_at_least <- function(ui, level = c("normal", "detail", "debug")) {
 # Return a non-empty scalar character value or NULL.
 # shift_ui_state__chr1 {{{
 shift_ui_state__chr1 <- function(x) {
-    if (is.null(x) || !length(x) || is.na(x[[1L]])) {
-        return(NULL)
-    }
-    val <- as.character(x[[1L]])
-    if (nzchar(val)) val else NULL
+    state__nonempty_chr1(x, default = NULL)
 }
 # }}}
 
 # Keep only non-missing, non-empty character elements.
 # shift_ui_state__nonempty {{{
 shift_ui_state__nonempty <- function(x) {
-    x <- as.character(x)
-    x[!is.na(x) & nzchar(x)]
+    state__chr_nonempty(x)
 }
 # }}}
 
@@ -1276,8 +1271,7 @@ shift_ui_state__ui_table_state <- function(row, events, cases) {
         as.POSIXct(NA, tz = "UTC")
     )
     if (is.na(stopped)) {
-        is_term <- status %in%
-            c("waiting", "completed", "partial", "failed", "cancelled")
+        is_term <- status %in% STATE_WATCH_TERMINAL_STATUSES
         stopped <- if (
             is_term &&
                 "updated_at" %in% names(row) &&
@@ -1398,7 +1392,7 @@ shift_ui_state__ui_live_state <- function(row, state, ui_state = NULL) {
     if (
         !length(ui_state) ||
             !nrow(row) ||
-            !row$status[[1L]] %in% c("queued", "running", "stopping")
+            !row$status[[1L]] %in% STATE_ACTIVE_STATUSES
     ) {
         return(state)
     }
@@ -1549,7 +1543,7 @@ shift_batch_ui__snapshot <- function(x, event_count = 10L, refresh = TRUE) {
         v <- ch@meta$run$completed_at
         if (!length(v) || is.na(v[[1L]])) ch@meta$run$updated_at else v
     })
-    active <- any(statuses %in% c("queued", "running", "stopping"))
+    active <- any(statuses %in% STATE_ACTIVE_STATUSES)
     elapsed <- if (any(is.finite(starts)) && (active || any(is.finite(ends)))) {
         end <- if (active) as.numeric(Sys.time()) else max(ends, na.rm = TRUE)
         max(0, end - min(starts, na.rm = TRUE))
@@ -1567,7 +1561,7 @@ shift_batch_ui__snapshot <- function(x, event_count = 10L, refresh = TRUE) {
         models = data.table::uniqueN(children$model),
         children = nrow(children),
         completed = sum(statuses == "completed"),
-        active = sum(statuses %in% c("queued", "running", "stopping")),
+        active = sum(statuses %in% STATE_ACTIVE_STATUSES),
         failed = sum(statuses %in% c("failed", "blocked")),
         partial = sum(statuses == "partial"),
         waiting = sum(statuses %in% c("planned", "waiting")),

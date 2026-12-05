@@ -273,7 +273,7 @@ start_mirai_dataset_runtime <- function(workers) {
     startup_error <- NULL
     tryCatch(
         {
-            mirai__start_pool(
+            mirai_runtime__start_pool(
                 workers,
                 dispatcher = TRUE,
                 .compute = compute_profile
@@ -285,7 +285,7 @@ start_mirai_dataset_runtime <- function(workers) {
                 .compute = compute_profile
             ))
             if (!isTRUE(ready)) {
-                stop("mirai readiness probe returned a non-TRUE result.")
+                stop("mirai readiness check returned a non-TRUE result.")
             }
         },
         error = function(err) {
@@ -1340,9 +1340,9 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
             "reachable",
             "latency_ms",
             "error",
-            "probe_level",
-            "probe_url",
-            "probe_cached"
+            "check_level",
+            "check_url",
+            "check_cached"
         )
     )
     expect_equal(
@@ -1356,9 +1356,9 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
             reachable = c(TRUE, FALSE),
             latency_ms = c(0, 0),
             error = c(NA_character_, "File does not exist."),
-            probe_level = c("local", "local"),
-            probe_url = paths[c(3L, 2L)],
-            probe_cached = c(FALSE, FALSE)
+            check_level = c("local", "local"),
+            check_url = paths[c(3L, 2L)],
+            check_cached = c(FALSE, FALSE)
         )
     )
 
@@ -1371,7 +1371,7 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
     expect_true(query_result__url_local(win_path))
     win_diag <- EsgDataset$new(win_path)$reachable()
     expect_identical(
-        c(win_diag$service, win_diag$probe_level, win_diag$probe_url),
+        c(win_diag$service, win_diag$check_level, win_diag$check_url),
         c("local", "local", win_path)
     )
     expect_false(win_diag$reachable)
@@ -1398,7 +1398,7 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
             data_node,
             timeout = 5,
             network_policy = NULL,
-            probe_concurrency = 1L,
+            check_concurrency = 1L,
             cache_seconds = 3600L,
             cache_failures_seconds = 0L
         ) {
@@ -1406,7 +1406,7 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
                 data_node = data_node,
                 timeout = timeout,
                 useragent = network_policy$useragent,
-                probe_concurrency = probe_concurrency,
+                check_concurrency = check_concurrency,
                 cache_seconds = cache_seconds,
                 cache_failures_seconds = cache_failures_seconds
             )
@@ -1415,14 +1415,14 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
                 reachable = c(TRUE, FALSE),
                 latency_ms = c(12, NA_real_),
                 error = c(NA_character_, "remote boom"),
-                probe_url = paste0("https://", data_node, "/"),
-                probe_cached = FALSE
+                check_url = paste0("https://", data_node, "/"),
+                check_cached = FALSE
             )
         },
         .package = "epwshiftr"
     )
     rdiag <- ds$reachable(
-        probe = list(
+        check = list(
             timeout = 7,
             concurrency = 2L,
             network_policy = list(useragent = "dataset-agent")
@@ -1434,7 +1434,7 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
             data_node = c("ok.example.org", "bad.example.org"),
             timeout = 7,
             useragent = "dataset-agent",
-            probe_concurrency = 2L,
+            check_concurrency = 2L,
             cache_seconds = 3600L,
             cache_failures_seconds = 0L
         )
@@ -1444,8 +1444,8 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
     expect_identical(rdiag$reachable, c(TRUE, FALSE))
     expect_equal(rdiag$latency_ms, c(12, NA))
     expect_identical(rdiag$error, c(NA_character_, "remote boom"))
-    expect_identical(rdiag$probe_level, c("data_node", "data_node"))
-    expect_false(any(rdiag$probe_cached))
+    expect_identical(rdiag$check_level, c("data_node", "data_node"))
+    expect_false(any(rdiag$check_cached))
 })
 # }}}
 # EsgDataset async open / read parity and concurrency {{{
@@ -1767,6 +1767,89 @@ test_that("private$cancel_async_task() keeps cancelled terminal state", {
     expect_identical(private$async_state, "cancelled")
     expect_true(task$backend_released)
     expect_null(private$async_task)
+})
+# }}}
+# DatasetAsyncTask$collect() resolved callback race and legacy fallback {{{
+test_that("DatasetAsyncTask$collect() releases pool if progress_callback errors after resolution", {
+    skip_on_cran()
+    path <- dataset_test__shared_table_pair()[[1L]]
+
+    ds <- EsgDataset$new(path)
+    private <- ds$.__enclos_env__$private
+    private$urls <- character()
+    signal_file <- withr::local_tempfile()
+
+    task <- private$start_async_operation(
+        operation = "resolved callback race task",
+        handler = function(urls, nc_handles, signal_file) {
+            deadline <- proc.time()[["elapsed"]] + 5
+            while (
+                !file.exists(signal_file) &&
+                    proc.time()[["elapsed"]] < deadline
+            ) {
+                Sys.sleep(0.01)
+            }
+            42L
+        },
+        handler_args = list(signal_file = signal_file),
+        timeout = 10
+    )
+    on.exit(try(task$release_backend(), silent = TRUE), add = TRUE)
+
+    expect_error(
+        task$collect(
+            poll_interval = 0.05,
+            progress_callback = function(info) {
+                writeLines("go", signal_file)
+                deadline <- proc.time()[["elapsed"]] + 5
+                while (
+                    isTRUE(mirai::unresolved(task$mirai_obj)) &&
+                        proc.time()[["elapsed"]] < deadline
+                ) {
+                    Sys.sleep(0.01)
+                }
+                expect_false(isTRUE(mirai::unresolved(task$mirai_obj)))
+                stop("callback failure after resolution", call. = FALSE)
+            }
+        ),
+        "callback failure after resolution"
+    )
+
+    expect_true(task$backend_released)
+    expect_true(task$runtime_pool$closed)
+    expect_identical(
+        mirai::status(.compute = task$compute_profile)$connections,
+        0L
+    )
+    expect_identical(mirai::status(.compute = task$compute_profile)$daemons, 0L)
+})
+
+test_that("DatasetAsyncTask$release_backend() fallback retires legacy compute profiles cleanly", {
+    skip_on_cran()
+    pool <- mirai_runtime__open_pool(
+        n = 1L,
+        dispatcher = FALSE,
+        prefix = "epwshiftr-legacy-task",
+        bootstrap = FALSE
+    )
+    on.exit(
+        mirai_runtime__close_pool(pool, force = TRUE, quiet = TRUE),
+        add = TRUE
+    )
+
+    task <- DatasetAsyncTask$new(
+        operation = "legacy fallback check",
+        mirai_obj = mirai::mirai(TRUE, .compute = pool$profile),
+        compute_profile = pool$profile,
+        worker_process = pool$workers[[1L]],
+        runtime_pool = NULL
+    )
+    expect_true(task$collect(poll_interval = 0.05))
+
+    expect_true(task$backend_released)
+    expect_false(ps::ps_is_running(pool$workers[[1L]]$handle))
+    expect_identical(mirai::status(.compute = pool$profile)$connections, 0L)
+    expect_identical(mirai::status(.compute = pool$profile)$daemons, 0L)
 })
 # }}}
 # EsgDataset closed-dataset guards {{{

@@ -81,14 +81,27 @@ daily_adjustment_test__context <- function(recipe) {
 # }}}
 
 test_that("shared temperature conversion handles mixed supported units", {
-    expect_equal(
-        temperature__to_celsius(
-            c(273.15, 20, 293.15),
-            c("K", "degC", "kelvin")
+    mixed <- weather__normalize_climate_units(
+        data.table::data.table(
+            variable_id = "tas",
+            value = c(273.15, 20, 293.15),
+            units = c("K", "degC", "kelvin"),
+            frequency = "day"
         ),
-        c(0, 20, 20)
+        name = "test_source",
+        expected_frequency = "day",
+        target_units = c(tas = "degC")
     )
-    expect_equal(temperature__to_celsius(273.15, "K"), 0)
+    expect_equal(mixed$value, c(0, 20, 20))
+    expect_equal(
+        physical_units__convert_variable(
+            273.15,
+            "K",
+            variable = "tas",
+            to = "degC"
+        )$value,
+        0
+    )
 })
 
 test_that("daily temperature backend validates options and optional extrema", {
@@ -123,7 +136,10 @@ test_that("daily temperature backend closes full-year mean and extrema targets",
     context <- daily_backend_test__context(include_extrema = TRUE)
     baseline_data <- morph_test__baseline_weather(context)
 
-    result <- morpher__run_context(context)
+    expect_warning(
+        result <- morpher__run_context(context),
+        "experimental"
+    )
     weather <- result$data
 
     expect_s3_class(result, "epw_morph_result")
@@ -200,8 +216,14 @@ test_that("registered daily recipe preserves the established backend output", {
         spec = "epwshiftr_daily_power"
     )
 
-    ad_hoc <- morpher__run_context(ad_hoc_context)
-    registered <- morpher__run_context(registered_context)
+    expect_warning(
+        ad_hoc <- morpher__run_context(ad_hoc_context),
+        "experimental"
+    )
+    expect_warning(
+        registered <- morpher__run_context(registered_context),
+        "experimental"
+    )
 
     expect_identical(
         registered$recipe$recipe_spec,
@@ -222,7 +244,10 @@ test_that("daily temperature backend clips inherited moisture at saturation", {
         include_extrema = FALSE,
         mean_shift = -20
     )
-    result <- morpher__run_context(context)
+    expect_warning(
+        result <- morpher__run_context(context),
+        "experimental"
+    )
     clipped <- result$data$daily_temperature_moisture_status ==
         "saturation_clipped"
 
@@ -247,7 +272,10 @@ test_that("daily temperature backend records missing-extrema fallback and freque
     context <- daily_backend_test__context(include_extrema = FALSE)
     baseline_data <- morph_test__baseline_weather(context)
 
-    result <- morpher__run_context(context)
+    expect_warning(
+        result <- morpher__run_context(context),
+        "experimental"
+    )
 
     expect_equal(
         result$data$dry_bulb_temperature,
@@ -460,15 +488,18 @@ test_that("daily temperature backend runs and resumes through EpwMorpher", {
         )
     )
     periods <- epw_morph_periods(`2060s` = 2061L)
-    workflow <- morpher$workflow(
-        plan_id = extraction$plan_id,
-        periods = periods,
-        reference_plan_id = extraction$plan_id,
-        reference_periods = periods,
-        strict = TRUE,
-        dir = "outputs/daily-temperature",
-        separate = FALSE,
-        overwrite = TRUE
+    expect_warning(
+        workflow <- morpher$workflow(
+            plan_id = extraction$plan_id,
+            periods = periods,
+            reference_plan_id = extraction$plan_id,
+            reference_periods = periods,
+            strict = TRUE,
+            dir = "outputs/daily-temperature",
+            separate = FALSE,
+            overwrite = TRUE
+        ),
+        "experimental"
     )
     result_path <- store_abs_path(
         workflow$results$output_path,

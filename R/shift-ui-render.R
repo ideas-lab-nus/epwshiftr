@@ -348,10 +348,13 @@ shift_ui_render__colorize <- function(status, text, default = NULL) {
         fallback = cli::col_blue,
         waiting = cli::col_blue,
         queued = cli::col_blue,
+        planned = cli::col_blue,
         partial = cli::col_yellow,
         stopping = cli::col_yellow,
         rejected = cli::col_yellow,
         failed = cli::col_red,
+        blocked = cli::col_red,
+        unavailable = cli::col_red,
         cancelled = cli::col_red,
         running = cli::col_cyan,
         active = cli::col_cyan,
@@ -418,9 +421,12 @@ SHIFT_UI_GLYPHS <- c(
     fallback = "\u21aa",
     rejected = "\u2716",
     failed = "\u2716",
+    blocked = "\u2716",
+    unavailable = "\u2716",
     cancelled = "\u25a0",
     stopping = "!",
     waiting = "\u25cb",
+    planned = "\u25cb",
     current = "\u25cf",
     queued = "\u25cb",
     pending = "\u25cb"
@@ -661,19 +667,6 @@ shift_ui_render__print_view <- function(view, include_tables = TRUE) {
     invisible(view)
 }
 # }}}
-
-# Back-compatible primitive aliases preserved for external callers.
-shift_ui__ui_width <- shift_ui_render__width
-shift_ui__ui_dashboard_width <- shift_ui_render__dashboard_width
-shift_ui__ui_height <- shift_ui_render__height
-shift_ui__ui_mode <- shift_ui_render__mode
-shift_ui__ui_motion <- shift_ui_render__motion
-shift_ui_view__ui_fit <- shift_ui_render__fit
-shift_ui_view__ui_wrap_lines <- shift_ui_render__wrap_lines
-shift_ui_view__ui_prefixed_lines <- shift_ui_render__prefixed_lines
-shift_ui_view__ui_labeled_lines <- shift_ui_render__labeled_lines
-shift_ui_view__ui_print_view <- shift_ui_render__print_view
-shift_print__print_use_width <- shift_ui_render__use_width
 
 # }}}
 
@@ -1336,21 +1329,17 @@ shift_ui_render__is_calibration <- function(details) {
 
 # shift_ui_render__status_marker {{{
 shift_ui_render__status_marker <- function(status, include_queued = FALSE) {
-    known <- c(
-        "failed",
-        "cancelled",
-        "partial",
-        "stopping",
-        "waiting",
-        "completed"
-    )
-    if (isTRUE(include_queued)) {
-        known <- c("queued", known)
+    st <- state__nonempty_chr1(status, default = "running")
+    if (identical(st, "waiting")) {
+        return("completed")
     }
-    if (!status %in% known) {
-        return("running")
+    if (identical(st, "queued")) {
+        return(if (isTRUE(include_queued)) "queued" else "running")
     }
-    if (identical(status, "waiting")) "completed" else status
+    if (st %in% STATE_STATUS_PRECEDENCE) {
+        return(st)
+    }
+    "running"
 }
 # }}}
 
@@ -2067,7 +2056,7 @@ shift_ui_view__ui_compact_line <- function(
         identical(batch$kind, "discovery") &&
             identical(state$stage, "discovery")
     ) {
-        fin <- status %in% c("completed", "failed", "cancelled")
+        fin <- status %in% STATE_TERMINAL_STATUSES
         summary <- if (fin) {
             shift_stage__coalesce(state$result_summary, state$unit_label)
         } else {
@@ -2556,7 +2545,7 @@ shift_batch_ui__discovery_variables <- function(variables, detail = "normal") {
 shift_batch_ui__discovery_lines <- function(state, width, motion, frame) {
     b <- state$batch_context
     status <- shift_stage__coalesce(state$status, "running")
-    term <- status %in% c("completed", "failed", "cancelled")
+    term <- status %in% STATE_TERMINAL_STATUSES
     lay <- shift_ui_render__layout(width)
     inner <- lay$content_width
     row <- function(label, val) {
@@ -2789,7 +2778,7 @@ shift_batch_ui__child_lines <- function(
         field(sprintf("#%d", index), label),
         field("", cli::style_dim(paste(cfg, collapse = " \u00b7 ")))
     )
-    active <- child$status %in% c("queued", "running", "stopping")
+    active <- child$status %in% STATE_ACTIVE_STATUSES
     if (length(state) && (active || !identical(detail, "normal"))) {
         cur <- shift_stage__coalesce(state$unit_label, state$stage_message)
         metric <- shift_ui_view__ui_metric_line(state, width)
@@ -2949,32 +2938,22 @@ shift_batch_ui__view <- function(
     omitted <- 0L
     shortened <- FALSE
     if (compact) {
-        prio <- match(
-            children$status,
-            c(
-                "failed",
-                "blocked",
-                "running",
-                "stopping",
-                "queued",
-                "partial",
-                "cancelled",
-                "planned",
-                "waiting",
-                "completed"
-            )
-        )
+        prio <- match(children$status, STATE_STATUS_PRECEDENCE)
+        ord <- order(prio, seq_len(nrow(children)), na.last = TRUE)
         focus <- c(
-            utils::head(which(children$status %in% c("failed", "blocked")), 1L),
             utils::head(
-                which(children$status %in% c("running", "stopping", "queued")),
+                ord[
+                    children$status[ord] %in%
+                        c("unavailable", "failed", "blocked")
+                ],
+                1L
+            ),
+            utils::head(
+                ord[children$status[ord] %in% STATE_ACTIVE_STATUSES],
                 1L
             )
         )
-        indices <- unique(c(
-            focus,
-            order(prio, seq_len(nrow(children)), na.last = TRUE)
-        ))
+        indices <- unique(c(focus, ord))
         rem <- max(
             0L,
             height -
@@ -3102,7 +3081,7 @@ shift_batch_ui__watch <- function(x, follow, interval, events, ui) {
         is_done = function(snap, polls) {
             !follow ||
                 (snap$batch$active == 0L &&
-                    !snap$batch$status %in% c("queued", "running", "stopping"))
+                    !snap$batch$status %in% STATE_ACTIVE_STATUSES)
         },
         render_view = function(snap, motion, frame) {
             shift_batch_ui__view(

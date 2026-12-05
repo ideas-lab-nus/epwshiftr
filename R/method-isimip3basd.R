@@ -452,15 +452,24 @@ isimip__circular_running <- function(
     statistic <- match.arg(statistic)
     spec <- daily__window_spec(window_days, length(values))
     half <- spec$window_days %/% 2L
-    offsets <- seq.int(-half, half)
-    out <- numeric(length(values))
-    for (day in seq_along(values)) {
-        index <- ((day - 1L + offsets) %% length(values)) + 1L
-        out[[day]] <- if (identical(statistic, "mean")) {
-            mean(values[index])
-        } else {
-            max(values[index])
+    n <- length(values)
+    if (identical(statistic, "mean")) {
+        if (half == 0L || n == 0L) {
+            return(as.numeric(values))
         }
+        padded <- c(tail(values, half), values, head(values, half))
+        return(data.table::frollmean(
+            padded,
+            spec$window_days,
+            align = "center",
+            na.rm = FALSE
+        )[seq.int(half + 1L, half + n)])
+    }
+    offsets <- seq.int(-half, half)
+    out <- numeric(n)
+    for (day in seq_len(n)) {
+        index <- ((day - 1L + offsets) %% n) + 1L
+        out[[day]] <- max(values[index])
     }
     out
 }
@@ -479,14 +488,20 @@ isimip__upper_bound_cycle <- function(
         data[["annual_phase"]],
         target_year_days
     )
-    daily_max <- tapply(
-        data[["value"]],
+    g <- collapse::GRP(
         target_day,
-        max,
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    daily_max <- collapse::fmax(
+        data[["value"]],
+        g,
+        use.g.names = FALSE,
         na.rm = TRUE
     )
     cycle <- rep.int(NA_real_, target_year_days)
-    cycle[as.integer(names(daily_max))] <- unname(daily_max)
+    cycle[g$groups[[1L]]] <- daily_max
     missing_days <- which(is.na(cycle))
     cycle <- isimip__circular_fill(cycle)
     running_max <- isimip__circular_running(
@@ -627,9 +642,13 @@ isimip__detrend <- function(values, years, alpha) {
         len = length(values),
         any.missing = FALSE
     )
-    annual <- tapply(values, years, mean)
-    annual_year <- as.numeric(names(annual))
-    if (length(annual) < 3L || length(unique(annual)) < 2L) {
+    g <- collapse::GRP(
+        years,
+        sort = TRUE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    if (g$N.groups < 3L) {
         return(list(
             value = values,
             trend = rep.int(0, length(values)),
@@ -638,6 +657,22 @@ isimip__detrend <- function(values, years, alpha) {
             applied = FALSE
         ))
     }
+    annual <- collapse::fmean(
+        values,
+        g,
+        use.g.names = FALSE,
+        na.rm = FALSE
+    )
+    if (collapse::fnunique(annual) < 2L) {
+        return(list(
+            value = values,
+            trend = rep.int(0, length(values)),
+            slope = 0,
+            p_value = 1,
+            applied = FALSE
+        ))
+    }
+    annual_year <- as.numeric(g$groups[[1L]])
     centered_year <- annual_year - mean(annual_year)
     design <- cbind(1, centered_year)
     fit <- stats::lm.fit(design, as.numeric(annual))
@@ -884,7 +919,7 @@ isimip__fit_weibull <- function(
         length(shifted) < 2L ||
             any(!is.finite(shifted)) ||
             any(shifted <= 0) ||
-            length(unique(shifted)) < 2L
+            collapse::fnunique(shifted) < 2L
     ) {
         cli::cli_abort(
             "A fixed-location Weibull fit requires at least two distinct values above its location."
@@ -1002,7 +1037,7 @@ isimip__ks_statistic <- function(values, fit) {
 isimip__try_fit <- function(values, resolved) {
     if (
         length(values) < resolved$min_samples ||
-            length(unique(values)) < 2L
+            collapse::fnunique(values) < 2L
     ) {
         return(list(
             fit = NULL,
@@ -1046,12 +1081,19 @@ isimip__probability_from_quantiles <- function(
     quantiles,
     probability
 ) {
-    groups <- split(probability, quantiles)
-    anchors <- as.numeric(names(groups))
-    anchor_probability <- vapply(groups, mean, numeric(1L))
-    order_index <- order(anchors)
-    anchors <- anchors[order_index]
-    anchor_probability <- anchor_probability[order_index]
+    g <- collapse::GRP(
+        quantiles,
+        sort = TRUE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    anchors <- g$groups[[1L]]
+    anchor_probability <- collapse::fmean(
+        probability,
+        g,
+        use.g.names = FALSE,
+        na.rm = FALSE
+    )
     if (length(anchors) == 1L) {
         return(rep.int(anchor_probability, length(values)))
     }
@@ -1082,7 +1124,7 @@ isimip__map_empirical <- function(
     )
     if (
         count < 2L ||
-            length(unique(source)) < 2L ||
+            collapse::fnunique(source) < 2L ||
             !length(target)
     ) {
         return(list(
@@ -1094,18 +1136,19 @@ isimip__map_empirical <- function(
     probability <- seq(0, 1, length.out = count)
     source_quantile <- quantile__inverse_cdf(source, probability)
     target_quantile <- quantile__inverse_cdf(target, probability)
-    groups <- split(seq_along(source_quantile), source_quantile)
-    source_anchor <- as.numeric(names(groups))
-    target_anchor <- vapply(
-        groups,
-        function(index) {
-            mean(target_quantile[index])
-        },
-        numeric(1L)
+    g <- collapse::GRP(
+        source_quantile,
+        sort = TRUE,
+        return.groups = TRUE,
+        return.order = FALSE
     )
-    order_index <- order(source_anchor)
-    source_anchor <- source_anchor[order_index]
-    target_anchor <- target_anchor[order_index]
+    source_anchor <- g$groups[[1L]]
+    target_anchor <- collapse::fmean(
+        target_quantile,
+        g,
+        use.g.names = FALSE,
+        na.rm = FALSE
+    )
     if (length(source_anchor) == 1L) {
         mapped <- values + target_anchor - source_anchor
     } else {
@@ -1138,7 +1181,7 @@ isimip__map_empirical <- function(
 # of source-fit values before applying a bounded parametric model.
 # isimip__brute_force_to_fit {{{
 isimip__brute_force_to_fit <- function(values, source_fit) {
-    if (!length(values) || length(unique(source_fit)) < 2L) {
+    if (!length(values) || collapse::fnunique(source_fit) < 2L) {
         return(values)
     }
     probability <- (rank(values, ties.method = "average") - 1) / length(values)
@@ -1514,7 +1557,7 @@ isimip__prepare_window_role <- function(
     } else {
         list(
             value = imputed$value,
-            trend = rep.int(0, nrow(data)),
+            trend = rep.int(0, length(data[["value"]])),
             slope = 0,
             p_value = 1,
             applied = FALSE
@@ -1569,29 +1612,63 @@ isimip__adjust_window <- function(
     target_day,
     resolved,
     key,
-    variable
+    variable,
+    precomputed = NULL
 ) {
-    rows <- lapply(series, function(data) {
-        daily__phase_window(
-            data[["annual_phase"]],
-            center,
-            resolved$running_window_days,
-            resolved$target_year_days
-        )
-    })
-    counts <- vapply(rows, sum, integer(1L))
+    if (is.null(precomputed)) {
+        row_idx <- lapply(series, function(data) {
+            which(daily__phase_window(
+                data[["annual_phase"]],
+                center,
+                resolved$running_window_days,
+                resolved$target_year_days
+            ))
+        })
+        role_values <- lapply(series, `[[`, "value")
+        role_years <- if (resolved$detrend) {
+            lapply(series, `[[`, "cf_year")
+        } else {
+            NULL
+        }
+    } else {
+        if (precomputed$full_cycle) {
+            row_idx <- precomputed$all_idx
+        } else {
+            half_tol <- precomputed$half_tol
+            row_idx <- lapply(names(series), function(role) {
+                u_keep <- daily__phase_distance(
+                    precomputed$u_phases[[role]],
+                    center
+                ) <=
+                    half_tol
+                collapse::whichv(
+                    u_keep[precomputed$phase_ids[[role]]],
+                    TRUE
+                )
+            })
+            names(row_idx) <- names(series)
+        }
+        role_values <- precomputed$role_values
+        role_years <- precomputed$role_years
+    }
+    counts <- lengths(row_idx)
     if (any(counts < resolved$min_samples)) {
         cli::cli_abort(
             "ISIMIP3BASD target day {target_day} has fewer than {resolved$min_samples} observed, historical, or future daily values in its running window."
         )
     }
-    window <- Map(
-        function(data, keep) {
-            data[keep, , drop = FALSE]
-        },
-        series,
-        rows
-    )
+    window <- lapply(names(series), function(role) {
+        idx <- row_idx[[role]]
+        list(
+            value = collapse::ss(role_values[[role]], idx, check = FALSE),
+            cf_year = if (!is.null(role_years)) {
+                collapse::ss(role_years[[role]], idx, check = FALSE)
+            } else {
+                NULL
+            }
+        )
+    })
+    names(window) <- names(series)
     prepared <- Map(
         function(data, role) {
             isimip__prepare_window_role(
@@ -1627,7 +1704,7 @@ isimip__adjust_window <- function(
     )
     list(
         value = bounded,
-        future_rows = which(rows$model_future),
+        future_rows = row_idx$model_future,
         diagnostics = list(
             target_day = as.integer(target_day),
             center_phase = center,
@@ -1667,8 +1744,30 @@ isimip__adjust_values <- function(
         future[["annual_phase"]],
         resolved$target_year_days
     )
-    target_days <- sort(unique(future_target_day))
+    target_days <- collapse::funique(future_target_day, sort = TRUE)
     grid <- daily__phase_grid(resolved$target_year_days)
+    spec <- daily__window_spec(
+        resolved$running_window_days,
+        resolved$target_year_days
+    )
+    role_phases <- lapply(working, function(d) {
+        daily__check_phase(d[["annual_phase"]])
+    })
+    u_phases <- lapply(role_phases, collapse::funique)
+    phase_ids <- Map(collapse::fmatch, role_phases, u_phases)
+    precomputed <- list(
+        full_cycle = isTRUE(spec$full_cycle),
+        half_tol = spec$half_width + 8 * .Machine$double.eps,
+        all_idx = lapply(working, function(d) seq_len(nrow(d))),
+        u_phases = u_phases,
+        phase_ids = phase_ids,
+        role_values = lapply(working, `[[`, "value"),
+        role_years = if (resolved$detrend) {
+            lapply(working, `[[`, "cf_year")
+        } else {
+            NULL
+        }
+    )
     adjusted <- rep.int(NA_real_, nrow(future))
     records <- vector("list", length(target_days))
 
@@ -1680,9 +1779,13 @@ isimip__adjust_values <- function(
             target_day,
             resolved,
             key,
-            variable
+            variable,
+            precomputed = precomputed
         )
-        center_in_window <- future_target_day[window$future_rows] == target_day
+        center_in_window <- collapse::whichv(
+            future_target_day[window$future_rows],
+            target_day
+        )
         output_rows <- window$future_rows[center_in_window]
         adjusted[output_rows] <- window$value[center_in_window]
         records[[record_index]] <- window$diagnostics
@@ -1708,7 +1811,7 @@ isimip__adjust_values <- function(
             target_days = as.integer(target_days),
             native_calendars = vapply(
                 series,
-                function(data) unique(data[["cf_calendar"]]),
+                function(data) collapse::funique(data[["cf_calendar"]]),
                 character(1L)
             ),
             calendar_adapter = list(
@@ -1767,9 +1870,12 @@ isimip__apply_group <- function(inputs, settings, key) {
         transformation = "isimip3basd_bias_adjustment",
         variable_metadata = stats::setNames(
             list(list(
-                units = unique(future[["units"]]),
+                units = collapse::funique(future[["units"]]),
                 frequency = "day",
-                calendars = sort(unique(future[["cf_calendar"]])),
+                calendars = collapse::funique(
+                    future[["cf_calendar"]],
+                    sort = TRUE
+                ),
                 variable_role = if (derived) {
                     "derived_component"
                 } else {

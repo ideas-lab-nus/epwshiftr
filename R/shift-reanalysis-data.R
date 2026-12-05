@@ -114,7 +114,8 @@ reanalysis_read__asset <- function(request, path) {
     converted <- reanalysis_read__convert(
         raw,
         field$units,
-        request$variable_id
+        request$variable_id,
+        step_seconds = 3600
     )
     positive <- request$variable_id %in%
         c("tas", "tdps", "skt", "ps", "psl")
@@ -277,98 +278,40 @@ reanalysis_read__field <- function(path, request) {
 
 # Convert only explicitly recognized physical units. Do not infer a unit from
 # data magnitudes or accept a misspelling as an already normalized field.
-reanalysis_read__convert <- function(value, units, variable) {
-    unit <- tolower(gsub("[[:space:]_^*]", "", units))
-    if (variable %in% c("tas", "tdps", "skt")) {
-        if (unit %in% c("c", "degc", "degreecelsius", "degreescelsius")) {
-            value <- value + 273.15
-        } else if (!unit %in% c("k", "kelvin")) {
-            cli::cli_abort("Unknown temperature units {.val {units}}.")
-        }
-        return(list(
-            value = value,
-            units = "K",
-            temporal_kind = "instantaneous",
-            raw_temporal_kind = "instantaneous"
-        ))
+reanalysis_read__convert <- function(
+    value,
+    units,
+    variable,
+    step_seconds = 3600
+) {
+    supported <- c(
+        "tas",
+        "tdps",
+        "skt",
+        "rsds",
+        "fdir",
+        "rlds",
+        "ps",
+        "psl",
+        "uas",
+        "vas",
+        "clt",
+        "pr"
+    )
+    if (
+        !is.character(variable) ||
+            length(variable) != 1L ||
+            is.na(variable) ||
+            !variable %in% supported
+    ) {
+        cli::cli_abort("Unsupported raw variable {.val {variable}}.")
     }
-    if (variable %in% c("rsds", "fdir", "rlds")) {
-        accumulation <- unit %in% c("jm-2", "j/m2")
-        if (!accumulation && !unit %in% c("wm-2", "w/m2")) {
-            cli::cli_abort("Unknown radiation units {.val {units}}.")
-        }
-        # ERA5 single-level hourly energy belongs to the preceding hour; this
-        # fixed interval must not be inferred from gaps between surviving rows.
-        return(list(
-            value = if (accumulation) value / 3600 else value,
-            units = "W m-2",
-            temporal_kind = "interval_mean",
-            raw_temporal_kind = if (accumulation) {
-                "accumulation"
-            } else {
-                "interval_mean"
-            }
-        ))
-    }
-    if (variable %in% c("ps", "psl")) {
-        if (unit %in% c("hpa", "mbar", "millibar")) {
-            value <- value * 100
-        } else if (!unit %in% c("pa", "pascal", "pascals")) {
-            cli::cli_abort("Unknown pressure units {.val {units}}.")
-        }
-        return(list(
-            value = value,
-            units = "Pa",
-            temporal_kind = "instantaneous",
-            raw_temporal_kind = "instantaneous"
-        ))
-    }
-    if (variable %in% c("uas", "vas")) {
-        if (!unit %in% c("ms-1", "m/s")) {
-            cli::cli_abort("Unknown wind units {.val {units}}.")
-        }
-        return(list(
-            value = value,
-            units = "m s-1",
-            temporal_kind = "instantaneous",
-            raw_temporal_kind = "instantaneous"
-        ))
-    }
-    if (variable == "clt") {
-        # Units, never value magnitudes, distinguish fraction from percent.
-        if (unit %in% c("1", "0-1", "(0-1)", "fraction")) {
-            value <- value * 100
-        } else if (!unit %in% c("%", "percent", "percentage")) {
-            cli::cli_abort("Unknown cloud-cover units {.val {units}}.")
-        }
-        return(list(
-            value = value,
-            units = "%",
-            temporal_kind = "instantaneous",
-            raw_temporal_kind = "instantaneous"
-        ))
-    }
-    if (variable == "pr") {
-        accumulation <- unit %in% c("m", "mm", "kgm-2", "kg/m2")
-        if (unit == "m") {
-            value <- value * 1000 / 3600
-        } else if (accumulation) {
-            value <- value / 3600
-        } else if (!unit %in% c("kgm-2s-1", "kg/m2/s")) {
-            cli::cli_abort("Unknown precipitation units {.val {units}}.")
-        }
-        return(list(
-            value = value,
-            units = "kg m-2 s-1",
-            temporal_kind = "interval_mean",
-            raw_temporal_kind = if (accumulation) {
-                "accumulation"
-            } else {
-                "interval_mean"
-            }
-        ))
-    }
-    cli::cli_abort("Unsupported raw variable {.val {variable}}.")
+    physical_units__convert_variable(
+        value = value,
+        units = units,
+        variable = variable,
+        step_seconds = step_seconds
+    )
 }
 
 #' Acquire and persist independent hourly ERA5 data
@@ -462,20 +405,12 @@ shift_data_reanalysis <- function(
         files <- normalizePath(data[plan$requests$request_id], mustWork = TRUE)
     } else {
         config <- cds__config(require_key = FALSE)
-        if (
-            !grepl("^https?://[^/@?#]+(/[^?#]*)?$", config$url) ||
-                (nzchar(config$key) &&
-                    grepl(config$key, config$url, fixed = TRUE))
-        ) {
-            cli::cli_abort(
-                "Provider URL must not contain credentials, queries or fragments."
-            )
-        }
+        cds__validate_origin(config)
         origin <- config$url
     }
     dir.create(dir, recursive = TRUE, showWarnings = FALSE)
     dir <- normalizePath(dir, mustWork = TRUE)
-    release <- reanalysis_data__lock(dir)
+    release <- state__acquire_lock(file.path(dir, ".data"), timeout = 0)
     on.exit(release(), add = TRUE)
     identity_path <- file.path(dir, "identity.rds")
     plan_id <- checksum_bytes(charToRaw(jsonlite::toJSON(
@@ -495,7 +430,7 @@ shift_data_reanalysis <- function(
         reanalysis_data__write(identity, identity_path)
     }
     started <- proc.time()[["elapsed"]]
-    started_at <- reanalysis_transfer__time()
+    started_at <- cds__timestamp()
     result <- list(
         schema_version = 1L,
         status = "running",
@@ -522,7 +457,7 @@ shift_data_reanalysis <- function(
             result$diagnostics <- c(result$diagnostics, list(list(code = code)))
         }
         result$execution$started_at <- started_at
-        result$execution$finished_at <- reanalysis_transfer__time()
+        result$execution$finished_at <- cds__timestamp()
         result$execution$package_version <- as.character(utils::packageVersion(
             "epwshiftr"
         ))
@@ -620,12 +555,16 @@ shift_data_reanalysis <- function(
                 }
             } else {
                 part <- paste0(owned[[i]], ".part")
-                if (
-                    !file.copy(files[[i]], part, overwrite = TRUE) ||
-                        !identical(checksum_file(part), hash) ||
-                        !identical(checksum_file(files[[i]]), hash) ||
-                        !file.rename(part, owned[[i]])
-                ) {
+                copied <- tryCatch(
+                    file.copy(files[[i]], part, overwrite = TRUE) &&
+                        identical(checksum_file(part), hash) &&
+                        identical(checksum_file(files[[i]]), hash) &&
+                        file.rename(part, owned[[i]]),
+                    finally = if (file.exists(part)) {
+                        unlink(part, force = TRUE)
+                    }
+                )
+                if (!isTRUE(copied)) {
                     return(finish("local_copy_failed"))
                 }
                 reanalysis_data__write(
@@ -693,7 +632,7 @@ shift_data_reanalysis <- function(
                     request_id = id,
                     origin = origin,
                     state = "validation_failed",
-                    updated_at = reanalysis_transfer__time(),
+                    updated_at = cds__timestamp(),
                     error = error,
                     artifact = artifact
                 ),
@@ -719,7 +658,7 @@ shift_data_reanalysis <- function(
                 request_id = id,
                 origin = origin,
                 state = "validated",
-                updated_at = reanalysis_transfer__time(),
+                updated_at = cds__timestamp(),
                 artifact = artifact,
                 normalization_version = "era5-point-1"
             ),
@@ -865,29 +804,6 @@ reanalysis_data__descriptor_valid <- function(x, dir) {
             x$path,
             file.path(dir, paste0("normalized-", x$normalization_id, ".rds"))
         )
-}
-
-# A separate orchestration lock spans raw transfer, validation and publication.
-# Only its recorded owner can remove it; orphan recovery remains explicit.
-reanalysis_data__lock <- function(dir) {
-    lock <- file.path(dir, ".data-lock")
-    if (!dir.create(lock, showWarnings = FALSE)) {
-        cli::cli_abort("Data directory is locked; verify its recorded owner.")
-    }
-    owner <- list(
-        pid = Sys.getpid(),
-        host = Sys.info()[["nodename"]],
-        nonce = basename(tempfile()),
-        started_at = reanalysis_transfer__time()
-    )
-    path <- file.path(lock, "owner.json")
-    reanalysis_transfer__write(owner, path)
-    function() {
-        current <- tryCatch(jsonlite::read_json(path), error = function(e) NULL)
-        if (identical(current$nonce, owner$nonce)) {
-            unlink(lock, recursive = TRUE)
-        }
-    }
 }
 
 # vim: fdm=marker :

@@ -488,7 +488,7 @@ they require a reachable ESGF index node. The general small-file downloads and
 
 
 ``` r
-esgf_query <- esg_query("https://esgf-data.dkrz.de")$
+dl_query <- esg_query("https://esgf-data.dkrz.de")$
     activity_id("ScenarioMIP")$
     experiment_id("ssp585")$
     source_id("MPI-ESM1-2-LR")$
@@ -499,7 +499,7 @@ esgf_query <- esg_query("https://esgf-data.dkrz.de")$
     params(table_id = "Amon")$
     limit(3L)
 
-esgf_files <- esgf_query$collect(
+esgf_files <- dl_query$collect(
     type = "File",
     fields = "*",
     all = FALSE,
@@ -528,7 +528,7 @@ esgf_files_2060$count()
 esgf_plan <- esgf_files_2060$download_plan(
     replica = "current",
     service = "HTTPServer",
-    probe = FALSE,
+    check = FALSE,
     strategy = "stable"
 )
 
@@ -538,8 +538,8 @@ select_cols(esgf_plan, c(
 ), n = 10L)
 ```
 
-`probe = FALSE` keeps this article fast and avoids touching candidate URLs just
-to rank them. In operational runs, `probe = TRUE` can record latency and
+`check = FALSE` keeps this article fast and avoids touching candidate URLs just
+to rank them. In operational runs, `check = TRUE` can record latency and
 availability in the downloader's `download_node` table.
 
 # Use a Store-Bound Downloader
@@ -552,7 +552,7 @@ completed tasks can be synced back into the store catalog.
 ``` r
 store <- EsgStore$new(file.path(workflow_root, "store"))
 store_query_id <- store$add_query(
-    esgf_query,
+    dl_query,
     label = "tas-ssp585-2060-plan",
     track = TRUE
 )
@@ -569,7 +569,7 @@ preflight <- store$download_preflight(
     downloader = store_downloader,
     replica = "current",
     service = "HTTPServer",
-    probe = FALSE,
+    check = FALSE,
     all = FALSE,
     limit = TRUE
 )
@@ -591,7 +591,7 @@ session_id <- store$download_query(
     downloader = store_downloader,
     replica = "current",
     service = "HTTPServer",
-    probe = TRUE,
+    check = TRUE,
     run = TRUE,
     progress = TRUE
 )

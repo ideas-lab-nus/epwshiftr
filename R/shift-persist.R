@@ -19,13 +19,13 @@ shift_persist__periods_or_null <- function(x) {
 
 # shift_persist__chr_or_null {{{
 shift_persist__chr_or_null <- function(x) {
-    if (is.null(x)) NULL else as.character(x)
+    state__chr(x, default = NULL)
 }
 # }}}
 
 # shift_persist__chr_vec {{{
 shift_persist__chr_vec <- function(x) {
-    as.character(unlist(x, use.names = FALSE))
+    state__chr_vec(x)
 }
 # }}}
 
@@ -253,10 +253,10 @@ shift_persist__plan_spec <- function(x) {
         shift_stage__coalesce(meta$epw_identity$path, NULL)
     }
     spec <- list(
-        version = 2L,
+        version = STATE_SHIFT_PLAN_SCHEMA_VERSION,
         # Earlier completed runs may have omitted a failed mandatory fragment.
         # Invalidate their run receipts while retaining reusable source extracts.
-        coverage_version = 2L,
+        coverage_version = STATE_SHIFT_PLAN_COVERAGE_VERSION,
         task = "future_epw",
         request = if (is.null(climate)) {
             shift_persist__request_spec_value(meta$request)
@@ -452,7 +452,7 @@ shift_persist__morph_args <- function(spec) {
 # shift_persist__stage_envelope {{{
 shift_persist__stage_envelope <- function(x, meta = list()) {
     list(
-        version = 1L,
+        version = STATE_SHIFT_STAGE_ENVELOPE_VERSION,
         class = class(x)[[1L]],
         stage = x@stage,
         store_path = x@store_path,
@@ -755,7 +755,7 @@ shift_persist__stage_from_ref <- function(ref) {
 # shift_persist__plan_from_spec {{{
 shift_persist__plan_from_spec <- function(spec, store = NULL) {
     version <- as.integer(shift_stage__coalesce(spec$version, 1L))
-    if (!identical(version, 2L)) {
+    if (!identical(version, STATE_SHIFT_PLAN_SCHEMA_VERSION)) {
         cli::cli_abort(c(
             "Persisted future-weather plan uses unsupported schema version {.val {version}}.",
             "i" = "Create a new plan with the weather transform API."

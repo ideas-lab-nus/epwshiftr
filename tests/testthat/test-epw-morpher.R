@@ -1424,9 +1424,10 @@ test_that("EpwMorpher$print() summarizes open, closed, and empty morphers cleanl
     expect_false(grepl("Plans:", closed_text, fixed = TRUE))
 
     # Defensive check on an uninitialized/cleared morpher state
-    priv(morpher)$epw <- NULL
-    priv(morpher)$recipe <- NULL
-    priv(morpher)$store <- NULL
+    morpher_priv <- priv(morpher)
+    morpher_priv$epw <- NULL
+    morpher_priv$recipe <- NULL
+    morpher_priv$store <- NULL
     empty_lines <- capture.output(
         ret3 <- expect_invisible(morpher$print()),
         type = "message"
@@ -1474,6 +1475,258 @@ test_that("EpwMorpher$write_epw(overwrite = FALSE) skips existing EPWs without r
     )
     expect_identical(resumed$output_id, out$outputs$output_id)
     expect_identical(resumed$path, out$outputs$path)
+})
+
+test_that("morpher helpers handle edge cases: derive_hurs_rows, resolve_calendar_columns, monthly_climate, and engine_complete_data", {
+    ts <- as.POSIXct(
+        c("2020-01-01 00:00:00", "2020-01-01 00:00:00", "2020-01-01 01:00:00"),
+        tz = "UTC"
+    )
+    mk_hurs_in <- function(tas_v, ps_v, huss_v, plan_id = NA_character_) {
+        dt <- data.table::data.table(
+            time = c(ts, ts, ts),
+            variable_id = c(rep("tas", 3L), rep("ps", 3L), rep("huss", 3L)),
+            units = c(rep("K", 3L), rep("Pa", 3L), rep("1", 3L)),
+            value = c(tas_v, ps_v, huss_v)
+        )
+        if (!is.null(plan_id)) {
+            dt$plan_id <- plan_id
+        }
+        dt
+    }
+
+    # Conflicting NA vs numeric duplicate timestamps must error
+    expect_error(
+        morpher__derive_hurs_rows(mk_hurs_in(
+            c(298, NA_real_, 299),
+            c(101325, 101325, 101325),
+            c(0.01, 0.01, 0.01)
+        )),
+        "conflicting"
+    )
+
+    # Agreeing NA/NULL plan_id deduplicates cleanly and protects caller from downstream set()
+    src_ok <- mk_hurs_in(
+        c(298, 298, 299),
+        c(101325, 101325, 101325),
+        c(0.01, 0.01, 0.01),
+        plan_id = NULL
+    )
+    src_snapshot <- data.table::copy(src_ok)
+    hurs_out <- morpher__derive_hurs_rows(src_ok)
+    expect_identical(nrow(hurs_out), 2L)
+    data.table::set(hurs_out, j = "value", value = c(0, 0))
+    expect_identical(src_ok, src_snapshot)
+
+    # Non-UTC + pre-1970 + NA timestamps in morpher__resolve_calendar_columns
+    cal_in <- data.table::data.table(
+        time = as.POSIXct(
+            c("1960-02-29 23:00:00", NA_character_),
+            tz = "America/New_York"
+        ),
+        month = c(NA_integer_, NA_integer_),
+        day = c(NA_integer_, NA_integer_)
+    )
+    cal_out <- morpher__resolve_calendar_columns(
+        cal_in,
+        month = TRUE,
+        day = TRUE
+    )
+    expect_identical(cal_out$month[[1L]], 3L) # 1960-02-29 23:00 EST -> 1960-03-01 04:00 UTC
+    expect_identical(cal_out$day[[1L]], 1L)
+    expect_true(is.na(cal_out$month[[2L]]))
+
+    # 0-row and all-NA in morpher__monthly_climate
+    empty_clim <- data.table::data.table(
+        variable_id = character(),
+        time = as.POSIXct(character(), tz = "UTC"),
+        year = integer(),
+        period = character(),
+        units = character(),
+        value = numeric(),
+        lon = numeric(),
+        lat = numeric()
+    )
+    expect_identical(
+        nrow(morpher__monthly_climate(
+            empty_clim,
+            years = NULL,
+            labels = NULL
+        )),
+        0L
+    )
+
+    na_clim <- data.table::data.table(
+        variable_id = "tas",
+        time = as.POSIXct(c("2020-01-15", "2020-02-15"), tz = "UTC"),
+        year = c(2020L, 2020L),
+        period = c("future", "future"),
+        units = c("K", "K"),
+        value = c(NA_real_, NA_real_),
+        lon = c(100, 100),
+        lat = c(1, 1)
+    )
+    mc_na <- morpher__monthly_climate(
+        na_clim,
+        years = 2020L,
+        labels = "future",
+        warning = FALSE
+    )
+    expect_true(all(is.na(mc_na$value)))
+
+    # morpher__engine_complete_data with empty parts list returns 0-row data.table
+    epw <- get_cached_epw()
+    expect_identical(nrow(morpher__engine_complete_data(epw, list())), 0L)
+
+    # morpher__monthly_climate with Feb-29-only rows returns 0-row 12-col table
+    # when years = NULL, and preserves missing-year error when years is supplied
+    leap_only <- data.table::data.table(
+        variable_id = "tas",
+        time = as.POSIXct("2020-02-29 12:00:00", tz = "UTC"),
+        year = 2020L,
+        period = "future",
+        units = "K",
+        value = 290,
+        lon = 100,
+        lat = 1
+    )
+    mc_leap <- morpher__monthly_climate(leap_only)
+    expect_identical(nrow(mc_leap), 0L)
+    expect_identical(
+        names(mc_leap),
+        c(
+            "activity_drs",
+            "institution_id",
+            "source_id",
+            "experiment_id",
+            "member_id",
+            "table_id",
+            "lon",
+            "lat",
+            "units",
+            "value",
+            "month",
+            "interval"
+        )
+    )
+    expect_true(is.factor(mc_leap$interval))
+    expect_error(
+        morpher__monthly_climate(leap_only, years = 2020L),
+        "does not contain any data of year"
+    )
+
+    # morpher__engine_complete_data handles duplicate merge_by keys across mixed
+    # numeric, logical, character, and factor columns without factor corruption
+    epw_clone <- epw$clone()
+    suppressMessages(epw_clone$drop_unit())
+    base_dt <- data.table::as.data.table(epw_clone$data())[
+        1:2,
+        c("datetime", "year", "month", "day", "hour", "minute")
+    ]
+    part_mix <- data.table::copy(base_dt)[c(1L, 1L, 2L)]
+    data.table::set(
+        part_mix,
+        j = "data_source",
+        value = factor(c("A", "B", "C"))
+    )
+    data.table::set(
+        part_mix,
+        j = "present_weather_codes",
+        value = c("999999999", "888888888", "777777777")
+    )
+    data.table::set(part_mix, j = "dry_bulb_temperature", value = c(25, 27, 30))
+    part_mix_orig <- data.table::copy(part_mix)
+
+    completed_mix <- morpher__engine_complete_data(epw$clone(), list(part_mix))
+    expect_identical(part_mix, part_mix_orig)
+    expect_identical(
+        as.character(completed_mix$data_source[1:2]),
+        c("A", "C")
+    )
+    expect_identical(
+        completed_mix$present_weather_codes[1:2],
+        c("999999999", "777777777")
+    )
+    expect_equal(completed_mix$dry_bulb_temperature[1:2], c(26, 30))
+})
+
+test_that("morpher__engine_complete_data() deduplicates parts with zero value columns", {
+    epw <- get_cached_epw()
+    epw_clone <- epw$clone()
+    suppressMessages(epw_clone$drop_unit())
+    base_dt <- data.table::as.data.table(epw_clone$data())[
+        1:3,
+        c("datetime", "year", "month", "day", "hour", "minute"),
+        with = FALSE
+    ]
+
+    part_extra_only <- data.table::copy(base_dt)[c(1L, 1L, 2L, 3L)]
+    data.table::set(part_extra_only, j = "source_id", value = "M1")
+    data.table::set(part_extra_only, j = "extra_diag", value = c(1, 2, 3, 4))
+    part_extra_orig <- data.table::copy(part_extra_only)
+
+    part_val <- data.table::copy(base_dt)[1:3]
+    data.table::set(part_val, j = "source_id", value = "M1")
+    data.table::set(
+        part_val,
+        j = "dry_bulb_temperature",
+        value = c(26, 27, 28)
+    )
+    part_val_orig <- data.table::copy(part_val)
+
+    out_first <- morpher__engine_complete_data(
+        epw$clone(),
+        list(extra = part_extra_only, val = part_val),
+        by = "source_id"
+    )
+    expect_identical(nrow(out_first), 8760L)
+    expect_equal(out_first$dry_bulb_temperature[1:3], c(26, 27, 28))
+    expect_identical(part_extra_only, part_extra_orig)
+    expect_identical(part_val, part_val_orig)
+
+    out_second <- morpher__engine_complete_data(
+        epw$clone(),
+        list(val = part_val, extra = part_extra_only),
+        by = "source_id"
+    )
+    expect_identical(out_second, out_first)
+})
+
+test_that("EpwMorpher summary_rows() filters by stat without column shadowing", {
+    fx <- morpher_test__extracted_store()
+    morpher <- epw_morpher_test__from_recipe(
+        store = fx$store,
+        epw = get_cache_epw(),
+        site_id = "SIN",
+        recipe = suppressWarnings(epw_morph_recipe(
+            "original_morphing_absolute"
+        ))
+    )
+    climate <- morpher$summarise_climate(
+        fx$plan$plan_id,
+        epw_morph_periods(`2060s` = 2060L),
+        strict = FALSE
+    )
+    sum_id <- unique(climate$summary_id)
+    expect_gt(nrow(climate), 0L)
+    expect_true(all(c("mean", "min", "max") %in% climate$stat))
+
+    all_rows <- priv(morpher)$summary_rows(sum_id)
+    expect_identical(nrow(all_rows), nrow(climate))
+
+    mean_rows <- priv(morpher)$summary_rows(sum_id, stat = "mean")
+    expect_gt(nrow(mean_rows), 0L)
+    expect_lt(nrow(mean_rows), nrow(all_rows))
+    expect_identical(unique(mean_rows$stat), "mean")
+
+    expect_identical(
+        nrow(priv(morpher)$summary_rows(sum_id, stat = "NONEXISTENT")),
+        0L
+    )
+    expect_identical(
+        nrow(priv(morpher)$summary_rows(sum_id, stat = character(0))),
+        0L
+    )
 })
 
 # vim: fdm=marker :

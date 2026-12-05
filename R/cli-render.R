@@ -233,7 +233,7 @@ CLI_RENDER_SPECS <- local({
                     ),
                     tbl(
                         "Candidates",
-                        "data_node priority probe_ok probe_latency probe_cached target_rel_path file_key url",
+                        "data_node priority check_ok check_latency check_cached target_rel_path file_key url",
                         "candidates"
                     )
                 )
@@ -1622,7 +1622,7 @@ CLI_RENDER_STATUS_MAP <- local({
         failed = "error failed failure cancelled missing retracted invalid bad blocked",
         partial = "warning stale changed deprecated cooldown retry retryable interrupted",
         completed = "ok done current success verified complete completed",
-        running = "queued downloading running enqueue probe new skipped",
+        running = "queued downloading running enqueue check new skipped",
         muted = "none unknown na"
     )
     unlist(lapply(names(groups), function(tok) {

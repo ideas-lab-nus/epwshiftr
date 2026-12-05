@@ -1355,11 +1355,11 @@ test_that("Original morphing change-factor and solar radiation helpers follow re
         value = 300,
         interval = "reference"
     )]
-    shifted <- original_morphing__from_monthly_change(
+    shifted <- original_morphing__from_monthly(
         "dry_bulb_temperature",
         data_epw,
         future,
-        reference,
+        reference_mean = reference,
         type = "shift"
     )
     expect_equal(shifted$dry_bulb_temperature, c(25, 35), tolerance = 1e-8)
@@ -1377,11 +1377,11 @@ test_that("Original morphing change-factor and solar radiation helpers follow re
     reference_min[, value := 295]
     combined_epw <- data.table::copy(data_epw)
     combined_epw[, day := 15L]
-    combined <- original_morphing__from_monthly_change_enhanced(
+    combined <- original_morphing__from_monthly_enhanced(
         "dry_bulb_temperature",
         combined_epw,
         future,
-        reference,
+        reference_mean = reference,
         data_max = future_max,
         data_min = future_min,
         reference_max = reference_max,
@@ -1632,16 +1632,16 @@ test_that("Original morphing combined temperature uses average daily EPW range",
     reference_max[, table_id := "AmonReferenceExtrema"]
     reference_min[, table_id := "AmonReferenceExtrema"]
 
-    morphed <- original_morphing__from_monthly_change(
+    morphed <- original_morphing__from_monthly(
         "dry_bulb_temperature",
         data_epw,
         future_mean,
-        reference_mean,
-        future_max,
-        future_min,
-        reference_max,
-        reference_min,
-        type = "combined"
+        data_max = future_max,
+        data_min = future_min,
+        type = "combined",
+        reference_mean = reference_mean,
+        reference_max = reference_max,
+        reference_min = reference_min
     )
 
     # The two daily ranges are 10 and 30 degrees, so equation (4) uses their
@@ -1994,7 +1994,7 @@ test_that("enhanced stretch fallbacks apply the recorded additive method", {
                     fun <- original_morphing__from_monthly_enhanced
                     baseline_mean <- mean(epw$wind_speed[january])
                 } else {
-                    fun <- original_morphing__from_monthly_change_enhanced
+                    fun <- original_morphing__from_monthly_enhanced
                     args$reference_mean <- reference
                     baseline_mean <- reference$value[1L]
                 }
@@ -2039,6 +2039,365 @@ test_that("enhanced monthly recipe invalidates the earlier arithmetic identity",
         spec$recipe_version <- version
         expect_error(transform__from_spec(spec), "version")
     }
+})
+
+test_that("radiation__rbl_2010_diffuse matches per-case shift across interleaved groups and edge helpers hold", {
+    # Interleave 2 cases across 3 days so group rows are non-contiguous
+    base_dt <- data.table::data.table(
+        case = rep(c("case_A", "case_B"), times = 48L),
+        day = rep(c(rep(1L, 24L), rep(2L, 24L)), each = 2L),
+        ghi = rep(seq(0, 800, length.out = 24L), times = 4L) +
+            rep(c(0, 50), times = 48L),
+        ext = rep(
+            c(rep(0, 6L), seq(200, 1200, length.out = 12L), rep(0, 6L)),
+            each = 2L
+        ),
+        ast = rep(rep(seq(0.5, 23.5, by = 1), times = 2L), each = 2L),
+        alt = rep(rep(seq(-20, 70, length.out = 24L), times = 2L), each = 2L)
+    )
+    geom <- list(
+        extraterrestrial_horizontal_radiation = base_dt$ext,
+        apparent_solar_time = base_dt$ast,
+        solar_altitude = base_dt$alt
+    )
+    actual <- radiation__rbl_2010_diffuse(
+        base_dt$ghi,
+        geom,
+        day_key = base_dt$day,
+        case_key = base_dt$case
+    )
+
+    # Independent per-case reference using explicit subset + data.table::shift
+    expected <- numeric(nrow(base_dt))
+    for (c_id in c("case_A", "case_B")) {
+        idx <- which(base_dt$case == c_id)
+        sub <- base_dt[idx]
+        kt <- data.table::fifelse(
+            sub$ext > .Machine$double.eps,
+            pmax(0, sub$ghi) / sub$ext,
+            0
+        )
+        dkt <- stats::ave(pmax(0, sub$ghi), sub$day, FUN = sum) /
+            pmax(stats::ave(sub$ext, sub$day, FUN = sum), 1e-16)
+        dkt[stats::ave(sub$ext, sub$day, FUN = sum) <= .Machine$double.eps] <- 0
+        pk <- data.table::shift(kt, 1L, type = "lag")
+        nk <- data.table::shift(kt, 1L, type = "lead")
+        pers <- data.table::fcase(
+            is.na(pk) & is.na(nk) ,
+            kt                    ,
+            is.na(pk)             ,
+            nk                    ,
+            is.na(nk)             ,
+            pk                    ,
+            default = 0.5 * (pk + nk)
+        )
+        lp <- -5.38 +
+            6.63 * kt +
+            0.006 * sub$ast -
+            0.007 * sub$alt +
+            1.75 * dkt +
+            1.31 * pers
+        df <- pmin(1, pmax(0, 1 / (1 + exp(lp))))
+        diff <- pmax(0, sub$ghi) * df
+        diff[sub$ext <= .Machine$double.eps] <- pmax(0, sub$ghi)[
+            sub$ext <= .Machine$double.eps
+        ]
+        expected[idx] <- pmin(pmax(0, sub$ghi), pmax(0, diff))
+    }
+    expect_equal(actual, expected, tolerance = 1e-14)
+
+    # Century & non-century leap year month lengths
+    expect_identical(
+        morpher__precip_month_days(c(1900L, 2000L, 2100L, 2024L), 2L),
+        c(28L, 29L, 28L, 29L)
+    )
+    expect_identical(
+        morpher__precip_month_days(c(1900L, 2000L), 4L),
+        c(30L, 30L)
+    )
+
+    # All-NA / Inf handling in original_morphing__epw_monthly & dtr
+    na_epw <- data.table::data.table(
+        year = rep(2020L, 48L),
+        month = c(rep(1L, 24L), rep(2L, 24L)),
+        day = c(rep(1L, 24L), rep(1L, 24L)),
+        hour = rep(1:24, 2L),
+        dry_bulb_temperature = c(rep(NA_real_, 24L), rep(Inf, 24L))
+    )
+    mon_na <- original_morphing__epw_monthly(na_epw, "dry_bulb_temperature")
+    expect_true(all(is.na(mon_na$val_mean)))
+    expect_true(all(is.na(mon_na$val_max)))
+    expect_true(all(is.na(mon_na$val_min)))
+    dtr_na <- original_morphing__epw_monthly_dtr(na_epw, "dry_bulb_temperature")
+    expect_true(all(is.na(dtr_na$val_dtr)))
+})
+
+test_that("original morphing helpers handle 0-row, leap-only, and invalid-month edge cases", {
+    # 1. radiation__rbl_2010_diffuse 0-row (matching and mismatched key lengths)
+    expect_identical(
+        radiation__rbl_2010_diffuse(
+            numeric(0),
+            data.table::data.table(
+                extraterrestrial_horizontal_radiation = numeric(0),
+                apparent_solar_time = numeric(0),
+                solar_altitude = numeric(0)
+            ),
+            character(0),
+            character(0)
+        ),
+        numeric(0)
+    )
+    expect_identical(
+        radiation__rbl_2010_diffuse(
+            numeric(0),
+            list(),
+            character(0),
+            c("a", "b")
+        ),
+        numeric(0)
+    )
+
+    # 2. morpher__monthly_target_vector NA, out-of-range, fractional, char, factor
+    expect_identical(
+        morpher__monthly_target_vector(
+            data.table::data.table(
+                month = c(NA_integer_, -1L, 0L, 1L, 13L),
+                val = c(99, 10, 20, 5.5, 88)
+            ),
+            "val"
+        ),
+        c(5.5, rep(NA_real_, 11L))
+    )
+    expect_identical(
+        morpher__monthly_target_vector(
+            data.table::data.table(
+                month = c(1.0, 1.5, 2.9, Inf, -Inf, NaN),
+                val = c(1.1, 2.2, 3.3, 4.4, 5.5, 6.6)
+            ),
+            "val"
+        ),
+        c(1.1, rep(NA_real_, 11L))
+    )
+    expect_identical(
+        morpher__monthly_target_vector(
+            data.table::data.table(
+                month = c("1", "01", "2", "abc", NA_character_, "13"),
+                val = c(1.1, 2.2, 3.3, 4.4, 5.5, 6.6)
+            ),
+            "val"
+        ),
+        c(1.1, 3.3, rep(NA_real_, 10L))
+    )
+    expect_identical(
+        morpher__monthly_target_vector(
+            data.table::data.table(
+                month = factor(c("1", "2", "13")),
+                val = c(1.1, 2.2, 3.3)
+            ),
+            "val"
+        ),
+        c(1.1, 2.2, rep(NA_real_, 10L))
+    )
+
+    # 3. original_morphing__epw_monthly & original_morphing__epw_monthly_dtr 0-row
+    mon0 <- original_morphing__epw_monthly(
+        data.table::data.table(
+            month = integer(),
+            dry_bulb_temperature = numeric()
+        ),
+        "dry_bulb_temperature"
+    )
+    expect_identical(nrow(mon0), 0L)
+    expect_identical(names(mon0), c("month", "val_mean", "val_max", "val_min"))
+
+    dtr0 <- original_morphing__epw_monthly_dtr(
+        data.table::data.table(
+            year = integer(),
+            month = integer(),
+            day = integer(),
+            dry_bulb_temperature = numeric()
+        ),
+        "dry_bulb_temperature"
+    )
+    expect_identical(nrow(dtr0), 0L)
+    expect_identical(
+        names(dtr0),
+        c("month", "val_mean", "val_daily_max", "val_daily_min", "val_dtr")
+    )
+
+    # 4. morpher__constrained_month_series 0-length
+    expect_identical(
+        morpher__constrained_month_series(integer(), rep(1, 12L), 6L),
+        numeric()
+    )
+
+    # 5. original_morphing__monthly_precip_variable Feb-29-only input
+    epw_obj <- epw_file_read(
+        system.file(
+            "extdata/examples/SGP_Singapore.486980_IWEC.epw",
+            package = "epwshiftr",
+            mustWork = TRUE
+        )
+    )
+    leap_pr <- data.table::data.table(
+        activity_drs = "CMIP",
+        institution_id = "Inst",
+        source_id = "M1",
+        experiment_id = "ssp585",
+        member_id = "r1i1p1f1",
+        table_id = "day",
+        variable_id = "pr",
+        time = as.POSIXct("2020-02-29 12:00:00", tz = "UTC"),
+        year = 2020L,
+        month = 2L,
+        day = 29L,
+        period = "future",
+        units = "kg m-2 s-1",
+        value = 1e-4,
+        lon = 104,
+        lat = 1.3
+    )
+    ctx_pr <- morpher__context(
+        epw_obj,
+        leap_pr,
+        recipe = epw_morph_recipe("original_morphing"),
+        strict = FALSE
+    )
+    pr0 <- original_morphing__monthly_precip_variable(
+        ctx_pr,
+        "pr",
+        reference = FALSE
+    )
+    expect_identical(nrow(pr0), 0L)
+    expect_identical(
+        names(pr0),
+        c(
+            "activity_drs",
+            "institution_id",
+            "source_id",
+            "experiment_id",
+            "member_id",
+            "table_id",
+            "lon",
+            "lat",
+            "units",
+            "value",
+            "month",
+            "interval"
+        )
+    )
+    expect_true(is.factor(pr0$interval))
+
+    # 6. original_morphing__huss_state guards NA / out-of-range month in GRP groups
+    suppressMessages(epw_obj$drop_unit())
+    epw_dt <- data.table::as.data.table(epw_obj$data())
+    huss_clim <- data.table::data.table(
+        activity_drs = "CMIP",
+        institution_id = "Inst",
+        source_id = "M1",
+        experiment_id = "ssp585",
+        member_id = "r1i1p1f1",
+        table_id = "Amon",
+        variable_id = "huss",
+        time = as.POSIXct(sprintf("2060-%02d-15", 1:12), tz = "UTC"),
+        year = 2060L,
+        month = 1:12,
+        day = 15L,
+        period = "future",
+        units = "kg/kg",
+        value = rep(0.015, 12L),
+        lon = 104,
+        lat = 1.3
+    )
+    ctx_huss <- morpher__context(
+        epw_obj,
+        huss_clim,
+        recipe = epw_morph_recipe("original_morphing"),
+        years = 2060L,
+        labels = "future",
+        by = "source_id",
+        strict = FALSE
+    )
+    tdb_in <- data.table::data.table(
+        activity_drs = "CMIP",
+        institution_id = "Inst",
+        source_id = "M1",
+        experiment_id = "ssp585",
+        member_id = "r1i1p1f1",
+        lon = 104,
+        lat = 1.3,
+        interval = factor("future"),
+        datetime = epw_dt$datetime,
+        year = epw_dt$year,
+        month = epw_dt$month,
+        day = epw_dt$day,
+        hour = epw_dt$hour,
+        minute = epw_dt$minute,
+        dry_bulb_temperature = epw_dt$dry_bulb_temperature + 1.0
+    )
+    huss_ok <- original_morphing__huss_state(
+        epw_dt,
+        ctx_huss,
+        tdb_in,
+        data.table::data.table()
+    )
+    expect_identical(nrow(huss_ok$rh), nrow(tdb_in))
+    expect_true(all(is.finite(huss_ok$rh$relative_humidity)))
+
+    extra_epw <- data.table::copy(epw_dt[1L])
+    extra_epw[, month := 13L]
+    epw_dt_oob <- data.table::rbindlist(list(epw_dt, extra_epw))
+    extra_row <- data.table::copy(tdb_in[1L])
+    extra_row[, month := 13L]
+    tdb_oob <- data.table::rbindlist(list(tdb_in, extra_row))
+    # Out-of-range month must not expand delta_target past length 12 (the
+    # downstream cyclic basis error confirms delta_target stayed length 12).
+    expect_error(
+        original_morphing__huss_state(
+            epw_dt_oob,
+            ctx_huss,
+            tdb_oob,
+            data.table::data.table()
+        ),
+        "subscript out of bounds"
+    )
+})
+
+test_that("original_morphing__attach_reference does not mutate caller target data.table", {
+    target <- data.table::data.table(
+        source_id = "Model-A",
+        member_id = "r1i1p1f1",
+        month = c(1L, 2L),
+        value = c(25.0, 26.0)
+    )
+    target_snapshot <- data.table::copy(target)
+    target_addr <- data.table::address(target)
+
+    reference <- data.table::data.table(
+        source_id = "Model-A",
+        member_id = "r1i1p1f1",
+        month = c(1L, 1L, 2L),
+        value = c(20.0, 22.0, 24.0)
+    )
+
+    attached <- original_morphing__attach_reference(
+        target,
+        reference,
+        "ref_val"
+    )
+    expect_identical(target, target_snapshot)
+    expect_identical(data.table::address(target), target_addr)
+    expect_false("ref_val" %in% names(target))
+    expect_equal(attached$ref_val, c(21.0, 24.0))
+
+    empty_attached <- original_morphing__attach_reference(
+        target,
+        reference[0L],
+        "ref_val"
+    )
+    expect_identical(target, target_snapshot)
+    expect_false("ref_val" %in% names(target))
+    expect_true(all(is.na(empty_attached$ref_val)))
 })
 
 # vim: fdm=marker :
