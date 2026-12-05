@@ -2400,4 +2400,96 @@ test_that("original_morphing__attach_reference does not mutate caller target dat
     expect_true(all(is.na(empty_attached$ref_val)))
 })
 
+test_that("original_morphing__prepare_monthly_inputs validates references, aligns units, and preserves caller inputs", {
+    data_epw <- data.table::data.table(
+        datetime = as.POSIXct(
+            c("2001-01-01 01:00:00", "2001-01-01 13:00:00"),
+            tz = "UTC"
+        ),
+        year = 2001L,
+        month = 1L,
+        day = 1L,
+        hour = c(1L, 13L),
+        minute = 60L,
+        dry_bulb_temperature = c(10, 20)
+    )
+    future <- data.table::data.table(
+        activity_drs = "ScenarioMIP",
+        institution_id = "InstA",
+        source_id = "Model-A",
+        experiment_id = "ssp585",
+        member_id = "r1i1p1f1",
+        table_id = "Amon",
+        lon = 0,
+        lat = 0,
+        units = "K",
+        value = 300,
+        month = 1L,
+        interval = "future"
+    )
+    future_snapshot <- data.table::copy(future)
+    reference <- data.table::copy(future)
+    reference[, `:=`(
+        experiment_id = "historical",
+        interval = "reference",
+        value = 298
+    )]
+    reference_snapshot <- data.table::copy(reference)
+
+    expect_null(original_morphing__prepare_monthly_inputs(
+        "dry_bulb_temperature",
+        data_epw,
+        future[0L]
+    ))
+    expect_error(
+        original_morphing__prepare_monthly_inputs(
+            "dry_bulb_temperature",
+            data_epw,
+            future,
+            reference_mean = reference[0L],
+            strict = TRUE
+        ),
+        "requires reference climate data"
+    )
+    expect_null(original_morphing__prepare_monthly_inputs(
+        "dry_bulb_temperature",
+        data_epw,
+        future,
+        reference_mean = reference[0L],
+        strict = FALSE
+    ))
+
+    prep_dtr <- original_morphing__prepare_monthly_inputs(
+        "dry_bulb_temperature",
+        data_epw,
+        future,
+        reference_mean = reference,
+        summary_mode = "dtr",
+        extrema_mode = "scientific"
+    )
+    expect_identical(future, future_snapshot)
+    expect_identical(reference, reference_snapshot)
+    expect_true(prep_dtr$has_ref)
+    expect_equal(prep_dtr$data_mean$value, 26.85, tolerance = 1e-12)
+    expect_equal(prep_dtr$data_mean$reference_value, 24.85, tolerance = 1e-12)
+    expect_equal(prep_dtr$data_mean$epw_mean, 15, tolerance = 1e-12)
+    expect_equal(prep_dtr$data_mean$epw_dtr, 10, tolerance = 1e-12)
+    expect_true(all(
+        c("value_max", "value_min", "reference_max", "reference_min") %in%
+            names(prep_dtr$data_mean)
+    ))
+
+    prep_ext <- original_morphing__prepare_monthly_inputs(
+        "dry_bulb_temperature",
+        data_epw,
+        future,
+        summary_mode = "extrema",
+        extrema_mode = "none"
+    )
+    expect_false(prep_ext$has_ref)
+    expect_equal(prep_ext$data_mean$epw_max, 20, tolerance = 1e-12)
+    expect_equal(prep_ext$data_mean$epw_min, 10, tolerance = 1e-12)
+    expect_false("value_max" %in% names(prep_ext$data_mean))
+})
+
 # vim: fdm=marker :

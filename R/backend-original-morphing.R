@@ -505,14 +505,7 @@ original_morphing__drop_units <- function(data, vars) {
 # }}}
 
 # Shared EPW calendar and identity column projections for original morphing.
-ORIGINAL_MORPHING_TIME_COLS <- c(
-    "datetime",
-    "year",
-    "month",
-    "day",
-    "hour",
-    "minute"
-)
+ORIGINAL_MORPHING_TIME_COLS <- EPW_PHYS_TIME_COLS
 ORIGINAL_MORPHING_OUTPUT_COLS <- c(
     "activity_drs",
     "institution_id",
@@ -540,27 +533,6 @@ original_morphing__select_output <- function(
         cols <- intersect(cols, names(data))
     }
     data[, .SD, .SDcols = cols]
-}
-# }}}
-
-# Extract numeric site latitude, longitude, and timezone tuple from an EpwFile.
-# morpher__epw_location {{{
-morpher__epw_location <- function(epw) {
-    list(
-        latitude = morpher__epw_location_numeric(
-            epw,
-            c("latitude", "lat", "N2_latitude")
-        ),
-        longitude = morpher__epw_location_numeric(
-            epw,
-            c("longitude", "lon", "N3_longitude")
-        ),
-        timezone = morpher__epw_location_numeric(
-            epw,
-            c("time_zone", "timezone", "N4_time_zone"),
-            default = 0
-        )
-    )
 }
 # }}}
 
@@ -972,6 +944,8 @@ original_morphing__diffuse_radiation <- function(data_epw, glob_rad) {
 }
 # }}}
 
+# Derive legacy direct normal radiation rows from morphed GHI and DHI tables
+# via the shared `radiation__direct_normal()` kernel in R/epw-physics.R.
 # original_morphing__direct_normal_radiation {{{
 original_morphing__direct_normal_radiation <- function(
     glob_rad,
@@ -984,448 +958,33 @@ original_morphing__direct_normal_radiation <- function(
         return(data.table::data.table())
     }
     norm_rad <- data.table::copy(glob_rad)
-    day_of_year <- data.table::yday(norm_rad$datetime)
     lat_calc <- if (!is.null(latitude) && !is.na(latitude)) {
-        rep(as.numeric(latitude), nrow(norm_rad))
+        as.numeric(latitude)
     } else {
         as.numeric(norm_rad$lat)
     }
     lon_calc <- if (!is.null(longitude) && !is.na(longitude)) {
-        rep(as.numeric(longitude), nrow(norm_rad))
+        as.numeric(longitude)
     } else {
         as.numeric(norm_rad$lon)
     }
-    if (is.null(timezone) || is.na(timezone)) {
-        timezone <- 0
-    }
-    hour_vals <- norm_rad$hour
-    g_sol <- collapse::GRP(
-        list(lat_calc, lon_calc, day_of_year, hour_vals),
-        sort = FALSE,
-        return.groups = TRUE,
-        return.order = FALSE
-    )
-    sg <- g_sol$groups
-    u_ang <- solar__midpoint_cos_zenith(
-        sg[[1L]],
-        sg[[2L]],
-        sg[[3L]],
-        sg[[4L]],
-        timezone,
+    dni <- radiation__direct_normal(
+        ghi = norm_rad$global_horizontal_radiation,
+        dhi = diff_rad$diffuse_horizontal_radiation,
+        day_of_year = data.table::yday(norm_rad$datetime),
+        hour = norm_rad$hour,
+        latitude = lat_calc,
+        longitude = lon_calc,
+        timezone = timezone,
         equation_of_time = "two_term"
     )
-    sin_altitude <- if (g_sol$N.groups < nrow(norm_rad)) {
-        u_ang[g_sol$group.id]
-    } else {
-        u_ang
-    }
-    ghi <- as.numeric(norm_rad$global_horizontal_radiation)
-    dhi <- as.numeric(diff_rad$diffuse_horizontal_radiation)
-    dni <- data.table::fifelse(
-        is.finite(sin_altitude) & sin_altitude > 0 & is.finite(ghi) & ghi > 0,
-        pmax(0, (ghi - dhi) / sin_altitude),
-        0
-    )
-    dni <- pmin(dni, pmax(0, ghi) * 3)
     data.table::set(
         norm_rad,
         j = "direct_normal_radiation",
-        value = as.numeric(dni)
+        value = dni
     )
     data.table::set(norm_rad, j = "global_horizontal_radiation", value = NULL)
     norm_rad[]
-}
-# }}}
-
-# Integrate solar geometry at one-minute midpoints over the EPW interval that
-# precedes each record time. Irradiance multiplied by 1/60 hour yields the
-# Wh/m2 values required by EPW N10 and N11.
-
-# Ridley-Boland-Lauret (2010) expresses hourly diffuse fraction as a logistic
-# function of hourly/daily clearness, apparent solar time, solar altitude, and
-# persistence. The output is clamped to the physically admissible [0, 1].
-# radiation__rbl_2010_diffuse {{{
-radiation__rbl_2010_diffuse <- function(
-    ghi,
-    geometry,
-    day_key,
-    case_key = rep("case", length(ghi))
-) {
-    if (!length(ghi)) {
-        return(numeric())
-    }
-    ghi <- pmax(0, as.numeric(ghi))
-    ext_horizontal <- as.numeric(geometry$extraterrestrial_horizontal_radiation)
-    kt <- data.table::fifelse(
-        ext_horizontal > .Machine$double.eps,
-        ghi / ext_horizontal,
-        0
-    )
-    case_list <- if (is.list(case_key)) {
-        unclass(case_key)
-    } else {
-        list(as.character(case_key))
-    }
-    day_list <- if (is.list(day_key)) {
-        unclass(day_key)
-    } else {
-        list(as.character(day_key))
-    }
-    g_day <- collapse::GRP(
-        c(case_list, day_list),
-        sort = FALSE,
-        return.groups = FALSE,
-        return.order = FALSE
-    )
-    sum_ghi <- collapse::fsum(ghi, g_day, TRA = "fill", na.rm = TRUE)
-    sum_ext <- collapse::fsum(
-        ext_horizontal,
-        g_day,
-        TRA = "fill",
-        na.rm = TRUE
-    )
-    daily_kt <- data.table::fifelse(
-        sum_ext > .Machine$double.eps,
-        sum_ghi / sum_ext,
-        0
-    )
-
-    g_case <- collapse::GRP(
-        case_list,
-        sort = FALSE,
-        return.groups = FALSE,
-        return.order = FALSE
-    )
-    if (g_case$N.groups <= 1L) {
-        prev_kt <- collapse::flag(kt, 1L)
-        next_kt <- collapse::flag(kt, -1L)
-    } else {
-        # Supplying within-group rowidv() as `t` keeps collapse::flag() safe
-        # when case groups are interleaved rather than contiguous.
-        t_id <- data.table::rowidv(case_list)
-        prev_kt <- collapse::flag(kt, 1L, g = g_case, t = t_id)
-        next_kt <- collapse::flag(kt, -1L, g = g_case, t = t_id)
-    }
-    p_ok <- is.finite(prev_kt)
-    n_ok <- is.finite(next_kt)
-    persistence <- data.table::fcase(
-        p_ok & n_ok               ,
-        0.5 * (prev_kt + next_kt) ,
-        p_ok                      ,
-        prev_kt                   ,
-        n_ok                      ,
-        next_kt                   ,
-        default = kt
-    )
-
-    linear_predictor <- -5.38 +
-        6.63 * kt +
-        0.006 * as.numeric(geometry$apparent_solar_time) +
-        -0.007 * as.numeric(geometry$solar_altitude) +
-        1.75 * daily_kt +
-        1.31 * persistence
-    diffuse_fraction <- 1 / (1 + exp(linear_predictor))
-    diffuse_fraction <- pmin(1, pmax(0, diffuse_fraction))
-    diffuse <- ghi * diffuse_fraction
-    dark <- ext_horizontal <= .Machine$double.eps
-    diffuse[dark] <- ghi[dark]
-    pmin(ghi, pmax(0, diffuse))
-}
-# }}}
-
-# Perez et al. (1990), Table 4. Rows correspond to the eight sky-clearness
-# bins; columns are the four coefficients in each published transfer equation.
-ILLUMINANCE__PEREZ_GLOBAL <- rbind(
-    c(96.63, -0.47, 11.50, -9.16),
-    c(107.54, 0.79, 1.79, -1.19),
-    c(98.73, 0.70, 4.40, -6.95),
-    c(92.72, 0.56, 8.36, -8.31),
-    c(86.73, 0.98, 7.10, -10.94),
-    c(88.34, 1.39, 6.06, -7.60),
-    c(78.63, 1.47, 4.93, -11.37),
-    c(99.65, 1.86, -4.46, -3.15)
-)
-ILLUMINANCE__PEREZ_DIFFUSE <- rbind(
-    c(97.24, -0.46, 12.00, -8.91),
-    c(107.22, 1.15, 0.59, -3.95),
-    c(104.97, 2.96, -5.53, -8.77),
-    c(102.39, 5.59, -13.95, -13.90),
-    c(100.71, 5.94, -22.75, -23.74),
-    c(106.42, 3.83, -36.15, -28.83),
-    c(141.88, 1.90, -53.24, -14.03),
-    c(152.23, 0.35, -45.27, -7.98)
-)
-ILLUMINANCE__PEREZ_DIRECT <- rbind(
-    c(57.20, -4.55, -2.98, 117.12),
-    c(98.99, -3.46, -1.21, 12.38),
-    c(109.83, -4.90, -1.71, -8.81),
-    c(110.34, -5.84, -1.99, -4.56),
-    c(106.36, -3.97, -1.75, -6.16),
-    c(107.19, -1.25, -1.51, -26.73),
-    c(105.75, 0.77, -1.26, -34.44),
-    c(101.18, 1.58, -1.10, -8.29)
-)
-ILLUMINANCE__PEREZ_ZENITH <- rbind(
-    c(40.86, 26.77, -29.59, -45.75),
-    c(26.58, 14.73, 58.46, -21.25),
-    c(19.34, 2.28, 100.00, 0.25),
-    c(13.25, -1.39, 124.79, 15.66),
-    c(14.47, -5.09, 160.09, 9.13),
-    c(19.76, -3.88, 154.61, -19.21),
-    c(28.39, -9.67, 151.58, -69.39),
-    c(42.91, -19.62, 130.80, -164.08)
-)
-
-# Map Perez sky clearness to the eight published bins.
-# illuminance__perez_bin {{{
-illuminance__perez_bin <- function(clearness) {
-    findInterval(
-        as.numeric(clearness),
-        c(1.065, 1.230, 1.500, 1.950, 2.800, 4.500, 6.200),
-        left.open = FALSE
-    ) +
-        1L
-}
-# }}}
-
-# Recalculate EPW N16-N19 with the Perez 1990 luminous-efficacy and zenith
-# luminance equations. Nighttime values are zero; invalid daytime inputs remain
-# NA so EpwFile can serialize the field-specific missing sentinel.
-# illuminance__perez_1990 {{{
-illuminance__perez_1990 <- function(ghi, dhi, dni, geometry, dew_point) {
-    ghi <- as.numeric(ghi)
-    dhi <- as.numeric(dhi)
-    dni <- as.numeric(dni)
-    zenith <- as.numeric(geometry$solar_zenith)
-    ext_direct <- as.numeric(geometry$extraterrestrial_direct_normal_radiation)
-    projection <- as.numeric(geometry$effective_solar_projection)
-    daylight <- projection > .Machine$double.eps &
-        ext_direct > .Machine$double.eps
-    air_mass <- solar__relative_air_mass(zenith)
-    brightness <- dhi * air_mass / pmax(ext_direct, .Machine$double.eps)
-    brightness <- pmax(brightness, 0.01)
-    clearness <- ((dhi + dni) /
-        pmax(dhi, .Machine$double.eps) +
-        1.041 * zenith^3) /
-        (1 + 1.041 * zenith^3)
-    clearness[!is.finite(clearness)] <- 6.201
-    bin <- illuminance__perez_bin(clearness)
-    water <- exp(0.07 * as.numeric(dew_point) - 0.075)
-    coefficient <- function(table) table[bin, , drop = FALSE]
-    global_coef <- coefficient(ILLUMINANCE__PEREZ_GLOBAL)
-    diffuse_coef <- coefficient(ILLUMINANCE__PEREZ_DIFFUSE)
-    direct_coef <- coefficient(ILLUMINANCE__PEREZ_DIRECT)
-    zenith_coef <- coefficient(ILLUMINANCE__PEREZ_ZENITH)
-
-    global_efficacy <- global_coef[, 1L] +
-        global_coef[, 2L] * water +
-        global_coef[, 3L] * cos(zenith) +
-        global_coef[, 4L] * log(brightness)
-    diffuse_efficacy <- diffuse_coef[, 1L] +
-        diffuse_coef[, 2L] * water +
-        diffuse_coef[, 3L] * cos(zenith) +
-        diffuse_coef[, 4L] * log(brightness)
-    direct_efficacy <- direct_coef[, 1L] +
-        direct_coef[, 2L] * water +
-        direct_coef[, 3L] * exp(5.73 * zenith - 5) +
-        direct_coef[, 4L] * brightness
-    zenith_for_model <- data.table::fifelse(
-        bin == 1L,
-        pmax(zenith, 0.6),
-        zenith
-    )
-    zenith_efficacy <- zenith_coef[, 1L] +
-        zenith_coef[, 2L] * cos(zenith_for_model) +
-        zenith_coef[, 3L] * exp(-3 * zenith_for_model) +
-        zenith_coef[, 4L] * brightness
-
-    output <- data.table::data.table(
-        global_horizontal_illuminance = pmax(0, ghi * global_efficacy),
-        direct_normal_illuminance = pmax(0, dni * direct_efficacy),
-        diffuse_horizontal_illuminance = pmax(0, dhi * diffuse_efficacy),
-        zenith_luminance = pmax(0, dhi * zenith_efficacy)
-    )
-    night_idx <- collapse::whichv(daylight, FALSE)
-    day_idx <- collapse::whichv(daylight, TRUE)
-    for (field in names(output)) {
-        if (length(night_idx)) {
-            data.table::set(output, i = night_idx, j = field, value = 0)
-        }
-        if (length(day_idx)) {
-            vals <- output[[field]][day_idx]
-            bad_day <- day_idx[!is.finite(vals)]
-            if (length(bad_day)) {
-                data.table::set(
-                    output,
-                    i = bad_day,
-                    j = field,
-                    value = NA_real_
-                )
-            }
-        }
-    }
-    output[]
-}
-# }}}
-
-# Execute the enhanced radiation chain once so N10-N19 share the same integrated
-# solar geometry and the GHI/DHI/DNI closure is exact by construction.
-# radiation__enhanced_chain {{{
-radiation__enhanced_chain <- function(
-    data_epw,
-    glob_rad,
-    epw,
-    tdew,
-    diffuse_model = "rbl_2010",
-    illuminance_model = "perez_1990"
-) {
-    if (!nrow(glob_rad)) {
-        empty <- data.table::data.table()
-        return(list(
-            solar = empty,
-            glob_rad = empty,
-            diff_rad = empty,
-            norm_rad = empty,
-            illuminance = empty
-        ))
-    }
-    loc <- morpher__epw_location(epw)
-    geometry <- solar__epw_interval_geometry(
-        glob_rad,
-        latitude = loc$latitude,
-        longitude = loc$longitude,
-        timezone = loc$timezone
-    )
-    ghi <- pmax(0, as.numeric(glob_rad$global_horizontal_radiation))
-    if (identical(diffuse_model, "rbl_2010")) {
-        day_key <- collapse::get_vars(glob_rad, c("year", "month", "day"))
-        case_columns <- intersect(
-            c("source_id", "experiment_id", "member_id", "interval"),
-            names(glob_rad)
-        )
-        case_key <- if (length(case_columns)) {
-            collapse::get_vars(glob_rad, case_columns)
-        } else {
-            rep("case", nrow(glob_rad))
-        }
-        dhi <- radiation__rbl_2010_diffuse(ghi, geometry, day_key, case_key)
-    } else {
-        baseline_match <- collapse::join(
-            collapse::get_vars(glob_rad, ORIGINAL_MORPHING_TIME_COLS),
-            collapse::get_vars(
-                data_epw,
-                c(
-                    ORIGINAL_MORPHING_TIME_COLS,
-                    "global_horizontal_radiation",
-                    "diffuse_horizontal_radiation"
-                )
-            ),
-            on = ORIGINAL_MORPHING_TIME_COLS,
-            how = "left",
-            verbose = 0L,
-            overid = 2L
-        )
-        dhi <- radiation__preserved_diffuse(baseline_match, ghi)
-    }
-    closed <- epwphys__close_shortwave(ghi, dhi, geometry)
-    data.table::set(
-        glob_rad,
-        j = "global_horizontal_radiation",
-        value = closed$ghi
-    )
-
-    base_cols <- intersect(
-        c(ORIGINAL_MORPHING_OUTPUT_COLS, "delta", "alpha"),
-        names(glob_rad)
-    )
-    base_dt <- collapse::get_vars(glob_rad, base_cols)
-    clone_base <- function() {
-        data.table::copy(base_dt) |> data.table::setDT()
-    }
-    solar <- clone_base()
-    data.table::set(
-        solar,
-        j = "extraterrestrial_horizontal_radiation",
-        value = geometry$extraterrestrial_horizontal_radiation
-    )
-    data.table::set(
-        solar,
-        j = "extraterrestrial_direct_normal_radiation",
-        value = geometry$extraterrestrial_direct_normal_radiation
-    )
-    diff_rad <- clone_base()
-    data.table::set(
-        diff_rad,
-        j = "diffuse_horizontal_radiation",
-        value = closed$dhi
-    )
-    norm_rad <- clone_base()
-    data.table::set(
-        norm_rad,
-        j = "direct_normal_radiation",
-        value = closed$dni
-    )
-
-    illuminance <- data.table::data.table()
-    if (identical(illuminance_model, "perez_1990")) {
-        dew_point <- rep(NA_real_, nrow(glob_rad))
-        if (nrow(tdew)) {
-            join_cols <- intersect(
-                c(
-                    "source_id",
-                    "experiment_id",
-                    "member_id",
-                    "interval",
-                    ORIGINAL_MORPHING_TIME_COLS
-                ),
-                intersect(names(glob_rad), names(tdew))
-            )
-            dew_rows <- collapse::join(
-                collapse::get_vars(glob_rad, join_cols),
-                collapse::get_vars(tdew, c(join_cols, "dew_point_temperature")),
-                on = join_cols,
-                how = "left",
-                verbose = 0L,
-                overid = 2L
-            )
-            dew_point <- dew_rows$dew_point_temperature
-        }
-        missing_dew <- !is.finite(dew_point)
-        if (any(missing_dew)) {
-            baseline_match <- collapse::join(
-                collapse::get_vars(glob_rad, ORIGINAL_MORPHING_TIME_COLS),
-                collapse::get_vars(
-                    data_epw,
-                    c(ORIGINAL_MORPHING_TIME_COLS, "dew_point_temperature")
-                ),
-                on = ORIGINAL_MORPHING_TIME_COLS,
-                how = "left",
-                verbose = 0L,
-                overid = 2L
-            )
-            dew_point[missing_dew] <- baseline_match$dew_point_temperature[
-                missing_dew
-            ]
-        }
-        values <- illuminance__perez_1990(
-            closed$ghi,
-            closed$dhi,
-            closed$dni,
-            geometry,
-            dew_point
-        )
-        illuminance <- clone_base()
-        for (field in names(values)) {
-            data.table::set(illuminance, j = field, value = values[[field]])
-        }
-    }
-    list(
-        solar = solar,
-        glob_rad = glob_rad,
-        diff_rad = diff_rad,
-        norm_rad = norm_rad,
-        illuminance = illuminance
-    )
 }
 # }}}
 
@@ -1514,6 +1073,183 @@ original_morphing__extreme_fallback_cases <- function(
 }
 # }}}
 
+# Validate monthly climate inputs, align units to the target EPW field, attach
+# reference values and optional extrema, and join the EPW monthly summary.
+# Keeps monthly input preparation shared while legacy Belcher and enhanced
+# cyclic-smoothing equations stay strictly isolated in their callers.
+# original_morphing__prepare_monthly_inputs {{{
+original_morphing__prepare_monthly_inputs <- function(
+    var,
+    data_epw,
+    data_mean,
+    data_max = NULL,
+    data_min = NULL,
+    reference_mean = NULL,
+    reference_max = NULL,
+    reference_min = NULL,
+    strict = TRUE,
+    summary_mode = c("dtr", "extrema"),
+    extrema_mode = c("scientific", "legacy_absolute", "none"),
+    warn_missing_extrema = FALSE
+) {
+    summary_mode <- match.arg(summary_mode)
+    extrema_mode <- match.arg(extrema_mode)
+    if (!nrow(data_mean)) {
+        return(NULL)
+    }
+    has_ref <- !is.null(reference_mean)
+    if (has_ref && !nrow(reference_mean)) {
+        if (isTRUE(strict)) {
+            cli::cli_abort(
+                "Change-factor morphing requires reference climate data for {.val {var}}."
+            )
+        }
+        return(NULL)
+    }
+
+    target_units <- epw_file_unit(var)
+    align_variable <- original_morphing__epw_field_variable(var)
+    align <- function(x) {
+        original_morphing__align_units(
+            data.table::copy(x),
+            target_units,
+            variable = align_variable,
+            step_seconds = 3600
+        )
+    }
+    align_optional <- function(x) {
+        if (is.null(x) || !nrow(x)) {
+            return(NULL)
+        }
+        align(x)
+    }
+
+    data_mean <- align(data_mean)
+    if (has_ref) {
+        reference_mean <- align(reference_mean)
+        data_mean <- original_morphing__attach_reference(
+            data_mean,
+            reference_mean,
+            "reference_value"
+        )
+        data_mean <- original_morphing__handle_missing_reference(
+            data_mean,
+            var,
+            strict = strict
+        )
+    }
+
+    case_fallback <- data.table::data.table()
+    if (identical(extrema_mode, "scientific")) {
+        data_mean <- morpher__attach_extreme_value(
+            data_mean,
+            align_optional(data_max),
+            "value_max"
+        )
+        data_mean <- morpher__attach_extreme_value(
+            data_mean,
+            align_optional(data_min),
+            "value_min"
+        )
+        if (has_ref) {
+            data_mean <- morpher__attach_reference_extreme(
+                data_mean,
+                align_optional(reference_max),
+                "reference_max"
+            )
+            data_mean <- morpher__attach_reference_extreme(
+                data_mean,
+                align_optional(reference_min),
+                "reference_min"
+            )
+        }
+        if (isTRUE(warn_missing_extrema)) {
+            missing_rows <- if (has_ref) {
+                data_mean[
+                    is.na(value_max) |
+                        is.na(value_min) |
+                        is.na(reference_max) |
+                        is.na(reference_min)
+                ]
+            } else {
+                data_mean[is.na(value_max) | is.na(value_min)]
+            }
+            case_fallback <- original_morphing__extreme_fallback_cases(
+                missing_rows,
+                var,
+                if (has_ref) {
+                    "missing target or reference max/min values"
+                } else {
+                    "missing values of max or min"
+                }
+            )
+        }
+    } else if (identical(extrema_mode, "legacy_absolute")) {
+        data_max <- align(data_max)
+        data_min <- align(data_min)
+        join_cols <- c(
+            "activity_drs",
+            "institution_id",
+            "source_id",
+            "experiment_id",
+            "member_id",
+            "table_id",
+            "lat",
+            "lon",
+            "units",
+            "month",
+            "interval"
+        )
+        data_mean[data_max, on = join_cols, value_max := i.value]
+        data_mean[data_min, on = join_cols, value_min := i.value]
+        if (isTRUE(warn_missing_extrema)) {
+            missing_rows <- data_mean[is.na(value_max) | is.na(value_min)]
+            case_fallback <- original_morphing__extreme_fallback_cases(
+                missing_rows,
+                var,
+                "missing values of max or min"
+            )
+        }
+    }
+
+    if (identical(summary_mode, "dtr")) {
+        monthly <- original_morphing__epw_monthly_dtr(data_epw, var)
+        data_mean[
+            monthly,
+            on = "month",
+            `:=`(epw_mean = i.val_mean, epw_dtr = i.val_dtr)
+        ]
+    } else {
+        monthly <- original_morphing__epw_monthly(data_epw, var)
+        data_mean[
+            monthly,
+            on = "month",
+            `:=`(
+                epw_mean = i.val_mean,
+                epw_max = i.val_max,
+                epw_min = i.val_min
+            )
+        ]
+    }
+
+    list(
+        data_mean = data_mean,
+        has_ref = has_ref,
+        case_fallback = case_fallback
+    )
+}
+# }}}
+
+# Expand prepared monthly factor rows onto hourly baseline EPW records by month.
+# original_morphing__expand_monthly_hourly {{{
+original_morphing__expand_monthly_hourly <- function(data_epw, data_mean, var) {
+    data_epw[,
+        .SD,
+        .SDcols = c(ORIGINAL_MORPHING_TIME_COLS, var)
+    ][data_mean, on = "month", allow.cartesian = TRUE]
+}
+# }}}
+
 # Apply legacy Belcher monthly morphing for either absolute targets (default)
 # or explicit future-minus-reference change factors when `reference_mean` is
 # supplied.
@@ -1531,144 +1267,52 @@ original_morphing__from_monthly <- function(
     strict = TRUE
 ) {
     type <- match.arg(type)
-    if (!nrow(data_mean)) {
-        return(data.table::data.table())
-    }
     has_ref <- !is.null(reference_mean)
-    if (has_ref && !nrow(reference_mean)) {
-        if (isTRUE(strict)) {
-            cli::cli_abort(
-                "Change-factor morphing requires reference climate data for {.val {var}}."
-            )
-        }
-        return(data.table::data.table())
-    }
-
-    # Change-factor combined morphing uses average daily DTR (Belcher eq. 4);
-    # legacy absolute mode retains the historical monthly-extrema summary.
-    use_dtr <- has_ref && identical(type, "combined")
-    monthly <- if (use_dtr) {
-        original_morphing__epw_monthly_dtr(data_epw, var)
-    } else {
-        original_morphing__epw_monthly(data_epw, var)
-    }
-    u <- epw_file_unit(var)
-    align_variable <- original_morphing__epw_field_variable(var)
-    align <- function(x) {
-        original_morphing__align_units(
-            data.table::copy(x),
-            u,
-            variable = align_variable,
-            step_seconds = 3600
-        )
-    }
-    data_mean <- align(data_mean)
-    if (has_ref) {
-        reference_mean <- align(reference_mean)
-        data_mean <- original_morphing__attach_reference(
-            data_mean,
-            reference_mean,
-            "reference_value"
-        )
-        data_mean <- original_morphing__handle_missing_reference(
-            data_mean,
-            var,
-            strict = strict
-        )
-    }
-
-    case_fallback <- data.table::data.table()
     has_extrema <- identical(type, "combined") &&
         !is.null(data_max) &&
         !is.null(data_min) &&
         (!has_ref || (!is.null(reference_max) && !is.null(reference_min)))
-    if (has_extrema) {
-        data_max <- align(data_max)
-        data_min <- align(data_min)
-        if (has_ref) {
-            data_mean <- morpher__attach_extreme_value(
-                data_mean,
-                data_max,
-                "value_max"
-            )
-            data_mean <- morpher__attach_extreme_value(
-                data_mean,
-                data_min,
-                "value_min"
-            )
-            data_mean <- morpher__attach_reference_extreme(
-                data_mean,
-                align(reference_max),
-                "reference_max"
-            )
-            data_mean <- morpher__attach_reference_extreme(
-                data_mean,
-                align(reference_min),
-                "reference_min"
-            )
-            missing_rows <- data_mean[
-                is.na(value_max) |
-                    is.na(value_min) |
-                    is.na(reference_max) |
-                    is.na(reference_min)
-            ]
-            case_fallback <- original_morphing__extreme_fallback_cases(
-                missing_rows,
-                var,
-                "missing target or reference max/min values"
-            )
-        } else {
-            join_cols <- c(
-                "activity_drs",
-                "institution_id",
-                "source_id",
-                "experiment_id",
-                "member_id",
-                "table_id",
-                "lat",
-                "lon",
-                "units",
-                "month",
-                "interval"
-            )
-            data_mean[data_max, on = join_cols, value_max := i.value]
-            data_mean[data_min, on = join_cols, value_min := i.value]
-            missing_rows <- data_mean[is.na(value_max) | is.na(value_min)]
-            case_fallback <- original_morphing__extreme_fallback_cases(
-                missing_rows,
-                var,
-                "missing values of max or min"
-            )
-        }
-    }
-
-    if (use_dtr) {
-        data_mean[
-            monthly,
-            on = "month",
-            `:=`(epw_mean = i.val_mean, epw_dtr = i.val_dtr)
-        ]
+    extrema_mode <- if (!has_extrema) {
+        "none"
+    } else if (has_ref) {
+        "scientific"
     } else {
-        data_mean[
-            monthly,
-            on = "month",
-            `:=`(
-                epw_mean = i.val_mean,
-                epw_max = i.val_max,
-                epw_min = i.val_min
-            )
-        ]
+        "legacy_absolute"
     }
+    prepared <- original_morphing__prepare_monthly_inputs(
+        var = var,
+        data_epw = data_epw,
+        data_mean = data_mean,
+        data_max = data_max,
+        data_min = data_min,
+        reference_mean = reference_mean,
+        reference_max = reference_max,
+        reference_min = reference_min,
+        strict = strict,
+        # Change-factor combined morphing uses average daily DTR (Belcher eq. 4);
+        # legacy absolute mode retains the historical monthly-extrema summary.
+        summary_mode = if (has_ref && identical(type, "combined")) {
+            "dtr"
+        } else {
+            "extrema"
+        },
+        extrema_mode = extrema_mode,
+        warn_missing_extrema = has_extrema
+    )
+    if (is.null(prepared)) {
+        return(data.table::data.table())
+    }
+    data_mean <- prepared$data_mean
+    has_ref <- prepared$has_ref
+    case_fallback <- prepared$case_fallback
+
     if (has_ref) {
         data_mean[, delta := value - reference_value]
     } else {
         data_mean[, `:=`(delta = value - epw_mean, alpha = value / epw_mean)]
     }
 
-    data <- data_epw[,
-        .SD,
-        .SDcols = c(ORIGINAL_MORPHING_TIME_COLS, var)
-    ][data_mean, on = "month", allow.cartesian = TRUE]
+    data <- original_morphing__expand_monthly_hourly(data_epw, data_mean, var)
 
     if (has_ref) {
         if (
@@ -2133,85 +1777,26 @@ original_morphing__from_monthly_enhanced <- function(
     strict = TRUE
 ) {
     type <- match.arg(type)
-    if (!nrow(data_mean)) {
+    prepared <- original_morphing__prepare_monthly_inputs(
+        var = var,
+        data_epw = data_epw,
+        data_mean = data_mean,
+        data_max = data_max,
+        data_min = data_min,
+        reference_mean = reference_mean,
+        reference_max = reference_max,
+        reference_min = reference_min,
+        strict = strict,
+        summary_mode = "dtr",
+        extrema_mode = "scientific",
+        warn_missing_extrema = FALSE
+    )
+    if (is.null(prepared)) {
         return(data.table::data.table())
     }
-    has_ref <- !is.null(reference_mean)
-    if (has_ref && !nrow(reference_mean)) {
-        if (isTRUE(strict)) {
-            cli::cli_abort(
-                "Change-factor morphing requires reference climate data for {.val {var}}."
-            )
-        }
-        return(data.table::data.table())
-    }
+    data_mean <- prepared$data_mean
+    has_ref <- prepared$has_ref
 
-    units <- epw_file_unit(var)
-    align_variable <- original_morphing__epw_field_variable(var)
-    align_optional <- function(data) {
-        if (is.null(data) || !nrow(data)) {
-            return(NULL)
-        }
-        original_morphing__align_units(
-            data.table::copy(data),
-            units,
-            variable = align_variable,
-            step_seconds = 3600
-        )
-    }
-    data_mean <- original_morphing__align_units(
-        data.table::copy(data_mean),
-        units,
-        variable = align_variable,
-        step_seconds = 3600
-    )
-    if (has_ref) {
-        reference_mean <- original_morphing__align_units(
-            data.table::copy(reference_mean),
-            units,
-            variable = align_variable,
-            step_seconds = 3600
-        )
-        data_mean <- original_morphing__attach_reference(
-            data_mean,
-            reference_mean,
-            "reference_value"
-        )
-        data_mean <- original_morphing__handle_missing_reference(
-            data_mean,
-            var,
-            strict = strict
-        )
-    }
-    data_mean <- morpher__attach_extreme_value(
-        data_mean,
-        align_optional(data_max),
-        "value_max"
-    )
-    data_mean <- morpher__attach_extreme_value(
-        data_mean,
-        align_optional(data_min),
-        "value_min"
-    )
-    if (has_ref) {
-        data_mean <- morpher__attach_reference_extreme(
-            data_mean,
-            align_optional(reference_max),
-            "reference_max"
-        )
-        data_mean <- morpher__attach_reference_extreme(
-            data_mean,
-            align_optional(reference_min),
-            "reference_min"
-        )
-    }
-
-    monthly <- original_morphing__epw_monthly_dtr(data_epw, var)
-    data_mean[
-        monthly,
-        on = "month",
-        `:=`(epw_mean = i.val_mean, epw_dtr = i.val_dtr)
-    ]
     data_mean[, `:=`(
         delta_target = as.numeric(
             value - if (has_ref) reference_value else epw_mean
@@ -2284,10 +1869,7 @@ original_morphing__from_monthly_enhanced <- function(
         )
     ]
 
-    hourly <- data_epw[,
-        .SD,
-        .SDcols = c(ORIGINAL_MORPHING_TIME_COLS, var)
-    ][data_mean, on = "month", allow.cartesian = TRUE]
+    hourly <- original_morphing__expand_monthly_hourly(data_epw, data_mean, var)
     hourly <- morpher__smooth_enhanced_factors(
         hourly,
         var,
