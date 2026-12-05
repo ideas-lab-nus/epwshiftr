@@ -2333,7 +2333,7 @@ test_that("CF normalization resumes raw bounds after legacy selection rechecks",
     conn <- ddb_connect(file.path(d, "manifest.duckdb"))
     dem <- data.table::as.data.table(ddb_read_table(conn, "subset_demands"))
     desc <- readRDS(dem$receipt_path[[1L]])
-    leg_id <- store__hash(
+    leg_id <- state__hash(
         "raw-demand-receipt-v1",
         desc$source_key[[1L]],
         desc$lon[[1L]],

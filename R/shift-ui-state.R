@@ -1483,8 +1483,8 @@ shift_batch_ui__snapshot <- function(x, event_count = 10L, refresh = TRUE) {
         j = c("status", "run_id", "current_stage", "method_status"),
         value = list(
             statuses,
-            chr_map(function(ch) store__chr1(ch@ids$run_id)),
-            chr_map(function(ch) store__chr1(ch@meta$run$current_stage)),
+            chr_map(function(ch) state__chr1(ch@ids$run_id)),
+            chr_map(function(ch) state__chr1(ch@meta$run$current_stage)),
             method_status
         )
     )

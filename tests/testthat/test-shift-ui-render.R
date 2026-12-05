@@ -430,7 +430,7 @@ test_that("ShiftReporter persists structured milestones while none mode stays si
         )
         reporter$stage_completed("Inputs resolved.")
     })
-    events <- morpher__private_store(store)$read_table("shift_run_event")
+    events <- store__read_table(store, "shift_run_event")
     expect_equal(nrow(events), 4L)
     details <- lapply(
         events$details_json,

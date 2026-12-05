@@ -251,7 +251,7 @@ state__hash_object <- function(value, version = 2L, algo = "sha256") {
 }
 # }}}
 
-# Coerce to scalar character preserving empty string "" (matching store__chr1).
+# Coerce to scalar character preserving empty string "".
 # state__chr1 {{{
 state__chr1 <- function(x, default = NA_character_) {
     if (!length(x)) {

@@ -96,7 +96,7 @@ shift_batch_window__windows <- function(axis, acquisition, consumer_count) {
         value = vapply(
             seq_len(nrow(windows)),
             function(index) {
-                store__hash(
+                state__hash(
                     acquisition$acquisition_id[[1L]],
                     windows$first_index[[index]],
                     windows$last_index[[index]]
@@ -113,7 +113,7 @@ shift_batch_window__windows <- function(axis, acquisition, consumer_count) {
 # shift_batch_window__chunk_filename {{{
 shift_batch_window__chunk_filename <- function(identity, demand_id) {
     paste0(
-        store__hash("shared-consumer-chunk-v1", identity, demand_id),
+        state__hash("shared-consumer-chunk-v1", identity, demand_id),
         ".rds"
     )
 }
@@ -335,7 +335,7 @@ shift_batch_window__metadata_read <- function(path, identity, demand_ids) {
             !is.list(record) ||
             !identical(record$identity, identity) ||
             !is.list(record$data) ||
-            !identical(record$sha256, store__hash(record$data)) ||
+            !identical(record$sha256, state__hash(record$data)) ||
             !data.table::is.data.table(record$data$windows) ||
             !all(
                 as.character(demand_ids) %in%
@@ -359,7 +359,7 @@ shift_batch_window__metadata_write <- function(path, identity, data) {
     temporary <- tempfile(pattern = "source-metadata-", tmpdir = dirname(path))
     on.exit(if (file.exists(temporary)) unlink(temporary), add = TRUE)
     saveRDS(
-        list(identity = identity, data = data, sha256 = store__hash(data)),
+        list(identity = identity, data = data, sha256 = state__hash(data)),
         temporary,
         version = 3L,
         compress = "gzip"
@@ -501,7 +501,7 @@ shift_batch_window__walk_windows <- function(
             window = window,
             active = active,
             path = file.path(directory, window_id),
-            identity = store__hash(source_identity, window_id),
+            identity = state__hash(source_identity, window_id),
             existing = pieces[[index]]
         ))
     }
@@ -662,7 +662,7 @@ shift_batch_window__prefetch_acquisition <- function(
     }
     # A different time-window policy must not overwrite earlier window
     # receipts. Final site caches keep their unchanged extraction identities.
-    source_identity <- store__hash(
+    source_identity <- state__hash(
         "shared-window-v2",
         acquisition$physical_file_id[[1L]],
         as.list(consumers)
@@ -705,8 +705,8 @@ shift_batch_window__prefetch_acquisition <- function(
         }
     }
     if (is.null(source$dataset)) {
-        checksum <- store__chr1(acquisition$checksum)
-        checksum_type <- tolower(store__chr1(acquisition$checksum_type))
+        checksum <- state__chr1(acquisition$checksum)
+        checksum_type <- tolower(state__chr1(acquisition$checksum_type))
         if (
             is.na(checksum) ||
                 !nzchar(checksum) ||

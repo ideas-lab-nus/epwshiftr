@@ -656,7 +656,8 @@ test_that("shift_epw_future() completes an explicit historical reference run", {
     expect_true(all(vapply(
         run_tables,
         function(table) {
-            nrow(morpher__private_store(shift_inspect__store(run))$read_table(
+            nrow(store__read_table(
+                shift_inspect__store(run),
                 table
             )) >=
                 1L

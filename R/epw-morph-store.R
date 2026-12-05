@@ -178,15 +178,6 @@ morph_store__result_path <- function(
 
 # DuckDB table primitives & keyed morph repository {{{
 
-# Temporary 1-line compatibility shim for sibling Wave 2 lanes; delete after
-# Wave 2 merges once all shift-* callers migrate directly to store__conn /
-# store_catalog__*.
-# morpher__private_store {{{
-morpher__private_store <- function(store) {
-    store__interface(store)
-}
-# }}}
-
 # Replace keyed rows in an EsgStore manifest table.
 # morpher__replace_rows {{{
 morpher__replace_rows <- function(store, table, rows, key) {

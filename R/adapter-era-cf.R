@@ -773,7 +773,7 @@ era__normalize <- function(raw, variables, frequencies, site, years) {
 # reanalysis__identities {{{
 reanalysis__identities <- function(spec, site, variables, frequencies, access) {
     timezone <- era__site_timezone(site)
-    request_id <- store__hash(
+    request_id <- state__hash(
         "reanalysis-v2-interval-start",
         spec@dataset,
         spec@product,
@@ -789,7 +789,7 @@ reanalysis__identities <- function(spec, site, variables, frequencies, access) {
         vapply(
             variables,
             function(variable) {
-                store__hash("reanalysis-file-v1", request_id, variable)
+                state__hash("reanalysis-file-v1", request_id, variable)
             },
             character(1L)
         ),
@@ -799,7 +799,7 @@ reanalysis__identities <- function(spec, site, variables, frequencies, access) {
         vapply(
             variables,
             function(variable) {
-                store__hash(
+                state__hash(
                     "reanalysis-plan-v1",
                     request_id,
                     file_keys[[variable]],
@@ -875,7 +875,7 @@ reanalysis__file_row <- function(
     grid,
     data
 ) {
-    now <- store__now()
+    now <- state__now_utc()
     file_key <- identities$file_keys[[variable]]
     data.frame(
         file_key = file_key,
@@ -936,7 +936,7 @@ reanalysis__persist <- function(
     identities,
     overwrite = FALSE
 ) {
-    private <- store__interface(store)
+    store__check_open(store)
     plan_ids <- character()
     jobs <- list()
     for (variable in variables) {
@@ -987,8 +987,8 @@ reanalysis__persist <- function(
             normalized$grid,
             rows
         )
-        private$replace_rows("file_catalog", file, "file_key")
-        now <- store__now()
+        store__replace_rows(store, "file_catalog", file, "file_key")
+        now <- state__now_utc()
         plan <- data.frame(
             plan_id = identities$plan_ids[[variable]],
             query_id = identities$query_id,
@@ -1021,22 +1021,29 @@ reanalysis__persist <- function(
             grid_label = file$grid_label[[1L]],
             method = "nearest"
         )]
-        private$replace_rows("extraction_plan", plan, "plan_id")
-        private$delete_by_key("extraction_result", "plan_id", plan$plan_id)
-        results <- private$write_extract_partitions(
+        store__replace_rows(store, "extraction_plan", plan, "plan_id")
+        store__delete_by_key(
+            store,
+            "extraction_result",
+            "plan_id",
+            plan$plan_id
+        )
+        results <- store__write_extract_partitions(
+            store,
             rows,
             data.table::as.data.table(plan),
             data.table::as.data.table(file),
             overwrite = overwrite,
             project = toupper(spec@dataset)
         )
-        private$replace_rows(
+        store__replace_rows(
+            store,
             "extraction_result",
             as.data.frame(results),
             "result_id"
         )
         grid_source <- data.frame(
-            source_row_id = store__hash(plan$plan_id, "grid", 1L),
+            source_row_id = state__hash(plan$plan_id, "grid", 1L),
             plan_id = plan$plan_id,
             file_key = file_key,
             query_id = identities$query_id,
@@ -1052,7 +1059,8 @@ reanalysis__persist <- function(
             created_at = now,
             stringsAsFactors = FALSE
         )
-        private$replace_rows(
+        store__replace_rows(
+            store,
             "extraction_grid_source",
             grid_source,
             "source_row_id"
@@ -1140,7 +1148,7 @@ reanalysis__cache_path <- function(
             "%d-%d-%s.nc",
             min(requested_years),
             max(requested_years),
-            substr(store__hash(dataset_id, request), 1L, 12L)
+            substr(state__hash(dataset_id, request), 1L, 12L)
         )
     )
 }
@@ -1346,7 +1354,7 @@ reanalysis__materialize <- function(
                 "%d-%d-%s.nc",
                 min(requested_years),
                 max(requested_years),
-                substr(store__hash(request), 1L, 12L)
+                substr(state__hash(request), 1L, 12L)
             )
         )
         if (!is.null(reporter)) {

@@ -466,6 +466,59 @@ availability__method_summary <- function(evaluated, index_node) {
 #' }
 #'
 #' @export
+# shift_cmip6_avail {{{
+shift_cmip6_avail <- function(
+    variables = NULL,
+    scenarios = c("ssp245", "ssp585"),
+    include_historical = TRUE,
+    source = NULL,
+    member = NULL,
+    grid = NULL,
+    frequency = "day",
+    table = NULL,
+    activity = "ScenarioMIP",
+    historical_activity = "CMIP",
+    index_node = NULL,
+    data_node = NULL,
+    filters = list(),
+    store = NULL,
+    ui = NULL,
+    methods = NULL,
+    transform = NULL,
+    common = FALSE,
+    include_optional_historical = FALSE
+) {
+    availability__run(
+        variables = variables,
+        scenarios = scenarios,
+        include_historical = include_historical,
+        source = source,
+        member = member,
+        grid = grid,
+        frequency = frequency,
+        table = table,
+        activity = activity,
+        historical_activity = historical_activity,
+        index_node = index_node,
+        data_node = data_node,
+        filters = filters,
+        store = store,
+        ui = ui,
+        methods = methods,
+        transform = transform,
+        common = common,
+        include_optional_historical = include_optional_historical,
+        frequency_supplied = !missing(frequency),
+        table_supplied = !missing(table),
+        include_historical_supplied = !missing(include_historical),
+        common_supplied = !missing(common),
+        include_optional_historical_supplied = !missing(
+            include_optional_historical
+        )
+    )
+}
+# }}}
+
 # Internal availability query engine accepting an explicit catalog_reader port
 # so callers and tests can inject in-memory Dataset adapters without mocking.
 # availability__run {{{
@@ -656,59 +709,6 @@ availability__run <- function(
         frequency = frequencies,
         table = table,
         index_node = index_node
-    )
-}
-# }}}
-
-# shift_cmip6_avail {{{
-shift_cmip6_avail <- function(
-    variables = NULL,
-    scenarios = c("ssp245", "ssp585"),
-    include_historical = TRUE,
-    source = NULL,
-    member = NULL,
-    grid = NULL,
-    frequency = "day",
-    table = NULL,
-    activity = "ScenarioMIP",
-    historical_activity = "CMIP",
-    index_node = NULL,
-    data_node = NULL,
-    filters = list(),
-    store = NULL,
-    ui = NULL,
-    methods = NULL,
-    transform = NULL,
-    common = FALSE,
-    include_optional_historical = FALSE
-) {
-    availability__run(
-        variables = variables,
-        scenarios = scenarios,
-        include_historical = include_historical,
-        source = source,
-        member = member,
-        grid = grid,
-        frequency = frequency,
-        table = table,
-        activity = activity,
-        historical_activity = historical_activity,
-        index_node = index_node,
-        data_node = data_node,
-        filters = filters,
-        store = store,
-        ui = ui,
-        methods = methods,
-        transform = transform,
-        common = common,
-        include_optional_historical = include_optional_historical,
-        frequency_supplied = !missing(frequency),
-        table_supplied = !missing(table),
-        include_historical_supplied = !missing(include_historical),
-        common_supplied = !missing(common),
-        include_optional_historical_supplied = !missing(
-            include_optional_historical
-        )
     )
 }
 # }}}

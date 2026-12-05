@@ -105,7 +105,7 @@ store__read_extract_dataset <- function(
     )
     requested_time <- c(plan$time_start[[1L]], plan$time_stop[[1L]])
     variable <- plan$variable_id[[1L]]
-    scenario <- store__chr1(file$experiment_id[[1L]])
+    scenario <- state__chr1(file$experiment_id[[1L]])
     # Count the same calendar-native indices that read_region() will
     # extract; surrogate POSIXct years are wrong at 360-day boundaries.
     available_time_count <- length(cf_time__range_indices(
@@ -277,7 +277,7 @@ store__read_source <- function(
                 } else {
                     # Leave the rejected native file in place. The source
                     # selector can reacquire into a fresh independent target.
-                    source$target <- store__chr1(file$url_opendap)
+                    source$target <- state__chr1(file$url_opendap)
                     source$service <- "OPeNDAP"
                 }
             }
@@ -330,7 +330,7 @@ store__read_source <- function(
                                 error,
                                 "download",
                                 "HTTPServer",
-                                store__chr1(file$url_download),
+                                state__chr1(file$url_download),
                                 started
                             ))
                         }
@@ -508,7 +508,7 @@ source__apply <- function(
 store__read_task <- function(job) {
     source <- new.env(parent = emptyenv())
     source$opened <- NULL
-    source$target <- store__chr1(job$file$url_opendap)
+    source$target <- state__chr1(job$file$url_opendap)
     source$service <- "OPeNDAP"
     # A retained transfer resumes its exact session and partial bytes before
     # any fresh remote request. The shared reader owns subsequent recovery.

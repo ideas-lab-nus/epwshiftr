@@ -4099,7 +4099,7 @@ test_that("store__*, query_result__*, and query__* internal accessors seal priv(
     rows <- data.frame(
         key = c("k1", "k2"),
         value = c("v1", "v2"),
-        updated_at = store__now(),
+        updated_at = state__now_utc(),
         stringsAsFactors = FALSE
     )
     store__append_rows(store, "store_meta", rows)
@@ -4111,7 +4111,7 @@ test_that("store__*, query_result__*, and query__* internal accessors seal priv(
             data.frame(
                 key = "k3",
                 value = "v3",
-                updated_at = store__now(),
+                updated_at = state__now_utc(),
                 stringsAsFactors = FALSE
             )
         ),
@@ -4126,7 +4126,7 @@ test_that("store__*, query_result__*, and query__* internal accessors seal priv(
         data.frame(
             key = "k1",
             value = "v1-updated",
-            updated_at = store__now(),
+            updated_at = state__now_utc(),
             stringsAsFactors = FALSE
         ),
         "key"
@@ -4140,23 +4140,7 @@ test_that("store__*, query_result__*, and query__* internal accessors seal priv(
         c("k2", "k3") %in% store__read_table(store, "store_meta")$key
     ))
 
-    iface <- store__interface(store)
-    expect_true(is.list(iface))
-    expect_true(all(
-        c(
-            "conn",
-            "check_open",
-            "with_store_lock",
-            "read_table",
-            "replace_rows",
-            "append_rows",
-            "append_new_rows",
-            "delete_by_key",
-            "write_extract_partitions"
-        ) %in%
-            names(iface)
-    ))
-    expect_identical(iface$with_store_lock("ok"), "ok")
+    expect_identical(store__with_store_lock(store, "ok"), "ok")
 
     paths <- epwshiftr_cli_downloader_paths(store)
     expect_identical(paths, store__download_paths(store))
@@ -4171,7 +4155,7 @@ test_that("store__*, query_result__*, and query__* internal accessors seal priv(
 
     store$close()
     expect_error(store__conn(store), "closed")
-    expect_error(store__interface(store), "closed")
+    expect_error(store__check_open(store), "closed")
 
     files <- store_test__result("File", store_test__file_docs())
     expect_identical(query_result__result_type(files), "File")

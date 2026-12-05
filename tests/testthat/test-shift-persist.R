@@ -26,8 +26,7 @@ test_that("an identical complete workflow returns its original durable run", {
     store_path <- plan@store_path
     run_id <- shift_job__run_register(plan)
     store <- shift_inspect__store(plan)
-    private <- morpher__private_store(store)
-    cases <- private$read_table("shift_run_case")
+    cases <- store__read_table(store, "shift_run_case")
     cases <- cases[cases[["run_id"]] == run_id]
 
     canonical <- file.path(store_path, "outputs", "future.epw")
@@ -45,7 +44,8 @@ test_that("an identical complete workflow returns its original durable run", {
         missing_reason = NA_character_
     )]
     shift_job__run_cases_write(store, run_id, cases)
-    private$append_new_rows(
+    store__append_new_rows(
+        store,
         "epw_output",
         data.frame(
             output_id = output_id,
@@ -65,7 +65,7 @@ test_that("an identical complete workflow returns its original durable run", {
             stochastic_seed = NA_integer_,
             member_count = 1L,
             provenance_json = "[]",
-            created_at = store__now(),
+            created_at = state__now_utc(),
             stringsAsFactors = FALSE
         ),
         "output_id"
@@ -76,13 +76,13 @@ test_that("an identical complete workflow returns its original durable run", {
         status = "completed",
         current_stage = "completed",
         morph_id = morph_id,
-        completed_at = store__now()
+        completed_at = state__now_utc()
     )
-    stored_run <- private$read_table("shift_run")
+    stored_run <- store__read_table(store, "shift_run")
     stored_run <- stored_run[stored_run[["run_id"]] == run_id]
-    stored_cases <- private$read_table("shift_run_case")
+    stored_cases <- store__read_table(store, "shift_run_case")
     stored_cases <- stored_cases[stored_cases[["run_id"]] == run_id]
-    stored_outputs <- private$read_table("epw_output")
+    stored_outputs <- store__read_table(store, "epw_output")
     expect_identical(stored_run$status[[1L]], "completed")
     expect_true(all(stored_cases$status == "completed"))
     expect_true(all(file.exists(stored_cases$export_path)))
@@ -93,7 +93,7 @@ test_that("an identical complete workflow returns its original durable run", {
         root = store_path
     )))
     expect_true(shift_run__run_artifacts_complete(store, run_id))
-    expected_hash <- store__hash(shift_persist__spec_json(shift_persist__plan_spec(
+    expected_hash <- state__hash(shift_persist__spec_json(shift_persist__plan_spec(
         plan
     )))
     expect_identical(
@@ -111,7 +111,7 @@ test_that("an identical complete workflow returns its original durable run", {
     earlier_spec <- current_spec
     earlier_spec$coverage_version <- NULL
     earlier_json <- shift_persist__spec_json(earlier_spec)
-    earlier_hash <- store__hash(earlier_json)
+    earlier_hash <- state__hash(earlier_json)
     expect_false(identical(earlier_hash, expected_hash))
     store <- shift_inspect__store(plan)
     shift_job__run_update(
@@ -149,7 +149,7 @@ test_that("an identical complete workflow returns its original durable run", {
     )
     reopened <- shift_inspect__store(plan)
     on.exit(reopened$close(), add = TRUE)
-    runs <- morpher__private_store(reopened)$read_table("shift_run")
+    runs <- store__read_table(reopened, "shift_run")
     expect_equal(
         nrow(runs[
             runs[["spec_hash"]] ==
@@ -203,7 +203,7 @@ test_that("an identical interrupted workflow resumes its original run ID", {
     expect_identical(resumed_ids, run_id)
     reopened <- shift_inspect__store(plan)
     on.exit(reopened$close(), add = TRUE)
-    runs <- morpher__private_store(reopened)$read_table("shift_run")
+    runs <- store__read_table(reopened, "shift_run")
     expect_equal(nrow(runs), 1L)
 })
 

@@ -261,7 +261,7 @@ shift_spec__expected_cases <- function(request, periods) {
     case_ids <- vapply(
         seq_len(nrow(cases)),
         function(i) {
-            store__hash(
+            state__hash(
                 cases$source_id[[i]],
                 cases$experiment_id[[i]],
                 cases$variant_label[[i]],
@@ -1496,7 +1496,7 @@ shift_climate__derive_hurs_climate <- function(
             lapply(source_rows, function(value) value$plan_id),
             use.names = FALSE
         )))
-        derived_plan_id <- store__hash(
+        derived_plan_id <- state__hash(
             "derived-hurs-v1",
             paste(source_plan_ids, collapse = "\r")
         )
@@ -1553,7 +1553,7 @@ shift_climate__derive_hurs_climate <- function(
         }
 
         huss_row <- source_rows[[1L]][1L]
-        now <- store__now()
+        now <- state__now_utc()
         plan <- data.frame(
             plan_id = derived_plan_id,
             query_id = huss_row$query_id[[1L]],

@@ -1889,7 +1889,7 @@ epwshiftr_cli_shift_jsonl_record <- function(type, ...) {
     epwshiftr_cli_emit_jsonl(c(
         list(
             type = type,
-            emitted_at = store__now()
+            emitted_at = state__now_utc()
         ),
         list(...)
     ))

@@ -71,19 +71,19 @@ source_recovery__describe <- function(file) {
     )
     identity <- stats::setNames(
         lapply(fields, function(name) {
-            store__chr1(file[[name]])
+            state__chr1(file[[name]])
         }),
         fields
     )
-    algorithm <- tolower(store__chr1(file$checksum_type))
-    checksum <- tolower(store__chr1(file$checksum))
+    algorithm <- tolower(state__chr1(file$checksum_type))
+    checksum <- tolower(state__chr1(file$checksum))
     supported <- algorithm %in% c("md5", "sha256") && source__has_text(checksum)
     list(
         schema = "epwshiftr-source-request-v1",
         identity = identity,
-        file_key = store__chr1(file$file_key),
-        endpoint = store__chr1(file$url_download),
-        filename = store__chr1(file$filename),
+        file_key = state__chr1(file$file_key),
+        endpoint = state__chr1(file$url_download),
+        filename = state__chr1(file$filename),
         checksum_type = if (supported) algorithm else NA_character_,
         checksum = if (supported) checksum else NA_character_
     )
@@ -180,7 +180,7 @@ source_recovery__owner_path <- function(manifest, task_id) {
 source_recovery__legacy_owner <- function(task, request) {
     owner <- request
     owner$identity[] <- NA_character_
-    owner$identity$title <- store__chr1(task$filename)
+    owner$identity$title <- state__chr1(task$filename)
     filename <- store__drs_file_name(task$filename)
     if (!is.na(filename)) {
         pieces <- strsplit(filename, "_", fixed = TRUE)[[1L]]
@@ -194,14 +194,14 @@ source_recovery__legacy_owner <- function(task, request) {
         )
         owner$identity[fields] <- as.list(pieces[seq_along(fields)])
     }
-    ids <- c(store__chr1(task$dataset_id), store__chr1(task$esgf_id))
+    ids <- c(state__chr1(task$dataset_id), state__chr1(task$esgf_id))
     versions <- ids[!is.na(ids) & grepl("[.]v[0-9]+([.]|[|]|$)", ids)]
     versions <- unique(sub("^.*[.]v([0-9]+)([.]|[|]|$).*$", "\\1", versions))
     if (length(versions) == 1L) {
         owner$identity$version <- versions[[1L]]
     }
     for (name in intersect(names(owner$identity), names(task))) {
-        value <- store__chr1(task[[name]])
+        value <- state__chr1(task[[name]])
         if (!is.na(value)) owner$identity[[name]] <- value
     }
     owner
@@ -236,7 +236,7 @@ source_recovery__select <- function(
         urls <- unique(urls[!is.na(urls) & nzchar(urls)])
         if (
             !length(urls) ||
-                !identical(store__chr1(task$filename), request$filename)
+                !identical(state__chr1(task$filename), request$filename)
         ) {
             next
         }
@@ -264,23 +264,23 @@ source_recovery__select <- function(
                 next
             }
         } else {
-            selected <- store__chr1(task$selected_url)
+            selected <- state__chr1(task$selected_url)
             if (
-                !identical(store__chr1(task$file_key), request$file_key) ||
+                !identical(state__chr1(task$file_key), request$file_key) ||
                     !all(urls == request$endpoint) ||
                     (!is.na(selected) &&
                         !identical(selected, request$endpoint)) ||
                     !identical(
-                        store__chr1(task$dataset_id),
-                        store__chr1(file$dataset_id)
+                        state__chr1(task$dataset_id),
+                        state__chr1(file$dataset_id)
                     )
             ) {
                 next
             }
-            saved_id <- store__chr1(task$esgf_id)
+            saved_id <- state__chr1(task$esgf_id)
             if (
                 !is.na(saved_id) &&
-                    !identical(saved_id, store__chr1(file$esgf_id))
+                    !identical(saved_id, state__chr1(file$esgf_id))
             ) {
                 next
             }
@@ -292,13 +292,13 @@ source_recovery__select <- function(
         if (
             is.na(request$checksum) &&
                 file.exists(task$target_path[[1L]]) &&
-                (is.na(store__chr1(task$transfer_sha256)) ||
+                (is.na(state__chr1(task$transfer_sha256)) ||
                     !isTRUE(task$transfer_complete[[1L]]))
         ) {
             next
         }
-        expected <- store__chr1(task$checksum)
-        algorithm <- tolower(store__chr1(task$checksum_type))
+        expected <- state__chr1(task$checksum)
+        algorithm <- tolower(state__chr1(task$checksum_type))
         if (
             !is.na(request$checksum) &&
                 (!identical(tolower(expected), request$checksum) ||
@@ -314,7 +314,7 @@ source_recovery__select <- function(
         # selects a fresh task/target, preserving old final bytes and evidence.
         task_target <- task$target_path[[1L]]
         if (file.exists(task_target)) {
-            saved_hash <- store__chr1(task$transfer_sha256)
+            saved_hash <- state__chr1(task$transfer_sha256)
             intact <- if (!is.na(saved_hash)) {
                 source_recovery__file_ok(
                     task_target,
@@ -404,10 +404,10 @@ source_recovery__task_receipt <- function(file, task, manifest, path, owner) {
         request = request,
         owner = owner,
         manifest = store_normalize_path(manifest),
-        session_id = store__chr1(task$session_id),
-        task_id = store__chr1(task$task_id),
-        source_url = store__chr1(task$selected_url),
-        final_url = store__chr1(task$transfer_final_url),
+        session_id = state__chr1(task$session_id),
+        task_id = state__chr1(task$task_id),
+        source_url = state__chr1(task$selected_url),
+        final_url = state__chr1(task$transfer_final_url),
         path = store_normalize_path(path),
         bytes = as.double(file.info(path)$size),
         local_sha256 = local_sha256,
@@ -433,7 +433,7 @@ source_recovery__downloaded_receipt <- function(
     metadata,
     context
 ) {
-    manifest <- store__chr1(metadata$download_manifest)
+    manifest <- state__chr1(metadata$download_manifest)
     if (is.na(manifest)) {
         manifest <- file.path(
             store$path,
@@ -464,10 +464,10 @@ source_recovery__downloaded_receipt <- function(
             }
             task <- selected$task
             for (field in c("session_id", "task_id")) {
-                saved <- store__chr1(metadata[[paste0("download_", field)]])
+                saved <- state__chr1(metadata[[paste0("download_", field)]])
                 if (
                     !is.na(saved) &&
-                        !identical(saved, store__chr1(task[[field]]))
+                        !identical(saved, state__chr1(task[[field]]))
                 ) {
                     return(NULL)
                 }
@@ -760,9 +760,9 @@ source_recovery__register <- function(store, file, receipt) {
         "sources",
         paste0(
             "pool-download-",
-            store__hash(request$file_key),
+            state__hash(request$file_key),
             "-",
-            store__hash(reference),
+            state__hash(reference),
             ".json"
         )
     )
@@ -890,7 +890,7 @@ source_recovery__normalize <- function(request) {
     if (!is.list(request)) {
         return(NULL)
     }
-    request$identity <- lapply(request$identity, store__chr1)
+    request$identity <- lapply(request$identity, state__chr1)
     for (name in c(
         "file_key",
         "endpoint",
@@ -898,7 +898,7 @@ source_recovery__normalize <- function(request) {
         "checksum_type",
         "checksum"
     )) {
-        request[[name]] <- store__chr1(request[[name]])
+        request[[name]] <- state__chr1(request[[name]])
     }
     request
 }
@@ -928,7 +928,7 @@ source_recovery__current_content <- function(wanted, proof, context) {
     if (is.na(wanted$checksum)) {
         return(invisible(TRUE))
     }
-    sha256 <- store__chr1(proof$sha256)
+    sha256 <- state__chr1(proof$sha256)
     if (identical(wanted$checksum_type, "sha256") && !is.na(sha256)) {
         if (!identical(wanted$checksum, sha256)) {
             source_recovery__error(
@@ -945,7 +945,7 @@ source_recovery__current_content <- function(wanted, proof, context) {
     ) {
         return(invisible(TRUE))
     }
-    path <- store__chr1(proof$path)
+    path <- state__chr1(proof$path)
     if (
         !is.na(sha256) &&
             !is.na(path) &&
@@ -1024,7 +1024,7 @@ source_recovery__check <- function(lineage, file, context) {
         if (!publisher) {
             required <- c(required, "source_url")
         }
-        known <- function(x) !is.na(store__chr1(x))
+        known <- function(x) !is.na(state__chr1(x))
         if (
             !all(vapply(receipt[required], known, logical(1L))) ||
                 is.null(receipt$bytes) ||
@@ -1040,7 +1040,7 @@ source_recovery__check <- function(lineage, file, context) {
         transfer <- receipt$task
         bound <- isTRUE(transfer$transfer_complete) &&
             identical(
-                store__chr1(transfer$transfer_sha256),
+                state__chr1(transfer$transfer_sha256),
                 receipt$local_sha256
             ) &&
             identical(
@@ -1102,8 +1102,8 @@ source_recovery__check <- function(lineage, file, context) {
         identical(lineage$access_method, "OPeNDAP") &&
             is.na(wanted$checksum) &&
             !identical(
-                store__chr1(lineage$target),
-                store__chr1(file$url_opendap)
+                state__chr1(lineage$target),
+                state__chr1(file$url_opendap)
             )
     ) {
         source_recovery__error("source conflict in OPeNDAP endpoint", context)
@@ -1118,8 +1118,8 @@ source_recovery__check <- function(lineage, file, context) {
 source_recovery__artifact_check <- function(artifact, path, context) {
     if (
         nrow(artifact) != 1L ||
-            is.na(store__chr1(artifact$checksum)) ||
-            !store__chr1(artifact$checksum_type) %in% c("md5", "sha256") ||
+            is.na(state__chr1(artifact$checksum)) ||
+            !state__chr1(artifact$checksum_type) %in% c("md5", "sha256") ||
             is.na(artifact$size[[1L]])
     ) {
         source_recovery__error(
@@ -1157,7 +1157,7 @@ source_recovery__cache_read <- function(path, file, overwrite = FALSE) {
         {
             sidecar <- paste0(path, ".json")
             integrity <- source__read_json_or_null(sidecar, simplify = FALSE)
-            if (!is.list(integrity) || is.na(store__chr1(integrity$sha256))) {
+            if (!is.list(integrity) || is.na(state__chr1(integrity$sha256))) {
                 source_recovery__error(
                     "insufficient cache integrity evidence",
                     path
@@ -1204,10 +1204,10 @@ source_recovery__local_open <- function(store, file, path) {
         ,
         drop = FALSE
     ]
-    context <- paste("file", store__chr1(file$file_key), "local source", path)
+    context <- paste("file", state__chr1(file$file_key), "local source", path)
     source_recovery__artifact_check(artifact, path, context)
     if (
-        !identical(artifact$file_key[[1L]], store__chr1(file$file_key)) ||
+        !identical(artifact$file_key[[1L]], state__chr1(file$file_key)) ||
             !identical(
                 store_abs_path(artifact$relative_path[[1L]], store$path),
                 path
@@ -1228,7 +1228,7 @@ source_recovery__local_open <- function(store, file, path) {
     # An available checkpoint cannot override contradictory artifact ownership.
     # Missing artifact metadata can still be reconstructed from that checkpoint.
     request <- source_recovery__describe(file)
-    saved_endpoint <- store__chr1(artifact$source_url)
+    saved_endpoint <- state__chr1(artifact$source_url)
     if (
         is.na(request$checksum) &&
             !is.na(saved_endpoint) &&
@@ -1261,7 +1261,7 @@ source_recovery__local_open <- function(store, file, path) {
                     request$checksum_type,
                     ignore_case = TRUE
                 ) ||
-                !identical(store__chr1(artifact$source_url), request$endpoint)
+                !identical(state__chr1(artifact$source_url), request$endpoint)
         ) {
             source_recovery__error("insufficient local source lineage", context)
         }
