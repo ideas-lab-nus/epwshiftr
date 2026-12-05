@@ -174,7 +174,7 @@ opendap_recovery__add_replicas <- function(files, candidates, replicas) {
         data.table::set(
             row,
             j = "candidate_id",
-            value = store__hash(entry$source_key, entry$url)
+            value = state__hash(entry$source_key, entry$url)
         )
         data.table::set(
             row,
@@ -194,8 +194,8 @@ opendap_recovery__record_replicas <- function(conn, replicas) {
     if (is.null(replicas) || !nrow(replicas)) {
         return(invisible(NULL))
     }
-    store_catalog__ensure_subset_table(conn, "subset_verified_replicas")
-    prior <- store_catalog__subset_source_rows(
+    subset_store__ensure_table(conn, "subset_verified_replicas")
+    prior <- subset_store__read_source_rows(
         conn,
         "subset_verified_replicas",
         unique(replicas$source_key)
@@ -263,7 +263,8 @@ opendap_recovery__copy_artifacts <- function(records, path, hash, from, to) {
 }
 
 # Merge content, history, and keyed rows without silently replacing a valid
-# committed block or window. File copies can be reused after an interrupted run.
+# committed block or window. Delegates to subset_store__merge_table_rows().
+# opendap_recovery__merge_import {{{
 opendap_recovery__merge_import <- function(
     target,
     table,
@@ -271,63 +272,15 @@ opendap_recovery__merge_import <- function(
     prior,
     keys
 ) {
-    if (!nrow(incoming)) {
-        return(0L)
-    }
-    if (length(keys)) {
-        common <- merge(
-            incoming,
-            prior,
-            by = keys,
-            suffixes = c(".incoming", ".prior")
-        )
-        if (table == "subset_blocks" && nrow(common)) {
-            stable <- c("source_key", "contract", "sha256", "metadata_sha256")
-            for (name in stable) {
-                if (
-                    any(
-                        common[[paste0(name, ".incoming")]] !=
-                            common[[paste0(name, ".prior")]]
-                    )
-                ) {
-                    stop(
-                        "Imported block conflicts with a committed block.",
-                        call. = FALSE
-                    )
-                }
-            }
-            existing <- prior[incoming, on = keys, nomatch = 0L]
-            stopifnot(all(vapply(
-                seq_len(nrow(existing)),
-                function(i) opendap__block_valid(existing[i]),
-                TRUE
-            )))
-        }
-        if (table == "subset_links" && nrow(common)) {
-            # The same case label cannot be associated with different windows during import.
-            stable <- c(
-                "case_id",
-                "site_id",
-                "lon",
-                "lat",
-                "time_start",
-                "time_stop"
-            )
-            for (name in stable) {
-                x <- common[[paste0(name, ".incoming")]]
-                y <- common[[paste0(name, ".prior")]]
-                stopifnot(identical(x, y))
-            }
-        }
-        incoming <- incoming[!prior, on = keys]
-    } else {
-        incoming <- data.table::fsetdiff(incoming, prior)
-    }
-    if (nrow(incoming)) {
-        ddb_append_table(target, table, as.data.frame(incoming))
-    }
-    nrow(incoming)
+    subset_store__merge_table_rows(
+        target = target,
+        table = table,
+        incoming = incoming,
+        prior = prior,
+        keys = keys
+    )
 }
+# }}}
 
 #' Transfer verified native subset blocks between closed Stores
 #'
@@ -381,34 +334,18 @@ import_subset_blocks <- function(
             store <- opendap__open(dest)
             on.exit(store$close(), add = TRUE, after = FALSE)
             target <- store__conn(store)
-            tables <- list(
-                subset_content = NULL,
-                subset_candidates = "candidate_id",
-                subset_metadata = NULL,
-                subset_blocks = "block_id",
-                subset_demands = "demand_id",
-                subset_neighborhoods = NULL,
-                subset_links = c("request_id", "source_key"),
-                subset_attempts = NULL,
-                subset_jobs = "source_key"
-            )
+            tables <- subset_store__import_table_keys()
             source_tables <- ddb_list_tables(source)
             tables <- tables[names(tables) %in% source_tables]
             stopifnot(all(
-                c(
-                    "subset_content",
-                    "subset_blocks",
-                    "subset_demands",
-                    "subset_neighborhoods"
-                ) %in%
-                    names(tables)
+                subset_store__import_required_tables() %in% names(tables)
             ))
             incoming <- lapply(names(tables), function(table) {
-                store_catalog__subset_source_rows(source, table, source_keys)
+                subset_store__read_source_rows(source, table, source_keys)
             })
             names(incoming) <- names(tables)
             prior <- lapply(names(tables), function(table) {
-                store_catalog__subset_source_rows(target, table, source_keys)
+                subset_store__read_source_rows(target, table, source_keys)
             })
             names(prior) <- names(tables)
             counts <- stats::setNames(integer(length(tables)), names(tables))
@@ -475,7 +412,7 @@ import_subset_blocks <- function(
                     )
                 }
                 if ("subset_verified_replicas" %in% source_tables) {
-                    incoming_replicas <- store_catalog__subset_source_rows(
+                    incoming_replicas <- subset_store__read_source_rows(
                         source,
                         "subset_verified_replicas",
                         source_keys

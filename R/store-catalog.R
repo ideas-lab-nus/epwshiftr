@@ -245,7 +245,7 @@ store_catalog__init_schema <- function(self, private) {
             data.frame(
                 key = "schema_version",
                 value = STORE_SCHEMA_VERSION,
-                updated_at = store__now(),
+                updated_at = state__now_utc(),
                 stringsAsFactors = FALSE
             ),
             "key"
@@ -264,15 +264,14 @@ store_catalog__assert_schema_version <- function(private, existing_tables) {
     if (!length(existing_tables)) {
         return(invisible(NA_character_))
     }
-    meta <- tryCatch(
-        private$read_table("store_meta"),
+    row <- tryCatch(
+        store_catalog__read_where(
+            private$conn,
+            "store_meta",
+            list(key = "schema_version")
+        ),
         error = function(e) data.table::data.table()
     )
-    row <- if (nrow(meta)) {
-        meta[meta[["key"]] == "schema_version"]
-    } else {
-        meta
-    }
     current <- if (nrow(row)) {
         v <- as.character(row$value[[1L]])
         if (is.na(v) || !nzchar(v)) NA_character_ else v
@@ -459,6 +458,7 @@ store_catalog__init_shift_run_schema <- function(exec) {
 # NULL preserves the complete-table behavior; an empty selection still keeps
 # the manifest schema, and missing IDs fail before any artifact file is read.
 # Chunked IN (...) reader avoiding full-table DuckDB scans and unbounded SQL literals.
+# Accepts either an open EsgStore or a valid DuckDB connection.
 # store_catalog__read_in {{{
 store_catalog__read_in <- function(
     conn,
@@ -467,13 +467,18 @@ store_catalog__read_in <- function(
     values,
     extra_where = NULL
 ) {
+    checkmate::assert_string(table, min.chars = 1L)
+    checkmate::assert_string(column, min.chars = 1L)
     conn <- store_catalog__resolve_conn(conn)
     q_table <- ddb_ident(conn, table)
     q_col <- ddb_ident(conn, column)
+    if (is.factor(values)) {
+        values <- as.character(values)
+    }
     values <- collapse::funique(values[!is.na(values)], sort = FALSE)
     n <- length(values)
     suffix <- if (!is.null(extra_where) && nzchar(extra_where)) {
-        paste0(" AND ", extra_where)
+        paste0(" AND (", extra_where, ")")
     } else {
         ""
     }
@@ -517,6 +522,120 @@ store_catalog__read_in <- function(
         )
     })
     data.table::rbindlist(chunks, use.names = TRUE)
+}
+# }}}
+
+# Read rows from a manifest table using an optional SQL WHERE predicate or
+# named column-to-value filter list. Accepts either an open EsgStore or a
+# valid DuckDB connection and chunks any large IN (...) list at 2,000 keys.
+# store_catalog__read_where {{{
+store_catalog__read_where <- function(
+    conn,
+    table,
+    where = NULL,
+    extra_where = NULL
+) {
+    checkmate::assert_string(table, min.chars = 1L)
+    conn <- store_catalog__resolve_conn(conn)
+    q_table <- ddb_ident(conn, table)
+
+    max_clauses <- (if (is.list(where)) length(where) else 1L) + 1L
+    clauses <- character(max_clauses)
+    n_clauses <- 0L
+    chunk_col <- NULL
+    chunk_vals <- NULL
+    extra_filters <- list()
+
+    if (is.character(where)) {
+        checkmate::assert_string(where, min.chars = 1L)
+        n_clauses <- n_clauses + 1L
+        clauses[[n_clauses]] <- sprintf("(%s)", where)
+    } else if (is.list(where)) {
+        if (length(where)) {
+            checkmate::assert_named(where, type = "unique")
+            for (col in names(where)) {
+                vals <- where[[col]]
+                if (is.null(vals)) {
+                    next
+                }
+                if (is.factor(vals)) {
+                    vals <- as.character(vals)
+                }
+                vals <- collapse::funique(vals[!is.na(vals)], sort = FALSE)
+                n <- length(vals)
+                if (!n) {
+                    return(data.table::as.data.table(ddb_query(
+                        conn,
+                        paste0("SELECT * FROM ", q_table, " WHERE FALSE")
+                    )))
+                }
+                if (n == 1L) {
+                    n_clauses <- n_clauses + 1L
+                    clauses[[n_clauses]] <- sprintf(
+                        "%s = %s",
+                        ddb_ident(conn, col),
+                        ddb_literal(conn, vals)
+                    )
+                } else if (n <= 2000L) {
+                    n_clauses <- n_clauses + 1L
+                    clauses[[n_clauses]] <- sprintf(
+                        "%s IN (%s)",
+                        ddb_ident(conn, col),
+                        paste(ddb_literal(conn, vals), collapse = ",")
+                    )
+                } else if (is.null(chunk_col)) {
+                    chunk_col <- col
+                    chunk_vals <- vals
+                } else {
+                    extra_filters[[col]] <- vals
+                }
+            }
+        }
+    } else if (!is.null(where)) {
+        cli::cli_abort(
+            "`where` must be `NULL`, a single SQL string, or a named list of column filters."
+        )
+    }
+
+    if (!is.null(extra_where) && nzchar(extra_where)) {
+        checkmate::assert_string(extra_where, min.chars = 1L)
+        n_clauses <- n_clauses + 1L
+        clauses[[n_clauses]] <- sprintf("(%s)", extra_where)
+    }
+    clauses <- clauses[seq_len(n_clauses)]
+
+    if (!is.null(chunk_col)) {
+        combined_extra <- if (length(clauses)) {
+            paste(clauses, collapse = " AND ")
+        } else {
+            NULL
+        }
+        out <- store_catalog__read_in(
+            conn,
+            table,
+            chunk_col,
+            chunk_vals,
+            extra_where = combined_extra
+        )
+        if (length(extra_filters) && nrow(out)) {
+            for (col in names(extra_filters)) {
+                out <- out[out[[col]] %in% extra_filters[[col]]]
+            }
+        }
+        return(out)
+    }
+
+    sql <- if (length(clauses)) {
+        paste0(
+            "SELECT * FROM ",
+            q_table,
+            " WHERE ",
+            paste(clauses, collapse = " AND ")
+        )
+    } else {
+        paste0("SELECT * FROM ", q_table)
+    }
+    data.table::as.data.table(ddb_query(conn, sql))
 }
 # }}}
 
@@ -630,7 +749,7 @@ store_catalog__register_artifact <- function(
             metadata <- list()
         }
 
-        artifact_id <- store__hash(
+        artifact_id <- state__hash(
             kind,
             rel_path,
             checksum,
@@ -638,24 +757,24 @@ store_catalog__register_artifact <- function(
             dict_id,
             source_commit
         )
-        now <- store__now()
+        now <- state__now_utc()
         row <- data.frame(
             artifact_id = artifact_id,
             kind = kind,
             role = role,
-            project = store__chr1(project),
+            project = state__chr1(project),
             relative_path = rel_path,
-            checksum = store__chr1(checksum),
+            checksum = state__chr1(checksum),
             checksum_type = checksum_type,
             size = as.numeric(size),
             status = status,
-            query_id = store__chr1(query_id),
-            file_key = store__chr1(file_key),
-            dict_id = store__chr1(dict_id),
-            source_url = store__chr1(source_url),
-            source_repo = store__chr1(source_repo),
-            source_tag = store__chr1(source_tag),
-            source_commit = store__chr1(source_commit),
+            query_id = state__chr1(query_id),
+            file_key = state__chr1(file_key),
+            dict_id = state__chr1(dict_id),
+            source_url = state__chr1(source_url),
+            source_repo = state__chr1(source_repo),
+            source_tag = state__chr1(source_tag),
+            source_commit = state__chr1(source_commit),
             metadata_json = jsonlite::toJSON(
                 metadata,
                 auto_unbox = TRUE,
@@ -799,27 +918,31 @@ store_catalog__add_query <- function(
         )
         query$save(query_file)
 
-        now <- store__now()
-        queries <- private$read_table("esg_query")
-        existing <- queries[queries[["query_id"]] == qid]
+        now <- state__now_utc()
+        existing <- store_catalog__read_in(
+            private$conn,
+            "esg_query",
+            "query_id",
+            qid
+        )
         created_at <- if (nrow(existing)) {
             existing$created_at[[1L]]
         } else {
             now
         }
         tracked <- if (nrow(existing)) {
-            store__flag(existing$tracked[[1L]]) || isTRUE(track)
+            state__flag(existing$tracked[[1L]]) || isTRUE(track)
         } else {
             isTRUE(track)
         }
         if (is.null(label) && nrow(existing)) {
-            label <- store__chr1(existing$label[[1L]])
+            label <- state__chr1(existing$label[[1L]])
             if (is.na(label)) label <- NULL
         }
 
         row <- data.frame(
             query_id = query_id,
-            label = store__chr1(label),
+            label = state__chr1(label),
             index_node = payload$index_node,
             query_file = store_rel_path(query_file, private$store_path),
             parameter_json = payload$parameter_json,
@@ -864,13 +987,18 @@ store_catalog__tag_query <- function(
     private$with_store_lock({
         store_catalog__get_query_row(private, query_id)
         if (isTRUE(replace)) {
-            private$delete_by_key("esg_query_tag", "query_id", query_id)
+            store_catalog__delete_in(
+                private$conn,
+                "esg_query_tag",
+                "query_id",
+                query_id
+            )
         }
-        now <- store__now()
+        now <- state__now_utc()
         rows <- data.frame(
             tag_id = vapply(
                 tag,
-                function(value) store__hash(query_id, value),
+                function(value) state__hash(query_id, value),
                 character(1L)
             ),
             query_id = query_id,
@@ -908,10 +1036,15 @@ store_catalog__query_tags <- function(self, private, query_id = NULL) {
         unique = TRUE,
         null.ok = TRUE
     )
-    tags <- private$read_table("esg_query_tag")
-    if (!is.null(query_id) && nrow(tags)) {
-        wanted_query_id <- query_id
-        tags <- tags[tags[["query_id"]] %in% wanted_query_id]
+    tags <- if (is.null(query_id)) {
+        private$read_table("esg_query_tag")
+    } else {
+        store_catalog__read_in(
+            private$conn,
+            "esg_query_tag",
+            "query_id",
+            query_id
+        )
     }
     tags[]
 }
@@ -933,9 +1066,9 @@ store_catalog__require_query <- function(
     private$with_store_lock({
         store_catalog__get_query_row(private, query_id)
         store_catalog__get_query_row(private, parent_query_id)
-        now <- store__now()
+        now <- state__now_utc()
         row <- data.frame(
-            dependency_id = store__hash(query_id, parent_query_id),
+            dependency_id = state__hash(query_id, parent_query_id),
             query_id = query_id,
             parent_query_id = parent_query_id,
             created_at = now,
@@ -1012,10 +1145,14 @@ store_catalog__query_graph <- function(
 store_catalog__queries <- function(self, private, tracked = NULL) {
     private$check_open()
     checkmate::assert_flag(tracked, null.ok = TRUE)
-    queries <- private$read_table("esg_query")
-    if (!is.null(tracked) && nrow(queries)) {
-        want_tracked <- isTRUE(tracked)
-        queries <- queries[as.logical(queries[["tracked"]]) == want_tracked]
+    queries <- if (is.null(tracked)) {
+        private$read_table("esg_query")
+    } else {
+        store_catalog__read_where(
+            private$conn,
+            "esg_query",
+            list(tracked = isTRUE(tracked))
+        )
     }
     queries[]
 }
@@ -1034,17 +1171,21 @@ store_catalog__query_files <- function(self, private, query_id, status = NULL) {
     store_catalog__get_query_row(private, query_id)
 
     qid <- query_id
-    links <- private$read_table("esg_query_file")
-    links <- links[links[["query_id"]] == qid]
-    if (!is.null(status) && nrow(links)) {
-        wanted_status <- status
-        links <- links[links[["status"]] %in% wanted_status]
-    }
+    links <- store_catalog__read_where(
+        private$conn,
+        "esg_query_file",
+        list(query_id = qid, status = status)
+    )
     if (!nrow(links)) {
         return(data.table::data.table())
     }
 
-    files <- private$read_table("esg_file")
+    files <- store_catalog__read_in(
+        private$conn,
+        "esg_file",
+        "file_key",
+        links$file_key
+    )
     out <- merge(
         links,
         files,
@@ -1299,8 +1440,18 @@ store_catalog__query_status <- function(
         return(data.table::data.table())
     }
 
-    links <- private$read_table("esg_query_file")
-    files <- private$read_table("esg_file")
+    links <- store_catalog__read_in(
+        private$conn,
+        "esg_query_file",
+        "query_id",
+        queries$query_id
+    )
+    files <- store_catalog__read_in(
+        private$conn,
+        "esg_file",
+        "file_key",
+        links$file_key
+    )
     # A failed manifest read is not evidence that there are no tasks.
     tasks <- data.table::as.data.table(downloader$tasks())
     store_catalog__summarise_query_status(private, queries, links, files, tasks)
@@ -1323,10 +1474,15 @@ store_catalog__query_updates <- function(
         null.ok = TRUE
     )
     checkmate::assert_flag(latest)
-    updates <- private$read_table("esg_query_update")
-    if (!is.null(query_id) && nrow(updates)) {
-        wanted_query_id <- query_id
-        updates <- updates[updates[["query_id"]] %in% wanted_query_id]
+    updates <- if (is.null(query_id)) {
+        private$read_table("esg_query_update")
+    } else {
+        store_catalog__read_in(
+            private$conn,
+            "esg_query_update",
+            "query_id",
+            query_id
+        )
     }
     if (isTRUE(latest) && nrow(updates)) {
         data.table::setorderv(
@@ -1373,21 +1529,15 @@ store_catalog__query_changes <- function(
         c("new", "current", "stale", "changed"),
         empty.ok = TRUE
     )
-    changes <- private$read_table("esg_query_update_file")
-    if (!is.null(update_id) && nrow(changes)) {
-        wanted_update_id <- update_id
-        changes <- changes[changes[["update_id"]] %in% wanted_update_id]
-    }
-    if (!is.null(query_id) && nrow(changes)) {
-        wanted_query_id <- query_id
-        changes <- changes[changes[["query_id"]] %in% wanted_query_id]
-    }
-    if (!is.null(change_type) && nrow(changes)) {
-        wanted_change_type <- change_type
-        changes <- changes[
-            changes[["change_type"]] %in% wanted_change_type
-        ]
-    }
+    changes <- store_catalog__read_where(
+        private$conn,
+        "esg_query_update_file",
+        list(
+            update_id = update_id,
+            query_id = query_id,
+            change_type = change_type
+        )
+    )
     changes[]
 }
 # }}}
@@ -1505,45 +1655,46 @@ store_catalog__workflow_status <- function(
         )
     }
 
-    plans <- private$read_table("extraction_plan")
+    plans <- store_catalog__read_in(
+        private$conn,
+        "extraction_plan",
+        "query_id",
+        status$query_id
+    )
     if (nrow(plans)) {
-        plan_idx <- plans[["query_id"]] %iin% status$query_id
-        if (length(plan_idx)) {
-            plan_counts <- collapse::fcountv(
-                collapse::ss(
-                    plans,
-                    plan_idx,
-                    c("query_id", "status"),
-                    check = FALSE
-                ),
-                name = "N",
-                sort = FALSE
-            )
-            plan_wide <- data.table::as.data.table(collapse::pivot(
-                plan_counts,
-                ids = "query_id",
-                values = "N",
-                names = "status",
-                how = "wider",
-                fill = 0L,
-                sort = "names"
-            ))
-            plan_status_cols <- setdiff(names(plan_wide), "query_id")
-            data.table::setnames(
-                plan_wide,
-                plan_status_cols,
-                paste0("extract_", plan_status_cols)
-            )
-            status <- collapse::join(
-                status,
-                plan_wide,
-                on = "query_id",
-                how = "left",
-                multiple = FALSE,
-                sort = FALSE,
-                verbose = 0L
-            )
-        }
+        plan_counts <- collapse::fcountv(
+            collapse::ss(
+                plans,
+                j = c("query_id", "status"),
+                check = FALSE
+            ),
+            name = "N",
+            sort = FALSE
+        )
+        plan_wide <- data.table::as.data.table(collapse::pivot(
+            plan_counts,
+            ids = "query_id",
+            values = "N",
+            names = "status",
+            how = "wider",
+            fill = 0L,
+            sort = "names"
+        ))
+        plan_status_cols <- setdiff(names(plan_wide), "query_id")
+        data.table::setnames(
+            plan_wide,
+            plan_status_cols,
+            paste0("extract_", plan_status_cols)
+        )
+        status <- collapse::join(
+            status,
+            plan_wide,
+            on = "query_id",
+            how = "left",
+            multiple = FALSE,
+            sort = FALSE,
+            verbose = 0L
+        )
     }
     status[]
 }
@@ -1655,15 +1806,36 @@ store_catalog__remove_query <- function(
             extra_where = "kind = 'query'"
         )
 
-        private$delete_by_key("esg_query_file", "query_id", query_id)
-        private$delete_by_key("esg_query_tag", "query_id", query_id)
-        private$delete_by_key("esg_query_dependency", "query_id", query_id)
-        private$delete_by_key(
+        store_catalog__delete_in(
+            private$conn,
+            "esg_query_file",
+            "query_id",
+            query_id
+        )
+        store_catalog__delete_in(
+            private$conn,
+            "esg_query_tag",
+            "query_id",
+            query_id
+        )
+        store_catalog__delete_in(
+            private$conn,
+            "esg_query_dependency",
+            "query_id",
+            query_id
+        )
+        store_catalog__delete_in(
+            private$conn,
             "esg_query_dependency",
             "parent_query_id",
             query_id
         )
-        private$delete_by_key("esg_query", "query_id", query_id)
+        store_catalog__delete_in(
+            private$conn,
+            "esg_query",
+            "query_id",
+            query_id
+        )
         if (nrow(query_artifacts)) {
             paths <- vapply(
                 query_artifacts$relative_path,
@@ -1676,7 +1848,8 @@ store_catalog__remove_query <- function(
                 recursive = FALSE,
                 force = TRUE
             )
-            private$delete_by_key(
+            store_catalog__delete_in(
+                private$conn,
                 "artifact",
                 "artifact_id",
                 query_artifacts$artifact_id
@@ -1787,7 +1960,7 @@ store_catalog__add_files <- function(self, private, files, label = NULL) {
         dt <- store__file_table(files)
         files_node <- query_result__index_node(files)
         files_param <- query_result__parameter(files)
-        query_id <- store__hash(
+        query_id <- state__hash(
             result_type,
             files_node,
             jsonlite::toJSON(
@@ -1820,30 +1993,30 @@ store_catalog__add_files <- function(self, private, files, label = NULL) {
         time_filter <- files$time_filter
         query_run <- data.frame(
             query_id = query_id,
-            label = store__chr1(label),
+            label = state__chr1(label),
             result_type = result_type,
             query_file = store_rel_path(query_file, private$store_path),
             index_node = files_node,
-            time_filter_start = store__time1(store__pluck(
+            time_filter_start = store__time1(state__pluck(
                 time_filter,
                 "start"
             )),
-            time_filter_stop = store__time1(store__pluck(
+            time_filter_stop = store__time1(state__pluck(
                 time_filter,
                 "stop"
             )),
-            time_filter_method = store__chr1(store__pluck(
+            time_filter_method = state__chr1(state__pluck(
                 time_filter,
                 "method"
             )),
-            created_at = store__now(),
+            created_at = state__now_utc(),
             package_version = as.character(utils::packageVersion("epwshiftr")),
             stringsAsFactors = FALSE
         )
         private$replace_rows("query_run", query_run, "query_id")
 
         if (nrow(dt)) {
-            now <- store__now()
+            now <- state__now_utc()
             file_rows <- store_catalog__file_rows(private, dt, now)
             private$replace_rows(
                 "esg_file",
@@ -1875,7 +2048,7 @@ store_catalog__query_payload <- function(query) {
         digits = 6
     )
     list(
-        query_id = store__hash(
+        query_id = state__hash(
             "EsgQuery",
             state$index_node,
             parameter_json
@@ -1894,7 +2067,7 @@ store_catalog__set_query_tracked <- function(self, private, query_id, tracked) {
     row <- store_catalog__get_query_row(private, query_id)
     private$with_store_lock({
         row$tracked <- isTRUE(tracked)
-        row$updated_at <- store__now()
+        row$updated_at <- state__now_utc()
         private$replace_rows(
             "esg_query",
             as.data.frame(row),
@@ -1925,13 +2098,18 @@ store_catalog__delete_query_links <- function(
     )
     private$with_store_lock({
         store_catalog__get_query_row(private, query_id)
-        rows <- private$read_table(table)
-        remove <- rows[rows[["query_id"]] == query_id]
-        if (!is.null(values) && nrow(remove)) {
-            remove <- remove[remove[[filter_col]] %in% values]
+        filters <- list(query_id = query_id)
+        if (!is.null(values)) {
+            filters[[filter_col]] <- values
         }
+        remove <- store_catalog__read_where(private$conn, table, filters)
         if (nrow(remove)) {
-            private$delete_by_key(table, id_col, remove[[id_col]])
+            store_catalog__delete_in(
+                private$conn,
+                table,
+                id_col,
+                remove[[id_col]]
+            )
         }
     })
     invisible(NULL)
@@ -1944,21 +2122,11 @@ store_catalog__select_query_rows <- function(
     query_id = NULL,
     tracked = NULL
 ) {
-    queries <- private$read_table("esg_query")
-    if (!nrow(queries)) {
-        return(queries[])
-    }
-    if (!is.null(query_id) && !length(query_id)) {
-        return(queries[0])
-    }
-    if (!is.null(query_id)) {
-        qids <- query_id
-        queries <- queries[queries[["query_id"]] %in% qids]
-    }
-    if (!is.null(tracked) && nrow(queries)) {
-        want_tracked <- isTRUE(tracked)
-        queries <- queries[as.logical(queries[["tracked"]]) == want_tracked]
-    }
+    filters <- list(
+        query_id = query_id,
+        tracked = if (!is.null(tracked)) isTRUE(tracked) else NULL
+    )
+    queries <- store_catalog__read_where(private$conn, "esg_query", filters)
     queries[]
 }
 # }}}
@@ -1972,9 +2140,12 @@ store_catalog__resolve_query_selection <- function(
 ) {
     ids <- query_id
     if (is.null(ids) && !is.null(tag)) {
-        wanted_tag <- tag
-        tags <- private$read_table("esg_query_tag")
-        tags <- tags[tags[["tag"]] %in% wanted_tag]
+        tags <- store_catalog__read_in(
+            private$conn,
+            "esg_query_tag",
+            "tag",
+            tag
+        )
         ids <- unique(tags$query_id)
     }
     if (isTRUE(children) && !is.null(ids) && length(ids)) {
@@ -2163,12 +2334,12 @@ store_catalog__summarise_query_status <- function(
 
     v_label <- vapply(
         seq_len(n_queries),
-        function(i) store__chr1(q_labels[[i]]),
+        function(i) state__chr1(q_labels[[i]]),
         character(1L)
     )
     v_tracked <- vapply(
         seq_len(n_queries),
-        function(i) store__flag(q_tracked[[i]]),
+        function(i) state__flag(q_tracked[[i]]),
         logical(1L)
     )
     v_file_total <- integer(n_queries)
@@ -2291,11 +2462,11 @@ store_catalog__workflow_downloads <- function(private, query_id, downloader) {
     if (!nrow(tasks)) {
         return(tasks)
     }
-    links <- private$read_table("esg_query_file")
-    links <- collapse::ss(
-        links,
-        links[["query_id"]] %iin% query_id,
-        check = FALSE
+    links <- store_catalog__read_in(
+        private$conn,
+        "esg_query_file",
+        "query_id",
+        query_id
     )
     if (!nrow(links) || !"file_key" %in% names(tasks)) {
         return(tasks[0])
@@ -2371,7 +2542,7 @@ store_catalog__prepare_query_update <- function(
     )
     file_rows <- store_catalog__file_rows(private, dt, now)
     update_id <- if (isTRUE(preview)) {
-        store__hash(
+        state__hash(
             "preview",
             query_id,
             now,
@@ -2379,7 +2550,7 @@ store_catalog__prepare_query_update <- function(
             stats::runif(1L)
         )
     } else {
-        store__hash(query_id, now, nrow(file_rows), stats::runif(1L))
+        state__hash(query_id, now, nrow(file_rows), stats::runif(1L))
     }
     changes <- store_catalog__query_update_changes(
         update_id,
@@ -2407,7 +2578,7 @@ store_catalog__update_query_files <- function(
     all = TRUE,
     limit = FALSE
 ) {
-    now <- store__now()
+    now <- state__now_utc()
     prepared <- store_catalog__prepare_query_update(
         private,
         query_id,
@@ -2486,7 +2657,7 @@ store_catalog__update_query_files <- function(
 
 # store_catalog__preview_query_update {{{
 store_catalog__preview_query_update <- function(private, row, files) {
-    now <- store__now()
+    now <- state__now_utc()
     query_id <- row$query_id[[1L]]
     prepared <- store_catalog__prepare_query_update(
         private,
@@ -2523,7 +2694,7 @@ store_catalog__query_update_preview_summary <- function(row, changes) {
     active <- changes[changes[["current_status"]] == "current"]
     data.table::data.table(
         query_id = row$query_id[[1L]],
-        label = store__chr1(row$label[[1L]]),
+        label = state__chr1(row$label[[1L]]),
         file_total = as.integer(nrow(changes)),
         current_count = count_type("current"),
         new_count = count_type("new"),
@@ -2616,7 +2787,7 @@ store_catalog__query_update_changes <- function(
         }
         raw <- tbl[[col]][idx[ok]]
         vals <- if (is.list(raw)) {
-            vapply(raw, store__chr1, character(1L))
+            vapply(raw, state__chr1, character(1L))
         } else {
             v <- as.character(raw)
             v[is.na(v)] <- NA_character_
@@ -2667,7 +2838,7 @@ store_catalog__query_update_changes <- function(
 
     update_file_id <- vapply(
         keys,
-        function(k) store__hash(update_id, k),
+        function(k) state__hash(update_id, k),
         character(1L),
         USE.NAMES = FALSE
     )
@@ -2678,14 +2849,14 @@ store_catalog__query_update_changes <- function(
         if ("deprecated" %in% names(file_rows)) {
             dep_flag[has_current] <- vapply(
                 file_rows$deprecated[cf_idx[has_current]],
-                store__flag,
+                state__flag,
                 logical(1L)
             )
         }
         if ("retracted" %in% names(file_rows)) {
             ret_flag[has_current] <- vapply(
                 file_rows$retracted[cf_idx[has_current]],
-                store__flag,
+                state__flag,
                 logical(1L)
             )
         }
@@ -2793,9 +2964,12 @@ store_catalog__set_query_update_session <- function(
     ) {
         return(invisible(NULL))
     }
-    updates <- private$read_table("esg_query_update")
-    wanted_update_id <- update_id
-    row <- updates[updates[["update_id"]] == wanted_update_id]
+    row <- store_catalog__read_in(
+        private$conn,
+        "esg_query_update",
+        "update_id",
+        update_id
+    )
     if (!nrow(row)) {
         return(invisible(NULL))
     }
@@ -2989,7 +3163,7 @@ store_catalog__sync_query_file_links <- function(
     rows <- data.table::data.table(
         link_id = vapply(
             current_keys,
-            function(file_key) store__hash(qid, file_key),
+            function(file_key) state__hash(qid, file_key),
             character(1L)
         ),
         query_id = qid,
@@ -3031,7 +3205,7 @@ store_catalog__sync_file_catalog <- function(private, query_id, file_rows) {
     if (!nrow(active)) {
         return(invisible(NULL))
     }
-    now <- store__now()
+    now <- state__now_utc()
     catalog <- data.frame(
         file_key = active$file_key,
         query_id = query_id,
@@ -3097,18 +3271,19 @@ store_catalog__orphaned_files <- function(private) {
     }
     orphans <- collapse::ss(files, orphan_idx, check = FALSE)
 
-    catalog <- private$read_table("file_catalog")
-    artifacts <- private$read_table("artifact")
-    catalog <- collapse::ss(
-        catalog,
-        catalog[["file_key"]] %iin% orphans$file_key,
-        check = FALSE
+    catalog <- store_catalog__read_in(
+        private$conn,
+        "file_catalog",
+        "file_key",
+        orphans$file_key
     )
-    art_idx <- intersect(
-        artifacts[["file_key"]] %iin% orphans$file_key,
-        collapse::whichv(artifacts[["kind"]], "netcdf")
+    artifacts <- store_catalog__read_in(
+        private$conn,
+        "artifact",
+        "file_key",
+        orphans$file_key,
+        extra_where = "kind = 'netcdf'"
     )
-    artifacts <- collapse::ss(artifacts, art_idx, check = FALSE)
     artifacts <- collapse::ss(
         artifacts,
         collapse::whichv(collapse::fduplicated(artifacts$file_key), FALSE),
@@ -3253,13 +3428,23 @@ store_catalog__remove_file_records <- function(
     }
 
     if (nrow(linked) && isTRUE(force)) {
-        private$delete_by_key("esg_query_file", "file_key", keys)
+        store_catalog__delete_in(
+            private$conn,
+            "esg_query_file",
+            "file_key",
+            keys
+        )
     }
     if (nrow(artifacts)) {
-        private$delete_by_key("artifact", "artifact_id", artifacts$artifact_id)
+        store_catalog__delete_in(
+            private$conn,
+            "artifact",
+            "artifact_id",
+            artifacts$artifact_id
+        )
     }
-    private$delete_by_key("file_catalog", "file_key", keys)
-    private$delete_by_key("esg_file", "file_key", keys)
+    store_catalog__delete_in(private$conn, "file_catalog", "file_key", keys)
+    store_catalog__delete_in(private$conn, "esg_file", "file_key", keys)
 
     removed_cnt <- if (nrow(linked)) {
         tabulate(
@@ -3293,169 +3478,6 @@ store_catalog__resolve_conn <- function(store_or_conn) {
 }
 # }}}
 
-# Central registry of additive OPeNDAP subset catalog table schemas.
-# Kept separate from store_catalog__init_schema() so base EsgStore$new()
-# manifests retain only the 30 core tables until subset workflows open them.
-# store_catalog__subset_definitions {{{
-store_catalog__subset_definitions <- function() {
-    list(
-        subset_content = paste(
-            "source_key VARCHAR, version VARCHAR, checksum_type VARCHAR,",
-            "checksum VARCHAR, size VARCHAR"
-        ),
-        subset_directory = paste(
-            "request_id VARCHAR PRIMARY KEY, source_count INTEGER,",
-            "source_num_found INTEGER, directory_complete BOOLEAN"
-        ),
-        subset_demands = paste(
-            "demand_id VARCHAR PRIMARY KEY, source_key VARCHAR, lon DOUBLE,",
-            "lat DOUBLE, time_start VARCHAR, time_stop VARCHAR,",
-            "receipt_path VARCHAR, receipt_sha256 VARCHAR"
-        ),
-        subset_controls = paste(
-            "source_key VARCHAR PRIMARY KEY, client VARCHAR,",
-            "replica_cooldown DOUBLE, observed_at DOUBLE"
-        ),
-        subset_metadata = paste(
-            "source_key VARCHAR, contract VARCHAR, metadata_path VARCHAR,",
-            "metadata_sha256 VARCHAR, observed_at DOUBLE,",
-            "open_seconds DOUBLE, metadata_seconds DOUBLE"
-        ),
-        subset_jobs = paste(
-            "source_key VARCHAR PRIMARY KEY, signature VARCHAR,",
-            "status VARCHAR, error VARCHAR, contract VARCHAR,",
-            "expected_blocks VARCHAR"
-        ),
-        subset_blocks = paste(
-            "block_id VARCHAR PRIMARY KEY, source_key VARCHAR,",
-            "contract VARCHAR, ind_lat INTEGER, ind_lon INTEGER,",
-            "lat_count INTEGER, lon_count INTEGER, time_start_index INTEGER,",
-            "time_count INTEGER, path VARCHAR, sha256 VARCHAR,",
-            "metadata_path VARCHAR, metadata_sha256 VARCHAR, url VARCHAR,",
-            "data_node VARCHAR, observed_at DOUBLE"
-        ),
-        subset_attempts = paste(
-            "source_key VARCHAR, url VARCHAR, data_node VARCHAR,",
-            "client VARCHAR, observed_at DOUBLE, open_seconds DOUBLE,",
-            "elapsed_seconds DOUBLE, native_values DOUBLE, success BOOLEAN,",
-            "error VARCHAR, error_kind VARCHAR"
-        ),
-        subset_links = paste(
-            "request_id VARCHAR, case_id VARCHAR, source_key VARCHAR,",
-            "site_id VARCHAR, lon DOUBLE, lat DOUBLE, time_start VARCHAR,",
-            "time_stop VARCHAR"
-        ),
-        subset_candidates = paste(
-            "candidate_id VARCHAR, source_key VARCHAR, url VARCHAR,",
-            "data_node VARCHAR, priority INTEGER, variable_id VARCHAR,",
-            "version VARCHAR"
-        ),
-        subset_neighborhoods = paste(
-            "source_key VARCHAR, target_lon DOUBLE, target_lat DOUBLE,",
-            "ind_lat INTEGER, ind_lon INTEGER, grid_lat DOUBLE,",
-            "grid_lon DOUBLE, role VARCHAR"
-        ),
-        subset_verified_replicas = paste(
-            "source_key VARCHAR, url VARCHAR, logical_version VARCHAR,",
-            "physical_version VARCHAR, tracking_id VARCHAR,",
-            "checksum VARCHAR, size VARCHAR, receipt_sha256 VARCHAR"
-        ),
-        subset_runs = paste(
-            "run_id VARCHAR PRIMARY KEY, observed_at DOUBLE,",
-            "files_path VARCHAR, files_sha256 VARCHAR,",
-            "requests_path VARCHAR, requests_sha256 VARCHAR,",
-            "config_json VARCHAR, status VARCHAR,",
-            "complete BOOLEAN, directory_complete BOOLEAN"
-        ),
-        subset_schema = "version INTEGER"
-    )
-}
-# }}}
-
-# Ensure a single declared subset_* table exists on a connection or store.
-# store_catalog__ensure_subset_table {{{
-store_catalog__ensure_subset_table <- function(store_or_conn, table) {
-    checkmate::assert_string(table, min.chars = 1L)
-    conn <- store_catalog__resolve_conn(store_or_conn)
-    if (identical(table, "subset_invalid_blocks")) {
-        store_catalog__ensure_subset_table(conn, "subset_blocks")
-        if (!"subset_invalid_blocks" %in% ddb_list_tables(conn)) {
-            ddb_exec(
-                conn,
-                "CREATE TABLE IF NOT EXISTS subset_invalid_blocks AS SELECT *, CAST(NULL AS DOUBLE) AS invalidated_at FROM subset_blocks WHERE FALSE"
-            )
-        }
-        return(invisible(NULL))
-    }
-
-    defs <- store_catalog__subset_definitions()
-    if (!table %in% names(defs)) {
-        cli::cli_abort("Unknown subset catalog table: {.val {table}}.")
-    }
-    if (!table %in% ddb_list_tables(conn)) {
-        ddb_exec(
-            conn,
-            sprintf(
-                "CREATE TABLE IF NOT EXISTS %s (%s)",
-                ddb_ident(conn, table),
-                defs[[table]]
-            )
-        )
-    }
-    invisible(NULL)
-}
-# }}}
-
-# Initialize all additive subset_* tables and schema version 1L on demand.
-# store_catalog__init_subset_schema {{{
-store_catalog__init_subset_schema <- function(store_or_conn) {
-    store <- if (inherits(store_or_conn, "EsgStore")) store_or_conn else NULL
-    conn <- store_catalog__resolve_conn(store_or_conn)
-    existing_tables <- ddb_list_tables(conn)
-    # Validate any existing manifest version before queuing or flushing DDL so
-    # an unsupported manifest fails cleanly without creating missing tables.
-    version <- integer()
-    if ("subset_schema" %in% existing_tables) {
-        version <- ddb_query(conn, "SELECT version FROM subset_schema")$version
-        if (length(version) && !identical(as.integer(version), 1L)) {
-            if (!is.null(store)) {
-                store$close()
-            }
-            stop("Unsupported raw subset manifest schema.", call. = FALSE)
-        }
-    }
-
-    schema <- store_catalog__schema_executor(conn, existing_tables)
-    exec <- schema$exec
-    defs <- store_catalog__subset_definitions()
-    for (table in names(defs)) {
-        exec(sprintf(
-            "CREATE TABLE IF NOT EXISTS %s (%s)",
-            table,
-            defs[[table]]
-        ))
-    }
-    store_catalog__add_columns(
-        exec,
-        list(
-            subset_attempts = "error_kind VARCHAR",
-            subset_jobs = "expected_blocks VARCHAR"
-        )
-    )
-    if (!"subset_invalid_blocks" %in% existing_tables) {
-        exec(
-            "CREATE TABLE IF NOT EXISTS subset_invalid_blocks AS SELECT *, CAST(NULL AS DOUBLE) AS invalidated_at FROM subset_blocks WHERE FALSE"
-        )
-    }
-    schema$flush()
-
-    if (!length(version)) {
-        ddb_exec(conn, "INSERT INTO subset_schema VALUES (1)")
-    }
-    invisible(conn)
-}
-# }}}
-
 # Execute an expression inside a DuckDB transaction when active is TRUE.
 # store_catalog__with_tx {{{
 store_catalog__with_tx <- function(conn, code, active = TRUE) {
@@ -3474,9 +3496,15 @@ store_catalog__with_tx <- function(conn, code, active = TRUE) {
 # }}}
 
 # Delete rows matching a vector of key values from a catalog table.
+# Accepts either an open EsgStore or a valid DuckDB connection.
 # store_catalog__delete_in {{{
 store_catalog__delete_in <- function(conn, table, column, values) {
-    values <- unique(values)
+    checkmate::assert_string(table, min.chars = 1L)
+    checkmate::assert_string(column, min.chars = 1L)
+    if (is.factor(values)) {
+        values <- as.character(values)
+    }
+    values <- collapse::funique(values[!is.na(values)], sort = FALSE)
     n <- length(values)
     if (!n) {
         return(invisible(NULL))
@@ -3500,25 +3528,6 @@ store_catalog__delete_in <- function(conn, table, column, values) {
         )
     }
     invisible(NULL)
-}
-# }}}
-
-# Restrict source-local subset rows in DuckDB before materializing in R.
-# store_catalog__subset_source_rows {{{
-store_catalog__subset_source_rows <- function(conn, table, source_key) {
-    store_catalog__read_in(conn, table, "source_key", source_key)
-}
-# }}}
-
-# Read a subset catalog table, optionally filtered to one or more source_keys.
-# store_catalog__subset_read_table {{{
-store_catalog__subset_read_table <- function(conn, table, source_key = NULL) {
-    conn <- store_catalog__resolve_conn(conn)
-    if (is.null(source_key)) {
-        data.table::as.data.table(ddb_read_table(conn, table))
-    } else {
-        store_catalog__subset_source_rows(conn, table, source_key)
-    }
 }
 # }}}
 

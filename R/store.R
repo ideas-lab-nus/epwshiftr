@@ -99,8 +99,11 @@ store__reset_inspect <- function(path) {
     }
     version <- NA_character_
     if ("store_meta" %in% tables) {
-        meta <- ddb_read_table(conn, "store_meta")
-        row <- meta[meta[["key"]] == "schema_version", , drop = FALSE]
+        row <- store_catalog__read_where(
+            conn,
+            "store_meta",
+            list(key = "schema_version")
+        )
         if (nrow(row)) {
             version <- as.character(row[["value"]][[1L]])
         }
@@ -403,8 +406,11 @@ EsgStore <- R6::R6Class(
             private$check_open()
             checkmate::assert_string(key, min.chars = 1L)
 
-            meta <- ddb_read_table(private$conn, "store_meta")
-            row <- meta[meta$key == key, , drop = FALSE]
+            row <- store_catalog__read_where(
+                private$conn,
+                "store_meta",
+                list(key = key)
+            )
             if (!nrow(row)) {
                 return(default)
             }
@@ -430,8 +436,8 @@ EsgStore <- R6::R6Class(
                     "store_meta",
                     data.frame(
                         key = key,
-                        value = store__chr1(value),
-                        updated_at = store__now(),
+                        value = state__chr1(value),
+                        updated_at = state__now_utc(),
                         stringsAsFactors = FALSE
                     ),
                     "key"
@@ -2002,7 +2008,7 @@ EsgStore <- R6::R6Class(
                 return(invisible(NULL))
             }
 
-            private$delete_by_key(table, key, keys)
+            store_catalog__delete_in(private$conn, table, key, keys)
             ddb_append_table(private$conn, table, rows)
             invisible(NULL)
         },
@@ -2063,39 +2069,6 @@ EsgStore <- R6::R6Class(
                 ddb_append_table(private$conn, table, rows)
             }
 
-            invisible(NULL)
-        },
-        # }}}
-        # delete_by_key {{{
-        delete_by_key = function(table, key, values) {
-            checkmate::assert_string(table)
-            checkmate::assert_string(key)
-            values <- collapse::funique(as.character(values), sort = FALSE)
-            values <- values[!is.na(values)]
-            n <- length(values)
-            if (!n) {
-                return(invisible(NULL))
-            }
-
-            q_table <- ddb_ident(private$conn, table)
-            q_key <- ddb_ident(private$conn, key)
-            chunk_size <- 2000L
-            for (start in seq.int(1L, n, by = chunk_size)) {
-                end <- min(start + chunk_size - 1L, n)
-                q_values <- paste(
-                    ddb_literal(private$conn, values[start:end]),
-                    collapse = ", "
-                )
-                ddb_exec(
-                    private$conn,
-                    sprintf(
-                        "DELETE FROM %s WHERE %s IN (%s)",
-                        q_table,
-                        q_key,
-                        q_values
-                    )
-                )
-            }
             invisible(NULL)
         },
         # }}}
@@ -2359,9 +2332,7 @@ store__append_new_rows <- function(store, table, rows, key) {
 # Delete rows matching a set of key values from a manifest table.
 # store__delete_by_key {{{
 store__delete_by_key <- function(store, table, key, values) {
-    private <- store__private(store)
-    private$check_open()
-    private$delete_by_key(table, key, values)
+    store_catalog__delete_in(store, table, key, values)
 }
 # }}}
 
@@ -2527,7 +2498,7 @@ store__pluck <- function(x, name) {
 
 # store__time1 {{{
 store__time1 <- function(x) {
-    store__time(store__chr1(x))[[1L]]
+    store__time(state__chr1(x))[[1L]]
 }
 # }}}
 
@@ -2576,7 +2547,7 @@ store__col <- function(dt, name, n = nrow(dt)) {
 
     value <- dt[[name]]
     if (is.list(value)) {
-        value <- vapply(value, store__chr1, character(1L))
+        value <- vapply(value, state__chr1, character(1L))
     } else {
         value <- as.character(value)
         value[is.na(value)] <- NA_character_
@@ -2816,7 +2787,7 @@ store__file_keys <- function(dt) {
                     "Cannot create a stable file key because file record {i} has no master ID, tracking ID, checksum, ID, URL, or title."
                 )
             }
-            out[[i]] <- paste0("fallback:", store__hash(pieces))
+            out[[i]] <- paste0("fallback:", state__hash(pieces))
         }
     }
 

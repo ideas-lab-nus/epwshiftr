@@ -24,7 +24,7 @@ store__access_error <- function(
     )
     # Replica selection can make the byte producer differ from the catalogue
     # endpoint. Keep that actual URL alongside the unchanged local read target.
-    source_url <- store__chr1(source_url)
+    source_url <- state__chr1(source_url)
     if (!is.na(source_url)) {
         message <- paste(message, sprintf("HTTP producer: %s", source_url))
     }
@@ -124,7 +124,7 @@ store__extract_cache_path <- function(plan, file) {
     # Cache ownership follows the same descriptor as reader exclusion and HTTP
     # recovery. A version label without publisher proof cannot merge endpoints.
     source <- source_recovery__key(source_recovery__describe(file))
-    key <- store__hash(
+    key <- state__hash(
         "site-extraction-v2",
         source,
         list(
@@ -305,7 +305,7 @@ store__extract_output_path <- function(
 
 # store_extract__partition {{{
 store_extract__partition <- function(x) {
-    x <- store__chr1(x)
+    x <- state__chr1(x)
     if (is.na(x) || !nzchar(x)) {
         return("__missing__")
     }
@@ -414,7 +414,7 @@ store_extract__region_plan_rows <- function(
     time_range,
     method
 ) {
-    now <- store__now()
+    now <- state__now_utc()
     rows <- lapply(seq_len(nrow(sites)), function(site) {
         site_id <- sites$site_id[[site]]
         lon <- sites$lon[[site]]
@@ -423,7 +423,7 @@ store_extract__region_plan_rows <- function(
             plan_id = vapply(
                 seq_len(nrow(plan)),
                 function(i) {
-                    store__hash(
+                    state__hash(
                         query_id,
                         plan$file_key[[i]],
                         site_id,
@@ -761,27 +761,31 @@ store_extract__run <- function(
     }
     private$check_open()
 
-    plans <- data.table::as.data.table(ddb_read_table(
-        private$conn,
-        "extraction_plan"
-    ))
-    if (is.null(plan_id)) {
-        plans <- plans[plans$status %in% status]
+    plans <- if (is.null(plan_id)) {
+        store_catalog__read_in(
+            private$conn,
+            "extraction_plan",
+            "status",
+            status
+        )
     } else {
-        # Keep the requested IDs outside data.table evaluation. Using
-        # `plan_id` on both sides would resolve both names as the table
-        # column and accidentally execute every plan in the store.
-        requested_plan_id <- plan_id
-        plans <- plans[plans$plan_id %in% requested_plan_id]
+        store_catalog__read_in(
+            private$conn,
+            "extraction_plan",
+            "plan_id",
+            plan_id
+        )
     }
     if (!nrow(plans)) {
         return(plans)
     }
 
-    catalog <- data.table::as.data.table(ddb_read_table(
+    catalog <- store_catalog__read_in(
         private$conn,
-        "file_catalog"
-    ))
+        "file_catalog",
+        "file_key",
+        plans$file_key
+    )
     processed <- vector("list", nrow(plans))
     resumed_outputs <- vector("list", nrow(plans))
     file_rows <- match(plans$file_key, catalog$file_key)
@@ -796,7 +800,7 @@ store_extract__run <- function(
             if (is.na(file_rows[[i]])) integer() else file_rows[[i]]
         ]
         scenario <- if (nrow(file)) {
-            store__chr1(file$experiment_id[[1L]])
+            state__chr1(file$experiment_id[[1L]])
         } else {
             "unknown scenario"
         }
@@ -920,7 +924,7 @@ store_extract__run <- function(
                 },
                 details = list(
                     unit_type = "extraction_plan",
-                    scenario = store__chr1(file$experiment_id[[1L]]),
+                    scenario = state__chr1(file$experiment_id[[1L]]),
                     variable = plan$variable_id[[1L]],
                     period = sprintf(
                         "%s/%s",
@@ -959,8 +963,8 @@ store_extract__run <- function(
             next
         }
         file <- catalog[file_rows[[i]]]
-        endpoint <- store__chr1(file$url_opendap)
-        local <- store__chr1(file$local_path)
+        endpoint <- state__chr1(file$url_opendap)
+        local <- state__chr1(file$local_path)
         has_local <- !is.na(local) &&
             nzchar(local) &&
             file.exists(store_abs_path(local, root = private$store_path))
@@ -1062,7 +1066,7 @@ store_extract__run <- function(
             }
             keys <- vapply(
                 files,
-                function(file) store__chr1(file$file_key),
+                function(file) state__chr1(file$file_key),
                 character(1L)
             )
             for (file in files[!duplicated(keys)]) {
@@ -1159,12 +1163,13 @@ store_extract__resume_plan <- function(private, plan) {
     if (!identical(plan$status[[1L]], "done")) {
         return(NULL)
     }
-    results <- data.table::as.data.table(ddb_read_table(
-        private$conn,
-        "extraction_result"
-    ))
     target_plan_id <- plan$plan_id[[1L]]
-    results <- results[results[["plan_id"]] == target_plan_id]
+    results <- store_catalog__read_in(
+        private$conn,
+        "extraction_result",
+        "plan_id",
+        target_plan_id
+    )
     if (!nrow(results)) {
         return(NULL)
     }
@@ -1179,15 +1184,18 @@ store_extract__resume_plan <- function(private, plan) {
     }
     # Check only this requested plan, using the artifact snapshot that
     # committed with its result rather than current catalogue labels.
-    artifacts <- data.table::as.data.table(ddb_read_table(
+    artifacts <- store_catalog__read_in(
         private$conn,
-        "artifact"
-    ))
-    files <- data.table::as.data.table(ddb_read_table(
+        "artifact",
+        "artifact_id",
+        results$artifact_id
+    )
+    file <- store_catalog__read_in(
         private$conn,
-        "file_catalog"
-    ))
-    file <- files[files[["file_key"]] == plan$file_key[[1L]]]
+        "file_catalog",
+        "file_key",
+        plan$file_key[[1L]]
+    )
     context <- paste("plan", target_plan_id, "file", plan$file_key[[1L]])
     if (nrow(file) != 1L) {
         source_recovery__error("insufficient catalogue lineage", context)
@@ -1245,10 +1253,10 @@ store_extract__one <- function(
     if (is.null(resolved) || inherits(resolved, "error")) {
         source <- new.env(parent = emptyenv())
         source$opened <- NULL
-        source$target <- store__chr1(file$url_opendap)
+        source$target <- state__chr1(file$url_opendap)
         source$service <- "OPeNDAP"
         source$remote_error <- resolved
-        local <- store__chr1(file$local_path)
+        local <- state__chr1(file$local_path)
         if (!is.na(local) && nzchar(local)) {
             local <- store_abs_path(local, root = private$store_path)
             if (file.exists(local)) {
@@ -1438,8 +1446,14 @@ store_extract__publish <- function(
     )
     prepared <- force(prepare)
     if (replace_results) {
-        private$delete_by_key("extraction_result", "plan_id", plans$plan_id)
-        private$delete_by_key(
+        store_catalog__delete_in(
+            private$conn,
+            "extraction_result",
+            "plan_id",
+            plans$plan_id
+        )
+        store_catalog__delete_in(
+            private$conn,
             "extraction_grid_source",
             "plan_id",
             plans$plan_id
@@ -1558,7 +1572,7 @@ store_extract__decorate_grid_sources <- function(sources, plan) {
     if (!"grid_elevation_m" %in% names(sources)) {
         data.table::set(sources, j = "grid_elevation_m", value = NA_real_)
     }
-    now <- store__now()
+    now <- state__now_utc()
     data.table::set(sources, j = "plan_id", value = plan$plan_id[[1L]])
     data.table::set(sources, j = "file_key", value = plan$file_key[[1L]])
     data.table::set(sources, j = "query_id", value = plan$query_id[[1L]])
@@ -1568,7 +1582,7 @@ store_extract__decorate_grid_sources <- function(sources, plan) {
     source_row_ids <- vapply(
         seq_len(nrow(sources)),
         function(i) {
-            store__hash(
+            state__hash(
                 sources$plan_id[[i]],
                 sources$file_key[[i]],
                 sources$variable_id[[i]],
@@ -1748,7 +1762,7 @@ store_extract__result_row <- function(
     artifact_id
 ) {
     data.frame(
-        result_id = store__hash(plan$plan_id[[1L]], year, output_path),
+        result_id = state__hash(plan$plan_id[[1L]], year, output_path),
         plan_id = plan$plan_id[[1L]],
         file_key = plan$file_key[[1L]],
         query_id = plan$query_id[[1L]],
@@ -1761,7 +1775,7 @@ store_extract__result_row <- function(
         time_max = max(dt$time),
         lon_actual = dt$lon[[1L]],
         lat_actual = dt$lat[[1L]],
-        completed_at = store__now(),
+        completed_at = state__now_utc(),
         stringsAsFactors = FALSE
     )
 }
@@ -1822,8 +1836,8 @@ store_extract__mark_plan_status <- function(
     if (isTRUE(increment_attempt)) {
         plan$attempt_count <- as.integer(plan$attempt_count) + 1L
     }
-    plan$last_error <- store__chr1(last_error)
-    plan$updated_at <- store__now()
+    plan$last_error <- state__chr1(last_error)
+    plan$updated_at <- state__now_utc()
     private$replace_rows("extraction_plan", plan, "plan_id")
     data.table::as.data.table(plan)
 }
@@ -1900,28 +1914,32 @@ store_extract__coverage <- function(self, private, plan_id = NULL) {
     )
     private$check_open()
 
-    plans <- data.table::as.data.table(ddb_read_table(
-        private$conn,
-        "extraction_plan"
-    ))
-    if (!is.null(plan_id)) {
-        # Avoid data.table's column-name lookup on the RHS; the argument
-        # and the plan table both use the name `plan_id`.
-        target_plan_id <- plan_id
-        plans <- plans[plans[["plan_id"]] %in% target_plan_id]
+    plans <- if (is.null(plan_id)) {
+        private$read_table("extraction_plan")
+    } else {
+        store_catalog__read_in(
+            private$conn,
+            "extraction_plan",
+            "plan_id",
+            plan_id
+        )
     }
     if (!nrow(plans)) {
         return(plans)
     }
 
-    catalog <- data.table::as.data.table(ddb_read_table(
+    catalog <- store_catalog__read_in(
         private$conn,
-        "file_catalog"
-    ))
-    results <- data.table::as.data.table(ddb_read_table(
+        "file_catalog",
+        "file_key",
+        plans$file_key
+    )
+    results <- store_catalog__read_in(
         private$conn,
-        "extraction_result"
-    ))
+        "extraction_result",
+        "plan_id",
+        plans$plan_id
+    )
     agg <- if (nrow(results)) {
         results[,
             list(

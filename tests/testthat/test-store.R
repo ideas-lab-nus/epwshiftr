@@ -4964,7 +4964,8 @@ test_that("store matching, decoration, update diffing, and chunked deletes handl
         0L
     )
 
-    # >2000L delete_by_key chunking
+    # >2000L store_catalog__delete_in chunking via EsgStore (and private$delete_by_key removed)
+    expect_null(priv(s)$delete_by_key)
     conn <- priv(s)$conn
     n <- 2205L
     ids <- sprintf("dk-%04d", seq_len(n))
@@ -4990,10 +4991,137 @@ test_that("store matching, decoration, update diffing, and chunked deletes handl
         stringsAsFactors = FALSE
     )
     priv(s)$append_rows("file_catalog", df)
-    priv(s)$delete_by_key("file_catalog", "file_key", ids)
+    # Chunked read_where (>2000 keys) accepts both EsgStore and conn
+    all_hit <- store_catalog__read_where(
+        s,
+        "file_catalog",
+        list(file_key = ids, query_id = "q-del")
+    )
+    expect_identical(nrow(all_hit), n)
+    store_catalog__delete_in(s, "file_catalog", "file_key", ids)
     expect_identical(
         nrow(ddb_query(conn, "SELECT file_key FROM file_catalog")),
         0L
+    )
+})
+# }}}
+
+# Keyed DuckDB pushdown & Subset Schema Repository {{{
+test_that("store_catalog keyed helpers accept EsgStore or conn and push filters into DuckDB", {
+    s <- EsgStore$new(withr::local_tempdir())
+    on.exit(s$close(), add = TRUE)
+    conn <- store__conn(s)
+
+    s$set_meta("k_one", "v_one")
+    s$set_meta("k_two", "v_two")
+
+    # Both EsgStore and raw conn work across read_in, read_where, delete_in, replace_rows_tx
+    expect_identical(
+        store_catalog__read_where(s, "store_meta", list(key = "k_one"))$value,
+        "v_one"
+    )
+    expect_identical(
+        store_catalog__read_where(
+            conn,
+            "store_meta",
+            "key = 'k_two'"
+        )$value,
+        "v_two"
+    )
+    expect_identical(
+        nrow(store_catalog__read_where(
+            s,
+            "store_meta",
+            list(key = character())
+        )),
+        0L
+    )
+    expect_true(all(
+        c("key", "value", "updated_at") %in%
+            names(store_catalog__read_where(
+                s,
+                "store_meta",
+                list(key = character())
+            ))
+    ))
+
+    # replace_rows_tx accepts EsgStore directly
+    store_catalog__replace_rows_tx(
+        s,
+        list(list(
+            table = "store_meta",
+            column = "key",
+            keys = "k_one",
+            rows = data.frame(
+                key = "k_one",
+                value = "v_updated",
+                updated_at = state__now_utc(),
+                stringsAsFactors = FALSE
+            )
+        ))
+    )
+    expect_identical(s$get_meta("k_one"), "v_updated")
+
+    # Verify get_meta() and catalog_download_plan() avoid full-table ddb_read_table scans
+    full_scans <- character()
+    orig_read_table <- ddb_read_table
+    testthat::local_mocked_bindings(ddb_read_table = function(conn, table) {
+        full_scans <<- c(full_scans, table)
+        orig_read_table(conn, table)
+    })
+    expect_identical(s$get_meta("k_one"), "v_updated")
+    expect_identical(
+        nrow(priv(s)$catalog_download_plan(query_id = "q-none")),
+        0L
+    )
+    expect_identical(full_scans, character())
+
+    # Single Subset Schema Repository drives definitions and import key registry
+    reg <- subset_store__schema_registry()
+    expect_true(all(
+        c(
+            "subset_content",
+            "subset_directory",
+            "subset_demands",
+            "subset_controls",
+            "subset_metadata",
+            "subset_jobs",
+            "subset_blocks",
+            "subset_attempts",
+            "subset_links",
+            "subset_candidates",
+            "subset_neighborhoods",
+            "subset_verified_replicas",
+            "subset_runs",
+            "subset_schema"
+        ) %in%
+            names(reg)
+    ))
+    import_keys <- subset_store__import_table_keys()
+    expect_identical(
+        names(import_keys),
+        c(
+            "subset_content",
+            "subset_candidates",
+            "subset_metadata",
+            "subset_blocks",
+            "subset_demands",
+            "subset_neighborhoods",
+            "subset_links",
+            "subset_attempts",
+            "subset_jobs"
+        )
+    )
+    expect_identical(import_keys$subset_links, c("request_id", "source_key"))
+    expect_identical(import_keys$subset_blocks, "block_id")
+    expect_setequal(
+        subset_store__import_required_tables(),
+        c(
+            "subset_content",
+            "subset_blocks",
+            "subset_demands",
+            "subset_neighborhoods"
+        )
     )
 })
 # }}}
