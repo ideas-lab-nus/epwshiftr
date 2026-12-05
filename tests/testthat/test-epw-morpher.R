@@ -1729,4 +1729,75 @@ test_that("EpwMorpher summary_rows() filters by stat without column shadowing", 
     )
 })
 
+test_that("EpwMorpher$run() fetches plan once instead of twice per case", {
+    fx <- morpher_test__extracted_store(experiments = c("ssp126", "ssp585"))
+    morpher <- epw_morpher_test__from_recipe(
+        store = fx$store,
+        epw = get_cache_epw(),
+        site_id = "SIN",
+        recipe = suppressWarnings(epw_morph_recipe(
+            "original_morphing_absolute"
+        ))
+    )
+    climate <- morpher$summarise_climate(
+        fx$plan$plan_id,
+        epw_morph_periods(`2060s` = 2060L),
+        strict = FALSE
+    )
+    baseline <- morpher$summarise_baseline()
+    plan <- morpher$plan(
+        summary_id = unique(climate$summary_id),
+        baseline_id = unique(baseline$baseline_id),
+        strict = FALSE
+    )
+
+    plan_reads <- 0L
+    orig_get_plan <- morph_store__get_plan
+    local_mocked_bindings(
+        morph_store__get_plan = function(store, morph_id) {
+            plan_reads <<- plan_reads + 1L
+            orig_get_plan(store, morph_id)
+        },
+        .package = "epwshiftr"
+    )
+    results <- morpher$run(plan$morph_id, overwrite = TRUE)
+    expect_identical(nrow(results), 2L)
+    expect_identical(plan_reads, 1L)
+})
+
+test_that("morpher__delete_case_diagnostics() deletes via keyed SQL without full table reads", {
+    store <- EsgStore$new(tempfile("keyed-diag-delete-"))
+    withr::defer(store$close())
+    rows <- data.table::rbindlist(list(
+        morpher__diagnostic(
+            "runtime",
+            "warning",
+            "a",
+            "first",
+            morph_id = "m1",
+            case_id = "c1"
+        ),
+        morpher__diagnostic(
+            "runtime",
+            "warning",
+            "b",
+            "second",
+            morph_id = "m1",
+            case_id = "c2"
+        )
+    ))
+    data.table::set(rows, j = "diagnostic_id", value = c("d1", "d2"))
+    morpher__replace_rows(store, "epw_morph_diagnostic", rows, "diagnostic_id")
+
+    local_mocked_bindings(
+        morpher__read_table = function(...) {
+            stop("morpher__delete_case_diagnostics must not scan the table")
+        },
+        .package = "epwshiftr"
+    )
+    morpher__delete_case_diagnostics(store, "m1", "c1")
+    kept <- store__read_table(store, "epw_morph_diagnostic")
+    expect_identical(kept$diagnostic_id, "d2")
+})
+
 # vim: fdm=marker :
