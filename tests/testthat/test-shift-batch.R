@@ -213,11 +213,11 @@ batch_test__plan_pools <- function(
             site,
             climate = climate,
             periods = periods,
-            methods = methods,
+            transform = methods,
             calibration = calibration,
             dir = dir,
             store = store,
-            dry_run = TRUE,
+            control = shift_control(dry_run = TRUE),
             ui = ui
         ))
     }
@@ -225,11 +225,11 @@ batch_test__plan_pools <- function(
         sites = shift_batch__sites(site),
         climate = climate,
         periods = periods,
-        transforms = shift_batch__transforms(methods = methods),
+        transforms = shift_batch__transforms(transform = methods),
         dir = dir,
         reference = NULL,
         calibration = calibration,
-        control = shift_control(),
+        control = shift_control(dry_run = TRUE),
         ui = ui,
         store = store,
         dry_run = TRUE,
@@ -243,7 +243,7 @@ batch_test__plan_pools <- function(
 # batch_test__discover {{{
 batch_test__discover <- function(
     climate,
-    transforms = shift_batch__transforms(methods = "qdm"),
+    transforms = shift_batch__transforms(transform = "qdm"),
     references = NULL,
     periods = shift_spec__periods_from_years(2050L),
     catalog_reader = NULL,
@@ -266,7 +266,7 @@ batch_test__discover <- function(
 # batch_test__refs {{{
 batch_test__refs <- function(
     transforms,
-    reference = historical_reference(1995:2014),
+    reference = shift_reference(1995:2014),
     calibration = shift_era5(1995:2014)
 ) {
     lapply(
@@ -317,10 +317,10 @@ batch_test__plan_sites <- function(
         sites = sites,
         climate = shift_cmip6(model = 1L, scenarios = c("ssp126", "ssp585")),
         periods = list(mid = 2050:2051),
-        methods = c("original_morphing", "bws_btws"),
+        transform = c("original_morphing", "bws_btws"),
         dir = tempfile("multi-site-output-"),
         store = store,
-        dry_run = TRUE,
+        control = shift_control(dry_run = TRUE),
         ui = shift_ui(progress = "none"),
         ...
     )
@@ -541,7 +541,7 @@ test_that("high-level workflows select common models and retain child plans", {
     plan_batch <- function(
         dir = output,
         calibration = shift_era5(years = 1995:2014),
-        control = shift_control()
+        control = shift_control(dry_run = TRUE)
     ) {
         shift_epw_future(
             sites = shift_site(epw = get_cache_epw()),
@@ -550,12 +550,11 @@ test_that("high-level workflows select common models and retain child plans", {
                 scenarios = c("ssp126", "ssp585")
             ),
             periods = list(`2050` = 2049:2050, `2080` = 2079:2080),
-            methods = c("original_morphing", "bws_btws", "isimip3basd"),
+            transform = c("original_morphing", "bws_btws", "isimip3basd"),
             calibration = calibration,
             control = control,
             dir = dir,
             store = store,
-            dry_run = TRUE,
             ui = shift_ui(progress = "none")
         )
     }
@@ -570,7 +569,7 @@ test_that("high-level workflows select common models and retain child plans", {
         c("Model-A", "Model-B")
     )
     expect_true(all(batch@meta$selected_models$variant_label == "r1i1p1f1"))
-    expect_equal(nrow(shift_cases(batch)), 24L)
+    expect_equal(nrow(shift_inspect(batch, "cases")), 24L)
     expect_true(all(vapply(
         batch@meta$children,
         function(child) S7::S7_inherits(child, ShiftPlan),
@@ -583,7 +582,7 @@ test_that("high-level workflows select common models and retain child plans", {
         file.path(shift_batch__store_root(store), "batches") ==
             dirname(dirname(dirname(manifest$store)))
     ))
-    expect_silent(shift_logs(batch))
+    expect_silent(shift_inspect(batch, "logs"))
     first_discovery_calls <- availability_calls
     expect_gt(first_discovery_calls, 0L)
 
@@ -595,7 +594,9 @@ test_that("high-level workflows select common models and retain child plans", {
 
     # Explicit refresh bypasses the persisted batch selection without changing
     # the scientific batch identity.
-    refreshed <- plan_batch(control = shift_control(refresh = TRUE))
+    refreshed <- plan_batch(
+        control = shift_control(refresh = TRUE, dry_run = TRUE)
+    )
     expect_identical(refreshed@ids$batch_id, batch@ids$batch_id)
     expect_gt(availability_calls, first_discovery_calls)
 
@@ -627,7 +628,7 @@ test_that("direct high-level execution builds the whole batch before running", {
         transform = monthly_transform("epwshiftr"),
         dir = tempfile("direct-batch-output-"),
         store = tempfile("direct-batch-store-"),
-        dry_run = FALSE,
+        control = shift_control(dry_run = FALSE),
         ui = shift_ui(progress = "none")
     )
 
@@ -697,7 +698,7 @@ test_that("batch discovery applies historical coverage per method", {
     )
     references <- list(
         monthly = list(reference = NULL),
-        daily = list(reference = historical_reference(1995:2014))
+        daily = list(reference = shift_reference(1995:2014))
     )
     shift_batch__discover_models(
         shift_cmip6(model = 1L, scenarios = "ssp585"),
@@ -735,7 +736,7 @@ test_that("NULL model selection retains every compatible common model", {
     batch_test__local_availability()
     transforms <- shift_batch__transforms("isimip3basd")
     references <- stats::setNames(
-        list(list(reference = historical_reference(1995:2014))),
+        list(list(reference = shift_reference(1995:2014))),
         names(transforms)
     )
     selection <- shift_batch__discover_models(
@@ -800,10 +801,10 @@ test_that("batch discovery applies period coverage before model counts", {
         sites = shift_site(epw = get_cache_epw()),
         climate = shift_cmip6(model = 2L, scenarios = c("ssp126", "ssp585")),
         periods = list(`2050` = 2041:2060, `2080` = 2071:2090),
-        methods = "bws_btws",
+        transform = "bws_btws",
         dir = tempfile("period-aware-output-"),
         store = tempfile("period-aware-store-"),
-        dry_run = TRUE,
+        control = shift_control(dry_run = TRUE),
         ui = shift_ui(progress = "none")
     )
 
@@ -969,7 +970,7 @@ test_that("File coverage applies the same year kernel to historical reference", 
     covered <- batch_test__period_coverage(
         candidates,
         transform = daily_transform("isimip3basd"),
-        reference = historical_reference(1995:2014),
+        reference = shift_reference(1995:2014),
         catalog_reader = reader
     )
 
@@ -1021,7 +1022,7 @@ test_that("historical File pairing checks all required grids", {
             transform = daily_transform("isimip3basd"),
             variables = names(frequency),
             frequency = frequency,
-            reference = historical_reference(1995:2014),
+            reference = shift_reference(1995:2014),
             catalog_reader = reader
         )
     }
@@ -1044,7 +1045,7 @@ test_that("single-case and batch CMIP6 evidence identify an interior historical 
         index_nodes = "https://example.org"
     )
     periods <- epw_morph_periods(future = 2060L)
-    reference <- historical_reference(1995:2014)
+    reference <- shift_reference(1995:2014)
     observed <- shift_era5(1995:2014)
     site <- shift_site(epw = get_cache_epw())
     plan <- shift_spec__plan(
@@ -1123,10 +1124,10 @@ test_that("single-case and batch CMIP6 evidence identify an interior historical 
         periods = periods,
         transform = transform,
         reference = reference,
-        observed_reference = observed,
+        calibration = observed,
         dir = file.path(root, "outputs"),
         store = file.path(root, "batch"),
-        dry_run = TRUE,
+        control = shift_control(dry_run = TRUE),
         ui = shift_ui(progress = "none")
     ))
     expect_identical(single$resolution$reason, "reference_incomplete")
@@ -1223,7 +1224,8 @@ test_that("batch methods share Dataset discovery while keeping separate pools", 
     expect_length(calls, 1L)
     expect_identical(common@meta$manifest$model, c("B", "B"))
     expect_false(
-        "batch_method_pools_differ" %in% shift_diagnostics(common)$code
+        "batch_method_pools_differ" %in%
+            shift_inspect(common, "diagnostics")$code
     )
     expect_setequal(calls[[1L]]@meta$frequency, c("mon", "day"))
     expect_setequal(calls[[1L]]@meta$experiment, c("historical", "ssp585"))
@@ -1252,17 +1254,20 @@ test_that("batch methods share Dataset discovery while keeping separate pools", 
         c("B", "C")
     )
     expect_true(data.table::is.data.table(batch@meta$discovery$selection))
-    expect_true("batch_method_pools_differ" %in% shift_diagnostics(batch)$code)
+    expect_true(
+        "batch_method_pools_differ" %in%
+            shift_inspect(batch, "diagnostics")$code
+    )
     expect_false(
         "batch_method_pools_differ" %in%
-            shift_diagnostics(batch, severity = "error")$code
+            shift_inspect(batch, "diagnostics", severity = "error")$code
     )
     expect_identical(catalog, original)
     expect_false(identical(common@ids$batch_id, batch@ids$batch_id))
 
     # Receipt restoration and repeat planning reuse exactly the selected matrix.
     calls_before <- length(calls)
-    restored <- shift_batch_get(batch@ids$batch_id, store = store)
+    restored <- shift_get(batch@ids$batch_id, store = store)
     repeated <- batch_test__plan_pools(
         FALSE,
         store = store,
@@ -1276,7 +1281,8 @@ test_that("batch methods share Dataset discovery while keeping separate pools", 
     )
     expect_identical(length(calls), calls_before)
     expect_true(
-        "batch_method_pools_differ" %in% shift_diagnostics(restored)$code
+        "batch_method_pools_differ" %in%
+            shift_inspect(restored, "diagnostics")$code
     )
 })
 
@@ -1737,17 +1743,17 @@ test_that("public and batch discovery apply the same Dataset filter precedence",
     original <- filters
     node <- "https://example.org/esg-search"
     availability__run(
-        methods = "qdm",
+        transform = "qdm",
         scenarios = "ssp585",
-        source = "B",
+        model = "B",
         member = "r1i1p1f1",
         grid = "gn",
         data_node = "data.example",
-        index_node = node,
+        index_nodes = node,
         filters = filters,
         catalog_reader = reader
     )
-    transforms <- shift_batch__transforms(methods = "qdm")
+    transforms <- shift_batch__transforms(transform = "qdm")
     references <- batch_test__refs(transforms)
     batch_test__discover(
         shift_cmip6(
@@ -1931,9 +1937,12 @@ test_that("unused optional history cannot constrain batch Dataset matching", {
         expect_true(public$selected)
         for (reference in list(
             NULL,
-            shift_reference_from_plan(
-                "local-plan",
-                data.table::data.table(period = "reference", year = 1995L)
+            shift_reference(
+                plan_id = "local-plan",
+                periods = data.table::data.table(
+                    period = "reference",
+                    year = 1995L
+                )
             )
         )) {
             references <- stats::setNames(
@@ -2068,9 +2077,9 @@ test_that("File coverage reuse respects identity and protects cached evidence", 
     cache <- new.env(parent = emptyenv())
     request <- shift_request(
         project = "CMIP6",
-        source = "A",
-        experiment = "ssp245",
-        variant = "r1i1p1f1",
+        model = "A",
+        scenarios = "ssp245",
+        member = "r1i1p1f1",
         variables = "tas",
         frequency = "day",
         options = list(index_node = "https://example.org")
@@ -2151,10 +2160,11 @@ test_that("shared prefetch failure persists as a blocked batch", {
         shift_batch_execution__resume(batch),
         "source connection closed"
     )
-    restored <- shift_batch_get(batch@ids$batch_id, root)
+    restored <- shift_get(batch@ids$batch_id, root)
     expect_identical(shift_status(restored), "blocked")
     expect_true(
-        "batch_shared_read_failed" %in% shift_diagnostics(restored)$code
+        "batch_shared_read_failed" %in%
+            shift_inspect(restored, "diagnostics")$code
     )
     expect_length(restored@meta$shared_failure_history, 1L)
 })
@@ -2188,8 +2198,11 @@ test_that("multiple sites share discovery and retain distinct durable plans", {
     expect_s3_class(batch@meta$shared_plan$acquisitions, "data.table")
     expect_s3_class(batch@meta$shared_plan$consumers, "data.table")
     expect_s3_class(batch@meta$shared_plan$unmatched, "data.table")
-    expect_equal(nrow(shift_cases(batch)), 8L)
-    expect_identical(unique(shift_cases(batch)$site_id), c("North", "South"))
+    expect_equal(nrow(shift_inspect(batch, "cases")), 8L)
+    expect_identical(
+        unique(shift_inspect(batch, "cases")$site_id),
+        c("North", "South")
+    )
     child_sites <- lapply(batch@meta$children, function(child) child@meta$site)
     expect_equal(child_sites[[1L]]@lon, 126.63)
     expect_equal(child_sites[[1L]]@lat, 45.75)
@@ -2206,7 +2219,7 @@ test_that("multiple sites share discovery and retain distinct durable plans", {
     reordered <- batch_test__plan_sites(sites[2:1], root)
     expect_identical(reordered@ids$batch_id, batch@ids$batch_id)
     expect_identical(calls, 0L)
-    reopened <- shift_batch_get(batch@ids$batch_id, root)
+    reopened <- shift_get(batch@ids$batch_id, root)
     expect_identical(reopened@meta$manifest, reordered@meta$manifest)
     expect_identical(reopened@meta$periods, reordered@meta$periods)
     expect_identical(reopened@meta$climate, reordered@meta$climate)
@@ -2372,11 +2385,11 @@ test_that("multi-site references are resolved for each location", {
         sites = sites,
         climate = shift_cmip6(model = 1L, scenarios = "ssp585"),
         periods = 2050:2051,
-        methods = c("original_morphing", "isimip3basd"),
+        transform = c("original_morphing", "isimip3basd"),
         calibration = shift_era5(1995:2014),
         dir = tempfile(),
         store = tempfile(),
-        dry_run = TRUE,
+        control = shift_control(dry_run = TRUE),
         ui = shift_ui(progress = "none")
     )
     children <- plan@meta$children
@@ -2394,9 +2407,9 @@ test_that("multi-site references are resolved for each location", {
     expect_error(
         batch_test__plan_sites(
             sites,
-            reference = shift_reference_from_plan(
-                "existing-plan",
-                epw_morph_periods(hist = 1995:2014)
+            reference = shift_reference(
+                plan_id = "existing-plan",
+                periods = epw_morph_periods(hist = 1995:2014)
             )
         ),
         "cannot share an extracted reference plan"
@@ -2475,8 +2488,7 @@ test_that("multi-site batches execute locally and reuse each site's outputs", {
         transform = transform,
         dir = tempfile("multi-export-"),
         store = tempfile("multi-store-"),
-        dry_run = TRUE,
-        control = shift_control(strict = FALSE),
+        control = shift_control(strict = FALSE, dry_run = TRUE),
         ui = shift_ui(progress = "none")
     )
     discovery_store <- EsgStore$new(file.path(plan@store_path, "discovery"))
@@ -2557,14 +2569,14 @@ test_that("multi-site batches execute locally and reuse each site's outputs", {
     )
     hashes <- tools::md5sum(output$export_path)
     collected <- length(calls$types)
-    reopened <- shift_batch_get(plan@ids$batch_id, plan@store_path)
+    reopened <- shift_get(plan@ids$batch_id, plan@store_path)
     expect_identical(shift_outputs(reopened)$export_path, output$export_path)
     resumed <- shift_resume(reopened, ui = shift_ui(progress = "none"))
     expect_identical(shift_status(resumed), "completed")
     expect_identical(tools::md5sum(shift_outputs(resumed)$export_path), hashes)
     expect_identical(length(calls$types), collected)
     expect_setequal(shift_summary(resumed)$site_id, c("A", "B"))
-    run_future <- function(control, dry_run = TRUE) {
+    run_future <- function(control) {
         shift_epw_future(
             sites,
             plan@meta$climate,
@@ -2573,15 +2585,14 @@ test_that("multi-site batches execute locally and reuse each site's outputs", {
             dir = plan@meta$output_dir,
             store = dirname(dirname(plan@store_path)),
             control = control,
-            dry_run = dry_run,
             ui = shift_ui("none")
         )
     }
-    restored <- run_future(shift_control(strict = FALSE), dry_run = FALSE)
+    restored <- run_future(shift_control(strict = FALSE, dry_run = FALSE))
     expect_identical(restored@meta$execution$action, c("reused", "reused"))
     for (control in list(
-        shift_control(strict = TRUE),
-        shift_control(strict = FALSE, extraction_method = "idw")
+        shift_control(strict = TRUE, dry_run = TRUE),
+        shift_control(strict = FALSE, extraction_method = "idw", dry_run = TRUE)
     )) {
         changed <- run_future(control)
         expect_false(identical(changed@ids$batch_id, plan@ids$batch_id))
@@ -2628,7 +2639,7 @@ test_that("R and CLI reject invalid method periods before discovery", {
             calibration = shift_era5(1995:2014),
             dir = tempfile(),
             store = root,
-            dry_run = TRUE
+            control = shift_control(dry_run = TRUE)
         ),
         "at least two weather years"
     )

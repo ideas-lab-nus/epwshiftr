@@ -34,14 +34,14 @@ ui_test__plan <- function(table = NULL) {
         transform = monthly_transform("epwshiftr"),
         dir = tempfile("shift-ui-output-"),
         store = tempfile("shift-ui-store-"),
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
 }
 
 test_that("ShiftRequest print shares the ESGF query renderer", {
     req <- shift_request(
         project = "CMIP6",
-        experiment = c("ssp126", "ssp585"),
+        scenarios = c("ssp126", "ssp585"),
         variables = c("tas", "hurs"),
         frequency = "mon",
         filters = list(table_id = "Amon")
@@ -73,7 +73,7 @@ test_that("Shift configuration printers use compact semantic receipts", {
     expect_true(shift_control(refresh = TRUE)@refresh)
     expect_error(shift_control(refresh = NA), "May not be NA")
     ui <- shift_ui()
-    reference <- historical_reference(1995:2014)
+    reference <- shift_reference(1995:2014)
     transform <- monthly_transform("epwshiftr")
     site <- shift_site("SIN", 103.98, 1.37, label = "Singapore")
 
@@ -112,7 +112,7 @@ test_that("Shift plan and stage printers use bounded semantic previews", {
         site = shift_site(epw = get_cache_epw()),
         periods = periods,
         transform = transform,
-        reference = historical_reference(1995:2014),
+        reference = shift_reference(1995:2014),
         epw = list(
             dir = "outputs/future-epw",
             separate = TRUE,
@@ -172,7 +172,7 @@ test_that("Shift plan and stage printers use bounded semantic previews", {
         meta = list(
             transform = transform,
             recipe = transform__recipe(transform),
-            reference_spec = historical_reference(1995:2014),
+            reference_spec = shift_reference(1995:2014),
             results = morph_rows
         )
     )
@@ -244,14 +244,14 @@ test_that("ShiftRun print refreshes state and reuses the static dashboard", {
         climate = shift_cmip6("BCC-CSM2-MR", c("ssp126", "ssp585")),
         periods = list(`2060s` = 2055:2065),
         transform = monthly_transform("original_morphing"),
-        reference = historical_reference(1995:2014),
+        reference = shift_reference(1995:2014),
         dir = tempfile("shift-print-run-output-"),
         store = store_path,
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
     store_path <- plan@store_path
     run_id <- shift_run_store__run_register(plan)
-    stale <- shift_run_get(run_id, store = store_path)
+    stale <- shift_get(run_id, store = store_path)
     store <- shift_inspect__store(plan)
     shift_run_store__run_update(
         store,
@@ -386,7 +386,7 @@ test_that("shift_ui() maps presentation modes without changing scientific intent
             transform = monthly_transform("epwshiftr"),
             dir = output,
             store = store,
-            dry_run = TRUE,
+            control = shift_control(dry_run = TRUE),
             ui = ui
         )@meta$children[[1L]]
     }
@@ -1434,7 +1434,7 @@ test_that("nested coverage collection persists files and closes its owned store"
     )
     request <- shift_request(
         project = "CMIP6",
-        experiment = "ssp585",
+        scenarios = "ssp585",
         variables = "tas",
         frequency = "day"
     )
@@ -1941,6 +1941,7 @@ test_that("R and CLI batch watch leave a complete final receipt and handle fallb
 
     mock_cli <- shift_test__mock_renderer()
     testthat::local_mocked_bindings(
+        shift_get = function(...) NULL,
         shift_batch_get = function(...) NULL,
         shift_batch_ui__snapshot = function(...) states[[1L]]
     )
@@ -2023,7 +2024,7 @@ test_that("download resume, discovery context, and config templates respect outp
         ""
     )
 
-    testthat::local_mocked_bindings(store_dir = function(...) {
+    testthat::local_mocked_bindings(esg_store_dir = function(...) {
         stop("Unexpected store init")
     })
     out <- epwshiftr_cli(c(
@@ -2227,6 +2228,7 @@ test_that("R and CLI batch watchers emit late and terminal events once", {
     })
     index <- 0L
     testthat::local_mocked_bindings(
+        shift_get = function(...) NULL,
         shift_batch_get = function(...) NULL,
         shift_batch__refresh = function(x) x,
         shift_job__watch_sleep = function(...) NULL,

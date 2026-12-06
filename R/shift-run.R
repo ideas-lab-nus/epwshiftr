@@ -197,7 +197,7 @@ shift_run__task_store_value <- function(x, store = NULL) {
     if (inherits(store, "EsgStore")) {
         return(store)
     }
-    if (length(normalized)) normalized[[1L]] else store_dir()
+    if (length(normalized)) normalized[[1L]] else esg_store_dir()
 }
 # }}}
 
@@ -997,15 +997,15 @@ shift_run__datasets_unwrap <- function(stage) {
 }
 # }}}
 
-#' @rdname shift_api
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_datasets {{{
 shift_datasets <- function(
     x,
     all = TRUE,
     limit = FALSE,
     store = NULL,
-    ui = NULL
+    ui = shift_ui()
 ) {
     shift_stage__assert_stage(x)
     checkmate::assert_flag(all)
@@ -1107,7 +1107,7 @@ S7::method(shift_collect, ShiftRequest) <- function(
     all = TRUE,
     limit = FALSE,
     label = NULL,
-    ui = NULL,
+    ui = shift_ui(),
     ...
 ) {
     reporter <- shift_run__current_reporter()
@@ -1503,7 +1503,7 @@ S7::method(shift_download, ShiftFiles) <- function(
     resume = TRUE,
     overwrite = FALSE,
     session_label = NULL,
-    ui = NULL,
+    ui = shift_ui(),
     ...
 ) {
     reporter <- shift_run__current_reporter()
@@ -1518,7 +1518,7 @@ S7::method(shift_download, ShiftFiles) <- function(
         downloader <- if (isTRUE(run)) {
             store$downloader()
         } else {
-            store$downloader(n_workers = 0L)
+            store$downloader(workers = 0L)
         }
     }
     cleanup <- NULL
@@ -1653,24 +1653,34 @@ S7::method(shift_download, ShiftFiles) <- function(
 shift_run__extract_stage <- function(
     x,
     upstream_name,
-    site = NULL,
+    sites = NULL,
     periods = NULL,
     variables = NULL,
     time = NULL,
     filters = list(),
-    method = "nearest",
+    extraction_method = "nearest",
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
     reporter = NULL
 ) {
     checkmate::assert_choice(upstream_name, c("files", "download"))
-    if (!S7::S7_inherits(site, ShiftSite)) {
-        cli::cli_abort("`site` must be created by {.fn shift_site}.")
+    site <- if (S7::S7_inherits(sites, ShiftSite)) {
+        sites
+    } else if (
+        is.list(sites) &&
+            length(sites) == 1L &&
+            S7::S7_inherits(sites[[1L]], ShiftSite)
+    ) {
+        sites[[1L]]
+    } else {
+        cli::cli_abort(
+            "`sites` must be a {.cls ShiftSite} created by {.fn shift_site}."
+        )
     }
     checkmate::assert_data_frame(periods)
     checkmate::assert_list(filters, names = "unique")
-    method <- match.arg(method, ESG_GRID_METHOD_CHOICES)
+    extraction_method <- match.arg(extraction_method, ESG_GRID_METHOD_CHOICES)
     checkmate::assert_flag(overwrite)
     checkmate::assert_flag(resume)
     fallback <- match.arg(fallback)
@@ -1692,7 +1702,7 @@ shift_run__extract_stage <- function(
         site_id = site@id,
         variable_id = variables,
         filters = filters,
-        method = method
+        method = extraction_method
     )
     plan_id <- unique(plan$plan_id)
     processed <- store$extract(
@@ -1844,26 +1854,26 @@ shift_run__extract_plans_task <- function(
 # S7::method(shift_extract, ShiftFiles) {{{
 S7::method(shift_extract, ShiftFiles) <- function(
     x,
-    site = NULL,
+    sites = NULL,
     periods = NULL,
     variables = NULL,
     time = NULL,
     filters = list(),
-    method = "nearest",
+    extraction_method = "nearest",
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
-    ui = NULL
+    ui = shift_ui()
 ) {
     shift_run__extract_stage(
         x,
         upstream_name = "files",
-        site = site,
+        sites = sites,
         periods = periods,
         variables = variables,
         time = time,
         filters = filters,
-        method = method,
+        extraction_method = extraction_method,
         fallback = fallback,
         overwrite = overwrite,
         resume = resume,
@@ -1875,26 +1885,26 @@ S7::method(shift_extract, ShiftFiles) <- function(
 # S7::method(shift_extract, ShiftDownload) {{{
 S7::method(shift_extract, ShiftDownload) <- function(
     x,
-    site = NULL,
+    sites = NULL,
     periods = NULL,
     variables = NULL,
     time = NULL,
     filters = list(),
-    method = "nearest",
+    extraction_method = "nearest",
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
-    ui = NULL
+    ui = shift_ui()
 ) {
     shift_run__extract_stage(
         x,
         upstream_name = "download",
-        site = site,
+        sites = sites,
         periods = periods,
         variables = variables,
         time = time,
         filters = filters,
-        method = method,
+        extraction_method = extraction_method,
         fallback = fallback,
         overwrite = overwrite,
         resume = resume,
@@ -2339,16 +2349,18 @@ shift_run__abort_run <- function(
         ""
     }
     ev <- shift_print__resolution_evidence(res)
-    inspect_cmd <- sprintf(
-        "shift_diagnostics(%s)",
-        shift_print__run_command("shift_run_get", run_id, store_path)
+    inspect_cmd <- shift_print__run_command(
+        "shift_inspect",
+        run_id,
+        store_path,
+        'what = "diagnostics"'
     )
     resume_cmd <- shift_print__run_command("shift_resume", run_id, store_path)
     logs_cmd <- shift_print__run_command(
-        "shift_logs",
+        "shift_inspect",
         run_id,
         store_path,
-        "tail = 20L"
+        'what = "logs", tail = 20L'
     )
     cause <- if (is.null(res)) {
         term__error_summary(message)
@@ -2743,7 +2755,7 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
             baseline = ctx$meta$site,
             transform = ctx$meta$transform,
             reference = checked$method_reference,
-            observed_reference = ctx$meta$observed_reference,
+            calibration = ctx$meta$observed_reference,
             strict = ctx$control@strict,
             complete_only = TRUE,
             by = c("source_id", "experiment_id", "variant_label", "period"),
@@ -2800,7 +2812,7 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
     )
     outputs_stage <- shift_run__do_call_with_reporter(
         ctx$reporter,
-        shift_epw_write,
+        shift_write,
         c(list(morphed), epw_args)
     )
     output_rows <- shift_outputs(outputs_stage)
@@ -2960,19 +2972,19 @@ S7::method(shift_morph, ShiftClimate) <- function(
     baseline = NULL,
     transform,
     reference = NULL,
-    observed_reference = NULL,
+    calibration = NULL,
     strict = TRUE,
     complete_only = TRUE,
     by = c("source_id", "experiment_id", "variant_label", "period"),
     overwrite = FALSE,
     resume = TRUE,
-    ui = NULL
+    ui = shift_ui()
 ) {
     reporter <- shift_run__current_reporter()
     transform__validate_execution_inputs(
         transform,
         reference,
-        observed_reference
+        calibration
     )
     recipe <- transform__recipe(transform)
     checkmate::assert_flag(strict)
@@ -3006,7 +3018,7 @@ S7::method(shift_morph, ShiftClimate) <- function(
         x = x,
         recipe = recipe,
         site = site,
-        observed_reference = observed_reference,
+        observed_reference = calibration,
         overwrite = overwrite,
         resume = resume,
         reporter = reporter
@@ -3105,15 +3117,15 @@ S7::method(shift_morph, ShiftClimate) <- function(
 }
 # }}}
 
-# S7::method(shift_epw_write, ShiftMorphed) {{{
-S7::method(shift_epw_write, ShiftMorphed) <- function(
+# S7::method(shift_write, ShiftMorphed) {{{
+S7::method(shift_write, ShiftMorphed) <- function(
     x,
     dir = NULL,
     separate = TRUE,
     export_dir = NULL,
     overwrite = FALSE,
     resume = TRUE,
-    ui = NULL
+    ui = shift_ui()
 ) {
     reporter <- shift_run__current_reporter()
     dir <- shift_stage__coalesce(dir, "outputs/future-epw")
@@ -3177,15 +3189,15 @@ S7::method(shift_epw_write, ShiftMorphed) <- function(
 }
 # }}}
 
-# S7::method(shift_epw_write, ShiftOutputs) {{{
-S7::method(shift_epw_write, ShiftOutputs) <- function(
+# S7::method(shift_write, ShiftOutputs) {{{
+S7::method(shift_write, ShiftOutputs) <- function(
     x,
     dir = NULL,
     separate = TRUE,
     export_dir = NULL,
     overwrite = FALSE,
     resume = TRUE,
-    ui = NULL
+    ui = shift_ui()
 ) {
     target_dir <- shift_export__resolve_target_dir(dir, export_dir)
     checkmate::assert_flag(separate)
@@ -3255,9 +3267,9 @@ shift_run__unwrap_stage <- function(x, expected, fn) {
         } else if (S7::S7_inherits(stage, ShiftClimate)) {
             "Continue with {.fn shift_morph}."
         } else if (S7::S7_inherits(stage, ShiftMorphed)) {
-            "Continue with {.fn shift_epw_write}."
+            "Continue with {.fn shift_write}."
         } else if (S7::S7_inherits(stage, ShiftOutputs)) {
-            "Export with {.fn shift_epw_write} or inspect with {.fn shift_outputs}."
+            "Export with {.fn shift_write} or inspect with {.fn shift_outputs}."
         } else {
             NULL
         }
@@ -3283,7 +3295,7 @@ S7::method(shift_download, ShiftRun) <- function(
     resume = TRUE,
     overwrite = FALSE,
     session_label = NULL,
-    ui = NULL,
+    ui = shift_ui(),
     ...
 ) {
     stage <- shift_run__unwrap_stage(x, list(ShiftFiles), "shift_download")
@@ -3304,16 +3316,16 @@ S7::method(shift_download, ShiftRun) <- function(
 # S7::method(shift_extract, ShiftRun) {{{
 S7::method(shift_extract, ShiftRun) <- function(
     x,
-    site = NULL,
+    sites = NULL,
     periods = NULL,
     variables = NULL,
     time = NULL,
     filters = list(),
-    method = "nearest",
+    extraction_method = "nearest",
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
-    ui = NULL
+    ui = shift_ui()
 ) {
     stage <- shift_run__unwrap_stage(
         x,
@@ -3322,12 +3334,12 @@ S7::method(shift_extract, ShiftRun) <- function(
     )
     shift_extract(
         stage,
-        site = site,
+        sites = sites,
         periods = periods,
         variables = variables,
         time = time,
         filters = filters,
-        method = method,
+        extraction_method = extraction_method,
         fallback = fallback,
         overwrite = overwrite,
         resume = resume,
@@ -3342,13 +3354,13 @@ S7::method(shift_morph, ShiftRun) <- function(
     baseline = NULL,
     transform,
     reference = NULL,
-    observed_reference = NULL,
+    calibration = NULL,
     strict = TRUE,
     complete_only = TRUE,
     by = c("source_id", "experiment_id", "variant_label", "period"),
     overwrite = FALSE,
     resume = TRUE,
-    ui = NULL
+    ui = shift_ui()
 ) {
     stage <- shift_run__unwrap_stage(x, list(ShiftClimate), "shift_morph")
     shift_morph(
@@ -3356,7 +3368,7 @@ S7::method(shift_morph, ShiftRun) <- function(
         baseline = baseline,
         transform = transform,
         reference = reference,
-        observed_reference = observed_reference,
+        calibration = calibration,
         strict = strict,
         complete_only = complete_only,
         by = by,
@@ -3367,22 +3379,22 @@ S7::method(shift_morph, ShiftRun) <- function(
 }
 # }}}
 
-# S7::method(shift_epw_write, ShiftRun) {{{
-S7::method(shift_epw_write, ShiftRun) <- function(
+# S7::method(shift_write, ShiftRun) {{{
+S7::method(shift_write, ShiftRun) <- function(
     x,
     dir = NULL,
     separate = TRUE,
     export_dir = NULL,
     overwrite = FALSE,
     resume = TRUE,
-    ui = NULL
+    ui = shift_ui()
 ) {
     stage <- shift_run__unwrap_stage(
         x,
         list(ShiftMorphed, ShiftOutputs),
-        "shift_epw_write"
+        "shift_write"
     )
-    shift_epw_write(
+    shift_write(
         stage,
         dir = dir,
         separate = separate,
@@ -3494,6 +3506,12 @@ shift_run__extract_selected_partitions <- function(
     stages <- vector("list", nrow(groups))
     custom_filters <- shift_stage__coalesce(overrides$filters, list())
     overrides$filters <- NULL
+    if ("method" %in% names(overrides)) {
+        if (!"extraction_method" %in% names(overrides)) {
+            overrides$extraction_method <- overrides$method
+        }
+        overrides$method <- NULL
+    }
     for (i in seq_len(nrow(groups))) {
         group <- groups[i]
         variables <- unique(partitions[
@@ -3520,12 +3538,12 @@ shift_run__extract_selected_partitions <- function(
         )
         args <- utils::modifyList(
             list(
-                site = site,
+                sites = site,
                 periods = periods,
                 variables = variables,
                 time = time,
                 filters = utils::modifyList(custom_filters, exact_filters),
-                method = method,
+                extraction_method = method,
                 fallback = fallback,
                 overwrite = overwrite,
                 resume = resume
@@ -3533,7 +3551,7 @@ shift_run__extract_selected_partitions <- function(
             overrides
         )
         # Re-pin scientific selection fields after generic overrides.
-        args$site <- site
+        args$sites <- site
         args$periods <- periods
         args$variables <- variables
         args$filters <- utils::modifyList(custom_filters, exact_filters)

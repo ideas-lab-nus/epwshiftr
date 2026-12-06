@@ -284,23 +284,30 @@ ShiftReporter <- R6::R6Class(
                 }
                 if (isTRUE(background)) {
                     qstore <- encodeString(plan@store_path, quote = '"')
-                    cmds <- c(
-                        "Watch  " = "shift_watch",
-                        "Cancel " = "shift_cancel",
-                        "Logs   " = "shift_logs"
-                    )
-                    for (lbl in names(cmds)) {
-                        private$emit(
-                            "text",
-                            sprintf(
-                                '%s %s("%s", store = %s)',
-                                lbl,
-                                cmds[[lbl]],
-                                run_id,
-                                qstore
-                            )
+                    private$emit(
+                        "text",
+                        sprintf(
+                            'Watch   shift_watch("%s", store = %s)',
+                            run_id,
+                            qstore
                         )
-                    }
+                    )
+                    private$emit(
+                        "text",
+                        sprintf(
+                            'Cancel  shift_cancel("%s", store = %s)',
+                            run_id,
+                            qstore
+                        )
+                    )
+                    private$emit(
+                        "text",
+                        sprintf(
+                            'Logs    shift_inspect("%s", "logs", store = %s)',
+                            run_id,
+                            qstore
+                        )
+                    )
                 }
             }
             invisible(self)

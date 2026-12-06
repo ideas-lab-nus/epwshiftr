@@ -9,6 +9,12 @@
         shift_inspect__stage_as_data_table,
         envir = asNamespace("data.table")
     )
+    registerS3method(
+        "as.data.table",
+        "epwshiftr::ShiftSite",
+        shift_inspect__site_as_data_table,
+        envir = asNamespace("data.table")
+    )
     # S7 refreshes the package method table during load. Re-register the
     # dependency-free byte vector methods afterwards so base format()/print()
     # keep the established human-readable EsgResult size contract.

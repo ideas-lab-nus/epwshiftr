@@ -1358,9 +1358,9 @@ shift_resolve__request_at_node <- function(request, node) {
     shift_request(
         provider = meta$provider,
         project = meta$project,
-        source = meta$source,
-        experiment = meta$experiment,
-        variant = meta$variant,
+        model = meta$source,
+        scenarios = meta$experiment,
+        member = meta$variant,
         variables = meta$variables,
         frequency = meta$frequency,
         time = meta$time,
@@ -1417,9 +1417,9 @@ shift_resolve__historical_request <- function(plan, node) {
     shift_request(
         provider = request$provider,
         project = request$project,
-        source = request$source,
-        experiment = reference@experiment,
-        variant = member,
+        model = request$source,
+        scenarios = reference@experiment,
+        member = member,
         variables = variables,
         frequency = frequency,
         # Do not turn calendar-year intent into exact Dataset datetime bounds.
@@ -2660,7 +2660,7 @@ shift_resolve__morph_complete_plan_selection <- function(
                 length(skipped)
             ),
             plan_id = paste(skipped, collapse = ", "),
-            action = "Inspect `shift_coverage()` for skipped plans, or set `complete_only = FALSE` to include them."
+            action = "Inspect `shift_inspect(..., \"coverage\")` for skipped plans, or set `complete_only = FALSE` to include them."
         )
     )
 }
@@ -2844,9 +2844,13 @@ shift_selection__decode <- function(record) {
 #' selection. Captured attempts return `state = "recorded"`, which does not
 #' imply successful weather generation. Inspect the attempt outcome and cases.
 #'
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_selection {{{
-shift_selection <- function(x) {
+shift_selection <- function(x, store = NULL) {
+    if (is.character(x)) {
+        x <- shift_get(x, store = store)
+    }
     shift_stage__assert_stage(x)
     if (S7::S7_inherits(x, ShiftBatch)) {
         return(lapply(x@meta$children, shift_selection))
@@ -2862,7 +2866,7 @@ shift_selection <- function(x) {
             diagnostics = shift_diagnostics(x)
         ))
     }
-    x <- shift_run_get(x)
+    x <- shift_run_get(x, store = store)
     if (x@meta$run$status[[1L]] %in% STATE_ACTIVE_STATUSES) {
         cli::cli_abort("Read durable input selection after the run finishes.")
     }

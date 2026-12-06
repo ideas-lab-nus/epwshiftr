@@ -1108,7 +1108,7 @@ test_that("ERA5 can be retrieved, normalized, persisted, and reused", {
     )
 
     expect_true(S7::S7_inherits(climate, ShiftClimate))
-    expect_true(all(shift_coverage(climate)$complete))
+    expect_true(all(shift_inspect(climate, "coverage")$complete))
     expect_length(files, 1L)
     expect_gt(file.info(files)$size, 0)
 

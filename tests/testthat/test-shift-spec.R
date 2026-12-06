@@ -7,7 +7,7 @@ test_local_dependencies(list(
 test_that("shift_request() and shift_site() create inspectable S7 stages", {
     req <- shift_request(
         project = "CMIP6",
-        experiment = "ssp585",
+        scenarios = "ssp585",
         variables = c("tas", "hurs"),
         frequency = "mon",
         time = 2060L,
@@ -27,9 +27,10 @@ test_that("shift_request() and shift_site() create inspectable S7 stages", {
 
     expect_true(S7::S7_inherits(req, ShiftRequest))
     expect_true(S7::S7_inherits(site, ShiftSite))
+    expect_true(S7::S7_inherits(site, S7::S7_object))
+    expect_false(S7::S7_inherits(site, ShiftStage))
     expect_true(S7::S7_inherits(site_from_path, ShiftSite))
     expect_equal(shift_status(req), "new")
-    expect_equal(shift_status(site), "new")
     expect_equal(
         req@meta$time,
         c("2060-01-01T00:00:00Z", "2060-12-31T23:59:59Z")
@@ -43,7 +44,7 @@ test_that("shift_request() and shift_site() create inspectable S7 stages", {
     expect_equal(site_from_epw@lat, 1.37)
     expect_true(inherits(site_from_external_epw@epw, "EpwFile"))
     expect_equal(site_from_external_epw@id, "486980")
-    expect_equal(nrow(shift_diagnostics(req)), 0L)
+    expect_equal(nrow(shift_inspect(req, "diagnostics")), 0L)
     expect_equal(data.table::as.data.table(req)$variables, "tas,hurs")
     expect_true(data.table::as.data.table(site)$has_epw)
 })
@@ -62,9 +63,8 @@ spec_test__future_plan <- function(
         periods = periods,
         transform = transform,
         dir = dir,
-        control = shift_control(strict = FALSE),
-        store = store,
-        dry_run = TRUE
+        control = shift_control(strict = FALSE, dry_run = TRUE),
+        store = store
     )@meta$children[[1L]]
 }
 
@@ -188,12 +188,29 @@ test_that("target-year vectors expand to independently named periods", {
 
 test_that("weather transforms remain reusable and validate execution references", {
     periods <- epw_morph_periods(reference = 1995L)
-    historical <- historical_reference(1995:2014)
-    manual <- shift_reference_from_plan("plan-reference", periods)
+    historical <- shift_reference(1995:2014)
+    manual <- shift_reference(plan_id = "plan-reference", periods = periods)
 
     expect_equal(manual@mode, "plan")
     expect_equal(manual@plan_id, "plan-reference")
-    expect_error(shift_reference_from_plan(character(), periods), "length >= 1")
+    expect_error(
+        shift_reference(plan_id = character(), periods = periods),
+        "length >= 1"
+    )
+    expect_error(
+        shift_reference(
+            years = 1995:2014,
+            plan_id = "plan-reference",
+            periods = periods
+        ),
+        "periods.*years|years"
+    )
+    expect_error(
+        shift_control(dry_run = TRUE, background = TRUE),
+        "dry_run.*background"
+    )
+    expect_true(shift_control(dry_run = TRUE)@dry_run)
+    expect_true(shift_control(background = TRUE)@background)
 
     transform <- monthly_transform("original_morphing")
     expect_true(S7::S7_inherits(transform, WeatherTransformSpec))
@@ -238,7 +255,7 @@ test_that("shift_epw_future() validates plans, schema versions, EPW isolation, a
         c("EC-Earth3", "ssp585")
     )
     expect_equal(shift_status(plan), "planned")
-    expect_equal(nrow(shift_cases(plan)), 1L)
+    expect_equal(nrow(shift_inspect(plan, "cases")), 1L)
     spec <- shift_persist__plan_spec(plan)
     expect_null(spec$request)
     expect_equal(
@@ -275,7 +292,7 @@ test_that("shift_epw_future() validates plans, schema versions, EPW isolation, a
     expect_error(
         spec_test__future_plan(
             shift_cmip6("EC-Earth3", "ssp585"),
-            transform = "original_morphing"
+            transform = 123L
         ),
         "WeatherTransformSpec"
     )
@@ -287,7 +304,7 @@ test_that("shift_epw_future() validates plans, schema versions, EPW isolation, a
             periods = list(`2060s` = 2060L),
             transform = transform,
             dir = tempfile("future-epw-"),
-            dry_run = TRUE
+            control = shift_control(dry_run = TRUE)
         ),
         "unused arguments"
     )
@@ -309,7 +326,10 @@ test_that("shift_epw_future() validates plans, schema versions, EPW isolation, a
     expect_identical(first@meta$periods$period, "2050")
     expect_setequal(second@meta$periods$period, c("2050", "2080"))
     expect_equal(
-        c(nrow(shift_cases(first)), nrow(shift_cases(second))),
+        c(
+            nrow(shift_inspect(first, "cases")),
+            nrow(shift_inspect(second, "cases"))
+        ),
         c(1L, 4L)
     )
 })
@@ -325,17 +345,17 @@ test_that("R and CLI share strict year syntax", {
         "",
         " "
     )) {
-        expect_error(historical_reference(value), "year|character")
+        expect_error(shift_reference(value), "year|character")
         expect_error(epwshiftr_cli_years(value), "year|character")
     }
     expected <- c(1995L, 1996L, 2001L, 2002L)
     expect_identical(
-        historical_reference("1996:1995,2001:2002")@periods$year,
+        shift_reference("1996:1995,2001:2002")@periods$year,
         expected
     )
     expect_identical(epwshiftr_cli_years("1996:1995,2001:2002"), expected)
-    expect_error(historical_reference(1995.5), "integer")
-    expect_error(historical_reference(NA_character_), "missing")
+    expect_error(shift_reference(1995.5), "integer")
+    expect_error(shift_reference(NA_character_), "missing")
 })
 
 test_that("CMIP6 fields remain valid after construction", {
@@ -604,7 +624,7 @@ spec_test__scenario_inputs <- function(.local_envir = parent.frame()) {
 # spec_test__future_run {{{
 spec_test__future_run <- function(
     transform = monthly_transform("original_morphing"),
-    reference = historical_reference(1995L),
+    reference = shift_reference(1995L),
     control = shift_control(strict = TRUE, overwrite = TRUE),
     dir = tempfile("shift-run-output-"),
     store = tempfile("shift-run-store-"),
@@ -642,7 +662,7 @@ test_that("shift_epw_future() completes an explicit historical reference run", {
 
     expect_equal(shift_status(run), "completed")
     expect_equal(nrow(shift_outputs(run)), 2L)
-    expect_equal(nrow(shift_missing(run)), 0L)
+    expect_equal(nrow(shift_inspect(run, "missing")), 0L)
     expect_true(all(file.exists(shift_outputs(run)$export_path)))
     expect_true(all(vapply(
         shift_outputs(run)$export_path,
@@ -666,7 +686,7 @@ test_that("shift_epw_future() completes an explicit historical reference run", {
     )))
     expect_equal(nrow(shift_history(store_path, type = "run")), 1L)
     expect_equal(
-        shift_status(shift_run_get(shift_inspect__ids(run)$run_id, store_path)),
+        shift_status(shift_get(shift_inspect__ids(run)$run_id, store_path)),
         "completed"
     )
     expect_equal(
@@ -706,7 +726,7 @@ test_that("shift_epw_future() preserves strict and partial missing-scenario outc
         ui = shift_ui("none")
     )
     expect_identical(shift_status(missing_run), "failed")
-    missing_diagnostics <- shift_diagnostics(missing_run)
+    missing_diagnostics <- shift_inspect(missing_run, "diagnostics")
     expect_true("shift_resolver_exhausted" %in% missing_diagnostics$code)
     expect_true(any(grepl("ssp126", missing_diagnostics$message, fixed = TRUE)))
 
@@ -721,8 +741,8 @@ test_that("shift_epw_future() preserves strict and partial missing-scenario outc
     )
     expect_equal(shift_status(partial), "partial")
     expect_equal(nrow(shift_outputs(partial)), 1L)
-    expect_equal(nrow(shift_missing(partial)), 1L)
-    expect_equal(shift_missing(partial)$experiment_id, "ssp126")
+    expect_equal(nrow(shift_inspect(partial, "missing")), 1L)
+    expect_equal(shift_inspect(partial, "missing")$experiment_id, "ssp126")
 })
 
 test_that("shift_epw_future() resumes referenced scenarios after an export interruption", {
@@ -750,7 +770,7 @@ test_that("shift_epw_future() resumes referenced scenarios after an export inter
     )
     expect_equal(shift_status(failed_run), "failed")
     expect_false(is.na(failed_run@meta$run$completed_at[[1L]]))
-    expect_gt(nrow(shift_logs(failed_run)), 0L)
+    expect_gt(nrow(shift_inspect(failed_run, "logs")), 0L)
     file_calls_before_resume <- calls$file_calls
     resumed <- shift_resume(failed_run, ui = shift_ui("none"))
     expect_equal(shift_status(resumed), "completed")
@@ -813,7 +833,7 @@ test_that("shift_climate__derive_hurs_climate() batches multi-identity lookups a
 
     request <- shift_request(
         project = "CMIP6",
-        experiment = c("ssp245", "ssp585"),
+        scenarios = c("ssp245", "ssp585"),
         variables = vars,
         frequency = "day"
     )
@@ -829,7 +849,7 @@ test_that("shift_climate__derive_hurs_climate() batches multi-identity lookups a
     climate <- request |>
         shift_collect(store = store_path) |>
         shift_extract(
-            site = site,
+            sites = site,
             periods = epw_morph_periods(`2060s` = 2060L),
             time = c("2060-01-01T00:00:00Z", "2060-01-31T23:59:59Z"),
             fallback = "error"
@@ -862,7 +882,7 @@ test_that("shift_climate__derive_hurs_climate() batches multi-identity lookups a
     expect_equal(tx_calls, 1L)
     expect_lte(fc_reads, 3L)
 
-    cov <- shift_coverage(derived)
+    cov <- shift_inspect(derived, "coverage")
     hurs_cov <- cov[variable_id == "hurs"]
     expect_equal(nrow(hurs_cov), 2L)
     expect_true(all(hurs_cov$complete))

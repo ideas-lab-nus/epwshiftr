@@ -48,7 +48,8 @@ NULL
 #' site <- shift_site("point", lon = 104, lat = 1.25)
 #' plan <- shift_plan_reanalysis(source, site)
 #' plan$requests[, c("variable_id", "expected_hours", "status")]
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_plan_reanalysis {{{
 shift_plan_reanalysis <- function(source, sites, dates = NULL) {
     if (
@@ -398,7 +399,8 @@ reanalysis_plan__identical <- function(plan, canonical) {
 #'   original job's refreshed result URL; they do not resume a byte range.
 #'   Asset responses must have HTTP status 200. Completed files are returned
 #'   only after size and SHA-256 verification during the current invocation.
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_download_reanalysis {{{
 shift_download_reanalysis <- function(
     plan,

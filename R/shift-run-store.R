@@ -88,7 +88,7 @@ shift_run_store__with_store_or_locked <- function(
     on_locked,
     check_live = NULL
 ) {
-    store_value <- shift_stage__coalesce(store, store_dir(init = FALSE))
+    store_value <- shift_stage__coalesce(store, esg_store_dir(init = FALSE))
     store_path <- if (inherits(store_value, "EsgStore")) {
         store_value$path
     } else {
