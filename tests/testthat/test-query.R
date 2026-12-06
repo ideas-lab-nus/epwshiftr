@@ -171,18 +171,17 @@ local_esgdict_default <- function(
 }
 # }}}
 
-# query_test__mock_pages {{{
-query_test__mock_pages <- function(
+# query_test__page_transport {{{
+query_test__page_transport <- function(
     pages,
     num_found = NULL,
-    events = NULL,
-    env = parent.frame()
+    events = NULL
 ) {
     state <- new.env(parent = emptyenv())
     state$urls <- character()
     state$reads <- 0L
-    testthat::local_mocked_bindings(
-        cache__read_json = function(url, ...) {
+    state$transport <- query__transport(
+        read_json = function(url, ...) {
             state$reads <- state$reads + 1L
             state$urls <- c(state$urls, url)
             if (!is.null(events)) {
@@ -191,9 +190,7 @@ query_test__mock_pages <- function(
             docs <- pages[[min(state$reads, length(pages))]]
             total <- if (is.null(num_found)) nrow(docs) else num_found
             list(response = list(numFound = as.integer(total), docs = docs))
-        },
-        .package = "epwshiftr",
-        .env = env
+        }
     )
     state
 }
@@ -383,22 +380,23 @@ test_that("EsgQuery$list_facets()", {
     index_node_bridge <- INDEX_NODES[["ORNL"]]
     calls <- character()
 
-    testthat::local_mocked_bindings(
-        cache__read_json = function(url, ...) {
+    transport <- query__transport(
+        read_json = function(url, ...) {
             calls <<- c(calls, url)
             local_query_listing_response(
                 params = list(facet.field = c("activity_id", "source_id"))
             )
-        },
-        .package = "epwshiftr"
+        }
     )
 
     q <- expect_s3_class(esg_query(index_node_normal), "EsgQuery")
+    query__with_transport(q, transport)
     expect_identical(q$list_facets(force = TRUE), c("activity_id", "source_id"))
     expect_length(calls, 1L)
 
     # bridge node directly returns predefined facet names
     q <- expect_s3_class(esg_query(index_node_bridge), "EsgQuery")
+    query__with_transport(q, transport)
     expect_type(q$list_facets(), "character")
     expect_equal(q$list_facets(), FIELDS_FACETS_COMMON)
     expect_length(calls, 1L)
@@ -410,18 +408,19 @@ test_that("EsgQuery$list_fields()", {
     index_node_bridge <- INDEX_NODES[["ORNL"]]
     fields <- c("id", "activity_id", "source_id")
 
-    testthat::local_mocked_bindings(
-        cache__read_json = function(url, ...) {
+    transport <- query__transport(
+        read_json = function(url, ...) {
             local_query_listing_response(
                 docs = list(stats::setNames(as.list(seq_along(fields)), fields))
             )
-        },
-        .package = "epwshiftr"
+        }
     )
 
     q <- expect_s3_class(esg_query(index_node_normal), "EsgQuery")
+    query__with_transport(q, transport)
     expect_identical(q$list_fields(force = TRUE), fields)
     q <- expect_s3_class(esg_query(index_node_bridge), "EsgQuery")
+    query__with_transport(q, transport)
     expect_identical(q$list_fields(force = TRUE), fields)
 })
 # }}}
@@ -431,19 +430,20 @@ test_that("EsgQuery$list_shards()", {
     index_node_bridge <- INDEX_NODES[["ORNL"]]
     shards <- "localhost:8983/solr/datasets,esgf.example.org/solr/datasets"
 
-    testthat::local_mocked_bindings(
-        cache__read_json = function(url, ...) {
+    transport <- query__transport(
+        read_json = function(url, ...) {
             local_query_listing_response(params = list(shards = shards))
-        },
-        .package = "epwshiftr"
+        }
     )
 
     q <- expect_s3_class(esg_query(index_node_normal), "EsgQuery")
+    query__with_transport(q, transport)
     expect_identical(
         q$list_shards(force = TRUE),
         c("example.org:8983/solr/datasets", "esgf.example.org/solr/datasets")
     )
     q <- expect_s3_class(esg_query(index_node_bridge), "EsgQuery")
+    query__with_transport(q, transport)
     expect_identical(
         q$list_shards(force = TRUE),
         c(
@@ -462,22 +462,23 @@ test_that("EsgQuery$list_values()", {
         experiment_id = list("historical", 3L, "ssp585", 4L)
     )
 
-    testthat::local_mocked_bindings(
-        cache__read_json = function(url, ...) {
+    transport <- query__transport(
+        read_json = function(url, ...) {
             local_query_listing_response(
                 facet_fields = facet_fields,
                 num_found = 4L
             )
-        },
-        .package = "epwshiftr"
+        }
     )
 
     q <- expect_s3_class(esg_query(index_node_normal), "EsgQuery")
+    query__with_transport(q, transport)
     expect_identical(
         q$list_values("activity_id", force = TRUE),
         c(CMIP = 2L, ScenarioMIP = 1L)
     )
     q <- expect_s3_class(esg_query(index_node_bridge), "EsgQuery")
+    query__with_transport(q, transport)
     values <- expect_type(
         q$list_values(c("activity_id", "experiment_id"), force = TRUE),
         "list"
@@ -510,14 +511,14 @@ test_that("query_listing_cached() respects max_age in normal and offline modes",
     expire_entry()
     calls <- 0L
     fetched <- list(timestamp = Sys.time(), value = "new")
-    testthat::local_mocked_bindings(
-        cache__read_json = function(...) {
+    q <- esg_query("https://example.org")
+    query__with_transport(
+        q,
+        read_json = function(...) {
             calls <<- calls + 1L
             fetched
-        },
-        .package = "epwshiftr"
+        }
     )
-    q <- esg_query("https://example.org")
     expect_identical(
         priv(q)$query_listing_cached(url, force = FALSE, type = "facet"),
         fetched
@@ -810,8 +811,8 @@ test_that("EsgQuery$url()", {
 test_that("EsgQuery$count()", {
     index_node <- "https://example.org"
 
-    testthat::local_mocked_bindings(
-        cache__read_json = function(url, ...) {
+    transport <- query__transport(
+        read_json = function(url, ...) {
             decoded <- utils::URLdecode(url)
             facet_fields <- if (
                 grepl("facets=activity_id", decoded, fixed = TRUE)
@@ -824,16 +825,17 @@ test_that("EsgQuery$count()", {
                 facet_fields = facet_fields,
                 num_found = 3L
             )
-        },
-        .package = "epwshiftr"
+        }
     )
 
-    expect_identical(EsgQuery$new(index_node)$frequency("1hr")$count(FALSE), 3L)
-    expect_identical(EsgQuery$new(index_node)$frequency("1hr")$count(TRUE), 3L)
-    cnt <- expect_type(
-        EsgQuery$new(index_node)$frequency("1hr")$count("activity_id"),
-        "list"
-    )
+    make_q <- function() {
+        q <- EsgQuery$new(index_node)$frequency("1hr")
+        query__with_transport(q, transport)
+        q
+    }
+    expect_identical(make_q()$count(FALSE), 3L)
+    expect_identical(make_q()$count(TRUE), 3L)
+    cnt <- expect_type(make_q()$count("activity_id"), "list")
     expect_equal(names(cnt), c("total", "activity_id"))
     expect_identical(cnt$activity_id, c(CMIP = 2L, ScenarioMIP = 1L))
 })
@@ -873,8 +875,9 @@ test_that("EsgQuery$collect(type=) collects child results through Dataset workfl
         "https://example.org/file.nc|application/netcdf|HTTPServer"
     )))
 
-    testthat::local_mocked_bindings(
-        query__collect = function(
+    query__with_transport(
+        q,
+        collect = function(
             index_node,
             params,
             required_fields = NULL,
@@ -910,8 +913,7 @@ test_that("EsgQuery$collect(type=) collects child results through Dataset workfl
                 docs = response$response$docs,
                 parameter = params
             )
-        },
-        .package = "epwshiftr"
+        }
     )
 
     files <- expect_s3_class(
@@ -947,8 +949,12 @@ test_that("EsgQuery$collect(type=) collects child results through Dataset workfl
 
 test_that("EsgQuery$collect() passes progress to Dataset and child collection", {
     calls <- list()
-    testthat::local_mocked_bindings(
-        query__collect = function(
+    q <- esg_query("https://example.org")$experiment_id("ssp585")$variable_id(
+        "tas"
+    )$limit(2L)
+    query__with_transport(
+        q,
+        collect = function(
             index_node,
             params,
             required_fields = NULL,
@@ -968,13 +974,8 @@ test_that("EsgQuery$collect() passes progress to Dataset and child collection", 
                 progress_label = progress_label
             )
             esgf_fixture_collect(params)
-        },
-        .package = "epwshiftr"
+        }
     )
-
-    q <- esg_query("https://example.org")$experiment_id("ssp585")$variable_id(
-        "tas"
-    )$limit(2L)
     expect_s3_class(q$collect(progress = TRUE), "EsgResultDataset")
     expect_length(calls, 1L)
     expect_true(calls[[1L]]$progress)
@@ -1004,7 +1005,7 @@ test_that("EsgQuery$collect() passes progress to Dataset and child collection", 
 # }}}
 # query__collect() {{{
 test_that("query__collect() normalizes fields and effective parameters", {
-    mock <- query_test__mock_pages(list(data.frame(
+    mock <- query_test__page_transport(list(data.frame(
         id = "dataset-id",
         source_id = "source",
         project = "CMIP6",
@@ -1032,7 +1033,8 @@ test_that("query__collect() normalizes fields and effective parameters", {
         "https://example.org",
         params,
         required_fields = "id",
-        constraints = TRUE
+        constraints = TRUE,
+        transport = mock$transport
     )
     decoded_url <- utils::URLdecode(mock$urls[[1L]])
     fields <- strsplit(
@@ -1064,7 +1066,8 @@ test_that("query__collect() normalizes fields and effective parameters", {
         params2,
         required_fields = c("size", "url"),
         all = TRUE,
-        limit = 3L
+        limit = 3L,
+        transport = mock$transport
     )
     expect_identical(
         query_param__value(res2$parameter$fields()),
@@ -1076,7 +1079,8 @@ test_that("query__collect() normalizes fields and effective parameters", {
     bridge <- query__collect(
         "https://esgf-node.ornl.gov/esgf-1-5-bridge",
         params2,
-        required_fields = c("size", "url")
+        required_fields = c("size", "url"),
+        transport = mock$transport
     )
     expect_null(bridge$parameter$fields())
 })
@@ -1087,7 +1091,7 @@ test_that("query__collect() records paginated URLs and warns on stalled paginati
         score = 1,
         check.names = FALSE
     )
-    mock <- query_test__mock_pages(
+    mock <- query_test__page_transport(
         list(
             page1,
             data.frame(id = "dataset-3", score = 1, check.names = FALSE)
@@ -1098,7 +1102,8 @@ test_that("query__collect() records paginated URLs and warns on stalled paginati
         "https://example.org",
         QueryParamStore$new()$limit(2L),
         all = TRUE,
-        limit = 2L
+        limit = 2L,
+        transport = mock$transport
     )
     expect_equal(nrow(res$docs), 3L)
     expect_identical(res$context$query_url, mock$urls)
@@ -1113,7 +1118,7 @@ test_that("query__collect() records paginated URLs and warns on stalled paginati
         fixed = TRUE
     ))
 
-    stalled <- query_test__mock_pages(
+    stalled <- query_test__page_transport(
         list(
             page1,
             data.frame(id = character(), score = numeric(), check.names = FALSE)
@@ -1125,7 +1130,8 @@ test_that("query__collect() records paginated URLs and warns on stalled paginati
             "https://example.org",
             QueryParamStore$new()$limit(2L),
             all = TRUE,
-            limit = 2L
+            limit = 2L,
+            transport = stalled$transport
         ),
         "ESGF pagination stopped"
     )
@@ -1137,7 +1143,7 @@ test_that("query__collect() records paginated URLs and warns on stalled paginati
 test_that("query__collect() reports progress for multi-page and single-page requests", {
     events <- new.env(parent = emptyenv())
     events$log <- character()
-    query_test__mock_pages(
+    mock <- query_test__page_transport(
         list(
             data.frame(
                 id = c("dataset-1", "dataset-2"),
@@ -1156,7 +1162,8 @@ test_that("query__collect() reports progress for multi-page and single-page requ
         all = TRUE,
         limit = 2L,
         progress = TRUE,
-        progress_label = "Collecting test records"
+        progress_label = "Collecting test records",
+        transport = mock$transport
     )
     expect_equal(nrow(res$docs), 3L)
     expect_identical(
@@ -1178,7 +1185,7 @@ test_that("query__collect() reports progress for multi-page and single-page requ
     )
     expect_equal(prog$dones, list(list(id = "progress-id", result = "done")))
 
-    query_test__mock_pages(
+    mock2 <- query_test__page_transport(
         list(data.frame(id = "dataset-1", score = 1, check.names = FALSE)),
         num_found = 3L
     )
@@ -1186,7 +1193,8 @@ test_that("query__collect() reports progress for multi-page and single-page requ
     query__collect(
         "https://example.org",
         QueryParamStore$new()$limit(1L),
-        progress = TRUE
+        progress = TRUE,
+        transport = mock2$transport
     )
     expect_equal(
         prog2$updates,
@@ -1199,13 +1207,13 @@ test_that("query__collect() reports progress for multi-page and single-page requ
 # }}}
 # EsgQuery$collect() {{{
 test_that("EsgQuery$collect() checks local dictionary only when present", {
-    testthat::local_mocked_bindings(
-        cache__read_json = function(url, ...) local_query_test_response(),
-        .package = "epwshiftr"
-    )
     q <- esg_query("https://example.org")$activity_id(
         "ScenarioMIP"
     )$experiment_id("historical")$limit(1L)
+    query__with_transport(
+        q,
+        read_json = function(url, ...) local_query_test_response()
+    )
 
     local_esgdict_default(local_query_test_esgdict())
     expect_warning(
@@ -1223,8 +1231,15 @@ test_that("EsgQuery$collect() checks local dictionary only when present", {
 test_that("EsgQuery$collect() collects fixture-backed Dataset results", {
     index_node <- "https://example.org"
 
-    testthat::local_mocked_bindings(
-        query__collect = function(
+    q <- expect_s3_class(
+        esg_query(index_node)$experiment_id("ssp585")$frequency("1hr")$fields(
+            "source_id"
+        ),
+        "EsgQuery"
+    )
+    query__with_transport(
+        q,
+        collect = function(
             index_node,
             params,
             required_fields = NULL,
@@ -1235,15 +1250,7 @@ test_that("EsgQuery$collect() collects fixture-backed Dataset results", {
             progress_callback = NULL
         ) {
             esgf_fixture_collect(params)
-        },
-        .package = "epwshiftr"
-    )
-
-    q <- expect_s3_class(
-        esg_query(index_node)$experiment_id("ssp585")$frequency("1hr")$fields(
-            "source_id"
-        ),
-        "EsgQuery"
+        }
     )
 
     # can collect the specified limit number of records
@@ -1275,17 +1282,16 @@ test_that("EsgQuery$collect() collects fixture-backed Dataset results", {
 # EsgQuery$save() / EsgQuery$load() {{{
 test_that("EsgQuery$save() / EsgQuery$load()", {
     index_node <- INDEX_NODES[["CEDA"]]
-    testthat::local_mocked_bindings(
-        cache__read_json = function(url, ...) {
-            esgf_fixture_response("dataset-success.json")
-        },
-        .package = "epwshiftr"
-    )
-
     q <- EsgQuery$new(index_node)$activity_id("ScenarioMIP")$experiment_id(
         "ssp585"
     )$variable_id("tas")$limit(2)$params(
         table_id = c("Amon", "day")
+    )
+    query__with_transport(
+        q,
+        read_json = function(url, ...) {
+            esgf_fixture_response("dataset-success.json")
+        }
     )
 
     # empty query object
@@ -1430,10 +1436,12 @@ query_uri__reject <- function(url) {
 
 test_that("URL budgeting accounts for normalized fields and attempts oversized singletons", {
     seen <- character()
-    local_mocked_bindings(cache__read_json = function(url, ...) {
-        seen <<- c(seen, url)
-        query_uri__response(query_uri__param(url, "dataset_id"))
-    })
+    transport <- query__transport(
+        read_json = function(url, ...) {
+            seen <<- c(seen, url)
+            query_uri__response(query_uri__param(url, "dataset_id"))
+        }
+    )
     ids <- paste0(strrep("x", 450L), 1:3)
     store <- QueryParamStore$new()$params(dataset_id = ids)$fields("id")$limit(
         10L
@@ -1445,7 +1453,8 @@ test_that("URL budgeting accounts for normalized fields and attempts oversized s
         "dataset_id",
         required_fields = required,
         all = TRUE,
-        constraints = FALSE
+        constraints = FALSE,
+        transport = transport
     )
     expect_gt(length(seen), 1L)
     expect_true(all(
@@ -1465,7 +1474,8 @@ test_that("URL budgeting accounts for normalized fields and attempts oversized s
     out <- query_result__collect_batched(
         "https://example.org",
         QueryParamStore$new()$params(dataset_id = long_ids)$limit(10L),
-        "dataset_id"
+        "dataset_id",
+        transport = transport
     )
     expect_length(seen, 2L)
     expect_gt(
@@ -1478,21 +1488,23 @@ test_that("URL budgeting accounts for normalized fields and attempts oversized s
 test_that("414 retries halve all three identity facets and preserve limits", {
     for (facet in c("dataset_id", "instance_id", "master_id")) {
         seen <- list()
-        local_mocked_bindings(cache__read_json = function(url, ...) {
-            ids <- query_uri__param(url, facet)
-            seen[[length(seen) + 1L]] <<- list(
-                url = url,
-                ids = ids,
-                limit = as.integer(query_uri__param(url, "limit"))
-            )
-            if (length(ids) > 2L) {
-                query_uri__reject(url)
+        transport <- query__transport(
+            read_json = function(url, ...) {
+                ids <- query_uri__param(url, facet)
+                seen[[length(seen) + 1L]] <<- list(
+                    url = url,
+                    ids = ids,
+                    limit = as.integer(query_uri__param(url, "limit"))
+                )
+                if (length(ids) > 2L) {
+                    query_uri__reject(url)
+                }
+                query_uri__response(
+                    head(ids, as.integer(query_uri__param(url, "limit"))),
+                    length(ids)
+                )
             }
-            query_uri__response(
-                head(ids, as.integer(query_uri__param(url, "limit"))),
-                length(ids)
-            )
-        })
+        )
         store <- QueryParamStore$new()$limit(5L)
         query_result__merge_params(
             store,
@@ -1501,7 +1513,8 @@ test_that("414 retries halve all three identity facets and preserve limits", {
         out <- query_result__collect_batched(
             "https://example.org",
             store,
-            facet
+            facet,
+            transport = transport
         )
         expect_identical(out$docs$id, letters[1:5])
         expect_equal(
@@ -1520,23 +1533,26 @@ test_that("414 retries halve all three identity facets and preserve limits", {
 
 test_that("414 during pagination discards partial pages before restarting", {
     seen <- character()
-    local_mocked_bindings(cache__read_json = function(url, ...) {
-        seen <<- c(seen, url)
-        ids <- query_uri__param(url, "dataset_id")
-        offset <- as.integer(query_uri__param(url, "offset"))
-        if (length(ids) > 1L && offset > 0L) {
-            query_uri__reject(url)
+    transport <- query__transport(
+        read_json = function(url, ...) {
+            seen <<- c(seen, url)
+            ids <- query_uri__param(url, "dataset_id")
+            offset <- as.integer(query_uri__param(url, "offset"))
+            if (length(ids) > 1L && offset > 0L) {
+                query_uri__reject(url)
+            }
+            docs <- paste0(rep(ids, each = 2L), rep(1:2, length(ids)))
+            query_uri__response(docs[offset + 1L], length(docs))
         }
-        docs <- paste0(rep(ids, each = 2L), rep(1:2, length(ids)))
-        query_uri__response(docs[offset + 1L], length(docs))
-    })
+    )
     store <- QueryParamStore$new()$params(dataset_id = c("a", "b"))$limit(1L)
     out <- query_result__collect_batched(
         "https://example.org",
         store,
         "dataset_id",
         all = TRUE,
-        limit = 1L
+        limit = 1L,
+        transport = transport
     )
     expect_identical(out$docs$id, c("a1", "a2", "b1", "b2"))
     expect_length(seen, 6L)
@@ -1547,16 +1563,19 @@ test_that("414 during pagination discards partial pages before restarting", {
 
 test_that("rejected singletons end 414 splitting while unrelated errors do not split", {
     seen <- character()
-    local_mocked_bindings(cache__read_json = function(url, ...) {
-        seen <<- c(seen, url)
-        query_uri__reject(url)
-    })
+    reject_transport <- query__transport(
+        read_json = function(url, ...) {
+            seen <<- c(seen, url)
+            query_uri__reject(url)
+        }
+    )
     store <- QueryParamStore$new()$params(dataset_id = c("a", "b"))
     expect_error(
         query_result__collect_batched(
             "https://example.org",
             store,
-            "dataset_id"
+            "dataset_id",
+            transport = reject_transport
         ),
         "single-ID request.*HTTP 414",
         class = "epwshiftr_query_uri_too_long"
@@ -1565,15 +1584,18 @@ test_that("rejected singletons end 414 splitting while unrelated errors do not s
     expect_identical(query_uri__param(seen[[2L]], "dataset_id"), "a")
 
     count <- 0L
-    local_mocked_bindings(cache__read_json = function(url, ...) {
-        count <<- count + 1L
-        stop("HTTP 503")
-    })
+    fail_transport <- query__transport(
+        read_json = function(url, ...) {
+            count <<- count + 1L
+            stop("HTTP 503")
+        }
+    )
     expect_error(
         query_result__collect_batched(
             "https://example.org",
             store,
-            "dataset_id"
+            "dataset_id",
+            transport = fail_transport
         ),
         "HTTP 503"
     )
@@ -1582,17 +1604,20 @@ test_that("rejected singletons end 414 splitting while unrelated errors do not s
 
 test_that("duplicates crossing count boundaries do not duplicate results", {
     seen <- character()
-    local_mocked_bindings(cache__read_json = function(url, ...) {
-        seen <<- c(seen, url)
-        query_uri__response(query_uri__param(url, "dataset_id"))
-    })
+    transport <- query__transport(
+        read_json = function(url, ...) {
+            seen <<- c(seen, url)
+            query_uri__response(query_uri__param(url, "dataset_id"))
+        }
+    )
     ids <- c(paste0("id", seq_len(51L)), "id1")
     store <- QueryParamStore$new()$params(dataset_id = ids)
     out <- query_result__collect_batched(
         "https://example.org",
         store,
         "dataset_id",
-        all = TRUE
+        all = TRUE,
+        transport = transport
     )
     expect_length(seen, 2L)
     expect_identical(out$docs$id, unique(ids))
@@ -1601,20 +1626,32 @@ test_that("duplicates crossing count boundaries do not duplicate results", {
 
 test_that("explicit offsets and negated facets are not split", {
     seen <- character()
-    local_mocked_bindings(cache__read_json = function(url, ...) {
-        seen <<- c(seen, url)
-        query_uri__response(character())
-    })
+    transport <- query__transport(
+        read_json = function(url, ...) {
+            seen <<- c(seen, url)
+            query_uri__response(character())
+        }
+    )
     ids <- paste0(strrep("x", 1000L), 1:3)
     store <- QueryParamStore$new()$params(dataset_id = ids)$offset(2L)
-    query_result__collect_batched("https://example.org", store, "dataset_id")
+    query_result__collect_batched(
+        "https://example.org",
+        store,
+        "dataset_id",
+        transport = transport
+    )
     expect_length(seen, 1L)
     expect_identical(query_uri__param(seen[[1L]], "offset"), "2")
     store$offset(0L)
     state <- store$state()
     state$dataset_id <- QueryParamFacet(ids, negate = TRUE)
     store$restore(state)
-    query_result__collect_batched("https://example.org", store, "dataset_id")
+    query_result__collect_batched(
+        "https://example.org",
+        store,
+        "dataset_id",
+        transport = transport
+    )
     expect_length(seen, 2L)
 })
 
@@ -1704,17 +1741,19 @@ test_that("bridge batching preserves response metadata without sending fields", 
     for (facet in c("dataset_id", "instance_id", "master_id")) {
         seen <- character()
         reject_multiple <- FALSE
-        local_mocked_bindings(cache__read_json = function(url, ...) {
-            seen <<- c(seen, url)
-            ids <- query_uri__param(url, facet)
-            if (reject_multiple && length(ids) > 1L) {
-                query_uri__reject(url)
+        transport <- query__transport(
+            read_json = function(url, ...) {
+                seen <<- c(seen, url)
+                ids <- query_uri__param(url, facet)
+                if (reject_multiple && length(ids) > 1L) {
+                    query_uri__reject(url)
+                }
+                response <- query_uri__response(ids)
+                response$response$docs$size <- seq_along(ids)
+                response$response$docs$variable_id <- "tas"
+                response
             }
-            response <- query_uri__response(ids)
-            response$response$docs$size <- seq_along(ids)
-            response$response$docs$variable_id <- "tas"
-            response
-        })
+        )
         store <- QueryParamStore$new()$fields("*")
         query_result__merge_params(
             store,
@@ -1728,7 +1767,8 @@ test_that("bridge batching preserves response metadata without sending fields", 
                 store,
                 facet,
                 all = TRUE,
-                required_fields = paste0("field", seq_len(300L))
+                required_fields = paste0("field", seq_len(300L)),
+                transport = transport
             )
             expect_length(seen, if (retry) 3L else 1L)
             expect_true(all(vapply(

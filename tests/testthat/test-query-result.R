@@ -194,6 +194,14 @@ query_result_test_file_time_docs <- function(type = "File") {
 # }}}
 
 # Shared test mocks and row builders {{{
+qr_test__obj <- function(type, docs, ..., transport = NULL) {
+    obj <- query_result_test_object(type, docs, ...)
+    if (!is.null(transport)) {
+        query__with_transport(obj, transport)
+    }
+    obj
+}
+
 qr_test__file_docs_rows <- function(urls, ...) {
     docs <- query_result_test_file_docs()[rep(1L, length(urls)), , drop = FALSE]
     row.names(docs) <- NULL
@@ -576,16 +584,18 @@ test_that("concurrent URL check wrappers preserve HTTP and OPeNDAP DDS semantics
     miss_url <- miss_srv$url("/files/missing.bin")
     urls <- c(ok_url, miss_url, ok_url)
 
-    node <- query_result__reach_node_urls(
+    node <- query_result__reach_urls(
         urls,
+        mode = "node",
         timeout = 5,
         check_concurrency = 2L
     )
     expect_named(node, c(ok_url, miss_url))
     expect_true(all(vapply(node, function(x) isTRUE(x$reachable), logical(1L))))
 
-    reach <- query_result__reach_http_urls(
+    reach <- query_result__reach_urls(
         urls,
+        mode = "http",
         timeout = 5,
         check_concurrency = 2L
     )
@@ -638,14 +648,14 @@ test_that("EsgResult$reachable() returns URL-level and default data-node diagnos
     result <- query_result_test_object("File", docs)
 
     log <- new.env(parent = emptyenv())
-    testthat::local_mocked_bindings(
-        query_result__reach_service_urls = qr_test__mock_reach_urls(
+    query__with_transport(
+        result,
+        reach_service_urls = qr_test__mock_reach_urls(
             function(u, s) !grepl("bad", u),
             latency_ms = 125,
             error_msg = "boom",
             log = log
-        ),
-        .package = "epwshiftr"
+        )
     )
     diag <- result$reachable(
         level = "url",
@@ -690,24 +700,28 @@ test_that("EsgResult$reachable() returns URL-level and default data-node diagnos
     docs$data_node[[4L]] <- NA_character_
     docs$url[[4L]] <- qr_test__svc_url("fallback.example.org", "dods/file.nc")
     node_calls <- character()
-    testthat::local_mocked_bindings(
-        query_result__reach_node_urls = function(urls, ...) {
-            node_calls <<- c(node_calls, urls)
-            stats::setNames(
-                lapply(urls, function(u) {
-                    list(
-                        reachable = TRUE,
-                        latency_ms = 22,
-                        error = NA_character_,
-                        check_url = u
-                    )
-                }),
-                urls
-            )
-        },
-        .package = "epwshiftr"
+    node_res <- qr_test__obj(
+        "File",
+        docs,
+        transport = query__transport(
+            reach_urls = function(urls, mode = "node", ...) {
+                expect_identical(mode, "node")
+                node_calls <<- c(node_calls, urls)
+                stats::setNames(
+                    lapply(urls, function(u) {
+                        list(
+                            reachable = TRUE,
+                            latency_ms = 22,
+                            error = NA_character_,
+                            check_url = u
+                        )
+                    }),
+                    urls
+                )
+            }
+        )
     )
-    ndiag <- query_result_test_object("File", docs)$reachable(
+    ndiag <- node_res$reachable(
         check = list(cache_seconds = 0L, cache_failures_seconds = 0L)
     )
     expect_identical(ndiag$check_level, rep("data_node", 4L))
@@ -760,8 +774,9 @@ test_that("EsgResult$repair_urls() repairs OPeNDAP, HTTPServer, and Aggregation 
 
     call_log <- new.env(parent = emptyenv())
     call_log$calls <- list()
-    testthat::local_mocked_bindings(
-        query_result__reach_nodes = qr_test__mock_reach_nodes(
+    query__with_transport(
+        result,
+        reach_nodes = qr_test__mock_reach_nodes(
             function(dn) grepl("ok|replica", dn),
             latency_fn = function(dn) {
                 ifelse(
@@ -772,7 +787,7 @@ test_that("EsgResult$repair_urls() repairs OPeNDAP, HTTPServer, and Aggregation 
             },
             log = call_log
         ),
-        query__collect = qr_test__mock_collect(
+        collect = qr_test__mock_collect(
             cand,
             url = "https://replica-index.example.org/replicas",
             check = function(index_node, params, ...) {
@@ -786,8 +801,7 @@ test_that("EsgResult$repair_urls() repairs OPeNDAP, HTTPServer, and Aggregation 
                     "instance-bad"
                 )
             }
-        ),
-        .package = "epwshiftr"
+        )
     )
     rep_res <- result$repair_urls(
         index_node = "replica-index.example.org",
@@ -829,17 +843,20 @@ test_that("EsgResult$repair_urls() repairs OPeNDAP, HTTPServer, and Aggregation 
         instance_id = "instance-current",
         data_node = c("bad.example.org", "good.example.org")
     )
-    testthat::local_mocked_bindings(
-        query_result__reach_nodes = qr_test__mock_reach_nodes(function(dn) {
-            dn == "good.example.org"
-        }),
-        query__collect = function(...) {
-            stop("current result replica should avoid external query")
-        },
-        .package = "epwshiftr"
+    curr_res <- qr_test__obj(
+        "File",
+        curr_docs,
+        transport = query__transport(
+            reach_nodes = qr_test__mock_reach_nodes(function(dn) {
+                dn == "good.example.org"
+            }),
+            collect = function(...) {
+                stop("current result replica should avoid external query")
+            }
+        )
     )
     expect_identical(
-        query_result_test_object("File", curr_docs)$repair_urls()$url_opendap,
+        curr_res$repair_urls()$url_opendap,
         rep("https://good.example.org/dods/file.nc", 2L)
     )
 
@@ -860,20 +877,20 @@ test_that("EsgResult$repair_urls() repairs OPeNDAP, HTTPServer, and Aggregation 
         )),
         data_node = "http-replica.example.org"
     )
-    testthat::local_mocked_bindings(
-        query_result__reach_service_urls = qr_test__mock_reach_urls(function(
-            u,
-            s
-        ) {
-            grepl("http-replica", u)
-        }),
-        query__collect = qr_test__mock_collect(
-            http_cand,
-            url = "https://example.org/http-replicas"
-        ),
-        .package = "epwshiftr"
+    http_res <- qr_test__obj(
+        "File",
+        http_docs,
+        transport = query__transport(
+            reach_service_urls = qr_test__mock_reach_urls(function(u, s) {
+                grepl("http-replica", u)
+            }),
+            collect = qr_test__mock_collect(
+                http_cand,
+                url = "https://example.org/http-replicas"
+            )
+        )
     )
-    http_rep <- query_result_test_object("File", http_docs)$repair_urls(
+    http_rep <- http_res$repair_urls(
         service = "HTTPServer",
         check = list(level = "url")
     )
@@ -894,23 +911,26 @@ test_that("EsgResult$repair_urls() repairs OPeNDAP, HTTPServer, and Aggregation 
         qr_test__svc_url("agg-replica.example.org", "dods/agg.nc"),
         data_node = "agg-replica.example.org"
     )
-    testthat::local_mocked_bindings(
-        query_result__reach_nodes = qr_test__mock_reach_nodes(function(dn) {
-            grepl("agg-replica", dn)
-        }),
-        query__collect = qr_test__mock_collect(
-            agg_cand,
-            url = "https://example.org/agg-replicas",
-            check = function(index_node, params, ...) {
-                expect_identical(
-                    query_param__value(params$type()),
-                    "Aggregation"
-                )
-            }
-        ),
-        .package = "epwshiftr"
+    agg_res <- qr_test__obj(
+        "Aggregation",
+        agg_docs,
+        transport = query__transport(
+            reach_nodes = qr_test__mock_reach_nodes(function(dn) {
+                grepl("agg-replica", dn)
+            }),
+            collect = qr_test__mock_collect(
+                agg_cand,
+                url = "https://example.org/agg-replicas",
+                check = function(index_node, params, ...) {
+                    expect_identical(
+                        query_param__value(params$type()),
+                        "Aggregation"
+                    )
+                }
+            )
+        )
     )
-    agg_rep <- query_result_test_object("Aggregation", agg_docs)$repair_urls()
+    agg_rep <- agg_res$repair_urls()
     expect_s3_class(agg_rep, "EsgResultAggregation")
     expect_identical(
         agg_rep$url_opendap,
@@ -921,17 +941,19 @@ test_that("EsgResult$repair_urls() repairs OPeNDAP, HTTPServer, and Aggregation 
     unrep_docs <- docs
     unrep_docs$master_id <- c(NA_character_, "master-no-replica")
     unrep_docs$instance_id <- c(NA_character_, NA_character_)
-    testthat::local_mocked_bindings(
-        query_result__reach_nodes = qr_test__mock_reach_nodes(function(dn) {
-            rep(FALSE, length(dn))
-        }),
-        query__collect = qr_test__mock_collect(
-            unrep_docs[2L, , drop = FALSE],
-            url = "https://example.org/no-replica"
-        ),
-        .package = "epwshiftr"
+    unrep <- qr_test__obj(
+        "File",
+        unrep_docs,
+        transport = query__transport(
+            reach_nodes = qr_test__mock_reach_nodes(function(dn) {
+                rep(FALSE, length(dn))
+            }),
+            collect = qr_test__mock_collect(
+                unrep_docs[2L, , drop = FALSE],
+                url = "https://example.org/no-replica"
+            )
+        )
     )
-    unrep <- query_result_test_object("File", unrep_docs)
     warns <- character()
     kept <- withCallingHandlers(
         unrep$repair_urls(),
@@ -957,24 +979,24 @@ test_that("EsgResult$expand_replicas() falls back to master and version without 
     cand <- docs[c(1L, 1L), , drop = FALSE]
     cand$id <- c("file-same-version", "file-other-version")
     cand$version <- c(20260101L, 20270101L)
-    testthat::local_mocked_bindings(
-        query__collect = qr_test__mock_collect(
-            cand,
-            url = "https://example.org/master-version",
-            check = function(index_node, params, ...) {
-                expect_null(params$project())
-                expect_identical(
-                    query_param__value(params$params()$master_id),
-                    "master-file-fallback"
-                )
-            }
-        ),
-        .package = "epwshiftr"
+    file_obj <- qr_test__obj(
+        "File",
+        docs,
+        transport = query__transport(
+            collect = qr_test__mock_collect(
+                cand,
+                url = "https://example.org/master-version",
+                check = function(index_node, params, ...) {
+                    expect_null(params$project())
+                    expect_identical(
+                        query_param__value(params$params()$master_id),
+                        "master-file-fallback"
+                    )
+                }
+            )
+        )
     )
-    expanded <- expect_s3_class(
-        query_result_test_object("File", docs)$expand_replicas(),
-        "EsgResultFile"
-    )
+    expanded <- expect_s3_class(file_obj$expand_replicas(), "EsgResultFile")
     expect_identical(expanded$id, "file-same-version")
     expect_identical(expanded$version, 20260101L)
 })
@@ -1001,25 +1023,22 @@ test_that("File service resolution composes compatible replicas, collapses dupli
         data_node = c("dap.example.org", "http.example.org")
     )
 
-    testthat::local_mocked_bindings(
-        query_result__reach_service_urls = qr_test__mock_reach_urls(function(
-            u,
-            s
-        ) {
-            host <- if (identical(s, "OPENDAP")) {
-                "dap.example.org"
-            } else {
-                "http.example.org"
-            }
-            grepl(host, u, fixed = TRUE)
-        }),
-        query__collect = qr_test__mock_collect(cands),
-        .package = "epwshiftr"
+    reach_svc <- qr_test__mock_reach_urls(function(u, s) {
+        host <- if (identical(s, "OPENDAP")) {
+            "dap.example.org"
+        } else {
+            "http.example.org"
+        }
+        grepl(host, u, fixed = TRUE)
+    })
+    cands_transport <- query__transport(
+        reach_service_urls = reach_svc,
+        collect = qr_test__mock_collect(cands)
     )
 
     chk <- list(level = "url", cache_seconds = 0L, cache_failures_seconds = 0L)
     resolved <- query_result__resolve_file_services(
-        query_result_test_object("File", orig),
+        qr_test__obj("File", orig, transport = cands_transport),
         check = chk
     )
     expect_identical(
@@ -1045,22 +1064,22 @@ test_that("File service resolution composes compatible replicas, collapses dupli
         )),
         c(1L, 1L, 2L)
     )
-    testthat::local_mocked_bindings(
-        query__collect = qr_test__mock_collect(incompat[2L, , drop = FALSE]),
-        .package = "epwshiftr"
+    incompat_obj <- qr_test__obj(
+        "File",
+        orig,
+        transport = query__transport(
+            reach_service_urls = reach_svc,
+            collect = qr_test__mock_collect(incompat[2L, , drop = FALSE])
+        )
     )
     expect_warning(
-        unrepaired <- query_result_test_object("File", orig)$repair_urls(
+        unrepaired <- incompat_obj$repair_urls(
             service = "HTTPServer",
             check = chk
         ),
         "No reachable HTTPServer replica"
     )
     expect_identical(unrepaired$url_download, "https://bad.example.org/file.nc")
-    testthat::local_mocked_bindings(
-        query__collect = qr_test__mock_collect(cands),
-        .package = "epwshiftr"
-    )
 
     # Collapses compatible distributed replicas and retains unchecked HTTP recovery candidates
     testthat::local_mocked_bindings(
@@ -1068,7 +1087,7 @@ test_that("File service resolution composes compatible replicas, collapses dupli
         .package = "epwshiftr"
     )
     collapsed <- query_result__resolve_file_services(
-        query_result_test_object("File", cands),
+        qr_test__obj("File", cands, transport = cands_transport),
         check = list(level = "url", cache_seconds = 0L)
     )
     expect_equal(collapsed$result$count(), 1L)
@@ -1085,7 +1104,7 @@ test_that("File service resolution composes compatible replicas, collapses dupli
         value = list(c("inst-dead", "inst-http"), c("m-dead", "m-http"))
     )
     retained <- query_result__resolve_file_services(
-        query_result_test_object("File", dead_http),
+        qr_test__obj("File", dead_http, transport = cands_transport),
         check = list(level = "url", cache_seconds = 0L)
     )
     expect_true(all(is.na(retained$result$url_opendap)))
@@ -1272,34 +1291,33 @@ test_that("EsgResult$fields, $to_data_table(), and empty Dataset/File/Aggregatio
     aggs <- query_result_test_object("Aggregation", docs)
     expect_identical(aggs$fields, c(names(docs), "url_opendap", "url_download"))
     expect_identical(names(aggs$to_data_table(aggs$fields)), aggs$fields)
-    expect_identical(class(files), c("EsgResultFile", "EsgResult", "R6"))
-    expect_identical(class(aggs), c("EsgResultAggregation", "EsgResult", "R6"))
     expect_identical(
-        eval(formals(EsgResultFile$public_methods$download_plan)$replica),
+        class(files),
+        c("EsgResultFile", "EsgResultService", "EsgResult", "R6")
+    )
+    expect_identical(
+        class(aggs),
+        c("EsgResultAggregation", "EsgResultService", "EsgResult", "R6")
+    )
+    expect_true(is.function(EsgResultService$public_methods$download_plan))
+    expect_true(is.function(EsgResultService$public_methods$download))
+    expect_identical(
+        EsgResultFile$private_fields$replica_choices,
         c("auto", "current")
     )
+    expect_identical(priv(files)$resolve_replica(NULL), "auto")
     expect_identical(
-        eval(formals(EsgResultFile$public_methods$download)$replica),
-        c("auto", "current")
-    )
-    expect_identical(
-        eval(
-            formals(EsgResultAggregation$public_methods$download_plan)$replica
-        ),
+        EsgResultAggregation$private_fields$replica_choices,
         c("current", "auto")
     )
-    expect_identical(
-        eval(formals(EsgResultAggregation$public_methods$download)$replica),
-        c("current", "auto")
-    )
+    expect_identical(priv(aggs)$resolve_replica(NULL), "current")
 
-    empty_ds <- query_result_test_object(
+    empty_ds <- qr_test__obj(
         "Dataset",
-        data.frame(id = character(), size = numeric())
-    )
-    testthat::local_mocked_bindings(
-        query__collect = function(...) stop("should not query"),
-        .package = "epwshiftr"
+        data.frame(id = character(), size = numeric()),
+        transport = query__transport(
+            collect = function(...) stop("should not query")
+        )
     )
     expect_error(
         empty_ds$collect(which = 1L, type = "File"),
@@ -1343,8 +1361,9 @@ test_that("EsgResultDataset$collect() inherits controls, clears datetime constra
 
     calls <- list()
     u_http <- qr_test__svc_url("example.org", "file.nc", "HTTPServer")
-    testthat::local_mocked_bindings(
-        query__collect = function(
+    query__with_transport(
+        datasets,
+        collect = function(
             index_node,
             params,
             required_fields = NULL,
@@ -1375,8 +1394,7 @@ test_that("EsgResultDataset$collect() inherits controls, clears datetime constra
                 docs = docs,
                 parameter = params
             )
-        },
-        .package = "epwshiftr"
+        }
     )
 
     files <- datasets$collect(
@@ -1439,8 +1457,8 @@ test_that("EsgResultDataset$collect() batches large and long-ID queries, enforce
 
     calls <- list()
     u_http <- qr_test__svc_url("example.org", "file.nc", "HTTPServer")
-    testthat::local_mocked_bindings(
-        query__collect = function(
+    batch_transport <- query__transport(
+        collect = function(
             index_node,
             params,
             required_fields = NULL,
@@ -1489,9 +1507,9 @@ test_that("EsgResultDataset$collect() batches large and long-ID queries, enforce
                     )
                 )
             )
-        },
-        .package = "epwshiftr"
+        }
     )
+    query__with_transport(datasets, batch_transport)
 
     files <- datasets$collect(fields = "id", all = TRUE, progress = TRUE)
     expect_length(calls, 3L)
@@ -1520,9 +1538,10 @@ test_that("EsgResultDataset$collect() batches large and long-ID queries, enforce
         seq_len(6L),
         "|node.example.org"
     )
-    long_ds <- query_result_test_object(
+    long_ds <- qr_test__obj(
         "Dataset",
-        data.frame(id = long_ids, size = 1)
+        data.frame(id = long_ids, size = 1),
+        transport = batch_transport
     )
     calls <- list()
     long_files <- long_ds$collect(limit = 4L)
@@ -1541,26 +1560,28 @@ test_that("EsgResultDataset$expand_replicas() queries dataset replicas by instan
         size = 1,
         check.names = FALSE
     )
-    ds <- query_result_test_object("Dataset", docs)
-    testthat::local_mocked_bindings(
-        query__collect = qr_test__mock_collect(
-            function(index_node, params, ...) {
-                out <- docs[c(1L, 1L), , drop = FALSE]
-                if (!is.null(params$params()$instance_id)) {
-                    out$data_node <- c(
-                        "node-a.example.org",
-                        "node-b.example.org"
-                    )
-                } else {
-                    out$version <- c(20260101L, 20270101L)
+    ds <- qr_test__obj(
+        "Dataset",
+        docs,
+        transport = query__transport(
+            collect = qr_test__mock_collect(
+                function(index_node, params, ...) {
+                    out <- docs[c(1L, 1L), , drop = FALSE]
+                    if (!is.null(params$params()$instance_id)) {
+                        out$data_node <- c(
+                            "node-a.example.org",
+                            "node-b.example.org"
+                        )
+                    } else {
+                        out$version <- c(20260101L, 20270101L)
+                    }
+                    out
+                },
+                url = function(index_node, params) {
+                    paste0(index_node, "/dataset-replicas")
                 }
-                out
-            },
-            url = function(index_node, params) {
-                paste0(index_node, "/dataset-replicas")
-            }
-        ),
-        .package = "epwshiftr"
+            )
+        )
     )
     expect_identical(
         ds$expand_replicas(index_node = "replica-index.example.org")$data_node,
@@ -1663,14 +1684,19 @@ test_that("sampled service preflight checks sample per node and keep missing-met
         query_result__repair_urls = function(...) {
             stop("must not run exhaustive repair")
         },
-        query_result__reach_service_urls = qr_test__mock_reach_urls(
-            function(u, s) grepl("good.example.org", u, fixed = TRUE),
-            log = log
-        ),
         .package = "epwshiftr"
     )
     resolved <- query_result__resolve_file_services(
-        query_result_test_object("File", docs),
+        qr_test__obj(
+            "File",
+            docs,
+            transport = query__transport(
+                reach_service_urls = qr_test__mock_reach_urls(
+                    function(u, s) grepl("good.example.org", u, fixed = TRUE),
+                    log = log
+                )
+            )
+        ),
         check = list(
             level = "url",
             sample_per_node = 3L,
@@ -1697,14 +1723,16 @@ test_that("sampled service preflight checks sample per node and keep missing-met
         data_node = NA_character_,
         variable_id = NA_character_
     )
-    testthat::local_mocked_bindings(
-        query_result__reach_service_urls = qr_test__mock_reach_urls(
-            function(urls, s) grepl("healthy|f3", urls),
-            latency_ms = 1
-        ),
-        .package = "epwshiftr"
+    host_files <- qr_test__obj(
+        "File",
+        host_docs,
+        transport = query__transport(
+            reach_service_urls = qr_test__mock_reach_urls(
+                function(urls, s) grepl("healthy|f3", urls),
+                latency_ms = 1
+            )
+        )
     )
-    host_files <- query_result_test_object("File", host_docs)
     expect_identical(
         query_result__sample_service_nodes(
             host_files,
@@ -1840,14 +1868,17 @@ test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks
         master_id = c("m1", "m2")
     )
     calls <- 0L
-    testthat::local_mocked_bindings(
-        query_result__latency_url = function(...) {
+    lat_transport <- query__transport(
+        latency_url = function(...) {
             calls <<- calls + 1L
             list(latency = 0.5, throughput = NA_real_)
-        },
-        .package = "epwshiftr"
+        }
     )
-    checked <- query_result_test_object("File", dup_docs)$download_plan(
+    checked <- qr_test__obj(
+        "File",
+        dup_docs,
+        transport = lat_transport
+    )$download_plan(
         replica = "current",
         check = TRUE,
         strategy = "first",
@@ -1868,7 +1899,11 @@ test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks
         last_check_at = Sys.time(),
         updated_at = Sys.time()
     )
-    cached <- query_result_test_object("File", dup_docs[1L, ])$download_plan(
+    cached <- qr_test__obj(
+        "File",
+        dup_docs[1L, ],
+        transport = lat_transport
+    )$download_plan(
         replica = "current",
         check = TRUE,
         node_stats = cached_stats,
@@ -2806,6 +2841,143 @@ test_that("query_result__curl_handle() configures handle options without standal
     expect_null(state__nonempty_chr1("", default = NULL))
     expect_null(state__nonempty_chr1(NA_character_, default = NULL))
     expect_identical(state__nonempty_chr1("ua", default = NULL), "ua")
+})
+# }}}
+
+# EsgResultService parity, query_result__state(), and query_result__reach_urls() {{{
+test_that("EsgResultFile and EsgResultAggregation share EsgResultService methods with subclass defaults", {
+    file_docs <- query_result_test_file_time_docs("File")
+    file_docs$url <- I(lapply(seq_len(nrow(file_docs)), function(i) {
+        c(
+            qr_test__svc_url("example.org", sprintf("dods/f%d.nc.html", i)),
+            qr_test__svc_url(
+                "example.org",
+                sprintf("files/f%d.nc", i),
+                "HTTPServer"
+            )
+        )
+    }))
+    agg_docs <- query_result_test_file_time_docs("Aggregation")
+    agg_docs$url <- file_docs$url
+
+    expand_calls <- 0L
+    transport <- query__transport(
+        collect = qr_test__mock_collect(function(index_node, params, ...) {
+            expand_calls <<- expand_calls + 1L
+            file_docs
+        })
+    )
+    file_res <- qr_test__obj("File", file_docs, transport = transport)
+    agg_res <- qr_test__obj("Aggregation", agg_docs, transport = transport)
+
+    expect_true(inherits(file_res, "EsgResultService"))
+    expect_true(inherits(agg_res, "EsgResultService"))
+    expect_true("filename" %in% file_res$fields)
+    expect_false("filename" %in% agg_res$fields)
+    expect_true(all(c("url_opendap", "url_download") %in% file_res$fields))
+    expect_true(all(c("url_opendap", "url_download") %in% agg_res$fields))
+    expect_identical(file_res$url_opendap, agg_res$url_opendap)
+    expect_identical(file_res$url_download, agg_res$url_download)
+    expect_identical(
+        file_res$to_data_table("id")$id,
+        agg_res$to_data_table("id")$id
+    )
+
+    # Default replica policy differs by subclass: File -> "auto" (expands), Aggregation -> "current" (no expand)
+    agg_plan <- agg_res$download_plan(check = FALSE, strategy = "first")
+    expect_identical(expand_calls, 0L)
+    expect_equal(nrow(agg_plan), nrow(agg_docs))
+    file_plan <- file_res$download_plan(check = FALSE, strategy = "first")
+    expect_identical(expand_calls, 1L)
+    expect_equal(nrow(file_plan), nrow(file_docs))
+    expect_error(
+        agg_res$download_plan(replica = "invalid", check = FALSE),
+        "should be one of"
+    )
+
+    # Subclass result_label is preserved in filter_time() warnings and open_dataset() errors
+    expect_warning(
+        file_ft <- file_res$filter_time("2050-01-01", "2050-12-31"),
+        "file record\\(s\\)"
+    )
+    expect_warning(
+        agg_ft <- agg_res$filter_time("2050-01-01", "2050-12-31"),
+        "aggregation record\\(s\\)"
+    )
+    expect_s3_class(file_ft, "EsgResultFile")
+    expect_s3_class(agg_ft, "EsgResultAggregation")
+    expect_identical(query_result__state(file_ft)$transport, transport)
+    expect_identical(query_result__state(agg_ft)$transport, transport)
+
+    expect_error(
+        file_res$slice(integer())$open_dataset(),
+        "No file records are available to open."
+    )
+    expect_error(
+        agg_res$slice(integer())$open_dataset(),
+        "No aggregation records are available to open."
+    )
+
+    # query_result__state() exposes validated internal state and helper methods
+    st <- query_result__state(file_res)
+    expect_identical(st$result_type, "File")
+    expect_identical(nrow(st$docs()), nrow(file_docs))
+    expect_identical(st$service_url("HTTPServer"), file_res$url_download)
+    expect_identical(st$transport, transport)
+    sliced_copy <- st$with_docs(st$docs()[1L, , drop = FALSE])
+    expect_identical(sliced_copy$count(), 1L)
+    expect_identical(query_result__state(sliced_copy)$transport, transport)
+})
+
+test_that("query_result__reach_urls() unifies http and node modes with exact schemas", {
+    skip_on_cran()
+    skip_if_not_installed("webfakes")
+
+    ok_url <- local_downloader_http_server()$url("/files/ok.bin")
+    miss_url <- local_downloader_http_server()$url("/files/missing.bin")
+    mixed <- c(
+        ok_url,
+        NA_character_,
+        "",
+        "ftp://example.org/skip.nc",
+        miss_url,
+        ok_url
+    )
+
+    http_res <- query_result__reach_urls(
+        mixed,
+        mode = "http",
+        timeout = 5,
+        check_concurrency = 2L
+    )
+    expect_named(http_res, c(ok_url, miss_url))
+    expect_named(http_res[[ok_url]], c("reachable", "latency_ms", "error"))
+    expect_true(http_res[[ok_url]]$reachable)
+    expect_false(http_res[[miss_url]]$reachable)
+    expect_match(http_res[[miss_url]]$error, "404")
+
+    node_res <- query_result__reach_urls(
+        mixed,
+        mode = "node",
+        timeout = 5,
+        check_concurrency = 2L
+    )
+    expect_named(node_res, c(ok_url, miss_url))
+    expect_named(
+        node_res[[ok_url]],
+        c("reachable", "latency_ms", "error", "check_url")
+    )
+    expect_identical(node_res[[ok_url]]$check_url, ok_url)
+    expect_true(node_res[[ok_url]]$reachable)
+    expect_true(node_res[[miss_url]]$reachable)
+    expect_identical(
+        query_result__reach_urls(character(), mode = "http"),
+        stats::setNames(list(), character())
+    )
+    expect_error(
+        query_result__reach_urls(ok_url, mode = "bogus"),
+        "should be one of"
+    )
 })
 # }}}
 

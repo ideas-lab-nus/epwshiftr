@@ -265,7 +265,8 @@ EsgResult <- R6::R6Class(
                 network_policy = check$network_policy,
                 check_concurrency = check$concurrency,
                 cache_seconds = check$cache_seconds,
-                cache_failures_seconds = check$cache_failures_seconds
+                cache_failures_seconds = check$cache_failures_seconds,
+                transport = private$transport
             )
 
             data.table::data.table(
@@ -434,6 +435,7 @@ EsgResult <- R6::R6Class(
         parameter = NULL,
         response = NULL,
         context = list(),
+        transport = NULL,
         dynamic_fields = character(),
         result_type = NULL,
 
@@ -617,13 +619,15 @@ EsgResult <- R6::R6Class(
                 )
             }
 
-            query_result__new(
+            out <- query_result__new(
                 generator,
                 private$index_node,
                 private$parameter,
                 response,
                 context = context
             )
+            query_result__set_transport(out, private$transport)
+            out
         },
         # }}}
         # filter_time_result
@@ -1566,7 +1570,7 @@ query_result__time_window <- function(start, stop) {
     checkmate::assert_scalar(stop)
 
     time <- solrdate__parse(c(start, stop), tz = "UTC")
-    if (any(is.na(time))) {
+    if (anyNA(time)) {
         stop("`start` and `stop` must be parseable datetimes.", call. = FALSE)
     }
     if (time[[2L]] < time[[1L]]) {
@@ -1929,7 +1933,8 @@ query_result__collect_batched <- function(
     all = FALSE,
     limit = TRUE,
     constraints = TRUE,
-    ...
+    ...,
+    transport = NULL
 ) {
     checkmate::assert_choice(facet, c("dataset_id", "instance_id", "master_id"))
     checkmate::assert_flag(all)
@@ -1959,13 +1964,13 @@ query_result__collect_batched <- function(
             query_param__negate(param) ||
             query_param__value(store$offset()) != 0L
     ) {
-        return(do.call(query__collect, args))
+        return(query__run_collect(args, transport = transport))
     }
     # Repeated exact IDs describe the same union; avoid fetching them twice when
     # a boundary falls between duplicates, while retaining the original params.
     values <- unique(query_param__value(param))
     if (!length(values)) {
-        return(do.call(query__collect, args))
+        return(query__run_collect(args, transport = transport))
     }
     # Render through the same normalized store used by the actual collector.
     build_url <- function(batch) {
@@ -2010,7 +2015,7 @@ query_result__collect_batched <- function(
         }
         first_attempt <<- FALSE
         result <- tryCatch(
-            do.call(query__collect, batch_args),
+            query__run_collect(batch_args, transport = transport),
             epwshiftr_query_uri_too_long = function(error) error
         )
         if (inherits(result, "epwshiftr_query_uri_too_long")) {
@@ -2348,7 +2353,8 @@ EsgResultDataset <- R6::R6Class(
                     limit = limit,
                     constraints = FALSE,
                     dict_check = TRUE,
-                    progress_callback = private$progress_callback
+                    progress_callback = private$progress_callback,
+                    transport = private$transport
                 )
                 if (isTRUE(progress)) {
                     collect_args$progress <- TRUE
@@ -2369,13 +2375,15 @@ EsgResultDataset <- R6::R6Class(
             }
 
             # create new results
-            query_result__new(
+            out <- query_result__new(
                 query_result__generator(type),
                 child_index_node,
                 result_params,
                 result$response,
                 context = result$context
             )
+            query_result__set_transport(out, private$transport)
+            out
         },
         # }}}
         # expand_replicas
@@ -2618,109 +2626,22 @@ EsgResultDataset <- R6::R6Class(
 )
 # }}}
 
-# Shared download-plan dispatch for File and Aggregation results.
-# query_result__service_download_plan {{{
-query_result__service_download_plan <- function(
-    result,
-    replica,
-    service = "HTTPServer",
-    check = TRUE,
-    strategy = DATA_NODE_STRATEGIES,
-    all = TRUE,
-    node_stats = NULL,
-    network_policy = NULL,
-    node_policy = NULL,
-    check_concurrency = 1L,
-    check_cache_seconds = 3600L,
-    supports_replica_expand = FALSE
-) {
-    strategy <- data_node_ranking__strategy(strategy)
-    target <- if (
-        isTRUE(supports_replica_expand) && identical(replica, "auto")
-    ) {
-        result$expand_replicas(service = service, all = all)
-    } else {
-        result
-    }
-    query_result__download_plan(
-        target,
-        service = service,
-        check = check,
-        strategy = strategy,
-        node_stats = node_stats,
-        network_policy = network_policy,
-        node_policy = node_policy,
-        check_concurrency = check_concurrency,
-        check_cache_seconds = check_cache_seconds
-    )
-}
-# }}}
-
-# Shared open_dataset dispatch for File and Aggregation results.
-# query_result__service_open_dataset {{{
-query_result__service_open_dataset <- function(
-    result,
-    result_type,
-    which = NULL,
-    fallback = c("ask", "auto", "error"),
-    store = NULL,
-    downloader = NULL,
-    progress = getOption("epwshiftr.progress", interactive())
-) {
-    noun <- tolower(result_type)
-    query_result__open_dataset(
-        result,
-        which = which,
-        fallback = fallback,
-        store = store,
-        downloader = downloader,
-        progress = progress,
-        result_label = result_type,
-        empty_message = sprintf("No %s records are available to open.", noun),
-        unavailable_message = sprintf(
-            "OPeNDAP is not available for these %s records.",
-            noun
-        ),
-        http_missing_message = sprintf(
-            "HTTPServer download URLs are missing for one or more %s records.",
-            noun
-        )
-    )
-}
-# }}}
-
-# Shared derived-field expansion for File and Aggregation results.
-# query_result__service_fields {{{
-query_result__service_fields <- function(fields, has_filename = FALSE) {
-    derived <- character()
-    if (isTRUE(has_filename) && "title" %in% fields) {
-        derived <- c(derived, "filename")
-    }
-    if ("url" %in% fields) {
-        derived <- c(derived, "url_opendap", "url_download")
-    }
-    unique(c(fields, derived))
-}
-# }}}
-
-# EsgResultFile
-#' ESGF Query results for `File` type
+# EsgResultService
+#' Base class for ESGF service query results (`File` and `Aggregation`)
 #'
 #' @description
 #'
-#' `EsgResultFile` is a class that represents query results for
-#' `File` type from ESGF search RESTful API.
-#'
-#' In general, there is no need to create an `EsgResultDataset` manually.
-#' Usually, it is created by calling
-#' \href{#method-EsgResultDataset-collect}{\code{EsgResultDataset$collect()}}.
+#' `EsgResultService` is an internal base class shared by [EsgResultFile] and
+#' [EsgResultAggregation]. It defines the shared table conversion, time
+#' filtering, download planning, URL repair, download execution, printing,
+#' dataset opening, and service URL active bindings.
 #'
 #' @author Hongyuan Jia
-#' @name EsgResultFile
+#' @name EsgResultService
 #' @keywords internal
-# EsgResultFile {{{
-EsgResultFile <- R6::R6Class(
-    "EsgResultFile",
+# EsgResultService {{{
+EsgResultService <- R6::R6Class(
+    "EsgResultService",
     inherit = EsgResult,
     lock_class = TRUE,
     lock_objects = FALSE,
@@ -2746,7 +2667,7 @@ EsgResultFile <- R6::R6Class(
         # }}}
         # filter_time
         #' @description
-        #' Filter file records by the time range covered by each file
+        #' Filter service records by the time range covered by each file
         #'
         #' `method = "drs"` parses the time range from CMIP/DRS-style NetCDF
         #' filenames in `title`, URL basenames, or `id`. This is fast and does
@@ -2769,7 +2690,7 @@ EsgResultFile <- R6::R6Class(
         #'        `"drs"` always parses filenames, and `"opendap"` reads the
         #'        remote time axis. Default: `"drs"`.
         #'
-        #' @return A new `EsgResultFile` object.
+        #' @return A new result object of the same class.
         # filter_time {{{
         filter_time = function(
             start,
@@ -2780,10 +2701,305 @@ EsgResultFile <- R6::R6Class(
                 start,
                 stop,
                 method = method,
-                result_label = "file"
+                result_label = private$result_label
             )
         },
         # }}}
+        # download_plan
+        #' @description
+        #' Build a persistent downloader plan for service records.
+        #'
+        #' @param replica Whether to use current records or expand known
+        #'        replicas. Defaults to `"auto"` for `EsgResultFile` and
+        #'        `"current"` for `EsgResultAggregation`.
+        #' @param service ESGF URL service to download from. Default:
+        #'        `"HTTPServer"`.
+        #' @param check Whether to lightly check URLs before ranking them.
+        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
+        #'        or `"stable"`).
+        #' @param all Whether replica expansion should retrieve all matching
+        #'        records.
+        #' @param node_stats Optional data node history from
+        #'        `Downloader$data_nodes()`.
+        #' @param network_policy Optional network options from
+        #'        `Downloader$network_policy`.
+        #' @param node_policy Optional data-node cooldown policy from
+        #'        `Downloader$node_policy`.
+        #' @param check_concurrency Maximum concurrent URL checks. Default: `1`.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
+        #'
+        #' @return A data.table download plan.
+        # download_plan {{{
+        download_plan = function(
+            replica = NULL,
+            service = "HTTPServer",
+            check = TRUE,
+            strategy = DATA_NODE_STRATEGIES,
+            all = TRUE,
+            node_stats = NULL,
+            network_policy = NULL,
+            node_policy = NULL,
+            check_concurrency = 1L,
+            check_cache_seconds = 3600L
+        ) {
+            replica <- private$resolve_replica(replica)
+            strategy <- data_node_ranking__strategy(strategy)
+            target <- if (
+                isTRUE(private$supports_replica_expand) &&
+                    identical(replica, "auto")
+            ) {
+                self$expand_replicas(service = service, all = all)
+            } else {
+                self
+            }
+            query_result__download_plan(
+                target,
+                service = service,
+                check = check,
+                strategy = strategy,
+                node_stats = node_stats,
+                network_policy = network_policy,
+                node_policy = node_policy,
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds
+            )
+        },
+        # }}}
+        # repair_urls
+        #' @description
+        #' Replace unreachable service URLs from compatible replicas.
+        #'
+        #' `$repair_urls()` checks the current records for the selected service,
+        #' queries compatible ESGF replicas for records whose URL is missing or
+        #' unreachable, checks candidate replica URLs, and returns a new result
+        #' with only that service URL repaired in the original row order. The
+        #' logical record and its other service URLs are retained. The original
+        #' result is not modified. The returned result records the original
+        #' query URL plus the replica lookup query URL in `$query_url("all")`.
+        #'
+        #' @param service Service URL to repair. One of `"OPENDAP"` or
+        #'        `"HTTPServer"`. Default: `"OPENDAP"`.
+        #' @param index_node Optional ESGF search index node used to look up
+        #'        replicas. If `NULL`, the current result index node is used.
+        #' @param check Optional named list of check settings. Supported fields
+        #'        are `level`, `timeout`, `concurrency`, `network_policy`,
+        #'        `cache_seconds`, and `cache_failures_seconds`. Default
+        #'        `level` is `"data_node"`.
+        #'
+        #' @return A new result object of the same class.
+        # repair_urls {{{
+        repair_urls = function(
+            service = c("OPENDAP", "HTTPServer"),
+            index_node = NULL,
+            check = NULL
+        ) {
+            query_result__repair_urls(
+                self,
+                service = service,
+                index_node = index_node,
+                check = check
+            )
+        },
+        # }}}
+        # download
+        #' @description
+        #' Enqueue and run downloads using a Downloader.
+        #'
+        #' @param downloader Optional persistent [Downloader]. If `NULL`,
+        #'        `store$downloader()` is used when `store` is supplied.
+        #' @param store Optional [EsgStore] providing a bound downloader.
+        #' @param replica Whether to use current records or expand known
+        #'        replicas before downloading. Defaults to `"auto"` for
+        #'        `EsgResultFile` and `"current"` for `EsgResultAggregation`.
+        #' @param service ESGF URL service to download from. Default:
+        #'        `"HTTPServer"`.
+        #' @param check Whether to lightly check URLs before ranking them.
+        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
+        #'        or `"stable"`).
+        #' @param check_concurrency Maximum concurrent URL checks when
+        #'        `check = TRUE`. Default comes from the downloader worker
+        #'        count.
+        #' @param check_cache_seconds Seconds to reuse fresh data-node check
+        #'        history before checking a URL again. Default: `3600`.
+        #' @param session_label Optional download session label.
+        #' @param run Whether to run the queued session immediately. Default:
+        #'        `TRUE`.
+        #' @param ... Additional arguments passed to `Downloader$run()`.
+        #'
+        #' @return The created downloader session ID.
+        # download {{{
+        download = function(
+            downloader = NULL,
+            store = NULL,
+            replica = NULL,
+            service = "HTTPServer",
+            check = TRUE,
+            strategy = DATA_NODE_STRATEGIES,
+            check_concurrency = NULL,
+            check_cache_seconds = 3600L,
+            session_label = NULL,
+            run = TRUE,
+            ...
+        ) {
+            replica <- private$resolve_replica(replica)
+            query_result__download(
+                self,
+                downloader = downloader,
+                store = store,
+                replica = replica,
+                service = service,
+                check = check,
+                strategy = strategy,
+                check_concurrency = check_concurrency,
+                check_cache_seconds = check_cache_seconds,
+                session_label = session_label,
+                run = run,
+                ...
+            )
+        },
+        # }}}
+        # print
+        #' @description
+        #' Print a summary of the current dataset
+        #'
+        #' @param n An integer indicating how many items to print. If `NULL`,
+        #'        all items will be printed. Default: `10L`.
+        #'
+        #' @return The result object itself, invisibly.
+        # print {{{
+        print = function(n = 10L) {
+            private$print_result(n)
+        },
+        # }}}
+        # open_dataset
+        #' @description
+        #' Open records as an EsgDataset for remote data access via OPeNDAP
+        #'
+        #' @param which Records to open. Use integer indices or record IDs.
+        #'        If `NULL`, all records are opened. Default: `NULL`.
+        #' @param fallback What to do if OPeNDAP is unavailable. One of:
+        #'   - `"ask"`: Interactively ask the user (default). In a
+        #'     non-interactive session this raises an error.
+        #'   - `"auto"`: Automatically download files via HTTPServer.
+        #'   - `"error"`: Raise an error.
+        #'
+        #' @param store Optional [EsgStore] used for recoverable HTTP fallback.
+        #' @param downloader Optional persistent [Downloader] used for
+        #'        recoverable HTTP fallback.
+        #' @param progress Whether to show progress bars while opening
+        #'        OPeNDAP records and any HTTP fallback downloads. By default
+        #'        the package option `epwshiftr.progress` is used, falling back
+        #'        to [base::interactive()].
+        #'
+        #' @return An `EsgDataset` object with the connection already opened.
+        # open_dataset {{{
+        open_dataset = function(
+            which = NULL,
+            fallback = c("ask", "auto", "error"),
+            store = NULL,
+            downloader = NULL,
+            progress = getOption("epwshiftr.progress", interactive())
+        ) {
+            noun <- private$result_label
+            query_result__open_dataset(
+                self,
+                which = which,
+                fallback = fallback,
+                store = store,
+                downloader = downloader,
+                progress = progress,
+                result_label = private$result_type,
+                empty_message = sprintf(
+                    "No %s records are available to open.",
+                    noun
+                ),
+                unavailable_message = sprintf(
+                    "OPeNDAP is not available for these %s records.",
+                    noun
+                ),
+                http_missing_message = sprintf(
+                    "HTTPServer download URLs are missing for one or more %s records.",
+                    noun
+                )
+            )
+        }
+        # }}}
+    ),
+    active = list(
+        # url_opendap
+        #' @field url_opendap A character vector of the OPeNDAP URLs of the
+        #'        files.
+        # url_opendap {{{
+        url_opendap = function() {
+            private$get_opendap_url()
+        },
+        # }}}
+        # url_download
+        #' @field url_download A character vector of the download URLs of the
+        #'        files.
+        # url_download {{{
+        url_download = function() {
+            private$get_url("HTTPServer")
+        },
+        # }}}
+        # fields
+        #' @field fields A character vector indicating all response fields,
+        #'        followed by derived URL fields (and `filename` for file
+        #'        results) when their source fields are available.
+        # fields {{{
+        fields = function() {
+            fields <- super$fields
+            derived <- character()
+            if (isTRUE(private$has_filename) && "title" %in% fields) {
+                derived <- c(derived, "filename")
+            }
+            if ("url" %in% fields) {
+                derived <- c(derived, "url_opendap", "url_download")
+            }
+            unique(c(fields, derived))
+        }
+        # }}}
+    ),
+    private = list(
+        result_label = "file",
+        has_filename = FALSE,
+        supports_replica_expand = FALSE,
+        default_replica = "current",
+        replica_choices = c("current", "auto"),
+
+        resolve_replica = function(replica = NULL) {
+            if (is.null(replica)) {
+                return(private$default_replica)
+            }
+            match.arg(replica, private$replica_choices)
+        }
+    )
+)
+# }}}
+
+# EsgResultFile
+#' ESGF Query results for `File` type
+#'
+#' @description
+#'
+#' `EsgResultFile` is a class that represents query results for
+#' `File` type from ESGF search RESTful API.
+#'
+#' In general, there is no need to create an `EsgResultDataset` manually.
+#' Usually, it is created by calling
+#' \href{#method-EsgResultDataset-collect}{\code{EsgResultDataset$collect()}}.
+#'
+#' @author Hongyuan Jia
+#' @name EsgResultFile
+#' @keywords internal
+# EsgResultFile {{{
+EsgResultFile <- R6::R6Class(
+    "EsgResultFile",
+    inherit = EsgResultService,
+    lock_class = TRUE,
+    lock_objects = FALSE,
+    public = list(
         # access_plan
         #' @description
         #' List every compatible OPeNDAP candidate without a mandatory speed check.
@@ -2875,57 +3091,6 @@ EsgResultFile <- R6::R6Class(
                 verified_replicas = verified_replicas
             )
         },
-
-        # download_plan
-        #' @description
-        #' Build a persistent downloader plan for file records.
-        #'
-        #' @param replica Whether to use current records or expand known replicas.
-        #' @param service ESGF URL service to download from. Default: `"HTTPServer"`.
-        #' @param check Whether to lightly check URLs before ranking them.
-        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
-        #'        or `"stable"`).
-        #' @param all Whether replica expansion should retrieve all matching records.
-        #' @param node_stats Optional data node history from
-        #'        `Downloader$data_nodes()`.
-        #' @param network_policy Optional network options from
-        #'        `Downloader$network_policy`.
-        #' @param node_policy Optional data-node cooldown policy from
-        #'        `Downloader$node_policy`.
-        #' @param check_concurrency Maximum concurrent URL checks. Default: `1`.
-        #' @param check_cache_seconds Seconds to reuse fresh data-node check
-        #'        history before checking a URL again. Default: `3600`.
-        #'
-        #' @return A data.table download plan.
-        # download_plan {{{
-        download_plan = function(
-            replica = c("auto", "current"),
-            service = "HTTPServer",
-            check = TRUE,
-            strategy = DATA_NODE_STRATEGIES,
-            all = TRUE,
-            node_stats = NULL,
-            network_policy = NULL,
-            node_policy = NULL,
-            check_concurrency = 1L,
-            check_cache_seconds = 3600L
-        ) {
-            query_result__service_download_plan(
-                self,
-                replica = match.arg(replica),
-                service = service,
-                check = check,
-                strategy = strategy,
-                all = all,
-                node_stats = node_stats,
-                network_policy = network_policy,
-                node_policy = node_policy,
-                check_concurrency = check_concurrency,
-                check_cache_seconds = check_cache_seconds,
-                supports_replica_expand = TRUE
-            )
-        },
-        # }}}
         # expand_replicas
         #' @description
         #' Query ESGF for same-version master and replica records.
@@ -2941,42 +3106,6 @@ EsgResultFile <- R6::R6Class(
         # expand_replicas {{{
         expand_replicas = function(service = "HTTPServer", all = TRUE) {
             query_result__expand_files(self, service = service, all = all)
-        },
-        # }}}
-        # repair_urls
-        #' @description
-        #' Replace unreachable service URLs from compatible replicas.
-        #'
-        #' `$repair_urls()` checks the current records for the selected service,
-        #' queries compatible ESGF replicas for records whose URL is missing or
-        #' unreachable, checks candidate replica URLs, and returns a new result with
-        #' only that service URL repaired in the original row order. The logical
-        #' record and its other service URLs are retained. The original result is
-        #' not modified. The returned result records the original query URL plus
-        #' the replica lookup query URL in `$query_url("all")`.
-        #'
-        #' @param service Service URL to repair. One of `"OPENDAP"` or
-        #'        `"HTTPServer"`. Default: `"OPENDAP"`.
-        #' @param index_node Optional ESGF search index node used to look up
-        #'        replicas. If `NULL`, the current result index node is used.
-        #' @param check Optional named list of check settings. Supported fields
-        #'        are `level`, `timeout`, `concurrency`, `network_policy`,
-        #'        `cache_seconds`, and `cache_failures_seconds`. Default
-        #'        `level` is `"data_node"`.
-        #'
-        #' @return A new `EsgResultFile` object.
-        # repair_urls {{{
-        repair_urls = function(
-            service = c("OPENDAP", "HTTPServer"),
-            index_node = NULL,
-            check = NULL
-        ) {
-            query_result__repair_urls(
-                self,
-                service = service,
-                index_node = index_node,
-                check = check
-            )
         },
         # }}}
         # select_replica
@@ -3040,114 +3169,6 @@ EsgResultFile <- R6::R6Class(
             data.table::as.data.table(data.table::copy(
                 collapse::ss(plan, pick, check = FALSE)
             ))
-        },
-        # }}}
-        # download
-        #' @description
-        #' Enqueue and run file downloads using a Downloader.
-        #'
-        #' @param downloader Optional persistent [Downloader]. If `NULL`,
-        #'        `store$downloader()` is used when `store` is supplied.
-        #' @param store Optional [EsgStore] providing a bound downloader.
-        #' @param replica Whether to use current records or expand known
-        #'        replicas before downloading.
-        #' @param service ESGF URL service to download from. Default:
-        #'        `"HTTPServer"`.
-        #' @param check Whether to lightly check URLs before ranking them.
-        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
-        #'        or `"stable"`).
-        #' @param check_concurrency Maximum concurrent URL checks when
-        #'        `check = TRUE`. Default comes from the downloader worker count.
-        #' @param check_cache_seconds Seconds to reuse fresh data-node check
-        #'        history before checking a URL again. Default: `3600`.
-        #' @param session_label Optional download session label.
-        #' @param run Whether to run the queued session immediately. Default:
-        #'        `TRUE`.
-        #' @param ... Additional arguments passed to `Downloader$run()`.
-        #'
-        #' @return The created downloader session ID.
-        # download {{{
-        download = function(
-            downloader = NULL,
-            store = NULL,
-            replica = c("auto", "current"),
-            service = "HTTPServer",
-            check = TRUE,
-            strategy = DATA_NODE_STRATEGIES,
-            check_concurrency = NULL,
-            check_cache_seconds = 3600L,
-            session_label = NULL,
-            run = TRUE,
-            ...
-        ) {
-            replica <- match.arg(replica)
-            query_result__download(
-                self,
-                downloader = downloader,
-                store = store,
-                replica = replica,
-                service = service,
-                check = check,
-                strategy = strategy,
-                check_concurrency = check_concurrency,
-                check_cache_seconds = check_cache_seconds,
-                session_label = session_label,
-                run = run,
-                ...
-            )
-        },
-        # }}}
-        # print
-        #' @description
-        #' Print a summary of the current dataset
-        #'
-        #' @param n An integer indicating how many items to print. If `NULL`,
-        #'        all items will be printed. Default: `10L`.
-        #'
-        #' @return The `EsgResultFile` object itself, invisibly.
-        # print {{{
-        print = function(n = 10L) {
-            private$print_result(n)
-        },
-        # }}}
-        # open_dataset
-        #' @description
-        #' Open a file as an EsgDataset for remote data access via OPeNDAP
-        #'
-        #' @param which File records to open. Use integer indices or file IDs.
-        #'        If `NULL`, all file records are opened. Default: `NULL`.
-        #' @param fallback What to do if OPeNDAP is unavailable. One of:
-        #'   - `"ask"`: Interactively ask the user (default). In a
-        #'     non-interactive session this raises an error.
-        #'   - `"auto"`: Automatically download the file via HTTPServer.
-        #'   - `"error"`: Raise an error.
-        #'
-        #' @param store Optional [EsgStore] used for recoverable HTTP fallback.
-        #' @param downloader Optional persistent [Downloader] used for
-        #'        recoverable HTTP fallback.
-        #' @param progress Whether to show progress bars while opening
-        #'        OPeNDAP records and any HTTP fallback downloads. By default
-        #'        the package option `epwshiftr.progress` is used, falling back
-        #'        to [base::interactive()].
-        #'
-        #' @return An `EsgDataset` object with the connection already opened.
-        # open_dataset {{{
-        open_dataset = function(
-            which = NULL,
-            fallback = c("ask", "auto", "error"),
-            store = NULL,
-            downloader = NULL,
-            progress = getOption("epwshiftr.progress", interactive())
-        ) {
-            query_result__service_open_dataset(
-                self,
-                result_type = "File",
-                which = which,
-                fallback = fallback,
-                store = store,
-                downloader = downloader,
-                progress = progress
-            )
         }
         # }}}
     ),
@@ -3158,36 +3179,16 @@ EsgResultFile <- R6::R6Class(
         # filename {{{
         filename = function() {
             private$get_field("title")
-        },
-        # }}}
-        # url_opendap
-        #' @field url_opendap A character vector of the OPeNDAP URLs of the
-        #'        files.
-        # url_opendap {{{
-        url_opendap = function() {
-            private$get_opendap_url()
-        },
-        # }}}
-        # url_download
-        #' @field url_download A character vector of the download URLs of the
-        #'        files.
-        # url_download {{{
-        url_download = function() {
-            private$get_url("HTTPServer")
-        },
-        # }}}
-        # fields
-        #' @field fields A character vector indicating all response fields,
-        #'        followed by derived fields such as `filename`, `url_opendap`
-        #'        and `url_download` when their source fields are available.
-        # fields {{{
-        fields = function() {
-            query_result__service_fields(super$fields, has_filename = TRUE)
         }
         # }}}
     ),
     private = list(
         result_type = "File",
+        result_label = "file",
+        has_filename = TRUE,
+        supports_replica_expand = TRUE,
+        default_replica = "auto",
+        replica_choices = c("auto", "current"),
 
         required_fields = sort(unique(c(
             EsgResult$private_fields$required_fields,
@@ -3226,288 +3227,16 @@ EsgResultFile <- R6::R6Class(
 # EsgResultAggregation {{{
 EsgResultAggregation <- R6::R6Class(
     "EsgResultAggregation",
-    inherit = EsgResult,
+    inherit = EsgResultService,
     lock_class = TRUE,
     lock_objects = FALSE,
-    public = list(
-        # to_data_table
-        #' @description
-        #' Convert the results into a [data.table][data.table::data.table()]
-        #'
-        #' @param fields A non-empty character vector indicating the fields to
-        #'        put into the `data.table`. If `NULL`, all fields in the query
-        #'        result will be used. Default: `NULL`.
-        #'
-        #' @param formatted Whether to use formatted values for special fields,
-        #'        including `url` and `size`. Default: `FALSE`.
-        #'
-        #' @return A [data.table][data.table::data.table()].
-        #'
-        # to_data_table {{{
-        to_data_table = function(fields = NULL, formatted = FALSE) {
-            checkmate::assert_flag(formatted)
-            super$to_data_table(fields, if (formatted) c("url", "size"))
-        },
-        # }}}
-        # filter_time
-        #' @description
-        #' Filter aggregation records by the time range covered by each file
-        #'
-        #' See `EsgResultFile$filter_time()` for the method semantics.
-        #'
-        #' @param start,stop Time range boundaries. Character, `Date`, and
-        #'        `POSIXt` inputs are accepted and parsed in UTC.
-        #' @param method How to determine file time ranges. `"auto"` prefers
-        #'        ESGF metadata and fills absent ranges from DRS filenames;
-        #'        `"drs"` always parses filenames, and `"opendap"` reads the
-        #'        remote time axis. Default: `"drs"`.
-        #'
-        #' @return A new `EsgResultAggregation` object.
-        # filter_time {{{
-        filter_time = function(
-            start,
-            stop,
-            method = c("drs", "opendap", "auto")
-        ) {
-            private$filter_time_result(
-                start,
-                stop,
-                method = method,
-                result_label = "aggregation"
-            )
-        },
-        # }}}
-        # download_plan
-        #' @description
-        #' Build a persistent downloader plan for aggregation records.
-        #'
-        #' @param replica Replica policy. Aggregation records currently use the
-        #'        current records.
-        #' @param service ESGF URL service to download from. Default:
-        #'        `"HTTPServer"`.
-        #' @param check Whether to lightly check URLs before ranking them.
-        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
-        #'        or `"stable"`).
-        #' @param all Reserved for API symmetry with `EsgResultFile`.
-        #' @param node_stats Optional data node history from
-        #'        `Downloader$data_nodes()`.
-        #' @param network_policy Optional network options from
-        #'        `Downloader$network_policy`.
-        #' @param node_policy Optional data-node cooldown policy from
-        #'        `Downloader$node_policy`.
-        #' @param check_concurrency Maximum concurrent URL checks. Default: `1`.
-        #' @param check_cache_seconds Seconds to reuse fresh data-node check
-        #'        history before checking a URL again. Default: `3600`.
-        #'
-        #' @return A data.table download plan.
-        # download_plan {{{
-        download_plan = function(
-            replica = c("current", "auto"),
-            service = "HTTPServer",
-            check = TRUE,
-            strategy = DATA_NODE_STRATEGIES,
-            all = TRUE,
-            node_stats = NULL,
-            network_policy = NULL,
-            node_policy = NULL,
-            check_concurrency = 1L,
-            check_cache_seconds = 3600L
-        ) {
-            query_result__service_download_plan(
-                self,
-                replica = match.arg(replica),
-                service = service,
-                check = check,
-                strategy = strategy,
-                all = all,
-                node_stats = node_stats,
-                network_policy = network_policy,
-                node_policy = node_policy,
-                check_concurrency = check_concurrency,
-                check_cache_seconds = check_cache_seconds,
-                supports_replica_expand = FALSE
-            )
-        },
-        # }}}
-        # repair_urls
-        #' @description
-        #' Replace unreachable service URLs from compatible replicas.
-        #'
-        #' `$repair_urls()` checks the current records for the selected service,
-        #' queries compatible ESGF replicas for records whose URL is missing or
-        #' unreachable, checks candidate replica URLs, and returns a new result with
-        #' only that service URL repaired in the original row order. The logical
-        #' record and its other service URLs are retained. The original result is
-        #' not modified. Aggregation results are not downloadable as files;
-        #' repaired aggregation URLs are intended for service access such as OPeNDAP.
-        #' The returned result records the original query URL plus the replica
-        #' lookup query URL in `$query_url("all")`.
-        #'
-        #' @param service Service URL to repair. One of `"OPENDAP"` or
-        #'        `"HTTPServer"`. Default: `"OPENDAP"`.
-        #' @param index_node Optional ESGF search index node used to look up
-        #'        replicas. If `NULL`, the current result index node is used.
-        #' @param check Optional named list of check settings. Supported fields
-        #'        are `level`, `timeout`, `concurrency`, `network_policy`,
-        #'        `cache_seconds`, and `cache_failures_seconds`. Default
-        #'        `level` is `"data_node"`.
-        #'
-        #' @return A new `EsgResultAggregation` object.
-        # repair_urls {{{
-        repair_urls = function(
-            service = c("OPENDAP", "HTTPServer"),
-            index_node = NULL,
-            check = NULL
-        ) {
-            query_result__repair_urls(
-                self,
-                service = service,
-                index_node = index_node,
-                check = check
-            )
-        },
-        # }}}
-        # download
-        #' @description
-        #' Enqueue and run aggregation downloads using a Downloader.
-        #'
-        #' @param downloader Optional persistent [Downloader]. If `NULL`,
-        #'        `store$downloader()` is used when `store` is supplied.
-        #' @param store Optional [EsgStore] providing a bound downloader.
-        #' @param replica Replica policy. Aggregation records currently use the
-        #'        current records.
-        #' @param service ESGF URL service to download from. Default:
-        #'        `"HTTPServer"`.
-        #' @param check Whether to lightly check URLs before ranking them.
-        #' @param strategy Candidate ranking strategy (`"fastest"`, `"first"`,
-        #'        or `"stable"`).
-        #' @param check_concurrency Maximum concurrent URL checks when
-        #'        `check = TRUE`. Default comes from the downloader worker count.
-        #' @param check_cache_seconds Seconds to reuse fresh data-node check
-        #'        history before checking a URL again. Default: `3600`.
-        #' @param session_label Optional download session label.
-        #' @param run Whether to run the queued session immediately. Default:
-        #'        `TRUE`.
-        #' @param ... Additional arguments passed to `Downloader$run()`.
-        #'
-        #' @return The created downloader session ID.
-        # download {{{
-        download = function(
-            downloader = NULL,
-            store = NULL,
-            replica = c("current", "auto"),
-            service = "HTTPServer",
-            check = TRUE,
-            strategy = DATA_NODE_STRATEGIES,
-            check_concurrency = NULL,
-            check_cache_seconds = 3600L,
-            session_label = NULL,
-            run = TRUE,
-            ...
-        ) {
-            replica <- match.arg(replica)
-            query_result__download(
-                self,
-                downloader = downloader,
-                store = store,
-                replica = replica,
-                service = service,
-                check = check,
-                strategy = strategy,
-                check_concurrency = check_concurrency,
-                check_cache_seconds = check_cache_seconds,
-                session_label = session_label,
-                run = run,
-                ...
-            )
-        },
-        # }}}
-        # print
-        #' @description
-        #' Print a summary of the current dataset
-        #'
-        #' @param n An integer indicating how many items to print. If `NULL`,
-        #'        all items will be printed. Default: `10L`.
-        #'
-        #' @return The `EsgResultAggregation` object itself, invisibly.
-        # print {{{
-        print = function(n = 10L) {
-            private$print_result(n)
-        },
-        # }}}
-        # open_dataset
-        #' @description
-        #' Open aggregation files as an EsgDataset for remote data access via OPeNDAP
-        #'
-        #' @param which Aggregation records to open. Use integer indices or
-        #'        aggregation record IDs. If `NULL`, all aggregation records
-        #'        are opened. Default: `NULL`.
-        #' @param fallback What to do if OPeNDAP is unavailable. One of:
-        #'   - `"ask"`: Interactively ask the user (default). In a
-        #'     non-interactive session this raises an error.
-        #'   - `"auto"`: Automatically download files via HTTPServer.
-        #'   - `"error"`: Raise an error.
-        #'
-        #' @param store Optional [EsgStore] used for recoverable HTTP fallback.
-        #' @param downloader Optional persistent [Downloader] used for
-        #'        recoverable HTTP fallback.
-        #' @param progress Whether to show progress bars while opening
-        #'        OPeNDAP records and any HTTP fallback downloads. By default
-        #'        the package option `epwshiftr.progress` is used, falling back
-        #'        to [base::interactive()].
-        #'
-        #' @return An `EsgDataset` object with the connection already opened.
-        # open_dataset {{{
-        open_dataset = function(
-            which = NULL,
-            fallback = c("ask", "auto", "error"),
-            store = NULL,
-            downloader = NULL,
-            progress = getOption("epwshiftr.progress", interactive())
-        ) {
-            query_result__service_open_dataset(
-                self,
-                result_type = "Aggregation",
-                which = which,
-                fallback = fallback,
-                store = store,
-                downloader = downloader,
-                progress = progress
-            )
-        }
-        # }}}
-    ),
-
-    active = list(
-        # url_opendap
-        #' @field url_opendap A character vector of the OPeNDAP URLs of the
-        #'        files.
-        # url_opendap {{{
-        url_opendap = function() {
-            private$get_opendap_url()
-        },
-        # }}}
-        # url_download
-        #' @field url_download A character vector of the download URLs of the
-        #'        files.
-        # url_download {{{
-        url_download = function() {
-            private$get_url("HTTPServer")
-        },
-        # }}}
-        # fields
-        #' @field fields A character vector indicating all response fields,
-        #'        followed by derived URL fields when their source fields are
-        #'        available.
-        # fields {{{
-        fields = function() {
-            query_result__service_fields(super$fields, has_filename = FALSE)
-        }
-        # }}}
-    ),
-
     private = list(
         result_type = "Aggregation",
+        result_label = "aggregation",
+        has_filename = FALSE,
+        supports_replica_expand = FALSE,
+        default_replica = "current",
+        replica_choices = c("current", "auto"),
 
         required_fields = sort(unique(c(
             EsgResult$private_fields$required_fields,
@@ -3685,104 +3414,102 @@ esg_result <- function(type = c("dataset", "file", "aggregation")) {
 }
 # }}}
 
-# Resolve the private environment of an EsgResult strictly inside R/query-result.R.
-# query_result__private {{{
-query_result__private <- function(result) {
+# Return a validated internal state and helper view for an EsgResult object.
+# query_result__state {{{
+query_result__state <- function(result) {
     checkmate::assert_r6(result, "EsgResult")
-    result$.__enclos_env__[["private"]]
-}
-# }}}
-
-# Return the index node URL stored on an EsgResult object.
-# query_result__index_node {{{
-query_result__index_node <- function(result) {
-    query_result__private(result)$index_node
-}
-# }}}
-
-# Return the QueryParamStore stored on an EsgResult object.
-# query_result__parameter {{{
-query_result__parameter <- function(result) {
-    query_result__private(result)$parameter
-}
-# }}}
-
-# Return the result type string ("Dataset", "File", or "Aggregation").
-# query_result__result_type {{{
-query_result__result_type <- function(result) {
-    query_result__private(result)$result_type
-}
-# }}}
-
-# Return the raw persisted context list without normalizing or validating it.
-# query_result__raw_context {{{
-query_result__raw_context <- function(result) {
-    query_result__private(result)$context
-}
-# }}}
-
-# Return the underlying response docs data.frame of an EsgResult object.
-# query_result__docs {{{
-query_result__docs <- function(result) {
-    query_result__private(result)$get_docs()
-}
-# }}}
-
-# Clone an EsgResult object with replacement docs and optional context.
-# Preserve missing(context) so private$result_with_docs keeps its default.
-# query_result__with_docs {{{
-query_result__with_docs <- function(result, docs, context) {
-    private <- query_result__private(result)
-    if (missing(context)) {
-        private$result_with_docs(docs)
-    } else {
-        private$result_with_docs(docs, context = context)
-    }
-}
-# }}}
-
-# Extract service-specific URLs from an EsgResult object.
-# query_result__service_url {{{
-query_result__service_url <- function(result, type, name = type) {
-    query_result__private(result)$get_url(type, name)
-}
-# }}}
-
-# Return the query URLs recorded in an EsgResult object's context.
-# query_result__query_url_context {{{
-query_result__query_url_context <- function(result) {
-    query_result__private(result)$get_query_url_context()
-}
-# }}}
-
-# Format human-readable record labels for diagnostic messages.
-# query_result__record_labels {{{
-query_result__record_labels <- function(result, index) {
-    query_result__private(result)$record_labels(index)
-}
-# }}}
-
-# Update selection metadata in context after slicing records by index.
-# query_result__update_selection_context {{{
-query_result__update_selection_context <- function(result, index) {
-    query_result__private(result)$update_selection_context(index)
-}
-# }}}
-
-# Read the internal progress callback on an EsgResultDataset object.
-# query_result__get_progress_callback {{{
-query_result__get_progress_callback <- function(result) {
-    query_result__private(result)$progress_callback
+    private <- result$.__enclos_env__[["private"]]
+    list(
+        index_node = private$index_node,
+        parameter = private$parameter,
+        result_type = private$result_type,
+        context = private$context,
+        progress_callback = private$progress_callback,
+        transport = private$transport,
+        docs = private$get_docs,
+        with_docs = function(docs, context) {
+            if (missing(context)) {
+                private$result_with_docs(docs)
+            } else {
+                private$result_with_docs(docs, context = context)
+            }
+        },
+        service_url = function(type, name = type) {
+            private$get_url(type, name)
+        },
+        query_url_context = private$get_query_url_context,
+        record_labels = private$record_labels,
+        update_selection_context = private$update_selection_context
+    )
 }
 # }}}
 
 # Set the internal progress callback on an EsgResultDataset object.
 # query_result__set_progress_callback {{{
 query_result__set_progress_callback <- function(result, callback) {
-    private <- query_result__private(result)
-    private$progress_callback <- callback
+    checkmate::assert_r6(result, "EsgResult")
+    result$.__enclos_env__[["private"]]$progress_callback <- callback
     invisible(callback)
 }
 # }}}
+
+# Set the internal optional transport adapter bundle on an EsgResult object.
+# query_result__set_transport {{{
+query_result__set_transport <- function(result, transport) {
+    checkmate::assert_r6(result, "EsgResult")
+    result$.__enclos_env__[["private"]]$transport <- query__resolve_transport(
+        transport
+    )
+    invisible(result)
+}
+# }}}
+
+# TEMPORARY ALIAS FOR R3-INTEGRATOR CONTRACTION
+query_result__index_node <- function(result) {
+    query_result__state(result)$index_node
+}
+# TEMPORARY ALIAS FOR R3-INTEGRATOR CONTRACTION
+query_result__parameter <- function(result) {
+    query_result__state(result)$parameter
+}
+# TEMPORARY ALIAS FOR R3-INTEGRATOR CONTRACTION
+query_result__result_type <- function(result) {
+    query_result__state(result)$result_type
+}
+# TEMPORARY ALIAS FOR R3-INTEGRATOR CONTRACTION
+query_result__raw_context <- function(result) {
+    query_result__state(result)$context
+}
+# TEMPORARY ALIAS FOR R3-INTEGRATOR CONTRACTION
+query_result__docs <- function(result) query_result__state(result)$docs()
+# TEMPORARY ALIAS FOR R3-INTEGRATOR CONTRACTION
+query_result__with_docs <- function(result, docs, context) {
+    state <- query_result__state(result)
+    if (missing(context)) {
+        state$with_docs(docs)
+    } else {
+        state$with_docs(docs, context)
+    }
+}
+# TEMPORARY ALIAS FOR R3-INTEGRATOR CONTRACTION
+query_result__service_url <- function(result, type, name = type) {
+    query_result__state(result)$service_url(type, name)
+}
+# TEMPORARY ALIAS FOR R3-INTEGRATOR CONTRACTION
+query_result__query_url_context <- function(result) {
+    query_result__state(result)$query_url_context()
+}
+# TEMPORARY ALIAS FOR R3-INTEGRATOR CONTRACTION
+query_result__record_labels <- function(result, index) {
+    query_result__state(result)$record_labels(index)
+}
+# TEMPORARY ALIAS FOR R3-INTEGRATOR CONTRACTION
+query_result__update_selection_context <- function(result, index) {
+    query_result__state(result)$update_selection_context(index)
+}
+# TEMPORARY ALIAS FOR R3-INTEGRATOR CONTRACTION
+query_result__get_progress_callback <- function(result) {
+    query_result__state(result)$progress_callback
+}
 
 # vim: fdm=marker :

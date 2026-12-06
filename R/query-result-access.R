@@ -441,13 +441,18 @@ query_result__run_url_checks <- function(
 }
 # }}}
 
-# query_result__reach_node_urls {{{
-query_result__reach_node_urls <- function(
+# Check a normalized batch of HTTP(S) URLs for either HTTP service availability
+# ("http") or data-node responsiveness ("node").
+# query_result__reach_urls {{{
+query_result__reach_urls <- function(
     urls,
+    mode = c("http", "node"),
     timeout = 5,
     network_policy = NULL,
     check_concurrency = 1L
 ) {
+    mode <- match.arg(mode)
+    is_node <- identical(mode, "node")
     urls <- unique(urls[!is.na(urls) & nzchar(urls)])
     urls <- urls[query_result__url_http(urls)]
     query_result__run_url_checks(
@@ -455,24 +460,35 @@ query_result__reach_node_urls <- function(
         timeout = timeout,
         network_policy = network_policy,
         concurrency = check_concurrency,
-        # Keep data-node response handling independent of HTTP status.
+        # Keep data-node checks status-agnostic and HTTP service checks on
+        # HEAD-then-Range recovery.
         serial_check = function(url) {
-            query_result__reach_node_url(
-                url,
-                timeout = timeout,
-                network_policy = network_policy
-            )
+            if (is_node) {
+                query_result__reach_node_url(
+                    url,
+                    timeout = timeout,
+                    network_policy = network_policy
+                )
+            } else {
+                query_result__reach_url(
+                    url,
+                    timeout = timeout,
+                    network_policy = network_policy
+                )
+            }
         },
-        # Retain millisecond timing and the actual node URL in successful checks.
         done_result = function(response, url, started_at) {
-            list(
+            res <- list(
                 reachable = TRUE,
                 latency_ms = (proc.time()[["elapsed"]] - started_at) * 1000,
-                error = NA_character_,
-                check_url = url
+                error = NA_character_
             )
+            if (is_node) {
+                res$check_url <- url
+            }
+            res
         },
-        failonerror = FALSE
+        failonerror = !is_node
     )
 }
 # }}}
@@ -789,41 +805,6 @@ query_result__check_opendap_urls <- function(
 }
 # }}}
 
-# query_result__reach_http_urls {{{
-query_result__reach_http_urls <- function(
-    urls,
-    timeout = 5,
-    network_policy = NULL,
-    check_concurrency = 1L
-) {
-    urls <- unique(urls[!is.na(urls) & nzchar(urls)])
-    urls <- urls[query_result__url_http(urls)]
-    query_result__run_url_checks(
-        urls = urls,
-        timeout = timeout,
-        network_policy = network_policy,
-        concurrency = check_concurrency,
-        # Retain the HEAD-then-Range behavior for failed service URL checks.
-        serial_check = function(url) {
-            query_result__reach_url(
-                url,
-                timeout = timeout,
-                network_policy = network_policy
-            )
-        },
-        # Successful HTTP service checks retain the reachability result schema.
-        done_result = function(response, url, started_at) {
-            list(
-                reachable = TRUE,
-                latency_ms = (proc.time()[["elapsed"]] - started_at) * 1000,
-                error = NA_character_
-            )
-        },
-        failonerror = TRUE
-    )
-}
-# }}}
-
 # Dispatch exact URL checks by ESGF service and cache them independently so a
 # generic HTTP response can never be reused as evidence of DAP availability.
 # query_result__reach_service_urls {{{
@@ -834,8 +815,20 @@ query_result__reach_service_urls <- function(
     network_policy = NULL,
     concurrency = 1L,
     cache_seconds = 3600L,
-    cache_failures_seconds = 0L
+    cache_failures_seconds = 0L,
+    transport = NULL
 ) {
+    if (!is.null(transport) && !is.null(transport$reach_service_urls)) {
+        return(transport$reach_service_urls(
+            urls,
+            service = service,
+            timeout = timeout,
+            network_policy = network_policy,
+            concurrency = concurrency,
+            cache_seconds = cache_seconds,
+            cache_failures_seconds = cache_failures_seconds
+        ))
+    }
     checkmate::assert_character(urls, any.missing = TRUE)
     checkmate::assert_string(service)
     query_result__reach_check(timeout, network_policy, concurrency)
@@ -904,9 +897,18 @@ query_result__reach_service_urls <- function(
                 network_policy = network_policy,
                 concurrency = concurrency
             )
-        } else {
-            query_result__reach_http_urls(
+        } else if (!is.null(transport) && !is.null(transport$reach_urls)) {
+            transport$reach_urls(
                 pending,
+                mode = "http",
+                timeout = timeout,
+                network_policy = network_policy,
+                check_concurrency = concurrency
+            )
+        } else {
+            query_result__reach_urls(
+                pending,
+                mode = "http",
                 timeout = timeout,
                 network_policy = network_policy,
                 check_concurrency = concurrency
@@ -953,8 +955,19 @@ query_result__reach_nodes <- function(
     network_policy = NULL,
     check_concurrency = 1L,
     cache_seconds = 3600L,
-    cache_failures_seconds = 0L
+    cache_failures_seconds = 0L,
+    transport = NULL
 ) {
+    if (!is.null(transport) && !is.null(transport$reach_nodes)) {
+        return(transport$reach_nodes(
+            data_node,
+            timeout = timeout,
+            network_policy = network_policy,
+            check_concurrency = check_concurrency,
+            cache_seconds = cache_seconds,
+            cache_failures_seconds = cache_failures_seconds
+        ))
+    }
     checkmate::assert_character(data_node, any.missing = TRUE)
     query_result__reach_check(timeout, network_policy, check_concurrency)
     checkmate::assert_count(cache_seconds, positive = FALSE)
@@ -1019,12 +1032,26 @@ query_result__reach_nodes <- function(
             },
             character(1L)
         )
-        first_checks <- query_result__reach_node_urls(
-            first_urls,
-            timeout = timeout,
-            network_policy = network_policy,
-            check_concurrency = check_concurrency
-        )
+        check_node_urls <- function(target_urls) {
+            if (!is.null(transport) && !is.null(transport$reach_urls)) {
+                transport$reach_urls(
+                    target_urls,
+                    mode = "node",
+                    timeout = timeout,
+                    network_policy = network_policy,
+                    check_concurrency = check_concurrency
+                )
+            } else {
+                query_result__reach_urls(
+                    target_urls,
+                    mode = "node",
+                    timeout = timeout,
+                    network_policy = network_policy,
+                    check_concurrency = check_concurrency
+                )
+            }
+        }
+        first_checks <- check_node_urls(first_urls)
 
         normalize_node_check <- function(check, url) {
             if (is.null(check)) {
@@ -1082,12 +1109,7 @@ query_result__reach_nodes <- function(
                 character(1L),
                 2L
             )
-            second_checks <- query_result__reach_node_urls(
-                second_urls,
-                timeout = timeout,
-                network_policy = network_policy,
-                check_concurrency = check_concurrency
-            )
+            second_checks <- check_node_urls(second_urls)
             for (j in second_pos) {
                 k <- network_pos[[j]]
                 second_url <- node_urls[[j]][[2L]]
@@ -1184,7 +1206,8 @@ query_result__reach_targets <- function(
     network_policy = NULL,
     check_concurrency = 1L,
     cache_seconds = 3600L,
-    cache_failures_seconds = 0L
+    cache_failures_seconds = 0L,
+    transport = NULL
 ) {
     level <- match.arg(level)
     checkmate::assert_character(urls, any.missing = TRUE)
@@ -1203,7 +1226,8 @@ query_result__reach_targets <- function(
             network_policy = network_policy,
             concurrency = check_concurrency,
             cache_seconds = cache_seconds,
-            cache_failures_seconds = cache_failures_seconds
+            cache_failures_seconds = cache_failures_seconds,
+            transport = transport
         )
         return(query_result__reach_url_table(checks, urls))
     }
@@ -1265,7 +1289,8 @@ query_result__reach_targets <- function(
             network_policy = network_policy,
             check_concurrency = check_concurrency,
             cache_seconds = cache_seconds,
-            cache_failures_seconds = cache_failures_seconds
+            cache_failures_seconds = cache_failures_seconds,
+            transport = transport
         )
         query_result__set_reach_rows(
             out,
@@ -1316,10 +1341,23 @@ query_result__latency_urls <- function(
     urls,
     timeout = 5,
     network_policy = NULL,
-    check_concurrency = 1L
+    check_concurrency = 1L,
+    transport = NULL
 ) {
     urls <- unique(urls[!is.na(urls) & nzchar(urls)])
     urls <- urls[!startsWith(urls, "file://")]
+    if (!is.null(transport) && !is.null(transport$latency_url)) {
+        return(stats::setNames(
+            lapply(urls, function(url) {
+                transport$latency_url(
+                    url,
+                    timeout = timeout,
+                    network_policy = network_policy
+                )
+            }),
+            urls
+        ))
+    }
     query_result__run_url_checks(
         urls = urls,
         timeout = timeout,
@@ -1359,7 +1397,8 @@ query_result__latency_table <- function(
     node_stats = NULL,
     node_policy = NULL,
     check_concurrency = 1L,
-    check_cache_seconds = DATA_NODE_TELEMETRY_DEFAULTS$check_cache_seconds
+    check_cache_seconds = DATA_NODE_TELEMETRY_DEFAULTS$check_cache_seconds,
+    transport = NULL
 ) {
     checkmate::assert_character(urls, any.missing = TRUE)
     checkmate::assert_count(check_concurrency, positive = TRUE)
@@ -1423,7 +1462,8 @@ query_result__latency_table <- function(
             check_urls,
             timeout = timeout,
             network_policy = network_policy,
-            check_concurrency = as.integer(check_concurrency)
+            check_concurrency = as.integer(check_concurrency),
+            transport = transport
         )
         if (length(checks)) {
             g_u <- collapse::GRP(out$url[uncached_idx], sort = FALSE)
@@ -1480,7 +1520,8 @@ query_result__download_plan <- function(
     if (!n) {
         return(data.table::data.table())
     }
-    urls <- query_result__service_url(result, service, service)
+    state <- query_result__state(result)
+    urls <- state$service_url(service, service)
     filename <- if ("filename" %in% result$fields) {
         result$filename
     } else {
@@ -1532,7 +1573,8 @@ query_result__download_plan <- function(
             node_stats = node_stats,
             node_policy = node_policy,
             check_concurrency = check_concurrency,
-            check_cache_seconds = check_cache_seconds
+            check_cache_seconds = check_cache_seconds,
+            transport = state$transport
         )
     }
     data_node_ranking__rank_download_candidates(
@@ -1686,7 +1728,7 @@ query_result__http_fallback <- function(
     if (length(missing)) {
         cli::cli_abort(c(
             missing_message,
-            "x" = "Missing HTTPServer URL: {query_result__record_labels(selected, missing)}"
+            "x" = "Missing HTTPServer URL: {query_result__state(selected)$record_labels(missing)}"
         ))
     }
 
@@ -1851,18 +1893,19 @@ query_result__open_dataset <- function(
     }
     finish_opendap_progress(TRUE)
 
+    result_state <- query_result__state(result)
     fallback_pos <- base::which(missing | failed)
     if (length(fallback_pos)) {
         missing_pos <- base::which(missing)
         failed_pos <- base::which(failed)
         if (length(missing_pos)) {
             cli::cli_alert_warning(
-                "OPeNDAP URLs are missing for {query_result__record_labels(result, indices[missing_pos])}."
+                "OPeNDAP URLs are missing for {result_state$record_labels(indices[missing_pos])}."
             )
         }
         if (length(failed_pos)) {
             cli::cli_alert_warning(
-                "OPeNDAP connection failed for {query_result__record_labels(result, indices[failed_pos])}."
+                "OPeNDAP connection failed for {result_state$record_labels(indices[failed_pos])}."
             )
         }
 
@@ -1874,10 +1917,10 @@ query_result__open_dataset <- function(
         if (fallback == "error") {
             details <- c(
                 if (length(missing_pos)) {
-                    "x" <- "Missing OPeNDAP URL: {query_result__record_labels(result, indices[missing_pos])}"
+                    "x" <- "Missing OPeNDAP URL: {result_state$record_labels(indices[missing_pos])}"
                 },
                 if (length(failed_pos)) {
-                    "x" <- "Failed OPeNDAP open: {query_result__record_labels(result, indices[failed_pos])}"
+                    "x" <- "Failed OPeNDAP open: {result_state$record_labels(indices[failed_pos])}"
                 }
             )
             cli::cli_abort(
@@ -1917,7 +1960,7 @@ query_result__open_dataset <- function(
             http_missing_pos <- fallback_pos[is.na(download_urls)]
             cli::cli_abort(c(
                 http_missing_message,
-                "x" = "Missing HTTPServer URL: {query_result__record_labels(result, indices[http_missing_pos])}"
+                "x" = "Missing HTTPServer URL: {result_state$record_labels(indices[http_missing_pos])}"
             ))
         }
 
@@ -1948,7 +1991,7 @@ query_result__open_dataset <- function(
     }
     dataset__set_context(
         ds,
-        query_result__update_selection_context(result, indices)
+        result_state$update_selection_context(indices)
     )
     cleanup_preopened <- FALSE
     ds
