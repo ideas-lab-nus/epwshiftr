@@ -180,7 +180,7 @@ dict__hashable <- function(x) {
 
 # dict__id {{{
 dict__id <- function(project, version, sources, built_time = NULL) {
-    store__hash(
+    state__hash(
         dict__project(project),
         ESGDICT_FORMAT_VERSION,
         jsonlite::toJSON(

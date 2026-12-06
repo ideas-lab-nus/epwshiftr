@@ -2618,6 +2618,91 @@ EsgResultDataset <- R6::R6Class(
 )
 # }}}
 
+# Shared download-plan dispatch for File and Aggregation results.
+# query_result__service_download_plan {{{
+query_result__service_download_plan <- function(
+    result,
+    replica,
+    service = "HTTPServer",
+    check = TRUE,
+    strategy = DATA_NODE_STRATEGIES,
+    all = TRUE,
+    node_stats = NULL,
+    network_policy = NULL,
+    node_policy = NULL,
+    check_concurrency = 1L,
+    check_cache_seconds = 3600L,
+    supports_replica_expand = FALSE
+) {
+    strategy <- data_node_ranking__strategy(strategy)
+    target <- if (
+        isTRUE(supports_replica_expand) && identical(replica, "auto")
+    ) {
+        result$expand_replicas(service = service, all = all)
+    } else {
+        result
+    }
+    query_result__download_plan(
+        target,
+        service = service,
+        check = check,
+        strategy = strategy,
+        node_stats = node_stats,
+        network_policy = network_policy,
+        node_policy = node_policy,
+        check_concurrency = check_concurrency,
+        check_cache_seconds = check_cache_seconds
+    )
+}
+# }}}
+
+# Shared open_dataset dispatch for File and Aggregation results.
+# query_result__service_open_dataset {{{
+query_result__service_open_dataset <- function(
+    result,
+    result_type,
+    which = NULL,
+    fallback = c("ask", "auto", "error"),
+    store = NULL,
+    downloader = NULL,
+    progress = getOption("epwshiftr.progress", interactive())
+) {
+    noun <- tolower(result_type)
+    query_result__open_dataset(
+        result,
+        which = which,
+        fallback = fallback,
+        store = store,
+        downloader = downloader,
+        progress = progress,
+        result_label = result_type,
+        empty_message = sprintf("No %s records are available to open.", noun),
+        unavailable_message = sprintf(
+            "OPeNDAP is not available for these %s records.",
+            noun
+        ),
+        http_missing_message = sprintf(
+            "HTTPServer download URLs are missing for one or more %s records.",
+            noun
+        )
+    )
+}
+# }}}
+
+# Shared derived-field expansion for File and Aggregation results.
+# query_result__service_fields {{{
+query_result__service_fields <- function(fields, has_filename = FALSE) {
+    derived <- character()
+    if (isTRUE(has_filename) && "title" %in% fields) {
+        derived <- c(derived, "filename")
+    }
+    if ("url" %in% fields) {
+        derived <- c(derived, "url_opendap", "url_download")
+    }
+    unique(c(fields, derived))
+}
+# }}}
+
 # EsgResultFile
 #' ESGF Query results for `File` type
 #'
@@ -2825,23 +2910,19 @@ EsgResultFile <- R6::R6Class(
             check_concurrency = 1L,
             check_cache_seconds = 3600L
         ) {
-            replica <- match.arg(replica)
-            strategy <- data_node_ranking__strategy(strategy)
-            target <- if (identical(replica, "auto")) {
-                self$expand_replicas(service = service, all = all)
-            } else {
-                self
-            }
-            query_result__download_plan(
-                target,
+            query_result__service_download_plan(
+                self,
+                replica = match.arg(replica),
                 service = service,
                 check = check,
                 strategy = strategy,
+                all = all,
                 node_stats = node_stats,
                 network_policy = network_policy,
                 node_policy = node_policy,
                 check_concurrency = check_concurrency,
-                check_cache_seconds = check_cache_seconds
+                check_cache_seconds = check_cache_seconds,
+                supports_replica_expand = TRUE
             )
         },
         # }}}
@@ -3058,17 +3139,14 @@ EsgResultFile <- R6::R6Class(
             downloader = NULL,
             progress = getOption("epwshiftr.progress", interactive())
         ) {
-            query_result__open_dataset(
+            query_result__service_open_dataset(
                 self,
+                result_type = "File",
                 which = which,
                 fallback = fallback,
                 store = store,
                 downloader = downloader,
-                progress = progress,
-                result_label = "File",
-                empty_message = "No file records are available to open.",
-                unavailable_message = "OPeNDAP is not available for these file records.",
-                http_missing_message = "HTTPServer download URLs are missing for one or more file records."
+                progress = progress
             )
         }
         # }}}
@@ -3104,15 +3182,7 @@ EsgResultFile <- R6::R6Class(
         #'        and `url_download` when their source fields are available.
         # fields {{{
         fields = function() {
-            fields <- super$fields
-            derived <- character()
-            if ("title" %in% fields) {
-                derived <- c(derived, "filename")
-            }
-            if ("url" %in% fields) {
-                derived <- c(derived, "url_opendap", "url_download")
-            }
-            unique(c(fields, derived))
+            query_result__service_fields(super$fields, has_filename = TRUE)
         }
         # }}}
     ),
@@ -3243,18 +3313,19 @@ EsgResultAggregation <- R6::R6Class(
             check_concurrency = 1L,
             check_cache_seconds = 3600L
         ) {
-            replica <- match.arg(replica)
-            strategy <- data_node_ranking__strategy(strategy)
-            query_result__download_plan(
+            query_result__service_download_plan(
                 self,
+                replica = match.arg(replica),
                 service = service,
                 check = check,
                 strategy = strategy,
+                all = all,
                 node_stats = node_stats,
                 network_policy = network_policy,
                 node_policy = node_policy,
                 check_concurrency = check_concurrency,
-                check_cache_seconds = check_cache_seconds
+                check_cache_seconds = check_cache_seconds,
+                supports_replica_expand = FALSE
             )
         },
         # }}}
@@ -3394,17 +3465,14 @@ EsgResultAggregation <- R6::R6Class(
             downloader = NULL,
             progress = getOption("epwshiftr.progress", interactive())
         ) {
-            query_result__open_dataset(
+            query_result__service_open_dataset(
                 self,
+                result_type = "Aggregation",
                 which = which,
                 fallback = fallback,
                 store = store,
                 downloader = downloader,
-                progress = progress,
-                result_label = "Aggregation",
-                empty_message = "No aggregation records are available to open.",
-                unavailable_message = "OPeNDAP is not available for these aggregation records.",
-                http_missing_message = "HTTPServer download URLs are missing for one or more aggregation records."
+                progress = progress
             )
         }
         # }}}
@@ -3433,12 +3501,7 @@ EsgResultAggregation <- R6::R6Class(
         #'        available.
         # fields {{{
         fields = function() {
-            fields <- super$fields
-            derived <- character()
-            if ("url" %in% fields) {
-                derived <- c("url_opendap", "url_download")
-            }
-            unique(c(fields, derived))
+            query_result__service_fields(super$fields, has_filename = FALSE)
         }
         # }}}
     ),

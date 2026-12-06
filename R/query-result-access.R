@@ -165,6 +165,7 @@ query_result__node_urls <- function(node) {
 }
 # }}}
 
+# Build a configured curl handle for query-result reachability checks.
 # query_result__curl_handle {{{
 query_result__curl_handle <- function(
     timeout,
@@ -184,17 +185,30 @@ query_result__curl_handle <- function(
     } else {
         policy$ssl_verifypeer
     }
-    handle <- downloader__curl_handle(
+    handle <- curl::new_handle()
+    opts <- list(
         timeout = timeout,
-        connect_timeout = connect_timeout,
-        ssl_verifypeer = ssl_verifypeer,
-        proxy = policy$proxy,
-        useragent = policy$useragent,
-        nobody = nobody
+        followlocation = TRUE,
+        ssl_verifypeer = isTRUE(ssl_verifypeer)
     )
-    if (!is.null(failonerror)) {
-        curl::handle_setopt(handle, failonerror = isTRUE(failonerror))
+    if (!is.null(connect_timeout)) {
+        opts$connecttimeout <- connect_timeout
     }
+    proxy <- state__nonempty_chr1(policy$proxy, default = NULL)
+    if (!is.null(proxy)) {
+        opts$proxy <- proxy
+    }
+    useragent <- state__nonempty_chr1(policy$useragent, default = NULL)
+    if (!is.null(useragent)) {
+        opts$useragent <- useragent
+    }
+    if (isTRUE(nobody)) {
+        opts$nobody <- TRUE
+    }
+    if (!is.null(failonerror)) {
+        opts$failonerror <- isTRUE(failonerror)
+    }
+    do.call(curl::handle_setopt, c(list(handle = handle), opts))
     if (isTRUE(range)) {
         curl::handle_setheaders(handle, Range = "bytes=0-0")
     }
@@ -1438,6 +1452,509 @@ query_result__latency_table <- function(
     }
     out[]
 }
+# }}}
+
+# Download planning and dataset opening {{{
+
+# Rank source candidates and construct a download plan from a query result.
+# query_result__download_plan {{{
+query_result__download_plan <- function(
+    result,
+    service = "HTTPServer",
+    check = FALSE,
+    strategy = DATA_NODE_STRATEGIES,
+    node_stats = NULL,
+    network_policy = NULL,
+    node_policy = NULL,
+    check_concurrency = 1L,
+    check_cache_seconds = DATA_NODE_TELEMETRY_DEFAULTS$check_cache_seconds
+) {
+    strategy <- data_node_ranking__strategy(strategy)
+    checkmate::assert_string(service)
+    checkmate::assert_flag(check)
+    checkmate::assert_count(check_concurrency, positive = TRUE)
+    checkmate::assert_count(check_cache_seconds, positive = FALSE)
+
+    dt <- result$to_data_table()
+    n <- nrow(dt)
+    if (!n) {
+        return(data.table::data.table())
+    }
+    urls <- query_result__service_url(result, service, service)
+    filename <- if ("filename" %in% result$fields) {
+        result$filename
+    } else {
+        query_result__col(dt, "title")
+    }
+    plan <- data.table::data.table(
+        logical_file_id = query_result__file_key(dt),
+        record_index = seq_len(n),
+        file_key = query_result__col(dt, "file_key"),
+        esgf_id = query_result__col(dt, "id"),
+        dataset_id = query_result__col(dt, "dataset_id"),
+        filename = filename,
+        subdir = NA_character_,
+        checksum = query_result__col(dt, "checksum"),
+        checksum_type = tolower(query_result__col(
+            dt,
+            "checksum_type",
+            "sha256"
+        )),
+        size = suppressWarnings(as.numeric(query_result__col(
+            dt,
+            "size",
+            NA_real_
+        ))),
+        url = urls,
+        service = service,
+        data_node = query_result__col(dt, "data_node"),
+        priority = seq_len(n),
+        check_latency = NA_real_,
+        check_throughput = NA_real_,
+        check_cached = FALSE
+    )
+    keep_idx <- collapse::whichv(!is.na(plan$url) & nzchar(plan$url), TRUE)
+    if (!length(keep_idx)) {
+        return(plan[0L])
+    }
+    if (length(keep_idx) < nrow(plan)) {
+        plan <- data.table::as.data.table(data.table::copy(
+            collapse::ss(plan, keep_idx, check = FALSE)
+        ))
+    }
+    checks <- NULL
+    if (check) {
+        checks <- query_result__latency_table(
+            plan$url,
+            data_node = plan$data_node,
+            service = service,
+            network_policy = network_policy,
+            node_stats = node_stats,
+            node_policy = node_policy,
+            check_concurrency = check_concurrency,
+            check_cache_seconds = check_cache_seconds
+        )
+    }
+    data_node_ranking__rank_download_candidates(
+        plan,
+        node_stats = node_stats,
+        strategy = strategy,
+        service = service,
+        node_policy = node_policy,
+        check_table = checks
+    )
+}
+# }}}
+
+# Resolve the shared downloader contract used by public download methods and
+# HTTP fallback paths.
+# query_result__resolve_downloader {{{
+query_result__resolve_downloader <- function(
+    downloader = NULL,
+    store = NULL,
+    message
+) {
+    if (!is.null(downloader)) {
+        return(downloader)
+    }
+    if (!is.null(store)) {
+        return(store$downloader())
+    }
+
+    cli::cli_abort(message)
+}
+# }}}
+
+# Shared implementation for File and Aggregation result downloads. The public
+# wrappers keep class-specific argument defaults and delegate the common work here.
+# query_result__download {{{
+query_result__download <- function(
+    result,
+    downloader = NULL,
+    store = NULL,
+    replica,
+    service = "HTTPServer",
+    check = TRUE,
+    strategy = DATA_NODE_STRATEGIES,
+    check_concurrency = NULL,
+    check_cache_seconds = DATA_NODE_TELEMETRY_DEFAULTS$check_cache_seconds,
+    session_label = NULL,
+    run = TRUE,
+    ...
+) {
+    strategy <- data_node_ranking__strategy(strategy)
+    downloader <- query_result__resolve_downloader(
+        downloader,
+        store,
+        "`download()` requires an explicit `store` or persistent `downloader`."
+    )
+
+    # Reuse downloader history and network settings so ranking stays consistent
+    # with explicit calls to $download_plan().
+    node_stats <- tryCatch(
+        downloader$data_nodes(service = service),
+        error = function(e) NULL
+    )
+    network_policy <- tryCatch(downloader$network_policy, error = function(e) {
+        NULL
+    })
+    node_policy <- tryCatch(downloader$node_policy, error = function(e) NULL)
+    if (is.null(check_concurrency)) {
+        check_concurrency <- min(max(downloader$n_workers, 1L), 8L)
+    }
+
+    # Let each result class keep its own $download_plan() replica semantics.
+    plan <- result$download_plan(
+        replica = replica,
+        service = service,
+        check = check,
+        strategy = strategy,
+        node_stats = node_stats,
+        network_policy = network_policy,
+        node_policy = node_policy,
+        check_concurrency = check_concurrency,
+        check_cache_seconds = check_cache_seconds
+    )
+    tryCatch(
+        downloader$record_checks(plan, checked = check),
+        error = function(e) NULL
+    )
+    session_id <- downloader$enqueue(plan, session_label = session_label)
+    if (isTRUE(run)) {
+        downloader$run(session_id = session_id, ...)
+    }
+
+    session_id
+}
+# }}}
+
+# Download missing or failed OPeNDAP records over HTTPServer as a recoverable
+# fallback, repairing HTTP URLs only for the exact recovery subset.
+# query_result__http_fallback {{{
+query_result__http_fallback <- function(
+    result,
+    indices,
+    downloader,
+    session_label = NULL,
+    progress = TRUE,
+    missing_message = "HTTPServer download URLs are missing."
+) {
+    checkmate::assert_integerish(
+        indices,
+        lower = 1L,
+        any.missing = FALSE,
+        min.len = 1L
+    )
+    checkmate::assert_string(missing_message, min.chars = 1L)
+
+    # HTTPServer is deliberately deferred during normal OPeNDAP resolution.
+    # Check the exact recovery subset here and search compatible replicas only
+    # for files that genuinely require a full download.
+    selected <- result$slice(as.integer(indices))
+    workers <- tryCatch(as.integer(downloader$n_workers), error = function(e) {
+        1L
+    })
+    if (length(workers) != 1L || is.na(workers) || workers < 1L) {
+        workers <- 1L
+    }
+    network_policy <- tryCatch(downloader$network_policy, error = function(e) {
+        NULL
+    })
+    selected <- query_result__repair_urls(
+        selected,
+        service = "HTTPServer",
+        check = list(
+            level = "url",
+            concurrency = min(workers, 8L),
+            network_policy = network_policy,
+            cache_failures_seconds = 1800L
+        )
+    )
+    plan <- selected$download_plan(
+        replica = "current",
+        service = "HTTPServer",
+        check = FALSE
+    )
+    if (!nrow(plan)) {
+        cli::cli_abort(
+            "HTTPServer download URLs are missing for one or more file records."
+        )
+    }
+
+    selected_indices <- seq_along(indices)
+    missing <- setdiff(selected_indices, unique(plan$record_index))
+    if (length(missing)) {
+        cli::cli_abort(c(
+            missing_message,
+            "x" = "Missing HTTPServer URL: {query_result__record_labels(selected, missing)}"
+        ))
+    }
+
+    session_id <- downloader$enqueue(plan, session_label = session_label)
+    tasks <- downloader$run(session_id = session_id, progress = progress)
+    failed <- tasks[
+        !tasks[["status"]] %in% c("done", "skipped"),
+        ,
+        drop = FALSE
+    ]
+    if (nrow(failed)) {
+        cli::cli_abort(
+            "HTTP fallback download failed for {nrow(failed)} task(s). Inspect downloader$status(session_id = {.val {session_id}}) for details."
+        )
+    }
+
+    plan_pos <- collapse::fmatch(selected_indices, plan$record_index)
+    lfi <- plan$logical_file_id[plan_pos]
+    task_pos <- rep(NA_integer_, length(lfi))
+    ok_lfi <- !is.na(lfi)
+    ok_tasks <- !is.na(tasks$logical_file_id)
+    if (any(ok_lfi) && any(ok_tasks)) {
+        t_idx <- collapse::whichv(ok_tasks, TRUE)
+        task_pos[ok_lfi] <- t_idx[collapse::fmatch(
+            lfi[ok_lfi],
+            tasks$logical_file_id[t_idx]
+        )]
+    }
+    paths <- tasks$target_path[task_pos]
+    bad <- is.na(task_pos) | is.na(paths) | !nzchar(paths) | !file.exists(paths)
+    if (any(bad)) {
+        index <- selected_indices[[collapse::whichv(bad, TRUE)[[1L]]]]
+        cli::cli_abort(
+            "HTTP fallback completed but the downloaded file cannot be found for record {index}."
+        )
+    }
+    unname(paths)
+}
+# }}}
+
+# Shared OPeNDAP open and HTTP fallback implementation for File and Aggregation
+# results. Class-specific wrappers provide labels and error messages.
+# query_result__open_dataset {{{
+query_result__open_dataset <- function(
+    result,
+    which = NULL,
+    fallback = c("ask", "auto", "error"),
+    store = NULL,
+    downloader = NULL,
+    progress = getOption("epwshiftr.progress", interactive()),
+    result_label = "File",
+    empty_message,
+    unavailable_message,
+    http_missing_message
+) {
+    fallback <- match.arg(fallback)
+    checkmate::assert_flag(progress)
+
+    if (!result$count()) {
+        cli::cli_abort(empty_message)
+    }
+
+    if (is.null(which)) {
+        indices <- seq_len(result$count())
+    } else if (is.character(which)) {
+        checkmate::assert_character(
+            which,
+            any.missing = FALSE,
+            min.len = 1L,
+            unique = TRUE
+        )
+        checkmate::assert_subset(which, result$id, empty.ok = FALSE)
+        indices <- match(which, result$id)
+    } else {
+        checkmate::assert_integerish(
+            which,
+            lower = 1L,
+            upper = result$count(),
+            any.missing = FALSE,
+            min.len = 1L,
+            unique = TRUE
+        )
+        indices <- as.integer(which)
+    }
+
+    # Pre-open OPeNDAP targets one by one so successful NetCDF handles can be
+    # adopted by the final EsgDataset without reopening those URLs.
+    urls <- result$url_opendap[indices]
+    targets <- urls
+    nc_handles <- vector("list", length(urls))
+    opendap_errors <- vector("list", length(urls))
+    failed <- rep(FALSE, length(urls))
+    missing <- is.na(urls)
+
+    # If any later validation or fallback step aborts, close handles that were
+    # already opened during the preflight loop.
+    close_preopened_handles <- function() {
+        open_pos <- base::which(!vapply(nc_handles, is.null, logical(1L)))
+        if (!length(open_pos)) {
+            return(invisible(NULL))
+        }
+
+        dataset__close_handles(targets[open_pos], nc_handles[open_pos])
+        nc_handles[open_pos] <<- vector("list", length(open_pos))
+        invisible(NULL)
+    }
+    cleanup_preopened <- TRUE
+    on.exit(
+        if (isTRUE(cleanup_preopened)) {
+            close_preopened_handles()
+        },
+        add = TRUE
+    )
+
+    # Close the progress bar explicitly so later fallback/download progress is
+    # reported as a separate operation.
+    progress_id <- dataset__progress_bar(
+        progress,
+        sprintf("Opening %s records", result_label),
+        length(urls)
+    )
+    finish_opendap_progress <- function(ok) {
+        if (!is.null(progress_id)) {
+            dataset__progress_done(progress_id, ok)
+            progress_id <<- NULL
+        }
+        invisible(NULL)
+    }
+    on.exit(finish_opendap_progress(FALSE), add = TRUE)
+
+    for (j in seq_along(urls)) {
+        if (missing[[j]]) {
+            dataset__progress_update(progress_id, j)
+            next
+        }
+
+        d <- NULL
+        ok <- tryCatch(
+            {
+                d <- EsgDataset$new(urls[[j]])
+                d$open(progress = FALSE)
+                handles <- dataset__detach_handles(d)
+                if (!length(handles) || is.null(handles[[1L]])) {
+                    stop(
+                        "Opened EsgDataset does not expose a transferable NetCDF handle.",
+                        call. = FALSE
+                    )
+                }
+                nc_handles[j] <- handles[1L]
+                TRUE
+            },
+            error = function(e) {
+                if (!is.null(d) && is.function(d$close)) {
+                    d$close()
+                }
+                opendap_errors[[j]] <<- e
+                FALSE
+            }
+        )
+        failed[[j]] <- !ok
+        dataset__progress_update(progress_id, j)
+    }
+    finish_opendap_progress(TRUE)
+
+    fallback_pos <- base::which(missing | failed)
+    if (length(fallback_pos)) {
+        missing_pos <- base::which(missing)
+        failed_pos <- base::which(failed)
+        if (length(missing_pos)) {
+            cli::cli_alert_warning(
+                "OPeNDAP URLs are missing for {query_result__record_labels(result, indices[missing_pos])}."
+            )
+        }
+        if (length(failed_pos)) {
+            cli::cli_alert_warning(
+                "OPeNDAP connection failed for {query_result__record_labels(result, indices[failed_pos])}."
+            )
+        }
+
+        opendap_error <- if (length(failed_pos)) {
+            opendap_errors[[failed_pos[[1L]]]]
+        } else {
+            NULL
+        }
+        if (fallback == "error") {
+            details <- c(
+                if (length(missing_pos)) {
+                    "x" <- "Missing OPeNDAP URL: {query_result__record_labels(result, indices[missing_pos])}"
+                },
+                if (length(failed_pos)) {
+                    "x" <- "Failed OPeNDAP open: {query_result__record_labels(result, indices[failed_pos])}"
+                }
+            )
+            cli::cli_abort(
+                c(unavailable_message, details),
+                parent = opendap_error
+            )
+        }
+
+        if (fallback == "ask") {
+            if (!interactive()) {
+                cli::cli_abort(
+                    "Cannot ask for fallback in a non-interactive session. Use fallback = 'auto' to download via HTTP."
+                )
+            } else {
+                answer <- utils::menu(
+                    choices = c(
+                        sprintf(
+                            "Download %d file(s) via HTTP",
+                            length(fallback_pos)
+                        ),
+                        "Cancel"
+                    ),
+                    title = "OPeNDAP is not available. What would you like to do?"
+                )
+                if (answer != 1L) {
+                    cli::cli_abort("Operation cancelled by user.")
+                }
+            }
+        }
+
+        download_urls <- result$url_download[indices[fallback_pos]]
+        if (
+            anyNA(download_urls) &&
+                is.null(store) &&
+                is.null(downloader)
+        ) {
+            http_missing_pos <- fallback_pos[is.na(download_urls)]
+            cli::cli_abort(c(
+                http_missing_message,
+                "x" = "Missing HTTPServer URL: {query_result__record_labels(result, indices[http_missing_pos])}"
+            ))
+        }
+
+        # Only require a downloader after HTTP fallback is known to be necessary.
+        downloader <- query_result__resolve_downloader(
+            downloader,
+            store,
+            "HTTP fallback requires an explicit `store` or `downloader` so downloaded files are recoverable."
+        )
+        cli::cli_alert_info(
+            "Downloading {length(fallback_pos)} file(s) via HTTP as fallback..."
+        )
+        targets[fallback_pos] <- query_result__http_fallback(
+            result,
+            indices[fallback_pos],
+            downloader,
+            progress = progress,
+            missing_message = http_missing_message
+        )
+    }
+
+    # Reuse pre-opened handles for successful OPeNDAP records and open only the
+    # fallback-downloaded targets that still need handles.
+    ds <- EsgDataset$new(targets)
+    dataset__adopt_handles(ds, nc_handles)
+    if (!isTRUE(ds$is_open)) {
+        ds$open(progress = FALSE)
+    }
+    dataset__set_context(
+        ds,
+        query_result__update_selection_context(result, indices)
+    )
+    cleanup_preopened <- FALSE
+    ds
+}
+# }}}
+
 # }}}
 
 # vim: fdm=marker :

@@ -62,6 +62,18 @@ shift_execution__string_literal <- function(x) {
 }
 # }}}
 
+# Resolve the Rscript binary matching the current R installation without
+# reaching into standalone-downloader internals.
+# shift_execution__rscript {{{
+shift_execution__rscript <- function() {
+    bin <- file.path(
+        R.home("bin"),
+        if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript"
+    )
+    if (file.exists(bin)) bin else "Rscript"
+}
+# }}}
+
 # Start one detached entry point through the same installed library and quoting
 # rules for standalone Shift workflows and batches. Downloader owns its launcher.
 # shift_execution__launch {{{
@@ -89,7 +101,7 @@ shift_execution__launch <- function(entry, args, log_path) {
         arguments
     )
     status <- system2(
-        downloader__rscript(),
+        shift_execution__rscript(),
         c("--vanilla", "-e", shQuote(expr)),
         stdout = log_path,
         stderr = log_path,
@@ -171,7 +183,7 @@ shift_execution__update <- function(context, status, message = NULL) {
             values$started_at <- now
         }
         do.call(
-            shift_job__job_update,
+            shift_run_store__job_update,
             c(list(context$store, context$id), values)
         )
     }
@@ -200,7 +212,7 @@ shift_execution__check_cancel <- function(context, stage = "working") {
             )
         }
     } else {
-        shift_job__job_check_cancel(
+        shift_run_store__job_check_cancel(
             context$store,
             context$job$run_id[[1L]],
             context$id,
@@ -291,11 +303,10 @@ shift_execution__run <- function(context, code) {
     shift_execution__update(context, outcome)
     if (S7::S7_inherits(value, ShiftRun)) {
         # Return the completed attempt, including for refresh = FALSE callers.
-        jobs <- morpher__private_store(context$store)$read_table(
-            "shift_run_job"
+        value@meta$jobs <- shift_run_store__run_jobs(
+            context$store,
+            value@ids$run_id
         )
-        jobs <- jobs[jobs[["run_id"]] == value@ids$run_id]
-        value@meta$jobs <- jobs[order(jobs[["attempt"]])]
     }
     value
 }
@@ -489,8 +500,8 @@ shift_batch_execution__register_child <- function(
         return(invisible(NULL))
     }
     if (isTRUE(context$job$background)) {
-        job <- shift_job__latest_job(store, run_id)
-        shift_job__job_update(
+        job <- shift_run_store__latest_job(store, run_id)
+        shift_run_store__job_update(
             store,
             job$job_id[[1L]],
             mode = "process",
@@ -499,7 +510,7 @@ shift_batch_execution__register_child <- function(
             log_path = file.path(context$root, paste0(context$id, ".log"))
         )
     }
-    child <- shift_job__run_handle(store, run_id)
+    child <- shift_run_store__run_handle(store, run_id)
     child@meta$shared_inputs <- context$owner@meta$children[[
         context$child_key
     ]]@meta$shared_inputs

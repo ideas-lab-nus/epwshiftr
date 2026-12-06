@@ -425,7 +425,7 @@ bws_btws_epw__target_diagnostics <- function(factors, context) {
     case <- data.table::as.data.table(context$case)
     case_value <- function(name) {
         if (name %in% names(case)) {
-            store__chr1(case[[name]][[1L]])
+            state__chr1(case[[name]][[1L]])
         } else {
             NA_character_
         }

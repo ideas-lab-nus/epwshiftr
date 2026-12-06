@@ -75,7 +75,7 @@ test_that("artifact row reader preserves order, metadata, and global limits", {
 test_that("history and summary inspect saved dry-run matrices without discovery", {
     root <- tempfile("ui-history-")
     batch <- ui_workflows__batch(root)
-    testthat::local_mocked_bindings(shift_batch_ui__discover_models = function(
+    testthat::local_mocked_bindings(shift_batch__discover_models = function(
         ...
     ) {
         stop("Unexpected network")

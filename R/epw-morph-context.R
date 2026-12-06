@@ -340,7 +340,7 @@ morpher__decorate_case_diagnostics <- function(
     fill <- function(column, value) {
         missing <- is.na(diagnostics[[column]]) |
             !nzchar(as.character(diagnostics[[column]]))
-        diagnostics[[column]][missing] <<- store__chr1(value)
+        diagnostics[[column]][missing] <<- state__chr1(value)
     }
     fill("morph_id", morph_id)
     fill("case_id", case_id)
@@ -358,7 +358,7 @@ morpher__case_error_diagnostic <- function(error, morph_id, case_id, case) {
     case <- data.table::as.data.table(case)
     pick <- function(name) {
         if (name %in% names(case)) {
-            store__chr1(case[[name]][[1L]])
+            state__chr1(case[[name]][[1L]])
         } else {
             NA_character_
         }
@@ -736,7 +736,7 @@ morpher__validate_context <- function(context) {
 # morpher__context_variable {{{
 morpher__context_variable <- function(context, variable_id) {
     morpher__validate_context(context)
-    target_variable_id <- store__chr1(variable_id)
+    target_variable_id <- state__chr1(variable_id)
     climate <- context$climate
     climate[climate[["variable_id"]] == target_variable_id]
 }
@@ -757,7 +757,7 @@ morpher__context_reference_variable <- function(context, variable_id) {
             "Canonical EPW morphing reference climate data are missing column(s): {.val {missing}}."
         )
     }
-    target_variable_id <- store__chr1(variable_id)
+    target_variable_id <- state__chr1(variable_id)
     climate <- context$reference_climate
     climate[climate[["variable_id"]] == target_variable_id]
 }
@@ -824,26 +824,26 @@ morpher__context_pick_column <- function(
 # morpher__context_identity_rows {{{
 morpher__context_identity_rows <- function(data) {
     data.table::data.table(
-        activity_drs = store__chr(morpher__context_pick_column(
+        activity_drs = state__chr(morpher__context_pick_column(
             data,
             "activity_drs",
             "activity_id"
         )),
-        institution_id = store__chr(morpher__context_pick_column(
+        institution_id = state__chr(morpher__context_pick_column(
             data,
             "institution_id"
         )),
-        source_id = store__chr(morpher__context_pick_column(data, "source_id")),
-        experiment_id = store__chr(morpher__context_pick_column(
+        source_id = state__chr(morpher__context_pick_column(data, "source_id")),
+        experiment_id = state__chr(morpher__context_pick_column(
             data,
             "experiment_id"
         )),
-        member_id = store__chr(morpher__context_pick_column(
+        member_id = state__chr(morpher__context_pick_column(
             data,
             "member_id",
             "variant_label"
         )),
-        table_id = store__chr(morpher__context_pick_column(
+        table_id = state__chr(morpher__context_pick_column(
             data,
             "table_id",
             "frequency"
@@ -1354,12 +1354,13 @@ morpher__engine_output <- function(
         data <- morpher__engine_complete_data(epw, parts, by = context$by)
     }
     if (
-        context$recipe$backend %in%
-            c("original_morphing", "original_morphing_absolute")
+        isTRUE(weather_method__capability(
+            context$recipe,
+            "apply_engine_physical_policy"
+        ))
     ) {
-        # Monthly backends predate executable pipeline stages. Applying their
-        # declared policy by complete case gives them the same physical boundary
-        # as pipeline methods while retaining every legacy field value.
+        # Backends that predate executable pipeline stages opt into engine-level
+        # physical closure via their descriptor capability flag.
         physical <- epwphys__apply_groups(
             data,
             epwphys__recipe_policy(context$recipe),

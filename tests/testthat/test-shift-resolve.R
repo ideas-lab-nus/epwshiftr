@@ -607,10 +607,10 @@ test_that("rejected resolver nodes remain results rather than diagnostics", {
         dry_run = TRUE
     )@meta$children[[1L]]
     store_path <- plan@store_path
-    run_id <- shift_job__run_register(plan)
+    run_id <- shift_run_store__run_register(plan)
     store <- shift_inspect__store(plan)
     on.exit(store$close(), add = TRUE)
-    shift_job__run_event(
+    shift_run_store__event_append(
         store,
         run_id,
         "resolve",
@@ -628,7 +628,7 @@ test_that("rejected resolver nodes remain results rather than diagnostics", {
         )
     )
 
-    run <- shift_job__run_handle(store, run_id)
+    run <- shift_run_store__run_handle(store, run_id)
     expect_equal(nrow(shift_diagnostics(run, refresh = FALSE)), 0L)
     nodes <- shift_ui_state__ui_event_nodes(run@meta$events)
     expect_equal(nodes$node, "DKRZ")
@@ -1331,14 +1331,14 @@ test_that("public selection reads durable records and marks legacy absence", {
         error = NULL
     )
     expect_identical(shift_selection(plan)$state, "planned")
-    run_id <- shift_job__run_register(plan)
+    run_id <- shift_run_store__run_register(plan)
     store <- shift_inspect__store(plan)
     on.exit(store$close(), add = TRUE)
     expect_error(
         shift_selection(shift_run_get(run_id, store)),
         "after the run finishes"
     )
-    shift_job__run_update(store, run_id, status = "failed")
+    shift_run_store__run_update(store, run_id, status = "failed")
     legacy <- shift_selection(shift_run_get(run_id, store))
     expect_identical(legacy$state, "not_recorded")
     expect_length(legacy$attempts, 0L)
@@ -1387,10 +1387,10 @@ test_that("shared selection records persist without changing workflow intent", {
         simplifyVector = TRUE
     )
     expect_identical(shift_persist__plan_spec(plan), before)
-    run_id <- shift_job__run_register(plan)
+    run_id <- shift_run_store__run_register(plan)
     store <- shift_inspect__store(plan)
     on.exit(store$close(), add = TRUE)
-    shift_job__run_update(store, run_id, status = "failed")
+    shift_run_store__run_update(store, run_id, status = "failed")
     read <- shift_selection(shift_run_get(run_id, store))
     expect_identical(read$attempts[[1L]]$error, "Service unavailable")
     expect_length(read$attempts[[1L]]$checks, 1L)
@@ -1464,6 +1464,73 @@ test_that("public workflow keeps pre-service candidates and service outcomes", {
     expect_match(read$attempts[[1L]]$error, "Synthetic service access failure")
     expect_length(read$attempts[[1L]]$checks, 1L)
     expect_true(any(read$attempts[[1L]]$checks[[1L]]$future$selected))
+})
+
+test_that("period coverage accepts neutral progress and catalog_reader ports without UI calls", {
+    candidates <- data.table::data.table(
+        source_id = "Model-A",
+        variant_label = "r1i1p1f1",
+        grid_label = "gn",
+        table = list(c(tas = "day"))
+    )
+    events <- list()
+    reader <- eligibility__catalog_reader(
+        files = function(request, ...) {
+            exp_id <- request@meta$experiment[[1L]]
+            data.table::data.table(
+                source_id = "Model-A",
+                variant_label = "r1i1p1f1",
+                experiment_id = exp_id,
+                variable_id = "tas",
+                frequency = "day",
+                table_id = "day",
+                grid_label = "gn",
+                latest = TRUE,
+                datetime_start = if (identical(exp_id, "historical")) {
+                    "1995-01-01T00:00:00Z"
+                } else {
+                    "2050-01-01T00:00:00Z"
+                },
+                datetime_end = if (identical(exp_id, "historical")) {
+                    "2014-12-31T23:59:59Z"
+                } else {
+                    "2050-12-31T23:59:59Z"
+                }
+            )
+        }
+    )
+    covered <- test_dependency_originals$shift_resolve__cmip6_period_coverage(
+        candidates = candidates,
+        climate = shift_cmip6(model = NULL, scenarios = "ssp585"),
+        transform = daily_transform("isimip3basd"),
+        variables = "tas",
+        frequency = c(tas = "day"),
+        periods = shift_spec__periods_from_years(2050L),
+        reference = historical_reference(1995:2014),
+        node = "https://example.org",
+        store = tempfile("coverage-port-"),
+        ui = shift_ui(progress = "none"),
+        progress = function(scope, scope_periods) {
+            events[[length(events) + 1L]] <<- list(
+                scope = scope,
+                years = sort(unique(scope_periods$year))
+            )
+        },
+        catalog_reader = reader
+    )
+    expect_equal(nrow(covered), 1L)
+    expect_identical(covered$source_file_count, 2L)
+    expect_identical(
+        vapply(events, `[[`, character(1L), "scope"),
+        c("Future coverage", "Historical coverage")
+    )
+    expect_identical(events[[1L]]$years, 2050L)
+    expect_identical(events[[2L]]$years, 1995:2014)
+    expect_identical(
+        shift_resolve__error_summary("! First failure line\nDetails"),
+        "First failure line"
+    )
+    expect_identical(shift_resolve__error_summary(NULL), "Unknown error.")
 })
 
 # vim: fdm=marker :

@@ -825,7 +825,7 @@ store_exchange__import <- function(
                 )
                 new_ids <- character(nrow(artifacts))
                 if (length(reg_idx)) {
-                    now_reg <- store__now()
+                    now_reg <- state__now_utc()
                     art_rel <- rel_paths[reg_idx]
                     art_csum <- artifacts$checksum[reg_idx]
                     art_fk <- artifacts$file_key[reg_idx]
@@ -833,7 +833,7 @@ store_exchange__import <- function(
                     new_art_ids <- vapply(
                         seq_along(reg_idx),
                         function(j) {
-                            store__hash(
+                            state__hash(
                                 "extract",
                                 art_rel[[j]],
                                 art_csum[[j]],
@@ -1041,7 +1041,7 @@ store_exchange__validate_plans <- function(plans, files, queries, links) {
     ids <- vapply(
         seq_len(nrow(plans)),
         function(i) {
-            store__hash(
+            state__hash(
                 p_qid[[i]],
                 p_fkey[[i]],
                 p_site[[i]],

@@ -266,7 +266,7 @@ shift_batch_plan__shared_plan <- function(catalog, consumers) {
             } else {
                 c(row$url_opendap[[1L]], row$url_download[[1L]])
             }
-            store__hash(
+            state__hash(
                 "shared-file-v1",
                 row$logical_file_id[[1L]],
                 as.list(row[, keys, with = FALSE]),
@@ -392,7 +392,7 @@ shift_batch_plan__shared_plan <- function(catalog, consumers) {
         value = vapply(
             seq_len(nrow(acquisitions)),
             function(index) {
-                store__hash(
+                state__hash(
                     acquisitions$physical_file_id[[index]],
                     as.numeric(acquisitions$time_start[[index]]),
                     as.numeric(acquisitions$time_stop[[index]])
@@ -496,7 +496,7 @@ shift_batch_plan__resolve_inputs <- function(batch, reporter = NULL) {
         plans[pending],
         function(child) {
             meta <- child@meta
-            store__hash(
+            state__hash(
                 shift_persist__request_spec_value(meta$request),
                 shift_persist__climate_spec_value(meta$climate),
                 transform__spec_value(meta$transform),
@@ -591,7 +591,7 @@ shift_batch_plan__resolve_inputs <- function(batch, reporter = NULL) {
             selection = resolved$selection,
             selection_records = resolved$selection_records,
             index_node = resolved$index_node,
-            input_id = store__hash(
+            input_id = state__hash(
                 resolved$files@ids$query_id,
                 if (!is.null(resolved$reference_files)) {
                     resolved$reference_files@ids$query_id

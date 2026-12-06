@@ -183,7 +183,7 @@ test_that("live JSON timestamps retain clock time, fractions and UTC offsets", {
         POSIXt = "ISO8601",
         digits = 15
     )
-    restored <- shift_job__live_table(jsonlite::fromJSON(path))
+    restored <- shift_run_store__live_table(jsonlite::fromJSON(path))
     expect_equal(
         as.numeric(restored$started_at) - as.numeric(stamp),
         0,
@@ -207,14 +207,14 @@ test_that("live JSON timestamps retain clock time, fractions and UTC offsets", {
         "2026-09-18 01:23:45.125",
         NA_character_
     )
-    parsed <- shift_job__live_table(data.frame(
+    parsed <- shift_run_store__live_table(data.frame(
         heartbeat_at = values
     ))$heartbeat_at
     expect_equal(as.numeric(parsed[1:4]) - as.numeric(stamp), rep(0.125, 4L))
     expect_true(is.na(parsed[[5L]]))
-    expect_equal(shift_job__live_time(stamp), stamp)
+    expect_equal(shift_run_store__live_time(stamp), stamp)
     expect_equal(
-        shift_job__live_time("2026-09-18"),
+        shift_run_store__live_time("2026-09-18"),
         as.POSIXct("2026-09-18", tz = "UTC")
     )
 })

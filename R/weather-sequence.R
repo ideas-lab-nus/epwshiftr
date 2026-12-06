@@ -232,7 +232,7 @@ sequence__direct_group_id <- function(group) {
     paste0(
         "group-",
         substr(
-            store__hash(
+            state__hash(
                 list(
                     key = key,
                     variables = sort(group@variables)

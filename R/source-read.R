@@ -105,7 +105,7 @@ store__read_extract_dataset <- function(
     )
     requested_time <- c(plan$time_start[[1L]], plan$time_stop[[1L]])
     variable <- plan$variable_id[[1L]]
-    scenario <- store__chr1(file$experiment_id[[1L]])
+    scenario <- state__chr1(file$experiment_id[[1L]])
     # Count the same calendar-native indices that read_region() will
     # extract; surrogate POSIXct years are wrong at 360-day boundaries.
     available_time_count <- length(cf_time__range_indices(
@@ -140,10 +140,6 @@ store__read_extract_dataset <- function(
             invisible(TRUE)
         }
     }
-    dataset_private <- priv(ds)
-    old_callback <- dataset_private$progress_callback
-    dataset_private$progress_callback <- callback
-    on.exit(dataset_private$progress_callback <- old_callback, add = TRUE)
     read_args <- list(
         variable = variable,
         lon = plan$lon[[1L]],
@@ -154,39 +150,43 @@ store__read_extract_dataset <- function(
     use_async <- !is.null(reporter) &&
         identical(opened$access_method, "OPeNDAP")
     read_started <- proc.time()[["elapsed"]]
-    dt <- tryCatch(
+    dt <- dataset__with_progress_callback(
+        ds,
+        callback,
         tryCatch(
-            do.call(ds$read_region, c(read_args, list(async = use_async))),
-            epwshiftr_async_unavailable = function(error) {
-                # A worker launch failure changes liveness only; the
-                # same OPeNDAP read remains valid synchronously.
-                reporter$notice(
-                    paste(
-                        "Worker unavailable; continuing with",
-                        "synchronous OPeNDAP read"
-                    ),
-                    outcome = "fallback",
-                    details = list(
-                        unit_type = "extraction_plan",
-                        scenario = scenario,
-                        variable = variable,
-                        access_method = opened$access_method,
-                        reason = conditionMessage(error)
+            tryCatch(
+                do.call(ds$read_region, c(read_args, list(async = use_async))),
+                epwshiftr_async_unavailable = function(error) {
+                    # A worker launch failure changes liveness only; the
+                    # same OPeNDAP read remains valid synchronously.
+                    reporter$notice(
+                        paste(
+                            "Worker unavailable; continuing with",
+                            "synchronous OPeNDAP read"
+                        ),
+                        outcome = "fallback",
+                        details = list(
+                            unit_type = "extraction_plan",
+                            scenario = scenario,
+                            variable = variable,
+                            access_method = opened$access_method,
+                            reason = conditionMessage(error)
+                        )
                     )
-                )
-                do.call(ds$read_region, c(read_args, list(async = FALSE)))
+                    do.call(ds$read_region, c(read_args, list(async = FALSE)))
+                }
+            ),
+            error = function(error) {
+                stop(store__access_error(
+                    error,
+                    phase = "read",
+                    service = opened$access_method,
+                    target = opened$target,
+                    started_at = read_started,
+                    source_url = opened$download_receipt$source_url
+                ))
             }
-        ),
-        error = function(error) {
-            stop(store__access_error(
-                error,
-                phase = "read",
-                service = opened$access_method,
-                target = opened$target,
-                started_at = read_started,
-                source_url = opened$download_receipt$source_url
-            ))
-        }
+        )
     )
     grid_sources <- attr(dt, "grid_sources", exact = TRUE)
     units <- tryCatch(
@@ -277,7 +277,7 @@ store__read_source <- function(
                 } else {
                     # Leave the rejected native file in place. The source
                     # selector can reacquire into a fresh independent target.
-                    source$target <- store__chr1(file$url_opendap)
+                    source$target <- state__chr1(file$url_opendap)
                     source$service <- "OPeNDAP"
                 }
             }
@@ -330,7 +330,7 @@ store__read_source <- function(
                                 error,
                                 "download",
                                 "HTTPServer",
-                                store__chr1(file$url_download),
+                                state__chr1(file$url_download),
                                 started
                             ))
                         }
@@ -508,7 +508,7 @@ source__apply <- function(
 store__read_task <- function(job) {
     source <- new.env(parent = emptyenv())
     source$opened <- NULL
-    source$target <- store__chr1(job$file$url_opendap)
+    source$target <- state__chr1(job$file$url_opendap)
     source$service <- "OPeNDAP"
     # A retained transfer resumes its exact session and partial bytes before
     # any fresh remote request. The shared reader owns subsequent recovery.

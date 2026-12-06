@@ -108,10 +108,10 @@ test_that("summary plan IDs prefer normalized lineage and support legacy rows", 
         summary_plan_id = c("source-a", "source-b"),
         summary_id = "summary-current",
         plan_id = c("plan-a", "plan-b"),
-        created_at = morpher__now(),
+        created_at = state__now_utc(),
         stringsAsFactors = FALSE
     )
-    morpher__replace_rows(
+    store__replace_rows(
         store,
         "epw_climate_summary_plan",
         lineage,
@@ -844,7 +844,7 @@ test_that("config supports method matrices, typed models, ERA5, and explicit tra
 
 test_that("local batch validation never discovers remote coverage", {
     testthat::local_mocked_bindings(
-        shift_batch_ui__discover_models = function(...) {
+        shift_batch__discover_models = function(...) {
             stop("Unexpected discovery")
         },
         .package = "epwshiftr"
@@ -945,7 +945,7 @@ test_that("dry-run batch receipts reopen offline through CLI and R", {
     id <- result$result$batch_id
     # Reopening uses persisted child plans, even if discovery is unavailable.
     testthat::local_mocked_bindings(
-        shift_batch_ui__discover_models = function(...) {
+        shift_batch__discover_models = function(...) {
             stop("Unexpected discovery")
         },
         .package = "epwshiftr"

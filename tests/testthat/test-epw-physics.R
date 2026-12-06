@@ -630,4 +630,163 @@ test_that("epwphys__close_shortwave handles empty and all-NA inputs without -Inf
     }
 })
 
+test_that("radiation__direct_normal derives midpoint DNI, caps beam values, and handles empty inputs", {
+    expect_identical(
+        radiation__direct_normal(
+            numeric(),
+            numeric(),
+            integer(),
+            numeric(),
+            latitude = 0,
+            longitude = 0,
+            timezone = 0
+        ),
+        numeric()
+    )
+
+    dni <- radiation__direct_normal(
+        ghi = c(800, 800, 0, -5),
+        dhi = c(200, 200, 0, 0),
+        day_of_year = c(80L, 80L, 80L, 80L),
+        hour = c(8L, 1L, 12L, 12L),
+        latitude = 0,
+        longitude = 0,
+        timezone = NULL
+    )
+    expect_gt(dni[[1L]], 800)
+    expect_lte(dni[[1L]], 2400)
+    expect_identical(dni[2:4], c(0, 0, 0))
+
+    # Repeated (lat, lon, day_of_year, hour) rows exercise the GRP dedup path.
+    dni_rep <- radiation__direct_normal(
+        ghi = c(800, 400),
+        dhi = c(200, 100),
+        day_of_year = c(80L, 80L),
+        hour = c(8L, 8L),
+        latitude = 0,
+        longitude = 0,
+        timezone = NA_real_
+    )
+    expect_equal(dni_rep[[1L]], dni[[1L]], tolerance = 0)
+    expect_equal(dni_rep[[2L]], dni_rep[[1L]] / 2, tolerance = 1e-14)
+
+    dni_spencer <- radiation__direct_normal(
+        ghi = 800,
+        dhi = 200,
+        day_of_year = 80L,
+        hour = 8L,
+        latitude = 0,
+        longitude = 0,
+        timezone = 0,
+        equation_of_time = "spencer"
+    )
+    expect_true(is.finite(dni_spencer) && dni_spencer > 800)
+    expect_false(isTRUE(all.equal(dni_spencer, dni[[1L]], tolerance = 1e-6)))
+})
+
+test_that("illuminance__perez_bin and radiation__enhanced_chain cover bins, closure, and caller immutability", {
+    expect_identical(
+        illuminance__perez_bin(c(1.0, 1.065, 1.23, 1.5, 1.95, 2.8, 4.5, 6.2)),
+        1:8
+    )
+
+    fake_epw <- list(
+        location = function() {
+            list(latitude = 0, longitude = 0, time_zone = 0)
+        }
+    )
+    expect_identical(
+        morpher__epw_location(fake_epw),
+        list(latitude = 0, longitude = 0, timezone = 0)
+    )
+
+    dt <- seq(
+        as.POSIXct("2001-03-21 01:00:00", tz = "UTC"),
+        as.POSIXct("2001-03-22 00:00:00", tz = "UTC"),
+        by = "1 hour"
+    )
+    base_epw <- data.table::data.table(
+        datetime = dt,
+        year = 2001L,
+        month = 3L,
+        day = 21L,
+        hour = 1:24,
+        minute = 60L,
+        global_horizontal_radiation = c(
+            rep(0, 6L),
+            seq(100, 900, length.out = 6L),
+            seq(900, 100, length.out = 6L),
+            rep(0, 6L)
+        ),
+        diffuse_horizontal_radiation = c(
+            rep(0, 6L),
+            seq(30, 200, length.out = 6L),
+            seq(200, 30, length.out = 6L),
+            rep(0, 6L)
+        ),
+        dew_point_temperature = rep(15, 24L)
+    )
+    glob_rad <- data.table::copy(base_epw)
+    glob_rad[, `:=`(
+        source_id = "Model-A",
+        experiment_id = "ssp585",
+        member_id = "r1i1p1f1",
+        interval = "future",
+        delta = 0,
+        alpha = 1,
+        method_applied = "stretch",
+        factor_status = "ok"
+    )]
+    glob_rad[1L, global_horizontal_radiation := -10]
+    glob_snapshot <- data.table::copy(glob_rad)
+
+    empty_chain <- radiation__enhanced_chain(
+        base_epw,
+        glob_rad[0L],
+        fake_epw,
+        data.table::data.table()
+    )
+    expect_true(all(vapply(empty_chain, nrow, integer(1L)) == 0L))
+
+    chain <- radiation__enhanced_chain(
+        base_epw,
+        glob_rad,
+        fake_epw,
+        data.table::data.table(),
+        diffuse_model = "rbl_2010",
+        illuminance_model = "perez_1990"
+    )
+    expect_identical(glob_rad, glob_snapshot)
+    expect_equal(chain$glob_rad$global_horizontal_radiation[[1L]], 0)
+    expect_false("method_applied" %in% names(chain$diff_rad))
+    expect_false("factor_status" %in% names(chain$norm_rad))
+    expect_identical(nrow(chain$illuminance), 24L)
+
+    geom <- solar__epw_interval_geometry(base_epw, 0, 0, 0)
+    expect_equal(
+        chain$glob_rad$global_horizontal_radiation,
+        chain$diff_rad$diffuse_horizontal_radiation +
+            chain$norm_rad$direct_normal_radiation *
+                geom$effective_solar_projection,
+        tolerance = 1e-10
+    )
+
+    preserved <- radiation__enhanced_chain(
+        base_epw,
+        glob_rad,
+        fake_epw,
+        data.table::data.table(),
+        diffuse_model = "preserve_fraction",
+        illuminance_model = "preserve"
+    )
+    expect_identical(nrow(preserved$illuminance), 0L)
+    expect_equal(
+        preserved$glob_rad$global_horizontal_radiation,
+        preserved$diff_rad$diffuse_horizontal_radiation +
+            preserved$norm_rad$direct_normal_radiation *
+                geom$effective_solar_projection,
+        tolerance = 1e-10
+    )
+})
+
 # vim: fdm=marker :

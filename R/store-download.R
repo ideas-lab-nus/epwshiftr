@@ -85,7 +85,7 @@ store_download__set_layout <- function(
                     auto_unbox = TRUE,
                     null = "null"
                 ),
-                updated_at = store__now(),
+                updated_at = state__now_utc(),
                 stringsAsFactors = FALSE
             ),
             "key"
@@ -449,27 +449,52 @@ store_download__validate_files <- function(
     checkmate::assert_flag(checksum)
     checkmate::assert_flag(layout)
 
-    catalog <- private$read_table("file_catalog")
-    esg_files <- private$read_table("esg_file")
-    links <- private$read_table("esg_query_file")
-    artifacts <- private$read_table("artifact")
-    artifacts <- artifacts[artifacts[["kind"]] == "netcdf"]
-
     query_label <- NA_character_
     if (!is.null(query_id)) {
         query_label <- paste(query_id, collapse = ",")
-        wanted_query <- query_id
+        links <- store_catalog__read_in(
+            private$conn,
+            "esg_query_file",
+            "query_id",
+            query_id
+        )
         link_keys <- if (nrow(links)) {
-            links[links[["query_id"]] %in% wanted_query]$file_key
+            collapse::funique(links$file_key, sort = FALSE)
         } else {
             character()
         }
-        catalog <- catalog[
-            catalog[["query_id"]] %in%
-                wanted_query |
-                catalog[["file_key"]] %in% link_keys
-        ]
-        esg_files <- esg_files[esg_files[["file_key"]] %in% link_keys]
+        cat_by_query <- store_catalog__read_in(
+            private$conn,
+            "file_catalog",
+            "query_id",
+            query_id
+        )
+        cat_by_key <- store_catalog__read_in(
+            private$conn,
+            "file_catalog",
+            "file_key",
+            link_keys
+        )
+        catalog <- if (nrow(cat_by_query) && nrow(cat_by_key)) {
+            data.table::copy(collapse::funique(
+                data.table::rbindlist(
+                    list(cat_by_query, cat_by_key),
+                    use.names = TRUE
+                ),
+                cols = "file_key",
+                sort = FALSE
+            ))
+        } else if (nrow(cat_by_query)) {
+            cat_by_query
+        } else {
+            cat_by_key
+        }
+        esg_files <- store_catalog__read_in(
+            private$conn,
+            "esg_file",
+            "file_key",
+            link_keys
+        )
         artifact_ids <- unique(c(
             catalog$local_artifact_id,
             esg_files$local_artifact_id
@@ -477,12 +502,42 @@ store_download__validate_files <- function(
         artifact_ids <- artifact_ids[
             !is.na(artifact_ids) & nzchar(artifact_ids)
         ]
-        artifacts <- artifacts[
-            artifacts[["query_id"]] %in%
-                wanted_query |
-                artifacts[["file_key"]] %in% link_keys |
-                artifacts[["artifact_id"]] %in% artifact_ids
-        ]
+        art_parts <- list(
+            store_catalog__read_in(
+                private$conn,
+                "artifact",
+                "query_id",
+                query_id,
+                extra_where = "kind = 'netcdf'"
+            ),
+            store_catalog__read_in(
+                private$conn,
+                "artifact",
+                "file_key",
+                link_keys,
+                extra_where = "kind = 'netcdf'"
+            ),
+            store_catalog__read_in(
+                private$conn,
+                "artifact",
+                "artifact_id",
+                artifact_ids,
+                extra_where = "kind = 'netcdf'"
+            )
+        )
+        artifacts <- data.table::copy(collapse::funique(
+            data.table::rbindlist(art_parts, use.names = TRUE),
+            cols = "artifact_id",
+            sort = FALSE
+        ))
+    } else {
+        catalog <- private$read_table("file_catalog")
+        esg_files <- private$read_table("esg_file")
+        artifacts <- store_catalog__read_where(
+            private$conn,
+            "artifact",
+            list(kind = "netcdf")
+        )
     }
 
     storage <- store_download__build_storage_report(private)
@@ -725,11 +780,12 @@ store_download__files <- function(
         query_id <- self$add_files(files, label = session_label)
         current <- private$with_store_lock({
             # add_files() records file collections in file_catalog, not esg_query_file.
-            catalog <- data.table::as.data.table(ddb_read_table(
+            store_catalog__read_in(
                 private$conn,
-                "file_catalog"
-            ))
-            catalog[catalog[["query_id"]] == query_id]
+                "file_catalog",
+                "query_id",
+                query_id
+            )
         })
         plan <- store_download__build_plan(
             files = files,
@@ -787,6 +843,33 @@ store_download__files <- function(
 }
 # }}}
 
+# Fetch only file_catalog rows potentially matching completed download tasks
+# across the file_key, esgf_id, and filename lookup keys used by sync matching.
+# store_download__read_sync_catalog {{{
+store_download__read_sync_catalog <- function(conn, tasks) {
+    parts <- list()
+    for (col in c("file_key", "esgf_id", "filename")) {
+        vals <- collapse::funique(
+            collapse::na_rm(store_download__chr_col(tasks, col)),
+            sort = FALSE
+        )
+        vals <- vals[nzchar(vals)]
+        if (!length(vals)) {
+            next
+        }
+        rows <- store_catalog__read_in(conn, "file_catalog", col, vals)
+        if (nrow(rows)) {
+            parts[[length(parts) + 1L]] <- rows
+        }
+    }
+    if (!length(parts)) {
+        return(data.table::data.table())
+    }
+    catalog <- data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
+    catalog[!duplicated(catalog[["file_key"]])]
+}
+# }}}
+
 # store_download__sync {{{
 store_download__sync <- function(self, private, downloader = NULL) {
     private$check_open()
@@ -800,10 +883,7 @@ store_download__sync <- function(self, private, downloader = NULL) {
         if (!nrow(tasks)) {
             return(tasks)
         }
-        catalog <- data.table::as.data.table(ddb_read_table(
-            private$conn,
-            "file_catalog"
-        ))
+        catalog <- store_download__read_sync_catalog(private$conn, tasks)
         if (!nrow(catalog)) {
             return(tasks)
         }
@@ -857,7 +937,7 @@ store_download__sync <- function(self, private, downloader = NULL) {
         session_ids <- store_download__chr_col(tasks, "session_id")[valid_idx]
         task_ids <- store_download__chr_col(tasks, "task_id")[valid_idx]
         dl_manifest <- store_normalize_path(downloader$manifest)
-        now <- store__now()
+        now <- state__now_utc()
 
         catalog_by_key <- split(seq_len(nrow(catalog)), catalog[["file_key"]])
         n_valid <- length(valid_idx)
@@ -867,12 +947,12 @@ store_download__sync <- function(self, private, downloader = NULL) {
         for (k in seq_len(n_valid)) {
             fk <- matched_fks[[k]]
             cat_idx <- catalog_by_key[[fk]]
-            query_ids[[k]] <- store__chr1(catalog[["query_id"]][[cat_idx[[
+            query_ids[[k]] <- state__chr1(catalog[["query_id"]][[cat_idx[[
                 1L
             ]]]])
             # Preserve the exact transport locator for later offline
             # adoption of its saved producer checkpoint.
-            artifact_ids[[k]] <- store__hash(
+            artifact_ids[[k]] <- state__hash(
                 "netcdf",
                 rel_paths[[k]],
                 checksums[[k]],
@@ -995,7 +1075,7 @@ store_download__chr_col <- function(dt, col) {
     }
     values <- dt[[col]]
     if (is.list(values)) {
-        return(vapply(values, store__chr1, character(1L)))
+        return(vapply(values, state__chr1, character(1L)))
     }
     as.character(values)
 }
@@ -1105,7 +1185,11 @@ store_download__sync_tracked_file <- function(
     pos <- match(hit[["file_key"]], file_key)
     data.table::set(hit, j = "local_path", value = rel_paths[pos])
     data.table::set(hit, j = "local_artifact_id", value = artifact_id[pos])
-    data.table::set(hit, j = "updated_at", value = rep(store__now(), nrow(hit)))
+    data.table::set(
+        hit,
+        j = "updated_at",
+        value = rep(state__now_utc(), nrow(hit))
+    )
     private$replace_rows("esg_file", as.data.frame(hit), "file_key")
     invisible(NULL)
 }
@@ -1113,6 +1197,7 @@ store_download__sync_tracked_file <- function(
 
 # Download layout helpers
 
+# Normalize and validate a store download layout policy against defaults.
 # store_download__normalize_layout_policy {{{
 store_download__normalize_layout_policy <- function(policy = NULL) {
     if (is.null(policy)) {
@@ -1126,7 +1211,7 @@ store_download__normalize_layout_policy <- function(policy = NULL) {
         }
     }
     checkmate::assert_choice(policy$layout, STORE_DOWNLOAD_LAYOUT_CHOICES)
-    policy$template <- downloader__null_if_empty(policy$template)
+    policy$template <- state__nonempty_chr1(policy$template, default = NULL)
     if (identical(policy$layout, "template") && is.null(policy$template)) {
         cli::cli_abort(
             "{.arg template} is required when {.code layout = \"template\"}."
@@ -1147,8 +1232,11 @@ store_download__normalize_layout_policy <- function(policy = NULL) {
 
 # store_download__layout_policy {{{
 store_download__layout_policy <- function(private) {
-    meta <- private$read_table("store_meta")
-    row <- meta[meta[["key"]] == "download_layout"]
+    row <- store_catalog__read_where(
+        private$conn,
+        "store_meta",
+        list(key = "download_layout")
+    )
     if (!nrow(row)) {
         return(store_download__normalize_layout_policy())
     }
@@ -1349,7 +1437,7 @@ store_download__layout_dataset_subdir <- function(row) {
         pieces <- paste0(
             "file-",
             substr(
-                store__hash(
+                state__hash(
                     row$logical_file_id,
                     row$file_key,
                     row$filename
@@ -1520,7 +1608,7 @@ store_download__resolve_plan_collisions <- function(private, plan, policy) {
             paste0(
                 "file=",
                 substr(
-                    store__hash(
+                    state__hash(
                         disambiguators$logical_file_id[[i]],
                         disambiguators$file_key[[i]],
                         disambiguators$filename[[i]]
@@ -1556,7 +1644,7 @@ store_download__resolve_plan_collisions <- function(private, plan, policy) {
 
 # store_download__layout_component {{{
 store_download__layout_component <- function(x) {
-    x <- store__chr1(x)
+    x <- state__chr1(x)
     if (is.na(x) || !nzchar(x)) {
         return(NA_character_)
     }
@@ -1590,21 +1678,12 @@ store_download__catalog_plan <- function(
     node_policy = NULL
 ) {
     strategy <- data_node_ranking__strategy(strategy)
-    catalog <- data.table::as.data.table(ddb_read_table(
+    catalog <- store_catalog__read_where(
         private$conn,
-        "file_catalog"
-    ))
-    if (!nrow(catalog)) {
-        return(data.table::data.table())
-    }
-    if (!is.null(query_id)) {
-        wanted_query_id <- query_id
-        catalog <- catalog[catalog[["query_id"]] %in% wanted_query_id]
-        if (!nrow(catalog)) {
-            return(data.table::data.table())
-        }
-    }
-    catalog <- catalog[is.na(catalog$local_path) | !nzchar(catalog$local_path)]
+        "file_catalog",
+        where = if (!is.null(query_id)) list(query_id = query_id) else NULL,
+        extra_where = "local_path IS NULL OR local_path = ''"
+    )
     if (!nrow(catalog)) {
         return(data.table::data.table())
     }
@@ -1934,7 +2013,7 @@ store_download__preflight_summary <- function(
     }
     summary <- data.table::data.table(
         query_id = row$query_id[[1L]],
-        label = store__chr1(row$label[[1L]]),
+        label = state__chr1(row$label[[1L]]),
         file_total = as.integer(nrow(files)),
         current_count = as.integer(nrow(current)),
         candidate_count = as.integer(nrow(candidates)),
@@ -2082,7 +2161,7 @@ store_download__validate_file_rows <- function(
         }
     }
 
-    local_path <- store__chr(catalog$local_path)
+    local_path <- state__chr(catalog$local_path)
     actual_path <- vapply(
         local_path,
         function(path) {
@@ -2105,9 +2184,9 @@ store_download__validate_file_rows <- function(
     check_size <- exists & !is.na(size_expected)
     size_ok[check_size] <- size_actual[check_size] == size_expected[check_size]
 
-    checksum_type <- tolower(store__chr(catalog$checksum_type))
+    checksum_type <- tolower(state__chr(catalog$checksum_type))
     checksum_type[!checksum_type %in% c("md5", "sha256")] <- NA_character_
-    checksum_expected <- store__chr(catalog$checksum)
+    checksum_expected <- state__chr(catalog$checksum)
     checksum_actual <- rep(NA_character_, nrow(catalog))
     checksum_ok <- rep(NA, nrow(catalog))
     if (isTRUE(checksum)) {
@@ -2159,7 +2238,7 @@ store_download__validate_file_rows <- function(
             store_normalize_path(expected_path[check_layout])
     }
 
-    artifact_id <- store__chr(catalog$local_artifact_id)
+    artifact_id <- state__chr(catalog$local_artifact_id)
     artifact_idx <- match(artifact_id, artifacts$artifact_id)
     artifact_record_exists <- !is.na(artifact_id) & !is.na(artifact_idx)
     artifact_relative_path <- rep(NA_character_, nrow(catalog))
@@ -2255,17 +2334,17 @@ store_download__validate_artifact_rows <- function(
     if (nrow(catalog)) {
         refs$catalog <- data.table::data.table(
             source = "catalog",
-            artifact_id = store__chr(catalog$local_artifact_id),
+            artifact_id = state__chr(catalog$local_artifact_id),
             file_key = catalog$file_key,
-            relative_path = store__chr(catalog$local_path)
+            relative_path = state__chr(catalog$local_path)
         )
     }
     if (nrow(esg_files)) {
         refs$esg_file <- data.table::data.table(
             source = "esg_file",
-            artifact_id = store__chr(esg_files$local_artifact_id),
+            artifact_id = state__chr(esg_files$local_artifact_id),
             file_key = esg_files$file_key,
-            relative_path = store__chr(esg_files$local_path)
+            relative_path = state__chr(esg_files$local_path)
         )
     }
     refs <- if (length(refs)) {
@@ -2329,8 +2408,8 @@ store_download__validate_artifact_rows <- function(
         path = path,
         exists = exists,
         size = suppressWarnings(as.numeric(artifacts$size)),
-        checksum = store__chr(artifacts$checksum),
-        checksum_type = tolower(store__chr(artifacts$checksum_type)),
+        checksum = state__chr(artifacts$checksum),
+        checksum_type = tolower(state__chr(artifacts$checksum_type)),
         referenced = referenced,
         file_key_known = file_key_known,
         path_matches = path_matches,
@@ -2437,7 +2516,7 @@ store_download__validate_actions <- function(files, artifacts) {
     action_ids <- vapply(
         seq_len(nrow(out)),
         function(i) {
-            store__hash(
+            state__hash(
                 out$action[[i]],
                 out$file_key[[i]],
                 out$artifact_id[[i]],
@@ -2537,11 +2616,11 @@ store_download__repair_action <- function(private, action, dry_run = TRUE) {
     base <- data.table::data.table(
         action_id = action$action_id[[1L]],
         action = action$action[[1L]],
-        file_key = store__chr1(action$file_key[[1L]]),
-        artifact_id = store__chr1(action$artifact_id[[1L]]),
-        from_path = store__chr1(action$from_path[[1L]]),
-        to_path = store__chr1(action$to_path[[1L]]),
-        relative_path = store__chr1(action$relative_path[[1L]]),
+        file_key = state__chr1(action$file_key[[1L]]),
+        artifact_id = state__chr1(action$artifact_id[[1L]]),
+        from_path = state__chr1(action$from_path[[1L]]),
+        to_path = state__chr1(action$to_path[[1L]]),
+        relative_path = state__chr1(action$relative_path[[1L]]),
         done = FALSE,
         dry_run = isTRUE(dry_run),
         message = NA_character_
@@ -2587,14 +2666,14 @@ store_download__repair_action <- function(private, action, dry_run = TRUE) {
         }
     )
     base$done <- isTRUE(result$done)
-    base$message <- store__chr1(result$message)
+    base$message <- state__chr1(result$message)
     base[]
 }
 # }}}
 
 # store_download__repair_clear_missing_local_ref {{{
 store_download__repair_clear_missing_local_ref <- function(private, action) {
-    file_key <- store__chr1(action$file_key[[1L]])
+    file_key <- state__chr1(action$file_key[[1L]])
     if (is.na(file_key) || !nzchar(file_key)) {
         return(list(done = FALSE, message = "missing file_key"))
     }
@@ -2610,11 +2689,16 @@ store_download__repair_clear_missing_local_ref <- function(private, action) {
 
 # store_download__repair_remove_artifact_record {{{
 store_download__repair_remove_artifact_record <- function(private, action) {
-    artifact_id <- store__chr1(action$artifact_id[[1L]])
+    artifact_id <- state__chr1(action$artifact_id[[1L]])
     if (is.na(artifact_id) || !nzchar(artifact_id)) {
         return(list(done = FALSE, message = "missing artifact_id"))
     }
-    private$delete_by_key("artifact", "artifact_id", artifact_id)
+    store_catalog__delete_in(
+        private$conn,
+        "artifact",
+        "artifact_id",
+        artifact_id
+    )
     store_download__clear_file_artifact_reference(private, artifact_id)
     list(done = TRUE, message = "removed artifact record")
 }
@@ -2622,11 +2706,11 @@ store_download__repair_remove_artifact_record <- function(private, action) {
 
 # store_download__repair_move_to_layout {{{
 store_download__repair_move_to_layout <- function(private, action) {
-    file_key <- store__chr1(action$file_key[[1L]])
-    artifact_id <- store__chr1(action$artifact_id[[1L]])
-    from_path <- store__chr1(action$from_path[[1L]])
-    to_path <- store__chr1(action$to_path[[1L]])
-    relative_path <- store__chr1(action$relative_path[[1L]])
+    file_key <- state__chr1(action$file_key[[1L]])
+    artifact_id <- state__chr1(action$artifact_id[[1L]])
+    from_path <- state__chr1(action$from_path[[1L]])
+    to_path <- state__chr1(action$to_path[[1L]])
+    relative_path <- state__chr1(action$relative_path[[1L]])
     if (is.na(file_key) || !nzchar(file_key)) {
         return(list(done = FALSE, message = "missing file_key"))
     }
@@ -2673,11 +2757,15 @@ store_download__repair_move_to_layout <- function(private, action) {
         artifact_id = artifact_id
     )
     if (!is.na(artifact_id) && nzchar(artifact_id)) {
-        artifacts <- private$read_table("artifact")
-        row <- artifacts[artifacts[["artifact_id"]] == artifact_id]
+        row <- store_catalog__read_in(
+            private$conn,
+            "artifact",
+            "artifact_id",
+            artifact_id
+        )
         if (nrow(row)) {
             row$relative_path <- relative_path
-            row$updated_at <- store__now()
+            row$updated_at <- state__now_utc()
             private$replace_rows(
                 "artifact",
                 as.data.frame(row),
@@ -2699,15 +2787,19 @@ store_download__update_file_local_ref <- function(
     artifact_id = NA_character_
 ) {
     for (table in c("file_catalog", "esg_file")) {
-        rows <- private$read_table(table)
-        rows <- rows[rows[["file_key"]] == file_key]
+        rows <- store_catalog__read_in(
+            private$conn,
+            table,
+            "file_key",
+            file_key
+        )
         if (!nrow(rows)) {
             next
         }
         rows$local_path <- relative_path
         rows$local_artifact_id <- artifact_id
         if ("updated_at" %in% names(rows)) {
-            rows$updated_at <- store__now()
+            rows$updated_at <- state__now_utc()
         }
         private$replace_rows(table, as.data.frame(rows), "file_key")
     }
@@ -2724,14 +2816,18 @@ store_download__clear_file_artifact_reference <- function(
         return(invisible(NULL))
     }
     for (table in c("file_catalog", "esg_file")) {
-        rows <- private$read_table(table)
-        rows <- rows[rows[["local_artifact_id"]] == artifact_id]
+        rows <- store_catalog__read_in(
+            private$conn,
+            table,
+            "local_artifact_id",
+            artifact_id
+        )
         if (!nrow(rows)) {
             next
         }
         rows$local_artifact_id <- NA_character_
         if ("updated_at" %in% names(rows)) {
-            rows$updated_at <- store__now()
+            rows$updated_at <- state__now_utc()
         }
         private$replace_rows(table, as.data.frame(rows), "file_key")
     }
@@ -3068,7 +3164,12 @@ store_download__clear_missing_records <- function(private, records) {
             nzchar(records$artifact_id)
     ])
     if (length(artifact_ids)) {
-        private$delete_by_key("artifact", "artifact_id", artifact_ids)
+        store_catalog__delete_in(
+            private$conn,
+            "artifact",
+            "artifact_id",
+            artifact_ids
+        )
     }
     file_keys <- unique(records$file_key[
         records$source == "catalog" &
@@ -3077,8 +3178,12 @@ store_download__clear_missing_records <- function(private, records) {
     ])
     if (length(file_keys)) {
         for (table in c("file_catalog", "esg_file")) {
-            rows <- private$read_table(table)
-            rows <- rows[rows[["file_key"]] %in% file_keys]
+            rows <- store_catalog__read_in(
+                private$conn,
+                table,
+                "file_key",
+                file_keys
+            )
             if (nrow(rows)) {
                 rows$local_path <- NA_character_
                 rows$local_artifact_id <- NA_character_

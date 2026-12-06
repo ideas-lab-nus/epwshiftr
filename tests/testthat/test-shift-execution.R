@@ -92,10 +92,10 @@ test_that("source workers share the execution settings snapshot", {
 test_that("early standalone cancellation updates the run and step", {
     store <- shift_inspect__store(withr::local_tempdir(), create = TRUE)
     on.exit(store$close(), add = TRUE)
-    create <- shift_job__job_create
-    local_mocked_bindings(shift_job__job_create = function(...) {
+    create <- shift_run_store__job_create
+    local_mocked_bindings(shift_run_store__job_create = function(...) {
         job <- create(...)
-        shift_job__cancel_request_write(
+        shift_run_store__cancel_request_write(
             store$path,
             job$run_id[[1L]],
             job$job_id[[1L]]
@@ -117,10 +117,15 @@ test_that("early standalone cancellation updates the run and step", {
         class = "epwshiftr_shift_cancelled"
     )
     expect_false(called)
-    private <- morpher__private_store(store)
-    expect_identical(private$read_table("shift_run")$status, "cancelled")
-    expect_identical(private$read_table("shift_run_step")$status, "cancelled")
-    expect_identical(private$read_table("shift_run_job")$status, "cancelled")
+    expect_identical(store__read_table(store, "shift_run")$status, "cancelled")
+    expect_identical(
+        store__read_table(store, "shift_run_step")$status,
+        "cancelled"
+    )
+    expect_identical(
+        store__read_table(store, "shift_run_job")$status,
+        "cancelled"
+    )
 })
 
 # A foreground result exposes its final attempt without requiring a second
@@ -128,8 +133,12 @@ test_that("early standalone cancellation updates the run and step", {
 test_that("execution returns the final attempt snapshot", {
     store <- shift_inspect__store(withr::local_tempdir(), create = TRUE)
     on.exit(store$close(), add = TRUE)
-    run_id <- shift_job__task_run_register(store, "collect", spec = list())
-    job <- shift_job__job_create(
+    run_id <- shift_run_store__task_run_register(
+        store,
+        "collect",
+        spec = list()
+    )
+    job <- shift_run_store__job_create(
         store,
         run_id,
         mode = "foreground",
@@ -138,13 +147,13 @@ test_that("execution returns the final attempt snapshot", {
     result <- shift_execution__run(
         shift_execution__context(store$path, job, store),
         {
-            shift_job__run_finish(
+            shift_run_store__run_finish(
                 store,
                 run_id,
                 "completed",
                 current_stage = "collect"
             )
-            shift_job__run_handle(store, run_id)
+            shift_run_store__run_handle(store, run_id)
         }
     )
     expect_identical(result@meta$jobs$status, "completed")
@@ -156,8 +165,12 @@ test_that("execution returns the final attempt snapshot", {
 test_that("standalone progress checks cancellation once per heartbeat", {
     store <- shift_inspect__store(withr::local_tempdir(), create = TRUE)
     on.exit(store$close(), add = TRUE)
-    run_id <- shift_job__task_run_register(store, "collect", spec = list())
-    job <- shift_job__job_create(
+    run_id <- shift_run_store__task_run_register(
+        store,
+        "collect",
+        spec = list()
+    )
+    job <- shift_run_store__job_create(
         store,
         run_id,
         mode = "foreground",
@@ -170,7 +183,7 @@ test_that("standalone progress checks cancellation once per heartbeat", {
     )
     on.exit(reporter$close(), add = TRUE)
     checks <- 0L
-    local_mocked_bindings(shift_job__job_check_cancel = function(...) {
+    local_mocked_bindings(shift_run_store__job_check_cancel = function(...) {
         checks <<- checks + 1L
     })
     reporter$heartbeat(force = TRUE)

@@ -123,7 +123,7 @@ ShiftReporter <- R6::R6Class(
                 private$emit("info", msg)
                 b <- private$ui_value@batch_context
                 if (identical(b$kind, "discovery") && length(b$message)) {
-                    private$emit_lines(shift_ui_render__labeled_lines(
+                    private$emit_lines(term__labeled_lines(
                         "Discovery",
                         b$message,
                         private$width()
@@ -534,7 +534,7 @@ ShiftReporter <- R6::R6Class(
                     !is.null(private$run_id_value) &&
                     !is.null(private$job_id_value)
             ) {
-                shift_job__job_check_cancel(
+                shift_run_store__job_check_cancel(
                     private$store,
                     private$run_id_value,
                     private$job_id_value,
@@ -640,7 +640,7 @@ ShiftReporter <- R6::R6Class(
                 !is.null(private$store) && !is.null(private$run_id_value)
             ) {
                 try(
-                    shift_job__live_snapshot_flush(
+                    shift_run_store__live_snapshot_flush(
                         private$store,
                         private$run_id_value
                     ),
@@ -943,7 +943,7 @@ ShiftReporter <- R6::R6Class(
             if (is.null(private$store) || is.null(private$run_id_value)) {
                 return(invisible(NULL))
             }
-            shift_job__run_event(
+            shift_run_store__event_append(
                 private$store,
                 private$run_id_value,
                 stage,
@@ -1033,10 +1033,10 @@ ShiftReporter <- R6::R6Class(
             if (
                 !is.null(private$store) &&
                     !is.null(private$job_id_value) &&
-                    exists("shift_job__job_touch", mode = "function")
+                    exists("shift_run_store__job_touch", mode = "function")
             ) {
                 try(
-                    shift_job__job_touch(
+                    shift_run_store__job_touch(
                         private$store,
                         private$job_id_value,
                         ui_state = private$view_state(),
@@ -1068,7 +1068,7 @@ ShiftReporter <- R6::R6Class(
             }
         },
 
-        width = function() shift_ui_render__width(),
+        width = function() term__width(),
 
         add_recent = function(message, outcome) {
             private$recent_events <- utils::tail(

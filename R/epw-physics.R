@@ -491,17 +491,12 @@ epwphys__recipe_policy <- function(recipe) {
     }
     spec <- morpher__recipe_spec(recipe)
     if (is.null(spec)) {
-        if (
-            recipe$backend %in%
-                c("original_morphing", "original_morphing_absolute")
-        ) {
-            return(epwphys__policy(
-                if (identical(recipe$profile, "enhanced")) {
-                    "monthly_harmonized"
-                } else {
-                    "legacy_independent_fields"
-                }
-            ))
+        hook <- weather_method__capability(recipe, "physical_policy_hook")
+        if (is.function(hook)) {
+            policy_name <- hook(recipe)
+            if (!is.null(policy_name) && length(policy_name)) {
+                return(epwphys__policy(policy_name))
+            }
         }
         return(NULL)
     }
@@ -1489,6 +1484,30 @@ morpher__epw_location_numeric <- function(epw, names, default = NA_real_) {
 }
 # }}}
 
+# Extract numeric site latitude, longitude, and timezone tuple from an EpwFile.
+# morpher__epw_location {{{
+morpher__epw_location <- function(epw) {
+    list(
+        latitude = morpher__epw_location_numeric(
+            epw,
+            c("latitude", "lat", "N2_latitude")
+        ),
+        longitude = morpher__epw_location_numeric(
+            epw,
+            c("longitude", "lon", "N3_longitude")
+        ),
+        timezone = morpher__epw_location_numeric(
+            epw,
+            c("time_zone", "timezone", "N4_time_zone"),
+            default = 0
+        )
+    )
+}
+# }}}
+
+# Integrate solar geometry at one-minute midpoints over the EPW interval that
+# precedes each record time. Irradiance multiplied by 1/60 hour yields the
+# Wh/m2 values required by EPW N10 and N11.
 # solar__epw_interval_geometry {{{
 solar__epw_interval_geometry <- function(
     data,
@@ -1701,6 +1720,475 @@ solar__relative_air_mass <- function(zenith_radian) {
         (cos(zenith_radian[daylight]) +
             0.15 * (93.885 - zenith_degree[daylight])^(-1.253))
     out
+}
+# }}}
+
+# Shared EPW radiation and illuminance models
+# Canonical EPW calendar and identity columns carried through radiation tables.
+EPW_PHYS_TIME_COLS <- c(
+    "datetime",
+    "year",
+    "month",
+    "day",
+    "hour",
+    "minute"
+)
+EPW_PHYS_RADIATION_BASE_COLS <- c(
+    "activity_drs",
+    "institution_id",
+    "source_id",
+    "experiment_id",
+    "member_id",
+    "table_id",
+    "lon",
+    "lat",
+    "interval",
+    EPW_PHYS_TIME_COLS,
+    "delta",
+    "alpha"
+)
+
+# Derive direct normal radiation from global and diffuse horizontal components
+# using midpoint solar altitude, zeroing dark intervals and capping beam values
+# at three times GHI to preserve legacy Belcher radiation behavior.
+# radiation__direct_normal {{{
+radiation__direct_normal <- function(
+    ghi,
+    dhi,
+    day_of_year,
+    hour,
+    latitude,
+    longitude,
+    timezone = 0,
+    equation_of_time = c("two_term", "spencer")
+) {
+    equation_of_time <- match.arg(equation_of_time)
+    n <- length(ghi)
+    if (!n) {
+        return(numeric())
+    }
+    ghi <- as.numeric(ghi)
+    dhi <- as.numeric(dhi)
+    lat_calc <- rep_len(as.numeric(latitude), n)
+    lon_calc <- rep_len(as.numeric(longitude), n)
+    if (is.null(timezone) || is.na(timezone)) {
+        timezone <- 0
+    }
+    g_sol <- collapse::GRP(
+        list(lat_calc, lon_calc, day_of_year, hour),
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    sg <- g_sol$groups
+    u_ang <- solar__midpoint_cos_zenith(
+        sg[[1L]],
+        sg[[2L]],
+        sg[[3L]],
+        sg[[4L]],
+        timezone,
+        equation_of_time = equation_of_time
+    )
+    sin_altitude <- if (g_sol$N.groups < n) {
+        u_ang[g_sol$group.id]
+    } else {
+        u_ang
+    }
+    dni <- data.table::fifelse(
+        is.finite(sin_altitude) & sin_altitude > 0 & is.finite(ghi) & ghi > 0,
+        pmax(0, (ghi - dhi) / sin_altitude),
+        0
+    )
+    as.numeric(pmin(dni, pmax(0, ghi) * 3))
+}
+# }}}
+
+# Ridley-Boland-Lauret (2010) expresses hourly diffuse fraction as a logistic
+# function of hourly/daily clearness, apparent solar time, solar altitude, and
+# persistence. The output is clamped to the physically admissible [0, 1].
+# radiation__rbl_2010_diffuse {{{
+radiation__rbl_2010_diffuse <- function(
+    ghi,
+    geometry,
+    day_key,
+    case_key = rep("case", length(ghi))
+) {
+    if (!length(ghi)) {
+        return(numeric())
+    }
+    ghi <- pmax(0, as.numeric(ghi))
+    ext_horizontal <- as.numeric(geometry$extraterrestrial_horizontal_radiation)
+    kt <- data.table::fifelse(
+        ext_horizontal > .Machine$double.eps,
+        ghi / ext_horizontal,
+        0
+    )
+    case_list <- if (is.list(case_key)) {
+        unclass(case_key)
+    } else {
+        list(as.character(case_key))
+    }
+    day_list <- if (is.list(day_key)) {
+        unclass(day_key)
+    } else {
+        list(as.character(day_key))
+    }
+    g_day <- collapse::GRP(
+        c(case_list, day_list),
+        sort = FALSE,
+        return.groups = FALSE,
+        return.order = FALSE
+    )
+    sum_ghi <- collapse::fsum(ghi, g_day, TRA = "fill", na.rm = TRUE)
+    sum_ext <- collapse::fsum(
+        ext_horizontal,
+        g_day,
+        TRA = "fill",
+        na.rm = TRUE
+    )
+    daily_kt <- data.table::fifelse(
+        sum_ext > .Machine$double.eps,
+        sum_ghi / sum_ext,
+        0
+    )
+
+    g_case <- collapse::GRP(
+        case_list,
+        sort = FALSE,
+        return.groups = FALSE,
+        return.order = FALSE
+    )
+    if (g_case$N.groups <= 1L) {
+        prev_kt <- collapse::flag(kt, 1L)
+        next_kt <- collapse::flag(kt, -1L)
+    } else {
+        # Supplying within-group rowidv() as `t` keeps collapse::flag() safe
+        # when case groups are interleaved rather than contiguous.
+        t_id <- data.table::rowidv(case_list)
+        prev_kt <- collapse::flag(kt, 1L, g = g_case, t = t_id)
+        next_kt <- collapse::flag(kt, -1L, g = g_case, t = t_id)
+    }
+    p_ok <- is.finite(prev_kt)
+    n_ok <- is.finite(next_kt)
+    persistence <- data.table::fcase(
+        p_ok & n_ok               ,
+        0.5 * (prev_kt + next_kt) ,
+        p_ok                      ,
+        prev_kt                   ,
+        n_ok                      ,
+        next_kt                   ,
+        default = kt
+    )
+
+    linear_predictor <- -5.38 +
+        6.63 * kt +
+        0.006 * as.numeric(geometry$apparent_solar_time) +
+        -0.007 * as.numeric(geometry$solar_altitude) +
+        1.75 * daily_kt +
+        1.31 * persistence
+    diffuse_fraction <- 1 / (1 + exp(linear_predictor))
+    diffuse_fraction <- pmin(1, pmax(0, diffuse_fraction))
+    diffuse <- ghi * diffuse_fraction
+    dark <- ext_horizontal <= .Machine$double.eps
+    diffuse[dark] <- ghi[dark]
+    pmin(ghi, pmax(0, diffuse))
+}
+# }}}
+
+# Perez et al. (1990), Table 4. Rows correspond to the eight sky-clearness
+# bins; columns are the four coefficients in each published transfer equation.
+ILLUMINANCE__PEREZ_GLOBAL <- rbind(
+    c(96.63, -0.47, 11.50, -9.16),
+    c(107.54, 0.79, 1.79, -1.19),
+    c(98.73, 0.70, 4.40, -6.95),
+    c(92.72, 0.56, 8.36, -8.31),
+    c(86.73, 0.98, 7.10, -10.94),
+    c(88.34, 1.39, 6.06, -7.60),
+    c(78.63, 1.47, 4.93, -11.37),
+    c(99.65, 1.86, -4.46, -3.15)
+)
+ILLUMINANCE__PEREZ_DIFFUSE <- rbind(
+    c(97.24, -0.46, 12.00, -8.91),
+    c(107.22, 1.15, 0.59, -3.95),
+    c(104.97, 2.96, -5.53, -8.77),
+    c(102.39, 5.59, -13.95, -13.90),
+    c(100.71, 5.94, -22.75, -23.74),
+    c(106.42, 3.83, -36.15, -28.83),
+    c(141.88, 1.90, -53.24, -14.03),
+    c(152.23, 0.35, -45.27, -7.98)
+)
+ILLUMINANCE__PEREZ_DIRECT <- rbind(
+    c(57.20, -4.55, -2.98, 117.12),
+    c(98.99, -3.46, -1.21, 12.38),
+    c(109.83, -4.90, -1.71, -8.81),
+    c(110.34, -5.84, -1.99, -4.56),
+    c(106.36, -3.97, -1.75, -6.16),
+    c(107.19, -1.25, -1.51, -26.73),
+    c(105.75, 0.77, -1.26, -34.44),
+    c(101.18, 1.58, -1.10, -8.29)
+)
+ILLUMINANCE__PEREZ_ZENITH <- rbind(
+    c(40.86, 26.77, -29.59, -45.75),
+    c(26.58, 14.73, 58.46, -21.25),
+    c(19.34, 2.28, 100.00, 0.25),
+    c(13.25, -1.39, 124.79, 15.66),
+    c(14.47, -5.09, 160.09, 9.13),
+    c(19.76, -3.88, 154.61, -19.21),
+    c(28.39, -9.67, 151.58, -69.39),
+    c(42.91, -19.62, 130.80, -164.08)
+)
+
+# Map Perez sky clearness to the eight published bins.
+# illuminance__perez_bin {{{
+illuminance__perez_bin <- function(clearness) {
+    findInterval(
+        as.numeric(clearness),
+        c(1.065, 1.230, 1.500, 1.950, 2.800, 4.500, 6.200),
+        left.open = FALSE
+    ) +
+        1L
+}
+# }}}
+
+# Recalculate EPW N16-N19 with the Perez 1990 luminous-efficacy and zenith
+# luminance equations. Nighttime values are zero; invalid daytime inputs remain
+# NA so EpwFile can serialize the field-specific missing sentinel.
+# illuminance__perez_1990 {{{
+illuminance__perez_1990 <- function(ghi, dhi, dni, geometry, dew_point) {
+    ghi <- as.numeric(ghi)
+    dhi <- as.numeric(dhi)
+    dni <- as.numeric(dni)
+    zenith <- as.numeric(geometry$solar_zenith)
+    ext_direct <- as.numeric(geometry$extraterrestrial_direct_normal_radiation)
+    projection <- as.numeric(geometry$effective_solar_projection)
+    daylight <- projection > .Machine$double.eps &
+        ext_direct > .Machine$double.eps
+    air_mass <- solar__relative_air_mass(zenith)
+    brightness <- dhi * air_mass / pmax(ext_direct, .Machine$double.eps)
+    brightness <- pmax(brightness, 0.01)
+    clearness <- ((dhi + dni) /
+        pmax(dhi, .Machine$double.eps) +
+        1.041 * zenith^3) /
+        (1 + 1.041 * zenith^3)
+    clearness[!is.finite(clearness)] <- 6.201
+    bin <- illuminance__perez_bin(clearness)
+    water <- exp(0.07 * as.numeric(dew_point) - 0.075)
+    coefficient <- function(table) table[bin, , drop = FALSE]
+    global_coef <- coefficient(ILLUMINANCE__PEREZ_GLOBAL)
+    diffuse_coef <- coefficient(ILLUMINANCE__PEREZ_DIFFUSE)
+    direct_coef <- coefficient(ILLUMINANCE__PEREZ_DIRECT)
+    zenith_coef <- coefficient(ILLUMINANCE__PEREZ_ZENITH)
+
+    global_efficacy <- global_coef[, 1L] +
+        global_coef[, 2L] * water +
+        global_coef[, 3L] * cos(zenith) +
+        global_coef[, 4L] * log(brightness)
+    diffuse_efficacy <- diffuse_coef[, 1L] +
+        diffuse_coef[, 2L] * water +
+        diffuse_coef[, 3L] * cos(zenith) +
+        diffuse_coef[, 4L] * log(brightness)
+    direct_efficacy <- direct_coef[, 1L] +
+        direct_coef[, 2L] * water +
+        direct_coef[, 3L] * exp(5.73 * zenith - 5) +
+        direct_coef[, 4L] * brightness
+    zenith_for_model <- data.table::fifelse(
+        bin == 1L,
+        pmax(zenith, 0.6),
+        zenith
+    )
+    zenith_efficacy <- zenith_coef[, 1L] +
+        zenith_coef[, 2L] * cos(zenith_for_model) +
+        zenith_coef[, 3L] * exp(-3 * zenith_for_model) +
+        zenith_coef[, 4L] * brightness
+
+    output <- data.table::data.table(
+        global_horizontal_illuminance = pmax(0, ghi * global_efficacy),
+        direct_normal_illuminance = pmax(0, dni * direct_efficacy),
+        diffuse_horizontal_illuminance = pmax(0, dhi * diffuse_efficacy),
+        zenith_luminance = pmax(0, dhi * zenith_efficacy)
+    )
+    night_idx <- collapse::whichv(daylight, FALSE)
+    day_idx <- collapse::whichv(daylight, TRUE)
+    for (field in names(output)) {
+        if (length(night_idx)) {
+            data.table::set(output, i = night_idx, j = field, value = 0)
+        }
+        if (length(day_idx)) {
+            vals <- output[[field]][day_idx]
+            bad_day <- day_idx[!is.finite(vals)]
+            if (length(bad_day)) {
+                data.table::set(
+                    output,
+                    i = bad_day,
+                    j = field,
+                    value = NA_real_
+                )
+            }
+        }
+    }
+    output[]
+}
+# }}}
+
+# Execute the enhanced radiation chain once so N10-N19 share the same integrated
+# solar geometry and the GHI/DHI/DNI closure is exact by construction.
+# radiation__enhanced_chain {{{
+radiation__enhanced_chain <- function(
+    data_epw,
+    glob_rad,
+    epw,
+    tdew,
+    diffuse_model = "rbl_2010",
+    illuminance_model = "perez_1990"
+) {
+    if (!nrow(glob_rad)) {
+        empty <- data.table::data.table()
+        return(list(
+            solar = empty,
+            glob_rad = empty,
+            diff_rad = empty,
+            norm_rad = empty,
+            illuminance = empty
+        ))
+    }
+    glob_rad <- data.table::copy(glob_rad)
+    loc <- morpher__epw_location(epw)
+    geometry <- solar__epw_interval_geometry(
+        glob_rad,
+        latitude = loc$latitude,
+        longitude = loc$longitude,
+        timezone = loc$timezone
+    )
+    ghi <- pmax(0, as.numeric(glob_rad$global_horizontal_radiation))
+    if (identical(diffuse_model, "rbl_2010")) {
+        day_key <- collapse::get_vars(glob_rad, c("year", "month", "day"))
+        case_columns <- intersect(
+            c("source_id", "experiment_id", "member_id", "interval"),
+            names(glob_rad)
+        )
+        case_key <- if (length(case_columns)) {
+            collapse::get_vars(glob_rad, case_columns)
+        } else {
+            rep("case", nrow(glob_rad))
+        }
+        dhi <- radiation__rbl_2010_diffuse(ghi, geometry, day_key, case_key)
+    } else {
+        baseline_match <- collapse::join(
+            collapse::get_vars(glob_rad, EPW_PHYS_TIME_COLS),
+            collapse::get_vars(
+                data_epw,
+                c(
+                    EPW_PHYS_TIME_COLS,
+                    "global_horizontal_radiation",
+                    "diffuse_horizontal_radiation"
+                )
+            ),
+            on = EPW_PHYS_TIME_COLS,
+            how = "left",
+            verbose = 0L,
+            overid = 2L
+        )
+        dhi <- radiation__preserved_diffuse(baseline_match, ghi)
+    }
+    closed <- epwphys__close_shortwave(ghi, dhi, geometry)
+    data.table::set(
+        glob_rad,
+        j = "global_horizontal_radiation",
+        value = closed$ghi
+    )
+
+    base_cols <- intersect(
+        EPW_PHYS_RADIATION_BASE_COLS,
+        names(glob_rad)
+    )
+    base_dt <- collapse::get_vars(glob_rad, base_cols)
+    clone_base <- function() {
+        data.table::copy(base_dt) |> data.table::setDT()
+    }
+    solar <- clone_base()
+    data.table::set(
+        solar,
+        j = "extraterrestrial_horizontal_radiation",
+        value = geometry$extraterrestrial_horizontal_radiation
+    )
+    data.table::set(
+        solar,
+        j = "extraterrestrial_direct_normal_radiation",
+        value = geometry$extraterrestrial_direct_normal_radiation
+    )
+    diff_rad <- clone_base()
+    data.table::set(
+        diff_rad,
+        j = "diffuse_horizontal_radiation",
+        value = closed$dhi
+    )
+    norm_rad <- clone_base()
+    data.table::set(
+        norm_rad,
+        j = "direct_normal_radiation",
+        value = closed$dni
+    )
+
+    illuminance <- data.table::data.table()
+    if (identical(illuminance_model, "perez_1990")) {
+        dew_point <- rep(NA_real_, nrow(glob_rad))
+        if (nrow(tdew)) {
+            join_cols <- intersect(
+                c(
+                    "source_id",
+                    "experiment_id",
+                    "member_id",
+                    "interval",
+                    EPW_PHYS_TIME_COLS
+                ),
+                intersect(names(glob_rad), names(tdew))
+            )
+            dew_rows <- collapse::join(
+                collapse::get_vars(glob_rad, join_cols),
+                collapse::get_vars(tdew, c(join_cols, "dew_point_temperature")),
+                on = join_cols,
+                how = "left",
+                verbose = 0L,
+                overid = 2L
+            )
+            dew_point <- dew_rows$dew_point_temperature
+        }
+        missing_dew <- !is.finite(dew_point)
+        if (any(missing_dew)) {
+            baseline_match <- collapse::join(
+                collapse::get_vars(glob_rad, EPW_PHYS_TIME_COLS),
+                collapse::get_vars(
+                    data_epw,
+                    c(EPW_PHYS_TIME_COLS, "dew_point_temperature")
+                ),
+                on = EPW_PHYS_TIME_COLS,
+                how = "left",
+                verbose = 0L,
+                overid = 2L
+            )
+            dew_point[missing_dew] <- baseline_match$dew_point_temperature[
+                missing_dew
+            ]
+        }
+        values <- illuminance__perez_1990(
+            closed$ghi,
+            closed$dhi,
+            closed$dni,
+            geometry,
+            dew_point
+        )
+        illuminance <- clone_base()
+        for (field in names(values)) {
+            data.table::set(illuminance, j = field, value = values[[field]])
+        }
+    }
+    list(
+        solar = solar,
+        glob_rad = glob_rad,
+        diff_rad = diff_rad,
+        norm_rad = norm_rad,
+        illuminance = illuminance
+    )
 }
 # }}}
 

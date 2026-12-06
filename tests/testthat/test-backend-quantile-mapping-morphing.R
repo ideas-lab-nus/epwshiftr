@@ -336,7 +336,7 @@ test_that("EpwMorpher persists and executes the observed reference separately", 
         dir = NULL,
         overwrite = TRUE
     )
-    mapping <- morpher__read_table(store, "epw_morph_observed_reference")
+    mapping <- store__read_table(store, "epw_morph_observed_reference")
     result_path <- store_abs_path(
         workflow$results$output_path,
         root = store$path

@@ -242,12 +242,17 @@ cds__http_error_classes <- function(status_code, provider_message) {
 # Verify a configured personal access token through the official CDS profile
 # endpoint without requesting, staging, or downloading any climate dataset.
 # cds__check_authentication {{{
-cds__check_authentication <- function(config = cds__config(), timeout = 120) {
+cds__check_authentication <- function(
+    config = cds__config(),
+    timeout = 120,
+    transport = cds__default_transport()
+) {
     checkmate::assert_list(config, names = "unique")
+    cds__assert_transport(transport)
     response <- tryCatch(
-        cds__call_http(
-            "POST",
-            paste0(config$url, "/profiles/v1/account/verification/pat"),
+        transport$request_json(
+            method = "POST",
+            url = paste0(config$url, "/profiles/v1/account/verification/pat"),
             key = config$key,
             timeout = timeout,
             base_url = config$url
@@ -315,24 +320,63 @@ cds__license_prompt <- function(dataset_id, license_url) {
 }
 # }}}
 
-# Execute one CDS HTTP request (JSON control or streaming file download) through
-# curl::curl_fetch_stream(). Keeping the first five arguments backward-compatible
-# allows existing mocked tests to bind cds__http() as the single HTTP seam.
-# cds__http {{{
-cds__http <- function(
+# Construct an explicit CDS transport port exposing separate JSON control and
+# streaming binary download operations.
+# cds__transport_port {{{
+cds__transport_port <- function(request_json, download_stream) {
+    checkmate::assert_function(request_json)
+    checkmate::assert_function(download_stream)
+    structure(
+        list(
+            request_json = request_json,
+            download_stream = download_stream
+        ),
+        class = "epwshiftr_cds_transport"
+    )
+}
+# }}}
+
+# Verify that an injected CDS transport implements the port contract before
+# performing any control or asset transfer operation.
+# cds__assert_transport {{{
+cds__assert_transport <- function(transport) {
+    if (
+        !is.list(transport) ||
+            !is.function(transport$request_json) ||
+            !is.function(transport$download_stream)
+    ) {
+        cli::cli_abort(
+            "`transport` must provide `request_json()` and `download_stream()` functions."
+        )
+    }
+    invisible(transport)
+}
+# }}}
+
+# Invoke one optional observer callback when the caller attached stream
+# accounting hooks to a CDS transport operation.
+# cds__curl_notify {{{
+cds__curl_notify <- function(observer, event, ...) {
+    if (!is.null(observer) && is.function(observer[[event]])) {
+        observer[[event]](...)
+    }
+    invisible(NULL)
+}
+# }}}
+
+# Validate transport arguments, enforce timeout and origin-scoped credentials,
+# and build a configured curl handle for one CDS HTTP request.
+# cds__curl_prepare_handle {{{
+cds__curl_prepare_handle <- function(
     method,
     url,
     key = "",
     body = NULL,
     timeout = 120,
-    target = NULL,
     base_url = NULL,
-    max_bytes = if (is.null(target)) 1024^2 else Inf,
     remaining_fn = NULL,
-    on_start = NULL,
-    on_receive = NULL,
-    on_write = NULL,
-    on_finish = NULL
+    timeout_code_default = "wait_timeout",
+    accept_json = TRUE
 ) {
     checkmate::assert_choice(method, c("GET", "POST", "DELETE"))
     checkmate::assert_string(url, min.chars = 1L)
@@ -343,14 +387,10 @@ cds__http <- function(
         lower = .Machine$double.eps,
         finite = FALSE
     )
-    if (!is.null(target)) {
-        checkmate::assert_string(target, min.chars = 1L)
-    }
     if (!is.null(base_url)) {
         checkmate::assert_string(base_url, min.chars = 1L)
         base_url <- sub("/+$", "", base_url)
     }
-    checkmate::assert_number(max_bytes, lower = 0, finite = FALSE)
 
     total_remaining <- if (is.null(remaining_fn)) Inf else remaining_fn()
     effective_timeout <- min(timeout, total_remaining)
@@ -359,10 +399,8 @@ cds__http <- function(
             is.finite(total_remaining) && total_remaining <= timeout
         ) {
             "total_timeout"
-        } else if (!is.null(target)) {
-            "download_timeout"
         } else {
-            "wait_timeout"
+            timeout_code_default
         }
         cli::cli_abort(
             "CDS request timed out ({timeout_code}).",
@@ -380,14 +418,6 @@ cds__http <- function(
     if (send_auth && !nzchar(key)) {
         cds__abort_missing_credentials()
     }
-
-    # Prepare local connection before declaring an in-flight network attempt.
-    con <- if (is.null(target)) {
-        rawConnection(raw(), "wb")
-    } else {
-        file(target, "wb")
-    }
-    on.exit(close(con), add = TRUE)
 
     timeout_ms <- if (is.infinite(effective_timeout)) {
         0L
@@ -408,7 +438,7 @@ cds__http <- function(
         accept_encoding = "identity"
     )
     headers <- list(`User-Agent` = "epwshiftr")
-    if (is.null(target)) {
+    if (isTRUE(accept_json)) {
         headers$Accept <- "application/json"
     }
     if (send_auth) {
@@ -426,9 +456,31 @@ cds__http <- function(
     }
     do.call(curl::handle_setheaders, c(list(handle = handle), headers))
 
-    if (!is.null(on_start)) {
-        on_start()
-    }
+    list(
+        handle = handle,
+        key = key,
+        total_remaining = total_remaining
+    )
+}
+# }}}
+
+# Stream one prepared curl handle into an open connection while enforcing byte
+# budgets, observer notifications, and timeout or transport error classes.
+# cds__curl_stream {{{
+cds__curl_stream <- function(
+    url,
+    handle,
+    con,
+    key,
+    max_bytes,
+    budget_code,
+    timeout,
+    total_remaining,
+    remaining_fn,
+    timeout_code_default,
+    observer = NULL
+) {
+    cds__curl_notify(observer, "on_start")
 
     received <- 0
     timeout_warning <- FALSE
@@ -441,15 +493,8 @@ cds__http <- function(
                 function(chunk) {
                     count <- length(chunk)
                     received <<- received + count
-                    if (!is.null(on_receive)) {
-                        on_receive(count, received)
-                    }
+                    cds__curl_notify(observer, "on_receive", count, received)
                     if (received > max_bytes) {
-                        budget_code <- if (is.null(target)) {
-                            "control_response_budget"
-                        } else {
-                            "file_budget"
-                        }
                         cli::cli_abort(
                             "CDS response exceeded byte budget ({budget_code}).",
                             class = c(
@@ -460,9 +505,7 @@ cds__http <- function(
                         )
                     }
                     writeBin(chunk, con)
-                    if (!is.null(on_write)) {
-                        on_write(count, received)
-                    }
+                    cds__curl_notify(observer, "on_write", count, received)
                     TRUE
                 },
                 handle = handle
@@ -481,9 +524,7 @@ cds__http <- function(
                 inherits(error, "epwshiftr_cds_budget_error") ||
                     inherits(error, "epwshiftr_transfer_error")
             ) {
-                if (!is.null(on_finish)) {
-                    on_finish(error$code)
-                }
+                cds__curl_notify(observer, "on_finish", error$code)
                 abort_condition <<- error
                 return(NULL)
             }
@@ -506,14 +547,10 @@ cds__http <- function(
                             total_remaining <= timeout)
                 ) {
                     "total_timeout"
-                } else if (!is.null(target)) {
-                    "download_timeout"
                 } else {
-                    "wait_timeout"
+                    timeout_code_default
                 }
-                if (!is.null(on_finish)) {
-                    on_finish(timeout_code)
-                }
+                cds__curl_notify(observer, "on_finish", timeout_code)
                 cli::cli_abort(
                     "CDS request timed out ({timeout_code}).",
                     class = c(
@@ -523,9 +560,7 @@ cds__http <- function(
                     code = timeout_code
                 )
             }
-            if (!is.null(on_finish)) {
-                on_finish("transport_failed")
-            }
+            cds__curl_notify(observer, "on_finish", "transport_failed")
             msg <- cds__redact(conditionMessage(error), key)
             cli::cli_abort(
                 "CDS request failed: {msg}",
@@ -539,43 +574,77 @@ cds__http <- function(
         stop(abort_condition)
     }
 
+    response
+}
+# }}}
+
+# Execute one JSON control-plane request through curl::curl_fetch_stream(),
+# parsing provider responses and redacting secrets before error reporting.
+# cds__curl_request_json {{{
+cds__curl_request_json <- function(
+    method,
+    url,
+    key = "",
+    body = NULL,
+    timeout = 120,
+    base_url = NULL,
+    max_bytes = 1024^2,
+    remaining_fn = NULL,
+    observer = NULL
+) {
+    checkmate::assert_number(max_bytes, lower = 0, finite = FALSE)
+    prepared <- cds__curl_prepare_handle(
+        method = method,
+        url = url,
+        key = key,
+        body = body,
+        timeout = timeout,
+        base_url = base_url,
+        remaining_fn = remaining_fn,
+        timeout_code_default = "wait_timeout",
+        accept_json = TRUE
+    )
+
+    con <- rawConnection(raw(), "wb")
+    on.exit(close(con), add = TRUE)
+
+    response <- cds__curl_stream(
+        url = url,
+        handle = prepared$handle,
+        con = con,
+        key = prepared$key,
+        max_bytes = max_bytes,
+        budget_code = "control_response_budget",
+        timeout = timeout,
+        total_remaining = prepared$total_remaining,
+        remaining_fn = remaining_fn,
+        timeout_code_default = "wait_timeout",
+        observer = observer
+    )
+
     status <- as.integer(response$status_code)
-    text <- ""
-    parsed <- list()
-    if (is.null(target)) {
-        text <- rawToChar(rawConnectionValue(con))
-        parsed <- if (nzchar(text)) {
-            tryCatch(
-                jsonlite::fromJSON(text, simplifyVector = FALSE),
-                error = function(error) list(message = text)
-            )
-        } else {
-            list()
-        }
+    text <- rawToChar(rawConnectionValue(con))
+    parsed <- if (nzchar(text)) {
+        tryCatch(
+            jsonlite::fromJSON(text, simplifyVector = FALSE),
+            error = function(error) list(message = text)
+        )
+    } else {
+        list()
     }
 
-    bad_status <- is.na(status) ||
-        status < 200L ||
-        status >= 300L ||
-        (!is.null(target) && status != 200L)
-    if (bad_status) {
+    if (is.na(status) || status < 200L || status >= 300L) {
         http_code <- paste0("HTTP_", status)
-        if (!is.null(on_finish)) {
-            on_finish(http_code)
-        }
-        provider_message <- if (is.null(target)) {
+        cds__curl_notify(observer, "on_finish", http_code)
+        provider_message <- state__coalesce(
+            parsed$detail,
             state__coalesce(
-                parsed$detail,
-                state__coalesce(
-                    parsed$title,
-                    state__coalesce(parsed$message, text)
-                )
+                parsed$title,
+                state__coalesce(parsed$message, text)
             )
-        } else {
-            sprintf("HTTP %d", status)
-        }
+        )
         provider_message <- paste(
-            cds__redact(provider_message, key),
+            cds__redact(provider_message, prepared$key),
             collapse = " "
         )
         cli::cli_abort(
@@ -590,73 +659,102 @@ cds__http <- function(
         )
     }
 
-    if (!is.null(on_finish)) {
-        on_finish("received")
-    }
-
-    if (is.null(target)) {
-        list(
-            status_code = status,
-            headers = response$headers,
-            body = parsed,
-            url = url
-        )
-    } else {
-        list(
-            status_code = status,
-            headers = response$headers,
-            url = url
-        )
-    }
+    cds__curl_notify(observer, "on_finish", "received")
+    list(
+        status_code = status,
+        headers = response$headers,
+        body = parsed,
+        url = url
+    )
 }
 # }}}
 
-# Call cds__http() passing only the 5 core arguments when optional streaming or
-# hook parameters are unused, preserving compatibility with existing mocks.
-# cds__call_http {{{
-cds__call_http <- function(
-    method,
+# Stream one binary asset directly to a local file through curl, enforcing
+# strict HTTP 200 responses, non-redirect policy, and byte/time budgets.
+# cds__curl_download_stream {{{
+cds__curl_download_stream <- function(
     url,
+    target,
     key = "",
-    body = NULL,
-    timeout = 120,
-    target = NULL,
+    timeout = Inf,
     base_url = NULL,
-    http_options = NULL
+    max_bytes = Inf,
+    remaining_fn = NULL,
+    observer = NULL
 ) {
-    http_formals <- names(formals(cds__http))
-    accepts_dots <- "..." %in% http_formals
-    if (
-        is.null(target) &&
-            is.null(http_options) &&
-            !"base_url" %in% http_formals &&
-            !accepts_dots
-    ) {
-        return(cds__http(
-            method,
-            url,
-            key = key,
-            body = body,
-            timeout = timeout
-        ))
-    }
-    args <- list(
-        method = method,
+    checkmate::assert_string(target, min.chars = 1L)
+    checkmate::assert_number(max_bytes, lower = 0, finite = FALSE)
+    prepared <- cds__curl_prepare_handle(
+        method = "GET",
         url = url,
         key = key,
-        body = body,
-        timeout = timeout
+        body = NULL,
+        timeout = timeout,
+        base_url = base_url,
+        remaining_fn = remaining_fn,
+        timeout_code_default = "download_timeout",
+        accept_json = FALSE
     )
-    if (!is.null(target)) {
-        args$target <- target
+
+    con <- file(target, "wb")
+    on.exit(close(con), add = TRUE)
+
+    response <- cds__curl_stream(
+        url = url,
+        handle = prepared$handle,
+        con = con,
+        key = prepared$key,
+        max_bytes = max_bytes,
+        budget_code = "file_budget",
+        timeout = timeout,
+        total_remaining = prepared$total_remaining,
+        remaining_fn = remaining_fn,
+        timeout_code_default = "download_timeout",
+        observer = observer
+    )
+
+    status <- as.integer(response$status_code)
+    if (!identical(status, 200L)) {
+        http_code <- paste0("HTTP_", status)
+        cds__curl_notify(observer, "on_finish", http_code)
+        provider_message <- sprintf("HTTP %d", status)
+        cli::cli_abort(
+            c(
+                "CDS returned HTTP {status}.",
+                "x" = "{provider_message}"
+            ),
+            class = cds__http_error_classes(status, provider_message),
+            status_code = status,
+            provider_message = provider_message,
+            code = http_code
+        )
     }
-    if (!is.null(base_url) && ("base_url" %in% http_formals || accepts_dots)) {
-        args$base_url <- base_url
-    }
-    if (!is.null(http_options)) {
-        args <- c(args, http_options)
-    }
-    do.call(cds__http, args)
+
+    cds__curl_notify(observer, "on_finish", "received")
+    list(
+        status_code = status,
+        headers = response$headers,
+        url = url
+    )
+}
+# }}}
+
+# Create the default curl-backed CDS transport adapter implementing separate
+# JSON control requests and binary file downloads.
+# cds__curl_transport {{{
+cds__curl_transport <- function() {
+    cds__transport_port(
+        request_json = cds__curl_request_json,
+        download_stream = cds__curl_download_stream
+    )
+}
+# }}}
+
+# Return the active CDS transport adapter; tests can inject a fake transport
+# explicitly or override this seam for high-level retrieval entry points.
+# cds__default_transport {{{
+cds__default_transport <- function() {
+    cds__curl_transport()
 }
 # }}}
 
@@ -696,24 +794,30 @@ cds__submit <- function(
     request,
     config = cds__config(),
     timeout = 120,
-    http_options = NULL
+    max_bytes = 1024^2,
+    remaining_fn = NULL,
+    observer = NULL,
+    transport = cds__default_transport()
 ) {
     checkmate::assert_string(dataset_id, min.chars = 1L)
     checkmate::assert_list(request, names = "unique")
+    cds__assert_transport(transport)
     url <- sprintf(
         "%s/retrieve/v1/processes/%s/execution",
         config$url,
         dataset_id
     )
     submit_once <- function() {
-        cds__call_http(
-            "POST",
-            url,
+        transport$request_json(
+            method = "POST",
+            url = url,
             key = config$key,
             body = list(inputs = request),
             timeout = timeout,
             base_url = config$url,
-            http_options = http_options
+            max_bytes = max_bytes,
+            remaining_fn = remaining_fn,
+            observer = observer
         )
     }
     abort_license <- function(error) {
@@ -779,16 +883,22 @@ cds__status <- function(
     job,
     config = cds__config(),
     timeout = 120,
-    http_options = NULL
+    max_bytes = 1024^2,
+    remaining_fn = NULL,
+    observer = NULL,
+    transport = cds__default_transport()
 ) {
     checkmate::assert_list(job, names = "unique")
-    response <- cds__call_http(
-        "GET",
-        job$monitor_url,
+    cds__assert_transport(transport)
+    response <- transport$request_json(
+        method = "GET",
+        url = job$monitor_url,
         key = config$key,
         timeout = timeout,
         base_url = config$url,
-        http_options = http_options
+        max_bytes = max_bytes,
+        remaining_fn = remaining_fn,
+        observer = observer
     )
     list(
         dataset_id = job$dataset_id,
@@ -798,6 +908,22 @@ cds__status <- function(
         links = state__coalesce(response$body$links, list()),
         message = state__coalesce(response$body$message, NULL)
     )
+}
+# }}}
+
+# Classify errors guaranteed to have occurred before CDS accepted a remote job
+# so interrupted submissions can safely transition to failed rather than ambiguous.
+# cds__is_pre_job_rejection {{{
+cds__is_pre_job_rejection <- function(error) {
+    if (!inherits(error, "condition")) {
+        return(FALSE)
+    }
+    inherits(error, "epwshiftr_cds_license_error") ||
+        inherits(error, "epwshiftr_cds_auth_error") ||
+        (inherits(error, "epwshiftr_cds_request_error") &&
+            !is.null(error$status_code) &&
+            as.integer(error$status_code) %in%
+                c(400L, 401L, 403L, 404L, 422L))
 }
 # }}}
 
@@ -837,8 +963,10 @@ cds__wait <- function(
     reporter = NULL,
     backoff = TRUE,
     remaining_fn = NULL,
-    http_options = NULL,
-    max_retries = 3L
+    max_bytes = 1024^2,
+    observer = NULL,
+    max_retries = 3L,
+    transport = cds__default_transport()
 ) {
     checkmate::assert_number(
         timeout,
@@ -848,36 +976,10 @@ cds__wait <- function(
     checkmate::assert_number(poll_interval, lower = 0, finite = TRUE)
     checkmate::assert_flag(backoff)
     checkmate::assert_count(max_retries, positive = FALSE)
+    cds__assert_transport(transport)
     started <- proc.time()[["elapsed"]]
     delay <- poll_interval
     transient_failures <- 0L
-    status_formals <- names(formals(cds__status))
-
-    fetch_status <- function(call_timeout) {
-        if (
-            is.null(http_options) &&
-                !"http_options" %in% status_formals &&
-                !"..." %in% status_formals
-        ) {
-            if ("timeout" %in% status_formals) {
-                return(cds__status(
-                    job,
-                    config = config,
-                    timeout = call_timeout
-                ))
-            }
-            return(cds__status(job, config = config))
-        }
-        if (is.null(http_options)) {
-            return(cds__status(job, config = config, timeout = call_timeout))
-        }
-        cds__status(
-            job,
-            config = config,
-            timeout = call_timeout,
-            http_options = http_options
-        )
-    }
 
     check_wait_budget <- function(request_id) {
         elapsed <- proc.time()[["elapsed"]] - started
@@ -913,7 +1015,15 @@ cds__wait <- function(
 
         call_timeout <- min(remaining, total_remaining)
         current <- tryCatch(
-            fetch_status(call_timeout),
+            cds__status(
+                job,
+                config = config,
+                timeout = call_timeout,
+                max_bytes = max_bytes,
+                remaining_fn = remaining_fn,
+                observer = observer,
+                transport = transport
+            ),
             error = function(error) error
         )
         if (inherits(current, "error")) {
@@ -1011,19 +1121,25 @@ cds__result <- function(
     job,
     config = cds__config(),
     timeout = 120,
-    http_options = NULL
+    max_bytes = 1024^2,
+    remaining_fn = NULL,
+    observer = NULL,
+    transport = cds__default_transport()
 ) {
+    cds__assert_transport(transport)
     result_url <- cds__link(job, "results", required = FALSE)
     if (is.null(result_url)) {
         result_url <- paste0(job$monitor_url, "/results")
     }
-    response <- cds__call_http(
-        "GET",
-        cds__absolute_url(result_url, job$monitor_url),
+    response <- transport$request_json(
+        method = "GET",
+        url = cds__absolute_url(result_url, job$monitor_url),
         key = config$key,
         timeout = timeout,
         base_url = config$url,
-        http_options = http_options
+        max_bytes = max_bytes,
+        remaining_fn = remaining_fn,
+        observer = observer
     )
     asset <- response$body$asset$value
     if (is.null(asset$href)) {
@@ -1136,7 +1252,7 @@ cds__extract_netcdf_archive <- function(archive, directory) {
 }
 # }}}
 
-# Download one result atomically through the single cds__http() seam and verify
+# Download one result atomically through the CDS transport port and verify
 # its declared size when available, cleaning up partial files on any failure.
 # cds__download {{{
 cds__download <- function(
@@ -1146,11 +1262,15 @@ cds__download <- function(
     timeout = Inf,
     extract_zip = TRUE,
     part_path = NULL,
-    http_options = NULL
+    max_bytes = Inf,
+    remaining_fn = NULL,
+    observer = NULL,
+    transport = cds__default_transport()
 ) {
     checkmate::assert_list(asset, names = "unique")
     checkmate::assert_string(target, min.chars = 1L)
     checkmate::assert_flag(extract_zip)
+    cds__assert_transport(transport)
     if (
         is.null(asset$url) ||
             !grepl("^https?://[^/@?#]+([/?#]|$)", asset$url)
@@ -1171,18 +1291,16 @@ cds__download <- function(
         if (file.exists(temporary)) unlink(temporary, force = TRUE),
         add = TRUE
     )
-    args <- c(
-        list(
-            method = "GET",
-            url = asset$url,
-            key = state__coalesce(config$key, ""),
-            timeout = timeout,
-            target = temporary,
-            base_url = config$url
-        ),
-        state__coalesce(http_options, list())
+    transport$download_stream(
+        url = asset$url,
+        target = temporary,
+        key = state__coalesce(config$key, ""),
+        timeout = timeout,
+        base_url = config$url,
+        max_bytes = max_bytes,
+        remaining_fn = remaining_fn,
+        observer = observer
     )
-    do.call(cds__http, args)
     actual_size <- file.info(temporary)$size
     if (
         length(asset$size) &&
@@ -1233,6 +1351,194 @@ cds__download <- function(
 }
 # }}}
 
+# Execute one CDS job lifecycle (submit -> optional locator persistence -> wait
+# -> result -> download -> checksum) with caller-supplied hooks and transport
+# controls so all CDS callers share one workflow.
+# cds__execute_job {{{
+cds__execute_job <- function(
+    dataset_id,
+    request,
+    target,
+    config = cds__config(),
+    job = NULL,
+    submit_timeout = 120,
+    wait_timeout = 86400,
+    result_timeout = 120,
+    download_timeout = Inf,
+    poll_interval = 1,
+    backoff = TRUE,
+    max_retries = 3L,
+    reporter = NULL,
+    extract_zip = TRUE,
+    part_path = NULL,
+    max_control_bytes = 1024^2,
+    max_file_bytes = Inf,
+    remaining_fn = NULL,
+    observer_factory = NULL,
+    hooks = list(),
+    cancel_on_interrupt = FALSE,
+    compute_checksum = TRUE,
+    transport = cds__default_transport()
+) {
+    checkmate::assert_string(target, min.chars = 1L)
+    checkmate::assert_list(hooks)
+    checkmate::assert_flag(cancel_on_interrupt)
+    checkmate::assert_flag(compute_checksum)
+    cds__assert_transport(transport)
+    allowed_hooks <- c(
+        "before_submit",
+        "on_submit_error",
+        "on_submitted",
+        "on_completed",
+        "before_download",
+        "on_downloaded",
+        "on_retrieval_error"
+    )
+    if (length(hooks)) {
+        unknown_hooks <- setdiff(names(hooks), allowed_hooks)
+        if (is.null(names(hooks)) || length(unknown_hooks)) {
+            cli::cli_abort(
+                "Unknown CDS job lifecycle hook(s): {.val {unknown_hooks}}."
+            )
+        }
+    }
+    phase_observer <- function(phase) {
+        if (is.null(observer_factory)) {
+            NULL
+        } else {
+            observer_factory(phase)
+        }
+    }
+
+    if (is.null(job)) {
+        if (!is.null(hooks$before_submit)) {
+            hooks$before_submit()
+        }
+        submitted <- tryCatch(
+            cds__submit(
+                dataset_id,
+                request,
+                config = config,
+                timeout = submit_timeout,
+                max_bytes = max_control_bytes,
+                remaining_fn = remaining_fn,
+                observer = phase_observer("submit"),
+                transport = transport
+            ),
+            error = function(error) {
+                if (!is.null(hooks$on_submit_error)) {
+                    hooks$on_submit_error(
+                        error,
+                        cds__is_pre_job_rejection(error)
+                    )
+                }
+                stop(error)
+            }
+        )
+        job <- submitted
+        if (!is.null(hooks$on_submitted)) {
+            persisted <- hooks$on_submitted(submitted)
+            if (!is.null(persisted)) {
+                job <- persisted
+            }
+        }
+    }
+
+    run_retrieval <- function() {
+        wait_once <- function() {
+            cds__wait(
+                job,
+                config = config,
+                timeout = wait_timeout,
+                poll_interval = poll_interval,
+                reporter = reporter,
+                backoff = backoff,
+                remaining_fn = remaining_fn,
+                max_bytes = max_control_bytes,
+                observer = phase_observer("poll"),
+                max_retries = max_retries,
+                transport = transport
+            )
+        }
+        completed <- if (isTRUE(cancel_on_interrupt)) {
+            tryCatch(
+                wait_once(),
+                epwshiftr_shift_cancelled = function(error) {
+                    try(
+                        cds__cancel(
+                            job,
+                            config = config,
+                            transport = transport
+                        ),
+                        silent = TRUE
+                    )
+                    stop(error)
+                }
+            )
+        } else {
+            wait_once()
+        }
+        if (!is.null(hooks$on_completed)) {
+            hooks$on_completed(completed)
+        }
+        asset <- cds__result(
+            completed,
+            config = config,
+            timeout = result_timeout,
+            max_bytes = max_control_bytes,
+            remaining_fn = remaining_fn,
+            observer = phase_observer("result"),
+            transport = transport
+        )
+        if (!is.null(hooks$before_download)) {
+            hooks$before_download(asset)
+        }
+        downloaded_path <- cds__download(
+            asset,
+            target,
+            config = config,
+            timeout = download_timeout,
+            extract_zip = extract_zip,
+            part_path = part_path,
+            max_bytes = max_file_bytes,
+            remaining_fn = remaining_fn,
+            observer = phase_observer("download"),
+            transport = transport
+        )
+        path <- if (checkmate::test_string(downloaded_path, min.chars = 1L)) {
+            downloaded_path
+        } else {
+            target
+        }
+        bytes <- if (file.exists(path)) file.info(path)$size else NA_real_
+        sha256 <- if (isTRUE(compute_checksum)) checksum_file(path) else NULL
+        result <- list(
+            path = path,
+            job = completed,
+            asset = asset,
+            bytes = bytes,
+            sha256 = sha256
+        )
+        if (!is.null(hooks$on_downloaded)) {
+            hooks$on_downloaded(result)
+        }
+        result
+    }
+
+    if (is.null(hooks$on_retrieval_error)) {
+        run_retrieval()
+    } else {
+        tryCatch(
+            run_retrieval(),
+            error = function(error) {
+                hooks$on_retrieval_error(error)
+                stop(error)
+            }
+        )
+    }
+}
+# }}}
+
 # Run the complete CDS submit, wait, result, and download sequence for one
 # variable-sized request. Splitting ERA fields into separate jobs keeps errors
 # attributable and avoids grouped archive outputs.
@@ -1245,7 +1551,8 @@ cds__retrieve <- function(
     reporter = NULL,
     timeout = 86400,
     poll_interval = 1,
-    overwrite = FALSE
+    overwrite = FALSE,
+    transport = cds__default_transport()
 ) {
     checkmate::assert_flag(overwrite)
     if (file.exists(target) && !isTRUE(overwrite)) {
@@ -1255,33 +1562,34 @@ cds__retrieve <- function(
             reused = TRUE
         ))
     }
-    submitted <- cds__submit(dataset_id, request, config = config)
-    completed <- tryCatch(
-        cds__wait(
-            submitted,
-            config = config,
-            timeout = timeout,
-            poll_interval = poll_interval,
-            reporter = reporter
-        ),
-        epwshiftr_shift_cancelled = function(error) {
-            try(cds__cancel(submitted, config = config), silent = TRUE)
-            stop(error)
-        }
+    executed <- cds__execute_job(
+        dataset_id = dataset_id,
+        request = request,
+        target = target,
+        config = config,
+        wait_timeout = timeout,
+        poll_interval = poll_interval,
+        reporter = reporter,
+        cancel_on_interrupt = TRUE,
+        compute_checksum = FALSE,
+        transport = transport
     )
-    asset <- cds__result(completed, config = config)
-    path <- cds__download(asset, target, config = config)
-    list(path = path, job = completed, reused = FALSE)
+    list(path = executed$path, job = executed$job, reused = FALSE)
 }
 # }}}
 
 # Cancel one provider job when a future batch integration has a remote request
 # still in progress. Completed jobs are left untouched.
 # cds__cancel {{{
-cds__cancel <- function(job, config = cds__config()) {
-    response <- cds__call_http(
-        "DELETE",
-        job$monitor_url,
+cds__cancel <- function(
+    job,
+    config = cds__config(),
+    transport = cds__default_transport()
+) {
+    cds__assert_transport(transport)
+    response <- transport$request_json(
+        method = "DELETE",
+        url = job$monitor_url,
         key = config$key,
         base_url = config$url
     )

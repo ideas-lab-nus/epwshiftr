@@ -227,26 +227,77 @@ test_that("shift_* stages run through extract, relaxed morph, and EPW output", {
     )
 })
 
-test_that("dynamic stack scopes restore nested and failing values", {
-    stack <- new.env(parent = emptyenv())
-    stack$values <- integer()
+test_that("scoped execution context restores nested, null, and failing values", {
+    expect_null(shift_run__current_reporter())
+    expect_identical(shift_run__catalog_unit_total(default = 7L), 7L)
+    expect_null(shift_run__current_run_override())
 
-    expect_identical(shift_run__stack_current(stack, empty = 7L), 7L)
-    observed <- shift_run__with_stack(stack, 1L, {
-        c(
-            shift_run__stack_current(stack),
-            shift_run__with_stack(stack, 2L, shift_run__stack_current(stack)),
-            shift_run__stack_current(stack)
+    observed <- shift_run__with_scope(
+        list(
+            reporter = "rep-1",
+            catalog_unit_total = 3L,
+            run_override = "run-1"
+        ),
+        {
+            outer <- shift_run__scope_get()
+            inner <- shift_run__with_reporter(NULL, {
+                list(
+                    reporter = shift_run__current_reporter(),
+                    total = shift_run__catalog_unit_total(),
+                    override = shift_run__current_run_override()
+                )
+            })
+            nested_total <- shift_run__with_catalog_unit_total(
+                5L,
+                shift_run__catalog_unit_total()
+            )
+            nested_override <- shift_run__with_run_override(
+                "run-2",
+                shift_run__current_run_override()
+            )
+            list(
+                outer = outer,
+                inner = inner,
+                nested_total = nested_total,
+                nested_override = nested_override,
+                restored = shift_run__scope_get()
+            )
+        }
+    )
+
+    expect_identical(
+        observed$outer,
+        list(
+            reporter = "rep-1",
+            catalog_unit_total = 3L,
+            run_override = "run-1"
         )
-    })
+    )
+    expect_identical(
+        observed$inner,
+        list(reporter = NULL, total = 3L, override = "run-1")
+    )
+    expect_identical(observed$nested_total, 5L)
+    expect_identical(observed$nested_override, "run-2")
+    expect_identical(observed$restored, observed$outer)
 
-    expect_identical(observed, c(1L, 2L, 1L))
-    expect_identical(stack$values, integer())
+    expect_null(shift_run__current_reporter())
+    expect_identical(shift_run__catalog_unit_total(), 1L)
+    expect_null(shift_run__current_run_override())
+
     expect_error(
-        shift_run__with_stack(stack, 3L, stop("scoped failure")),
+        shift_run__with_scope(
+            list(reporter = "rep-err", catalog_unit_total = 9L),
+            stop("scoped failure")
+        ),
         "scoped failure"
     )
-    expect_identical(stack$values, integer())
+    expect_null(shift_run__current_reporter())
+    expect_identical(shift_run__catalog_unit_total(), 1L)
+    expect_error(
+        shift_run__with_scope(list(unknown_field = 1L), NULL),
+        "Unknown shift execution scope"
+    )
 })
 
 test_that("failure commands are concise for default stores and explicit otherwise", {

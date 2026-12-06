@@ -146,4 +146,78 @@ test_that("epwshiftr_cli_render() renders selected query search columns and reje
 })
 # }}}
 
+# terminal-primitives shared helpers {{{
+test_that("terminal-primitives unify progress bars, table cells, status tokens, and adapters", {
+    testthat::local_reproducible_output(crayon = FALSE, unicode = TRUE)
+    withr::local_options(cli.num_colors = 1L)
+
+    expect_identical(
+        epwshiftr:::term__progress_bar(
+            c(0, 128, 1024, NA_real_),
+            c(1024, 1024, 1024, 1024),
+            width = 8L,
+            style = "bracket"
+        ),
+        c("[--------]   0%", "[#-------]  12%", "[########] 100%", "-")
+    )
+    line_bar <- cli::ansi_strip(epwshiftr:::term__progress_bar(
+        1,
+        2,
+        width = 8L,
+        style = "line"
+    ))
+    expect_identical(nchar(line_bar), 8L)
+    expect_match(
+        cli::ansi_strip(epwshiftr:::term__determinate(1, 2, width = 80L)),
+        "1/2 \u00b7 50%"
+    )
+    expect_null(epwshiftr:::term__determinate(1, 0, width = 80L))
+
+    expect_identical(epwshiftr:::term__status_token("done"), "completed")
+    expect_identical(epwshiftr:::term__status_token("error"), "failed")
+    expect_identical(epwshiftr:::term__status_token("stale"), "partial")
+    expect_identical(epwshiftr:::term__status_token("queued"), "running")
+    expect_identical(epwshiftr:::term__status_token("unknown"), "muted")
+    expect_identical(epwshiftr:::term__status_token("-"), "none")
+    expect_identical(
+        cli::ansi_strip(epwshiftr:::term__colorize("failed", "err")),
+        "err"
+    )
+
+    expect_identical(
+        as.character(epwshiftr:::term__cell(
+            c("ok", NA_character_),
+            width = 4L
+        )),
+        c("ok  ", "\u2014   ")
+    )
+    expect_identical(
+        epwshiftr:::term__truncate(c("short", "1234567890"), width = 7L),
+        c("short", "1234...")
+    )
+    expect_identical(
+        epwshiftr:::term__table_types(data.frame(
+            a = 1L,
+            b = "x",
+            c = TRUE,
+            stringsAsFactors = FALSE
+        )),
+        c("<int>", "<char>", "<lgcl>")
+    )
+
+    adapter <- epwshiftr:::term__adapter(
+        width = 90L,
+        height = 15L,
+        is_tty = TRUE,
+        is_ansi_tty = TRUE,
+        is_dynamic_tty = TRUE,
+        env = c(CI = "0", TERM = "xterm-256color")
+    )
+    expect_identical(epwshiftr:::term__width(terminal = adapter), 90L)
+    expect_identical(epwshiftr:::term__height(terminal = adapter), 14L)
+    expect_identical(adapter$env_get("TERM"), "xterm-256color")
+    expect_identical(adapter$env_get("MISSING", "fallback"), "fallback")
+})
+# }}}
+
 # vim: fdm=marker :

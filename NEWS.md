@@ -133,8 +133,9 @@
 
 * Added `Downloader` (also structured for standalone reuse via
   `standalone-downloader.R`) with resumable HTTP transfers, checksum
-  verification, node health tracking, background jobs, daemon mode, and event
-  logs (#103, #278, #315).
+  verification, node health tracking, background jobs, daemon mode, event
+  logs, and manifest inspection/lifecycle methods (`candidates()`, `close()`)
+  (#103, #278, #315, #336).
 
 * Added raw native 2x2 neighborhood subset acquisition and recovery tools via
   `EsgResultFile$access_plan()`, `fetch_subset()`, `subset_status()`,
@@ -177,6 +178,14 @@
   check parameters, methods (`Downloader$record_checks()`), columns
   (`check_*`), and CLI flags (`--check`/`--no-check`, `--check-concurrency`,
   `--check-cache-seconds`) consistently (#335).
+
+* Pushed keyed DuckDB `WHERE`/`IN` filtering into store metadata, catalog
+  queries, download sync and plans, extraction resume, `read_subset()`, and
+  morph diagnostic updates; unified vectorized CMIP6 availability/resolution
+  matching; replaced recursive OPeNDAP subset fetching with an iterative phase
+  loop; and decomposed internal `EpwMorpher`, subset-store, CF-time, CDS
+  transport, `shift_run` persistence, and terminal rendering boundaries into
+  acyclic modules with copy-safe preflight and sealed R6 seams (#336).
 
 ## Documentation
 

@@ -1,47 +1,17 @@
-#' @include shift-stage.R
+#' @include shift-stage.R shift-run-store.R
 NULL
 
-# Manage persisted jobs and their background execution, observation and recovery.
-
-# Decode one persisted JSON string or sidecar path with consistent empty/error
-# handling across durable manifest rows and live snapshots.
-# shift_job__decode_json {{{
-shift_job__decode_json <- function(
-    x,
-    default = list(),
-    simplify = TRUE,
-    simplify_df = simplify,
-    strict = FALSE
-) {
-    if (
-        is.null(x) ||
-            !length(x) ||
-            is.na(x[[1L]]) ||
-            !nzchar(as.character(x[[1L]]))
-    ) {
-        return(default)
-    }
-    parse <- function() {
-        jsonlite::fromJSON(
-            as.character(x[[1L]]),
-            simplifyVector = simplify,
-            simplifyDataFrame = simplify_df
-        )
-    }
-    if (isTRUE(strict)) {
-        return(parse())
-    }
-    tryCatch(parse(), error = function(e) default)
-}
-# }}}
+# Orchestrate persisted shift jobs: resume, watch, cancel, background worker
+# launch, and detached worker entry. All DuckDB shift_run* persistence,
+# sidecar snapshots, and lock-fallback reconciliation live in shift-run-store.R.
 
 # Rebuild a persisted future-weather plan along with any immutable resolved
 # CMIP6 selection stored alongside the run row.
 # shift_job__plan_from_run_row {{{
 shift_job__plan_from_run_row <- function(row, store_path) {
-    spec <- shift_job__decode_json(row$spec_json, strict = TRUE)
+    spec <- shift_run_store__decode_json(row$spec_json, strict = TRUE)
     plan <- shift_persist__plan_from_spec(spec, store = store_path)
-    resolved <- shift_job__decode_json(
+    resolved <- shift_run_store__decode_json(
         row$resolved_spec_json,
         default = NULL,
         strict = TRUE
@@ -61,26 +31,26 @@ shift_job__plan_from_run_row <- function(row, store_path) {
 shift_job__resume_generic_task <- function(run, step, ui, background = FALSE) {
     # The public resume path checks resumability and the saved input before
     # changing run state; this executor only restores that accepted request.
-    input_ref <- shift_job__decode_json(
+    input_ref <- shift_run_store__decode_json(
         step$input_stage_json,
         simplify = FALSE,
         strict = TRUE
     )
     input <- shift_persist__stage_from_ref(input_ref)
-    spec <- shift_job__decode_json(step$spec_json, strict = TRUE)
+    spec <- shift_run_store__decode_json(step$spec_json, strict = TRUE)
     task <- as.character(step$task[[1L]])
     # A queued download is a durable checkpoint even when transfer never
     # returned. Carry its session into the next attempt instead of enqueueing
     # new task IDs whose partial-file names would no longer match.
     if (identical(task, "download")) {
-        checkpoint <- shift_job__decode_json(
+        checkpoint <- shift_run_store__decode_json(
             step$output_stage_json,
             default = NULL,
             simplify = FALSE,
             strict = TRUE
         )
         if (!is.null(checkpoint)) {
-            session_id <- store__chr1(unlist(checkpoint$ids$session_id))
+            session_id <- state__chr1(unlist(checkpoint$ids$session_id))
             if (!is.na(session_id) && nzchar(session_id)) {
                 input@ids$session_id <- session_id
             }
@@ -113,7 +83,7 @@ shift_job__resume_generic_task <- function(run, step, ui, background = FALSE) {
                     fields = as.character(spec$fields),
                     all = isTRUE(spec$all),
                     limit = spec$limit,
-                    label = store__chr1(spec$label),
+                    label = state__chr1(spec$label),
                     ui = ui
                 ),
                 shift_stage__coalesce(spec$options, list())
@@ -128,7 +98,7 @@ shift_job__resume_generic_task <- function(run, step, ui, background = FALSE) {
                     background = isTRUE(background) || isTRUE(spec$background),
                     resume = TRUE,
                     overwrite = isTRUE(spec$overwrite),
-                    session_label = store__chr1(spec$session_label),
+                    session_label = state__chr1(spec$session_label),
                     ui = ui
                 ),
                 shift_stage__coalesce(spec$options, list())
@@ -146,9 +116,9 @@ shift_job__resume_generic_task <- function(run, step, ui, background = FALSE) {
             what = shift_epw_write,
             args = list(
                 input,
-                dir = store__chr1(spec$dir),
+                dir = state__chr1(spec$dir),
                 separate = isTRUE(spec$separate),
-                export_dir = store__chr1(spec$export_dir),
+                export_dir = state__chr1(spec$export_dir),
                 overwrite = isTRUE(spec$overwrite),
                 resume = TRUE,
                 ui = ui
@@ -207,15 +177,8 @@ shift_job__resume_one <- function(
     ui = shift_ui(),
     execution = NULL
 ) {
-    run <- if (S7::S7_inherits(x, ShiftRun)) {
-        shift_inspect__refresh(x)
-    } else if (S7::S7_inherits(x, ShiftStage)) {
-        shift_run_get(x, store = store)
-    } else {
-        checkmate::assert_string(x, min.chars = 1L)
-        shift_run_get(x, store = store)
-    }
-    status <- shift_status(run, refresh = FALSE)
+    run <- shift_run_store__run_get(x, store = store)
+    status <- shift_run_store__run_status(run)
     if (status %in% "completed") {
         return(run)
     }
@@ -233,16 +196,16 @@ shift_job__resume_one <- function(
         ))
     }
     if (!identical(task, "future_epw")) {
-        run_store <- shift_inspect__store(run)
+        run_store <- shift_run_store__open(run)
         on.exit(try(run_store$close(), silent = TRUE), add = TRUE)
-        step <- shift_job__latest_step(run_store, run@ids$run_id)
+        step <- shift_run_store__latest_step(run_store, run@ids$run_id)
         if (!nrow(step)) {
             cli::cli_abort(
                 "Shift run {.val {run@ids$run_id}} has no resumable step."
             )
         }
         if (!isTRUE(step$resumable[[1L]])) {
-            reason <- store__chr1(step$nonresumable_reason[[1L]])
+            reason <- state__chr1(step$nonresumable_reason[[1L]])
             cli::cli_abort(c(
                 "Shift step {.val {step$step_id[[1L]]}} cannot be resumed across sessions.",
                 "x" = if (is.na(reason)) {
@@ -260,7 +223,7 @@ shift_job__resume_one <- function(
                 "Shift step {.val {step$step_id[[1L]]}} has no reconstructible input stage."
             )
         }
-        shift_job__run_update(
+        shift_run_store__run_update(
             run_store,
             run@ids$run_id,
             status = "waiting",
@@ -268,7 +231,7 @@ shift_job__resume_one <- function(
             completed_at = as.POSIXct(NA, tz = "UTC"),
             last_error = NA_character_
         )
-        shift_job__run_event(
+        shift_run_store__event_append(
             run_store,
             run@ids$run_id,
             "resume",
@@ -277,7 +240,7 @@ shift_job__resume_one <- function(
             details = list(step_id = step$step_id[[1L]]),
             step_id = step$step_id[[1L]]
         )
-        refreshed <- shift_job__run_handle(run_store, run@ids$run_id)
+        refreshed <- shift_run_store__run_handle(run_store, run@ids$run_id)
         return(tryCatch(
             shift_job__resume_generic_task(
                 refreshed,
@@ -286,14 +249,17 @@ shift_job__resume_one <- function(
                 background = background
             ),
             error = function(e) {
-                latest_run <- shift_job__run_handle(run_store, run@ids$run_id)
+                latest_run <- shift_run_store__run_handle(
+                    run_store,
+                    run@ids$run_id
+                )
                 if (
                     identical(
-                        shift_status(latest_run, refresh = FALSE),
+                        shift_run_store__run_status(latest_run),
                         "waiting"
                     )
                 ) {
-                    shift_job__run_finish(
+                    shift_run_store__run_finish(
                         run_store,
                         run@ids$run_id,
                         "failed",
@@ -312,9 +278,9 @@ shift_job__resume_one <- function(
     if (isTRUE(background)) {
         shift_job__validate_background_plan(plan)
     }
-    run_store <- shift_inspect__store(run)
+    run_store <- shift_run_store__open(run)
     on.exit(try(run_store$close(), silent = TRUE), add = TRUE)
-    shift_job__run_event(
+    shift_run_store__event_append(
         run_store,
         run@ids$run_id,
         "resume",
@@ -330,20 +296,6 @@ shift_job__resume_one <- function(
         execution,
         resume_existing = TRUE
     )
-}
-# }}}
-
-# Resolve either a ShiftRun handle or a run ID to a fresh persisted snapshot.
-# shift_job__as_run {{{
-shift_job__as_run <- function(x, store = NULL) {
-    if (S7::S7_inherits(x, ShiftRun)) {
-        return(shift_inspect__refresh(x))
-    }
-    if (S7::S7_inherits(x, ShiftStage)) {
-        return(shift_run_get(x, store = store))
-    }
-    checkmate::assert_string(x, min.chars = 1L)
-    shift_run_get(x, store = store)
 }
 # }}}
 
@@ -386,9 +338,16 @@ shift_watch <- function(
         cli::cli_abort("`ui` must be created by {.fn shift_ui}.")
     }
     if (S7::S7_inherits(x, ShiftBatch)) {
-        return(shift_batch_ui__watch(x, follow, interval, events, ui))
+        return(shift_batch_ui__watch(
+            x,
+            follow,
+            interval,
+            events,
+            ui,
+            refresh_fn = shift_batch__refresh
+        ))
     }
-    run <- shift_job__as_run(x, store = store)
+    run <- shift_run_store__run_get(x, store = store)
     run_id <- run@ids$run_id
     store_path <- run@store_path
     terminal <- STATE_WATCH_TERMINAL_STATUSES
@@ -397,27 +356,27 @@ shift_watch <- function(
             if (polls == 1L && !isTRUE(follow)) {
                 run
             } else {
-                shift_run_get(run_id, store = store_path)
+                shift_run_store__run_get(run_id, store = store_path)
             }
         },
         is_done = function(snapshot, polls) {
             !isTRUE(follow) ||
-                shift_status(snapshot, refresh = FALSE) %in% terminal
+                shift_run_store__run_status(snapshot) %in% terminal
         },
         render_view = function(snapshot, motion, frame) {
             shift_ui_view__ui_run_view(
                 snapshot,
-                width = shift_ui_render__width(),
+                width = term__width(),
                 detail = ui@detail,
                 motion = motion,
                 frame = frame
             )
         },
         print_view = function(snapshot, final = FALSE) {
-            shift_ui_render__print_view(
+            term__print_view(
                 shift_ui_view__ui_run_view(
                     snapshot,
-                    width = shift_ui_render__width(),
+                    width = term__width(),
                     detail = ui@detail,
                     motion = "none"
                 ),
@@ -445,7 +404,7 @@ shift_watch <- function(
     if (!isTRUE(follow)) {
         return(last)
     }
-    shift_run_get(run_id, store = store_path)
+    shift_run_store__run_get(run_id, store = store_path)
 }
 # }}}
 
@@ -462,18 +421,16 @@ shift_cancel <- function(x, store = NULL, force = FALSE) {
     if (S7::S7_inherits(x, ShiftBatch)) {
         return(shift_batch__cancel(x, force = force))
     }
-    run <- shift_job__as_run(x, store = store)
-    status <- shift_status(run, refresh = FALSE)
+    run <- shift_run_store__run_get(x, store = store)
+    status <- shift_run_store__run_status(run)
     if (status %in% STATE_TERMINAL_STATUSES) {
         return(run)
     }
     if (status %in% c("running", "stopping")) {
-        cancelled_download <- shift_inspect__with_store(
+        cancelled_download <- shift_run_store__with_store(
             run,
-            function(
-                download_store
-            ) {
-                download_context <- shift_job__background_download_context(
+            function(download_store) {
+                download_context <- shift_run_store__background_download_context(
                     download_store,
                     run@ids$run_id
                 )
@@ -499,7 +456,7 @@ shift_cancel <- function(x, store = NULL, force = FALSE) {
                 download_context$downloader$cancel(
                     session_id = download_context$session_id
                 )
-                shift_job__publish_result(
+                shift_run_store__publish_result(
                     download_store,
                     run@ids$run_id,
                     run = list(
@@ -519,11 +476,11 @@ shift_cancel <- function(x, store = NULL, force = FALSE) {
                         step_id = download_context$step$step_id[[1L]]
                     )
                 )
-                shift_job__reconcile_background_download(
+                shift_run_store__reconcile_background_download(
                     download_store,
                     run@ids$run_id
                 )
-                shift_job__run_handle(download_store, run@ids$run_id)
+                shift_run_store__run_handle(download_store, run@ids$run_id)
             }
         )
         if (!is.null(cancelled_download)) {
@@ -534,9 +491,9 @@ shift_cancel <- function(x, store = NULL, force = FALSE) {
         # No process is active between object-carried stages. Cancelling here
         # closes the resumable run immediately instead of creating a stopping
         # state that no worker could ever acknowledge.
-        run_store <- shift_inspect__store(run)
+        run_store <- shift_run_store__open(run)
         on.exit(try(run_store$close(), silent = TRUE), add = TRUE)
-        shift_job__publish_result(
+        shift_run_store__publish_result(
             run_store,
             run@ids$run_id,
             run = list(
@@ -550,7 +507,7 @@ shift_cancel <- function(x, store = NULL, force = FALSE) {
                 message = "Waiting shift run cancelled by user."
             )
         )
-        return(shift_job__run_handle(run_store, run@ids$run_id))
+        return(shift_run_store__run_handle(run_store, run@ids$run_id))
     }
     job <- data.table::as.data.table(run@meta$jobs)
     if (nrow(job)) {
@@ -561,9 +518,9 @@ shift_cancel <- function(x, store = NULL, force = FALSE) {
             "Shift run {.val {run@ids$run_id}} has no execution job to cancel."
         )
     }
-    now <- store__now()
+    now <- state__now_utc()
     pid <- suppressWarnings(as.integer(job$pid[[1L]]))
-    shift_job__cancel_request_write(
+    shift_run_store__cancel_request_write(
         run@store_path,
         run@ids$run_id,
         job$job_id[[1L]],
@@ -578,11 +535,11 @@ shift_cancel <- function(x, store = NULL, force = FALSE) {
         error = function(e) e
     )
     if (inherits(run_store, "error")) {
-        if (!shift_job__manifest_locked(run_store)) {
+        if (!shift_run_store__manifest_locked(run_store)) {
             stop(run_store)
         }
         live_status <- if (isTRUE(force)) "cancelled" else "stopping"
-        marked <- shift_job__live_cancel_mark(
+        marked <- shift_run_store__live_cancel_mark(
             run@store_path,
             run@ids$run_id,
             job$job_id[[1L]],
@@ -602,7 +559,7 @@ shift_cancel <- function(x, store = NULL, force = FALSE) {
                 Sys.sleep(0.05)
             }
             refreshed <- tryCatch(
-                shift_run_get(run@ids$run_id, run@store_path),
+                shift_run_store__run_get(run@ids$run_id, run@store_path),
                 error = function(e) NULL
             )
             if (!is.null(refreshed)) {
@@ -612,14 +569,14 @@ shift_cancel <- function(x, store = NULL, force = FALSE) {
         return(run)
     }
     on.exit(try(run_store$close(), silent = TRUE), add = TRUE)
-    job <- shift_job__latest_job(run_store, run@ids$run_id)
+    job <- shift_run_store__latest_job(run_store, run@ids$run_id)
     immediate <- identical(job$status[[1L]], "queued") && is.na(pid)
     job_status <- if (isTRUE(immediate) || isTRUE(force)) {
         "cancelled"
     } else {
         "stopping"
     }
-    shift_job__publish_result(
+    shift_run_store__publish_result(
         run_store,
         run@ids$run_id,
         run = list(status = job_status, last_error = "Cancelled by user."),
@@ -644,683 +601,7 @@ shift_cancel <- function(x, store = NULL, force = FALSE) {
     if (isTRUE(force) && !is.na(pid)) {
         state__pid_kill(pid)
     }
-    shift_job__run_handle(run_store, run@ids$run_id)
-}
-# }}}
-
-# Recognize the old interrupted publication only for a completed background
-# step whose matching workflow attempt has already returned.
-# shift_job__unpublished_download {{{
-shift_job__unpublished_download <- function(store, run_id, step) {
-    if (!identical(step$status, "completed")) {
-        return(FALSE)
-    }
-    run <- shift_inspect__rows(store, "shift_run", "run_id", run_id)
-    if (
-        !identical(run$status, "running") ||
-            !identical(run$current_stage, "download")
-    ) {
-        return(FALSE)
-    }
-    job <- shift_job__latest_job(store, run_id)
-    if (
-        !identical(job$status, "completed") ||
-            !identical(job$step_id, step$step_id)
-    ) {
-        return(FALSE)
-    }
-    spec <- shift_job__decode_json(step$spec_json, default = NULL)
-    is.list(spec) && isTRUE(spec$background)
-}
-# }}}
-
-# Resolve the Downloader session that owns an open standalone download step.
-# The returned context joins the shift run identity to the existing persistent
-# downloader manifest without duplicating its task or process tables.
-# shift_job__background_download_context {{{
-shift_job__background_download_context <- function(
-    store,
-    run_id,
-    active_only = TRUE,
-    recover_completed = FALSE
-) {
-    checkmate::assert_flag(active_only)
-    step <- shift_job__latest_step(store, run_id)
-    if (
-        !nrow(step) ||
-            !identical(step$task[[1L]], "download") ||
-            is.na(step$output_stage_json[[1L]]) ||
-            !nzchar(step$output_stage_json[[1L]])
-    ) {
-        return(NULL)
-    }
-    if (
-        isTRUE(active_only) &&
-            !identical(step$status, "running") &&
-            !(recover_completed &&
-                shift_job__unpublished_download(store, run_id, step))
-    ) {
-        return(NULL)
-    }
-    ref <- shift_job__decode_json(
-        step$output_stage_json,
-        default = NULL,
-        simplify = FALSE
-    )
-    if (is.null(ref)) {
-        return(NULL)
-    }
-    stage <- shift_persist__stage_from_ref(ref)
-    session_id <- store__chr1(stage@ids$session_id)
-    if (is.na(session_id) || !nzchar(session_id)) {
-        return(NULL)
-    }
-
-    downloader <- store$downloader()
-    sessions <- data.table::as.data.table(downloader$sessions())
-    wanted_session_id <- session_id
-    session <- sessions[sessions[["session_id"]] == wanted_session_id]
-    jobs <- data.table::as.data.table(downloader$jobs())
-    if ("session_id" %in% names(jobs)) {
-        jobs <- jobs[jobs[["session_id"]] == wanted_session_id]
-    } else {
-        jobs <- jobs[0]
-    }
-    if (nrow(jobs) && "created_at" %in% names(jobs)) {
-        jobs <- jobs[order(jobs[["created_at"]])]
-    }
-    list(
-        step = step,
-        stage = stage,
-        session_id = session_id,
-        session = session,
-        jobs = jobs,
-        downloader = downloader
-    )
-}
-# }}}
-
-# Reconcile an existing Downloader process into the shared ShiftRun lifecycle.
-# Polling is read-only while work is active; only terminal downloader states
-# create shift step/run events, so watch refreshes do not become heartbeat spam.
-# shift_job__reconcile_background_download {{{
-shift_job__reconcile_background_download <- function(store, run_id) {
-    context <- shift_job__background_download_context(
-        store,
-        run_id,
-        recover_completed = TRUE
-    )
-    if (is.null(context)) {
-        return(invisible(NULL))
-    }
-    session_status <- if (nrow(context$session)) {
-        as.character(context$session$status[[nrow(context$session)]])
-    } else {
-        NA_character_
-    }
-    job_status <- if (nrow(context$jobs)) {
-        as.character(context$jobs$status[[nrow(context$jobs)]])
-    } else {
-        NA_character_
-    }
-    status <- if (job_status %in% c("error", "cancelled", "stale")) {
-        job_status
-    } else if (!is.na(session_status) && nzchar(session_status)) {
-        session_status
-    } else {
-        job_status
-    }
-    if (
-        is.na(status) ||
-            status %in% c("queued", "running", "downloading", "stopping")
-    ) {
-        return(invisible(context))
-    }
-
-    step_id <- context$step$step_id[[1L]]
-    details <- list(
-        phase = "operation",
-        stage = "download",
-        step_id = step_id,
-        session_id = context$session_id,
-        downloader_status = status
-    )
-    done <- identical(status, "done")
-    step_completed <- identical(context$step$status, "completed")
-    if (step_completed && !done) {
-        return(invisible(context))
-    }
-    if (done) {
-        # The Downloader owns its transfer manifest. Sync its completed files
-        # before opening the separate transaction for workflow state.
-        store$sync_downloads(context$downloader)
-    }
-    step_status <- if (done) {
-        "completed"
-    } else if (identical(status, "cancelled")) {
-        "cancelled"
-    } else {
-        "failed"
-    }
-    run_status <- if (done) "waiting" else step_status
-    message <- switch(
-        step_status,
-        completed = "Background download completed; ready for the next stage.",
-        cancelled = "Background download was cancelled.",
-        failed = sprintf("Background download failed with status %s.", status)
-    )
-    last_error <- if (done) NA_character_ else message
-
-    shift_job__publish_result(
-        store,
-        run_id,
-        run = list(
-            status = run_status,
-            current_stage = "download",
-            last_error = last_error
-        ),
-        event = list(
-            stage = "download",
-            status = run_status,
-            message = message,
-            details = c(details, list(outcome = step_status)),
-            step_id = step_id
-        ),
-        step = if (!step_completed) {
-            list(
-                step_id = step_id,
-                status = step_status,
-                output_stage = if (done) context$stage,
-                last_error = last_error
-            )
-        },
-        expected_step = context$step
-    )
-    invisible(context)
-}
-# }}}
-
-# Publish one workflow result as correlated run, event and optional step/job
-# records. The lists use the existing row helpers' fields; this module owns
-# terminal timestamps, the transaction and the single post-commit snapshot.
-# shift_job__publish_result {{{
-shift_job__publish_result <- function(
-    store,
-    run_id,
-    run,
-    event,
-    step = NULL,
-    job = NULL,
-    expected_step = NULL
-) {
-    private <- morpher__private_store(store)
-    private$with_store_lock({
-        # Background download observers may have read the same result before
-        # taking the lock. Preserve its original completed step when repairing
-        # an older interrupted publication, and publish that result only once.
-        if (!is.null(expected_step)) {
-            latest <- shift_job__latest_step(store, run_id)
-            if (
-                !identical(latest$step_id, expected_step$step_id) ||
-                    !identical(latest$status, expected_step$status) ||
-                    (identical(expected_step$status, "completed") &&
-                        !shift_job__unpublished_download(store, run_id, latest))
-            ) {
-                return(invisible(FALSE))
-            }
-        }
-        conn <- private$conn
-        ddb_exec(conn, "BEGIN TRANSACTION")
-        committed <- FALSE
-        tryCatch(
-            {
-                if (!is.null(step)) {
-                    if (identical(step$status, "running")) {
-                        step$output_stage_json <- shift_persist__spec_json(
-                            shift_persist__stage_ref(step$output_stage)
-                        )
-                        step$output_stage <- NULL
-                        step$completed_at <- as.POSIXct(NA, tz = "UTC")
-                        do.call(
-                            shift_job__step_update,
-                            c(list(store = store, snapshot = FALSE), step)
-                        )
-                    } else {
-                        do.call(
-                            shift_job__step_finish,
-                            c(list(store = store, snapshot = FALSE), step)
-                        )
-                    }
-                }
-                update_run <- if (run$status %in% STATE_TERMINAL_STATUSES) {
-                    shift_job__run_finish
-                } else {
-                    shift_job__run_update
-                }
-                do.call(
-                    update_run,
-                    c(
-                        list(store = store, run_id = run_id, snapshot = FALSE),
-                        run
-                    )
-                )
-                if (!is.null(job)) {
-                    if (job$status %in% c("cancelled", "stale")) {
-                        job$completed_at <- state__now_utc()
-                    }
-                    do.call(
-                        shift_job__job_update,
-                        c(list(store = store, .snapshot = FALSE), job)
-                    )
-                }
-                do.call(
-                    shift_job__run_event,
-                    c(
-                        list(store = store, run_id = run_id, snapshot = FALSE),
-                        event
-                    )
-                )
-                ddb_exec(conn, "COMMIT")
-                committed <- TRUE
-            },
-            finally = if (!committed) ddb_exec(conn, "ROLLBACK")
-        )
-    })
-    # The mutable sidecar must never expose a partially committed result.
-    shift_job__live_snapshot(store, run_id, urgent = TRUE)
-    invisible(TRUE)
-}
-# }}}
-
-# Append one immutable run event for status displays and recovery diagnostics.
-# Reporter callers may defer the sidecar snapshot until their paired heartbeat
-# update so a single milestone does not rewrite the same live state twice.
-# shift_job__run_event {{{
-shift_job__run_event <- function(
-    store,
-    run_id,
-    stage,
-    status,
-    message = NA_character_,
-    details = NULL,
-    snapshot = TRUE,
-    step_id = NULL,
-    event_id = NULL
-) {
-    now <- store__now()
-    event_id <- shift_stage__coalesce(
-        event_id,
-        store__hash(run_id, stage, status, now, stats::runif(1L))
-    )
-    row <- data.table::data.table(
-        event_id = event_id,
-        run_id = run_id,
-        step_id = store__chr1(step_id),
-        stage = stage,
-        status = status,
-        message = store__chr1(message),
-        details_json = if (is.null(details)) {
-            NA_character_
-        } else {
-            shift_persist__spec_json(details)
-        },
-        created_at = now
-    )
-    morpher__private_store(store)$append_new_rows(
-        "shift_run_event",
-        row,
-        "event_id"
-    )
-    if (isTRUE(snapshot)) {
-        # A terminal event must reach observers at once; others may coalesce.
-        shift_job__live_snapshot(
-            store,
-            run_id,
-            urgent = status %in% STATE_TERMINAL_STATUSES
-        )
-    }
-    invisible(row)
-}
-# }}}
-
-# Persist stage diagnostics as idempotent run events so warnings and
-# informational scientific decisions survive refresh and cross-session resume.
-# shift_job__run_diagnostics_record {{{
-shift_job__run_diagnostics_record <- function(store, run_id, diagnostics) {
-    diagnostics <- shift_stage__diagnostics_normalize(diagnostics)
-    if (!nrow(diagnostics)) {
-        return(invisible(diagnostics))
-    }
-    for (i in seq_len(nrow(diagnostics))) {
-        row <- diagnostics[i]
-        details <- c(
-            list(kind = "scientific_diagnostic"),
-            as.list(row)
-        )
-        shift_job__run_event(
-            store,
-            run_id,
-            stage = row$stage[[1L]],
-            status = "diagnostic",
-            message = row$message[[1L]],
-            details = details,
-            snapshot = i == nrow(diagnostics),
-            event_id = store__hash(
-                run_id,
-                "scientific-diagnostic",
-                as.list(row)
-            )
-        )
-    }
-    invisible(diagnostics)
-}
-# }}}
-
-# Create one durable execution attempt for a run. Foreground attempts use the
-# current PID; background attempts fill their PID when the worker starts.
-# shift_job__job_create {{{
-shift_job__job_create <- function(
-    store,
-    run_id,
-    mode = c("foreground", "process"),
-    ui = shift_ui(),
-    step_id = NULL
-) {
-    mode <- match.arg(mode)
-    if (!S7::S7_inherits(ui, ShiftUiOptions)) {
-        cli::cli_abort("`ui` must be created by {.fn shift_ui}.")
-    }
-    wanted_run_id <- run_id
-    private <- morpher__private_store(store)
-    attempts <- shift_inspect__rows(
-        store,
-        "shift_run_job",
-        "run_id",
-        wanted_run_id
-    )$attempt
-    attempt <- if (length(attempts)) max(attempts, na.rm = TRUE) + 1L else 1L
-    now <- store__now()
-    job_id <- paste0(
-        "shift-job-",
-        substr(store__hash(run_id, attempt, now, stats::runif(1L)), 1L, 20L)
-    )
-    log_dir <- file.path(store$path, "logs", "shift")
-    dir.create(log_dir, recursive = TRUE, showWarnings = FALSE)
-    row <- data.table::data.table(
-        job_id = job_id,
-        run_id = run_id,
-        step_id = store__chr1(step_id),
-        attempt = as.integer(attempt),
-        mode = mode,
-        status = if (identical(mode, "process")) "queued" else "running",
-        pid = if (identical(mode, "foreground")) {
-            as.integer(Sys.getpid())
-        } else {
-            NA_integer_
-        },
-        hostname = unname(shift_stage__coalesce(
-            Sys.info()[["nodename"]],
-            "localhost"
-        )),
-        log_path = if (identical(mode, "process")) {
-            file.path(log_dir, paste0(job_id, ".log"))
-        } else {
-            NA_character_
-        },
-        ui_json = shift_persist__spec_json(list(
-            progress = ui@progress,
-            detail = ui@detail,
-            motion = ui@motion,
-            refresh = ui@refresh,
-            heartbeat = ui@heartbeat,
-            execution = shift_execution__options()
-        )),
-        cancel_requested_at = as.POSIXct(NA, tz = "UTC"),
-        started_at = if (identical(mode, "foreground")) {
-            now
-        } else {
-            as.POSIXct(NA, tz = "UTC")
-        },
-        heartbeat_at = if (identical(mode, "foreground")) {
-            now
-        } else {
-            as.POSIXct(NA, tz = "UTC")
-        },
-        completed_at = as.POSIXct(NA, tz = "UTC"),
-        exit_code = NA_integer_,
-        last_error = NA_character_,
-        created_at = now,
-        updated_at = now
-    )
-    # A resumed attempt owns a new cancellation boundary; remove any marker
-    # left by the preceding failed or cancelled attempt before registering it.
-    unlink(
-        shift_job__live_path(store$path, run_id, suffix = "cancel.json"),
-        force = TRUE
-    )
-    private$append_new_rows("shift_run_job", row, "job_id")
-    # A new attempt decides whether observers see an active run: write now, and
-    # drop any reporter state a previous attempt in this process left behind.
-    shift_job__snapshot_reset(store, run_id)
-    shift_job__live_snapshot(store, run_id, urgent = TRUE)
-    row
-}
-# }}}
-
-# Validate and update one keyed manifest record in place, then refresh the
-# sidecar snapshot when requested.
-# shift_job__table_update {{{
-shift_job__table_update <- function(
-    store,
-    table,
-    key,
-    id,
-    label,
-    updates,
-    snapshot = TRUE,
-    ui_state = NULL,
-    urgent = FALSE
-) {
-    row <- shift_inspect__rows(store, table, key, id)
-    if (!nrow(row)) {
-        cli::cli_abort("Shift {label} {.val {id}} was not found.")
-    }
-    unknown <- setdiff(names(updates), names(row))
-    if (length(unknown)) {
-        cli::cli_abort("Unknown shift {label} field(s): {.field {unknown}}.")
-    }
-    for (name in names(updates)) {
-        data.table::set(row, j = name, value = updates[[name]])
-    }
-    data.table::set(row, j = "updated_at", value = store__now())
-    shift_job__update_row(
-        store,
-        table,
-        key,
-        row,
-        unique(c(names(updates), "updated_at"))
-    )
-    if (isTRUE(snapshot)) {
-        shift_job__live_snapshot(
-            store,
-            row$run_id[[1L]],
-            ui_state = ui_state,
-            urgent = isTRUE(urgent) || "status" %in% names(updates)
-        )
-    }
-    invisible(row)
-}
-# }}}
-
-# Update a job row after a process/status transition while preserving the
-# immutable run, attempt, and job identities.
-# shift_job__job_update {{{
-shift_job__job_update <- function(
-    store,
-    job_id,
-    ...,
-    .snapshot = TRUE,
-    .ui_state = NULL,
-    .urgent = FALSE
-) {
-    shift_job__table_update(
-        store,
-        "shift_run_job",
-        "job_id",
-        job_id,
-        "job",
-        list(...),
-        snapshot = .snapshot,
-        ui_state = .ui_state,
-        urgent = .urgent
-    )
-}
-# }}}
-
-# Update the worker heartbeat only at reporter callbacks and workflow
-# boundaries; this is deliberately separate from transient Console animation.
-# shift_job__job_touch {{{
-shift_job__job_touch <- function(
-    store,
-    job_id,
-    ui_state = NULL,
-    urgent = FALSE
-) {
-    shift_job__job_update(
-        store,
-        job_id,
-        heartbeat_at = store__now(),
-        .ui_state = ui_state,
-        .urgent = urgent
-    )
-}
-# }}}
-
-# Return all attempts for a run in deterministic attempt order.
-# shift_job__run_jobs {{{
-shift_job__run_jobs <- function(store, run_id) {
-    wanted_run_id <- run_id
-    jobs <- shift_inspect__rows(store, "shift_run_job", "run_id", wanted_run_id)
-    jobs[order(jobs[["attempt"]])]
-}
-# }}}
-
-# Read the most recent attempt, which is authoritative for cancellation,
-# logging, and stale-process reconciliation.
-# shift_job__latest_job {{{
-shift_job__latest_job <- function(store, run_id) {
-    jobs <- shift_job__run_jobs(store, run_id)
-    if (!nrow(jobs)) jobs else jobs[which.max(jobs[["attempt"]])]
-}
-# }}}
-
-# Reconcile both foreground and detached owners that exit before persisting a
-# terminal state. Host/PID evidence is required before a new process can resume.
-# shift_job__reconcile_run_job {{{
-shift_job__reconcile_run_job <- function(store, run_id, startup_grace = 60) {
-    job <- shift_job__latest_job(store, run_id)
-    if (!nrow(job) || !job$status[[1L]] %in% STATE_ACTIVE_STATUSES) {
-        return(invisible(job))
-    }
-    now <- state__now_utc()
-    pid <- suppressWarnings(as.integer(job$pid[[1L]]))
-    stale <- FALSE
-    reason <- NA_character_
-    if (is.na(pid)) {
-        age <- as.numeric(difftime(now, job$created_at[[1L]], units = "secs"))
-        stale <- identical(job$mode[[1L]], "process") &&
-            is.finite(age) &&
-            age > startup_grace
-        if (stale) {
-            reason <- sprintf(
-                "Background worker did not report a PID within %d seconds.",
-                as.integer(startup_grace)
-            )
-        }
-    } else if (
-        job$mode[[1L]] %in%
-            c("foreground", "process") &&
-            state__local_pid_absent(pid, job$hostname[[1L]])
-    ) {
-        stale <- TRUE
-        reason <- sprintf(
-            "%s worker PID %d is not running.",
-            if (identical(job$mode[[1L]], "foreground")) {
-                "Foreground"
-            } else {
-                "Background"
-            },
-            pid
-        )
-    }
-    if (!isTRUE(stale)) {
-        return(invisible(job))
-    }
-    cancelled <- shift_job__cancel_request_exists(
-        store$path,
-        run_id,
-        job$job_id[[1L]]
-    )
-    if (isTRUE(cancelled)) {
-        reason <- "Background worker stopped after cancellation was requested."
-    }
-    status <- if (cancelled) "cancelled" else "failed"
-    job_status <- if (cancelled) "cancelled" else "stale"
-    shift_job__publish_result(
-        store,
-        run_id,
-        run = list(status = status, last_error = reason),
-        event = list(
-            stage = "worker",
-            status = status,
-            message = reason,
-            details = list(
-                job_id = job$job_id[[1L]],
-                pid = pid,
-                outcome = job_status
-            )
-        ),
-        job = list(
-            job_id = job$job_id[[1L]],
-            status = job_status,
-            exit_code = if (cancelled) 130L else 1L,
-            last_error = reason
-        )
-    )
-    invisible(shift_job__latest_job(store, run_id))
-}
-# }}}
-
-# Cooperative cancellation is checked at every stage and business-unit
-# boundary so partial artifacts remain resumable and manifest-consistent.
-# shift_job__job_cancel_requested {{{
-shift_job__job_cancel_requested <- function(store, job_id) {
-    wanted_job_id <- job_id
-    row <- shift_inspect__rows(store, "shift_run_job", "job_id", wanted_job_id)
-    nrow(row) &&
-        (!is.na(row$cancel_requested_at[[1L]]) ||
-            row$status[[1L]] %in% c("stopping", "cancelled") ||
-            shift_job__cancel_request_exists(
-                store$path,
-                row$run_id[[1L]],
-                job_id
-            ))
-}
-# }}}
-
-# Abort with a dedicated condition after persisting a user cancellation request.
-# shift_job__job_check_cancel {{{
-shift_job__job_check_cancel <- function(store, run_id, job_id, stage) {
-    if (!is.null(job_id) && shift_job__job_cancel_requested(store, job_id)) {
-        cli::cli_abort(
-            "Future EPW workflow run {.val {run_id}} was cancelled during {.val {stage}}.",
-            class = "epwshiftr_shift_cancelled",
-            run_id = run_id,
-            job_id = job_id,
-            stage = stage
-        )
-    }
-    invisible(FALSE)
+    shift_run_store__run_handle(run_store, run@ids$run_id)
 }
 # }}}
 
@@ -1365,15 +646,15 @@ shift_job__launch_job <- function(store_path, run_id, job_id, log_path) {
     if (inherits(status, "error")) {
         failed_store <- EsgStore$new(store_path, create = FALSE)
         on.exit(try(failed_store$close(), silent = TRUE), add = TRUE)
-        shift_job__job_update(
+        shift_run_store__job_update(
             failed_store,
             job_id,
             status = "failed",
-            completed_at = store__now(),
+            completed_at = state__now_utc(),
             exit_code = 1L,
             last_error = conditionMessage(status)
         )
-        shift_job__run_finish(
+        shift_run_store__run_finish(
             failed_store,
             run_id,
             status = "failed",
@@ -1387,51 +668,21 @@ shift_job__launch_job <- function(store_path, run_id, job_id, log_path) {
 }
 # }}}
 
-# Open the worker manifest with bounded retries because an immediate status or
-# cancel call may briefly own DuckDB between process launch and worker startup.
-# shift_job__job_store_open {{{
-shift_job__job_store_open <- function(
-    store_path,
-    timeout = 60,
-    interval = 0.1
-) {
-    checkmate::assert_number(timeout, lower = 0, finite = TRUE)
-    checkmate::assert_number(interval, lower = 0.01, finite = TRUE)
-    started <- Sys.time()
-    repeat {
-        store <- tryCatch(
-            EsgStore$new(store_path, create = FALSE),
-            error = function(e) e
-        )
-        if (!inherits(store, "error")) {
-            return(store)
-        }
-        elapsed <- as.numeric(difftime(Sys.time(), started, units = "secs"))
-        if (!shift_job__manifest_locked(store) || elapsed >= timeout) {
-            stop(store)
-        }
-        Sys.sleep(interval)
-    }
-}
-# }}}
-
 # Execute one detached workflow attempt from persisted intent. The worker uses
 # log mode because its stdout/stderr are redirected to the job log.
 # shift_job__job_main {{{
 shift_job__job_main <- function(store_path, run_id, job_id) {
-    store <- shift_job__job_store_open(store_path)
+    store <- shift_run_store__open_with_retry(store_path)
     on.exit(try(store$close(), silent = TRUE), add = TRUE)
-    wanted_run_id <- run_id
-    wanted_job_id <- job_id
-    jobs <- shift_inspect__rows(store, "shift_run_job", "job_id", wanted_job_id)
+    jobs <- shift_run_store__job_read(store, job_id)
     job <- jobs[
-        jobs[["job_id"]] == wanted_job_id &
-            jobs[["run_id"]] == wanted_run_id
+        jobs[["job_id"]] == job_id &
+            jobs[["run_id"]] == run_id
     ]
     if (!nrow(job)) {
         cli::cli_abort("Background shift job {.val {job_id}} was not found.")
     }
-    ui_spec <- shift_job__decode_json(job$ui_json, strict = TRUE)
+    ui_spec <- shift_run_store__decode_json(job$ui_json, strict = TRUE)
     ui <- shift_ui(
         # Detached workers use stable logs for every visible mode, while an
         # explicit none setting remains completely quiet.
@@ -1445,7 +696,7 @@ shift_job__job_main <- function(store_path, run_id, job_id) {
         refresh = as.numeric(ui_spec$refresh),
         heartbeat = as.numeric(ui_spec$heartbeat)
     )
-    shift_job__run_update(
+    shift_run_store__run_update(
         store,
         run_id,
         status = "running",
@@ -1453,7 +704,7 @@ shift_job__job_main <- function(store_path, run_id, job_id) {
         last_error = NA_character_
     )
 
-    row <- shift_inspect__rows(store, "shift_run", "run_id", wanted_run_id)
+    row <- shift_run_store__read_run(store, run_id)
     if (!nrow(row)) {
         cli::cli_abort("Background shift run {.val {run_id}} was not found.")
     }
@@ -1480,958 +731,6 @@ shift_job__job_main <- function(store_path, run_id, job_id) {
         )
     )
     invisible(TRUE)
-}
-# }}}
-
-# Update a run row after a state transition while leaving the original spec
-# and unique run identity unchanged.
-# shift_job__run_update {{{
-shift_job__run_update <- function(store, run_id, ..., snapshot = TRUE) {
-    shift_job__table_update(
-        store,
-        "shift_run",
-        "run_id",
-        run_id,
-        "run",
-        list(...),
-        snapshot = snapshot
-    )
-}
-# }}}
-
-# Finish one run through a single terminal-state boundary so every completed,
-# partial, failed, or cancelled row freezes its elapsed time consistently.
-# shift_job__run_finish {{{
-shift_job__run_finish <- function(store, run_id, status, ...) {
-    checkmate::assert_choice(
-        status,
-        STATE_TERMINAL_STATUSES
-    )
-    updates <- list(...)
-    if ("completed_at" %in% names(updates)) {
-        cli::cli_abort("`completed_at` is owned by `shift_job__run_finish()`.")
-    }
-    do.call(
-        shift_job__run_update,
-        c(
-            list(
-                store = store,
-                run_id = run_id,
-                status = status,
-                completed_at = state__now_utc()
-            ),
-            updates
-        )
-    )
-}
-# }}}
-
-# Persist the current case matrix as the authoritative fulfilment contract for
-# this run. Each run owns independent rows even when its spec hash is reused.
-# shift_job__run_cases_write {{{
-shift_job__run_cases_write <- function(store, run_id, cases) {
-    private <- morpher__private_store(store)
-    cases <- data.table::as.data.table(data.table::copy(cases))
-    rows <- data.table::data.table(
-        run_case_id = vapply(
-            cases$case_id,
-            function(value) store__hash(run_id, value),
-            character(1L)
-        ),
-        run_id = run_id,
-        case_id = cases$case_id,
-        source_id = cases$source_id,
-        experiment_id = cases$experiment_id,
-        variant_label = cases$variant_label,
-        grid_label = cases$grid_label,
-        period = cases$period,
-        years_json = vapply(
-            cases$years,
-            function(value) shift_persist__spec_json(as.integer(value)),
-            character(1L)
-        ),
-        required = as.logical(cases$required),
-        status = cases$status,
-        output_id = cases$output_id,
-        export_path = cases$export_path,
-        missing_reason = cases$missing_reason,
-        updated_at = store__now()
-    )
-    private$delete_by_key("shift_run_case", "run_id", run_id)
-    private$append_new_rows("shift_run_case", rows, "run_case_id")
-    # The case matrix is rewritten as a whole and the run's terminal update
-    # follows it, so this write may coalesce.
-    shift_job__live_snapshot(store, run_id)
-    invisible(cases)
-}
-# }}}
-
-# Register workflow intent through the shared run writer, then save its cases.
-# shift_job__run_register {{{
-shift_job__run_register <- function(plan) {
-    store <- shift_inspect__store(plan, create = TRUE)
-    on.exit(try(store$close(), silent = TRUE), add = TRUE)
-    run_id <- shift_job__task_run_register(
-        store,
-        "future_epw",
-        shift_persist__plan_spec(plan)
-    )
-    shift_job__run_cases_write(store, run_id, plan@meta$expected_cases)
-    # Shared catalog checks belong to every consuming child and survive fresh
-    # worker sessions even though they are excluded from the plan hash.
-    for (record in plan@meta$shared_inputs$selection_records) {
-        shift_selection__persist(store, run_id, record)
-    }
-    run_id
-}
-# }}}
-
-# Register a generic stage run before its first side effect. UI preferences are
-# intentionally absent from the spec so changing presentation never alters
-# deterministic task identity.
-# shift_job__task_run_register {{{
-shift_job__task_run_register <- function(
-    store,
-    task,
-    spec = list(),
-    status = c("queued", "waiting")
-) {
-    status <- match.arg(status)
-    checkmate::assert_string(task, min.chars = 1L)
-    checkmate::assert_list(spec)
-    # Workflow specs already carry a canonical schema, including explicit NULLs.
-    # Keep their serialization byte-identical for persisted run reuse.
-    if (task != "future_epw") {
-        spec <- utils::modifyList(
-            list(version = STATE_SHIFT_JOB_SPEC_VERSION, task = task),
-            spec
-        )
-    }
-    spec_json <- shift_persist__spec_json(spec)
-    spec_hash <- store__hash(spec_json)
-    now <- state__now_utc()
-    run_id <- paste0(
-        "run_",
-        substr(
-            store__hash(
-                spec_hash,
-                now,
-                stats::runif(1L)
-            ),
-            1L,
-            24L
-        )
-    )
-    row <- data.table::data.table(
-        run_id = run_id,
-        task = task,
-        spec_hash = spec_hash,
-        spec_json = spec_json,
-        resolved_spec_json = NA_character_,
-        status = status,
-        current_stage = if (identical(status, "waiting")) {
-            "waiting"
-        } else {
-            "planned"
-        },
-        query_id = NA_character_,
-        reference_query_id = NA_character_,
-        plan_ids_json = NA_character_,
-        reference_plan_ids_json = NA_character_,
-        morph_id = NA_character_,
-        output_dir = store__chr1(
-            if (task == "future_epw") {
-                spec$stages$epw$export_dir
-            } else {
-                spec$output_dir
-            }
-        ),
-        package_version = as.character(utils::packageVersion("epwshiftr")),
-        started_at = now,
-        updated_at = now,
-        completed_at = as.POSIXct(NA, tz = "UTC"),
-        last_error = NA_character_
-    )
-    morpher__private_store(store)$append_new_rows("shift_run", row, "run_id")
-    shift_job__run_event(
-        store,
-        run_id,
-        row$current_stage[[1L]],
-        status,
-        if (task == "future_epw") {
-            "Workflow run registered."
-        } else {
-            sprintf("%s task registered.", task)
-        }
-    )
-    run_id
-}
-# }}}
-
-# Create one ordered task step under a run. The immutable input/spec fields are
-# written before execution so even an early interrupt remains diagnosable.
-# shift_job__step_create {{{
-shift_job__step_create <- function(
-    store,
-    run_id,
-    task,
-    spec,
-    input_stage = NULL,
-    resumable = TRUE,
-    nonresumable_reason = NULL
-) {
-    checkmate::assert_string(task, min.chars = 1L)
-    checkmate::assert_flag(resumable)
-    wanted_run_id <- run_id
-    private <- morpher__private_store(store)
-    previous <- shift_inspect__rows(
-        store,
-        "shift_run_step",
-        "run_id",
-        wanted_run_id
-    )$ordinal
-    ordinal <- if (length(previous)) max(previous, na.rm = TRUE) + 1L else 1L
-    spec_json <- shift_persist__spec_json(spec)
-    now <- store__now()
-    step_id <- paste0(
-        "step_",
-        substr(
-            store__hash(
-                run_id,
-                ordinal,
-                spec_json
-            ),
-            1L,
-            24L
-        )
-    )
-    row <- data.table::data.table(
-        step_id = step_id,
-        run_id = run_id,
-        ordinal = as.integer(ordinal),
-        task = task,
-        spec_hash = store__hash(spec_json),
-        spec_json = spec_json,
-        input_stage_json = if (is.null(input_stage)) {
-            NA_character_
-        } else {
-            shift_persist__spec_json(shift_persist__stage_ref(input_stage))
-        },
-        output_stage_json = NA_character_,
-        status = "running",
-        resumable = resumable,
-        nonresumable_reason = store__chr1(nonresumable_reason),
-        started_at = now,
-        updated_at = now,
-        completed_at = as.POSIXct(NA, tz = "UTC"),
-        last_error = NA_character_
-    )
-    private$append_new_rows("shift_run_step", row, "step_id")
-    row
-}
-# }}}
-
-# Update mutable step state while preserving its stable task specification.
-# shift_job__step_update {{{
-shift_job__step_update <- function(store, step_id, ..., snapshot = TRUE) {
-    shift_job__table_update(
-        store,
-        "shift_run_step",
-        "step_id",
-        step_id,
-        "step",
-        list(...),
-        snapshot = snapshot
-    )
-}
-# }}}
-
-# Close one step independently from its object-carried workflow run.
-# shift_job__step_finish {{{
-shift_job__step_finish <- function(
-    store,
-    step_id,
-    status,
-    output_stage = NULL,
-    last_error = NULL,
-    snapshot = TRUE
-) {
-    checkmate::assert_choice(
-        status,
-        STATE_TERMINAL_STATUSES
-    )
-    updates <- list(
-        completed_at = state__now_utc(),
-        last_error = store__chr1(last_error),
-        status = status
-    )
-    # Failure after queueing must retain the checkpoint already written by the
-    # download method. A fresh step without a checkpoint remains empty.
-    if (!is.null(output_stage)) {
-        updates$output_stage_json <- shift_persist__spec_json(
-            shift_persist__stage_ref(output_stage)
-        )
-    }
-    do.call(
-        shift_job__step_update,
-        c(list(store, step_id, snapshot = snapshot), updates)
-    )
-}
-# }}}
-
-# Return the latest step for resume, result reconstruction, and task-aware
-# inspectors without assuming that every run is a Future EPW workflow.
-# shift_job__latest_step {{{
-shift_job__latest_step <- function(store, run_id, completed = FALSE) {
-    wanted_run_id <- run_id
-    steps <- shift_inspect__rows(
-        store,
-        "shift_run_step",
-        "run_id",
-        wanted_run_id
-    )
-    if (isTRUE(completed)) {
-        steps <- steps[
-            steps[["status"]] %in%
-                c("completed", "partial") &
-                !is.na(steps[["output_stage_json"]])
-        ]
-    }
-    if (!nrow(steps)) steps else steps[which.max(steps[["ordinal"]])]
-}
-# }}}
-
-# Derive the terminal run outcome from every durable step rather than only the
-# last artifact. A later successful morph or export must not hide an upstream
-# partial extraction or download.
-# shift_job__run_completion_status {{{
-shift_job__run_completion_status <- function(store, run_id) {
-    wanted_run_id <- run_id
-    steps <- shift_inspect__rows(
-        store,
-        "shift_run_step",
-        "run_id",
-        wanted_run_id
-    )
-    if (nrow(steps) && any(steps[["status"]] == "partial")) {
-        "partial"
-    } else {
-        "completed"
-    }
-}
-# }}}
-
-# Rebuild one actionable ShiftRun diagnostic from its persisted terminal event.
-# Resolver coverage failures recommend changing intent, while transient and
-# later-stage errors retain resume as the recovery action.
-# shift_job__run_event_diagnostic {{{
-shift_job__run_event_diagnostic <- function(event, run_id, store_path) {
-    details <- shift_job__decode_json(event$details_json, default = list())
-    if (identical(as.character(details$kind), "scientific_diagnostic")) {
-        field <- function(name) store__chr1(details[[name]])
-        return(shift_stage__diagnostic(
-            field("stage"),
-            field("severity"),
-            field("code"),
-            field("message"),
-            query_id = field("query_id"),
-            session_id = field("session_id"),
-            plan_id = field("plan_id"),
-            summary_id = field("summary_id"),
-            baseline_id = field("baseline_id"),
-            morph_id = field("morph_id"),
-            case_id = field("case_id"),
-            variable_id = field("variable_id"),
-            epw_field = field("epw_field"),
-            period = field("period"),
-            month = field("month"),
-            action = field("action")
-        ))
-    }
-    missing <- as.character(shift_stage__coalesce(details$missing, character()))
-    missing <- missing[!is.na(missing) & nzchar(missing)]
-    message <- as.character(shift_stage__coalesce(
-        details$cause,
-        shift_stage__coalesce(
-            details$error_summary,
-            shift_print__error_summary(event$message[[1L]])
-        )
-    ))[[1L]]
-    if (length(missing)) {
-        message <- paste0(
-            message,
-            " First missing requirement: ",
-            missing[[1L]],
-            "."
-        )
-    }
-    recovery <- as.character(shift_stage__coalesce(details$recovery, "retry"))[[
-        1L
-    ]]
-    action <- switch(
-        recovery,
-        change_request = paste(
-            "Adjust the CMIP6 selection or reference before retrying;",
-            "resuming unchanged will repeat this coverage failure."
-        ),
-        inspect = paste(
-            "Inspect the per-node diagnostics; retry only after confirming",
-            "that a transient node failure could change the result."
-        ),
-        sprintf(
-            "Run %s.",
-            shift_print__run_command(
-                "shift_resume",
-                run_id,
-                store_path
-            )
-        )
-    )
-    shift_stage__diagnostic(
-        event$stage[[1L]],
-        "error",
-        if (identical(details$kind, "resolver_exhausted")) {
-            "shift_resolver_exhausted"
-        } else {
-            "shift_run_error"
-        },
-        message,
-        action = action
-    )
-}
-# }}}
-
-# Interpret the same run events from either DuckDB or the live JSON snapshot.
-# The binder already supplies the typed empty diagnostics when no event qualifies.
-# shift_job__run_diagnostics {{{
-shift_job__run_diagnostics <- function(events, run_id, store_path) {
-    diagnostic_events <- events[
-        status %in% c("failed", "error", "diagnostic")
-    ]
-    do.call(
-        shift_stage__bind_diagnostics,
-        lapply(seq_len(nrow(diagnostic_events)), function(i) {
-            shift_job__run_event_diagnostic(
-                diagnostic_events[i],
-                run_id,
-                store_path
-            )
-        })
-    )
-}
-# }}}
-
-# Assemble one lightweight ShiftRun handle from either DuckDB rows or a live
-# sidecar snapshot so both channels keep identical IDs, metadata and years.
-# shift_job__build_run_handle {{{
-shift_job__build_run_handle <- function(
-    store_path,
-    run_id,
-    row,
-    cases,
-    events,
-    jobs,
-    steps,
-    extra_meta = list()
-) {
-    if (nrow(cases) && "years_json" %in% names(cases)) {
-        years <- lapply(cases$years_json, function(value) {
-            as.integer(shift_job__decode_json(
-                value,
-                default = integer(),
-                strict = TRUE
-            ))
-        })
-        data.table::set(cases, j = "years", value = years)
-    }
-    shift_stage__new(
-        ShiftRun,
-        "run",
-        store_path = store_path,
-        ids = list(
-            run_id = run_id,
-            query_id = store__chr1(row$query_id[[1L]]),
-            reference_query_id = store__chr1(row$reference_query_id[[1L]]),
-            morph_id = store__chr1(row$morph_id[[1L]])
-        ),
-        meta = c(
-            list(
-                run = row[1L],
-                cases = cases,
-                events = events,
-                jobs = jobs,
-                steps = steps
-            ),
-            extra_meta
-        ),
-        diagnostics = shift_job__run_diagnostics(events, run_id, store_path)
-    )
-}
-# }}}
-
-# Materialize a lightweight ShiftRun handle from persisted tables.
-# shift_job__run_handle {{{
-shift_job__run_handle <- function(
-    store,
-    run_id,
-    output_stage = NULL,
-    plan = NULL
-) {
-    wanted_run_id <- run_id
-    row <- shift_inspect__rows(store, "shift_run", "run_id", wanted_run_id)
-    if (!nrow(row)) {
-        cli::cli_abort(
-            "Shift run {.val {run_id}} was not found in {.path {store$path}}."
-        )
-    }
-    cases <- shift_inspect__rows(
-        store,
-        "shift_run_case",
-        "run_id",
-        wanted_run_id
-    )
-    events <- shift_inspect__rows(
-        store,
-        "shift_run_event",
-        "run_id",
-        wanted_run_id
-    )[order(created_at)]
-    jobs <- shift_inspect__rows(store, "shift_run_job", "run_id", wanted_run_id)
-    jobs <- jobs[order(jobs[["attempt"]])]
-    steps <- shift_inspect__rows(
-        store,
-        "shift_run_step",
-        "run_id",
-        wanted_run_id
-    )
-    steps <- steps[order(steps[["ordinal"]])]
-    shift_job__build_run_handle(
-        store$path,
-        run_id,
-        row,
-        cases,
-        events,
-        jobs,
-        steps,
-        extra_meta = list(output_stage = output_stage, plan = plan)
-    )
-}
-# }}}
-
-# Use atomic sidecar snapshots as the live read channel while a detached worker
-# owns DuckDB's cross-process write lock. DuckDB remains the durable authority.
-# shift_job__live_path {{{
-shift_job__live_path <- function(store_path, run_id, suffix = "live.json") {
-    file.path(store_path, "logs", "shift", sprintf("%s.%s", run_id, suffix))
-}
-# }}}
-
-# Sidecar fallback is only valid for DuckDB's expected cross-process lock
-# conflict; schema, corruption, and path errors must remain visible.
-# shift_job__manifest_locked {{{
-shift_job__manifest_locked <- function(error) {
-    inherits(error, "error") &&
-        grepl(
-            # Windows reports sharing violations while opening the file, before
-            # reaching the POSIX lock path. Some DuckDB builds omit the owner
-            # diagnostic, so also recognize Windows' explicit sharing error.
-            # Generic file-open, permission and corruption errors stay visible.
-            paste0(
-                "Could not set lock|Conflicting lock|",
-                "Cannot open file[\\s\\S]*(?:File is already open in|",
-                "The process cannot access the file because it is being used by another process\\.)"
-            ),
-            conditionMessage(error),
-            ignore.case = TRUE,
-            perl = TRUE
-        )
-}
-# }}}
-
-# Persist a live sidecar payload with consistent JSON serialization options.
-# shift_job__write_live_json {{{
-shift_job__write_live_json <- function(payload, path) {
-    state__write_json_atomic(
-        payload,
-        path,
-        auto_unbox = TRUE,
-        dataframe = "rows",
-        null = "null",
-        na = "null",
-        POSIXt = "ISO8601",
-        digits = 15
-    )
-}
-# }}}
-
-# Serialize the latest run tables after each durable milestone. Keeping only a
-# bounded event tail prevents frequent progress snapshots from growing without
-# bound during large workflows.
-# shift_job__live_snapshot_write {{{
-shift_job__live_snapshot_write <- function(
-    store,
-    run_id,
-    event_limit = 200L,
-    ui_state = NULL
-) {
-    wanted_run_id <- run_id
-    # Verify the store once. The six reads below run back to back in this
-    # single-threaded step, so re-checking the connection before each one only
-    # repeats the same answer; a connection failure still surfaces from DuckDB.
-    conn <- morpher__private_store(store)$conn
-    rows <- function(table, key, ids) {
-        shift_inspect__rows_conn(conn, table, key, ids)
-    }
-    run <- rows("shift_run", "run_id", wanted_run_id)
-    if (!nrow(run)) {
-        return(invisible(NULL))
-    }
-    cases <- rows("shift_run_case", "run_id", wanted_run_id)
-    checkmate::assert_count(event_limit, positive = FALSE)
-    events <- data.table::as.data.table(ddb_query(
-        conn,
-        sprintf(
-            paste(
-                "SELECT * FROM (SELECT * FROM shift_run_event WHERE run_id IN (%s)",
-                "ORDER BY created_at DESC LIMIT %d) ORDER BY created_at"
-            ),
-            shift_stage__query_ids(wanted_run_id),
-            as.integer(event_limit)
-        )
-    ))
-    jobs <- rows("shift_run_job", "run_id", wanted_run_id)
-    jobs <- jobs[order(jobs[["attempt"]])]
-    steps <- rows("shift_run_step", "run_id", wanted_run_id)
-    steps <- steps[order(steps[["ordinal"]])]
-    outputs <- data.table::data.table()
-    morph_id <- store__chr1(run$morph_id[[1L]])
-    if (!is.na(morph_id) && nzchar(morph_id)) {
-        outputs <- rows("epw_output", "morph_id", morph_id)
-    }
-    payload <- list(
-        version = STATE_SHIFT_LIVE_SNAPSHOT_VERSION,
-        run_id = run_id,
-        store_path = store$path,
-        written_at = state__now_utc(),
-        run = run,
-        cases = cases,
-        events = events,
-        jobs = jobs,
-        steps = steps,
-        outputs = outputs,
-        ui_state = ui_state
-    )
-    shift_job__write_live_json(
-        payload,
-        shift_job__live_path(store$path, run_id)
-    )
-    invisible(payload)
-}
-# }}}
-
-# Minimum seconds between two non-urgent snapshot writes of one run in one
-# process. A function rather than a constant so tests can set it to zero.
-# shift_job__snapshot_interval {{{
-shift_job__snapshot_interval <- function() 1
-# }}}
-
-# Per-process coalescing state, keyed by store path and run id. Each entry holds
-# the monotonic time of the last write, whether a skipped write is pending, and
-# the last reporter ui_state. It is an environment so no namespace binding needs
-# unlocking, and each R process (including workers) starts with its own empty
-# state. Nothing here is a source of truth: every write regenerates the payload
-# from the DuckDB tables, so skipping one only delays the sidecar.
-shift_job__snapshot_state <- new.env(parent = emptyenv())
-
-# Forget the coalescing state of one run, so a new attempt neither inherits the
-# previous attempt's reporter state nor waits out its interval.
-# shift_job__snapshot_reset {{{
-shift_job__snapshot_reset <- function(store, run_id) {
-    key <- paste(store$path, run_id, sep = "|")
-    if (exists(key, envir = shift_job__snapshot_state, inherits = FALSE)) {
-        rm(list = key, envir = shift_job__snapshot_state)
-    }
-    invisible(NULL)
-}
-# }}}
-
-# Write the live snapshot now, or defer it when a write for the same run just
-# happened. Urgent calls (terminal states, status changes, new attempts) always
-# write. A deferred call marks the run pending, and shift_job__live_snapshot_flush()
-# or the next due call writes it. Passing ui_state = NULL keeps the last one
-# instead of erasing it, because only reporter calls carry transient UI state.
-# shift_job__live_snapshot {{{
-shift_job__live_snapshot <- function(
-    store,
-    run_id,
-    ui_state = NULL,
-    urgent = FALSE
-) {
-    key <- paste(store$path, run_id, sep = "|")
-    state <- shift_job__snapshot_state[[key]]
-    now <- proc.time()[["elapsed"]]
-    ui <- if (is.null(ui_state)) state$ui_state else ui_state
-    due <- isTRUE(urgent) ||
-        is.null(state) ||
-        (now - state$last) >= shift_job__snapshot_interval()
-    if (!due) {
-        shift_job__snapshot_state[[key]] <- list(
-            last = state$last,
-            pending = TRUE,
-            ui_state = ui
-        )
-        return(invisible(FALSE))
-    }
-    shift_job__live_snapshot_write(store, run_id, ui_state = ui)
-    # Record the write only after it succeeded, so a failed write stays pending.
-    shift_job__snapshot_state[[key]] <- list(
-        last = now,
-        pending = FALSE,
-        ui_state = ui
-    )
-    invisible(TRUE)
-}
-# }}}
-
-# Write a snapshot that an earlier call deferred, once the interval has passed.
-# Cheap when nothing is pending, so a reporter can call it on every poll.
-# shift_job__live_snapshot_flush {{{
-shift_job__live_snapshot_flush <- function(store, run_id) {
-    key <- paste(store$path, run_id, sep = "|")
-    state <- shift_job__snapshot_state[[key]]
-    if (!isTRUE(state$pending)) {
-        return(invisible(FALSE))
-    }
-    if (
-        (proc.time()[["elapsed"]] - state$last) < shift_job__snapshot_interval()
-    ) {
-        return(invisible(FALSE))
-    }
-    shift_job__live_snapshot(store, run_id)
-}
-# }}}
-
-# Parse the ISO timestamps written by jsonlite without allowing base R to
-# accept only the date prefix. Keep fractional seconds and explicit offsets.
-# shift_job__live_time {{{
-shift_job__live_time <- function(x) {
-    if (inherits(x, "POSIXt") || inherits(x, "Date")) {
-        return(as.POSIXct(x, tz = "UTC"))
-    }
-    if (is.numeric(x) || is.logical(x)) {
-        return(as.POSIXct(x, origin = "1970-01-01", tz = "UTC"))
-    }
-    value <- gsub("T", " ", trimws(as.character(x)), fixed = TRUE)
-    value <- sub("Z$", "+0000", value)
-    value <- sub("([+-][0-9]{2}):([0-9]{2})$", "\\1\\2", value)
-    offset <- !is.na(value) & grepl("[+-][0-9]{4}$", value)
-    date_only <- !is.na(value) & grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", value)
-    out <- as.POSIXct(value, format = "%Y-%m-%d %H:%M:%OS", tz = "UTC")
-    # Parse offsets separately so mixed offset/no-offset columns stay valid.
-    out[offset] <- as.POSIXct(
-        value[offset],
-        format = "%Y-%m-%d %H:%M:%OS%z",
-        tz = "UTC"
-    )
-    out[date_only] <- as.POSIXct(
-        value[date_only],
-        format = "%Y-%m-%d",
-        tz = "UTC"
-    )
-    out
-}
-# }}}
-
-# Normalize JSON rows back to data.table form and restore timestamp columns
-# needed by status age calculations and watch rendering.
-# shift_job__live_table {{{
-shift_job__live_table <- function(x) {
-    if (!length(x)) {
-        return(data.table::data.table())
-    }
-    out <- data.table::as.data.table(x)
-    time_columns <- intersect(
-        c(
-            "started_at",
-            "updated_at",
-            "completed_at",
-            "created_at",
-            "heartbeat_at",
-            "cancel_requested_at"
-        ),
-        names(out)
-    )
-    for (name in time_columns) {
-        data.table::set(
-            out,
-            j = name,
-            value = shift_job__live_time(out[[name]])
-        )
-    }
-    out
-}
-# }}}
-
-# Rebuild the same lightweight ShiftRun shape from a live sidecar when opening
-# the manifest fails specifically because the background worker owns its lock.
-# shift_job__live_run_get {{{
-shift_job__live_run_get <- function(run_id, store_path) {
-    path <- shift_job__live_path(store_path, run_id)
-    if (!file.exists(path)) {
-        return(NULL)
-    }
-    snapshot <- shift_job__decode_json(path, default = NULL)
-    if (
-        is.null(snapshot) || !identical(as.character(snapshot$run_id), run_id)
-    ) {
-        return(NULL)
-    }
-    row <- shift_job__live_table(snapshot$run)
-    if (!nrow(row)) {
-        return(NULL)
-    }
-    shift_job__build_run_handle(
-        store_path,
-        run_id,
-        row,
-        cases = shift_job__live_table(snapshot$cases),
-        events = shift_job__live_table(snapshot$events),
-        jobs = shift_job__live_table(snapshot$jobs),
-        steps = shift_job__live_table(snapshot$steps),
-        extra_meta = list(
-            outputs = shift_job__live_table(snapshot$outputs),
-            ui_state = shift_stage__coalesce(snapshot$ui_state, list()),
-            live = TRUE
-        )
-    )
-}
-# }}}
-
-# Decide whether an atomic live snapshot is safe to serve without opening
-# DuckDB. Dead PIDs and launch attempts older than the grace period fall back
-# to manifest reconciliation so stale runs still become failed.
-# shift_job__live_process_is_active {{{
-shift_job__live_process_is_active <- function(run, startup_grace = 60) {
-    if (!S7::S7_inherits(run, ShiftRun)) {
-        return(FALSE)
-    }
-    status <- shift_status(run, refresh = FALSE)
-    if (!status %in% STATE_ACTIVE_STATUSES) {
-        return(FALSE)
-    }
-    jobs <- data.table::as.data.table(run@meta$jobs)
-    if (!nrow(jobs)) {
-        return(FALSE)
-    }
-    job <- jobs[which.max(jobs[["attempt"]])]
-    if (!identical(job$mode[[1L]], "process")) {
-        return(FALSE)
-    }
-    pid <- suppressWarnings(as.integer(job$pid[[1L]]))
-    if (!is.na(pid)) {
-        return(state__pid_alive(pid))
-    }
-    age <- as.numeric(difftime(
-        Sys.time(),
-        job$created_at[[1L]],
-        units = "secs"
-    ))
-    is.finite(age) && age <= startup_grace
-}
-# }}}
-
-# Persist a cooperative cancellation request outside DuckDB so a watcher can
-# signal a worker even while the manifest is exclusively locked.
-# shift_job__cancel_request_write {{{
-shift_job__cancel_request_write <- function(
-    store_path,
-    run_id,
-    job_id,
-    force = FALSE
-) {
-    state__write_json_atomic(
-        list(
-            run_id = run_id,
-            job_id = job_id,
-            force = force,
-            requested_at = format(
-                state__now_utc(),
-                "%Y-%m-%dT%H:%M:%OSZ",
-                tz = "UTC"
-            )
-        ),
-        shift_job__live_path(store_path, run_id, suffix = "cancel.json"),
-        auto_unbox = TRUE,
-        null = "null"
-    )
-}
-# }}}
-
-# Reflect cancellation in the lock-free snapshot immediately; the worker will
-# subsequently persist the authoritative terminal state in DuckDB.
-# shift_job__live_cancel_mark {{{
-shift_job__live_cancel_mark <- function(store_path, run_id, job_id, status) {
-    path <- shift_job__live_path(store_path, run_id)
-    snapshot <- shift_job__decode_json(path, default = NULL)
-    if (is.null(snapshot)) {
-        return(NULL)
-    }
-    snapshot$run$status[[1L]] <- status
-    snapshot$run$last_error[[1L]] <- "Cancellation requested by user."
-    if (length(snapshot$ui_state)) {
-        snapshot$ui_state$status <- status
-    }
-    now_iso <- format(store__now(), "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC")
-    if (!is.null(snapshot$jobs) && nrow(snapshot$jobs)) {
-        hit <- which(snapshot$jobs$job_id %in% job_id)
-        if (length(hit)) {
-            snapshot$jobs$status[hit] <- status
-            snapshot$jobs$last_error[hit] <- "Cancellation requested by user."
-            snapshot$jobs$cancel_requested_at[hit] <- now_iso
-        }
-    }
-    snapshot$written_at <- now_iso
-    shift_job__write_live_json(snapshot, path)
-    shift_job__live_run_get(run_id, store_path)
-}
-# }}}
-
-# Read only cancellation requests for the current attempt; stale markers from
-# a previous attempt cannot cancel a resumed job.
-# shift_job__cancel_request_exists {{{
-shift_job__cancel_request_exists <- function(store_path, run_id, job_id) {
-    path <- shift_job__live_path(store_path, run_id, suffix = "cancel.json")
-    if (!file.exists(path)) {
-        return(FALSE)
-    }
-    request <- shift_job__decode_json(path, default = NULL)
-    !is.null(request) &&
-        identical(as.character(request$job_id), as.character(job_id))
-}
-# }}}
-
-# Update a validated record in place, quoting identifiers and scalar values
-# through DuckDB so timestamps, missing values and strings retain their types.
-# shift_job__update_row {{{
-shift_job__update_row <- function(store, table, key, row, fields) {
-    conn <- morpher__private_store(store)$conn
-    values <- vapply(
-        fields,
-        function(field) ddb_literal(conn, row[[field]]),
-        character(1L)
-    )
-    sql <- sprintf(
-        "UPDATE %s SET %s WHERE %s = %s",
-        ddb_ident(conn, table),
-        paste(
-            paste(ddb_ident(conn, fields), values, sep = " = "),
-            collapse = ", "
-        ),
-        ddb_ident(conn, key),
-        ddb_literal(conn, row[[key]])
-    )
-    ddb_exec(conn, sql)
-    invisible(row)
 }
 # }}}
 

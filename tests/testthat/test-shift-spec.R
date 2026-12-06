@@ -656,7 +656,8 @@ test_that("shift_epw_future() completes an explicit historical reference run", {
     expect_true(all(vapply(
         run_tables,
         function(table) {
-            nrow(morpher__private_store(shift_inspect__store(run))$read_table(
+            nrow(store__read_table(
+                shift_inspect__store(run),
                 table
             )) >=
                 1L
@@ -755,6 +756,20 @@ test_that("shift_epw_future() resumes referenced scenarios after an export inter
     expect_equal(shift_status(resumed), "completed")
     expect_equal(calls$file_calls, file_calls_before_resume)
     expect_equal(nrow(shift_outputs(resumed)), 2L)
+})
+
+test_that("shift_climate__derive_hurs_climate() skips workflows with pre_morph_hurs disabled", {
+    climate <- shift_stage__new(
+        ShiftClimate,
+        "climate",
+        ids = list(plan_id = "plan-hourly-skip")
+    )
+    hourly_recipe <- transform__recipe(hourly_transform("kernel_qdm"))
+    expect_false(weather_method__capability(hourly_recipe, "pre_morph_hurs"))
+    expect_identical(
+        shift_climate__derive_hurs_climate(climate, hourly_recipe),
+        climate
+    )
 })
 
 # vim: fdm=marker :

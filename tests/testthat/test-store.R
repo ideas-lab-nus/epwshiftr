@@ -4099,7 +4099,7 @@ test_that("store__*, query_result__*, and query__* internal accessors seal priv(
     rows <- data.frame(
         key = c("k1", "k2"),
         value = c("v1", "v2"),
-        updated_at = store__now(),
+        updated_at = state__now_utc(),
         stringsAsFactors = FALSE
     )
     store__append_rows(store, "store_meta", rows)
@@ -4111,7 +4111,7 @@ test_that("store__*, query_result__*, and query__* internal accessors seal priv(
             data.frame(
                 key = "k3",
                 value = "v3",
-                updated_at = store__now(),
+                updated_at = state__now_utc(),
                 stringsAsFactors = FALSE
             )
         ),
@@ -4126,7 +4126,7 @@ test_that("store__*, query_result__*, and query__* internal accessors seal priv(
         data.frame(
             key = "k1",
             value = "v1-updated",
-            updated_at = store__now(),
+            updated_at = state__now_utc(),
             stringsAsFactors = FALSE
         ),
         "key"
@@ -4140,23 +4140,7 @@ test_that("store__*, query_result__*, and query__* internal accessors seal priv(
         c("k2", "k3") %in% store__read_table(store, "store_meta")$key
     ))
 
-    iface <- store__interface(store)
-    expect_true(is.list(iface))
-    expect_true(all(
-        c(
-            "conn",
-            "check_open",
-            "with_store_lock",
-            "read_table",
-            "replace_rows",
-            "append_rows",
-            "append_new_rows",
-            "delete_by_key",
-            "write_extract_partitions"
-        ) %in%
-            names(iface)
-    ))
-    expect_identical(iface$with_store_lock("ok"), "ok")
+    expect_identical(store__with_store_lock(store, "ok"), "ok")
 
     paths <- epwshiftr_cli_downloader_paths(store)
     expect_identical(paths, store__download_paths(store))
@@ -4171,7 +4155,7 @@ test_that("store__*, query_result__*, and query__* internal accessors seal priv(
 
     store$close()
     expect_error(store__conn(store), "closed")
-    expect_error(store__interface(store), "closed")
+    expect_error(store__check_open(store), "closed")
 
     files <- store_test__result("File", store_test__file_docs())
     expect_identical(query_result__result_type(files), "File")
@@ -4225,9 +4209,9 @@ test_that("store_catalog subset_* schema and transaction helpers are centralized
         "subset_"
     )))
 
-    conn <- store_catalog__init_subset_schema(store)
+    conn <- subset_store__init_schema(store)
     expected_subset <- c(
-        names(store_catalog__subset_definitions()),
+        names(subset_store__definitions()),
         "subset_invalid_blocks"
     )
     expect_true(all(expected_subset %in% ddb_list_tables(conn)))
@@ -4236,12 +4220,12 @@ test_that("store_catalog subset_* schema and transaction helpers are centralized
         1L
     )
     # Idempotent re-initialization succeeds.
-    expect_no_error(store_catalog__init_subset_schema(store))
+    expect_no_error(subset_store__init_schema(store))
 
     # Unsupported schema version closes the store and errors cleanly.
     ddb_exec(conn, "UPDATE subset_schema SET version = 2")
     expect_error(
-        store_catalog__init_subset_schema(store),
+        subset_store__init_schema(store),
         "Unsupported raw subset manifest schema"
     )
     expect_false(store$is_open)
@@ -4254,7 +4238,7 @@ test_that("store_catalog subset_* schema and transaction helpers are centralized
         "CREATE TABLE subset_schema (version INTEGER); INSERT INTO subset_schema VALUES (99)"
     )
     expect_error(
-        store_catalog__init_subset_schema(store_bad),
+        subset_store__init_schema(store_bad),
         "Unsupported raw subset manifest schema"
     )
     expect_false(store_bad$is_open)
@@ -4268,18 +4252,18 @@ test_that("store_catalog subset_* schema and transaction helpers are centralized
     # Standalone raw DuckDB connection supports ensure_subset_table and tx helpers.
     mem <- ddb_connect(":memory:")
     on.exit(ddb_disconnect(mem), add = TRUE)
-    store_catalog__ensure_subset_table(mem, "subset_verified_replicas")
+    subset_store__ensure_table(mem, "subset_verified_replicas")
     expect_true("subset_verified_replicas" %in% ddb_list_tables(mem))
-    store_catalog__ensure_subset_table(mem, "subset_invalid_blocks")
+    subset_store__ensure_table(mem, "subset_invalid_blocks")
     expect_true(all(
         c("subset_blocks", "subset_invalid_blocks") %in% ddb_list_tables(mem)
     ))
     expect_error(
-        store_catalog__ensure_subset_table(mem, "subset_nonexistent"),
+        subset_store__ensure_table(mem, "subset_nonexistent"),
         "Unknown subset catalog table"
     )
 
-    store_catalog__ensure_subset_table(mem, "subset_jobs")
+    subset_store__ensure_table(mem, "subset_jobs")
     expect_error(
         store_catalog__with_tx(mem, {
             ddb_append_table(
@@ -4300,7 +4284,7 @@ test_that("store_catalog subset_* schema and transaction helpers are centralized
         "abort tx"
     )
     expect_identical(
-        nrow(store_catalog__subset_read_table(mem, "subset_jobs")),
+        nrow(subset_store__read_table(mem, "subset_jobs")),
         0L
     )
 
@@ -4322,7 +4306,7 @@ test_that("store_catalog subset_* schema and transaction helpers are centralized
         ))
     )
     expect_identical(
-        store_catalog__subset_source_rows(mem, "subset_jobs", "src-1")$status,
+        subset_store__read_source_rows(mem, "subset_jobs", "src-1")$status,
         "done"
     )
 
@@ -4345,12 +4329,12 @@ test_that("store_catalog subset_* schema and transaction helpers are centralized
         )
     )
     store_catalog__delete_in(mem, "subset_jobs", "source_key", del_keys)
-    remaining <- store_catalog__subset_read_table(mem, "subset_jobs")
+    remaining <- subset_store__read_table(mem, "subset_jobs")
     expect_identical(sort(remaining$source_key), sort(keep_keys))
 
     # duckdb_error inside store_catalog__replace_rows_tx with store closes store.
     store2 <- store_test__new()
-    store_catalog__init_subset_schema(store2)
+    subset_store__init_schema(store2)
     local({
         local_mocked_bindings(
             ddb_append_table = function(...) {
@@ -4386,7 +4370,7 @@ test_that("store_catalog subset_* schema and transaction helpers are centralized
     # Real DuckDB Catalog Error inside replace_rows_tx closes store and rolls back atomically.
     dir_cat <- withr::local_tempdir()
     store_cat <- store_test__new(dir = dir_cat)
-    store_catalog__init_subset_schema(store_cat)
+    subset_store__init_schema(store_cat)
     ddb_append_table(
         store__conn(store_cat),
         "subset_jobs",
@@ -4432,7 +4416,7 @@ test_that("store_catalog subset_* schema and transaction helpers are centralized
     expect_false(store_cat$is_open)
     store_cat_reopen <- store_test__new(dir = dir_cat)
     expect_identical(
-        store_catalog__subset_read_table(
+        subset_store__read_table(
             store__conn(store_cat_reopen),
             "subset_jobs"
         )$source_key,
@@ -4443,7 +4427,7 @@ test_that("store_catalog subset_* schema and transaction helpers are centralized
     # TransactionContext Error, rolls back atomically, and closes store.
     dir_pk <- withr::local_tempdir()
     store_pk <- store_test__new(dir = dir_pk)
-    store_catalog__init_subset_schema(store_pk)
+    subset_store__init_schema(store_pk)
     ddb_append_table(
         store__conn(store_pk),
         "subset_controls",
@@ -4493,14 +4477,14 @@ test_that("store_catalog subset_* schema and transaction helpers are centralized
     expect_false(store_pk$is_open)
     store_pk_reopen <- store_test__new(dir = dir_pk)
     expect_identical(
-        nrow(store_catalog__subset_read_table(
+        nrow(subset_store__read_table(
             store__conn(store_pk_reopen),
             "subset_jobs"
         )),
         0L
     )
     expect_identical(
-        store_catalog__subset_read_table(
+        subset_store__read_table(
             store__conn(store_pk_reopen),
             "subset_controls"
         )$source_key,
@@ -4509,7 +4493,7 @@ test_that("store_catalog subset_* schema and transaction helpers are centralized
 
     # Ordinary non-DuckDB R validation errors roll back without closing store.
     store_r <- store_test__new()
-    store_catalog__init_subset_schema(store_r)
+    subset_store__init_schema(store_r)
     ddb_append_table(
         store__conn(store_r),
         "subset_jobs",
@@ -4538,7 +4522,7 @@ test_that("store_catalog subset_* schema and transaction helpers are centralized
     )
     expect_true(store_r$is_open)
     expect_identical(
-        store_catalog__subset_read_table(
+        subset_store__read_table(
             store__conn(store_r),
             "subset_jobs"
         )$source_key,
@@ -4880,7 +4864,7 @@ test_that("EsgStore catalog ranking preserves catalog data_node when URL host di
 
 # EsgStore$resume_subset {{{
 test_that("EsgStore$resume_subset validates empty stores and resumes persisted runs", {
-    expect_true("subset_runs" %in% names(store_catalog__subset_definitions()))
+    expect_true("subset_runs" %in% names(subset_store__definitions()))
 
     empty_store <- store_test__new()
     expect_error(
@@ -4964,7 +4948,8 @@ test_that("store matching, decoration, update diffing, and chunked deletes handl
         0L
     )
 
-    # >2000L delete_by_key chunking
+    # >2000L store_catalog__delete_in chunking via EsgStore (and private$delete_by_key removed)
+    expect_null(priv(s)$delete_by_key)
     conn <- priv(s)$conn
     n <- 2205L
     ids <- sprintf("dk-%04d", seq_len(n))
@@ -4990,10 +4975,152 @@ test_that("store matching, decoration, update diffing, and chunked deletes handl
         stringsAsFactors = FALSE
     )
     priv(s)$append_rows("file_catalog", df)
-    priv(s)$delete_by_key("file_catalog", "file_key", ids)
+    # Chunked read_where (>2000 keys) accepts both EsgStore and conn
+    all_hit <- store_catalog__read_where(
+        s,
+        "file_catalog",
+        list(file_key = ids, query_id = "q-del")
+    )
+    expect_identical(nrow(all_hit), n)
+    store_catalog__delete_in(s, "file_catalog", "file_key", ids)
     expect_identical(
         nrow(ddb_query(conn, "SELECT file_key FROM file_catalog")),
         0L
+    )
+})
+# }}}
+
+# Keyed DuckDB pushdown & Subset Schema Repository {{{
+test_that("store_catalog keyed helpers accept EsgStore or conn and push filters into DuckDB", {
+    s <- EsgStore$new(withr::local_tempdir())
+    on.exit(s$close(), add = TRUE)
+    conn <- store__conn(s)
+
+    s$set_meta("k_one", "v_one")
+    s$set_meta("k_two", "v_two")
+
+    # Both EsgStore and raw conn work across read_in, read_where, delete_in, replace_rows_tx
+    expect_identical(
+        store_catalog__read_where(s, "store_meta", list(key = "k_one"))$value,
+        "v_one"
+    )
+    expect_identical(
+        store_catalog__read_where(
+            conn,
+            "store_meta",
+            "key = 'k_two'"
+        )$value,
+        "v_two"
+    )
+    expect_identical(
+        nrow(store_catalog__read_where(
+            s,
+            "store_meta",
+            list(key = character())
+        )),
+        0L
+    )
+    expect_true(all(
+        c("key", "value", "updated_at") %in%
+            names(store_catalog__read_where(
+                s,
+                "store_meta",
+                list(key = character())
+            ))
+    ))
+
+    # replace_rows_tx accepts EsgStore directly
+    store_catalog__replace_rows_tx(
+        s,
+        list(list(
+            table = "store_meta",
+            column = "key",
+            keys = "k_one",
+            rows = data.frame(
+                key = "k_one",
+                value = "v_updated",
+                updated_at = state__now_utc(),
+                stringsAsFactors = FALSE
+            )
+        ))
+    )
+    expect_identical(s$get_meta("k_one"), "v_updated")
+
+    # Verify get_meta() and catalog_download_plan() avoid full-table ddb_read_table scans
+    full_scans <- character()
+    orig_read_table <- ddb_read_table
+    testthat::local_mocked_bindings(ddb_read_table = function(conn, table) {
+        full_scans <<- c(full_scans, table)
+        orig_read_table(conn, table)
+    })
+    expect_identical(s$get_meta("k_one"), "v_updated")
+    expect_identical(
+        nrow(priv(s)$catalog_download_plan(query_id = "q-none")),
+        0L
+    )
+    expect_identical(full_scans, character())
+
+    # Single Subset Schema Repository drives definitions and import key registry
+    reg <- subset_store__schema_registry()
+    expect_true(all(
+        c(
+            "subset_content",
+            "subset_directory",
+            "subset_demands",
+            "subset_controls",
+            "subset_metadata",
+            "subset_jobs",
+            "subset_blocks",
+            "subset_attempts",
+            "subset_links",
+            "subset_candidates",
+            "subset_neighborhoods",
+            "subset_verified_replicas",
+            "subset_runs",
+            "subset_schema"
+        ) %in%
+            names(reg)
+    ))
+    import_keys <- subset_store__import_table_keys()
+    expect_identical(
+        names(import_keys),
+        c(
+            "subset_content",
+            "subset_candidates",
+            "subset_metadata",
+            "subset_blocks",
+            "subset_demands",
+            "subset_neighborhoods",
+            "subset_links",
+            "subset_attempts",
+            "subset_jobs"
+        )
+    )
+    expect_identical(import_keys$subset_links, c("request_id", "source_key"))
+    expect_identical(import_keys$subset_blocks, "block_id")
+    expect_setequal(
+        subset_store__import_required_tables(),
+        c(
+            "subset_content",
+            "subset_blocks",
+            "subset_demands",
+            "subset_neighborhoods"
+        )
+    )
+})
+# }}}
+
+# store_catalog__delete_in validates closed stores even on empty values {{{
+test_that("store_catalog__delete_in still errors on a closed EsgStore when values is empty", {
+    s <- store_test__new()
+    s$close()
+    expect_error(
+        store_catalog__delete_in(s, "file_catalog", "file_key", character()),
+        "closed"
+    )
+    expect_error(
+        store__delete_by_key(s, "file_catalog", "file_key", NA_character_),
+        "closed"
     )
 })
 # }}}

@@ -48,24 +48,11 @@ epw_morph_variables <- function(
         if (!isTRUE(include_optional)) {
             return(required)
         }
-        optional <- unique(unlist(
-            c(
-                rules[required == TRUE & !derived, optional_variables],
-                rules[required == FALSE & !derived, required_variables]
-            ),
-            use.names = FALSE
-        ))
-        if (
-            identical(level$backend, "original_morphing") ||
-                identical(level$backend, "original_morphing_absolute")
-        ) {
-            if (identical(level$options$snow_depth, "off")) {
-                optional <- setdiff(optional, "snd")
-            }
-            if (identical(level$options$precipitation, "off")) {
-                optional <- setdiff(optional, "pr")
-            }
-        }
+        optional <- weather_method__filter_optional_variables(
+            level$backend,
+            morpher__rules_optional_variables(rules),
+            level$options
+        )
         return(unique(c(required, optional)))
     }
     if (inherits(level, "EpwMorphBackend")) {
@@ -73,14 +60,7 @@ epw_morph_variables <- function(
         if (!isTRUE(include_optional)) {
             return(required)
         }
-        rules <- level$rules()
-        optional <- unique(unlist(
-            c(
-                rules[required == TRUE & !derived, optional_variables],
-                rules[required == FALSE & !derived, required_variables]
-            ),
-            use.names = FALSE
-        ))
+        optional <- morpher__rules_optional_variables(level$rules())
         return(unique(c(required, optional)))
     }
     if (
@@ -118,52 +98,19 @@ epw_morph_variables <- function(
 # morpher__variable_requirements {{{
 morpher__variable_requirements <- function(recipe) {
     canonical <- epw_morph_variables(recipe)
-    requirements <- stats::setNames(
-        lapply(canonical, function(variable) list(variable)),
-        canonical
+    if (!inherits(recipe, "epw_morph_recipe")) {
+        return(stats::setNames(
+            lapply(canonical, function(variable) list(variable)),
+            canonical
+        ))
+    }
+    weather_method__variable_requirements(
+        backend = recipe$backend,
+        canonical = canonical,
+        profile = recipe$profile,
+        methods = recipe$methods,
+        options = recipe$options
     )
-    if (
-        inherits(recipe, "epw_morph_recipe") &&
-            recipe$backend %in%
-                c("original_morphing", "original_morphing_absolute") &&
-            "hurs" %in% canonical
-    ) {
-        source <- recipe$options$humidity_source
-        rh_method <- recipe$methods[["rh"]]
-        # A non-shift RH override requires the original HURS path. Otherwise,
-        # enhanced auto mode prefers a complete HUSS state without mixing
-        # humidity sources between future and reference periods.
-        if (identical(source, "auto") && !identical(rh_method, "shift")) {
-            source <- "hurs"
-        }
-        requirements[["hurs"]] <- if (identical(recipe$profile, "legacy")) {
-            list("hurs", c("huss", "tas", "ps"))
-        } else if (identical(source, "huss")) {
-            list(c("huss", "tas", "ps"))
-        } else if (identical(source, "hurs")) {
-            list("hurs")
-        } else {
-            list(c("huss", "tas", "ps"), "hurs")
-        }
-    }
-    if (
-        inherits(recipe, "epw_morph_recipe") &&
-            recipe$backend %in%
-                c("original_morphing", "original_morphing_absolute") &&
-            identical(recipe$options$snow_depth, "required")
-    ) {
-        requirements[["snd"]] <- list("snd")
-    }
-    if (
-        inherits(recipe, "epw_morph_recipe") &&
-            identical(recipe$backend, "hourly_kernel_qdm")
-    ) {
-        # The statistical method exposes canonical HURS and scalar wind, while
-        # the model adapter reconstructs them from the published raw inputs.
-        requirements[["hurs"]] <- list(c("huss", "tas", "ps"))
-        requirements[["sfcWind"]] <- list(c("uas", "vas"))
-    }
-    requirements
 }
 # }}}
 
@@ -178,34 +125,17 @@ morpher__input_variables <- function(recipe) {
         recursive = TRUE,
         use.names = FALSE
     ))
-    if (
-        inherits(recipe, "epw_morph_recipe") &&
-            identical(recipe$backend, "hourly_kernel_qdm")
-    ) {
-        # Daily extrema are optional interpolation anchors and therefore do
-        # not belong to the backend's required-variable alternatives.
-        return(unique(c(required_inputs, HOURLY_WEATHER_EXTREMA_VARIABLES)))
-    }
     optional <- epw_morph_variables(recipe, include_optional = TRUE)
-    if (
-        inherits(recipe, "epw_morph_recipe") &&
-            recipe$backend %in%
-                c("original_morphing", "original_morphing_absolute")
-    ) {
-        if (!recipe$methods[["tdb"]] %in% c("auto", "combined")) {
-            optional <- setdiff(optional, c("tasmax", "tasmin"))
-        }
-        if (!recipe$methods[["rh"]] %in% "combined") {
-            optional <- setdiff(optional, c("hursmax", "hursmin"))
-        }
-        if (identical(recipe$options$snow_depth, "off")) {
-            optional <- setdiff(optional, "snd")
-        }
-        if (identical(recipe$options$precipitation, "off")) {
-            optional <- setdiff(optional, "pr")
-        }
+    if (!inherits(recipe, "epw_morph_recipe")) {
+        return(unique(c(required_inputs, optional)))
     }
-    unique(c(required_inputs, optional))
+    weather_method__input_variables(
+        backend = recipe$backend,
+        required_inputs = required_inputs,
+        optional = optional,
+        methods = recipe$methods,
+        options = recipe$options
+    )
 }
 # }}}
 
@@ -225,40 +155,92 @@ morpher__requirement_match <- function(available, alternatives) {
 }
 # }}}
 
-# Option resolvers for non-Belcher built-in backends. Closures defer symbol
-# lookup until runtime so backend files can be collated after this file.
-EPW_MORPH_BACKEND_OPTION_RESOLVERS <- c(
-    list(
-        daily_temperature = function(options) {
-            daily__temperature_backend_options(options)
-        },
-        daily_temperature_btws = function(options) {
-            daily__temperature_backend_options(options)
-        },
-        bws_btws_monthly = function(options) {
-            bws_btws__options(options)
-        },
-        ek_daily_temperature = function(options) {
-            ek__daily_temperature_options(options)
-        },
-        quantile_mapping_morphing = function(options) {
-            quantile_mapping_morphing__temperature_options(options)
-        },
-        sobie_curry_daily = function(options) {
-            sobie__backend_options(options)
-        },
-        hourly_kernel_qdm = function(options) {
-            hourly_kqdm__options(options)
+# Build one internal executable recipe in a single pass from an already-resolved
+# recipe specification or ad hoc backend identifier, delegating profile, option,
+# method, and rule resolution to the unified method-descriptor module.
+# morpher__build_recipe {{{
+morpher__build_recipe <- function(
+    name,
+    backend = NULL,
+    methods = NULL,
+    profile = NULL,
+    options = NULL,
+    resolved = NULL,
+    options_validated = FALSE
+) {
+    recipe_spec <- NULL
+    recipe_version <- NULL
+    policy <- NULL
+    if (is.null(resolved)) {
+        if (is.null(backend)) {
+            backend <- name
         }
-    ),
-    stats::setNames(
-        rep(
-            list(function(options) daily_adjustment__options(options)),
-            length(DAILY_ADJUSTMENT_BACKENDS)
-        ),
-        unname(DAILY_ADJUSTMENT_BACKENDS)
+    } else {
+        recipe_spec <- resolved$spec@name
+        recipe_version <- resolved$spec@version
+        policy <- resolved$policy
+        if (is.null(backend)) {
+            backend <- resolved$spec@backend
+        } else if (!identical(tolower(backend), resolved$spec@backend)) {
+            cli::cli_abort(
+                "Registered recipe {.val {name}} uses backend {.val {resolved$spec@backend}}, not {.val {tolower(backend)}}."
+            )
+        }
+        if (
+            !is.null(profile) &&
+                !identical(tolower(profile), resolved$profile)
+        ) {
+            cli::cli_abort(
+                "Recipe policy {.val {policy}} requires backend profile {.val {resolved$profile}}."
+            )
+        }
+        profile <- resolved$profile
+    }
+
+    backend <- tolower(backend)
+    backend_spec <- epw_morph_backend(backend)
+    profile <- weather_method__resolve_profile(backend, profile)
+    methods <- weather_method__resolve_profile_methods(
+        backend_spec,
+        profile,
+        methods
     )
-)
+    if (!isTRUE(options_validated)) {
+        options <- weather_method__resolve_options(backend, profile, options)
+    }
+
+    methods <- morpher__recipe_methods(methods, backend_spec)
+    rules <- morpher__apply_rule_methods(backend_spec$rules(), methods)
+    rules <- weather_method__resolve_rules(backend, rules, methods, options)
+
+    components <- if (!is.null(resolved)) {
+        resolved$spec@components
+    } else {
+        pipeline <- backend_spec$component_pipeline()
+        if (is.null(pipeline)) {
+            NULL
+        } else {
+            pipeline__records(pipeline)
+        }
+    }
+
+    structure(
+        list(
+            name = name,
+            backend = backend,
+            profile = profile,
+            options = options,
+            methods = methods,
+            rules = rules,
+            recipe_spec = recipe_spec,
+            recipe_version = recipe_version,
+            policy = policy,
+            components = components
+        ),
+        class = "epw_morph_recipe"
+    )
+}
+# }}}
 
 # Construct the internal executable recipe selected by a public transform.
 #' @noRd
@@ -297,12 +279,7 @@ epw_morph_recipe <- function(
             "Unknown registered future-weather recipe specification: {.val {spec_name}}."
         )
     }
-    recipe_spec <- NULL
-    recipe_version <- NULL
     if (is.null(resolved)) {
-        if (is.null(backend)) {
-            backend <- name
-        }
         if (!is.null(policy)) {
             cli::cli_abort(
                 "Execution {.arg policy} is available only for a registered future-weather recipe."
@@ -313,139 +290,15 @@ epw_morph_recipe <- function(
                 "Recipe definition {.arg version} is available only for a registered future-weather recipe."
             )
         }
-        policy <- NULL
-    } else {
-        recipe_spec <- resolved$spec@name
-        recipe_version <- resolved$spec@version
-        policy <- resolved$policy
-        if (is.null(backend)) {
-            backend <- resolved$spec@backend
-        } else if (!identical(tolower(backend), resolved$spec@backend)) {
-            cli::cli_abort(
-                "Registered recipe {.val {name}} uses backend {.val {resolved$spec@backend}}, not {.val {tolower(backend)}}."
-            )
-        }
-        if (
-            !is.null(profile) &&
-                !identical(tolower(profile), resolved$profile)
-        ) {
-            cli::cli_abort(
-                "Recipe policy {.val {policy}} requires backend profile {.val {resolved$profile}}."
-            )
-        }
-        profile <- resolved$profile
     }
 
-    backend <- tolower(backend)
-    backend_spec <- epw_morph_backend(backend)
-
-    is_belcher <- backend %in%
-        c("original_morphing", "original_morphing_absolute")
-    is_hourly_kernel_qdm <- identical(backend, "hourly_kernel_qdm")
-    if (is_belcher) {
-        if (is.null(profile)) {
-            profile <- "enhanced"
-        }
-        checkmate::assert_choice(profile, EPW_MORPH_ORIGINAL_PROFILES)
-        profile <- tolower(profile)
-        base_methods <- original_morphing__profile_methods(
-            backend_spec,
-            profile
-        )
-        if (!is.null(methods)) {
-            checkmate::assert_character(
-                methods,
-                any.missing = FALSE,
-                names = "named"
-            )
-            methods <- unlist(
-                utils::modifyList(as.list(base_methods), as.list(methods)),
-                use.names = TRUE
-            )
-        } else {
-            methods <- base_methods
-        }
-        options <- original_morphing__resolve_options(profile, options)
-    } else {
-        if (!is.null(profile) && !identical(profile, "default")) {
-            cli::cli_abort(
-                "EPW morphing backend {.val {backend}} only supports {.val default} profile metadata."
-            )
-        }
-        profile <- "default"
-        resolver <- EPW_MORPH_BACKEND_OPTION_RESOLVERS[[backend]]
-        if (!is.null(resolver)) {
-            options <- resolver(options)
-        } else if (is.null(options)) {
-            options <- list()
-        } else if (!is.list(options)) {
-            cli::cli_abort("Custom backend `options` must be a named list.")
-        }
-    }
-
-    methods <- morpher__recipe_methods(methods, backend_spec)
-    rules <- backend_spec$rules_with_methods(methods)
-    if (is_hourly_kernel_qdm && isTRUE(options$include_longwave)) {
-        # Make longwave a required extracted and corrected field when enabled.
-        longwave <- data.table::copy(rules[which(rules$variable_id == "rsds")])
-        data.table::set(longwave, j = "step", value = "sky_ir")
-        data.table::set(longwave, j = "variable_id", value = "rlds")
-        data.table::set(
-            longwave,
-            j = "epw_field",
-            value = "horizontal_infrared_radiation_intensity_from_sky"
-        )
-        data.table::set(
-            longwave,
-            j = "required_variables",
-            value = list("rlds")
-        )
-        rules <- data.table::rbindlist(list(rules, longwave), fill = TRUE)
-    }
-    if (is_belcher && identical(methods[["tdb"]], "combined")) {
-        # The published Belcher temperature equation requires all three
-        # monthly change factors. Promote the extrema from opportunistic
-        # inputs to the executable recipe contract when combined morphing is
-        # selected, so discovery and coverage checks cannot silently fall
-        # back to a mean-only shift.
-        rules[
-            step == "tdb",
-            `:=`(
-                required_variables = list(c("tas", "tasmax", "tasmin")),
-                optional_variables = list(character())
-            )
-        ]
-    }
-    pipeline <- backend_spec$component_pipeline()
-    if (is_belcher && identical(options$snow_depth, "required")) {
-        rules[step == "snow_depth", required := TRUE]
-    }
-    if (is_belcher && identical(options$precipitation, "off")) {
-        # Disabled precipitation remains an inherited EPW field and must not
-        # enter discovery, coverage, baseline, or factor requirements.
-        rules[step == "precip", required := FALSE]
-    }
-
-    structure(
-        list(
-            name = name,
-            backend = backend,
-            profile = profile,
-            options = options,
-            methods = methods,
-            rules = rules,
-            recipe_spec = recipe_spec,
-            recipe_version = recipe_version,
-            policy = policy,
-            components = if (!is.null(resolved)) {
-                resolved$spec@components
-            } else if (is.null(pipeline)) {
-                NULL
-            } else {
-                pipeline__records(pipeline)
-            }
-        ),
-        class = "epw_morph_recipe"
+    morpher__build_recipe(
+        name = name,
+        backend = backend,
+        methods = methods,
+        profile = profile,
+        options = options,
+        resolved = resolved
     )
 }
 # }}}
@@ -495,28 +348,31 @@ morpher__recipe_rules <- function(recipe) {
 # }}}
 
 # Return the source-timestep padding required around extraction windows when a
-# preprocessing component reconstructs bounded sub-daily values to hourly data.
+# method or preprocessing component reconstructs bounded sub-daily values to
+# hourly data.
 # morpher__recipe_time_padding_seconds {{{
 morpher__recipe_time_padding_seconds <- function(recipe) {
     if (!inherits(recipe, "epw_morph_recipe")) {
         cli::cli_abort("`recipe` must be created by {.fn epw_morph_recipe}.")
     }
     preprocess <- recipe$components$preprocess
+    needs_padding <- isTRUE(weather_method__capability(
+        recipe,
+        "subdaily_time_padding"
+    )) ||
+        (is.character(preprocess) &&
+            length(preprocess) == 1L &&
+            preprocess %in%
+                c(
+                    "hourly_weather_interpolation",
+                    "hourly_kernel_qdm_input_preparation"
+                ))
     frequency <- morpher__recipe_required_frequency(recipe)
     source_frequencies <- intersect(
         unique(unname(frequency)),
         names(TEMPORAL_SOURCE_STEPS)
     )
-    if (
-        !is.character(preprocess) ||
-            length(preprocess) != 1L ||
-            !preprocess %in%
-                c(
-                    "hourly_weather_interpolation",
-                    "hourly_kernel_qdm_input_preparation"
-                ) ||
-            !length(source_frequencies)
-    ) {
+    if (!needs_padding || !length(source_frequencies)) {
         return(0)
     }
     max(as.numeric(TEMPORAL_SOURCE_STEPS[source_frequencies])) +
@@ -551,13 +407,7 @@ morpher__recipe_spec <- function(recipe) {
         recipe$recipe_spec,
         version = recipe$recipe_version
     )
-    if (
-        identical(recipe$backend, "hourly_kernel_qdm") &&
-            isTRUE(recipe$options$include_longwave)
-    ) {
-        spec <- hourly_kqdm__longwave_spec(spec)
-    }
-    spec
+    weather_method__resolve_recipe_spec(spec, recipe$options)
 }
 # }}}
 
@@ -632,6 +482,24 @@ morpher__recipe_accepts_observed_reference <- function(recipe) {
 }
 # }}}
 
+# Return the scalar or variable-specific CMIP frequency contract directly from
+# one WeatherRecipeSpec without constructing an executable recipe.
+# morpher__recipe_spec_frequency {{{
+morpher__recipe_spec_frequency <- function(recipe_spec) {
+    variable_frequencies <- recipe__variable_frequencies(recipe_spec)
+    if (length(variable_frequencies)) {
+        return(variable_frequencies)
+    }
+    choices <- recipe__frequency_choices(recipe_spec)
+    if (length(choices) > 1L) {
+        cli::cli_abort(
+            "The current shift workflow requires one CMIP frequency; recipe choices are {.val {choices}}."
+        )
+    }
+    choices
+}
+# }}}
+
 # Return the component-declared scalar or variable-specific CMIP frequency
 # contract without duplicating it on the backend or staged workflow.
 # morpher__recipe_required_frequency {{{
@@ -641,22 +509,17 @@ morpher__recipe_required_frequency <- function(recipe) {
     }
     recipe_spec <- morpher__recipe_spec(recipe)
     if (!is.null(recipe_spec)) {
-        variable_frequencies <- recipe__variable_frequencies(recipe_spec)
-        if (length(variable_frequencies)) {
-            return(variable_frequencies)
-        }
-        choices <- recipe__frequency_choices(recipe_spec)
-    } else {
-        spec <- pipeline__from_records(recipe$components)
-        if (is.null(spec)) {
-            return(NULL)
-        }
-        variable_frequencies <- pipeline__variable_frequencies(spec)
-        if (length(variable_frequencies)) {
-            return(variable_frequencies)
-        }
-        choices <- pipeline__frequency_choices(spec)
+        return(morpher__recipe_spec_frequency(recipe_spec))
     }
+    spec <- pipeline__from_records(recipe$components)
+    if (is.null(spec)) {
+        return(NULL)
+    }
+    variable_frequencies <- pipeline__variable_frequencies(spec)
+    if (length(variable_frequencies)) {
+        return(variable_frequencies)
+    }
+    choices <- pipeline__frequency_choices(spec)
     if (length(choices) > 1L) {
         cli::cli_abort(
             "The current shift workflow requires one CMIP frequency; recipe choices are {.val {choices}}."
@@ -701,12 +564,15 @@ morpher__period_climate <- function(
 # }}}
 
 # Resolve the raw source contract separately from canonical output variables.
-# Hourly model humidity and wind are derived during input preparation, whereas
-# observed reference data already provide the canonical variables.
+# Workflows that derive model humidity and wind during input preparation check
+# raw model variables while keeping canonical variables for observed references.
 # morpher__preflight_variables {{{
 morpher__preflight_variables <- function(recipe, input_role) {
     if (
-        identical(recipe$backend, "hourly_kernel_qdm") &&
+        isTRUE(weather_method__capability(
+            recipe,
+            "preflight_raw_model_variables"
+        )) &&
             input_role != "observed_reference"
     ) {
         return(unique(unlist(

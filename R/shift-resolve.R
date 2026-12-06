@@ -32,15 +32,7 @@ shift_resolve__catalog_filter_mask <- function(catalog, criteria) {
 # Parse UTC timestamps vectorized first, falling back only for mixed formats.
 # shift_resolve__parse_utc {{{
 shift_resolve__parse_utc <- function(x) {
-    if (inherits(x, "POSIXt")) {
-        return(as.POSIXct(x, tz = "UTC"))
-    }
-    parsed <- suppressWarnings(as.POSIXct(x, tz = "UTC"))
-    retry <- which(is.na(parsed) & !is.na(x) & nzchar(as.character(x)))
-    for (i in retry) {
-        parsed[[i]] <- suppressWarnings(as.POSIXct(x[[i]], tz = "UTC"))
-    }
-    parsed
+    eligibility__parse_utc(x)
 }
 # }}}
 
@@ -49,25 +41,7 @@ shift_resolve__parse_utc <- function(x) {
 # older runs before File-level time enrichment was applied during collection.
 # shift_resolve__catalog_fill_time_ranges {{{
 shift_resolve__catalog_fill_time_ranges <- function(catalog) {
-    catalog <- data.table::as.data.table(data.table::copy(catalog))
-    if (!nrow(catalog)) {
-        return(catalog)
-    }
-    n <- nrow(catalog)
-    ranges <- query_result__fill_time_ranges(catalog, function() {
-        labels <- query_result__character_column(catalog, "title", n)
-        fallback <- query_result__character_column(catalog, "filename", n)
-        labels[is.na(labels) | !nzchar(labels)] <-
-            fallback[is.na(labels) | !nzchar(labels)]
-        fallback <- query_result__character_column(catalog, "esgf_id", n)
-        labels[is.na(labels) | !nzchar(labels)] <-
-            fallback[is.na(labels) | !nzchar(labels)]
-        labels
-    })
-    catalog[["datetime_start"]] <-
-        query_result__time_iso(ranges$datetime_start)
-    catalog[["datetime_end"]] <- query_result__time_iso(ranges$datetime_end)
-    catalog[]
+    eligibility__fill_time_ranges(catalog)
 }
 # }}}
 
@@ -75,56 +49,7 @@ shift_resolve__catalog_fill_time_ranges <- function(catalog) {
 # retracted, and deprecated records never satisfy a workflow case.
 # shift_resolve__catalog_current {{{
 shift_resolve__catalog_current <- function(catalog) {
-    catalog <- shift_resolve__catalog_fill_time_ranges(catalog)
-    identity <- c(
-        "source_id",
-        "experiment_id",
-        "variant_label",
-        "grid_label",
-        "frequency",
-        "table_id",
-        "variable_id",
-        "datetime_start",
-        "datetime_end"
-    )
-    for (name in setdiff(identity, names(catalog))) {
-        catalog[[name]] <- rep(NA_character_, nrow(catalog))
-    }
-    if ("latest" %in% names(catalog)) {
-        catalog <- catalog[is.na(latest) | as.logical(latest)]
-    }
-    if ("retracted" %in% names(catalog)) {
-        catalog <- catalog[is.na(retracted) | !as.logical(retracted)]
-    }
-    if ("deprecated" %in% names(catalog)) {
-        catalog <- catalog[is.na(deprecated) | !as.logical(deprecated)]
-    }
-    catalog[]
-}
-# }}}
-
-# Expand the declared file time ranges to a year set so gaps between files do
-# not pass a simple min/max coverage test.
-# shift_resolve__catalog_years {{{
-shift_resolve__catalog_years <- function(rows) {
-    if (!nrow(rows)) {
-        return(integer())
-    }
-    starts <- shift_resolve__parse_utc(rows$datetime_start)
-    stops <- shift_resolve__parse_utc(rows$datetime_end)
-    valid <- which(!is.na(starts) & !is.na(stops))
-    if (!length(valid)) {
-        return(integer())
-    }
-    from <- as.integer(format(starts[valid], "%Y", tz = "UTC"))
-    to <- as.integer(format(stops[valid], "%Y", tz = "UTC"))
-    lo <- pmin(from, to)
-    hi <- pmax(from, to)
-    years <- vector("list", length(valid))
-    for (i in seq_along(valid)) {
-        years[[i]] <- seq.int(lo[[i]], hi[[i]])
-    }
-    sort(unique(unlist(years, use.names = FALSE)))
+    eligibility__file_catalog(catalog)
 }
 # }}}
 
@@ -133,37 +58,7 @@ shift_resolve__catalog_years <- function(rows) {
 # columns whose one-row shape changes during jsonlite simplification.
 # shift_resolve__cmip6_partition_json {{{
 shift_resolve__cmip6_partition_json <- function(partitions) {
-    partitions <- data.table::as.data.table(data.table::copy(partitions))
-    columns <- c(
-        "variable_id",
-        "frequency",
-        "table_id",
-        "grid_label",
-        "required"
-    )
-    for (name in setdiff(columns, names(partitions))) {
-        partitions[[name]] <- if (identical(name, "required")) {
-            logical(nrow(partitions))
-        } else {
-            character(nrow(partitions))
-        }
-    }
-    partitions <- unique(partitions[, columns, with = FALSE])
-    if (nrow(partitions)) {
-        data.table::setorderv(
-            partitions,
-            c("frequency", "table_id", "grid_label", "variable_id")
-        )
-    }
-    # jsonlite marks its scalar result with class `json`; stripping that class
-    # keeps complete and empty candidate tables type-compatible in rbindlist().
-    as.character(jsonlite::toJSON(
-        as.data.frame(partitions),
-        dataframe = "rows",
-        auto_unbox = TRUE,
-        null = "null",
-        na = "null"
-    ))
+    eligibility__partition_json(partitions)
 }
 # }}}
 
@@ -171,58 +66,7 @@ shift_resolve__cmip6_partition_json <- function(partitions) {
 # same typed table used by fresh resolution.
 # shift_resolve__cmip6_partitions {{{
 shift_resolve__cmip6_partitions <- function(value) {
-    value <- as.character(value)
-    value <- value[!is.na(value) & nzchar(value)]
-    if (!length(value)) {
-        return(data.table::data.table(
-            variable_id = character(),
-            frequency = character(),
-            table_id = character(),
-            grid_label = character(),
-            required = logical()
-        ))
-    }
-    out <- jsonlite::fromJSON(value[[1L]], simplifyDataFrame = TRUE)
-    out <- data.table::as.data.table(out)
-    # Older persisted selections predate per-variable frequency partitions.
-    # Their missing frequency is filled from the selection row at read time.
-    if (!"frequency" %in% names(out)) {
-        out[["frequency"]] <- rep(NA_character_, nrow(out))
-    }
-    for (name in c("variable_id", "frequency", "table_id", "grid_label")) {
-        out[[name]] <- as.character(out[[name]])
-    }
-    out[["required"]] <- as.logical(out[["required"]])
-    out[]
-}
-# }}}
-
-# Return the File years for one exact input partition. NULL records an absent
-# partition, while an empty integer vector means File rows had no usable years.
-# shift_resolve__cmip6_input_years {{{
-shift_resolve__cmip6_input_years <- function(
-    catalog,
-    identity,
-    experiment,
-    variable,
-    frequency,
-    table,
-    grid
-) {
-    mask <- shift_resolve__catalog_filter_mask(
-        catalog,
-        list(
-            source_id = identity$source_id[[1L]],
-            variant_label = identity$variant_label[[1L]],
-            experiment_id = experiment,
-            variable_id = variable,
-            frequency = frequency,
-            table_id = table,
-            grid_label = grid
-        )
-    )
-    files <- catalog[mask]
-    if (nrow(files)) shift_resolve__catalog_years(files) else NULL
+    eligibility__partitions(value)
 }
 # }}}
 
@@ -239,67 +83,24 @@ shift_resolve__cmip6_input_complete <- function(
     grid,
     years
 ) {
-    covered <- shift_resolve__cmip6_input_years(
+    mask <- shift_resolve__catalog_filter_mask(
         catalog,
-        identity,
-        experiment,
-        variable,
-        frequency,
-        table,
-        grid
-    )
-    !is.null(covered) && !length(setdiff(years, covered))
-}
-# }}}
-
-# Keep the variable and exact missing years for each experiment in a required
-# alternative. The candidate is eligible only if every experiment has no gaps.
-# shift_resolve__cmip6_alternative_missing {{{
-shift_resolve__cmip6_alternative_missing <- function(
-    catalog,
-    identity,
-    experiments,
-    alternative,
-    frequency,
-    table,
-    grid,
-    years
-) {
-    lapply(experiments, function(experiment) {
-        gaps <- vapply(
-            alternative,
-            function(input) {
-                partition <- shift_resolve__cmip6_partition_id(
-                    frequency[[input]],
-                    table[[input]]
-                )
-                covered <- shift_resolve__cmip6_input_years(
-                    catalog,
-                    identity,
-                    experiment,
-                    input,
-                    frequency[[input]],
-                    table[[input]],
-                    grid[[partition]]
-                )
-                missing <- setdiff(years, covered)
-                if (length(missing)) {
-                    return(paste(
-                        input,
-                        "missing years",
-                        shift_print__format_years(missing)
-                    ))
-                }
-                if (is.null(covered)) {
-                    paste(input, "has no files")
-                } else {
-                    NA_character_
-                }
-            },
-            character(1L)
+        list(
+            source_id = identity$source_id[[1L]],
+            variant_label = identity$variant_label[[1L]],
+            experiment_id = experiment,
+            variable_id = variable,
+            frequency = frequency,
+            table_id = table,
+            grid_label = grid
         )
-        gaps[!is.na(gaps)]
-    })
+    )
+    files <- collapse::ss(catalog, collapse::whichv(mask, TRUE), check = FALSE)
+    if (!nrow(files)) {
+        return(FALSE)
+    }
+    indexed <- eligibility__file_year_index(files, years)
+    nrow(indexed) > 0L && isTRUE(indexed[["complete"]][[1L]])
 }
 # }}}
 
@@ -307,39 +108,7 @@ shift_resolve__cmip6_alternative_missing <- function(
 # explicit because CMIP6 can store point states and interval means in one table.
 # shift_resolve__cmip6_partition_id {{{
 shift_resolve__cmip6_partition_id <- function(frequency, table) {
-    paste(as.character(frequency), as.character(table), sep = "/")
-}
-# }}}
-
-# Return the sorted non-empty grid labels available for one identity and
-# frequency/table partition, optionally constrained to explicit user grids.
-# shift_resolve__partition_grids {{{
-shift_resolve__partition_grids <- function(
-    catalog,
-    identity,
-    frequency,
-    table_id,
-    grid = NULL,
-    fallback_to_grid = FALSE
-) {
-    mask <- shift_resolve__catalog_filter_mask(
-        catalog,
-        list(
-            source_id = identity$source_id[[1L]],
-            variant_label = identity$variant_label[[1L]],
-            frequency = frequency,
-            table_id = table_id
-        )
-    )
-    values <- unique(catalog$grid_label[mask])
-    values <- sort(values[!is.na(values) & nzchar(values)])
-    if (!is.null(grid)) {
-        values <- intersect(values, grid)
-        if (!length(values) && isTRUE(fallback_to_grid)) {
-            values <- as.character(grid)
-        }
-    }
-    values
+    eligibility__partition_id(frequency, table)
 }
 # }}}
 
@@ -347,202 +116,20 @@ shift_resolve__partition_grids <- function(
 # key and native-grid indicator shared across candidate creation and updates.
 # shift_resolve__partition_key {{{
 shift_resolve__partition_key <- function(partitions) {
-    rows <- unique(partitions[, .(frequency, table_id, grid_label)])
-    data.table::setorderv(rows, c("frequency", "table_id", "grid_label"))
-    list(
-        rows = rows,
-        key = paste(
-            paste(
-                shift_resolve__cmip6_partition_id(
-                    rows$frequency,
-                    rows$table_id
-                ),
-                rows$grid_label,
-                sep = "="
-            ),
-            collapse = ";"
-        ),
-        native_grid = all(
-            !is.na(rows$grid_label) & rows$grid_label == "gn"
-        )
-    )
+    eligibility__partition_key(partitions)
 }
 # }}}
 
 # Check whether every partition entry in a serialized partition key uses `gn`.
 # shift_resolve__partition_key_is_native {{{
 shift_resolve__partition_key_is_native <- function(value) {
-    if (is.na(value) || !nzchar(value)) {
-        return(FALSE)
-    }
-    all(grepl("=gn$", strsplit(value, ";", fixed = TRUE)[[1L]]))
-}
-# }}}
-
-# Expand the per-frequency/table grid choices for one model/member. Missing
-# partitions retain an explicit NA choice so near matches remain diagnosable.
-# shift_resolve__cmip6_grid_combinations {{{
-shift_resolve__cmip6_grid_combinations <- function(
-    catalog,
-    identity,
-    partitions,
-    grid = NULL
-) {
-    partitions <- unique(data.table::as.data.table(partitions)[, .(
-        frequency,
-        table_id
-    )])
-    partition_ids <- shift_resolve__cmip6_partition_id(
-        partitions$frequency,
-        partitions$table_id
-    )
-    choices <- stats::setNames(vector("list", nrow(partitions)), partition_ids)
-    for (i in seq_len(nrow(partitions))) {
-        values <- shift_resolve__partition_grids(
-            catalog,
-            identity,
-            partitions$frequency[[i]],
-            partitions$table_id[[i]],
-            grid = grid,
-            fallback_to_grid = TRUE
-        )
-        if (!length(values)) {
-            values <- NA_character_
-        }
-        choices[[partition_ids[[i]]]] <- values
-    }
-    as.data.frame(
-        do.call(
-            expand.grid,
-            c(
-                choices,
-                list(KEEP.OUT.ATTRS = FALSE, stringsAsFactors = FALSE)
-            )
-        ),
-        check.names = FALSE,
-        stringsAsFactors = FALSE
-    )
-}
-# }}}
-
-# Select the best complete optional-variable grid per frequency/table partition
-# for one candidate identity without affecting required-partition eligibility.
-# shift_resolve__cmip6_optional_partitions {{{
-shift_resolve__cmip6_optional_partitions <- function(
-    catalog,
-    identity,
-    experiments,
-    years,
-    variable_specs,
-    optional_variables,
-    frequency_map,
-    table_map,
-    grid_map,
-    primary_grid,
-    grid = NULL
-) {
-    optional_partitions <- list()
-    optional_specs <- unique(variable_specs[
-        variable_id %in% optional_variables,
-        .(frequency, table_id)
-    ])
-    for (optional_index in seq_len(nrow(optional_specs))) {
-        wanted_frequency <- optional_specs$frequency[[optional_index]]
-        wanted_table_id <- optional_specs$table_id[[optional_index]]
-        table_variables <- optional_variables[
-            unname(frequency_map[optional_variables]) == wanted_frequency &
-                unname(table_map[optional_variables]) == wanted_table_id
-        ]
-        if (!length(table_variables)) {
-            next
-        }
-        partition_id <- shift_resolve__cmip6_partition_id(
-            wanted_frequency,
-            wanted_table_id
-        )
-        optional_grids <- if (partition_id %in% names(grid_map)) {
-            grid_map[[partition_id]]
-        } else {
-            shift_resolve__partition_grids(
-                catalog,
-                identity,
-                wanted_frequency,
-                wanted_table_id,
-                grid = grid,
-                fallback_to_grid = FALSE
-            )
-        }
-        if (!length(optional_grids) || all(is.na(optional_grids))) {
-            next
-        }
-        scored <- lapply(optional_grids, function(optional_grid) {
-            complete_variables <- table_variables[vapply(
-                table_variables,
-                function(variable) {
-                    all(vapply(
-                        experiments,
-                        function(experiment) {
-                            shift_resolve__cmip6_input_complete(
-                                catalog,
-                                identity,
-                                experiment,
-                                variable,
-                                wanted_frequency,
-                                wanted_table_id,
-                                optional_grid,
-                                years
-                            )
-                        },
-                        logical(1L)
-                    ))
-                },
-                logical(1L)
-            )]
-            list(
-                grid = optional_grid,
-                variables = complete_variables,
-                score = length(complete_variables)
-            )
-        })
-        scores <- vapply(scored, `[[`, integer(1L), "score")
-        if (!length(scores) || max(scores) == 0L) {
-            next
-        }
-        scored <- scored[scores == max(scores)]
-        preferred <- vapply(
-            scored,
-            function(value) {
-                if (
-                    !is.na(primary_grid) &&
-                        identical(value$grid, primary_grid)
-                ) {
-                    return(1L)
-                }
-                if (identical(value$grid, "gn")) 2L else 3L
-            },
-            integer(1L)
-        )
-        chosen <- scored[[order(
-            preferred,
-            vapply(scored, `[[`, character(1L), "grid")
-        )[[1L]]]]
-        optional_partitions[[length(optional_partitions) + 1L]] <-
-            data.table::data.table(
-                variable_id = chosen$variables,
-                frequency = wanted_frequency,
-                table_id = wanted_table_id,
-                grid_label = chosen$grid,
-                required = FALSE
-            )
-    }
-    optional_partitions
+    eligibility__partition_key_is_native(value)
 }
 # }}}
 
 # Compute complete model/member candidates while allowing each frequency/table
-# partition to use its own grid. The selected partition JSON is authoritative
-# for download and extraction, so broad catalog queries cannot create invalid
-# frequency/variable or table/grid cross-products downstream.
+# partition to use its own grid. Delegates to the unified vectorized collapse
+# matcher in cmip6-availability.R under one shared partition-key contract.
 # shift_resolve__cmip6_candidates {{{
 shift_resolve__cmip6_candidates <- function(
     catalog,
@@ -555,276 +142,23 @@ shift_resolve__cmip6_candidates <- function(
     requirements = NULL,
     grid = NULL
 ) {
-    catalog <- shift_resolve__catalog_current(catalog)
-    models <- as.character(models)
-    experiments <- as.character(experiments)
-    variables <- unique(as.character(variables))
-    years <- sort(unique(as.integer(years)))
-    frequency_map <- shift_spec__cmip6_variable_frequencies(
-        variables,
-        frequency
+    eligibility__file_candidates(
+        catalog = catalog,
+        models = models,
+        experiments = experiments,
+        variables = variables,
+        years = years,
+        frequency = frequency,
+        table = table,
+        requirements = requirements,
+        grid = grid
     )
-    if (is.null(requirements)) {
-        requirements <- stats::setNames(
-            lapply(variables, function(variable) list(variable)),
-            variables
-        )
-    }
-    table_map <- shift_spec__cmip6_variable_tables(
-        variables,
-        frequency_map,
-        table
-    )
-    required_inputs <- unique(unlist(
-        requirements,
-        recursive = TRUE,
-        use.names = FALSE
-    ))
-    if (!all(required_inputs %in% names(table_map))) {
-        cli::cli_abort(
-            "CMIP6 table mapping is missing one or more required transform inputs."
-        )
-    }
-    variable_specs <- data.table::data.table(
-        variable_id = variables,
-        frequency = unname(frequency_map[variables]),
-        table_id = unname(table_map[variables])
-    )
-    required_specs <- unique(variable_specs[
-        variable_id %in% required_inputs,
-        .(frequency, table_id)
-    ])
-    wanted_tables <- unique(unname(table_map))
-    catalog <- catalog[
-        source_id %in%
-            models &
-            experiment_id %in% experiments &
-            variable_id %in% variables &
-            frequency %in% unique(unname(frequency_map)) &
-            table_id %in% wanted_tables
-    ]
-    # A broad ESGF query may return another requested frequency for the wrong
-    # variable. Enforce the declared pair before evaluating time coverage.
-    row_variables <- as.character(catalog$variable_id)
-    wanted_row_frequencies <- unname(frequency_map[row_variables])
-    wanted_row_tables <- unname(table_map[row_variables])
-    keep <- !is.na(catalog$frequency) &
-        as.character(catalog$frequency) == wanted_row_frequencies &
-        !is.na(catalog$table_id) &
-        as.character(catalog$table_id) == wanted_row_tables
-    catalog <- catalog[keep]
-    identities <- unique(catalog[, .(source_id, variant_label)])
-    empty <- data.table::data.table(
-        source_id = character(),
-        variant_label = character(),
-        grid_label = character(),
-        frequency = character(),
-        table_id = character(),
-        required_partition_key = character(),
-        requirement_key = character(),
-        partition_key = character(),
-        partitions_json = character(),
-        required_native_grid = logical(),
-        all_native_grid = logical(),
-        complete = logical(),
-        missing = character()
-    )
-    if (!nrow(identities)) {
-        return(empty)
-    }
-
-    rows <- list()
-    for (identity_index in seq_len(nrow(identities))) {
-        identity <- identities[identity_index]
-        combinations <- shift_resolve__cmip6_grid_combinations(
-            catalog,
-            identity,
-            required_specs,
-            grid = grid
-        )
-        for (combination_index in seq_len(nrow(combinations))) {
-            grid_map <- stats::setNames(
-                as.character(combinations[combination_index, , drop = TRUE]),
-                names(combinations)
-            )
-            missing <- character()
-            selected_sources <- list()
-
-            # One alternative must work for every future scenario. This is the
-            # whole-case source rule that prevents future/reference or
-            # scenario-level mixing of HUSS and HURS.
-            for (canonical in names(requirements)) {
-                alternatives <- requirements[[canonical]]
-                matched <- NULL
-                attempts <- vector("list", length(alternatives))
-                for (i in seq_along(alternatives)) {
-                    alternative <- alternatives[[i]]
-                    gaps <- shift_resolve__cmip6_alternative_missing(
-                        catalog,
-                        identity,
-                        experiments,
-                        alternative,
-                        frequency_map,
-                        table_map,
-                        grid_map,
-                        years
-                    )
-                    if (!any(lengths(gaps))) {
-                        matched <- as.character(alternative)
-                        break
-                    }
-                    attempts[[i]] <- gaps
-                }
-                if (is.null(matched)) {
-                    labels <- vapply(
-                        alternatives,
-                        paste,
-                        character(1L),
-                        collapse = "+"
-                    )
-                    for (i in seq_along(experiments)) {
-                        details <- unique(unlist(
-                            lapply(attempts, `[[`, i),
-                            use.names = FALSE
-                        ))
-                        missing <- c(
-                            missing,
-                            sprintf(
-                                "%s/%s: requires %s%s",
-                                experiments[[i]],
-                                canonical,
-                                paste(labels, collapse = " or "),
-                                if (length(details)) {
-                                    paste0(
-                                        " (",
-                                        paste(details, collapse = ", "),
-                                        ")"
-                                    )
-                                } else {
-                                    ""
-                                }
-                            )
-                        )
-                    }
-                    matched <- as.character(alternatives[[1L]])
-                }
-                selected_sources[[canonical]] <- matched
-            }
-
-            required_variables <- unique(unlist(
-                selected_sources,
-                use.names = FALSE
-            ))
-            required_partitions <- data.table::data.table(
-                variable_id = required_variables,
-                frequency = unname(frequency_map[required_variables]),
-                table_id = unname(table_map[required_variables]),
-                grid_label = unname(vapply(
-                    required_variables,
-                    function(variable) {
-                        grid_map[[shift_resolve__cmip6_partition_id(
-                            frequency_map[[variable]],
-                            table_map[[variable]]
-                        )]]
-                    },
-                    character(1L)
-                )),
-                required = TRUE
-            )
-
-            primary_grid <- if (nrow(required_partitions)) {
-                required_partitions$grid_label[[1L]]
-            } else {
-                NA_character_
-            }
-            optional_partitions <- shift_resolve__cmip6_optional_partitions(
-                catalog = catalog,
-                identity = identity,
-                experiments = experiments,
-                years = years,
-                variable_specs = variable_specs,
-                optional_variables = setdiff(variables, required_inputs),
-                frequency_map = frequency_map,
-                table_map = table_map,
-                grid_map = grid_map,
-                primary_grid = primary_grid,
-                grid = grid
-            )
-            partitions <- data.table::rbindlist(
-                c(list(required_partitions), optional_partitions),
-                use.names = TRUE,
-                fill = TRUE
-            )
-            partitions <- unique(
-                partitions,
-                by = c(
-                    "variable_id",
-                    "frequency",
-                    "table_id",
-                    "grid_label"
-                )
-            )
-            required_info <- shift_resolve__partition_key(required_partitions)
-            all_info <- shift_resolve__partition_key(partitions)
-            requirement_key <- paste(
-                vapply(
-                    names(selected_sources),
-                    function(canonical) {
-                        sprintf(
-                            "%s=%s",
-                            canonical,
-                            paste(selected_sources[[canonical]], collapse = "+")
-                        )
-                    },
-                    character(1L)
-                ),
-                collapse = ";"
-            )
-            primary_grid <- required_partitions$grid_label[[1L]]
-            display_tables <- sort(unique(partitions$table_id))
-            rows[[length(rows) + 1L]] <- data.table::data.table(
-                source_id = identity$source_id[[1L]],
-                variant_label = identity$variant_label[[1L]],
-                grid_label = primary_grid,
-                frequency = paste(
-                    unique(unname(frequency_map)),
-                    collapse = "+"
-                ),
-                table_id = paste(display_tables, collapse = "+"),
-                required_partition_key = required_info$key,
-                requirement_key = requirement_key,
-                partition_key = all_info$key,
-                partitions_json = shift_resolve__cmip6_partition_json(
-                    partitions
-                ),
-                required_native_grid = required_info$native_grid,
-                all_native_grid = all_info$native_grid,
-                complete = !length(missing),
-                missing = if (length(missing)) {
-                    paste(unique(missing), collapse = "; ")
-                } else {
-                    NA_character_
-                }
-            )
-        }
-    }
-    if (!length(rows)) {
-        empty
-    } else {
-        data.table::rbindlist(rows, use.names = TRUE, fill = TRUE)
-    }
 }
 # }}}
 
 # Match the same model, member, frequency, required partitions and variable
 # route for both roles. A display grid alone cannot identify mixed partitions.
-CMIP6_REQUIRED_PAIR_COLUMNS <- c(
-    "source_id",
-    "variant_label",
-    "frequency",
-    "required_partition_key",
-    "requirement_key"
-)
+CMIP6_REQUIRED_PAIR_COLUMNS <- ELIGIBILITY_REQUIRED_PAIR_COLUMNS
 
 # Carry only the reference fields each caller needs on complete pairs. Model
 # ranking and optional-input selection remain the callers' responsibilities.
@@ -834,31 +168,10 @@ shift_resolve__cmip6_complete_pairs <- function(
     reference,
     reference_fields = character()
 ) {
-    keys <- CMIP6_REQUIRED_PAIR_COLUMNS
-    ref_idx <- collapse::whichv(reference[["complete"]], TRUE)
-    historical <- collapse::ss(
-        reference,
-        ref_idx,
-        c(keys, unname(reference_fields)),
-        check = FALSE
-    )
-    if (length(reference_fields)) {
-        data.table::setnames(
-            historical,
-            unname(reference_fields),
-            names(reference_fields)
-        )
-    }
-    fut_idx <- collapse::whichv(future[["complete"]], TRUE)
-    collapse::join(
-        collapse::ss(future, fut_idx, check = FALSE),
-        historical,
-        on = keys,
-        how = "inner",
-        multiple = TRUE,
-        sort = FALSE,
-        verbose = 0L,
-        overid = 2L
+    eligibility__complete_pairs(
+        future = future,
+        reference = reference,
+        reference_fields = reference_fields
     )
 }
 # }}}
@@ -1020,10 +333,11 @@ shift_resolve__cmip6_coverage_candidates <- function(
     table,
     store,
     ui,
-    cache = NULL
+    cache = NULL,
+    catalog_reader = NULL
 ) {
     key <- if (!is.null(cache)) {
-        store__hash(shift_persist__spec_json(list(
+        state__hash(shift_persist__spec_json(list(
             request = request@meta,
             years = sort(unique(years)),
             table = table
@@ -1033,11 +347,12 @@ shift_resolve__cmip6_coverage_candidates <- function(
         return(data.table::copy(cache[[key]]))
     }
     meta <- request@meta
-    catalog <- shift_resolve__cmip6_coverage_catalog(
+    catalog <- eligibility__read_files(
         request,
         store,
         ui,
-        "batch-file-coverage"
+        "batch-file-coverage",
+        catalog_reader = catalog_reader
     )
     candidates <- shift_resolve__cmip6_candidates(
         catalog,
@@ -1088,8 +403,11 @@ shift_resolve__cmip6_period_coverage <- function(
     store,
     ui,
     cache = NULL,
-    record = NULL
+    record = NULL,
+    progress = NULL,
+    catalog_reader = NULL
 ) {
+    checkmate::assert_function(progress, null.ok = TRUE)
     candidates <- data.table::as.data.table(data.table::copy(candidates))
     if (!nrow(candidates)) {
         return(candidates)
@@ -1120,20 +438,17 @@ shift_resolve__cmip6_period_coverage <- function(
             periods,
             node
         )
-        shift_batch_ui__discovery_update(
-            list(
-                scope = "Future coverage",
-                scope_periods = shift_ui_view__ui_periods(periods)
-            ),
-            reset = TRUE
-        )
+        if (!is.null(progress)) {
+            progress("Future coverage", periods)
+        }
         future <- shift_resolve__cmip6_coverage_candidates(
             future_request,
             periods$year,
             table,
             store,
             ui,
-            cache
+            cache = cache,
+            catalog_reader = catalog_reader
         )
         reference_required <- S7::S7_inherits(reference, ShiftReferenceSpec) &&
             identical(reference@mode, "historical")
@@ -1151,20 +466,17 @@ shift_resolve__cmip6_period_coverage <- function(
                 node,
                 reference = reference
             )
-            shift_batch_ui__discovery_update(
-                list(
-                    scope = "Historical coverage",
-                    scope_periods = shift_ui_view__ui_periods(reference@periods)
-                ),
-                reset = TRUE
-            )
+            if (!is.null(progress)) {
+                progress("Historical coverage", reference@periods)
+            }
             historical <- shift_resolve__cmip6_coverage_candidates(
                 historical_request,
                 reference@periods$year,
                 table,
                 store,
                 ui,
-                cache
+                cache = cache,
+                catalog_reader = catalog_reader
             )
             eligible <- shift_resolve__cmip6_complete_pairs(
                 future,
@@ -1478,7 +790,7 @@ shift_resolve__cmip6_resolution_diagnostic <- function(
 
     if (isTRUE(reference_required)) {
         reference <- normalize_role(reference, "reference")
-        combined <- collapse::join(
+        combined <- data.table::as.data.table(data.table::copy(collapse::join(
             future,
             reference,
             on = identity,
@@ -1487,7 +799,7 @@ shift_resolve__cmip6_resolution_diagnostic <- function(
             sort = FALSE,
             verbose = 0L,
             overid = 2L
-        )
+        )))
     } else {
         combined <- data.table::copy(future)
         data.table::set(
@@ -1691,9 +1003,8 @@ shift_resolve__abort_cmip6_resolution <- function(diagnostic) {
 # }}}
 
 # Select one common, ordered source alternative for each complete native
-# identity. Greedy per-role selection can otherwise prefer future HURS while
-# historical data only support HUSS/TAS/PS, discarding a valid paired route.
-# Candidate coverage and member/table/grid identity retain their strict checks.
+# identity. Delegates to the unified paired candidate matcher in
+# cmip6-availability.R so future and historical catalogs are indexed once.
 # shift_resolve__cmip6_paired_alternatives {{{
 shift_resolve__cmip6_paired_alternatives <- function(
     future,
@@ -1711,157 +1022,22 @@ shift_resolve__cmip6_paired_alternatives <- function(
     requirements,
     grid
 ) {
-    original <- list(future = future, reference = reference)
-    if (all(lengths(requirements) == 1L)) {
-        return(original)
-    }
-
-    # Enumerate AND-sets in the recipe's existing OR preference order. Each
-    # forced set is applied to both roles, never stitched across identities.
-    sets <- list(list())
-    for (canonical in names(requirements)) {
-        sets <- unlist(
-            lapply(sets, function(current) {
-                lapply(requirements[[canonical]], function(alternative) {
-                    current[[canonical]] <- list(alternative)
-                    current
-                })
-            }),
-            recursive = FALSE
-        )
-    }
-    identity <- CMIP6_REQUIRED_PAIR_COLUMNS
-    pairs <- vector("list", length(sets))
-    candidates <- vector("list", length(sets))
-    alternative_inputs <- unique(unlist(
-        requirements,
-        recursive = TRUE,
-        use.names = FALSE
-    ))
-    for (i in seq_along(sets)) {
-        selected_inputs <- unique(unlist(
-            sets[[i]],
-            recursive = TRUE,
-            use.names = FALSE
-        ))
-        # Non-selected OR inputs are not optional weather fields. Keep the
-        # original optional contract while forcing the same route in both roles.
-        selected_variables <- setdiff(
-            variables,
-            setdiff(alternative_inputs, selected_inputs)
-        )
-        # Named table/frequency overrides belong to the selected raw variables;
-        # an excluded OR input must not remain as an unknown request override.
-        selected_frequency <- if (is.null(names(frequency))) {
-            frequency
-        } else {
-            frequency[intersect(names(frequency), selected_variables)]
-        }
-        selected_table <- if (is.null(names(table))) {
-            table
-        } else {
-            value <- table[intersect(names(table), selected_variables)]
-            if (length(value)) value else NULL
-        }
-        selected_future <- shift_resolve__cmip6_candidates(
-            future_catalog,
-            models,
-            scenarios,
-            selected_variables,
-            future_years,
-            selected_frequency,
-            selected_table,
-            requirements = sets[[i]],
-            grid = grid
-        )
-        selected_reference <- shift_resolve__cmip6_candidates(
-            reference_catalog,
-            models,
-            reference_experiment,
-            selected_variables,
-            reference_years,
-            selected_frequency,
-            selected_table,
-            requirements = sets[[i]],
-            grid = grid
-        )
-        common <- shift_resolve__cmip6_complete_pairs(
-            selected_future,
-            selected_reference
-        )[, identity, with = FALSE]
-        data.table::set(
-            common,
-            j = "alternative_rank",
-            value = rep(i, nrow(common))
-        )
-        pairs[[i]] <- common
-        candidates[[i]] <- list(
-            future = selected_future,
-            reference = selected_reference
-        )
-    }
-    common <- data.table::rbindlist(pairs, use.names = TRUE)
-    if (!nrow(common)) {
-        # Keep the original failed candidates so diagnostics retain the actual
-        # missing-role/variable evidence instead of turning failure into empty input.
-        return(original)
-    }
-    data.table::setorderv(common, "alternative_rank")
-    native_identity <- setdiff(identity, "requirement_key")
-    common <- collapse::ss(
-        common,
-        collapse::whichv(
-            collapse::fduplicated(collapse::ss(
-                common,
-                j = native_identity,
-                check = FALSE
-            )),
-            FALSE
-        ),
-        check = FALSE
+    eligibility__pair_candidates(
+        future = future,
+        reference = reference,
+        future_catalog = future_catalog,
+        reference_catalog = reference_catalog,
+        models = models,
+        scenarios = scenarios,
+        reference_experiment = reference_experiment,
+        future_years = future_years,
+        reference_years = reference_years,
+        variables = variables,
+        frequency = frequency,
+        table = table,
+        requirements = requirements,
+        grid = grid
     )
-    selected <- lapply(seq_along(sets), function(i) {
-        key_idx <- collapse::whichv(common[["alternative_rank"]], i)
-        if (!length(key_idx)) {
-            return(NULL)
-        }
-        keys <- collapse::ss(common, key_idx, identity, check = FALSE)
-        lapply(candidates[[i]], function(rows) {
-            collapse::join(
-                rows,
-                keys,
-                on = identity,
-                how = "semi",
-                verbose = 0L,
-                overid = 2L
-            )
-        })
-    })
-    selected <- Filter(Negate(is.null), selected)
-    paired_keys <- collapse::funique(collapse::ss(
-        common,
-        j = native_identity,
-        check = FALSE
-    ))
-    result <- lapply(c("future", "reference"), function(role) {
-        paired_rows <- data.table::rbindlist(
-            lapply(selected, `[[`, role),
-            use.names = TRUE
-        )
-        # Retain failed native identities in inspection records. Replace only
-        # identities with a valid common alternative, not the diagnostic history.
-        retained <- collapse::join(
-            original[[role]],
-            paired_keys,
-            on = native_identity,
-            how = "anti",
-            verbose = 0L,
-            overid = 2L
-        )
-        data.table::rbindlist(list(paired_rows, retained), use.names = TRUE)
-    })
-    names(result) <- c("future", "reference")
-    result
 }
 # }}}
 
@@ -2731,9 +1907,7 @@ shift_resolve__collect_resolved_inputs <- function(
 ) {
     store <- shift_inspect__store(plan, create = TRUE)
     on.exit(try(store$close(), silent = TRUE), add = TRUE)
-    wanted_run_id <- run_id
-    run_row <- morpher__private_store(store)$read_table("shift_run")
-    run_row <- run_row[run_row[["run_id"]] == wanted_run_id]
+    run_row <- shift_run_store__read_run(store, run_id)
     resolved <- plan@meta$resolved
     if (!is.null(resolved) && nrow(run_row) && !is.na(run_row$query_id[[1L]])) {
         request <- shift_resolve__request_at_node(
@@ -2826,7 +2000,7 @@ shift_resolve__collect_resolved_inputs <- function(
         }
         # The first attempt reports the shared failure without another request.
         # An explicit resume may retry selection through the ordinary resolver.
-        job <- shift_job__latest_job(store, run_id)
+        job <- shift_run_store__latest_job(store, run_id)
         if (!nrow(job) || job$attempt[[1L]] == 1L) {
             cli::cli_abort(
                 "{failure$message}",
@@ -3100,7 +2274,7 @@ shift_resolve__collect_resolved_inputs <- function(
             reporter$unit_completed(
                 sprintf(
                     "Rejected: %s",
-                    shift_print__error_summary(conditionMessage(attempt))
+                    shift_resolve__error_summary(conditionMessage(attempt))
                 ),
                 current = node_index,
                 total = length(nodes),
@@ -3138,6 +2312,23 @@ shift_resolve__collect_resolved_inputs <- function(
 }
 # }}}
 
+# Extract the first clean summary line from a resolver error message without
+# pulling in UI rendering helpers.
+# shift_resolve__error_summary {{{
+shift_resolve__error_summary <- function(message) {
+    msg <- cli::ansi_strip(as.character(shift_stage__coalesce(
+        message,
+        "Unknown error."
+    )))
+    lines <- trimws(unlist(strsplit(msg, "[\r\n]+")))
+    lines <- lines[nzchar(lines)]
+    if (!length(lines)) {
+        return("Unknown error.")
+    }
+    sub("^[!xX][[:space:]]*", "", lines[[1L]])
+}
+# }}}
+
 # Expand unresolved plan cases with the member/grid identities selected by the
 # resolver and regenerate their stable case IDs.
 # shift_resolve__resolved_expected_cases {{{
@@ -3157,7 +2348,7 @@ shift_resolve__resolved_expected_cases <- function(plan, selection) {
             row <- data.table::copy(case)
             row$variant_label <- choices$variant_label[[j]]
             row$grid_label <- choices$grid_label[[j]]
-            row$case_id <- store__hash(
+            row$case_id <- state__hash(
                 row$source_id,
                 row$experiment_id,
                 row$variant_label,
@@ -3581,7 +2772,7 @@ shift_selection__persist <- function(store, run_id, evidence) {
     if (is.character(evidence)) {
         evidence <- jsonlite::fromJSON(evidence, simplifyVector = FALSE)
     }
-    shift_job__run_event(
+    shift_run_store__event_append(
         store,
         run_id,
         stage = "resolve",
@@ -3589,7 +2780,7 @@ shift_selection__persist <- function(store, run_id, evidence) {
         message = "Recorded input selection evidence.",
         details = list(kind = "input_selection", evidence = evidence),
         snapshot = FALSE,
-        event_id = store__hash(
+        event_id = state__hash(
             run_id,
             "input_selection",
             shift_persist__spec_json(evidence)

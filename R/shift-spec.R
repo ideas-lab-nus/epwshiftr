@@ -261,7 +261,7 @@ shift_spec__expected_cases <- function(request, periods) {
     case_ids <- vapply(
         seq_len(nrow(cases)),
         function(i) {
-            store__hash(
+            state__hash(
                 cases$source_id[[i]],
                 cases$experiment_id[[i]],
                 cases$variant_label[[i]],
@@ -1423,10 +1423,10 @@ shift_climate__derive_hurs_climate <- function(
     checkmate::assert_flag(resume)
     if (
         inherits(recipe, "epw_morph_recipe") &&
-            identical(recipe$backend, "hourly_kernel_qdm")
+            !isTRUE(weather_method__capability(recipe, "pre_morph_hurs"))
     ) {
-        # This workflow must derive HURS after HUSS, TAS, and PS have been
-        # reconstructed to the common hourly lattice.
+        # Workflows that disable pre-morph HURS derivation reconstruct raw
+        # thermodynamic inputs onto their own target lattice before deriving HURS.
         return(climate)
     }
     requirements <- morpher__variable_requirements(recipe)
@@ -1496,7 +1496,7 @@ shift_climate__derive_hurs_climate <- function(
             lapply(source_rows, function(value) value$plan_id),
             use.names = FALSE
         )))
-        derived_plan_id <- store__hash(
+        derived_plan_id <- state__hash(
             "derived-hurs-v1",
             paste(source_plan_ids, collapse = "\r")
         )
@@ -1553,7 +1553,7 @@ shift_climate__derive_hurs_climate <- function(
         }
 
         huss_row <- source_rows[[1L]][1L]
-        now <- store__now()
+        now <- state__now_utc()
         plan <- data.frame(
             plan_id = derived_plan_id,
             query_id = huss_row$query_id[[1L]],
@@ -1573,12 +1573,12 @@ shift_climate__derive_hurs_climate <- function(
             updated_at = now,
             stringsAsFactors = FALSE
         )
-        file_catalog <- data.table::as.data.table(
-            store__read_table(store, "file_catalog")
-        )
-        file <- file_catalog[
-            file_catalog[["file_key"]] == plan$file_key[[1L]]
-        ][1L]
+        file <- store_catalog__read_in(
+            store,
+            "file_catalog",
+            "file_key",
+            plan$file_key[[1L]]
+        )[1L]
         if (!nrow(file)) {
             cli::cli_abort(
                 "Cannot persist derived hurs because its source file catalog row is missing."

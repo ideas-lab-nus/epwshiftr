@@ -125,7 +125,7 @@ shift_inspect__history_batch <- function(path, type) {
     run_ids <- vapply(
         receipt$children,
         function(child) {
-            store__chr1(child$run_id)
+            state__chr1(child$run_id)
         },
         character(1L)
     )
@@ -152,7 +152,7 @@ shift_inspect__history_batch <- function(path, type) {
     identities <- manifest[match(child_keys, manifest$child_key)]
     for (index in seq_along(receipt$children)) {
         child <- receipt$children[[index]]
-        run_id <- store__chr1(child$run_id)
+        run_id <- state__chr1(child$run_id)
         if (is.na(run_id)) {
             next
         }
@@ -194,8 +194,8 @@ shift_inspect__history_batch <- function(path, type) {
                 rows,
                 child$store_path,
                 id,
-                store__chr1(child_identity$method),
-                store__chr1(child_identity$model)
+                state__chr1(child_identity$method),
+                state__chr1(child_identity$model)
             )
             if (inherits(run, "error")) {
                 data.table::set(
@@ -422,7 +422,7 @@ shift_inspect__weather <- function(paths) {
 shift_inspect__summary_child <- function(child, identity, weather) {
     cases <- shift_cases(child, refresh = FALSE)
     standalone <- S7::S7_inherits(child, ShiftRun) &&
-        !identical(store__chr1(child@meta$run$task), "future_epw")
+        !identical(state__chr1(child@meta$run$task), "future_epw")
     if (standalone) {
         # The root spec describes the first task (often collect). Restore the
         # result's own morphing stage to recover the transform that made it.
@@ -446,7 +446,7 @@ shift_inspect__summary_child <- function(child, identity, weather) {
         ) {
             transform <- transform__spec_value(morphed@meta$transform)
             for (field in c("method", "scale", "reconstruction")) {
-                identity[[field]] <- store__chr1(transform[[field]])
+                identity[[field]] <- state__chr1(transform[[field]])
             }
         }
     } else {
@@ -602,7 +602,7 @@ shift_inspect__summary_child <- function(child, identity, weather) {
             period = "period"
         )
         row[names(fields)] <- lapply(fields, function(field) {
-            store__chr1(group[[field]])
+            state__chr1(group[[field]])
         })
         row <- c(
             row,
@@ -709,17 +709,17 @@ shift_summary <- function(
     spec <- if (S7::S7_inherits(x, ShiftPlan)) {
         shift_persist__plan_spec(x)
     } else {
-        shift_job__decode_json(x@meta$run$spec_json, strict = TRUE)
+        shift_run_store__decode_json(x@meta$run$spec_json, strict = TRUE)
     }
     transform <- spec$transform
     shift_inspect__summary_child(
         x,
         list(
-            method = store__chr1(transform$method),
-            scale = store__chr1(transform$scale),
-            reconstruction = store__chr1(transform$reconstruction),
+            method = state__chr1(transform$method),
+            scale = state__chr1(transform$scale),
+            reconstruction = state__chr1(transform$reconstruction),
             model = NA_character_,
-            run_id = store__chr1(x@ids$run_id)
+            run_id = state__chr1(x@ids$run_id)
         ),
         weather
     )
@@ -955,7 +955,7 @@ shift_inspect__data_limit <- function(n) {
 
 # shift_inspect__read_parquet {{{
 shift_inspect__read_parquet <- function(store, path, n = Inf, columns = NULL) {
-    conn <- morpher__private_store(store)$conn
+    conn <- store__conn(store)
     select <- if (is.null(columns)) {
         "*"
     } else {
@@ -1248,48 +1248,6 @@ shift_inspect__with_store <- function(
 }
 # }}}
 
-# Resolve a store path, open it read-only when available, and fall back to live
-# sidecar readers strictly on DuckDB cross-process lock errors.
-# shift_inspect__with_store_or_locked {{{
-shift_inspect__with_store_or_locked <- function(
-    store,
-    fn,
-    on_locked,
-    check_live = NULL
-) {
-    store_value <- shift_stage__coalesce(store, store_dir(init = FALSE))
-    store_path <- if (inherits(store_value, "EsgStore")) {
-        store_value$path
-    } else {
-        normalizePath(path.expand(store_value), winslash = "/", mustWork = TRUE)
-    }
-    if (!is.null(check_live) && !inherits(store_value, "EsgStore")) {
-        live <- check_live(store_path)
-        if (!is.null(live)) {
-            return(live)
-        }
-    }
-    opened <- tryCatch(
-        shift_inspect__store(store_value, create = FALSE),
-        error = function(e) e
-    )
-    if (inherits(opened, "error")) {
-        if (!shift_job__manifest_locked(opened)) {
-            stop(opened)
-        }
-        fallback <- on_locked(store_path, opened)
-        if (!is.null(fallback)) {
-            return(fallback)
-        }
-        stop(opened)
-    }
-    if (!inherits(store_value, "EsgStore")) {
-        on.exit(try(opened$close(), silent = TRUE), add = TRUE)
-    }
-    fn(opened, store_path)
-}
-# }}}
-
 #' @rdname shift_api
 #' @export
 # shift_explain {{{
@@ -1411,39 +1369,7 @@ shift_missing <- function(x) {
 # its own runs. Locked stores use the same saved live snapshots as public history.
 # shift_inspect__runs {{{
 shift_inspect__runs <- function(store, run_ids = NULL) {
-    shift_inspect__with_store_or_locked(
-        store,
-        fn = function(opened, store_path) {
-            rows <- if (is.null(run_ids)) {
-                morpher__private_store(opened)$read_table("shift_run")
-            } else {
-                shift_inspect__rows(opened, "shift_run", "run_id", run_ids)
-            }
-            data.table::setorderv(rows, "started_at", -1L, na.last = TRUE)
-            rows
-        },
-        on_locked = function(store_path, error) {
-            live <- list.files(
-                file.path(store_path, "logs", "shift"),
-                pattern = "[.]live[.]json$",
-                full.names = TRUE
-            )
-            if (!is.null(run_ids)) {
-                live <- live[basename(live) %in% paste0(run_ids, ".live.json")]
-            }
-            rows <- lapply(live, function(path) {
-                value <- shift_job__decode_json(path, default = NULL)
-                if (is.null(value)) NULL else shift_job__live_table(value$run)
-            })
-            rows <- Filter(function(x) !is.null(x) && nrow(x), rows)
-            if (!length(rows)) {
-                return(NULL)
-            }
-            out <- data.table::rbindlist(rows, use.names = TRUE, fill = TRUE)
-            data.table::setorderv(out, "started_at", -1L, na.last = TRUE)
-            out
-        }
-    )
+    shift_run_store__runs(store, run_ids = run_ids)
 }
 # }}}
 
@@ -1452,63 +1378,7 @@ shift_inspect__runs <- function(store, run_ids = NULL) {
 #' @export
 # shift_run_get {{{
 shift_run_get <- function(run_id, store = NULL) {
-    if (inherits(run_id, "EsgResultDataset")) {
-        result <- run_id
-        value <- attr(result, "epwshiftr.run_id", exact = TRUE)
-        if (
-            is.null(value) ||
-                !length(value) ||
-                is.na(value[[1L]]) ||
-                !nzchar(value[[1L]])
-        ) {
-            cli::cli_abort(
-                "This Dataset result is not associated with a persisted shift run."
-            )
-        }
-        store <- shift_stage__coalesce(
-            store,
-            attr(result, "epwshiftr.store", exact = TRUE)
-        )
-        run_id <- as.character(value[[1L]])
-    }
-    if (S7::S7_inherits(run_id, ShiftStage)) {
-        stage <- run_id
-        value <- stage@ids$run_id
-        if (
-            is.null(value) ||
-                !length(value) ||
-                is.na(value[[1L]]) ||
-                !nzchar(value[[1L]])
-        ) {
-            cli::cli_abort(
-                "This shift stage is not associated with a persisted run."
-            )
-        }
-        store <- shift_stage__coalesce(store, stage@store_path)
-        run_id <- as.character(value[[1L]])
-    }
-    checkmate::assert_string(run_id, min.chars = 1L)
-    shift_inspect__with_store_or_locked(
-        store,
-        check_live = function(store_path) {
-            live <- shift_job__live_run_get(run_id, store_path)
-            if (shift_job__live_process_is_active(live)) {
-                # Active process jobs publish authoritative live state. Avoiding a
-                # speculative DuckDB read here also prevents status/watch calls
-                # from racing a newly launched worker for the manifest lock.
-                return(live)
-            }
-            NULL
-        },
-        fn = function(opened, store_path) {
-            shift_job__reconcile_background_download(opened, run_id)
-            shift_job__reconcile_run_job(opened, run_id)
-            shift_job__run_handle(opened, run_id)
-        },
-        on_locked = function(store_path, error) {
-            shift_job__live_run_get(run_id, store_path)
-        }
-    )
+    shift_run_store__run_get(run_id, store = store)
 }
 # }}}
 
@@ -1538,9 +1408,13 @@ shift_inspect__result <- function(x, store = NULL) {
         return(shift_run__datasets_unwrap(output_stage))
     }
     stage <- shift_inspect__with_store(run, function(opened) {
-        step <- shift_job__latest_step(opened, run@ids$run_id, completed = TRUE)
+        step <- shift_run_store__latest_step(
+            opened,
+            run@ids$run_id,
+            completed = TRUE
+        )
         if (!nrow(step)) {
-            morph_id <- store__chr1(run@ids$morph_id)
+            morph_id <- state__chr1(run@ids$morph_id)
             if (
                 identical(
                     as.character(run@meta$run$task[[1L]]),
@@ -1551,7 +1425,7 @@ shift_inspect__result <- function(x, store = NULL) {
             ) {
                 outputs <- shift_inspect__epw_output_rows(opened, morph_id)
                 if (nrow(outputs)) {
-                    export_dir <- store__chr1(run@meta$run$output_dir[[1L]])
+                    export_dir <- state__chr1(run@meta$run$output_dir[[1L]])
                     if (is.na(export_dir) || !nzchar(export_dir)) {
                         export_dir <- NULL
                     }
@@ -1573,7 +1447,7 @@ shift_inspect__result <- function(x, store = NULL) {
                 "Shift run {.val {run@ids$run_id}} has no completed stage result."
             )
         }
-        ref <- shift_job__decode_json(
+        ref <- shift_run_store__decode_json(
             step$output_stage_json,
             simplify = FALSE,
             strict = TRUE
@@ -1619,9 +1493,9 @@ shift_logs <- function(x, store = NULL, tail = 100L) {
             }
         ))
     }
-    run <- shift_job__as_run(x, store = store)
+    run <- shift_run_store__run_get(x, store = store)
     downloader_logs <- shift_inspect__with_store(run, function(run_store) {
-        download_context <- shift_job__background_download_context(
+        download_context <- shift_run_store__background_download_context(
             run_store,
             run@ids$run_id,
             active_only = FALSE
@@ -1665,7 +1539,10 @@ shift_logs <- function(x, store = NULL, tail = 100L) {
             character()
         } else {
             event_rows <- utils::tail(event_rows, tail)
-            ui_spec <- shift_job__decode_json(job$ui_json, default = list())
+            ui_spec <- shift_run_store__decode_json(
+                job$ui_json,
+                default = list()
+            )
             detail <- as.character(shift_stage__coalesce(
                 ui_spec$detail,
                 "normal"
@@ -2013,19 +1890,7 @@ shift_diagnostics <- function(x, severity = NULL, refresh = TRUE) {
 
 # shift_inspect__store {{{
 shift_inspect__store <- function(x, create = FALSE) {
-    checkmate::assert_flag(create)
-    if (inherits(x, "EsgStore")) {
-        return(x)
-    }
-    if (is.character(x) && length(x) == 1L) {
-        return(EsgStore$new(x, create = create))
-    }
-    shift_stage__assert_stage(x)
-    path <- x@store_path
-    if (is.null(path) || !nzchar(path)) {
-        cli::cli_abort("This shift stage is not associated with an EsgStore.")
-    }
-    EsgStore$new(path, create = create)
+    shift_run_store__open(x, create = create)
 }
 # }}}
 
@@ -2385,7 +2250,7 @@ shift_inspect__stage_as_data_table <- function(x, ...) {
 shift_inspect__completion <- function(cases, outputs, diagnostics) {
     warnings <- diagnostics[diagnostics$severity == "warning"]
     roles <- if (nrow(outputs) && "provenance_json" %in% names(outputs)) {
-        shift_job__decode_json(
+        shift_run_store__decode_json(
             outputs$provenance_json,
             default = list()
         )$weather_field_roles
@@ -2420,14 +2285,7 @@ shift_inspect__completion <- function(cases, outputs, diagnostics) {
 # successful results. Callers decide explicitly whether a read failure is optional.
 # shift_inspect__rows {{{
 shift_inspect__rows <- function(store, table, key, ids) {
-    # morpher__private_store() already rejects a closed store, so query the
-    # connection directly instead of re-checking it through store$query().
-    shift_inspect__rows_conn(
-        morpher__private_store(store)$conn,
-        table,
-        key,
-        ids
-    )
+    shift_run_store__rows(store, table, key, ids)
 }
 # }}}
 
@@ -2435,15 +2293,7 @@ shift_inspect__rows <- function(store, table, key, ids) {
 # that issue several reads in one step check the store once and reuse this.
 # shift_inspect__rows_conn {{{
 shift_inspect__rows_conn <- function(conn, table, key, ids) {
-    data.table::as.data.table(ddb_query(
-        conn,
-        sprintf(
-            "SELECT * FROM %s WHERE %s IN (%s)",
-            ddb_ident(conn, table),
-            ddb_ident(conn, key),
-            shift_stage__query_ids(ids)
-        )
-    ))
+    shift_run_store__rows_conn(conn, table, key, ids)
 }
 # }}}
 
