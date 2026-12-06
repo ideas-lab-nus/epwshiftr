@@ -21,7 +21,7 @@ test_that("an identical complete workflow returns its original durable run", {
         transform = monthly_transform("epwshiftr"),
         dir = output_dir,
         store = store_path,
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
     store_path <- plan@store_path
     run_id <- shift_run_store__run_register(plan)
@@ -175,7 +175,7 @@ test_that("an identical interrupted workflow resumes its original run ID", {
         transform = monthly_transform("epwshiftr"),
         dir = tempfile("shift-idempotent-resume-output-"),
         store = store_path,
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
     store_path <- plan@store_path
     run_id <- shift_run_store__run_register(plan)
@@ -321,7 +321,7 @@ test_that("shift_epw_future rejects an overlapping delivery and store tree", {
             transform = monthly_transform("epwshiftr"),
             dir = dir,
             store = store,
-            dry_run = TRUE
+            control = shift_control(dry_run = TRUE)
         )
     }
 
@@ -452,7 +452,7 @@ test_that("shift_run_store__run_register batches selection_records into one even
         transform = monthly_transform("epwshiftr"),
         dir = tempfile("shift-register-batch-out-"),
         store = store_path,
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
     plan@meta$shared_inputs$selection_records <- list(
         list(source = "catalog-a", count = 2L),

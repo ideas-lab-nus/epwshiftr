@@ -1,4 +1,4 @@
-# data_node_status
+# esg_node_status
 # data_node__http_check {{{
 data_node__http_check <- function(node, timeout = 3) {
     urls <- if (grepl("^https?://", node, ignore.case = TRUE)) {
@@ -34,8 +34,7 @@ data_node__http_check <- function(node, timeout = 3) {
 
 #' Get status of ESGF data nodes
 #'
-#' `data_node_status()` is the user-facing replacement for the legacy
-#' data-node helper name used in earlier releases.
+#' `esg_node_status()` queries an ESGF index node for current data-node status.
 #'
 #' @param speed_test If `TRUE`, perform a lightweight HTTP check on each `UP`
 #'        data node. A `check_ms` column is appended in returned data.table
@@ -55,12 +54,12 @@ data_node__http_check <- function(node, timeout = 3) {
 #'
 #' @examples
 #' \dontrun{
-#' data_node_status()
+#' esg_node_status()
 #' }
 #'
 #' @export
-# data_node_status {{{
-data_node_status <- function(
+# esg_node_status {{{
+esg_node_status <- function(
     speed_test = FALSE,
     timeout = 3,
     index_node = INDEX_NODES[["ORNL"]]

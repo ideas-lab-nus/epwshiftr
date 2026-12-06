@@ -1336,7 +1336,7 @@ morpher__engine_complete_data <- function(epw, parts, by = character()) {
 #' @param factors Optional backend factor rows.
 #'
 #' @return An `epw_morph_result` object.
-#' @export
+#' @keywords internal
 # epw_morph_result {{{
 epw_morph_result <- function(
     context,

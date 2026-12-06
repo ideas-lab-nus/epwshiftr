@@ -1042,7 +1042,7 @@ test_that("structured EPW headers round trip and enhanced policies recalculate",
 
 test_that("CMIP6 auto tables resolve and intersect Amon plus LImon partitions", {
     transform <- monthly_transform("epwshiftr")
-    reference <- historical_reference(1995:2014)
+    reference <- shift_reference(years = 1995:2014)
     variables <- morpher__input_variables(transform__recipe(transform))
     climate <- shift_cmip6("Model-A", "ssp585")
     periods <- epw_morph_periods(`2060s` = 2055:2065)
@@ -1116,7 +1116,7 @@ test_that("CMIP6 auto tables resolve and intersect Amon plus LImon partitions", 
         reference = reference,
         dir = tempfile("required-snd-output-"),
         store = tempfile("required-snd-store-"),
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
     expect_error(
         shift_resolve__resolve_cmip6_selection(
@@ -1185,9 +1185,9 @@ test_that("exact Amon and LImon partitions gate File rows and extraction plans",
     store$close()
     request <- shift_request(
         project = "CMIP6",
-        source = "Model-A",
-        experiment = "ssp585",
-        variant = "r1i1p1f1",
+        model = "Model-A",
+        scenarios = "ssp585",
+        member = "r1i1p1f1",
         variables = c("tas", "snd"),
         frequency = "mon"
     )
@@ -1228,7 +1228,7 @@ test_that("exact Amon and LImon partitions gate File rows and extraction plans",
         "ssp585",
         role = "future"
     )
-    selected_rows <- shift_files(selected)$to_data_table()
+    selected_rows <- shift_inspect(selected, "files")$to_data_table()
     expect_equal(nrow(selected_rows), 2L)
     expect_setequal(
         paste(
@@ -1249,7 +1249,7 @@ test_that("exact Amon and LImon partitions gate File rows and extraction plans",
         role = "future",
         fallback = "error"
     )
-    coverage <- shift_coverage(climate)
+    coverage <- shift_inspect(climate, "coverage")
     expect_equal(length(shift_inspect__ids(climate)$plan_id), 2L)
     expect_true(all(coverage$complete))
     expect_setequal(coverage$variable_id, c("tas", "snd"))
@@ -2490,6 +2490,13 @@ test_that("original_morphing__prepare_monthly_inputs validates references, align
     expect_equal(prep_ext$data_mean$epw_max, 20, tolerance = 1e-12)
     expect_equal(prep_ext$data_mean$epw_min, 10, tolerance = 1e-12)
     expect_false("value_max" %in% names(prep_ext$data_mean))
+})
+
+test_that("original_morphing__resolve_options() returns a plain named list", {
+    opts <- original_morphing__resolve_options("enhanced")
+    expect_identical(class(opts), "list")
+    expect_false(inherits(opts, "original_morphing_options"))
+    expect_true(is.character(names(opts)) && all(nzchar(names(opts))))
 })
 
 # vim: fdm=marker :

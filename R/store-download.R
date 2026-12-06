@@ -1924,9 +1924,9 @@ store_download__concurrency <- function(downloader = NULL, concurrency = NULL) {
     if (is.null(downloader)) {
         return(1L)
     }
-    workers <- tryCatch(downloader$n_workers, error = function(e) 1L)
+    workers <- tryCatch(downloader$workers, error = function(e) 1L)
     workers <- suppressWarnings(as.integer(workers))
-    if (is.na(workers) || workers < 1L) {
+    if (length(workers) != 1L || is.na(workers) || workers < 1L) {
         workers <- 1L
     }
     as.integer(min(workers, 8L))

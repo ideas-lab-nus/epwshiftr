@@ -81,7 +81,7 @@ epwshiftr_cli_shift_run <- function(
             mustWork = TRUE
         )
         result$intent <- cli_shift__config_intent(config)
-        result$explain <- shift_explain(plan)
+        result$explain <- shift_inspect(plan, "explain")
         result$next_steps <- epwshiftr_cli_shift_next_steps(
             plan@ids$batch_id,
             batch = TRUE,
@@ -134,7 +134,7 @@ epwshiftr_cli_shift_status <- function(store, args) {
 
 # epwshiftr_cli_shift_diagnostics {{{
 epwshiftr_cli_shift_diagnostics <- function(store, args) {
-    shift_diagnostics(cli_shift__parse_target(store, args)$target)
+    shift_inspect(cli_shift__parse_target(store, args)$target, "diagnostics")
 }
 # }}}
 
@@ -190,7 +190,7 @@ epwshiftr_cli_shift_logs <- function(store, args) {
         100L,
         positive = FALSE
     )
-    shift_logs(req$target, tail = tail)
+    shift_inspect(req$target, "logs", tail = tail)
 }
 # }}}
 
@@ -252,16 +252,11 @@ cli_shift__target <- function(parsed, store) {
     if (is.null(batch) == is.null(run)) {
         epwshiftr_cli_usage_abort("Supply exactly one of --run or --batch.")
     }
-    if (!is.null(batch)) {
-        return(shift_batch_get(
-            epwshiftr_cli_required_single_id(parsed, "--batch"),
-            store = store
-        ))
-    }
-    shift_run_get(
-        epwshiftr_cli_required_single_id(parsed, "--run"),
-        store = store
+    id <- epwshiftr_cli_required_single_id(
+        parsed,
+        if (!is.null(batch)) "--batch" else "--run"
     )
+    shift_get(id, store = store)
 }
 # }}}
 
@@ -443,6 +438,20 @@ epwshiftr_cli_years <- function(value) {
 # }}}
 
 # config coercion
+# cli_shift__config_transform_arg {{{
+cli_shift__config_transform_arg <- function(config) {
+    if (!is.null(config$methods) && !is.null(config$transform)) {
+        epwshiftr_cli_usage_abort(
+            "Supply either `methods` or `transform`, not both."
+        )
+    }
+    if (!is.null(config$transform)) {
+        return(cli_shift__config_transform(config$transform))
+    }
+    config$methods
+}
+# }}}
+
 # epwshiftr_cli_validate_shift_config {{{
 epwshiftr_cli_validate_shift_config <- function(config) {
     if (!identical(config$version, 3L)) {
@@ -450,8 +459,7 @@ epwshiftr_cli_validate_shift_config <- function(config) {
     }
     epwshiftr_cli_periods_from_config(config$periods, "periods")
     shift_batch__transforms(
-        methods = config$methods,
-        transform = cli_shift__config_transform(config$transform)
+        transform = cli_shift__config_transform_arg(config)
     )
     cli_shift__config_reference(config$reference, "reference")
     cli_shift__config_reference(
@@ -486,29 +494,36 @@ epwshiftr_cli_config_plan <- function(
     background = FALSE,
     ui = shift_ui()
 ) {
+    if (!is.null(config$calibration) && !is.null(config$observed_reference)) {
+        epwshiftr_cli_usage_abort(
+            "Supply either calibration or observed_reference, not both."
+        )
+    }
+    calibration <- if (!is.null(config$calibration)) {
+        cli_shift__config_reference(config$calibration, "calibration")
+    } else {
+        cli_shift__config_reference(
+            config$observed_reference,
+            "observed_reference"
+        )
+    }
     shift_epw_future(
         sites = lapply(config$sites, function(site) do.call(shift_site, site)),
         climate = epwshiftr_cli_config_climate(config$climate),
         periods = config$periods,
-        transform = cli_shift__config_transform(config$transform),
-        methods = config$methods,
+        transform = cli_shift__config_transform_arg(config),
         dir = epwshiftr_cli_config_string(config$dir),
         reference = cli_shift__config_reference(
             config$reference,
             "reference"
         ),
-        observed_reference = cli_shift__config_reference(
-            config$observed_reference,
-            "observed_reference"
-        ),
-        calibration = cli_shift__config_reference(
-            config$calibration,
-            "calibration"
-        ),
-        control = epwshiftr_cli_config_control(config$control),
+        calibration = calibration,
         store = store,
-        dry_run = dry_run,
-        background = background,
+        control = epwshiftr_cli_config_control(
+            config$control,
+            dry_run = dry_run,
+            background = background
+        ),
         ui = ui
     )
 }
@@ -597,7 +612,11 @@ cli_shift__config_reference <- function(reference, field) {
         } else {
             "model_historical"
         }
-        return(shift_reference_from_plan(plan_id, periods, role = role))
+        return(shift_reference(
+            plan_id = plan_id,
+            periods = periods,
+            role = role
+        ))
     }
 
     shift_reference__historical(
@@ -759,7 +778,11 @@ cli_shift__variable_spec <- function(value, field, default = NULL) {
 
 # Parse task-wide completion and I/O policy without stage-list overrides.
 # epwshiftr_cli_config_control {{{
-epwshiftr_cli_config_control <- function(config) {
+epwshiftr_cli_config_control <- function(
+    config,
+    dry_run = FALSE,
+    background = FALSE
+) {
     config <- epwshiftr_cli_config_section(list(control = config), "control")
     shift_control(
         strict = epwshiftr_cli_config_flag(config$strict, default = TRUE),
@@ -787,7 +810,9 @@ epwshiftr_cli_config_control <- function(config) {
             config$output_layout,
             c("nested", "flat"),
             default = "nested"
-        )
+        ),
+        dry_run = dry_run,
+        background = background
     )
 }
 # }}}
@@ -1049,14 +1074,17 @@ epwshiftr_cli_morphed_stage_from_morph_id <- function(store, morph_id) {
     reference <- if (is.null(ref_lineage)) {
         NULL
     } else {
-        shift_reference_from_plan(ref_lineage$plan_id, ref_lineage$periods)
+        shift_reference(
+            plan_id = ref_lineage$plan_id,
+            periods = ref_lineage$periods
+        )
     }
     observed_reference <- if (is.null(obs_lineage)) {
         NULL
     } else {
-        shift_reference_from_plan(
-            obs_lineage$plan_id,
-            obs_lineage$periods,
+        shift_reference(
+            plan_id = obs_lineage$plan_id,
+            periods = obs_lineage$periods,
             role = "observed_reference"
         )
     }
@@ -1172,7 +1200,7 @@ epwshiftr_cli_shift_stage_result <- function(stage) {
         )
     }
     ids <- shift_inspect__ids(stage)
-    diagnostics <- shift_diagnostics(stage)
+    diagnostics <- shift_inspect(stage, "diagnostics")
     outputs <- cli_shift__output_metadata(shift_outputs(stage))
     list(
         status = shift_status(stage),
@@ -1181,8 +1209,8 @@ epwshiftr_cli_shift_stage_result <- function(stage) {
         reference_query_id = ids$reference_query_id,
         morph_id = ids$morph_id,
         diagnostic_count = nrow(diagnostics),
-        cases = shift_cases(stage),
-        missing = shift_missing(stage),
+        cases = shift_inspect(stage, "cases"),
+        missing = shift_inspect(stage, "missing"),
         outputs = outputs,
         next_steps = epwshiftr_cli_shift_next_steps(
             ids$run_id,
@@ -1396,7 +1424,7 @@ epwshiftr_cli_shift_config_example <- function(args) {
                 "--methods cannot be combined with single-transform options."
             )
         }
-        transforms <- shift_batch__transforms(methods = methods)
+        transforms <- shift_batch__transforms(transform = methods)
         config$transform <- NULL
         config$methods <- methods
         config$climate$model <- 3L
@@ -1485,8 +1513,7 @@ epwshiftr_cli_shift_config_example <- function(args) {
 cli_shift__config_components <- function(config) {
     list(
         transforms = shift_batch__transforms(
-            methods = config$methods,
-            transform = cli_shift__config_transform(config$transform)
+            transform = cli_shift__config_transform_arg(config)
         ),
         climate = epwshiftr_cli_config_climate(config$climate),
         reference = cli_shift__config_reference(config$reference, "reference"),
@@ -1736,16 +1763,16 @@ epwshiftr_cli_shift_show <- function(store, args) {
             event_count = Inf,
             refresh = FALSE
         )
-        out$explain <- shift_explain(run)
+        out$explain <- shift_inspect(run, "explain")
         out
     } else {
         list(
             run = run@meta$run,
-            cases = shift_cases(run),
+            cases = shift_inspect(run, "cases"),
             events = run@meta$events,
             outputs = shift_outputs(run),
-            diagnostics = shift_diagnostics(run),
-            explain = shift_explain(run)
+            diagnostics = shift_inspect(run, "diagnostics"),
+            explain = shift_inspect(run, "explain")
         )
     }
     attr(snapshot, "shift_ui_detail") <- epwshiftr_cli_shift_detail(req$parsed)
@@ -1768,7 +1795,7 @@ cli_shift__read_watch_snapshot <- function(
         ))
     }
     shift_batch_ui__snapshot(
-        shift_batch_get(batch_id, store),
+        shift_get(batch_id, store),
         event_count = event_count,
         refresh = FALSE
     )
@@ -1861,7 +1888,7 @@ epwshiftr_cli_shift_watch_snapshot <- function(
     run_id,
     event_count = 10L
 ) {
-    run <- shift_run_get(run_id, store)
+    run <- shift_get(run_id, store)
     all_events <- run@meta$events
     events <- all_events
     if (nrow(events) > event_count) {
@@ -1869,9 +1896,9 @@ epwshiftr_cli_shift_watch_snapshot <- function(
     }
     snapshot <- list(
         run = run@meta$run,
-        cases = shift_cases(run),
+        cases = shift_inspect(run, "cases"),
         outputs = shift_outputs(run),
-        diagnostics = shift_diagnostics(run),
+        diagnostics = shift_inspect(run, "diagnostics"),
         events = events
     )
     # Preserve the full event history only as renderer metadata; JSON/JSONL
@@ -2328,7 +2355,7 @@ epwshiftr_cli_doctor <- function(
 # epwshiftr_cli_doctor_store_path {{{
 epwshiftr_cli_doctor_store_path <- function(path = NULL) {
     if (is.null(path)) {
-        return(store_dir(init = FALSE))
+        return(esg_store_dir(init = FALSE))
     }
     normalizePath(path.expand(path), mustWork = FALSE, winslash = "/")
 }

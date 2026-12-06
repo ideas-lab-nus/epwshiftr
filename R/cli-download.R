@@ -4,7 +4,7 @@ cli_download__config_specs <- function() {
         list(field = field, type = type, policy = policy, positive = positive)
     }
     list(
-        "--workers" = opt("n_workers", positive = FALSE),
+        "--workers" = opt("workers", positive = FALSE),
         "--retries" = opt("retries"),
         "--timeout" = opt("timeout"),
         "--connect-timeout" = opt("connect_timeout", "count_or_null"),
@@ -803,7 +803,7 @@ epwshiftr_cli_download_config <- function(store, args) {
                 proxy = network$proxy,
                 connect_timeout = network$connect_timeout,
                 useragent = network$useragent,
-                n_workers = current$n_workers,
+                workers = current$workers,
                 node_policy = current$node_policy,
                 transfer_policy = current$transfer_policy,
                 resource_policy = current$resource_policy
@@ -857,7 +857,7 @@ epwshiftr_cli_downloader_config <- function(downloader) {
         tmp_dir = downloader$tmp_dir,
         retries = downloader$max_retries,
         timeout = downloader$timeout,
-        n_workers = downloader$n_workers,
+        workers = downloader$workers,
         network_policy = downloader$network_policy,
         node_policy = downloader$node_policy,
         transfer_policy = downloader$transfer_policy,

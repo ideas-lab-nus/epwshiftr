@@ -117,10 +117,10 @@ test_that("historical workflow queries preserve years without exact datetime bou
         ),
         periods = list(`2060s` = 2055:2065),
         transform = monthly_transform("original_morphing"),
-        reference = historical_reference(reference_years),
+        reference = shift_reference(reference_years),
         dir = tempfile("historical-query-output-"),
         store = tempfile("historical-query-store-"),
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
     request <- shift_resolve__historical_request(plan, "https://example.org")
     query <- shift_resolve__as_esg_query(request)
@@ -177,8 +177,8 @@ test_that("workflow File collection fills omitted ESGF times from DRS names", {
     shift_test__mock_collect(docs, calls)
     request <- shift_request(
         project = "CMIP6",
-        source = "BCC-CSM2-MR",
-        experiment = "ssp585",
+        model = "BCC-CSM2-MR",
+        scenarios = "ssp585",
         variables = "tas",
         frequency = "mon",
         time = c(2055L, 2065L),
@@ -455,7 +455,7 @@ test_that("shift_collect() uses Dataset collection before File collection", {
     # the unsupported fields parameter before the mocked collector sees it.
     req <- shift_request(
         project = "CMIP6",
-        experiment = "ssp585",
+        scenarios = "ssp585",
         variables = "tas",
         frequency = "day",
         options = list(index_node = "https://example.org")
@@ -474,7 +474,7 @@ test_that("shift_collect() uses Dataset collection before File collection", {
     expect_true(any(grepl("Collect Datasets", dataset_output, fixed = TRUE)))
     expect_equal(calls$values, "Dataset")
     expect_true(calls$query_reporter[[1L]])
-    dataset_run <- shift_run_get(datasets)
+    dataset_run <- shift_get(datasets)
     expect_equal(shift_status(dataset_run), "completed")
     expect_equal(dataset_run@meta$run$task[[1L]], "datasets")
     expect_true(nzchar(attr(datasets, "epwshiftr.run_id", exact = TRUE)))
@@ -499,8 +499,8 @@ test_that("shift_collect() uses Dataset collection before File collection", {
     expect_true(all(calls$query_reporter))
     expect_identical(calls$file_fields[[1L]], "*")
     expect_equal(shift_status(files), "collected")
-    expect_equal(shift_status(shift_run_get(files)), "waiting")
-    collect_run <- shift_run_get(files)
+    expect_equal(shift_status(shift_get(files)), "waiting")
+    collect_run <- shift_get(files)
     collect_event <- collect_run@meta$events[
         message == "Querying Dataset catalog"
     ]
@@ -512,11 +512,11 @@ test_that("shift_collect() uses Dataset collection before File collection", {
     expect_error(shift_resume(files), "waiting for its next stage")
     expect_equal(nrow(data.table::as.data.table(files)), 1L)
     expect_equal(shift_datasets(files)$count(), 1L)
-    file_result <- shift_files(files)
+    file_result <- shift_inspect(files, "files")
     expect_s3_class(file_result, "EsgResultFile")
     expect_equal(file_result$count(), 1L)
     expect_equal(file_result$filename, "tas_day.nc")
-    expect_error(shift_files(req), "No File result")
+    expect_error(shift_inspect(req, "files"), "No File result")
     expect_false("error" %in% shift_check(files, strict = TRUE)$severity)
 
     printed <- paste(
@@ -581,7 +581,7 @@ test_that("shift_collect() uses Dataset collection before File collection", {
     dl <- shift_download(files, run = FALSE, check = FALSE)
     expect_equal(nrow(data.table::as.data.table(dl)), 1L)
     expect_equal(shift_datasets(dl)$count(), 1L)
-    expect_equal(shift_files(dl)$filename, "tas_day.nc")
+    expect_equal(shift_inspect(dl, "files")$filename, "tas_day.nc")
 
     rds <- tempfile(fileext = ".rds")
     saveRDS(files, rds)
@@ -604,7 +604,7 @@ test_that("rejected resolver nodes remain results rather than diagnostics", {
         transform = monthly_transform("epwshiftr"),
         dir = tempfile("shift-rejected-node-output-"),
         store = store_path,
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
     store_path <- plan@store_path
     run_id <- shift_run_store__run_register(plan)
@@ -629,7 +629,7 @@ test_that("rejected resolver nodes remain results rather than diagnostics", {
     )
 
     run <- shift_run_store__run_handle(store, run_id)
-    expect_equal(nrow(shift_diagnostics(run, refresh = FALSE)), 0L)
+    expect_equal(nrow(shift_inspect(run, "diagnostics", refresh = FALSE)), 0L)
     nodes <- shift_ui_state__ui_event_nodes(run@meta$events)
     expect_equal(nodes$node, "DKRZ")
     expect_equal(nodes$result, "coverage: missing hurs")
@@ -929,8 +929,8 @@ test_that("only File-aware strategies defer Dataset containment dates", {
     for (mode in c("auto", "drs", "opendap", "metadata", "default")) {
         request <- shift_request(
             project = "CMIP6",
-            source = "CMCC-ESM2",
-            experiment = "ssp245",
+            model = "CMCC-ESM2",
+            scenarios = "ssp245",
             variables = "tas",
             frequency = "mon",
             time = c(2081L, 2100L),
@@ -1190,7 +1190,7 @@ selection_test__plan <- function(member = NULL, reference = TRUE) {
         site = shift_site(epw = get_cache_epw()),
         periods = periods,
         transform = transform,
-        reference = if (reference) historical_reference(1991L) else NULL,
+        reference = if (reference) shift_reference(1991L) else NULL,
         store = tempfile("selection-store-")
     )
     plan@meta$climate <- climate
@@ -1330,22 +1330,22 @@ test_that("public selection reads durable records and marks legacy absence", {
         checks = list(saved),
         error = NULL
     )
-    expect_identical(shift_selection(plan)$state, "planned")
+    expect_identical(shift_inspect(plan, "selection")$state, "planned")
     run_id <- shift_run_store__run_register(plan)
     store <- shift_inspect__store(plan)
     on.exit(store$close(), add = TRUE)
     expect_error(
-        shift_selection(shift_run_get(run_id, store)),
+        shift_inspect(shift_get(run_id, store), "selection"),
         "after the run finishes"
     )
     shift_run_store__run_update(store, run_id, status = "failed")
-    legacy <- shift_selection(shift_run_get(run_id, store))
+    legacy <- shift_inspect(shift_get(run_id, store), "selection")
     expect_identical(legacy$state, "not_recorded")
     expect_length(legacy$attempts, 0L)
     shift_selection__persist(store, run_id, record)
     shift_selection__persist(store, run_id, record)
     store$close()
-    result <- shift_selection(shift_run_get(run_id, plan@store_path))
+    result <- shift_inspect(run_id, "selection", store = plan@store_path)
     expect_identical(result$state, "recorded")
     expect_length(result$attempts, 1L)
     expect_length(result$attempts[[1L]]$checks, 1L)
@@ -1391,7 +1391,7 @@ test_that("shared selection records persist without changing workflow intent", {
     store <- shift_inspect__store(plan)
     on.exit(store$close(), add = TRUE)
     shift_run_store__run_update(store, run_id, status = "failed")
-    read <- shift_selection(shift_run_get(run_id, store))
+    read <- shift_inspect(shift_get(run_id, store), "selection")
     expect_identical(read$attempts[[1L]]$error, "Service unavailable")
     expect_length(read$attempts[[1L]]$checks, 1L)
     expect_equal(
@@ -1436,7 +1436,7 @@ test_that("public workflow keeps pre-service candidates and service outcomes", {
     )
     error <- tryCatch(shift_run(plan, ui = shift_ui("none")), error = identity)
     expect_match(conditionMessage(error), "Synthetic stop after selection")
-    read <- shift_selection(shift_run_get(error$run_id, plan@store_path))
+    read <- shift_inspect(error$run_id, "selection", store = plan@store_path)
     expect_identical(read$state, "recorded")
     expect_identical(read$attempts[[1L]]$outcome, "resolved")
     checks <- read$attempts[[1L]]$checks
@@ -1458,7 +1458,11 @@ test_that("public workflow keeps pre-service candidates and service outcomes", {
         shift_run(failed_plan, ui = shift_ui("none")),
         error = identity
     )
-    read <- shift_selection(shift_run_get(error$run_id, failed_plan@store_path))
+    read <- shift_inspect(
+        error$run_id,
+        "selection",
+        store = failed_plan@store_path
+    )
     expect_identical(read$attempts[[1L]]$outcome, "failed")
     expect_identical(read$attempts[[1L]]$failure_phase, "services")
     expect_match(read$attempts[[1L]]$error, "Synthetic service access failure")
@@ -1506,7 +1510,7 @@ test_that("period coverage accepts neutral progress and catalog_reader ports wit
         variables = "tas",
         frequency = c(tas = "day"),
         periods = shift_spec__periods_from_years(2050L),
-        reference = historical_reference(1995:2014),
+        reference = shift_reference(1995:2014),
         node = "https://example.org",
         store = tempfile("coverage-port-"),
         ui = shift_ui(progress = "none"),

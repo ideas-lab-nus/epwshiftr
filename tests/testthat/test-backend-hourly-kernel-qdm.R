@@ -268,10 +268,10 @@ hourly_kqdm_test__overrides <- function() {
 # }}}
 
 test_that("hourly kernel QDM configures an explicit site-specific shift plan", {
-    reference <- historical_reference(1995:2014)
-    observed <- shift_reference_from_plan(
-        "observed-hourly-plan",
-        epw_morph_periods(observed = 1995:2014),
+    reference <- shift_reference(years = 1995:2014)
+    observed <- shift_reference(
+        plan_id = "observed-hourly-plan",
+        periods = epw_morph_periods(observed = 1995:2014),
         role = "observed_reference"
     )
     transform <- do.call(
@@ -394,10 +394,10 @@ test_that("hourly kernel QDM configures an explicit site-specific shift plan", {
             periods = list(`2060s` = 2061:2062),
             transform = transform,
             reference = reference,
-            observed_reference = observed,
+            calibration = observed,
             dir = tempfile("hourly-kqdm-invalid-output-"),
             store = tempfile("hourly-kqdm-invalid-store-"),
-            dry_run = TRUE
+            control = shift_control(dry_run = TRUE)
         )@meta$children[[1L]],
         "requires CMIP frequencies"
     )
@@ -408,10 +408,10 @@ test_that("hourly kernel QDM configures an explicit site-specific shift plan", {
             periods = list(`2060s` = 2061L),
             transform = transform,
             reference = reference,
-            observed_reference = observed,
+            calibration = observed,
             dir = tempfile("hourly-kqdm-one-year-output-"),
             store = tempfile("hourly-kqdm-one-year-store-"),
-            dry_run = TRUE
+            control = shift_control(dry_run = TRUE)
         )@meta$children[[1L]],
         "requires at least two weather years"
     )

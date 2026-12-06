@@ -52,7 +52,7 @@ test_that("actual optional inputs are resolved once and pinned across cities", {
         batch@meta$children[[2L]]@meta$shared_inputs
     )
     count <- length(calls$types)
-    reopened <- shift_batch_get(batch@ids$batch_id, store = batch@store_path)
+    reopened <- shift_get(batch@ids$batch_id, store = batch@store_path)
     expect_identical(
         shift_batch_plan__resolve_inputs(reopened)@meta$shared_plan,
         plan
@@ -298,7 +298,7 @@ test_that("batch recovery retries one failed selection for all existing runs", {
         lapply(batch@meta$children, function(child) child@meta$run$spec_json),
         old_specs
     )
-    reopened <- shift_batch_get(batch@ids$batch_id, store = batch@store_path)
+    reopened <- shift_get(batch@ids$batch_id, store = batch@store_path)
     expect_null(reopened@meta$children[[1L]]@meta$shared_inputs$failure)
     expect_identical(
         reopened@meta$children[[1L]]@meta$shared_inputs,
@@ -434,7 +434,7 @@ test_that("child demands retain site and historical source roles", {
     )
     periods <- shift_spec__periods_from_input(list(mid = 2060))
     request <- shift_spec__request_from_cmip6(climate, periods, transform)
-    reference <- historical_reference(1995:2014)
+    reference <- shift_reference(1995:2014)
     epw <- get_cache_epw()
     sites <- list(
         shift_site("Harbin", lon = 126.6, lat = 45.8, epw = epw),

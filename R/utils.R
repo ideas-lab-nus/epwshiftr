@@ -576,7 +576,7 @@ store_normalize_path <- function(path) {
 # }}}
 #' Get the epwshiftr store directory
 #'
-#' `store_dir()` returns the root directory used for persistent epwshiftr store
+#' `esg_store_dir()` returns the root directory used for persistent epwshiftr store
 #' artifacts, including query snapshots, dictionaries, sources, downloads,
 #' extracted data, generated outputs, and the DuckDB manifest.
 #'
@@ -585,8 +585,8 @@ store_normalize_path <- function(path) {
 #' @return A single string indicating the directory location.
 #'
 #' @export
-# store_dir {{{
-store_dir <- function(init = TRUE) {
+# esg_store_dir {{{
+esg_store_dir <- function(init = TRUE) {
     checkmate::assert_flag(init)
 
     path <- getOption(
@@ -620,14 +620,14 @@ store_dir <- function(init = TRUE) {
 
 # store_path
 # store_path {{{
-store_path <- function(..., root = store_dir(init = TRUE)) {
+store_path <- function(..., root = esg_store_dir(init = TRUE)) {
     parts <- c(list(root), list(...))
     do.call(file.path, parts)
 }
 # }}}
 # store_abs_path
 # store_abs_path {{{
-store_abs_path <- function(path, root = store_dir(init = TRUE)) {
+store_abs_path <- function(path, root = esg_store_dir(init = TRUE)) {
     checkmate::assert_string(path, min.chars = 1L)
     checkmate::assert_string(root, min.chars = 1L)
 
@@ -639,7 +639,7 @@ store_abs_path <- function(path, root = store_dir(init = TRUE)) {
 # }}}
 # store_rel_path
 # store_rel_path {{{
-store_rel_path <- function(path, root = store_dir(init = TRUE)) {
+store_rel_path <- function(path, root = esg_store_dir(init = TRUE)) {
     checkmate::assert_string(path, min.chars = 1L)
     checkmate::assert_string(root, min.chars = 1L)
 

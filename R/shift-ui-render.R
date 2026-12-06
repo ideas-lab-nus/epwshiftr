@@ -335,8 +335,8 @@ shift_print__print_files <- function(
             n = n,
             total_rows = file_count,
             empty = "No matching file records. Review the ESGF query constraints and collect again.",
-            more_hint = "use `shift_files()` for all records.",
-            hidden_hint = "Use `shift_files()` for all columns."
+            more_hint = "use `shift_inspect(..., \"files\")` for all records.",
+            hidden_hint = "Use `shift_inspect(..., \"files\")` for all columns."
         )
     }
     shift_print__print_workflow(x, verbose = verbose)
@@ -421,7 +421,7 @@ shift_print__print_plan <- function(x, n = 10L, width = NULL, verbose = FALSE) {
         ),
         n = n,
         empty = "No expected output cases.",
-        more_hint = "use `shift_cases()` for all expected cases.",
+        more_hint = "use `shift_inspect(..., \"cases\")` for all expected cases.",
         verbose = verbose
     )
 }
@@ -556,7 +556,7 @@ shift_print__print_climate <- function(
         ),
         n = n,
         empty = "No extraction coverage is available.",
-        more_hint = "use `shift_coverage()` for all extraction plans.",
+        more_hint = "use `shift_inspect(..., \"coverage\")` for all extraction plans.",
         error = read$error,
         verbose = verbose
     )
@@ -876,7 +876,9 @@ S7::method(print, ShiftControl) <- shift_print__method(
             "Overwrite" = x@overwrite,
             "Remote refresh" = x@refresh,
             "Extraction" = x@extraction_method,
-            "Output layout" = x@output_layout
+            "Output layout" = x@output_layout,
+            "Dry run" = x@dry_run,
+            "Background" = x@background
         ))
         invisible(x)
     },
@@ -931,7 +933,6 @@ S7::method(print, ShiftSite) <- shift_print__method(
                 "Values" = shift_print__format_options(x@metadata)
             ))
         }
-        shift_print__print_workflow(x, verbose = verbose)
         invisible(x)
     },
     with_n = FALSE

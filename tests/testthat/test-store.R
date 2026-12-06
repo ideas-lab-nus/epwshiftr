@@ -110,7 +110,7 @@ store_test__file_docs <- function(
 
 # Copy a pre-initialized empty DuckDB store template into each test's isolated
 # directory to avoid repeating 30-table DDL init across unrelated tests.
-# Schema-init and store_reset tests still call EsgStore$new() directly.
+# Schema-init and esg_store_reset tests still call EsgStore$new() directly.
 store_test__copy_dir <- function(src, dest) {
     dir.create(dest, recursive = TRUE, showWarnings = FALSE)
     entries <- list.files(
@@ -480,7 +480,7 @@ store_test__lock_check_downloader <- function(store) {
     R6::R6Class(
         "StoreLockCheckDownloader",
         public = list(
-            n_workers = 1L,
+            workers = 1L,
             network_policy = NULL,
             node_policy = NULL,
             calls = character(),
@@ -685,12 +685,12 @@ test_that("site extraction cache is shared without store-local identities", {
     expect_identical(second$payload$data$value, 280)
 })
 
-test_that("store_reset() handles backup, force removal, guards, and missing dirs", {
+test_that("esg_store_reset() handles backup, force removal, guards, and missing dirs", {
     root <- withr::local_tempdir()
 
     # Backup and recreate an older schema store.
     dir_backup <- file.path(root, "backup-store")
-    store <- EsgStore$new(dir_backup)
+    store <- esg_store(dir_backup)
     writeLines("keep", file.path(dir_backup, "sentinel.txt"))
     store$close()
     conn <- ddb_connect(
@@ -702,7 +702,7 @@ test_that("store_reset() handles backup, force removal, guards, and missing dirs
         "UPDATE store_meta SET value = '2.7.0' WHERE key = 'schema_version'"
     )
     ddb_disconnect(conn, shutdown = TRUE)
-    result <- store_reset(dir_backup)
+    result <- esg_store_reset(dir_backup)
     expect_identical(
         result$path,
         normalizePath(dir_backup, winslash = "/", mustWork = TRUE)
@@ -716,25 +716,25 @@ test_that("store_reset() handles backup, force removal, guards, and missing dirs
         result$backup_path,
         "manifest.duckdb.lock"
     )))
-    current <- EsgStore$new(dir_backup, create = FALSE)
+    current <- esg_store(dir_backup, create = FALSE)
     withr::defer(current$close())
     expect_identical(current$get_meta("schema_version"), STORE_SCHEMA_VERSION)
 
     # Permanent removal requires force = TRUE.
     dir_force <- file.path(root, "force-store")
-    s_force <- EsgStore$new(dir_force)
+    s_force <- esg_store(dir_force)
     sentinel <- file.path(dir_force, "sentinel.txt")
     writeLines("remove", sentinel)
     s_force$close()
     expect_error(
-        store_reset(dir_force, backup = FALSE),
+        esg_store_reset(dir_force, backup = FALSE),
         "Permanent store removal requires explicit confirmation"
     )
-    res_force <- store_reset(dir_force, backup = FALSE, force = TRUE)
+    res_force <- esg_store_reset(dir_force, backup = FALSE, force = TRUE)
     expect_null(res_force$backup_path)
     expect_identical(res_force$action, "removed")
     expect_false(file.exists(sentinel))
-    s_rebuilt <- EsgStore$new(dir_force, create = FALSE)
+    s_rebuilt <- esg_store(dir_force, create = FALSE)
     withr::defer(s_rebuilt$close())
     expect_identical(s_rebuilt$get_meta("schema_version"), STORE_SCHEMA_VERSION)
 
@@ -742,13 +742,13 @@ test_that("store_reset() handles backup, force removal, guards, and missing dirs
     dir_non <- file.path(root, "not-a-store")
     dir.create(dir_non)
     writeLines("unrelated", file.path(dir_non, "keep.txt"))
-    expect_error(store_reset(dir_non), "not an epwshiftr store")
+    expect_error(esg_store_reset(dir_non), "not an epwshiftr store")
     expect_true(file.exists(file.path(dir_non, "keep.txt")))
-    expect_error(store_reset(getwd()), "protected or overly broad")
+    expect_error(esg_store_reset(getwd()), "protected or overly broad")
 
     # Initializes a missing directory.
     dir_new <- file.path(root, "missing-store")
-    res_new <- store_reset(dir_new)
+    res_new <- esg_store_reset(dir_new)
     expect_identical(res_new$action, "created")
     expect_null(res_new$backup_path)
     expect_true(file.exists(file.path(dir_new, "manifest.duckdb")))
@@ -758,7 +758,7 @@ test_that("store_reset() handles backup, force removal, guards, and missing dirs
 test_that("EsgStore$downloader()", {
     dir <- withr::local_tempdir()
     store <- store_test__new(dir = dir)
-    dl <- store$downloader(n_workers = 0L)
+    dl <- store$downloader(workers = 0L)
     expect_s3_class(dl, "Downloader")
     expect_equal(
         dl$data_dir,
@@ -1089,7 +1089,7 @@ test_that("EsgStore$download_preflight()", {
     file_docs$retracted <- FALSE
     store_test__mock_collect(store_test__dataset_docs(), file_docs)
 
-    dl <- store$downloader(n_workers = 0L)
+    dl <- store$downloader(workers = 0L)
     preflight <- store$download_preflight(
         query_id,
         downloader = dl,
@@ -1139,7 +1139,7 @@ test_that("EsgStore download layout policy, DRS paths, and collision preflight",
         store_test__dataset_docs(),
         store_test__file_docs(path = "layout.nc")
     )
-    dl <- store$downloader(n_workers = 0L)
+    dl <- store$downloader(workers = 0L)
     session_id <- store$download_query(
         q1,
         downloader = dl,
@@ -1226,7 +1226,7 @@ test_that("EsgStore downloaded-query workflow, status, report, and retry", {
     file_docs$retracted <- FALSE
     store_test__mock_collect(store_test__dataset_docs(), file_docs)
 
-    dl <- store$downloader(n_workers = 0L, retries = 1L)
+    dl <- store$downloader(workers = 0L, retries = 1L)
     session_id <- store$download_query(
         query_id,
         downloader = dl,
@@ -1705,7 +1705,7 @@ test_that("EsgStore$download_files() / sync_downloads() and catalog candidate se
     )
     docs$checksum <- as.character(tools::md5sum(src))
     docs$checksum_type <- "MD5"
-    dl1 <- s1$downloader(n_workers = 0L, retries = 1L)
+    dl1 <- s1$downloader(workers = 0L, retries = 1L)
     sid1 <- s1$download_files(
         files = store_test__result(docs = docs),
         replica = "current",
@@ -1767,7 +1767,7 @@ test_that("EsgStore$download_files() / sync_downloads() and catalog candidate se
         )
     ))
     plan <- priv(s2)$catalog_download_plan(query_id = q2)
-    dl2 <- s2$downloader(n_workers = 0L)
+    dl2 <- s2$downloader(workers = 0L)
     sid2 <- s2$download_files(
         query_id = q2,
         downloader = dl2,
@@ -1810,7 +1810,7 @@ test_that("EsgStore$download_files() / sync_downloads() and catalog candidate se
     expect_error(
         s3$download_files(
             query_id = q3,
-            downloader = s3$downloader(n_workers = 0L),
+            downloader = s3$downloader(workers = 0L),
             run = FALSE,
             check = FALSE
         ),
@@ -3499,7 +3499,7 @@ test_that("HTTP fallback resumes one retained session after a reader deadline", 
         all(resumed$value$status == "done"),
         info = resumed$value$last_error
     )
-    downloader <- Downloader$new(manifest = config$manifest, n_workers = 0L)
+    downloader <- Downloader$new(manifest = config$manifest, workers = 0L)
     withr::defer(priv(downloader)$disconnect_manifest())
     after <- downloader$tasks()
     expect_identical(after$session_id, session)
@@ -3746,7 +3746,7 @@ test_that("Store recovery preserves rejected native generations until replacemen
         reference <- jsonlite::read_json(reference_path[[1L]])
         inspect <- Downloader$new(
             manifest = reference$cache_manifest,
-            n_workers = 0L
+            workers = 0L
         )
         proof <- file.path(
             inspect$config$temp,
@@ -4003,7 +4003,7 @@ test_that("reopening still rejects changed or missing schema versions", {
         message <- if (is.na(version)) {
             "Store schema version .*missing"
         } else {
-            "store_reset"
+            "esg_store_reset"
         }
         expect_error(EsgStore$new(path, create = FALSE), message)
         conn <- ddb_connect(file.path(path, "manifest.duckdb"))
@@ -4662,7 +4662,7 @@ test_that("store catalog candidate selection honors node_stats and strategy with
         )
     ))
 
-    dl <- s$downloader(n_workers = 0L)
+    dl <- s$downloader(workers = 0L)
     conn <- ddb_connect(dl$manifest, read_only = FALSE)
     on.exit(
         if (!is.null(conn) && ddb_is_valid(conn)) {
@@ -4794,7 +4794,7 @@ test_that("EsgStore catalog ranking preserves catalog data_node when URL host di
         )
     ))
 
-    dl <- s$downloader(n_workers = 0L)
+    dl <- s$downloader(workers = 0L)
     conn <- ddb_connect(dl$manifest, read_only = FALSE)
     on.exit(
         if (!is.null(conn) && ddb_is_valid(conn)) {
@@ -5706,6 +5706,22 @@ test_that("store_extract__run batches extraction_result reads across multiple do
     expect_identical(sum(read_in_tables == "extraction_result"), 1L)
     expect_identical(sum(read_in_tables == "artifact"), 1L)
     expect_identical(sum(read_in_tables == "file_catalog"), 1L)
+})
+# }}}
+# esg_store() wrapper {{{
+test_that("esg_store() opens and creates stores using esg_store_dir() by default", {
+    root <- tempfile("epwshiftr-esg-store-")
+    on.exit(unlink(root, recursive = TRUE), add = TRUE)
+    withr::local_options(list(
+        epwshiftr.dir_store = root,
+        epwshiftr.verbose = FALSE
+    ))
+
+    s <- esg_store()
+    on.exit(s$close(), add = TRUE)
+    expect_s3_class(s, "EsgStore")
+    expect_identical(s$path, store_normalize_path(root))
+    expect_true(s$is_open)
 })
 # }}}
 

@@ -242,9 +242,9 @@ morpher__normalize_backend_rules <- function(
 #'
 #' @description
 #' `EpwMorphBackend` defines a low-level execution backend used by registered
-#' weather transformations and executed by [EpwMorpher].
+#' weather transformations and executed by `EpwMorpher`.
 #'
-#' @export
+#' @keywords internal
 # EpwMorphBackend {{{
 EpwMorphBackend <- R6::R6Class(
     "EpwMorphBackend",
@@ -452,6 +452,47 @@ EpwMorphBackend <- R6::R6Class(
                 return(pipeline__run(private$pipeline, context))
             }
             private$runner(context, self)
+        },
+        # }}}
+
+        #' @description
+        #' Print a concise summary of this backend.
+        #'
+        #' @return The `EpwMorphBackend` object itself, invisibly.
+        # print {{{
+        print = function() {
+            exec_mode <- if (!is.null(private$pipeline)) {
+                "pipeline"
+            } else {
+                "runner"
+            }
+            ref_mode <- if (isTRUE(self$requires_reference)) {
+                "required"
+            } else if (isTRUE(self$accepts_reference)) {
+                "optional"
+            } else {
+                "none"
+            }
+            n_rules <- if (is.data.frame(private$rule_table)) {
+                nrow(private$rule_table)
+            } else {
+                0L
+            }
+            req_vars <- self$required_variables()
+            cli::cli_text("{.strong <EpwMorphBackend>}")
+            items <- c(
+                "*" = "Name: {.val {self$name}}",
+                "*" = "Label: {self$label}",
+                "*" = "Execution: {exec_mode} | Reference: {ref_mode} | Rules: {n_rules}"
+            )
+            if (length(req_vars)) {
+                items <- c(
+                    items,
+                    "*" = "Required variables: {.val {req_vars}}"
+                )
+            }
+            cli::cli_bullets(items)
+            invisible(self)
         }
         # }}}
     ),
@@ -513,7 +554,7 @@ morpher__register_default_backends <- function() {
 #' EPW morphing backends
 #'
 #' @return A character vector of registered backend names.
-#' @export
+#' @keywords internal
 # epw_morph_backends {{{
 epw_morph_backends <- function() {
     morpher__register_default_backends()
@@ -525,8 +566,8 @@ epw_morph_backends <- function() {
 #'
 #' @param name Backend name.
 #'
-#' @return An [EpwMorphBackend] object.
-#' @export
+#' @return An `EpwMorphBackend` object.
+#' @keywords internal
 # epw_morph_backend {{{
 epw_morph_backend <- function(name = "original_morphing") {
     morpher__register_default_backends()
@@ -543,11 +584,11 @@ epw_morph_backend <- function(name = "original_morphing") {
 #' Register an EPW morphing backend
 #'
 #' @param name Backend name.
-#' @param backend An [EpwMorphBackend] object.
+#' @param backend An `EpwMorphBackend` object.
 #' @param overwrite Whether to replace an existing backend.
 #'
 #' @return The backend object, invisibly.
-#' @export
+#' @keywords internal
 # epw_morph_register_backend {{{
 epw_morph_register_backend <- function(name, backend, overwrite = FALSE) {
     morpher__register_default_backends()

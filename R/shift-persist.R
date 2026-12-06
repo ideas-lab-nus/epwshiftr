@@ -111,9 +111,9 @@ shift_persist__reference_from_spec <- function(spec) {
         arg = "reference$periods"
     )
     if (identical(spec$mode, "plan")) {
-        return(shift_reference_from_plan(
-            as.character(spec$plan_id),
-            periods,
+        return(shift_reference(
+            plan_id = as.character(spec$plan_id),
+            periods = periods,
             role = as.character(spec$role)
         ))
     }
@@ -380,8 +380,17 @@ shift_persist__site_from_ref <- function(ref) {
 # saved task specification; only the site and period representations change.
 # shift_persist__extract_spec {{{
 shift_persist__extract_spec <- function(args) {
-    args[c("site", "periods")] <- list(
-        shift_persist__site_ref(args$site),
+    site_value <- if (
+        is.list(args$sites) &&
+            length(args$sites) == 1L &&
+            S7::S7_inherits(args$sites[[1L]], ShiftSite)
+    ) {
+        args$sites[[1L]]
+    } else {
+        args$sites
+    }
+    args[c("sites", "periods")] <- list(
+        shift_persist__site_ref(site_value),
         shift_persist__periods_value(args$periods)
     )
     args
@@ -393,12 +402,18 @@ shift_persist__extract_spec <- function(args) {
 # shift_persist__extract_args {{{
 shift_persist__extract_args <- function(spec) {
     list(
-        site = shift_persist__site_from_ref(spec$site),
+        sites = shift_persist__site_from_ref(shift_stage__coalesce(
+            spec$sites,
+            spec$site
+        )),
         periods = shift_spec__periods_from_input(spec$periods),
         variables = shift_persist__chr_or_null(spec$variables),
         time = spec$time,
         filters = shift_stage__coalesce(spec$filters, list()),
-        method = as.character(spec$method),
+        extraction_method = as.character(shift_stage__coalesce(
+            spec$extraction_method,
+            spec$method
+        )),
         fallback = as.character(spec$fallback),
         overwrite = isTRUE(spec$overwrite),
         resume = TRUE
@@ -411,7 +426,7 @@ shift_persist__extract_args <- function(spec) {
 # the caller uses that distinction to mark the task as non-resumable.
 # shift_persist__morph_spec {{{
 shift_persist__morph_spec <- function(args) {
-    args[c("baseline", "transform", "reference", "observed_reference")] <- list(
+    args[c("baseline", "transform", "reference", "calibration")] <- list(
         if (shift_spec__is_epw_path(args$baseline)) args$baseline else NULL,
         transform__spec_value(args$transform),
         shift_persist__reference_spec_value(
@@ -419,7 +434,7 @@ shift_persist__morph_spec <- function(args) {
             role = "model_historical"
         ),
         shift_persist__reference_spec_value(
-            args$observed_reference,
+            args$calibration,
             role = "observed_reference"
         )
     )
@@ -435,9 +450,10 @@ shift_persist__morph_args <- function(spec) {
         baseline = shift_persist__chr_or_null(spec$baseline),
         transform = transform__from_spec(spec$transform),
         reference = shift_persist__reference_from_spec(spec$reference),
-        observed_reference = shift_persist__reference_from_spec(
+        calibration = shift_persist__reference_from_spec(shift_stage__coalesce(
+            spec$calibration,
             spec$observed_reference
-        ),
+        )),
         strict = isTRUE(spec$strict),
         complete_only = isTRUE(spec$complete_only),
         by = as.character(spec$by),
@@ -605,8 +621,11 @@ shift_persist__stage_from_ref <- function(ref) {
             # calling its public validator, retaining NULL and any mapping names.
             for (field in c(
                 "source",
+                "model",
                 "experiment",
+                "scenarios",
                 "variant",
+                "member",
                 "variables",
                 "frequency",
                 "time"
@@ -615,7 +634,22 @@ shift_persist__stage_from_ref <- function(ref) {
                     meta[[field]] <- unlist(meta[[field]], recursive = FALSE)
                 }
             }
-            do.call(shift_request, meta)
+            req_args <- list(
+                provider = meta$provider,
+                project = meta$project,
+                model = shift_stage__coalesce(meta$model, meta$source),
+                scenarios = shift_stage__coalesce(
+                    meta$scenarios,
+                    meta$experiment
+                ),
+                member = shift_stage__coalesce(meta$member, meta$variant),
+                variables = meta$variables,
+                frequency = meta$frequency,
+                time = meta$time,
+                filters = shift_stage__coalesce(meta$filters, list()),
+                options = shift_stage__coalesce(meta$options, list())
+            )
+            do.call(shift_request, req_args)
         },
         datasets = build(
             ShiftDatasets,
@@ -782,11 +816,18 @@ shift_persist__plan_from_spec <- function(spec, store = NULL) {
             list(
                 provider = as.character(request_spec$provider),
                 project = shift_persist__chr_or_null(request_spec$project),
-                source = shift_persist__chr_or_null(request_spec$source),
-                experiment = shift_persist__chr_or_null(
+                model = shift_persist__chr_or_null(shift_stage__coalesce(
+                    request_spec$model,
+                    request_spec$source
+                )),
+                scenarios = shift_persist__chr_or_null(shift_stage__coalesce(
+                    request_spec$scenarios,
                     request_spec$experiment
-                ),
-                variant = shift_persist__chr_or_null(request_spec$variant),
+                )),
+                member = shift_persist__chr_or_null(shift_stage__coalesce(
+                    request_spec$member,
+                    request_spec$variant
+                )),
                 variables = shift_persist__chr_or_null(request_spec$variables),
                 frequency = shift_persist__request_frequency_from_spec(
                     request_spec$frequency

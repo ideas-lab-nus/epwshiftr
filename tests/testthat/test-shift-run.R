@@ -20,7 +20,7 @@ test_that("empty collection is partial instead of waiting for another stage", {
     )
 
     expect_identical(shift_status(files), "partial")
-    expect_identical(shift_status(shift_run_get(files)), "partial")
+    expect_identical(shift_status(shift_get(files)), "partial")
 })
 
 test_that("shift_* stages run through extract, relaxed morph, and EPW output", {
@@ -39,7 +39,7 @@ test_that("shift_* stages run through extract, relaxed morph, and EPW output", {
 
     req <- shift_request(
         project = "CMIP6",
-        experiment = "ssp585",
+        scenarios = "ssp585",
         variables = "tas",
         frequency = "day"
     )
@@ -57,13 +57,13 @@ test_that("shift_* stages run through extract, relaxed morph, and EPW output", {
     files <- shift_collect(req, store = store_path, label = "shift-full")
     climate <- shift_extract(
         files,
-        site = site,
+        sites = site,
         periods = periods,
         time = time_window
     )
     climate_resumed <- shift_extract(
         files,
-        site = site,
+        sites = site,
         periods = periods,
         time = time_window
     )
@@ -76,7 +76,7 @@ test_that("shift_* stages run through extract, relaxed morph, and EPW output", {
     dl <- shift_download(files, run = FALSE, check = FALSE)
     climate_after_download <- shift_extract(
         dl,
-        site = site,
+        sites = site,
         periods = periods,
         time = time_window
     )
@@ -91,7 +91,7 @@ test_that("shift_* stages run through extract, relaxed morph, and EPW output", {
         "experimental"
     )
     morphed <- shift_resume(shift_cancel(morphed), ui = shift_ui("none"))
-    epws <- shift_epw_write(morphed, dir = "shift-epw")
+    epws <- shift_write(morphed, dir = "shift-epw")
 
     expect_true(S7::S7_inherits(files, ShiftFiles))
     expect_true(S7::S7_inherits(dl, ShiftDownload))
@@ -119,14 +119,14 @@ test_that("shift_* stages run through extract, relaxed morph, and EPW output", {
         shift_inspect__ids(climate_resumed)$plan_id,
         shift_inspect__ids(climate)$plan_id
     )
-    expect_equal(shift_status(shift_run_get(epws)), "waiting")
+    expect_equal(shift_status(shift_get(epws)), "waiting")
     expect_equal(shift_status(climate), "extracted")
     expect_equal(shift_status(climate_resumed), "extracted")
     expect_equal(shift_status(climate_after_download), "extracted")
     expect_true(
         length(shift_inspect__ids(climate_after_download)$plan_id) >= 1L
     )
-    expect_true(nrow(shift_coverage(climate)) >= 1L)
+    expect_true(nrow(shift_inspect(climate, "coverage")) >= 1L)
 
     climate_cols <- c(
         "site_id",
@@ -210,7 +210,7 @@ test_that("shift_* stages run through extract, relaxed morph, and EPW output", {
     )
     expect_null(morphed@meta$workflow$outputs)
     expect_true(nrow(shift_outputs(epws)) >= 1L)
-    epw_run <- shift_run_get(epws)
+    epw_run <- shift_get(epws)
     expect_identical(epw_run@ids$query_id, shift_inspect__ids(files)$query_id)
     expect_identical(epw_run@ids$morph_id, shift_inspect__ids(morphed)$morph_id)
     # Persisted standalone results retain their scientific comparison identity.
@@ -311,12 +311,12 @@ test_that("failure commands are concise for default stores and explicit otherwis
     )
     expect_identical(
         shift_print__run_command(
-            "shift_logs",
+            "shift_inspect",
             "run-test",
             default_store,
-            "tail = 20L"
+            'what = "logs", tail = 20L'
         ),
-        'shift_logs("run-test", tail = 20L)'
+        'shift_inspect("run-test", what = "logs", tail = 20L)'
     )
     custom <- shift_print__run_command("shift_resume", "run-test", custom_store)
     expect_match(custom, 'shift_resume\\("run-test", store = ', perl = TRUE)

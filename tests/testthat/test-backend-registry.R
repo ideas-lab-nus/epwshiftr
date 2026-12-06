@@ -244,4 +244,36 @@ test_that("backend rule lookup keeps empty rules and no overrides", {
     expect_identical(backend$rules_with_methods()$method, character())
 })
 
+test_that("EpwMorphBackend$print() outputs concise summary and returns self invisibly", {
+    backend <- epw_morph_backend("original_morphing")
+    out <- capture.output(
+        ret <- withVisible(print(backend)),
+        type = "message"
+    )
+    expect_false(ret$visible)
+    expect_identical(ret$value, backend)
+    expect_true(any(grepl("<EpwMorphBackend>", out, fixed = TRUE)))
+    expect_true(any(grepl("original_morphing", out, fixed = TRUE)))
+    expect_true(any(grepl("Reference: optional", out, fixed = TRUE)))
+    expect_true(any(grepl("Required variables:", out, fixed = TRUE)))
+
+    empty_backend <- EpwMorphBackend$new(
+        name = "print_empty_check",
+        methods = character(),
+        method_choices = character(),
+        rules = data.table::data.table(
+            step = character(),
+            epw_field = character(),
+            variable_id = character(),
+            method = character(),
+            required = logical()
+        ),
+        runner = function(context, backend) context
+    )
+    out_empty <- capture.output(print(empty_backend), type = "message")
+    expect_true(any(grepl("Execution: runner", out_empty, fixed = TRUE)))
+    expect_true(any(grepl("Reference: none", out_empty, fixed = TRUE)))
+    expect_false(any(grepl("Required variables:", out_empty, fixed = TRUE)))
+})
+
 # vim: fdm=marker :

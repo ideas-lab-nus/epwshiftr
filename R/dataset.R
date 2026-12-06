@@ -605,7 +605,7 @@ dataset__selected_bounds <- function(
 #'
 #' @author Hongyuan Jia
 #' @name EsgDataset
-#' @export
+#' @keywords internal
 # EsgDataset {{{
 EsgDataset <- R6::R6Class(
     "EsgDataset",

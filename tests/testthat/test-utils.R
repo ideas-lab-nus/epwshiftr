@@ -206,7 +206,7 @@ test_that("set_size_units()", {
 })
 
 
-test_that("store_dir() resolves and creates the persistent store root", {
+test_that("esg_store_dir() resolves and creates the persistent store root", {
     root <- tempfile("epwshiftr-store-")
     withr::local_options(list(
         epwshiftr.dir_store = root,
@@ -214,9 +214,9 @@ test_that("store_dir() resolves and creates the persistent store root", {
     ))
 
     expect_false(dir.exists(root))
-    expect_identical(store_dir(init = FALSE), store_normalize_path(root))
-    expect_true(dir.exists(store_dir()))
-    expect_identical(store_dir(), store_normalize_path(root))
+    expect_identical(esg_store_dir(init = FALSE), store_normalize_path(root))
+    expect_true(dir.exists(esg_store_dir()))
+    expect_identical(esg_store_dir(), store_normalize_path(root))
 })
 
 test_that(".onLoad() initializes directory options without requiring existing dirs", {
@@ -286,7 +286,7 @@ test_that("store_rel_path() / store_abs_path() keep paths inside the store", {
         "queries",
         "cmip6-index",
         sprintf("%s.csv", strrep("a", 64L)),
-        root = store_dir(init = TRUE)
+        root = esg_store_dir(init = TRUE)
     )
     expect_identical(
         store_rel_path(path),

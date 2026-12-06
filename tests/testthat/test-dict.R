@@ -1,14 +1,14 @@
-# esgdict() {{{
-test_that("esgdict()", {
+# esg_dict() {{{
+test_that("esg_dict()", {
     old <- this$dicts
     this$dicts <- new.env(parent = emptyenv())
     withr::defer(this$dicts <- old)
 
-    expect_s3_class(dict <- esgdict(), "EsgDict")
+    expect_s3_class(dict <- esg_dict(), "EsgDict")
     expect_equal(dict$project(), "CMIP6")
     expect_equal(dict$profile(), "cmip6")
     expect_true(dict$is_empty())
-    other <- esgdict(project = "CMIP6PLUS")
+    other <- esg_dict(project = "CMIP6PLUS")
     expect_equal(other$project(), "CMIP6PLUS")
     expect_equal(other$profile(), "cmip6plus")
 })
@@ -19,13 +19,13 @@ test_that("esgdict_get_default() / esgdict_set_default()", {
     this$dicts <- new.env(parent = emptyenv())
     withr::defer(this$dicts <- old)
 
-    dict <- esgdict()
+    dict <- esg_dict()
     expect_null(esgdict_get_default())
 
     esgdict_set_default(dict)
     expect_identical(esgdict_get_default(), dict)
 
-    other <- esgdict(project = "CMIP6PLUS")
+    other <- esg_dict(project = "CMIP6PLUS")
     expect_equal(other$project(), "CMIP6PLUS")
     expect_equal(other$profile(), "cmip6plus")
     esgdict_set_default(other)
@@ -33,11 +33,11 @@ test_that("esgdict_get_default() / esgdict_set_default()", {
     expect_identical(esgdict_get_default("CMIP6"), dict)
 
     expect_error(
-        esgdict_option("activity_id", project = "CMIP5"),
+        esg_dict_option("activity_id", project = "CMIP5"),
         "not implemented"
     )
     expect_error(
-        esgdict_check(activity = "CMIP", project = "CMIP5"),
+        esg_dict_check(activity = "CMIP", project = "CMIP5"),
         "not implemented"
     )
 })
@@ -83,7 +83,7 @@ test_that("EsgDict$build() supports CV-only ESG projects", {
         "EMD"
     )
     for (project in projects) {
-        dict <- esgdict(project = project)
+        dict <- esg_dict(project = project)
         expect_equal(dict$project(), project)
         expect_equal(dict$profile(), tolower(project))
     }
@@ -99,13 +99,13 @@ test_that("EsgDict$build() supports CV-only ESG projects", {
     expect_true(dict$capabilities()$vocab)
     expect_false(dict$capabilities()$request)
 
-    activity <- esgdict_option("activity_id", dict = dict)
+    activity <- esg_dict_option("activity_id", dict = dict)
     expect_equal(activity$value, "CMIP")
 
-    ok <- esgdict_check(activity_id = "CMIP", dict = dict)
+    ok <- esg_dict_check(activity_id = "CMIP", dict = dict)
     expect_true(all(ok$valid))
 
-    unchecked <- esgdict_check(
+    unchecked <- esg_dict_check(
         variable_id = "tas",
         table_id = "day",
         dict = dict

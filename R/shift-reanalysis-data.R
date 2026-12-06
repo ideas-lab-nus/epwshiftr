@@ -41,7 +41,8 @@ NULL
 #' temporary directory using the existing CDS archive validation, read with
 #' the same strict weather rules, then removed. Multiple or nested NetCDF
 #' members are rejected; the archive filename extension is not used for detection.
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_read_reanalysis {{{
 shift_read_reanalysis <- function(plan, files) {
     reanalysis_plan__validate(plan)
@@ -369,7 +370,8 @@ reanalysis_read__convert <- function(
 #'     frequency = "hour", access = "arco")
 #' site <- shift_site("point", lat = 1.25, lon = 104)
 #' shift_data_reanalysis(source, site, dry_run = TRUE)$requests
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_data_reanalysis {{{
 shift_data_reanalysis <- function(
     source,

@@ -113,7 +113,7 @@ shift_job__resume_generic_task <- function(run, step, ui, background = FALSE) {
             args = c(list(input, ui = ui), shift_persist__morph_args(spec))
         ),
         write_epw = list(
-            what = shift_epw_write,
+            what = shift_write,
             args = list(
                 input,
                 dir = state__chr1(spec$dir),
@@ -125,7 +125,7 @@ shift_job__resume_generic_task <- function(run, step, ui, background = FALSE) {
             )
         ),
         export_epw = list(
-            what = shift_epw_write,
+            what = shift_write,
             args = list(
                 input,
                 dir = as.character(spec$dir),
@@ -156,6 +156,9 @@ shift_resume <- function(x, store = NULL, background = FALSE, ui = shift_ui()) {
     checkmate::assert_flag(background)
     if (!S7::S7_inherits(ui, ShiftUiOptions)) {
         cli::cli_abort("`ui` must be created by {.fn shift_ui}.")
+    }
+    if (is.character(x)) {
+        x <- shift_get(x, store = store)
     }
     if (S7::S7_inherits(x, ShiftBatch)) {
         return(shift_batch_execution__resume(
@@ -192,7 +195,7 @@ shift_job__resume_one <- function(
     if (identical(status, "waiting")) {
         cli::cli_abort(c(
             "Shift run {.val {run@ids$run_id}} is waiting for its next stage, not interrupted.",
-            "i" = "Pass the run or latest stage object to the next {.fn shift_*} stage function (for example {.fn shift_extract}, {.fn shift_morph}, or {.fn shift_epw_write})."
+            "i" = "Pass the run or latest stage object to the next {.fn shift_*} stage function (for example {.fn shift_extract}, {.fn shift_morph}, or {.fn shift_write})."
         ))
     }
     if (!identical(task, "future_epw")) {
@@ -337,6 +340,9 @@ shift_watch <- function(
     if (!S7::S7_inherits(ui, ShiftUiOptions)) {
         cli::cli_abort("`ui` must be created by {.fn shift_ui}.")
     }
+    if (is.character(x)) {
+        x <- shift_get(x, store = store)
+    }
     if (S7::S7_inherits(x, ShiftBatch)) {
         return(shift_batch_ui__watch(
             x,
@@ -418,6 +424,9 @@ shift_watch <- function(
 # shift_cancel {{{
 shift_cancel <- function(x, store = NULL, force = FALSE) {
     checkmate::assert_flag(force)
+    if (is.character(x)) {
+        x <- shift_get(x, store = store)
+    }
     if (S7::S7_inherits(x, ShiftBatch)) {
         return(shift_batch__cancel(x, force = force))
     }

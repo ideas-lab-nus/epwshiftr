@@ -90,6 +90,7 @@ solrdate__parse <- function(x, tz = "UTC") {
 #' available.
 #'
 #' @examples
+#' \dontrun{
 #' solr_date("2025")
 #' solr_date("2025-02")
 #' solr_date("20250203")
@@ -110,9 +111,9 @@ solrdate__parse <- function(x, tz = "UTC") {
 #' as.POSIXct(x)
 #' is.solr_date(x)
 #' print(x)
+#' }
 #'
-#' @seealso [is.solr_date()]
-#' @export
+#' @noRd
 # solr_date {{{
 solr_date <- function(x) {
     if (S7::S7_inherits(x, SolrDate)) {
@@ -1226,18 +1227,19 @@ solrdate__eval <- function(x, now = Sys.time()) {
 #' Check whether an object is a parsed Solr date
 #'
 #' `is.solr_date()` returns `TRUE` when `x` is a `SolrDate` object created by
-#' [solr_date()] or returned unchanged from it.
+#' `solr_date()` or returned unchanged from it.
 #'
 #' @param x An object to test.
 #'
 #' @return A single logical value.
 #'
 #' @examples
+#' \dontrun{
 #' is.solr_date(solr_date("2025"))
 #' is.solr_date("2025")
+#' }
 #'
-#' @seealso [solr_date()]
-#' @export
+#' @noRd
 # is.solr_date {{{
 is.solr_date <- function(x) {
     S7::S7_inherits(x, SolrDate)

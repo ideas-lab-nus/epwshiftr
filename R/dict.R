@@ -201,7 +201,7 @@ dict__id <- function(project, version, sources, built_time = NULL) {
 # dict__latest {{{
 dict__latest <- function(project = "CMIP6") {
     target_project <- dict__project(project)
-    root <- store_dir(init = FALSE)
+    root <- esg_store_dir(init = FALSE)
     if (!dir.exists(root)) {
         return(NULL)
     }
@@ -264,7 +264,7 @@ dict__cache <- function(use_cache = TRUE) {
 #' tables, normalized query indices, and source metadata used by local option
 #' discovery and legality checks.
 #'
-#' `esgdict()` is a small constructor around `EsgDict$new()`.
+#' `esg_dict()` creates a new `EsgDict` object.
 #'
 #' # Supported projects
 #'
@@ -284,38 +284,30 @@ dict__cache <- function(use_cache = TRUE) {
 #'
 #' @param project ESG project identifier, such as `"CMIP6"` or `"CMIP6PLUS"`.
 #'
-#' @return `esgdict()` returns a new [EsgDict] object.
-#'   `esgdict_set_default()` returns `dict`, invisibly.
-#'   `esgdict_get_default()` returns the current package-level default
-#'   dictionary for `project`, or `NULL`.
+#' @return `esg_dict()` returns a new `EsgDict` object.
 #'
-#' @seealso [esgdict_option()] and [esgdict_check()] for user-facing discovery
+#' @seealso [esg_dict_option()] and [esg_dict_check()] for user-facing discovery
 #' and validation helpers.
 #'
 #' @examples
 #' example_path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-#' dict <- esgdict(project = "CMIP6")
+#' dict <- esg_dict(project = "CMIP6")
 #' suppressMessages(dict$load(example_path))
 #' dict$project()
 #'
-#' esgdict_set_default(dict)
-#' identical(esgdict_get_default("CMIP6"), dict)
-#' esgdict_option("experiment_id", activity_id = "CMIP")
-#' esgdict_check(activity = "CMIP", experiment = "historical")
+#' esg_dict_option("experiment_id", activity_id = "CMIP", dict = dict)
+#' esg_dict_check(activity = "CMIP", experiment = "historical", dict = dict)
 #' @author Hongyuan Jia
 #'
 #' @name EsgDict
 #' @export
-# esgdict {{{
-esgdict <- function(project = "CMIP6") {
+# esg_dict {{{
+esg_dict <- function(project = "CMIP6") {
     EsgDict$new(project = project)
 }
 # }}}
 
-#' @rdname EsgDict
-#' @param dict An [EsgDict] object used as the package-level default dictionary
-#'   for its project.
-#' @export
+#' @noRd
 # esgdict_set_default {{{
 esgdict_set_default <- function(dict) {
     if (!inherits(dict, "EsgDict")) {
@@ -327,8 +319,7 @@ esgdict_set_default <- function(dict) {
 }
 # }}}
 
-#' @rdname EsgDict
-#' @export
+#' @noRd
 # esgdict_get_default {{{
 esgdict_get_default <- function(project = "CMIP6") {
     project <- dict__project(project)
@@ -342,7 +333,6 @@ esgdict_get_default <- function(project = "CMIP6") {
 # }}}
 
 #' @name EsgDict
-#' @export
 # EsgDict {{{
 EsgDict <- R6::R6Class(
     "EsgDict",
@@ -363,7 +353,7 @@ EsgDict <- R6::R6Class(
         #' @return An `EsgDict` object.
         #'
         #' @examples
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' dict$status()
         # initialize {{{
         initialize = function(project = "CMIP6") {
@@ -378,7 +368,7 @@ EsgDict <- R6::R6Class(
         #' @return A single string.
         #'
         #' @examples
-        #' dict <- EsgDict$new(project = "CMIP6PLUS")
+        #' dict <- esg_dict(project = "CMIP6PLUS")
         #' dict$project()
         # project {{{
         project = function() {
@@ -395,7 +385,7 @@ EsgDict <- R6::R6Class(
         #' @return A single string.
         #'
         #' @examples
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' dict$profile()
         # profile {{{
         profile = function() {
@@ -412,7 +402,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' suppressMessages(dict$load(path))
         #' dict$version()
         # version {{{
@@ -431,7 +421,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' suppressMessages(dict$load(path))
         #' dict$sources()
         # sources {{{
@@ -450,7 +440,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' suppressMessages(dict$load(path))
         #' dict$timestamp()
         # timestamp {{{
@@ -466,7 +456,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' suppressMessages(dict$load(path))
         #' dict$built_time()
         # built_time {{{
@@ -488,7 +478,7 @@ EsgDict <- R6::R6Class(
         #' @return A single string.
         #'
         #' @examples
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' dict$status()
         # status {{{
         status = function() {
@@ -524,7 +514,7 @@ EsgDict <- R6::R6Class(
         #' @return `TRUE` or `FALSE`.
         #'
         #' @examples
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' dict$has_data()
         # has_data {{{
         has_data = function() {
@@ -539,7 +529,7 @@ EsgDict <- R6::R6Class(
         #' @return `TRUE` or `FALSE`.
         #'
         #' @examples
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' dict$is_empty()
         # is_empty {{{
         is_empty = function() {
@@ -573,7 +563,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' \dontrun{
-        #'     dict <- EsgDict$new(project = "CMIP6")
+        #'     dict <- esg_dict(project = "CMIP6")
         #'     dict$build()
         #'     dict$has_data()
         #' }
@@ -628,7 +618,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' suppressMessages(dict$load(path))
         #' dict$get("experiment_id")
         #' dict$get("request")
@@ -669,7 +659,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' suppressMessages(dict$load(path))
         #' dict$capabilities()
         # capabilities {{{
@@ -687,7 +677,7 @@ EsgDict <- R6::R6Class(
         #' @return A named list of character vectors.
         #'
         #' @examples
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' dict$relation_fields()
         # relation_fields {{{
         relation_fields = function() {
@@ -704,7 +694,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' suppressMessages(dict$load(path))
         #' dict$fields()
         # fields {{{
@@ -732,7 +722,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' suppressMessages(dict$load(path))
         #' names(dict$indices())
         #' dict$indices("values")
@@ -765,7 +755,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' suppressMessages(dict$load(path))
         #' dict$options("experiment_id", activity_id = "CMIP")
         # options {{{
@@ -797,7 +787,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' suppressMessages(dict$load(path))
         #' dict$check(activity_id = "CMIP", experiment_id = "historical")
         #' dict$check(variable_id = "tas", table_id = "Amon")
@@ -835,7 +825,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' dict_path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' suppressMessages(dict$load(dict_path))
         #'
         #' path <- tempfile(fileext = ".json")
@@ -874,7 +864,7 @@ EsgDict <- R6::R6Class(
                 path = path
             )
             if (isTRUE(register)) {
-                store <- EsgStore$new(store_dir(init = TRUE))
+                store <- EsgStore$new(esg_store_dir(init = TRUE))
                 on.exit(store$close(), add = TRUE)
                 store$register_artifact(
                     kind = "dict",
@@ -910,7 +900,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-        #' restored <- EsgDict$new(project = "CMIP6")
+        #' restored <- esg_dict(project = "CMIP6")
         #' suppressMessages(restored$load(path))
         #' restored$has_data()
         # load {{{
@@ -956,7 +946,7 @@ EsgDict <- R6::R6Class(
         #'
         #' @examples
         #' path <- system.file("extdata", "examples", "cmip6-dict.json", package = "epwshiftr")
-        #' dict <- EsgDict$new(project = "CMIP6")
+        #' dict <- esg_dict(project = "CMIP6")
         #' suppressMessages(dict$load(path))
         #' dict$print()
         # print {{{

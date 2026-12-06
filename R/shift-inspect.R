@@ -252,7 +252,7 @@ shift_history <- function(
 ) {
     type <- match.arg(type)
     checkmate::assert_character(status, any.missing = FALSE, null.ok = TRUE)
-    root <- shift_stage__coalesce(store, store_dir(init = FALSE))
+    root <- shift_stage__coalesce(store, esg_store_dir(init = FALSE))
     root <- if (inherits(root, "EsgStore")) {
         root$path
     } else {
@@ -640,8 +640,9 @@ shift_inspect__summary_child <- function(child, identity, weather) {
 #' different output types or calendar periods are scientifically equivalent.
 #' For standalone staged runs, case counts describe distinct cases with saved
 #' outputs; the method is recovered from the result's morphing stage.
-#' @param x A `ShiftBatch`, `ShiftRun`, or `ShiftPlan`; a run ID is also accepted.
-#' @param store Store used when `x` is a run ID.
+#' @param x A `ShiftBatch`, `ShiftRun`, or `ShiftPlan`; a saved run or batch ID
+#'   is also accepted.
+#' @param store Store used when `x` is a run or batch ID.
 #' @param refresh Whether to reload saved workflow state before inspection.
 #' @param weather Whether to read local EPWs and include hourly weather means.
 #'   Missing files and read errors are counted explicitly. Missing EPW sentinel
@@ -660,8 +661,9 @@ shift_summary <- function(
 ) {
     checkmate::assert_flag(refresh)
     checkmate::assert_flag(weather)
-    if (is.character(x)) {
-        x <- shift_run_get(x, store)
+    resolved_from_id <- is.character(x)
+    if (resolved_from_id) {
+        x <- shift_get(x, store = store)
     }
     if (
         !S7::S7_inherits(x, ShiftBatch) &&
@@ -669,10 +671,13 @@ shift_summary <- function(
             !S7::S7_inherits(x, ShiftPlan)
     ) {
         cli::cli_abort(
-            "`x` must be a ShiftBatch, ShiftRun, ShiftPlan, or saved run ID."
+            "`x` must be a ShiftBatch, ShiftRun, ShiftPlan, or saved run/batch ID."
         )
     }
-    x <- shift_inspect__refresh_if_needed(x, refresh)
+    x <- shift_inspect__refresh_if_needed(
+        x,
+        if (resolved_from_id) FALSE else refresh
+    )
     if (weather && is.null(shift_run__current_reporter())) {
         return(shift_reporter__ui_check(
             ui,
@@ -1205,7 +1210,7 @@ shift_inspect__read_morph_data <- function(store, results, n, columns) {
         missing = c(
             "Morphed Parquet data file is missing.",
             "x" = "{.path {path}}",
-            "i" = "Run {.fn shift_morph} again or inspect {.fn shift_diagnostics}."
+            "i" = "Run {.fn shift_morph} again or inspect `shift_inspect(..., \"diagnostics\")`."
         ),
         stage = "morphed"
     )
@@ -1248,7 +1253,7 @@ shift_inspect__read_epw_output_data <- function(store, outputs, n, columns) {
         missing = c(
             "EPW output file is missing.",
             "x" = "{.path {path}}",
-            "i" = "Run {.fn shift_epw_write} again or inspect {.fn shift_outputs}."
+            "i" = "Run {.fn shift_write} again or inspect {.fn shift_outputs}."
         ),
         stage = "EPW output"
     )
@@ -1371,8 +1376,8 @@ shift_inspect__with_store <- function(
 }
 # }}}
 
-#' @rdname shift_api
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_explain {{{
 shift_explain <- function(x, ...) {
     # Preserve method/model identity when explaining independent child plans
@@ -1435,7 +1440,7 @@ shift_inspect__refresh <- function(x) {
     if (S7::S7_inherits(x, ShiftRun)) {
         return(shift_run_get(x@ids$run_id, store = x@store_path))
     }
-    if (S7::S7_inherits(x, ShiftRequest) || S7::S7_inherits(x, ShiftSite)) {
+    if (S7::S7_inherits(x, ShiftRequest)) {
         return(x)
     }
     x@diagnostics <- shift_stage__diagnostics_empty()
@@ -1452,8 +1457,8 @@ shift_inspect__ids <- function(x, refresh = TRUE) {
 }
 # }}}
 
-#' @rdname shift_api
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_cases {{{
 shift_cases <- function(x, refresh = TRUE) {
     shift_inspect__batch_or_stage(
@@ -1476,11 +1481,11 @@ shift_cases <- function(x, refresh = TRUE) {
 }
 # }}}
 
-#' @rdname shift_api
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_missing {{{
-shift_missing <- function(x) {
-    cases <- shift_cases(x)
+shift_missing <- function(x, refresh = TRUE) {
+    cases <- shift_cases(x, refresh = refresh)
     if (!nrow(cases)) {
         return(cases)
     }
@@ -1497,8 +1502,124 @@ shift_inspect__runs <- function(store, run_ids = NULL) {
 # }}}
 
 #' @rdname shift_api
-#' @param run_id Persisted workflow run ID.
 #' @export
+# shift_get {{{
+shift_get <- function(id, store = NULL) {
+    if (S7::S7_inherits(id, ShiftBatch)) {
+        return(shift_batch_get(
+            id@ids$batch_id,
+            store = shift_stage__coalesce(store, id@store_path)
+        ))
+    }
+    if (
+        S7::S7_inherits(id, ShiftStage) ||
+            inherits(id, "EsgResultDataset")
+    ) {
+        return(shift_run_store__run_get(id, store = store))
+    }
+    checkmate::assert_string(id, min.chars = 1L)
+    if (grepl("^[A-Za-z0-9_-]+$", id)) {
+        root <- shift_batch__store_root(store)
+        batch_root <- if (identical(basename(root), id)) {
+            root
+        } else {
+            file.path(root, "batches", id)
+        }
+        if (
+            file.exists(shift_batch__receipt_path(batch_root)) ||
+                dir.exists(batch_root)
+        ) {
+            return(shift_batch_get(id, store = store))
+        }
+    }
+    shift_run_store__run_get(id, store = store)
+}
+# }}}
+
+# Resolve a stage/run/batch handle or a saved run/batch ID consistently.
+# shift_inspect__resolve_target {{{
+shift_inspect__resolve_target <- function(x, store = NULL) {
+    if (is.character(x)) {
+        return(shift_get(x, store = store))
+    }
+    x
+}
+# }}}
+
+#' @rdname shift_api
+#' @param what Diagnostic or troubleshooting view to inspect in
+#'   [shift_inspect()]: `"diagnostics"`, `"cases"`, `"missing"`, `"coverage"`,
+#'   `"selection"`, `"explain"`, `"logs"`, or `"files"`.
+#' @param severity Optional diagnostic severities to keep when
+#'   `what = "diagnostics"`.
+#' @param tail Maximum number of trailing execution log lines to return when
+#'   `what = "logs"`.
+#' @export
+# shift_inspect {{{
+shift_inspect <- function(
+    x,
+    what = c(
+        "diagnostics",
+        "cases",
+        "missing",
+        "coverage",
+        "selection",
+        "explain",
+        "logs",
+        "files"
+    ),
+    store = NULL,
+    refresh = TRUE,
+    severity = NULL,
+    tail = 100L,
+    ...
+) {
+    what <- match.arg(what)
+    checkmate::assert_flag(refresh)
+    resolved_from_id <- is.character(x)
+    target <- shift_inspect__resolve_target(x, store = store)
+    effective_refresh <- if (resolved_from_id) FALSE else refresh
+    switch(
+        what,
+        diagnostics = shift_diagnostics(
+            target,
+            severity = severity,
+            refresh = effective_refresh
+        ),
+        cases = shift_cases(
+            target,
+            refresh = effective_refresh
+        ),
+        missing = shift_missing(
+            target,
+            refresh = effective_refresh
+        ),
+        coverage = shift_coverage(
+            target,
+            refresh = effective_refresh
+        ),
+        selection = shift_selection(
+            target,
+            store = store
+        ),
+        explain = shift_explain(
+            target,
+            ...
+        ),
+        logs = shift_logs(
+            target,
+            store = store,
+            tail = tail
+        ),
+        files = shift_files(
+            target
+        )
+    )
+}
+# }}}
+
+#' @keywords internal
+#' @noRd
 # shift_run_get {{{
 shift_run_get <- function(run_id, store = NULL) {
     shift_run_store__run_get(run_id, store = store)
@@ -1581,9 +1702,8 @@ shift_inspect__result <- function(x, store = NULL) {
 }
 # }}}
 
-#' @rdname shift_api
-#' @param tail Maximum number of trailing execution log lines to return.
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_logs {{{
 shift_logs <- function(x, store = NULL, tail = 100L) {
     checkmate::assert_count(tail, positive = FALSE)
@@ -1697,8 +1817,8 @@ shift_logs <- function(x, store = NULL, tail = 100L) {
 }
 # }}}
 
-#' @rdname shift_api
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_files {{{
 shift_files <- function(x) {
     shift_stage__assert_stage(x)
@@ -1740,8 +1860,11 @@ shift_data <- function(
     variables = NULL,
     case_id = NULL,
     columns = NULL,
+    store = NULL,
     refresh = TRUE
 ) {
+    resolved_from_id <- is.character(x)
+    x <- shift_inspect__resolve_target(x, store = store)
     shift_stage__assert_stage(x)
     checkmate::assert_flag(refresh)
     n <- shift_inspect__data_limit(n)
@@ -1764,7 +1887,10 @@ shift_data <- function(
         unique = TRUE,
         null.ok = TRUE
     )
-    x <- shift_inspect__refresh_if_needed(x, refresh)
+    x <- shift_inspect__refresh_if_needed(
+        x,
+        if (resolved_from_id) FALSE else refresh
+    )
     if (S7::S7_inherits(x, ShiftBatch)) {
         # Read independent child stores with one overall row limit. Identity
         # columns belong to the batch manifest, not the child Parquet schema.
@@ -1914,7 +2040,7 @@ shift_data <- function(
                 missing = c(
                     "Extracted Parquet data file is missing.",
                     "x" = "{.path {path}}",
-                    "i" = "Run {.fn shift_extract} again or inspect {.fn shift_coverage}."
+                    "i" = "Run {.fn shift_extract} again or inspect `shift_inspect(..., \"coverage\")`."
                 ),
                 stage = "extracted"
             ))
@@ -1971,9 +2097,8 @@ shift_data <- function(
 }
 # }}}
 
-#' @rdname shift_api
-#' @param severity Optional diagnostic severities to keep.
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_diagnostics {{{
 shift_diagnostics <- function(x, severity = NULL, refresh = TRUE) {
     shift_stage__assert_stage(x)
@@ -2038,32 +2163,38 @@ shift_inspect__target <- function(x) {
 }
 # }}}
 
-#' @rdname shift_api
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_coverage {{{
-shift_coverage <- function(x) {
-    shift_inspect__batch_or_stage(x, function(stage) {
-        if (S7::S7_inherits(stage, ShiftClimate)) {
-            return(data.table::as.data.table(shift_stage__coalesce(
-                stage@meta$coverage,
-                data.table::data.table()
-            )))
-        }
-        ids <- shift_inspect__ids(stage)
-        if (is.null(ids$plan_id)) {
-            return(data.table::data.table())
-        }
-        shift_run_store__with_store(stage, function(store) {
-            store$coverage(plan_id = ids$plan_id)
-        })
-    })
+shift_coverage <- function(x, refresh = TRUE) {
+    shift_inspect__batch_or_stage(
+        x,
+        function(stage) {
+            if (S7::S7_inherits(stage, ShiftClimate)) {
+                return(data.table::as.data.table(shift_stage__coalesce(
+                    stage@meta$coverage,
+                    data.table::data.table()
+                )))
+            }
+            ids <- shift_inspect__ids(stage)
+            if (is.null(ids$plan_id)) {
+                return(data.table::data.table())
+            }
+            shift_run_store__with_store(stage, function(store) {
+                store$coverage(plan_id = ids$plan_id)
+            })
+        },
+        refresh = refresh
+    )
 }
 # }}}
 
 #' @rdname shift_api
 #' @export
 # shift_outputs {{{
-shift_outputs <- function(x, refresh = TRUE) {
+shift_outputs <- function(x, store = NULL, refresh = TRUE) {
+    resolved_from_id <- is.character(x)
+    x <- shift_inspect__resolve_target(x, store = store)
     shift_inspect__batch_or_stage(
         x,
         function(stage) {
@@ -2128,7 +2259,7 @@ shift_outputs <- function(x, refresh = TRUE) {
                 shift_inspect__epw_output_rows(store, ids$morph_id)
             })
         },
-        refresh = refresh
+        refresh = if (resolved_from_id) FALSE else refresh
     )
 }
 # }}}
@@ -2136,23 +2267,26 @@ shift_outputs <- function(x, refresh = TRUE) {
 #' @rdname shift_api
 #' @export
 # shift_status {{{
-shift_status <- function(x, refresh = TRUE) {
+shift_status <- function(x, store = NULL, refresh = TRUE) {
+    resolved_from_id <- is.character(x)
+    x <- shift_inspect__resolve_target(x, store = store)
     shift_stage__assert_stage(x)
     checkmate::assert_flag(refresh)
+    effective_refresh <- if (resolved_from_id) FALSE else refresh
 
     if (S7::S7_inherits(x, ShiftBatch)) {
-        return(shift_batch__status(x, refresh = refresh))
+        return(shift_batch__status(x, refresh = effective_refresh))
     }
 
     if (S7::S7_inherits(x, ShiftRun)) {
-        x <- shift_inspect__refresh_if_needed(x, refresh)
+        x <- shift_inspect__refresh_if_needed(x, effective_refresh)
         return(as.character(x@meta$run$status[[1L]]))
     }
 
     if (shift_stage__has_errors(x@diagnostics)) {
         return("blocked")
     }
-    if (S7::S7_inherits(x, ShiftRequest) || S7::S7_inherits(x, ShiftSite)) {
+    if (S7::S7_inherits(x, ShiftRequest)) {
         return("new")
     }
     if (S7::S7_inherits(x, ShiftPlan)) {
@@ -2290,8 +2424,24 @@ S7::method(summary, ShiftStage) <- function(object, ...) {
 }
 # }}}
 
+# shift_inspect__site_as_data_table {{{
+shift_inspect__site_as_data_table <- function(x, ...) {
+    data.table::data.table(
+        id = x@id,
+        lon = x@lon,
+        lat = x@lat,
+        label = shift_stage__coalesce(x@label, NA_character_),
+        has_epw = !is.null(x@epw)
+    )
+}
+# }}}
+
 # shift_inspect__stage_as_data_table {{{
 shift_inspect__stage_as_data_table <- function(x, ...) {
+    if (S7::S7_inherits(x, ShiftSite)) {
+        return(shift_inspect__site_as_data_table(x, ...))
+    }
+
     if (S7::S7_inherits(x, ShiftRequest)) {
         filters <- x@meta$filters
         return(data.table::data.table(
@@ -2321,18 +2471,31 @@ shift_inspect__stage_as_data_table <- function(x, ...) {
         ))
     }
 
-    if (S7::S7_inherits(x, ShiftSite)) {
-        return(data.table::data.table(
-            id = x@id,
-            lon = x@lon,
-            lat = x@lat,
-            label = shift_stage__coalesce(x@label, NA_character_),
-            has_epw = !is.null(x@epw)
+    if (S7::S7_inherits(x, ShiftPlan)) {
+        cases <- shift_cases(x, refresh = FALSE)
+        if (nrow(cases)) {
+            return(cases)
+        }
+        return(shift_summary(x, refresh = FALSE))
+    }
+
+    if (S7::S7_inherits(x, ShiftBatch) || S7::S7_inherits(x, ShiftRun)) {
+        outputs <- shift_outputs(x, refresh = FALSE)
+        if (nrow(outputs)) {
+            return(outputs)
+        }
+        cases <- shift_cases(x, refresh = FALSE)
+        if (nrow(cases)) {
+            return(cases)
+        }
+        return(tryCatch(
+            shift_summary(x, refresh = FALSE),
+            error = function(e) summary(x)
         ))
     }
 
     if (S7::S7_inherits(x, ShiftOutputs)) {
-        return(shift_outputs(x))
+        return(shift_outputs(x, refresh = FALSE))
     }
 
     ids <- shift_inspect__ids(x)
