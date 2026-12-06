@@ -10,8 +10,8 @@ vignette: >
     %\VignetteEngine{knitr::rmarkdown}
     %\VignetteEncoding{UTF-8}
 description: >
-    Use store$downloader() for persistent, resumable downloads with transfer
-    tracking, background jobs, and ESGF download plans.
+    Use the store-bound downloader for persistent, resumable downloads with
+    transfer tracking, background jobs, and ESGF download plans.
 ---
 
 ```{r, include = FALSE}
