@@ -4,8 +4,8 @@
 
 # Load the most recent checked selection for this demand. It can describe the
 # native denominator before the writer publishes the target's demand receipt.
-# opendap__pending_selection {{{
-opendap__pending_selection <- function(selections, key, id) {
+# subset_read__pending_selection {{{
+subset_read__pending_selection <- function(selections, key, id) {
     pending <- selections[list(key), on = "source_key", nomatch = 0L]
     pending <- pending[order(pending$observed_at, decreasing = TRUE)]
     for (i in seq_len(nrow(pending))) {
@@ -155,7 +155,7 @@ opendap__coverage <- function(
                 collapse::ss(membership, mem_splits[[mp]], check = FALSE)
             }
         } else if (!is.null(selections)) {
-            pending <- opendap__pending_selection(selections, sk, id)
+            pending <- subset_read__pending_selection(selections, sk, id)
             if (is.null(pending)) {
                 next
             }
@@ -315,8 +315,8 @@ opendap__gap_reason <- function(error) {
 # Derive per-File retry times from its last caller policy and client-specific
 # node/endpoint observations. Legacy current-format stores without that policy
 # keep unknown eligibility rather than inventing an interval.
-# opendap__retry_times {{{
-opendap__retry_times <- function(conn, keys, now = as.double(Sys.time())) {
+# subset_read__retry_times {{{
+subset_read__retry_times <- function(conn, keys, now = as.double(Sys.time())) {
     out <- stats::setNames(rep(NA_real_, length(keys)), keys)
     if (!"subset_controls" %in% ddb_list_tables(conn) || !length(keys)) {
         return(out)
@@ -339,7 +339,10 @@ opendap__retry_times <- function(conn, keys, now = as.double(Sys.time())) {
         return(out)
     }
     candidates <- candidates[candidates$source_key %in% controls$source_key]
-    nodes <- unique(stats::na.omit(candidates$data_node))
+    nodes <- collapse::funique(
+        collapse::na_rm(candidates$data_node),
+        sort = FALSE
+    )
     node_filter <- if (length(nodes)) {
         sprintf(
             "data_node IN (%s)",
@@ -439,9 +442,9 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
         if (nrow(selections)) selections
     )
     ids <- coverage$demand_id
-    retry_times <- opendap__retry_times(
+    retry_times <- subset_read__retry_times(
         conn,
-        unique(stats::na.omit(links$source_key))
+        collapse::funique(collapse::na_rm(links$source_key), sort = FALSE)
     )
     job_pos <- rep(NA_integer_, nrow(links))
     link_sk_ok <- collapse::whichNA(links$source_key, invert = TRUE)
@@ -805,8 +808,8 @@ subset_status <- function(
 
 # Validate cached climatological descriptors and rebuild their derived view
 # from native values. No local cache read can silently erase statistical meaning.
-# opendap__refresh_climatology {{{
-opendap__refresh_climatology <- function(values, definitions) {
+# subset_read__refresh_climatology {{{
+subset_read__refresh_climatology <- function(values, definitions) {
     id_cols <- c(
         "climatology_bounds_name",
         "climatology_cell_methods",
@@ -971,7 +974,7 @@ opendap__refresh_clock <- function(values) {
         stop("Invalid cached CF time kind.", call. = FALSE)
     }
     if (kind == "climatology") {
-        return(opendap__refresh_climatology(values, definitions))
+        return(subset_read__refresh_climatology(values, definitions))
     }
     if (any(startsWith(names(values), "climatology_"))) {
         stop(
@@ -1067,6 +1070,330 @@ subset_read__links <- function(conn, case_id = NULL, site_id = NULL) {
 }
 # }}}
 
+# Build a canonical SQL WHERE predicate for one source_key's needed corners
+# and optional variable filter so sources sharing identical predicates can be
+# read together in one batched DuckDB Parquet query.
+# subset_read__source_predicate {{{
+subset_read__source_predicate <- function(conn, needed, var_pred = NULL) {
+    if (identical(var_pred, "FALSE") || !nrow(needed)) {
+        return("FALSE")
+    }
+    corners <- unique(needed[, c("ind_lat", "ind_lon"), with = FALSE])
+    corners <- corners[!is.na(corners$ind_lat) & !is.na(corners$ind_lon)]
+    if (!nrow(corners)) {
+        return("FALSE")
+    }
+    u_lat <- sort(collapse::funique(corners$ind_lat, sort = FALSE))
+    u_lon <- sort(collapse::funique(corners$ind_lon, sort = FALSE))
+    predicates <- c(
+        var_pred,
+        sprintf(
+            "ind_lat IN (%s)",
+            paste(ddb_literal(conn, u_lat), collapse = ", ")
+        ),
+        sprintf(
+            "ind_lon IN (%s)",
+            paste(ddb_literal(conn, u_lon), collapse = ", ")
+        )
+    )
+    if (
+        nrow(corners) < length(u_lat) * length(u_lon) && nrow(corners) <= 500L
+    ) {
+        data.table::setorderv(corners, c("ind_lat", "ind_lon"))
+        pairs <- sprintf(
+            "(%s, %s)",
+            ddb_literal(conn, corners$ind_lat),
+            ddb_literal(conn, corners$ind_lon)
+        )
+        predicates <- c(
+            predicates,
+            sprintf(
+                "(ind_lat, ind_lon) IN (%s)",
+                paste(pairs, collapse = ", ")
+            )
+        )
+    }
+    paste(predicates, collapse = " AND ")
+}
+# }}}
+
+# Refresh derived CF timestamps for one source_key's values and retain only
+# rows matching its requested (corner, window) pairs and optional time filter.
+# subset_read__filter_source_values {{{
+subset_read__filter_source_values <- function(values, needed, time = NULL) {
+    values <- opendap__refresh_clock(values)
+    if (!nrow(values)) {
+        return(values)
+    }
+    windows <- unique(needed[, c("time_start", "time_stop"), with = FALSE])
+    # Native time is shared by every point in a validated source. Parse each
+    # distinct requested window once against that axis, hoisting coordinate
+    # conversion outside the window loop.
+    axis <- unique(
+        values[,
+            c("time_index", "time", CF_TIME_COORDINATE_COLUMNS),
+            with = FALSE
+        ],
+        by = "time_index"
+    )
+    axis_coords <- as.data.frame(axis[,
+        CF_TIME_COORDINATE_COLUMNS,
+        with = FALSE
+    ])
+    keep <- rep.int(FALSE, nrow(values))
+    for (j in seq_len(nrow(windows))) {
+        points <- needed[
+            needed$time_start == windows$time_start[[j]] &
+                needed$time_stop == windows$time_stop[[j]],
+            c("ind_lat", "ind_lon"),
+            with = FALSE
+        ]
+        selected <- dataset__neighborhood_time_indices(
+            axis$time,
+            axis_coords,
+            c(windows$time_start[[j]], windows$time_stop[[j]])
+        )
+        positions <- values[
+            points,
+            on = c("ind_lat", "ind_lon"),
+            which = TRUE,
+            nomatch = 0L
+        ]
+        keep[positions] <- keep[positions] |
+            values$time_index[positions] %in% axis$time_index[selected]
+    }
+    values <- values[keep]
+    if (!is.null(time) && nrow(values)) {
+        selected_time <- dataset__neighborhood_time_indices(
+            axis$time,
+            axis_coords,
+            time
+        )
+        values <- values[
+            values$time_index %in% axis$time_index[selected_time]
+        ]
+    }
+    values
+}
+# }}}
+
+# Validate subset blocks and read matching Parquet payloads in bounded DuckDB
+# multi-file batches grouped by canonical predicate set, preserving exact
+# per-source CF clock decoding and schema checks.
+# subset_read__blocks {{{
+subset_read__blocks <- function(
+    conn,
+    blocks,
+    selections,
+    wanted_variables = NULL,
+    time = NULL
+) {
+    n_blocks <- nrow(blocks)
+    if (!n_blocks) {
+        return(list(
+            values = data.table::data.table(),
+            valid = logical(),
+            invalid = character()
+        ))
+    }
+    valid <- vapply(
+        seq_len(n_blocks),
+        function(i) opendap__block_valid(blocks[i]),
+        logical(1L)
+    )
+    invalid <- blocks$block_id[!valid]
+    valid_blocks <- blocks[valid]
+    if (!nrow(valid_blocks)) {
+        return(list(
+            values = data.table::data.table(),
+            valid = valid,
+            invalid = invalid
+        ))
+    }
+
+    var_pred <- NULL
+    if (!is.null(wanted_variables)) {
+        vars <- sort(collapse::funique(
+            collapse::na_rm(as.character(wanted_variables)),
+            sort = FALSE
+        ))
+        var_pred <- if (!length(vars)) {
+            "FALSE"
+        } else {
+            sprintf(
+                "variable IN (%s)",
+                paste(ddb_literal(conn, vars), collapse = ", ")
+            )
+        }
+    }
+
+    g_sk <- collapse::GRP(valid_blocks$source_key, sort = FALSE)
+    sk_keys <- g_sk$groups[[1L]]
+    sk_splits <- collapse::gsplit(
+        seq_len(nrow(valid_blocks)),
+        g_sk,
+        use.g.names = FALSE
+    )
+    n_sk <- length(sk_keys)
+    needed_list <- vector("list", n_sk)
+    pred_vec <- character(n_sk)
+    for (k in seq_len(n_sk)) {
+        needed_k <- selections[
+            list(sk_keys[[k]]),
+            on = "source_key",
+            nomatch = 0L
+        ]
+        needed_list[[k]] <- needed_k
+        pred_vec[[k]] <- subset_read__source_predicate(conn, needed_k, var_pred)
+    }
+
+    active_idx <- collapse::whichv(pred_vec != "FALSE", TRUE)
+    if (!length(active_idx)) {
+        empty_path <- normalizePath(
+            valid_blocks$path[[1L]],
+            winslash = "/",
+            mustWork = TRUE
+        )
+        empty_dt <- store_parquet__read_chunks(
+            conn,
+            empty_path,
+            where = "FALSE",
+            limit = 0L
+        )
+        return(list(values = empty_dt, valid = valid, invalid = invalid))
+    }
+
+    g_pred <- collapse::GRP(pred_vec[active_idx], sort = FALSE)
+    pg_preds <- g_pred$groups[[1L]]
+    pg_splits <- collapse::gsplit(active_idx, g_pred, use.g.names = FALSE)
+
+    pieces <- vector("list", length(active_idx))
+    n_pieces <- 0L
+    for (pg in seq_along(pg_preds)) {
+        grp_sk_idx <- pg_splits[[pg]]
+        grp_pred <- pg_preds[[pg]]
+        grp_block_idx <- unlist(sk_splits[grp_sk_idx], use.names = FALSE)
+        grp_paths <- normalizePath(
+            valid_blocks$path[grp_block_idx],
+            winslash = "/",
+            mustWork = TRUE
+        )
+        multi_source <- length(grp_sk_idx) > 1L
+        batch_dt <- store_parquet__read_chunks(
+            conn,
+            grp_paths,
+            where = grp_pred,
+            include_source_file = multi_source,
+            source_file_col = "__source_file",
+            union_by_name = TRUE
+        )
+        if (!nrow(batch_dt)) {
+            if (multi_source && "__source_file" %in% names(batch_dt)) {
+                data.table::set(batch_dt, j = "__source_file", value = NULL)
+            }
+            n_pieces <- n_pieces + 1L
+            pieces[[n_pieces]] <- batch_dt
+            next
+        }
+        if (!multi_source) {
+            sk_i <- grp_sk_idx[[1L]]
+            n_pieces <- n_pieces + 1L
+            pieces[[n_pieces]] <- subset_read__filter_source_values(
+                batch_dt,
+                needed_list[[sk_i]],
+                time
+            )
+            next
+        }
+
+        block_sk_i <- rep.int(grp_sk_idx, lengths(sk_splits[grp_sk_idx]))
+        src_files <- batch_dt[["__source_file"]]
+        file_pos <- collapse::fmatch(src_files, grp_paths)
+        if (anyNA(file_pos)) {
+            file_pos <- collapse::fmatch(
+                normalizePath(src_files, winslash = "/", mustWork = FALSE),
+                grp_paths
+            )
+        }
+        row_sk_i <- block_sk_i[file_pos]
+        data.table::set(batch_dt, j = "__source_file", value = NULL)
+
+        opt_cols <- intersect(
+            c(
+                "cell_methods",
+                "time_kind",
+                "bound_start_value",
+                "bound_end_value",
+                "time_bound_start",
+                "time_bound_end",
+                names(batch_dt)[startsWith(names(batch_dt), "climatology_")]
+            ),
+            names(batch_dt)
+        )
+        g_row_sk <- collapse::GRP(row_sk_i, sort = FALSE)
+        row_sk_ids <- g_row_sk$groups[[1L]]
+        row_splits <- collapse::gsplit(
+            seq_len(nrow(batch_dt)),
+            g_row_sk,
+            use.g.names = FALSE
+        )
+        mixed_cols <- character()
+        if (length(opt_cols) && length(row_sk_ids) > 1L) {
+            has_non_na <- vapply(
+                opt_cols,
+                function(col) any(!is.na(batch_dt[[col]])),
+                logical(1L)
+            )
+            mixed_cols <- opt_cols[has_non_na]
+        }
+        for (m in seq_along(row_sk_ids)) {
+            sk_i <- row_sk_ids[[m]]
+            sub_dt <- data.table::copy(collapse::ss(
+                batch_dt,
+                row_splits[[m]],
+                check = FALSE
+            ))
+            needs_exact_schema <- length(mixed_cols) &&
+                any(vapply(
+                    mixed_cols,
+                    function(col) all(is.na(sub_dt[[col]])),
+                    logical(1L)
+                ))
+            if (needs_exact_schema) {
+                sk_paths <- normalizePath(
+                    valid_blocks$path[sk_splits[[sk_i]]],
+                    winslash = "/",
+                    mustWork = TRUE
+                )
+                sub_dt <- store_parquet__read_chunks(
+                    conn,
+                    sk_paths,
+                    where = grp_pred,
+                    union_by_name = TRUE
+                )
+            }
+            n_pieces <- n_pieces + 1L
+            pieces[[n_pieces]] <- subset_read__filter_source_values(
+                sub_dt,
+                needed_list[[sk_i]],
+                time
+            )
+        }
+    }
+
+    values <- if (n_pieces) {
+        unique(data.table::rbindlist(
+            pieces[seq_len(n_pieces)],
+            use.names = TRUE,
+            fill = TRUE
+        ))
+    } else {
+        data.table::data.table()
+    }
+    list(values = values, valid = valid, invalid = invalid)
+}
+# }}}
+
 #' Read locally saved raw climate neighborhoods
 #'
 #' Returns the unique native values together with city/corner membership and
@@ -1155,140 +1482,13 @@ read_subset <- function(
         with = FALSE
     ])
     data.table::setindexv(selections, "source_key")
-    pieces <- vector("list", nrow(blocks))
-    invalid <- character(nrow(blocks))
-    invalid_count <- 0L
-    valid <- rep.int(TRUE, nrow(blocks))
-    for (i in seq_len(nrow(blocks))) {
-        path <- blocks$path[[i]]
-        if (!opendap__block_valid(blocks[i])) {
-            invalid_count <- invalid_count + 1L
-            invalid[[invalid_count]] <- blocks$block_id[[i]]
-            valid[[i]] <- FALSE
-            next
-        }
-        needed <- selections[
-            list(blocks$source_key[[i]]),
-            on = "source_key",
-            nomatch = 0L
-        ]
-        predicates <- character()
-        if (!is.null(wanted_variables)) {
-            vars <- unique(as.character(wanted_variables))
-            vars <- vars[!is.na(vars)]
-            if (!length(vars)) {
-                predicates <- c(predicates, "FALSE")
-            } else {
-                predicates <- c(
-                    predicates,
-                    sprintf(
-                        "variable IN (%s)",
-                        paste(ddb_literal(conn, vars), collapse = ", ")
-                    )
-                )
-            }
-        }
-        if (!nrow(needed)) {
-            predicates <- c(predicates, "FALSE")
-        } else {
-            corners <- unique(needed[, c("ind_lat", "ind_lon"), with = FALSE])
-            corners <- corners[
-                !is.na(corners$ind_lat) & !is.na(corners$ind_lon)
-            ]
-            if (!nrow(corners)) {
-                predicates <- c(predicates, "FALSE")
-            } else {
-                u_lat <- unique(corners$ind_lat)
-                u_lon <- unique(corners$ind_lon)
-                predicates <- c(
-                    predicates,
-                    sprintf(
-                        "ind_lat IN (%s)",
-                        paste(ddb_literal(conn, u_lat), collapse = ", ")
-                    ),
-                    sprintf(
-                        "ind_lon IN (%s)",
-                        paste(ddb_literal(conn, u_lon), collapse = ", ")
-                    )
-                )
-                if (
-                    nrow(corners) < length(u_lat) * length(u_lon) &&
-                        nrow(corners) <= 500L
-                ) {
-                    pairs <- sprintf(
-                        "(%s, %s)",
-                        ddb_literal(conn, corners$ind_lat),
-                        ddb_literal(conn, corners$ind_lon)
-                    )
-                    predicates <- c(
-                        predicates,
-                        sprintf(
-                            "(ind_lat, ind_lon) IN (%s)",
-                            paste(pairs, collapse = ", ")
-                        )
-                    )
-                }
-            }
-        }
-        sql <- sprintf(
-            "SELECT * FROM read_parquet(%s)",
-            ddb_literal(conn, path)
-        )
-        if (length(predicates)) {
-            sql <- paste(sql, "WHERE", paste(predicates, collapse = " AND "))
-        }
-        values <- data.table::as.data.table(ddb_query(conn, sql))
-        values <- opendap__refresh_clock(values)
-        if (!nrow(values)) {
-            pieces[[i]] <- values
-            next
-        }
-        windows <- unique(needed[, c("time_start", "time_stop"), with = FALSE])
-        # Native time is shared by every point in a validated block. Parse each
-        # distinct requested window once against that axis, then select corners
-        # through a keyed join instead of rescanning values for every consumer.
-        axis <- unique(
-            values[,
-                c("time_index", "time", CF_TIME_COORDINATE_COLUMNS),
-                with = FALSE
-            ],
-            by = "time_index"
-        )
-        keep <- rep.int(FALSE, nrow(values))
-        for (j in seq_len(nrow(windows))) {
-            points <- needed[
-                needed$time_start == windows$time_start[[j]] &
-                    needed$time_stop == windows$time_stop[[j]],
-                c("ind_lat", "ind_lon"),
-                with = FALSE
-            ]
-            selected <- dataset__neighborhood_time_indices(
-                axis$time,
-                as.data.frame(axis[, CF_TIME_COORDINATE_COLUMNS, with = FALSE]),
-                c(windows$time_start[[j]], windows$time_stop[[j]])
-            )
-            positions <- values[
-                points,
-                on = c("ind_lat", "ind_lon"),
-                which = TRUE,
-                nomatch = 0L
-            ]
-            keep[positions] <- keep[positions] |
-                values$time_index[positions] %in% axis$time_index[selected]
-        }
-        values <- values[keep]
-        if (!is.null(time) && nrow(values)) {
-            values <- values[dataset__neighborhood_time_indices(
-                values$time,
-                as.data.frame(values[,
-                    CF_TIME_COORDINATE_COLUMNS,
-                    with = FALSE
-                ]),
-                time
-            )]
-        }
-        pieces[[i]] <- values
-    }
+    block_read <- subset_read__blocks(
+        conn,
+        blocks,
+        selections,
+        wanted_variables = wanted_variables,
+        time = time
+    )
     demands <- subset_store__read_source_rows(
         conn,
         "subset_demands",
@@ -1298,10 +1498,13 @@ read_subset <- function(
         links,
         demands,
         membership,
-        blocks[valid]
+        blocks[block_read$valid]
     )
     incomplete <- links[!coverage$complete]
-    affected <- unique(incomplete$source_key[!is.na(incomplete$source_key)])
+    affected <- collapse::funique(
+        collapse::na_rm(incomplete$source_key),
+        sort = FALSE
+    )
     affected_jobs <- data.table::copy(subset_store__read_source_rows(
         conn,
         "subset_jobs",
@@ -1321,10 +1524,10 @@ read_subset <- function(
         unmatched = links[is.na(links$source_key)],
         incomplete_sources = affected_jobs,
         incomplete_requests = incomplete,
-        invalid_blocks = invalid[seq_len(invalid_count)]
+        invalid_blocks = block_read$invalid
     )
     list(
-        values = unique(data.table::rbindlist(pieces, fill = TRUE)),
+        values = block_read$values,
         neighborhoods = neighborhoods,
         links = links,
         gaps = gaps

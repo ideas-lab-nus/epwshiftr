@@ -3685,5 +3685,431 @@ test_that("opendap acquisition helpers handle 0-row and NA propagation edge case
 })
 # }}}
 
+# G14. Incremental attempt ledger, batched block reads & atomic pending adoption {{{
+test_that("subset_store__attempt_ledger executes 1 initial SQL read and matches full-table ranking", {
+    d <- withr::local_tempdir("odap-ledger-")
+    store <- EsgStore$new(d)
+    withr::defer(store$close())
+    conn <- subset_store__init_schema(store)
+
+    now <- as.double(Sys.time())
+    window_start <- now - DATA_NODE_TELEMETRY_DEFAULTS$opendap_window_seconds
+    client <- "ledger-client"
+
+    ddb_append_table(
+        conn,
+        "subset_candidates",
+        data.frame(
+            candidate_id = c("c1", "c2", "c3"),
+            source_key = c("sk-1", "sk-1", "sk-other"),
+            url = c(
+                "https://node-a.test/sk1.nc",
+                "https://node-b.test/sk1.nc",
+                "https://node-z.test/other.nc"
+            ),
+            data_node = c("node-a.test", "node-b.test", "node-z.test"),
+            priority = c(1L, 2L, 1L),
+            variable_id = c("tas", "tas", "tas"),
+            version = c("v1", "v1", "v1"),
+            stringsAsFactors = FALSE
+        )
+    )
+    ddb_append_table(
+        conn,
+        "subset_content",
+        data.frame(
+            source_key = c("sk-1", "sk-other"),
+            version = c("v1", "v1"),
+            checksum_type = c("SHA256", "SHA256"),
+            checksum = c(strrep("a", 64L), strrep("b", 64L)),
+            size = c("100", "200"),
+            stringsAsFactors = FALSE
+        )
+    )
+    ddb_append_table(
+        conn,
+        "subset_links",
+        data.frame(
+            request_id = c("r1", "r2"),
+            case_id = c("case1", "case2"),
+            source_key = c("sk-1", "sk-other"),
+            site_id = c("s1", "s2"),
+            lon = c(10.25, 11.25),
+            lat = c(0.25, 1.25),
+            time_start = c("2060-01-01", "2060-01-01"),
+            time_stop = c("2060-01-02", "2060-01-02"),
+            stringsAsFactors = FALSE
+        )
+    )
+    # Seed active-source, corroborated shared-node peer, unrelated-node, expired,
+    # and different-client attempts.
+    seed_attempts <- data.frame(
+        source_key = c(
+            "sk-1",
+            "sk-peer-1",
+            "sk-peer-2",
+            "sk-other",
+            "sk-1",
+            "sk-1"
+        ),
+        url = c(
+            "https://node-a.test/sk1.nc",
+            "https://node-a.test/p1.nc",
+            "https://node-a.test/p2.nc",
+            "https://node-z.test/other.nc",
+            "https://node-a.test/sk1.nc",
+            "https://node-a.test/sk1.nc"
+        ),
+        data_node = c(
+            "node-a.test",
+            "node-a.test",
+            "node-a.test",
+            "node-z.test",
+            "node-a.test",
+            "node-a.test"
+        ),
+        client = c(client, client, client, client, client, "other-client"),
+        observed_at = c(
+            now - 30,
+            now - 25,
+            now - 20,
+            now - 15,
+            window_start - 60,
+            now - 10
+        ),
+        open_seconds = c(0.1, 0.1, 0.1, 0.1, 0.1, 0.1),
+        elapsed_seconds = c(2.0, 2.0, 2.0, 2.0, 2.0, 2.0),
+        native_values = c(0, 0, 0, 0, 0, 0),
+        success = c(FALSE, FALSE, FALSE, FALSE, FALSE, FALSE),
+        error = rep("NetCDF: DAP failure", 6L),
+        error_kind = rep("transport", 6L),
+        stringsAsFactors = FALSE
+    )
+    ddb_append_table(conn, "subset_attempts", seed_attempts)
+
+    query_calls <- 0L
+    read_table_calls <- 0L
+    orig_query <- ddb_query
+    orig_read_table <- ddb_read_table
+    local_mocked_bindings(
+        ddb_query = function(conn, sql, ...) {
+            if (grepl("subset_attempts", sql, fixed = TRUE)) {
+                query_calls <<- query_calls + 1L
+            }
+            orig_query(conn, sql, ...)
+        },
+        ddb_read_table = function(conn, name, ...) {
+            if (identical(name, "subset_attempts")) {
+                read_table_calls <<- read_table_calls + 1L
+            }
+            orig_read_table(conn, name, ...)
+        }
+    )
+
+    ledger <- subset_store__attempt_ledger(
+        conn,
+        client = client,
+        source_keys = "sk-1",
+        window_start = window_start
+    )
+    expect_identical(query_calls, 1L)
+    expect_identical(read_table_calls, 0L)
+    expect_identical(ledger$revision(), 1L)
+
+    h0 <- ledger$history()
+    expect_identical(nrow(h0), 3L)
+    expect_setequal(h0$source_key, c("sk-1", "sk-peer-1", "sk-peer-2"))
+    expect_identical(ledger$revision(), 1L)
+
+    # Record 3 new attempts; zero additional DuckDB reads on subset_attempts.
+    for (k in 1:3) {
+        ledger$record(data.frame(
+            source_key = "sk-1",
+            url = "https://node-b.test/sk1.nc",
+            data_node = "node-b.test",
+            client = client,
+            observed_at = now - 5 + k,
+            open_seconds = 0.05,
+            elapsed_seconds = 0.5,
+            native_values = 8,
+            success = TRUE,
+            error = NA_character_,
+            error_kind = "data",
+            stringsAsFactors = FALSE
+        ))
+        expect_identical(ledger$revision(), 1L + k)
+    }
+    h1 <- ledger$history()
+    h2 <- ledger$history()
+    expect_identical(query_calls, 1L)
+    expect_identical(read_table_calls, 0L)
+    expect_identical(nrow(h1), 6L)
+    expect_identical(h2, h1)
+
+    # Verify durable persistence and identical ranking/cooldown/recovery outputs.
+    full <- orig_read_table(conn, "subset_attempts")
+    expect_identical(nrow(full), 9L)
+    cands <- data.table::data.table(
+        source_key = c("sk-1", "sk-1"),
+        url = c("https://node-a.test/sk1.nc", "https://node-b.test/sk1.nc"),
+        data_node = c("node-a.test", "node-b.test"),
+        priority = c(1L, 2L)
+    )
+    check_now <- now + 1
+    expect_identical(
+        data_node_ranking__rank_opendap_candidates(
+            cands,
+            h1,
+            client,
+            now = check_now
+        ),
+        data_node_ranking__rank_opendap_candidates(
+            cands,
+            full,
+            client,
+            now = check_now
+        )
+    )
+    expect_equal(
+        opendap__cooling_until(cands, h1, client, 60, now = check_now),
+        opendap__cooling_until(cands, full, client, 60, now = check_now)
+    )
+    expect_identical(
+        data_node_ranking__recovery_limits(
+            cands,
+            h1,
+            client,
+            60,
+            2L,
+            now = check_now
+        ),
+        data_node_ranking__recovery_limits(
+            cands,
+            full,
+            client,
+            60,
+            2L,
+            now = check_now
+        )
+    )
+
+    # Scoped saved candidate and request helpers restrict to active source_keys.
+    sc <- opendap__saved_candidates(conn, source_keys = "sk-1")
+    expect_identical(unique(sc$source_key), "sk-1")
+    sr <- opendap__saved_requests(conn, source_keys = "sk-1")
+    expect_identical(sr$request_id, "r1")
+    expect_identical(sr$source_key, "sk-1")
+})
+
+test_that("read_subset batches multi-block Parquet reads and matches heterogeneous windows", {
+    srv <- qr_test__dap_server()
+    f <- qr_test__dap_files(
+        srv,
+        c("block-a.nc", "block-b.nc"),
+        ids = c("src-a", "src-b")
+    )
+    plan <- opendap__access_plan(f, expand = FALSE)
+    sk_a <- plan$source_key[[1L]]
+    sk_b <- plan$source_key[[2L]]
+    # Overlapping and disjoint windows across 2 sources with max_values = 8L
+    # produces multiple Parquet blocks per source and heterogeneous windows.
+    req <- data.frame(
+        request_id = c("req-a1", "req-a2", "req-b1"),
+        case_id = c("case-a", "case-a", "case-b"),
+        site_id = c("site-1", "site-1", "site-2"),
+        lon = c(10.25, 10.25, 10.75),
+        lat = c(0.25, 0.25, 0.75),
+        time_start = c("2060-01-01", "2060-01-05", "2060-01-02"),
+        time_stop = c("2060-01-03", "2060-01-08", "2060-01-06"),
+        source_key = c(sk_a, sk_a, sk_b),
+        stringsAsFactors = FALSE
+    )
+    d <- withr::local_tempdir("odap-batch-read-")
+    res <- qr_test__fetch(f, req, d, max_values = 8L, workers = 1L)
+    expect_true(res$complete)
+    expect_setequal(res$jobs$source_key, c(sk_a, sk_b))
+
+    blocks_tbl <- subset_status(d, "blocks")
+    expect_gt(nrow(blocks_tbl), 4L)
+
+    parquet_queries <- 0L
+    orig_query <- ddb_query
+    local_mocked_bindings(ddb_query = function(conn, sql, ...) {
+        if (grepl("read_parquet(", sql, fixed = TRUE)) {
+            parquet_queries <<- parquet_queries + 1L
+        }
+        orig_query(conn, sql, ...)
+    })
+
+    # Both sources share identical corners -> 1 single batched read_parquet query!
+    full <- read_subset(d)
+    expect_identical(parquet_queries, 1L)
+    expect_lt(parquet_queries, nrow(blocks_tbl))
+    expect_equal(nrow(full$gaps$incomplete_requests), 0L)
+    expect_length(full$gaps$invalid_blocks, 0L)
+    # src-a covers days 1-3 (12 vals) + days 5-8 (16 vals) = 28 vals;
+    # src-b covers days 2-6 (20 vals) = 48 total rows.
+    expect_identical(nrow(full$values), 48L)
+    expect_equal(
+        sort(full$values[source_key == sk_a]$value),
+        as.double(c(1:12, 17:32))
+    )
+    expect_equal(
+        sort(full$values[source_key == sk_b]$value),
+        as.double(5:24)
+    )
+
+    # Single-case read with optional time filter issues 1 batched query.
+    parquet_queries <- 0L
+    sub_a <- read_subset(
+        d,
+        case_id = "case-a",
+        time = c("2060-01-02", "2060-01-06")
+    )
+    expect_identical(parquet_queries, 1L)
+    expect_equal(sort(sub_a$values$value), as.double(c(5:12, 17:24)))
+
+    # Heterogeneous schema batch: add a climatology source sharing identical corners
+    # into the same store and verify mixed ordinary + climatology reads succeed.
+    clim_srv <- qr_test__dap_server(
+        climatology_method = "time: minimum within years time: mean over years"
+    )
+    f_clim <- qr_test__dap_files(clim_srv, "clim-bounds.nc", ids = "src-clim")
+    sk_clim <- opendap__access_plan(f_clim, expand = FALSE)$source_key[[1L]]
+    req_clim <- data.frame(
+        request_id = "req-clim",
+        case_id = "case-clim",
+        site_id = "site-1",
+        lon = 10.25,
+        lat = 0.25,
+        time_start = "2060-01-01",
+        time_stop = "2060-01-04",
+        source_key = sk_clim,
+        stringsAsFactors = FALSE
+    )
+    res_clim <- qr_test__fetch(
+        f_clim,
+        req_clim,
+        d,
+        max_values = 8L,
+        workers = 1L
+    )
+    expect_true(res_clim$complete)
+    # Return-time jobs is scoped to the active source_key of this call.
+    expect_identical(res_clim$jobs$source_key, sk_clim)
+
+    mixed <- read_subset(d, case_id = c("case-a", "case-clim"))
+    expect_identical(nrow(mixed$values), 44L)
+    expect_equal(
+        sort(mixed$values[source_key == sk_a]$value),
+        as.double(c(1:12, 17:32))
+    )
+    expect_equal(
+        sort(mixed$values[source_key == sk_clim]$value),
+        as.double(1:16)
+    )
+    expect_identical(
+        unique(mixed$values[source_key == sk_clim]$time_kind),
+        "climatology"
+    )
+})
+
+test_that("opendap__adopt_pending adopts multiple verified receipts atomically in one transaction", {
+    srv <- qr_test__dap_server()
+    f <- qr_test__dap_files(srv, "multi-pending.nc", ids = "pend-src")
+    req <- qr_test__dap_request(
+        "2060-01-01",
+        "2060-01-08",
+        request_id = "pend-req"
+    )
+    d <- withr::local_tempdir("odap-adopt-tx-")
+    expect_true(
+        qr_test__fetch(f, req, d, max_values = 8L, workers = 1L)$complete
+    )
+
+    # Snapshot committed blocks into pending-*.rds receipts, clear manifest tables,
+    # and add 1 corrupt pending receipt that must be skipped without aborting.
+    blocks <- subset_status(d, "blocks")
+    expect_gte(nrow(blocks), 3L)
+    for (i in seq_len(nrow(blocks))) {
+        p_path <- file.path(
+            d,
+            "subsets",
+            paste0("pending-", blocks$block_id[[i]], ".rds")
+        )
+        store__extract_cache_write(p_path, as.data.frame(blocks[i]))
+    }
+    bad_path <- file.path(d, "subsets", "pending-corrupt.rds")
+    writeBin(charToRaw("corrupt"), bad_path)
+    store_write_json_atomic(
+        list(sha256 = strrep("0", 64L)),
+        paste0(bad_path, ".json"),
+        auto_unbox = TRUE
+    )
+
+    qr_test__ddb_exec(d, "DELETE FROM subset_blocks")
+    qr_test__ddb_exec(d, "DELETE FROM subset_neighborhoods")
+    qr_test__ddb_exec(d, "DELETE FROM subset_demands")
+
+    tx_count <- 0L
+    block_selects <- 0L
+    orig_with_tx <- store_catalog__with_tx
+    orig_query <- ddb_query
+    local_mocked_bindings(
+        store_catalog__with_tx = function(conn, code, active = TRUE) {
+            if (isTRUE(active)) {
+                tx_count <<- tx_count + 1L
+            }
+            orig_with_tx(conn, code, active = active)
+        },
+        ddb_query = function(conn, sql, ...) {
+            if (grepl("FROM \"subset_blocks\"|FROM subset_blocks", sql)) {
+                block_selects <<- block_selects + 1L
+            }
+            orig_query(conn, sql, ...)
+        }
+    )
+
+    store <- EsgStore$new(d)
+    withr::defer(store$close())
+    opendap__adopt_pending(store, d)
+
+    expect_identical(tx_count, 1L)
+    expect_identical(block_selects, 1L)
+    expect_identical(
+        nrow(ddb_read_table(priv(store)$conn, "subset_blocks")),
+        nrow(blocks)
+    )
+    expect_gt(
+        nrow(ddb_read_table(priv(store)$conn, "subset_neighborhoods")),
+        0L
+    )
+    expect_gt(nrow(ddb_read_table(priv(store)$conn, "subset_demands")), 0L)
+
+    remaining <- list.files(
+        file.path(d, "subsets"),
+        pattern = "^pending-.*[.]rds$"
+    )
+    expect_identical(remaining, "pending-corrupt.rds")
+    unlink(c(bad_path, paste0(bad_path, ".json")))
+
+    # Conflicting pending contract aborts before mutating subset_blocks.
+    bad_contract <- as.data.frame(blocks[1L])
+    bad_contract$block_id <- paste0(bad_contract$block_id, "-conflict")
+    bad_contract$contract <- strrep("f", 64L)
+    conflict_path <- file.path(d, "subsets", "pending-conflict.rds")
+    store__extract_cache_write(conflict_path, bad_contract)
+    expect_error(
+        opendap__adopt_pending(store, d),
+        "conflicts with native identity"
+    )
+    expect_true(file.exists(conflict_path))
+    expect_identical(
+        nrow(ddb_read_table(priv(store)$conn, "subset_blocks")),
+        nrow(blocks)
+    )
+})
+# }}}
+
 # }}}
 # vim: fdm=marker :
