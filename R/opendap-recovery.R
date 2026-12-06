@@ -296,12 +296,15 @@ opendap_recovery__merge_import <- function(
 #'   Defaults to the Store's subsets directory. An explicit root can identify
 #'   the immutable object directory used by an older transfer receipt.
 #' @return A named integer vector with the number of rows imported per table.
-#' @export
+#' @keywords internal
 import_subset_blocks <- function(
     from,
     dest,
     source_keys,
-    artifact_root = file.path(from, "subsets")
+    artifact_root = file.path(
+        if (inherits(from, "EsgStore")) from$path else from,
+        "subsets"
+    )
 ) {
     checkmate::assert_character(
         source_keys,
@@ -309,127 +312,141 @@ import_subset_blocks <- function(
         any.missing = FALSE,
         unique = TRUE
     )
-    from <- normalizePath(from, winslash = "/", mustWork = TRUE)
+    from_path <- if (inherits(from, "EsgStore")) from$path else from
+    from <- normalizePath(from_path, winslash = "/", mustWork = TRUE)
     artifact_root <- normalizePath(
         artifact_root,
         winslash = "/",
         mustWork = TRUE
     )
     stopifnot(dir.exists(artifact_root))
-    dest <- store_abs_path(path.expand(dest), getwd())
-    stopifnot(!identical(from, dest))
+    dest_store <- if (inherits(dest, "EsgStore")) dest else NULL
+    dest_path <- if (!is.null(dest_store)) {
+        dest_store$path
+    } else {
+        store_abs_path(path.expand(dest), getwd())
+    }
+    stopifnot(!identical(from, dest_path))
     dir.create(
-        file.path(dest, "subsets"),
+        file.path(dest_path, "subsets"),
         recursive = TRUE,
         showWarnings = FALSE
     )
-    state__with_lock(
-        file.path(dest, "manifest.duckdb"),
-        local({
-            source <- ddb_connect(
-                file.path(from, "manifest.duckdb"),
-                read_only = TRUE
+    run_import <- function(store, close_store = FALSE) {
+        if (isTRUE(close_store)) {
+            on.exit(store$close(), add = TRUE)
+        }
+        source <- ddb_connect(
+            file.path(from, "manifest.duckdb"),
+            read_only = TRUE
+        )
+        on.exit(ddb_disconnect(source), add = TRUE)
+        target <- store__conn(store)
+        tables <- subset_store__import_table_keys()
+        source_tables <- ddb_list_tables(source)
+        tables <- tables[names(tables) %in% source_tables]
+        stopifnot(all(
+            subset_store__import_required_tables() %in% names(tables)
+        ))
+        incoming <- lapply(names(tables), function(table) {
+            subset_store__read_source_rows(source, table, source_keys)
+        })
+        names(incoming) <- names(tables)
+        prior <- lapply(names(tables), function(table) {
+            subset_store__read_source_rows(target, table, source_keys)
+        })
+        names(prior) <- names(tables)
+        counts <- stats::setNames(integer(length(tables)), names(tables))
+        if (!all(source_keys %in% incoming$subset_blocks$source_key)) {
+            stop(
+                "A selected source has no committed blocks to import.",
+                call. = FALSE
             )
-            on.exit(ddb_disconnect(source), add = TRUE)
-            store <- opendap__open(dest)
-            on.exit(store$close(), add = TRUE, after = FALSE)
-            target <- store__conn(store)
-            tables <- subset_store__import_table_keys()
-            source_tables <- ddb_list_tables(source)
-            tables <- tables[names(tables) %in% source_tables]
-            stopifnot(all(
-                subset_store__import_required_tables() %in% names(tables)
+        }
+        for (key in source_keys) {
+            blocks <- incoming$subset_blocks[
+                incoming$subset_blocks$source_key == key
+            ]
+            contracts <- unique(c(
+                blocks$contract,
+                incoming$subset_metadata$contract[
+                    incoming$subset_metadata$source_key == key
+                ],
+                opendap__saved_identity(target, key)$contract
             ))
-            incoming <- lapply(names(tables), function(table) {
-                subset_store__read_source_rows(source, table, source_keys)
-            })
-            names(incoming) <- names(tables)
-            prior <- lapply(names(tables), function(table) {
-                subset_store__read_source_rows(target, table, source_keys)
-            })
-            names(prior) <- names(tables)
-            counts <- stats::setNames(integer(length(tables)), names(tables))
-            if (!all(source_keys %in% incoming$subset_blocks$source_key)) {
+            if (length(contracts) > 1L) {
                 stop(
-                    "A selected source has no committed blocks to import.",
+                    "Imported blocks conflict with the destination native contract.",
                     call. = FALSE
                 )
             }
-            for (key in source_keys) {
-                blocks <- incoming$subset_blocks[
-                    incoming$subset_blocks$source_key == key
-                ]
-                contracts <- unique(c(
-                    blocks$contract,
-                    incoming$subset_metadata$contract[
-                        incoming$subset_metadata$source_key == key
-                    ],
-                    opendap__saved_identity(target, key)$contract
-                ))
-                if (length(contracts) > 1L) {
-                    stop(
-                        "Imported blocks conflict with the destination native contract.",
-                        call. = FALSE
-                    )
+            opendap_recovery__check_overlap(
+                blocks,
+                prior$subset_blocks[prior$subset_blocks$source_key == key]
+            )
+        }
+        for (table in names(incoming)) {
+            for (field in intersect(
+                c("path", "metadata_path", "receipt_path"),
+                names(incoming[[table]])
+            )) {
+                checksum <- if (field == "path") {
+                    "sha256"
+                } else {
+                    sub("_path$", "_sha256", field)
                 }
-                opendap_recovery__check_overlap(
-                    blocks,
-                    prior$subset_blocks[prior$subset_blocks$source_key == key]
+                incoming[[table]] <- opendap_recovery__copy_artifacts(
+                    incoming[[table]],
+                    field,
+                    checksum,
+                    artifact_root,
+                    dest_path
                 )
             }
-            for (table in names(incoming)) {
-                for (field in intersect(
-                    c("path", "metadata_path", "receipt_path"),
-                    names(incoming[[table]])
-                )) {
-                    checksum <- if (field == "path") {
-                        "sha256"
-                    } else {
-                        sub("_path$", "_sha256", field)
-                    }
-                    incoming[[table]] <- opendap_recovery__copy_artifacts(
-                        incoming[[table]],
-                        field,
-                        checksum,
-                        artifact_root,
-                        dest
-                    )
-                }
+        }
+        store_catalog__with_tx(target, {
+            opendap__record_content(target, incoming$subset_content)
+            counts[["subset_content"]] <- nrow(data.table::fsetdiff(
+                incoming$subset_content,
+                prior$subset_content
+            ))
+            for (table in setdiff(names(incoming), "subset_content")) {
+                counts[[table]] <- opendap_recovery__merge_import(
+                    target,
+                    table,
+                    incoming[[table]],
+                    prior[[table]],
+                    tables[[table]]
+                )
             }
-            store_catalog__with_tx(target, {
-                opendap__record_content(target, incoming$subset_content)
-                counts[["subset_content"]] <- nrow(data.table::fsetdiff(
-                    incoming$subset_content,
-                    prior$subset_content
-                ))
-                for (table in setdiff(names(incoming), "subset_content")) {
-                    counts[[table]] <- opendap_recovery__merge_import(
-                        target,
-                        table,
-                        incoming[[table]],
-                        prior[[table]],
-                        tables[[table]]
-                    )
-                }
-                if ("subset_verified_replicas" %in% source_tables) {
-                    incoming_replicas <- subset_store__read_source_rows(
-                        source,
-                        "subset_verified_replicas",
-                        source_keys
-                    )
-                    saved_replicas <- opendap__load_verified_replicas(
-                        target,
-                        source_keys
-                    )
-                    merged_replicas <- opendap_recovery__merge_replicas(
-                        saved_replicas,
-                        incoming_replicas
-                    )
-                    opendap_recovery__record_replicas(target, merged_replicas)
-                }
-            })
-            counts
+            if ("subset_verified_replicas" %in% source_tables) {
+                incoming_replicas <- subset_store__read_source_rows(
+                    source,
+                    "subset_verified_replicas",
+                    source_keys
+                )
+                saved_replicas <- opendap__load_verified_replicas(
+                    target,
+                    source_keys
+                )
+                merged_replicas <- opendap_recovery__merge_replicas(
+                    saved_replicas,
+                    incoming_replicas
+                )
+                opendap_recovery__record_replicas(target, merged_replicas)
+            }
         })
+        counts
+    }
+    if (!is.null(dest_store) && isTRUE(dest_store$is_open)) {
+        return(store__with_store_lock(dest_store, {
+            opendap__adopt_pending(dest_store, dest_path)
+            run_import(dest_store, close_store = FALSE)
+        }))
+    }
+    state__with_lock(
+        file.path(dest_path, "manifest.duckdb"),
+        run_import(opendap__open(dest_path), close_store = TRUE)
     )
 }
 

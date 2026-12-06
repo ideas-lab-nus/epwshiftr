@@ -950,8 +950,8 @@ test_that("dry-run batch receipts reopen offline through CLI and R", {
         },
         .package = "epwshiftr"
     )
-    batch <- shift_batch_get(id, root)
-    expect_equal(nrow(shift_cases(batch)), 8L)
+    batch <- shift_get(id, root)
+    expect_equal(nrow(shift_inspect(batch, "cases")), 8L)
     expect_identical(shift_status(batch), "planned")
     for (command in c(
         "show",
@@ -1039,7 +1039,7 @@ test_that("batch watch follows remaining children after an independent failure",
     })
     index <- 0L
     testthat::local_mocked_bindings(
-        shift_batch_get = function(...) NULL,
+        shift_get = function(...) NULL,
         shift_batch_ui__snapshot = function(...) {
             index <<- index + 1L
             snapshots[[index]]
@@ -1162,7 +1162,7 @@ test_that("persisted batch plans execute, reuse artifacts, and repair missing ex
         1L
     )
     snapshot <- shift_batch_ui__snapshot(
-        shift_batch_get(id, root),
+        shift_get(id, root),
         refresh = FALSE
     )
     expect_equal(snapshot$batch$completed, 1L)
@@ -1191,7 +1191,7 @@ test_that("persisted batch plans execute, reuse artifacts, and repair missing ex
     history <- cli_run(root, "shift", "list", "--type", "batch")
     expect_equal(history$status, 0L, info = history$error)
     expect_identical(history$result$status, "completed")
-    reopened <- shift_batch_get(id, root)
+    reopened <- shift_get(id, root)
     # DuckDB may emit its own first-open notice; the null UI itself must not
     # render progress or attempt to close a nonexistent frame renderer.
     expect_no_error(shift_watch(

@@ -10,8 +10,8 @@ vignette: >
     %\VignetteEngine{knitr::rmarkdown}
     %\VignetteEncoding{UTF-8}
 description: >
-    Use live EsgQuery and ESGF result objects to inspect Dataset, File, and
-    Aggregation records before running the future EPW workflow.
+    Use live esg_query() calls and ESGF result objects to inspect Dataset,
+    File, and Aggregation records before running the future EPW workflow.
 ---
 
 <!--
@@ -57,9 +57,8 @@ result_table <- function(x, cols, n = 10L, formatted = TRUE) {
 
 This article explains the live ESGF query layer used by
 [Create Future EPW Files](future-epw-workflow.html). The main workflow starts
-with `shift_request()`, but that request is translated into lower-level
-`EsgQuery`, `EsgResultDataset`, `EsgResultFile`, and
-`EsgResultAggregation` objects.
+with `shift_request()`, which is translated into lower-level `esg_query()` and
+Dataset, File, and Aggregation result objects.
 
 Use this layer when you need to audit the exact ESGF URL, inspect an index
 node, compare Dataset matches, decide whether File or Aggregation records are
@@ -67,7 +66,7 @@ available, or debug why a `shift_*()` request is too broad or empty.
 
 # Build a Query
 
-`esg_query()` creates an `EsgQuery` object. It stores the index node and query
+`esg_query()` creates a query object. It stores the index node and query
 parameters; it does not contact ESGF until you call a method such as `$count()`,
 `$collect()`, or one of the listing helpers.
 
@@ -155,7 +154,7 @@ query$url()
 #> [1] "https://esgf-data.dkrz.de/esg-search/search?project=CMIP6&activity_id=ScenarioMIP&experiment_id=ssp585&source_id=MPI-ESM1-2-LR&variable_id=tas,tasmax,tasmin,hurs,psl,rlds,rsds,sfcWind,clt,pr&frequency=mon&variant_label=r1i1p1f1&data_node=esgf.ceda.ac.uk&fields=id,source_id,experiment_id,variant_label,frequency,table_id,variable_id,data_node,number_of_files,number_of_aggregations,access&type=Dataset&offset=0&distrib=true&limit=20&format=application%2Fsolr%2Bjson&table_id=Amon"
 ```
 
-The small `new_dataset_query()` factory is deliberate. `EsgQuery` methods mutate
+The small `new_dataset_query()` factory is deliberate. Query methods mutate
 the query object, so the range examples below each start from a fresh Dataset
 query. That keeps `datetime_range()`, `timestamp_range()`, and `version_range()`
 from leaking into the later Dataset/File/Aggregation examples, while keeping the
@@ -175,8 +174,8 @@ query$count()
 
 # Constrain Dataset Search Ranges
 
-`EsgQuery` has three range helpers that add Solr `query=` constraints to the
-Dataset search.
+Query objects returned by `esg_query()` have three range helpers that add Solr
+`query=` constraints to the Dataset search.
 
 - `datetime_range(start, stop)` filters by dataset temporal coverage overlap.
   It maps to ESGF `datetime_start` and `datetime_stop` constraints.
@@ -190,82 +189,11 @@ matches. After collecting File or Aggregation records, use `filter_time()` for
 file-level coverage. CMIP files often cover multi-year ranges, and File-layer
 filtering is easier to audit.
 
-All three helpers use epwshiftr's Solr date parser internally. You can inspect
-the parser directly with `solr_date()` when you want to see exactly how a value
-will be normalized before it is placed into a query.
-
-
-``` r
-solr_inputs <- c(
-    "2060",
-    "2060-06",
-    "20600615",
-    "2060-06-15T12:30:45Z",
-    "2060-06-15T20:30:45+08:00",
-    "NOW/DAY-1YEAR+6MONTHS",
-    "2060-01-01T00:00:00Z+1MONTH",
-    "[2055 TO 2075]",
-    "{2055 TO 2075]",
-    "[* TO 2060]"
-)
-solr_parsed <- lapply(solr_inputs, solr_date)
-
-data.frame(
-    input = solr_inputs,
-    iso = vapply(solr_parsed, format, character(1)),
-    num = suppressWarnings(vapply(
-        solr_parsed,
-        function(x) format(x, as = "num"),
-        character(1)
-    )),
-    is_solr_date = vapply(solr_parsed, is.solr_date, logical(1))
-)
-#>                          input                                            iso
-#> 1                         2060                           2060-01-01T00:00:00Z
-#> 2                      2060-06                           2060-06-01T00:00:00Z
-#> 3                     20600615                           2060-06-15T00:00:00Z
-#> 4         2060-06-15T12:30:45Z                           2060-06-15T12:30:45Z
-#> 5    2060-06-15T20:30:45+08:00                           2060-06-15T12:30:45Z
-#> 6        NOW/DAY-1YEAR+6MONTHS                          NOW/DAY-1YEAR+6MONTHS
-#> 7  2060-01-01T00:00:00Z+1MONTH                    2060-01-01T00:00:00Z+1MONTH
-#> 8               [2055 TO 2075] [2055-01-01T00:00:00Z TO 2075-01-01T00:00:00Z]
-#> 9               {2055 TO 2075] {2055-01-01T00:00:00Z TO 2075-01-01T00:00:00Z]
-#> 10                 [* TO 2060]                    [* TO 2060-01-01T00:00:00Z]
-#>                       num is_solr_date
-#> 1                20600101         TRUE
-#> 2                20600601         TRUE
-#> 3                20600615         TRUE
-#> 4                20600615         TRUE
-#> 5                20600615         TRUE
-#> 6   NOW/DAY-1YEAR+6MONTHS         TRUE
-#> 7         20600101+1MONTH         TRUE
-#> 8  [20550101 TO 20750101]         TRUE
-#> 9  {20550101 TO 20750101]         TRUE
-#> 10        [* TO 20600101]         TRUE
-```
-
-The parser accepts `Date` and UTC `POSIXct` inputs too. `POSIXct` values must
-already be UTC so that the query does not silently depend on the local timezone.
-
-
-``` r
-typed_inputs <- list(
-    date = as.Date("2060-06-15"),
-    posixct_utc = as.POSIXct("2060-06-15 12:30:45", tz = "UTC")
-)
-
-data.frame(
-    input_type = names(typed_inputs),
-    iso = vapply(
-        typed_inputs,
-        function(x) format(solr_date(x)),
-        character(1)
-    )
-)
-#>              input_type                  iso
-#> date               date 2060-06-15T00:00:00Z
-#> posixct_utc posixct_utc 2060-06-15T12:30:45Z
-```
+All three helpers normalize common date and time inputs internally—including
+simplified dates (`"2060"`, `"2060-06"`, `"20600615"`), ISO timestamps,
+`Date`, UTC `POSIXct`, Solr Date Math (`"NOW/DAY-1YEAR+6MONTHS"`), and Solr
+range expressions (`"[2055 TO 2075]"`). `POSIXct` values must already be UTC so
+that the query does not silently depend on the local timezone.
 
 
 ``` r
@@ -740,22 +668,19 @@ if (aggregations$count()) {
 
 # Save and Reuse Query Objects
 
-Query and result objects can be saved as JSON. This is useful for debugging a
+Query objects can be saved and reloaded as JSON. This is useful for debugging a
 selection or sharing a small reproducible query state. For durable project
-work, use an `EsgStore` instead of managing JSON paths manually.
+work—including persisted File results—use `esg_store()` (`store$add_query()` and
+`store$add_files()`) instead of managing JSON paths manually.
 
 
 ``` r
 query_path <- file.path(workflow_root, "query.json")
-files_path <- file.path(workflow_root, "files-2060.json")
 
 query$save(query_path)
 #> [1] "/private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpMQQ6xU/epwshiftr-esgf-query-results/query.json"
-files_2060$save(files_path)
-#> [1] "/private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpMQQ6xU/epwshiftr-esgf-query-results/files-2060.json"
 
 query_copy <- esg_query()$load(query_path)
-files_copy <- esg_result("file")$load(files_path)
 
 query_copy$state(null = FALSE)
 #> $index_node
@@ -806,8 +731,6 @@ query_copy$state(null = FALSE)
 #>
 #> $parameter$table_id
 #> =Amon
-files_copy$count()
-#> [1] 10
 ```
 
 The next layer is [ESG stores](esg-store.html), where these query and file

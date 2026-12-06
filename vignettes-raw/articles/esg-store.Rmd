@@ -10,7 +10,7 @@ vignette: >
     %\VignetteEngine{knitr::rmarkdown}
     %\VignetteEncoding{UTF-8}
 description: >
-    Use EsgStore to keep live query snapshots, file catalogs, download plans,
+    Use esg_store() to keep live query snapshots, file catalogs, download plans,
     extraction plans, artifacts, and generated outputs connected.
 ---
 
@@ -46,7 +46,7 @@ select_cols <- function(x, cols, n = 10L) {
 }
 ```
 
-`EsgStore` is the durable workspace behind the
+`esg_store()` opens the durable workspace behind the
 [future EPW workflow](future-epw-workflow.html). The high-level `shift_*()`
 functions carry store paths and manifest IDs for ordinary workflows, but the
 lower-level store API is useful when you need to inspect, update, maintain, or
@@ -68,14 +68,14 @@ removes it before each render so the live output is reproducible.
 
 ```{r create-store}
 store_path <- file.path(workflow_root, "store")
-store <- EsgStore$new(store_path)
+store <- esg_store(store_path)
 
 store$path
 store$manifest
 list.files(store$path, all.files = TRUE, no.. = TRUE)
 ```
 
-`EsgStore$new()` creates these directories:
+`esg_store()` creates these directories:
 
 - `queries/`: serialized query and result snapshots.
 - `dicts/`: saved project dictionaries.
@@ -277,7 +277,7 @@ The store owns downloader paths for store-managed downloads. Prefer
 
 ```{r download-preflight}
 downloader <- store$downloader(
-    n_workers = 2L,
+    workers = 2L,
     retries = 1L,
     timeout = 120L,
     resource_policy = list(min_free_space = 0)
@@ -354,7 +354,7 @@ or HTTP downloads when needed. This whole-file fallback belongs to Store
 extraction; native subset acquisition remains OPeNDAP-only and retains its
 requested native grid neighbourhood and time coordinates.
 
-Ordinary extraction and extraction through `source_pool()` use the same source
+Ordinary extraction and pooled multi-site extraction use the same source
 ownership and recovery rules. Known model, experiment, member, table, variable,
 grid, and version fields must agree. Without a supported publisher checksum,
 a saved source keeps its catalogue record and complete HTTP endpoint. Matching
@@ -451,7 +451,7 @@ Store schemas are not migrated between incompatible development versions. If a
 package update rejects an older manifest, recreate the default store with:
 
 ```r
-store_reset()
+esg_store_reset()
 ```
 
 The previous store is moved to a timestamped sibling, so its queries,
@@ -459,21 +459,21 @@ downloads, extracts, generated EPWs, and run history remain available for
 manual recovery. Permanent removal requires both safeguards explicitly:
 
 ```r
-store_reset(backup = FALSE, force = TRUE)
+esg_store_reset(backup = FALSE, force = TRUE)
 ```
 
-Close open `EsgStore` objects and stop active jobs before resetting. To retain
+Close open store handles and stop active jobs before resetting. To retain
 the old store in place, pass a new directory through the `store` argument or
 change `epwshiftr.dir_store` instead.
 
 # Store Boundaries
 
 - Use `shift_*()` for the normal end-to-end future EPW workflow.
-- Use `EsgQuery` when you need to understand live Dataset/File/Aggregation
+- Use `esg_query()` when you need to understand live Dataset/File/Aggregation
   results before they enter a store.
-- Use `EsgStore` when you need durable state, query tracking, file catalog
+- Use `esg_store()` when you need durable state, query tracking, file catalog
   inspection, extraction planning, artifact validation, or maintenance.
-- Use `Downloader` when you need transfer execution details: sessions, tasks,
-  retries, background jobs, daemon mode, and node history.
-- Use `EpwMorpher` when you need lower-level control over climate summaries,
-  morphing factors, diagnostics, and EPW writing.
+- Use `store$downloader()` when you need transfer execution details: sessions,
+  tasks, retries, background jobs, daemon mode, and node history.
+- Use `shift_morph()` and `shift_write()` when you need stage-by-stage control
+  over transformations, diagnostics, and EPW writing.

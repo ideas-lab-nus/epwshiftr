@@ -89,13 +89,13 @@ test_that("epwshiftr_cli_render_table() reports rows beyond a limited preview", 
             columns = names(rows),
             max_rows = 2L,
             total_rows = 5L,
-            more_hint = "use `shift_files(x)` for the complete catalog."
+            more_hint = "use `shift_inspect(x, \"files\")` for the complete catalog."
         ),
         type = "message"
     )
 
     expect_true(any(grepl("3 more rows", text, fixed = TRUE)))
-    expect_true(any(grepl("shift_files(x)", text, fixed = TRUE)))
+    expect_true(any(grepl("shift_inspect(x, \"files\")", text, fixed = TRUE)))
 })
 # }}}
 

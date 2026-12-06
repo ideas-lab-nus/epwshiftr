@@ -5,8 +5,9 @@
 \title{EPW morphing backend}
 \description{
 \code{EpwMorphBackend} defines a low-level execution backend used by registered
-weather transformations and executed by \link{EpwMorpher}.
+weather transformations and executed by \code{EpwMorpher}.
 }
+\keyword{internal}
 \section{Public fields}{
   \if{html}{\out{<div class="r6-fields">}}
   \describe{
@@ -35,6 +36,7 @@ requiring one.}
     \item \href{#method-EpwMorphBackend-validate_methods}{\code{EpwMorphBackend$validate_methods()}}
     \item \href{#method-EpwMorphBackend-rules_with_methods}{\code{EpwMorphBackend$rules_with_methods()}}
     \item \href{#method-EpwMorphBackend-run}{\code{EpwMorphBackend$run()}}
+    \item \href{#method-EpwMorphBackend-print}{\code{EpwMorphBackend$print()}}
     \item \href{#method-EpwMorphBackend-clone}{\code{EpwMorphBackend$clone()}}
   }
 }
@@ -195,6 +197,21 @@ returning an \code{epw_morph_result}. Exactly one of \code{pipeline} and
       \item{\code{context}}{Canonical EPW morphing context.}
     }
     \if{html}{\out{</div>}}
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-EpwMorphBackend-print"></a>}}
+\if{latex}{\out{\hypertarget{method-EpwMorphBackend-print}{}}}
+\subsection{\code{EpwMorphBackend$print()}}{
+  Print a concise summary of this backend.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EpwMorphBackend$print()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The \code{EpwMorphBackend} object itself, invisibly.
   }
 }
 

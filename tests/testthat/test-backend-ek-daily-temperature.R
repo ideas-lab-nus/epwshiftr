@@ -305,7 +305,7 @@ test_that("Ek validates extrema, year, frequency, and daily completeness", {
 
 test_that("Ek public transform survives dry-run plan reconstruction", {
     transform <- daily_transform("ek")
-    reference <- historical_reference(years = 1995:2014)
+    reference <- shift_reference(years = 1995:2014)
     climate <- shift_cmip6(
         "EC-Earth3",
         "ssp585",
@@ -320,7 +320,7 @@ test_that("Ek public transform survives dry-run plan reconstruction", {
         reference = reference,
         dir = tempfile("ek-daily-output-"),
         store = tempfile("ek-daily-store-"),
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
     rebuilt <- shift_persist__plan_from_spec(shift_persist__plan_spec(plan))
 

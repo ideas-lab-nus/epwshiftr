@@ -211,7 +211,7 @@ and all query parameters.
 ## ------------------------------------------------
 
 \dontrun{
-q <- EsgQuery$new(index_node = "https://esgf-node.ornl.gov")
+q <- esg_query(index_node = "https://esgf-node.ornl.gov")
 q
 }
 
@@ -445,7 +445,7 @@ Index Node. Current possible values could be:
   }
   \subsection{Examples}{
     \if{html}{\out{<div class="r example copy">}}
-    \preformatted{q <- EsgQuery$new(index_node = "https://esgf-node.ornl.gov")
+    \preformatted{q <- esg_query(index_node = "https://esgf-node.ornl.gov")
 q
 }
     \if{html}{\out{</div>}}
@@ -921,11 +921,12 @@ Otherwise, a \code{QueryParam} object or \code{NULL}.
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{start, stop}}{Temporal boundary strings accepted by \code{solr_date()},
-complete Solr range expressions, \code{"*"}, or \code{NULL}. If both are
-omitted, the current range state is returned. The helper renders
-Solr constraints for the ESGF REST \code{start}/\code{end} temporal
-coverage keyword semantics.}
+      \item{\code{start, stop}}{Temporal boundary strings (ISO-8601 dates,
+timestamps, or Solr Date Math expressions), complete Solr range
+expressions, \code{"*"}, or \code{NULL}. If both are omitted, the current
+range state is returned. The helper renders Solr constraints
+for the ESGF REST \code{start}/\code{end} temporal coverage keyword
+semantics.}
     }
     \if{html}{\out{</div>}}
   }
@@ -948,10 +949,10 @@ object. Otherwise, a list with \code{start} and \code{stop} elements.
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{from, to}}{Timestamp boundary strings accepted by \code{solr_date()},
-\code{"*"}, or \code{NULL}. Complete Solr range expressions are not
-accepted here. If both are omitted, the current range state is
-returned.}
+      \item{\code{from, to}}{Timestamp boundary strings (ISO-8601 dates,
+timestamps, or Solr Date Math expressions), \code{"*"}, or \code{NULL}.
+Complete Solr range expressions are not accepted here. If both
+are omitted, the current range state is returned.}
     }
     \if{html}{\out{</div>}}
   }

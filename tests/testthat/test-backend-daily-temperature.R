@@ -389,7 +389,7 @@ test_that("all daily adjustment methods produce the same output contract", {
 
 test_that("daily temperature transform validates frequency and reconstructs", {
     transform <- daily_transform("epwshiftr", window_days = 15L)
-    reference <- historical_reference(years = 1995:2014)
+    reference <- shift_reference(years = 1995:2014)
     daily_climate <- shift_cmip6(
         "EC-Earth3",
         "ssp585",
@@ -404,7 +404,7 @@ test_that("daily temperature transform validates frequency and reconstructs", {
         reference = reference,
         dir = tempfile("daily-temperature-output-"),
         store = tempfile("daily-temperature-store-"),
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
     rebuilt <- shift_persist__plan_from_spec(shift_persist__plan_spec(plan))
 
@@ -433,7 +433,7 @@ test_that("daily temperature transform validates frequency and reconstructs", {
         reference = reference,
         dir = tempfile("daily-temperature-output-"),
         store = tempfile("daily-temperature-store-"),
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
     expect_identical(
         unique(unname(inferred@meta$request@meta$frequency)),

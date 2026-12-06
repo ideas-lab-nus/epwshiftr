@@ -104,7 +104,7 @@ test_that("persistent reader output is opt-in and preserves process reuse", {
             "library(epwshiftr)",
             "run <- function() {",
             "enabled <- identical(commandArgs(TRUE)[[1L]], 'yes')",
-            "pool <- source_pool(1L, timeout = 5, output = enabled)",
+            "pool <- epwshiftr:::source_pool(1L, timeout = 5, output = enabled)",
             "on.exit(pool$close(force = TRUE), add = TRUE)",
             "worker <- pool$status()[[1L]]$pid",
             "worker_handle <- ps::ps_handle(worker)",

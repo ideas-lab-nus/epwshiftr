@@ -8,7 +8,8 @@ import_subset_blocks(
   from,
   dest,
   source_keys,
-  artifact_root = file.path(from, "subsets")
+  artifact_root = file.path(if (inherits(from, "EsgStore")) from$path else from,
+    "subsets")
 )
 }
 \arguments{
@@ -31,3 +32,4 @@ links and replica observations for selected source keys. SHA-256 checks
 precede registration and a manifest transaction commits the imported rows.
 Repeating the import reuses identical files and rows.
 }
+\keyword{internal}

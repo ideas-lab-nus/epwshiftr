@@ -371,14 +371,14 @@ ui_workflows__batch <- function(root) {
         shift_site(epw = get_cache_epw()),
         shift_cmip6(model = 2L, scenarios = "ssp585"),
         periods = list(mid = 2049:2050),
-        methods = c("original_morphing", "bws_btws"),
+        transform = c("original_morphing", "bws_btws"),
         reference = shift_reference__historical(data.frame(
             period = "reference",
             year = 1995:2014
         )),
         dir = paste0(root, "-exports"),
         store = root,
-        dry_run = TRUE,
+        control = shift_control(dry_run = TRUE),
         ui = shift_ui("none")
     )
 }
@@ -439,10 +439,10 @@ shared_inputs_test__fixture <- function(env = parent.frame()) {
         ),
         periods = list(future = 2060L),
         transform = daily_transform("epwshiftr", reconstruction = "power"),
-        reference = historical_reference(2000L),
+        reference = shift_reference(2000L),
         store = file.path(root, "store"),
         dir = file.path(root, "output"),
-        dry_run = TRUE,
+        control = shift_control(dry_run = TRUE),
         ui = shift_ui("none")
     )
     list(batch = batch, docs = docs, root = root)

@@ -549,8 +549,8 @@ era5__request <- function(spec, variable, site, access) {
 #' cover (`clt`) are available through both single-level CDS and its ARCO-backed
 #' time-series service; automatic access prefers the time-series service.
 #' `skt` requests skin temperature in kelvin and is available through both
-#' full CDS and the hourly point time-series service. For independent local
-#' point-file validation, use [shift_read_reanalysis()].
+#' full CDS and the hourly point time-series service. For full-workflow hourly
+#' ERA5 EPW generation, use [shift_epw_reanalysis()].
 #'
 #' @param years Calendar years used as the observed reference period.
 #' @param product ERA5 single-level product. `"single_levels"` uses global

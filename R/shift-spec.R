@@ -620,48 +620,49 @@ shift_spec__resolve_epw <- function(x) {
 #' Store-native shift workflow API
 #'
 #' @description
-#' `shift_*()` functions provide a stage-oriented workflow facade over
-#' [EsgQuery], [EsgStore], [Downloader], and [EpwMorpher]. Each step returns a
-#' small S7 stage object that can be printed, inspected, saved, and passed to the
-#' next step without manually passing manifest IDs.
-#' Method/model batches can be reopened with [shift_batch_get()] and inspected
-#' with the same status, case, output, diagnostic, and explanation functions.
+#' `shift_*()` functions provide a stage-oriented workflow facade over the
+#' package's query, store, download, and morphing infrastructure. Each step
+#' returns a small S7 stage object that can be printed, inspected, saved, and
+#' passed to the next step without manually passing manifest IDs.
+#' Saved runs and method/model batches can be reopened with [shift_get()] and
+#' inspected with [shift_status()], [shift_summary()], [shift_outputs()],
+#' [shift_data()], and [shift_inspect()].
 #' [shift_watch()] follows all active children; [shift_resume()] starts saved
 #' child plans or resumes interrupted runs independently.
 #'
 #' @param provider Climate data provider. The first implementation supports
 #'   `"esgf"`.
 #' @param project Optional provider project, for example `"CMIP6"`.
-#' @param source,experiment,variant,frequency Provider-neutral request fields.
+#' @param frequency Provider-neutral frequency field.
 #'   Values must use the selected provider's controlled vocabulary.
-#'   In `shift_cmip6()`, an unnamed scalar `frequency` applies to every transform
+#'   In [shift_cmip6()], an unnamed scalar `frequency` applies to every transform
 #'   input, while a named character vector assigns one frequency to every
 #'   source variable so `3hrPt`, `3hr`, and `day` data can be collected together.
-#'   In [historical_reference()], `experiment` (passed via `...`) is the
-#'   historical reference experiment filter. Values are not translated; for ESGF,
-#'   use exact facet values such as `project = "CMIP6"` and `frequency = "mon"`.
+#'   Values are not translated; for ESGF, use exact facet values such as
+#'   `project = "CMIP6"` and `frequency = "mon"`.
 #' @param time Optional request or extraction time filter. Numeric years such as
 #'   `2060L` are expanded to the full UTC year; otherwise supply one or two
 #'   date-time values accepted by the provider/store.
 #' @param variables Provider-neutral request alias in [shift_request()], optional
 #'   extraction variables in [shift_extract()], or optional variables to read in
-#'   `shift_data()`.
+#'   [shift_data()].
 #' @param filters Provider-specific query filters in [shift_request()], or
 #'   extraction filters in [shift_extract()].
 #' @param options Provider-specific request options. For ESGF, `index_node` and
 #'   `time_filter_method` are recognized.
-#' @param id Optional site identifier. If `id` is an EPW file path and `epw`
-#'   is `NULL`, it is treated as `epw`.
+#' @param id Optional site identifier in [shift_site()] (if `id` is an EPW file
+#'   path and `epw` is `NULL`, it is treated as `epw`), or a persisted run/batch
+#'   ID in [shift_get()].
 #' @param lon,lat Optional site longitude and latitude. Missing values are read
 #'   from the EPW LOCATION header when `epw` is supplied.
 #' @param epw A baseline EPW path, internal `EpwFile`, or external object
 #'   inheriting from `"Epw"` in site and task APIs.
 #' @param metadata Optional site metadata.
 #' @param ... Additional provider-specific filters or workflow options. In
-#'   [historical_reference()], forwarded options include `experiment`,
+#'   [shift_reference()], forwarded historical options include `experiment`,
 #'   `activity`, `match`, `filters`, `options`, `collect`, and `extract`.
 #'
-#' @return A shift stage object.
+#' @return A shift stage or specification object.
 #'
 #' @name shift_api
 NULL
@@ -672,9 +673,9 @@ NULL
 shift_request <- function(
     provider = "esgf",
     project = NULL,
-    source = NULL,
-    experiment = NULL,
-    variant = NULL,
+    model = NULL,
+    scenarios = NULL,
+    member = NULL,
     variables = NULL,
     frequency = NULL,
     time = NULL,
@@ -686,19 +687,19 @@ shift_request <- function(
     provider <- tolower(provider)
     checkmate::assert_string(project, null.ok = TRUE)
     checkmate::assert_character(
-        source,
+        model,
         any.missing = FALSE,
         min.len = 1L,
         null.ok = TRUE
     )
     checkmate::assert_character(
-        experiment,
+        scenarios,
         any.missing = FALSE,
         min.len = 1L,
         null.ok = TRUE
     )
     checkmate::assert_character(
-        variant,
+        member,
         any.missing = FALSE,
         min.len = 1L,
         null.ok = TRUE
@@ -741,9 +742,9 @@ shift_request <- function(
     meta <- list(
         provider = provider,
         project = project,
-        source = source,
-        experiment = experiment,
-        variant = variant,
+        source = model,
+        experiment = scenarios,
+        variant = member,
         variables = variables,
         frequency = frequency,
         time = time,
@@ -804,11 +805,6 @@ shift_site <- function(
     checkmate::assert_list(metadata, names = "unique")
 
     ShiftSite(
-        stage = "site",
-        store_path = NULL,
-        ids = list(),
-        meta = list(),
-        diagnostics = shift_stage__diagnostics_empty(),
         id = id,
         lon = lon,
         lat = lat,
@@ -1015,8 +1011,12 @@ shift_spec__request_from_cmip6 <- function(climate, periods, transform) {
 #' @param allow_partial Whether a task-level run may complete with missing cases.
 #' @param download Source-data policy in [shift_control()] (`"auto"`,
 #'   `"always"`, or `"never"`).
-#' @param extraction_method Grid extraction method.
+#' @param extraction_method Grid extraction method used by [shift_control()] and
+#'   [shift_extract()].
 #' @param output_layout Output directory layout.
+#' @param dry_run If `TRUE`, discover eligible datasets and return a planned
+#'   batch without extracting climate values or generating EPWs. Cannot be
+#'   combined with `background = TRUE`.
 #' @export
 # shift_control {{{
 shift_control <- function(
@@ -1027,7 +1027,9 @@ shift_control <- function(
     overwrite = FALSE,
     refresh = FALSE,
     extraction_method = "nearest",
-    output_layout = c("nested", "flat")
+    output_layout = c("nested", "flat"),
+    dry_run = FALSE,
+    background = FALSE
 ) {
     checkmate::assert_flag(strict)
     checkmate::assert_flag(allow_partial)
@@ -1037,6 +1039,13 @@ shift_control <- function(
     checkmate::assert_flag(refresh)
     extraction_method <- match.arg(extraction_method, ESG_GRID_METHOD_CHOICES)
     output_layout <- match.arg(output_layout)
+    checkmate::assert_flag(dry_run)
+    checkmate::assert_flag(background)
+    if (isTRUE(dry_run) && isTRUE(background)) {
+        cli::cli_abort(
+            "`dry_run = TRUE` cannot be combined with `background = TRUE`."
+        )
+    }
 
     ShiftControl(
         strict = strict,
@@ -1046,7 +1055,9 @@ shift_control <- function(
         overwrite = overwrite,
         refresh = refresh,
         extraction_method = extraction_method,
-        output_layout = output_layout
+        output_layout = output_layout,
+        dry_run = dry_run,
+        background = background
     )
 }
 # }}}
@@ -1116,9 +1127,9 @@ shift_spec__cmip6_scenario <- function(
     shift_request(
         provider = "esgf",
         project = "CMIP6",
-        source = source,
-        experiment = scenario,
-        variant = member,
+        model = source,
+        scenarios = scenario,
+        member = member,
         variables = variables,
         frequency = frequencies,
         time = time,
@@ -1303,45 +1314,36 @@ shift_spec__plan <- function(
 #' @rdname shift_api
 #' @param climate A complete future-climate specification from [shift_cmip6()].
 #' @param transform A reusable specification from [monthly_transform()],
-#'   [daily_transform()], or [hourly_transform()].
-#' @param sites A [shift_site()] object or a non-empty list of them, each with
-#'   a baseline EPW. The constructor derives omitted coordinates and labels
-#'   from the EPW header. Time zone and elevation remain those of the baseline.
-#'   Always returns a `ShiftBatch`, ordered by site ID, with separate output
-#'   and store directories per location, method, and model. Candidate discovery
-#'   and bounded native reads are shared; each child owns its persisted outputs.
-#'   Use declarative
+#'   [daily_transform()], or [hourly_transform()]. In [shift_epw_future()], may
+#'   also be a list of `WeatherTransformSpec` objects or a character vector of
+#'   unambiguous method keys from [weather_transforms()].
+#' @param sites A [shift_site()] object or, in [shift_epw_future()], a non-empty
+#'   list of them, each with a baseline EPW. The constructor derives omitted
+#'   coordinates and labels from the EPW header. Time zone and elevation remain
+#'   those of the baseline. [shift_epw_future()] always returns a `ShiftBatch`,
+#'   ordered by site ID, with separate output and store directories per
+#'   location, method, and model. Candidate discovery and bounded native reads
+#'   are shared; each child owns its persisted outputs. Use declarative
 #'   historical/reanalysis references. For previously extracted site-specific
-#'   references, use [shift_reference_from_plan()] with [shift_morph()].
-#' @param methods One or more unambiguous method keys from
-#'   [weather_transforms()]. This high-level form creates a `ShiftBatch` across
-#'   every selected method and model.
-#' @param calibration Alias for `observed_reference` in high-level multi-method
-#'   workflows. It is routed only to methods that accept observational input.
-#' @param control Workflow controls from [shift_control()].
-#' @param dry_run If `TRUE`, discover eligible datasets and return a planned
-#'   batch without extracting climate values or generating EPWs.
+#'   references, use [shift_reference()] with `plan_id` and [shift_morph()].
+#' @param control Workflow controls from [shift_control()]. Use
+#'   `shift_control(dry_run = TRUE)` or `shift_control(background = TRUE)` to
+#'   control execution mode.
 #' @export
 # shift_epw_future {{{
 shift_epw_future <- function(
     sites,
     climate,
     periods,
-    transform = NULL,
+    transform = monthly_transform("epwshiftr"),
     dir,
     reference = NULL,
-    observed_reference = NULL,
-    control = shift_control(),
-    ui = shift_ui(),
+    calibration = NULL,
     store = NULL,
-    dry_run = FALSE,
-    background = FALSE,
-    methods = NULL,
-    calibration = NULL
+    control = shift_control(),
+    ui = shift_ui()
 ) {
     checkmate::assert_string(dir, min.chars = 1L)
-    checkmate::assert_flag(dry_run)
-    checkmate::assert_flag(background)
     if (!S7::S7_inherits(climate, ShiftCmip6Spec)) {
         cli::cli_abort(
             "`climate` must be a complete {.cls ShiftCmip6Spec} created by {.fn shift_cmip6}."
@@ -1353,21 +1355,14 @@ shift_epw_future <- function(
     if (!S7::S7_inherits(ui, ShiftUiOptions)) {
         cli::cli_abort("`ui` must be created by {.fn shift_ui}.")
     }
+    dry_run <- control@dry_run
+    background <- control@background
     if (isTRUE(dry_run) && isTRUE(background)) {
         cli::cli_abort(
             "`dry_run = TRUE` cannot be combined with `background = TRUE`."
         )
     }
-    if (!is.null(observed_reference) && !is.null(calibration)) {
-        cli::cli_abort(
-            "Supply either `observed_reference` or `calibration`, not both."
-        )
-    }
-    calibration <- shift_stage__coalesce(calibration, observed_reference)
-    transforms <- shift_batch__transforms(
-        methods = methods,
-        transform = transform
-    )
+    transforms <- shift_batch__transforms(transform = transform)
     locations <- shift_batch__sites(sites)
     shift_batch__future_epw(
         sites = locations,
@@ -1746,53 +1741,91 @@ shift_climate__derive_hurs_climate <- function(
 # }}}
 
 #' @rdname shift_api
-#' @param plan_id Store extraction plan IDs for manually selected reference
-#'   climate data.
-#' @param role Semantic role of the plan-backed climate. Use
-#'   `"observed_reference"` only for an observational extraction plan.
-#' @export
-# shift_reference_from_plan {{{
-shift_reference_from_plan <- function(
-    plan_id,
-    periods,
-    role = c("model_historical", "observed_reference")
-) {
-    checkmate::assert_character(
-        plan_id,
-        any.missing = FALSE,
-        min.len = 1L,
-        unique = TRUE
-    )
-    periods <- shift_reference__periods(periods)
-    role <- match.arg(role)
-
-    ShiftReferenceSpec(
-        mode = "plan",
-        role = role,
-        plan_id = plan_id,
-        periods = periods,
-        experiment = NULL,
-        activity = NULL,
-        match = character(),
-        filters = list(),
-        options = list(),
-        collect = list(),
-        extract = list()
-    )
-}
-# }}}
-
-#' @rdname shift_api
-#' @param years Reference years used by [historical_reference()].
+#' @param years Reference years used by [shift_reference()] when `plan_id` is
+#'   `NULL`.
 #' @param period Reference period name used when constructing periods from
 #'   `years`.
+#' @param plan_id Store extraction plan IDs for manually selected reference
+#'   climate data in [shift_reference()].
+#' @param role Semantic role of the reference climate. Use `"observed_reference"`
+#'   only for an observational plan-backed reference.
 #' @export
-# historical_reference {{{
-historical_reference <- function(years = 1995:2014, period = "reference", ...) {
-    shift_reference__historical(
-        shift_spec__periods_from_years(years, period = period, arg = "years"),
-        ...
-    )
+# shift_reference {{{
+shift_reference <- function(
+    years = 1995:2014,
+    period = "reference",
+    plan_id = NULL,
+    periods = NULL,
+    role = c("model_historical", "observed_reference"),
+    ...
+) {
+    if (!is.null(plan_id)) {
+        if (!missing(years)) {
+            cli::cli_abort(
+                "Supply `periods`, not `years`, when `plan_id` is provided to {.fn shift_reference}."
+            )
+        }
+        if (!missing(period)) {
+            cli::cli_abort(
+                "Supply `periods`, not `period`, when `plan_id` is provided to {.fn shift_reference}."
+            )
+        }
+        if (length(list(...))) {
+            cli::cli_abort(
+                "Additional historical options in `...` cannot be combined with `plan_id` in {.fn shift_reference}."
+            )
+        }
+        if (is.null(periods)) {
+            cli::cli_abort(
+                "`periods` is required when `plan_id` is provided to {.fn shift_reference}."
+            )
+        }
+        checkmate::assert_character(
+            plan_id,
+            any.missing = FALSE,
+            min.len = 1L,
+            unique = TRUE
+        )
+        periods <- shift_reference__periods(periods)
+        role <- match.arg(role)
+
+        return(ShiftReferenceSpec(
+            mode = "plan",
+            role = role,
+            plan_id = plan_id,
+            periods = periods,
+            experiment = NULL,
+            activity = NULL,
+            match = character(),
+            filters = list(),
+            options = list(),
+            collect = list(),
+            extract = list()
+        ))
+    }
+
+    role <- match.arg(role)
+    if (!identical(role, "model_historical")) {
+        cli::cli_abort(
+            "Automatic historical resolution can only provide `role = \"model_historical\"`."
+        )
+    }
+    resolved_periods <- if (!is.null(periods)) {
+        if (!missing(years)) {
+            cli::cli_abort(
+                "Supply either `years` or `periods`, not both, in {.fn shift_reference}."
+            )
+        }
+        if (!missing(period)) {
+            cli::cli_abort(
+                "Supply `period` only with `years`, not with `periods`, in {.fn shift_reference}."
+            )
+        }
+        shift_reference__periods(periods)
+    } else {
+        shift_spec__periods_from_years(years, period = period, arg = "years")
+    }
+    shift_reference__historical(resolved_periods, ...)
 }
 # }}}
 
@@ -1832,7 +1865,14 @@ shift_reference__historical <- function(
     checkmate::assert_list(extract, names = "unique")
     checkmate::assert_subset(
         names(extract),
-        c("variables", "time", "filters", "method", "fallback")
+        c(
+            "variables",
+            "time",
+            "filters",
+            "method",
+            "extraction_method",
+            "fallback"
+        )
     )
 
     ShiftReferenceSpec(
@@ -1853,9 +1893,7 @@ shift_reference__historical <- function(
 
 # shift_reference__periods {{{
 shift_reference__periods <- function(periods) {
-    checkmate::assert_data_frame(periods)
-    checkmate::assert_names(names(periods), must.include = c("period", "year"))
-    data.table::as.data.table(periods)
+    shift_spec__periods_from_input(periods, arg = "periods")
 }
 # }}}
 
@@ -1963,7 +2001,7 @@ shift_reference__observed_reference_resolve <- function(
     ) {
         cli::cli_abort(
             paste(
-                "{.arg observed_reference} must use an existing extraction",
+                "{.arg calibration} must use an existing extraction",
                 "plan; historical CMIP output is not an observation."
             )
         )
@@ -2087,17 +2125,23 @@ shift_reference__resolve_historical <- function(
         )
     )]
     extract_defaults <- list(
-        site = site,
+        sites = site,
         periods = periods,
         variables = variables,
         time = shift_spec__method_time_window(periods, recipe),
         filters = extract_filters,
-        method = "nearest",
+        extraction_method = "nearest",
         fallback = "auto",
         overwrite = overwrite,
         resume = resume
     )
     extract_overrides <- spec@extract
+    if ("method" %in% names(extract_overrides)) {
+        if (!"extraction_method" %in% names(extract_overrides)) {
+            extract_overrides$extraction_method <- extract_overrides$method
+        }
+        extract_overrides$method <- NULL
+    }
     if (!is.null(extract_overrides$filters)) {
         extract_overrides$filters <- utils::modifyList(
             extract_filters,
@@ -2105,7 +2149,7 @@ shift_reference__resolve_historical <- function(
         )
     }
     extract_args <- utils::modifyList(extract_defaults, extract_overrides)
-    extract_args$site <- site
+    extract_args$sites <- site
     extract_args$periods <- periods
     extract_args$overwrite <- overwrite
     extract_args$resume <- resume
@@ -2155,7 +2199,7 @@ shift_reference__historical_filters <- function(
         cli::cli_abort(c(
             "Automatic historical reference resolution could not infer required match field(s).",
             "x" = "{.field {missing}}",
-            "i" = "Supply explicit values through `historical_reference(filters = ...)` or reduce `match`."
+            "i" = "Supply explicit values through `shift_reference(filters = ...)` or reduce `match`."
         ))
     }
 

@@ -230,7 +230,7 @@ test_that("shift_extract() fallback policy is available from collected files", {
 
     req <- shift_request(
         project = "CMIP6",
-        experiment = "ssp585",
+        scenarios = "ssp585",
         variables = "tas",
         frequency = "day"
     )
@@ -241,15 +241,20 @@ test_that("shift_extract() fallback policy is available from collected files", {
 
     remote_only <- shift_extract(
         files,
-        site = site,
+        sites = site,
         periods = periods,
         time = time,
         fallback = "error"
     )
     expect_equal(shift_status(remote_only), "blocked")
-    expect_true(any(shift_coverage(remote_only)$status %in% "failed"))
+    expect_true(any(
+        shift_inspect(remote_only, "coverage")$status %in% "failed"
+    ))
     expect_match(
-        paste(shift_diagnostics(remote_only)$message, collapse = "\n"),
+        paste(
+            shift_inspect(remote_only, "diagnostics")$message,
+            collapse = "\n"
+        ),
         "OPeNDAP is not available"
     )
 
@@ -264,7 +269,7 @@ test_that("shift_extract() fallback policy is available from collected files", {
 
     local_fallback <- shift_extract(
         files,
-        site = site,
+        sites = site,
         periods = periods,
         time = time,
         fallback = "auto"
@@ -272,9 +277,12 @@ test_that("shift_extract() fallback policy is available from collected files", {
     expect_equal(
         shift_status(local_fallback),
         "extracted",
-        info = paste(shift_diagnostics(local_fallback)$message, collapse = "\n")
+        info = paste(
+            shift_inspect(local_fallback, "diagnostics")$message,
+            collapse = "\n"
+        )
     )
-    expect_true(all(shift_coverage(local_fallback)$complete))
+    expect_true(all(shift_inspect(local_fallback, "coverage")$complete))
     store <- shift_inspect__store(files)
     withr::defer(store$close())
     artifact <- store$query(
@@ -310,14 +318,14 @@ test_that("humidity fallback persists a canonical hurs extraction artifact", {
 
     request <- shift_request(
         project = "CMIP6",
-        experiment = "ssp585",
+        scenarios = "ssp585",
         variables = variables,
         frequency = "day"
     )
     climate <- request |>
         shift_collect(store = tempfile("shift-derived-hurs-store-")) |>
         shift_extract(
-            site = stage_test__site(),
+            sites = stage_test__site(),
             periods = epw_morph_periods(`2060s` = 2060L),
             time = c("2060-01-01T00:00:00Z", "2060-01-31T23:59:59Z"),
             fallback = "error"
@@ -326,7 +334,7 @@ test_that("humidity fallback persists a canonical hurs extraction artifact", {
         climate,
         epw_morph_recipe("original_morphing")
     )
-    coverage <- shift_coverage(derived)
+    coverage <- shift_inspect(derived, "coverage")
     hurs <- coverage[variable_id == "hurs"]
     snd <- coverage[variable_id == "snd"]
     data <- shift_data(derived, variables = "hurs")
@@ -388,7 +396,7 @@ test_that("shift_morph() uses complete extraction plans by default", {
 
     req <- shift_request(
         project = "CMIP6",
-        experiment = "ssp585",
+        scenarios = "ssp585",
         variables = c("tas", "hurs"),
         frequency = "day"
     )
@@ -398,13 +406,13 @@ test_that("shift_morph() uses complete extraction plans by default", {
             label = "complete-subset"
         ) |>
         shift_extract(
-            site = stage_test__site(),
+            sites = stage_test__site(),
             periods = epw_morph_periods(`2060s` = 2060L),
             time = c("2060-01-01T00:00:00Z", "2060-12-31T23:59:59Z"),
             fallback = "error"
         )
 
-    coverage <- shift_coverage(climate)
+    coverage <- shift_inspect(climate, "coverage")
     expect_true(any(coverage$complete))
     expect_true(any(!coverage$complete))
 
@@ -435,7 +443,8 @@ test_that("shift_morph() uses complete extraction plans by default", {
         coverage$plan_id[coverage$complete]
     )
     expect_true(any(
-        shift_diagnostics(morphed)$code %in% "ignored_incomplete_extraction"
+        shift_inspect(morphed, "diagnostics")$code %in%
+            "ignored_incomplete_extraction"
     ))
     expect_equal(shift_status(morphed), "morphed")
     expect_equal(shift_status(blocked), "blocked")
@@ -471,7 +480,7 @@ test_that("shift_morph() resolves automatic and manual historical references", {
 
     req <- shift_request(
         project = "CMIP6",
-        experiment = "ssp585",
+        scenarios = "ssp585",
         variables = variables,
         frequency = "mon"
     )
@@ -486,7 +495,7 @@ test_that("shift_morph() resolves automatic and manual historical references", {
             ui = shift_ui("none")
         ) |>
         shift_extract(
-            site = stage_test__site(),
+            sites = stage_test__site(),
             periods = future_periods,
             variables = variables,
             ui = shift_ui("none")
@@ -520,7 +529,7 @@ test_that("shift_morph() resolves automatic and manual historical references", {
     auto <- shift_morph(
         climate,
         transform = transform,
-        reference = historical_reference(1995L),
+        reference = shift_reference(1995L),
         strict = TRUE,
         overwrite = TRUE,
         ui = shift_ui("none")
@@ -539,9 +548,9 @@ test_that("shift_morph() resolves automatic and manual historical references", {
     )))
     reference_climate <- auto@meta$reference
     reference_ids <- shift_inspect__ids(reference_climate)
-    plan_reference <- shift_reference_from_plan(
-        reference_ids$plan_id,
-        reference_periods
+    plan_reference <- shift_reference(
+        plan_id = reference_ids$plan_id,
+        periods = reference_periods
     )
     manual <- shift_morph(
         climate,
@@ -577,9 +586,9 @@ test_that("shift_morph() resolves automatic and manual historical references", {
         shift_morph(
             climate,
             transform = monthly_transform("epwshiftr"),
-            observed_reference = reference_climate
+            calibration = reference_climate
         ),
-        "does not use.*observed_reference"
+        "does not use.*calibration"
     )
     expect_true(sum(calls$values %in% "File") >= 2L)
 })
@@ -594,7 +603,7 @@ test_that("ShiftRun handles continue directly across manual stage APIs", {
 
     req <- shift_request(
         project = "CMIP6",
-        experiment = "ssp585",
+        scenarios = "ssp585",
         variables = "tas",
         frequency = "day"
     )
@@ -605,7 +614,7 @@ test_that("ShiftRun handles continue directly across manual stage APIs", {
 
     files <- shift_collect(req, store = store_path, ui = shift_ui("none"))
     run_id <- files@ids$run_id
-    run_files <- shift_run_get(run_id, store = store_path)
+    run_files <- shift_get(run_id, store = store_path)
 
     expect_error(
         shift_morph(
@@ -619,7 +628,7 @@ test_that("ShiftRun handles continue directly across manual stage APIs", {
 
     climate <- run_files |>
         shift_extract(
-            site = site,
+            sites = site,
             periods = epw_morph_periods(`2060s` = 2060L),
             time = c("2060-01-01T00:00:00Z", "2060-12-31T23:59:59Z"),
             ui = shift_ui("none")
@@ -628,7 +637,7 @@ test_that("ShiftRun handles continue directly across manual stage APIs", {
     expect_identical(climate@ids$run_id, run_id)
 
     expect_warning(
-        morphed <- shift_run_get(run_id, store = store_path) |>
+        morphed <- shift_get(run_id, store = store_path) |>
             shift_morph(
                 transform = daily_transform("epwshiftr"),
                 reference = climate,
@@ -640,22 +649,22 @@ test_that("ShiftRun handles continue directly across manual stage APIs", {
     expect_true(S7::S7_inherits(morphed, ShiftMorphed))
     expect_identical(morphed@ids$run_id, run_id)
 
-    epws <- shift_run_get(run_id, store = store_path) |>
-        shift_epw_write(dir = "shift-epw", ui = shift_ui("none"))
+    epws <- shift_get(run_id, store = store_path) |>
+        shift_write(dir = "shift-epw", ui = shift_ui("none"))
     expect_true(S7::S7_inherits(epws, ShiftOutputs))
     expect_identical(epws@ids$run_id, run_id)
     expect_identical(
-        shift_status(shift_run_get(run_id, store = store_path)),
+        shift_status(shift_get(run_id, store = store_path)),
         "waiting"
     )
 
-    exported <- shift_run_get(run_id, store = store_path) |>
-        shift_epw_write(dir = export_dir, ui = shift_ui("none"))
+    exported <- shift_get(run_id, store = store_path) |>
+        shift_write(dir = export_dir, ui = shift_ui("none"))
     expect_true(S7::S7_inherits(exported, ShiftOutputs))
     expect_identical(exported@ids$run_id, run_id)
     expect_true(all(file.exists(shift_outputs(exported)$export_path)))
     expect_identical(
-        shift_status(shift_run_get(run_id, store = store_path)),
+        shift_status(shift_get(run_id, store = store_path)),
         "completed"
     )
 
@@ -664,13 +673,13 @@ test_that("ShiftRun handles continue directly across manual stage APIs", {
     on.exit(unlink(store_dl, recursive = TRUE), add = TRUE)
     files_dl <- shift_collect(req, store = store_dl, ui = shift_ui("none"))
     dl_run_id <- files_dl@ids$run_id
-    dl <- shift_run_get(dl_run_id, store = store_dl) |>
+    dl <- shift_get(dl_run_id, store = store_dl) |>
         shift_download(run = FALSE, check = FALSE, ui = shift_ui("none"))
     expect_true(S7::S7_inherits(dl, ShiftDownload))
     expect_identical(dl@ids$run_id, dl_run_id)
-    climate_dl <- shift_run_get(dl_run_id, store = store_dl) |>
+    climate_dl <- shift_get(dl_run_id, store = store_dl) |>
         shift_extract(
-            site = site,
+            sites = site,
             periods = epw_morph_periods(`2060s` = 2060L),
             time = c("2060-01-02T00:00:00Z", "2060-01-03T23:59:59Z"),
             ui = shift_ui("none")
@@ -679,7 +688,7 @@ test_that("ShiftRun handles continue directly across manual stage APIs", {
     expect_identical(climate_dl@ids$run_id, dl_run_id)
 })
 
-test_that("shift_epw_write() exports ShiftOutputs without rewriting store EPWs", {
+test_that("shift_write() exports ShiftOutputs without rewriting store EPWs", {
     skip_on_cran()
 
     nc <- stage_test__nc_fixtures("tas", 2060L)[["tas"]]
@@ -689,7 +698,7 @@ test_that("shift_epw_write() exports ShiftOutputs without rewriting store EPWs",
 
     req <- shift_request(
         project = "CMIP6",
-        experiment = "ssp585",
+        scenarios = "ssp585",
         variables = "tas",
         frequency = "day"
     )
@@ -704,7 +713,7 @@ test_that("shift_epw_write() exports ShiftOutputs without rewriting store EPWs",
 
     climate <- shift_collect(req, store = store_path, ui = shift_ui("none")) |>
         shift_extract(
-            site = site,
+            sites = site,
             periods = epw_morph_periods(`2060s` = 2060L),
             time = c("2060-01-01T00:00:00Z", "2060-12-31T23:59:59Z"),
             ui = shift_ui("none")
@@ -719,16 +728,16 @@ test_that("shift_epw_write() exports ShiftOutputs without rewriting store EPWs",
         ),
         "experimental"
     )
-    epws <- shift_epw_write(morphed, dir = "shift-epw", ui = shift_ui("none"))
+    epws <- shift_write(morphed, dir = "shift-epw", ui = shift_ui("none"))
     store_files <- file.path(store_path, shift_outputs(epws)$path)
     expect_true(all(file.exists(store_files)))
 
     expect_error(
-        shift_epw_write(epws, ui = shift_ui("none")),
+        shift_write(epws, ui = shift_ui("none")),
         "requires a target directory"
     )
     expect_error(
-        shift_epw_write(
+        shift_write(
             epws,
             dir = export_dir,
             export_dir = export_dir2,
@@ -740,7 +749,7 @@ test_that("shift_epw_write() exports ShiftOutputs without rewriting store EPWs",
     testthat::local_mocked_bindings(
         epw_morpher = function(...) stop("Store EPWs should not be rewritten")
     )
-    exported <- shift_epw_write(epws, dir = export_dir, ui = shift_ui("none"))
+    exported <- shift_write(epws, dir = export_dir, ui = shift_ui("none"))
     expect_true(S7::S7_inherits(exported, ShiftOutputs))
     expect_true(all(file.exists(shift_outputs(exported)$export_path)))
     expect_identical(
@@ -751,14 +760,106 @@ test_that("shift_epw_write() exports ShiftOutputs without rewriting store EPWs",
         ),
         normalizePath(export_dir, winslash = "/", mustWork = TRUE)
     )
-    expect_identical(shift_status(shift_run_get(exported)), "completed")
+    expect_identical(shift_status(shift_get(exported)), "completed")
 
-    exported2 <- shift_epw_write(
+    exported2 <- shift_write(
         epws,
         export_dir = export_dir2,
         ui = shift_ui("none")
     )
     expect_true(all(file.exists(shift_outputs(exported2)$export_path)))
+})
+
+test_that("shift_extract() accepts named-list periods and shift_inspect() respects refresh", {
+    skip_on_cran()
+
+    nc <- stage_test__nc_fixtures("tas", 2060L)[["tas"]]
+    docs <- stage_test__file_docs(c(tas = nc), prefix = "named-periods")
+    calls <- stage_test__calls()
+    shift_test__mock_collect(docs, calls)
+
+    req <- shift_request(
+        project = "CMIP6",
+        scenarios = "ssp585",
+        variables = "tas",
+        frequency = "day"
+    )
+    site <- stage_test__site()
+    store_root <- withr::local_tempdir("shift-named-periods-")
+
+    climate <- shift_collect(req, store = store_root, ui = shift_ui("none")) |>
+        shift_extract(
+            sites = site,
+            periods = list(p2060 = 2060L),
+            time = c("2060-01-01T00:00:00Z", "2060-12-31T23:59:59Z"),
+            ui = shift_ui("none")
+        )
+    expect_s7_class(climate, ShiftClimate)
+    expect_identical(unique(climate@meta$periods$period), "p2060")
+    expect_identical(climate@meta$periods$year, 2060L)
+    expect_identical(
+        shift_persist__periods_value(list(p2060 = 2060L)),
+        list(p2060 = 2060L)
+    )
+
+    run <- shift_get(climate)
+    expect_s7_class(run, ShiftRun)
+
+    # shift_inspect() with refresh = FALSE avoids reloading ShiftRun from disk
+    # across explain, selection, and logs views.
+    reload_calls <- 0L
+    orig_run_get <- shift_run_store__run_get
+    testthat::local_mocked_bindings(
+        shift_run_store__run_get = function(...) {
+            reload_calls <<- reload_calls + 1L
+            orig_run_get(...)
+        }
+    )
+    expect_s3_class(
+        shift_inspect(run, "explain", refresh = FALSE),
+        "data.table"
+    )
+    expect_type(shift_inspect(run, "selection", refresh = FALSE), "list")
+    expect_s3_class(shift_inspect(run, "logs", refresh = FALSE), "data.table")
+    expect_identical(reload_calls, 0L)
+
+    # Calling shift_inspect() with a character run ID reloads exactly once.
+    reload_calls <- 0L
+    expect_s3_class(
+        shift_inspect(run@ids$run_id, "explain", store = store_root),
+        "data.table"
+    )
+    expect_identical(reload_calls, 1L)
+
+    expect_error(
+        shift_inspect(climate, "explain"),
+        "shift_inspect.*expects"
+    )
+})
+
+test_that("shift_get() does not treat a non-batch store directory matching id as a batch", {
+    parent <- withr::local_tempdir("shift-get-collision-")
+    run_id <- "run_same_name"
+    store_dir <- file.path(parent, run_id)
+    dir.create(store_dir, recursive = TRUE)
+
+    called_batch <- FALSE
+    called_run <- FALSE
+    testthat::local_mocked_bindings(
+        shift_batch_get = function(...) {
+            called_batch <<- TRUE
+            stop("Should not dispatch to shift_batch_get")
+        },
+        shift_run_store__run_get = function(id, store = NULL) {
+            called_run <<- TRUE
+            list(id = id, store = store)
+        }
+    )
+
+    res <- shift_get(run_id, store = store_dir)
+    expect_false(called_batch)
+    expect_true(called_run)
+    expect_identical(res$id, run_id)
 })
 
 # vim: fdm=marker :

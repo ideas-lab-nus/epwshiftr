@@ -30,13 +30,13 @@ climate data, morphing baseline EPW files, and writing future EPW outputs.
 
 The CLI mirrors the same layers documented in
 [ESGF query results](esgf-query-results.html), [ESG stores](esg-store.html),
-[Downloader](downloader.html), [Create Future EPW Files](future-epw-workflow.html),
+[Run Persistent Downloads](downloader.html), [Create Future EPW Files](future-epw-workflow.html),
 and [ESGF troubleshooting](esgf-troubleshooting.html). Workflow state is store
 backed. Commands exchange persistent `query_id`, `plan_id`, and `morph_id`
-values from the `EsgStore` manifest rather than writing separate stage files.
+values from the local store manifest rather than writing separate stage files.
 
 It is not a separate cross-platform binary. The launcher installed by
-`install_cli()` calls the current `Rscript` and runs
+`epwshiftr_cli_install()` calls the current `Rscript` and runs
 `epwshiftr::epwshiftr_cli(exit = TRUE)`. This keeps command-line behaviour
 close to the R package while still giving you a convenient `epwshiftr` command.
 
@@ -45,13 +45,14 @@ close to the R package while still giving you a convenient `epwshiftr` command.
 Install the launcher once from R:
 
 ```sh
-Rscript -e 'epwshiftr::install_cli()'
+Rscript -e 'epwshiftr::epwshiftr_cli_install()'
 ```
 
 On macOS and Linux, the default location is `~/.local/bin/epwshiftr`. On
-Windows, it is `%LOCALAPPDATA%/epwshiftr/bin/epwshiftr.cmd`. `install_cli()`
-does not edit shell profiles or `PATH`; if the target directory is not on
-`PATH`, add it yourself or call the launcher by its full path.
+Windows, it is `%LOCALAPPDATA%/epwshiftr/bin/epwshiftr.cmd`.
+`epwshiftr_cli_install()` does not edit shell profiles or `PATH`; if the target
+directory is not on `PATH`, add it yourself or call the launcher by its full
+path. Remove it later with `epwshiftr::epwshiftr_cli_uninstall()`.
 
 You can also use the CLI entry point directly without installing a launcher:
 
@@ -69,15 +70,15 @@ epwshiftr doctor --network --index-node https://esgf-data.dkrz.de
 
 # Choose a Store
 
-Most commands operate on an `EsgStore`. Use `--store` to choose the store for
-one command:
+Most commands operate on a local store created by `esg_store()`. Use `--store`
+to choose the store for one command:
 
 ```sh
 epwshiftr --store ~/cmip6-store query list
 ```
 
-When `--store` is omitted, the CLI uses `store_dir()`, the same default store
-location used by the R API.
+When `--store` is omitted, the CLI uses `esg_store_dir()`, the same default
+store location used by the R API.
 
 
 # Run a Future EPW Workflow from JSON
@@ -262,7 +263,7 @@ epwshiftr --store ~/cmip6-store shift cancel --batch <batch_id>
 
 New dry-run receipts persist child plans, so `resume --batch` can start them in
 a later session without repeating discovery. In R, reopen the same receipt with
-`shift_batch_get(batch_id, store)` and use the ordinary `shift_*()` inspectors.
+`shift_get(batch_id, store)` and use the ordinary `shift_*()` inspectors.
 Older receipts containing child runs remain readable; older dry-run receipts
 without saved plans require the original configuration to be run again.
 
@@ -389,8 +390,8 @@ epwshiftr --store ~/cmip6-store morph run \
 
 # Search Without Saving
 
-`query search` builds an `EsgQuery` from `key=value` constraints. The command
-contacts ESGF unless you pass `--dry-run`.
+`query search` builds an ESGF query (`esg_query()`) from `key=value`
+constraints. The command contacts ESGF unless you pass `--dry-run`.
 
 ```sh
 epwshiftr query search --dry-run \
@@ -424,7 +425,8 @@ epwshiftr query search \
 ```
 
 Use `datetime_start` and `datetime_stop` for data coverage constraints. These
-are mapped to `EsgQuery$datetime_range()`, so they are not plain ESGF facets.
+are mapped to the query's `$datetime_range()` method, so they are not plain ESGF
+facets.
 For a target year, set both boundaries:
 
 ```sh

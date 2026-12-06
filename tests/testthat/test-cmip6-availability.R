@@ -298,9 +298,9 @@ test_that("shift_cmip6_avail builds an unconstrained Dataset query", {
     result <- shift_cmip6_avail(
         variables = c("tas", "pr"),
         scenarios = "ssp245",
-        source = NULL,
+        model = NULL,
         frequency = "day",
-        index_node = "https://example.org/esg-search",
+        index_nodes = "https://example.org/esg-search",
         filters = list(table_id = "Amon"),
         store = "availability-store",
         ui = "availability-ui"
@@ -350,7 +350,7 @@ test_that("availability discovers every member without a preferred label", {
         variables = c("tas", "pr"),
         scenarios = "ssp585",
         include_historical = FALSE,
-        index_node = "https://example.org/esg-search"
+        index_nodes = "https://example.org/esg-search"
     )
 
     expect_null(calls$request@meta$variant)
@@ -390,7 +390,7 @@ test_that("availability accepts named table overrides", {
         include_historical = FALSE,
         frequency = "3hr",
         table = c(uas = "E3hr"),
-        index_node = "https://example.org/esg-search"
+        index_nodes = "https://example.org/esg-search"
     )
 
     expect_true(result$complete[[1L]])
@@ -423,7 +423,7 @@ test_that("shift_cmip6_avail supports the named ORNL Bridge endpoint", {
         variables = c("tas", "pr"),
         scenarios = "ssp245",
         include_historical = FALSE,
-        index_node = "ORNL"
+        index_nodes = "ORNL"
     )
     request <- calls$request
     url <- shift_resolve__as_query(request)$url()
@@ -459,7 +459,7 @@ test_that("availability can omit historical and returns a typed empty table", {
         variables = "tas",
         scenarios = "ssp585",
         include_historical = FALSE,
-        index_node = "https://example.org/esg-search"
+        index_nodes = "https://example.org/esg-search"
     )
 
     expect_s3_class(result, "data.frame")
@@ -490,7 +490,7 @@ test_that("availability can discover tables for frequencies without defaults", {
         scenarios = "ssp585",
         include_historical = FALSE,
         frequency = "fx",
-        index_node = "https://example.org/esg-search"
+        index_nodes = "https://example.org/esg-search"
     )
 
     expect_true(result$complete[[1L]])
@@ -649,10 +649,11 @@ test_that("method queries share a union catalog and keep rejected identities", {
         .package = "epwshiftr"
     )
     result <- shift_cmip6_avail(
-        methods = c("qdm", "sobie_curry"),
+        transform = c("qdm", "sobie_curry"),
         scenarios = "ssp245",
         store = "method-store",
-        ui = "method-ui"
+        ui = "method-ui",
+        common = FALSE
     )
     expect_length(calls, 1L)
     expect_identical(calls[[1L]]$store, "method-store")
@@ -683,10 +684,10 @@ test_that("method queries share a union catalog and keep rejected identities", {
     )
     expect_identical(result[method == "qdm"]$table[[1L]], c(tas = "day"))
 
+    # common = TRUE is the default matching shift_cmip6()
     common <- shift_cmip6_avail(
-        methods = c("qdm", "sobie_curry"),
-        scenarios = "ssp245",
-        common = TRUE
+        transform = c("qdm", "sobie_curry"),
+        scenarios = "ssp245"
     )
     expect_equal(sum(common$selected), 2L)
     expect_identical(unique(common$common), TRUE)
@@ -768,7 +769,7 @@ test_that("method queries preserve empty schemas, defensive filters, replica pol
         },
         .package = "epwshiftr"
     )
-    empty <- shift_cmip6_avail(methods = "qdm", scenarios = "ssp245")
+    empty <- shift_cmip6_avail(transform = "qdm", scenarios = "ssp245")
     expect_s3_class(empty, "data.table")
     expect_equal(nrow(empty), 0L)
     expect_type(empty$selected, "logical")
@@ -784,9 +785,9 @@ test_that("method queries preserve empty schemas, defensive filters, replica pol
         data.table::copy(response)[, variant_label := NA_character_]
     ))
     result <- shift_cmip6_avail(
-        methods = "qdm",
+        transform = "qdm",
         scenarios = "ssp245",
-        source = "Wanted",
+        model = "Wanted",
         grid = "gn",
         member = "r1i1p1f1",
         filters = list(variable_id = "pr", frequency = "mon", table_id = "Amon")
@@ -804,7 +805,7 @@ test_that("method queries preserve empty schemas, defensive filters, replica pol
     for (filters in list(list(), list(replica = TRUE), list(replica = NULL))) {
         original <- filters
         shift_cmip6_avail(
-            methods = "qdm",
+            transform = "qdm",
             scenarios = "ssp245",
             filters = filters
         )
@@ -834,7 +835,7 @@ test_that("method queries preserve empty schemas, defensive filters, replica pol
         },
         .package = "epwshiftr"
     )
-    many <- shift_cmip6_avail(methods = "qdm", scenarios = "ssp245")
+    many <- shift_cmip6_avail(transform = "qdm", scenarios = "ssp245")
     expect_equal(nrow(many), 50L)
     expect_identical(table_calls, "day")
 })
@@ -846,28 +847,27 @@ test_that("invalid method combinations fail before querying", {
     )
     bad_calls <- list(
         list(
-            args = list(variables = "tas", methods = "qdm"),
-            pat = "not a mixture"
+            args = list(variables = "tas", transform = "qdm"),
+            pat = "not both"
         ),
         list(
-            args = list(methods = "qdm", transform = daily_transform("qdm")),
-            pat = "either"
-        ),
-        list(args = list(methods = "qdm", frequency = "mon"), pat = "derive"),
-        list(
-            args = list(methods = "qdm", include_historical = FALSE),
+            args = list(transform = "qdm", frequency = "mon"),
             pat = "derive"
         ),
-        list(args = list(methods = "qdm", table = "day"), pat = "derive"),
         list(
-            args = list(methods = "qdm", scenarios = "historical"),
+            args = list(transform = "qdm", include_historical = FALSE),
+            pat = "derive"
+        ),
+        list(args = list(transform = "qdm", table = "day"), pat = "derive"),
+        list(
+            args = list(transform = "qdm", scenarios = "historical"),
             pat = "future experiment"
         ),
         list(
-            args = list(methods = "unknown-method"),
+            args = list(transform = "unknown-method"),
             pat = "Unknown weather method"
         ),
-        list(args = list(methods = c("qdm", "qdm")), pat = "unique"),
+        list(args = list(transform = c("qdm", "qdm")), pat = "unique"),
         list(args = list(variables = "tas", common = TRUE), pat = "require")
     )
     for (case in bad_calls) {
@@ -875,7 +875,7 @@ test_that("invalid method combinations fail before querying", {
     }
     for (value in list(NA, NULL, 1, "common", c(TRUE, FALSE))) {
         expect_error(
-            shift_cmip6_avail(methods = "qdm", common = value),
+            shift_cmip6_avail(transform = "qdm", common = value),
             "common"
         )
     }
@@ -945,9 +945,9 @@ test_that("shared method discovery reuses the existing HTTP cache across order a
         .package = "curl"
     )
     first <- shift_cmip6_avail(
-        methods = c("qdm", "sobie_curry"),
+        transform = c("qdm", "sobie_curry"),
         scenarios = c("ssp245", "ssp585"),
-        index_node = "https://example.org",
+        index_nodes = "https://example.org",
         store = tempfile("method-cold-"),
         ui = shift_ui(progress = "none")
     )
@@ -957,24 +957,24 @@ test_that("shared method discovery reuses the existing HTTP cache across order a
 
     local_cache_mode("offline")
     second <- shift_cmip6_avail(
-        methods = c("sobie_curry", "qdm"),
+        transform = c("sobie_curry", "qdm"),
         scenarios = c("ssp585", "ssp245"),
-        index_node = "https://example.org",
+        index_nodes = "https://example.org",
         store = tempfile("method-warm-"),
         ui = shift_ui(progress = "none")
     )
     expect_identical(first, second)
     expect_length(calls, cold_requests)
 
-    common <- shift_cmip6_avail(
-        methods = c("sobie_curry", "qdm"),
+    separate <- shift_cmip6_avail(
+        transform = c("sobie_curry", "qdm"),
         scenarios = c("ssp585", "ssp245"),
-        common = TRUE,
-        index_node = "https://example.org",
+        common = FALSE,
+        index_nodes = "https://example.org",
         store = tempfile("method-common-"),
         ui = shift_ui(progress = "none")
     )
-    expect_identical(first$catalog_eligible, common$catalog_eligible)
+    expect_identical(first$catalog_eligible, separate$catalog_eligible)
     expect_length(calls, cold_requests)
     expect_false(any(grepl("type=File", calls, fixed = TRUE)))
 })
@@ -989,7 +989,10 @@ eligibility_test__evaluate <- function(
     common = FALSE,
     include_optional_historical = FALSE
 ) {
-    transforms <- shift_batch__transforms(methods, transform)
+    transforms <- shift_batch__transforms(shift_stage__coalesce(
+        transform,
+        methods
+    ))
     historical <- vapply(
         transforms,
         function(value) {
@@ -1348,12 +1351,12 @@ test_that("empty catalogs and malformed inputs have explicit contracts", {
         common = "unknown"
     ))
     expect_error(
-        eligibility_test__evaluate(
-            catalog,
-            methods = "qdm",
-            transform = daily_transform("qdm")
-        ),
-        "either"
+        eligibility_test__evaluate(catalog),
+        "transform"
+    )
+    expect_error(
+        eligibility_test__evaluate(catalog, transform = c("qdm", "qdm")),
+        "unique"
     )
     expect_error(
         eligibility_test__evaluate(catalog, methods = "missing"),
@@ -1596,7 +1599,7 @@ test_that("catalog normalization retains incomplete partitions for diagnostics",
 # Public presentation must not change the matched evidence object or its
 # attributes; batch discovery consumes that same matching contract directly.
 test_that("eligibility summaries preserve matched evidence by reference", {
-    transforms <- shift_batch__transforms(methods = "qdm")
+    transforms <- shift_batch__transforms(transform = "qdm")
     requirements <- eligibility__requirements(
         transforms,
         "ssp245",
@@ -1666,7 +1669,7 @@ test_that("unified File year indexing handles multi-file spans, disjoint periods
         }
     )
     ds <- availability__run(
-        methods = "qdm",
+        transform = "qdm",
         scenarios = "ssp245",
         catalog_reader = reader
     )
@@ -1680,6 +1683,37 @@ test_that("unified File year indexing handles multi-file spans, disjoint periods
     )
     expect_equal(nrow(fl), nrow(rows))
     expect_identical(seen, c("datasets", "files"))
+})
+
+test_that("shift_cmip6_avail fails over across multiple index_nodes", {
+    tried <- character()
+    rows <- availability_test__datasets(
+        source = "Model-A",
+        experiment = c("ssp245", "historical"),
+        variables = "tas",
+        frequency = "day",
+        table = "day",
+        member_column = "variant_label"
+    )
+    local_mocked_bindings(
+        availability__collect = function(request, store, ui) {
+            node <- request@meta$options$index_node
+            tried <<- c(tried, node)
+            if (grepl("first.example", node, fixed = TRUE)) {
+                stop("simulated node timeout", call. = FALSE)
+            }
+            rows
+        },
+        .package = "epwshiftr"
+    )
+    res <- shift_cmip6_avail(
+        variables = "tas",
+        scenarios = "ssp245",
+        index_nodes = c("https://first.example", "https://second.example")
+    )
+    expect_length(tried, 2L)
+    expect_true(all(res$complete))
+    expect_match(unique(res$index_node), "second.example", fixed = TRUE)
 })
 
 # vim: fdm=marker :

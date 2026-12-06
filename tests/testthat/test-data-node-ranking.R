@@ -208,7 +208,7 @@ test_that("Downloader transfer telemetry feeds download_plan(check = FALSE, stra
         dest = file.path(root, "dest"),
         temp = file.path(root, "tmp"),
         manifest = file.path(root, "manifest.duckdb"),
-        n_workers = 0L
+        workers = 0L
     )
 
     train_plan <- data.table::data.table(

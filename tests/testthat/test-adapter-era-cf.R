@@ -150,7 +150,7 @@ test_that("reanalysis materialization persists and reuses ShiftClimate data", {
         source
     )
     expect_true(S7::S7_inherits(climate, ShiftClimate))
-    expect_true(all(shift_coverage(climate)$complete))
+    expect_true(all(shift_inspect(climate, "coverage")$complete))
     expect_identical(calls, 1L)
     store <- EsgStore$new(store_path, create = FALSE)
     on.exit(store$close(), add = TRUE)

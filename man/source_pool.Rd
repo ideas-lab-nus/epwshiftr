@@ -44,3 +44,4 @@ Poll it from the store-owning process until each returned ticket has status
 Parquet files. A pool serializes jobs for identical physical source content,
 independently of the extraction cache policy.
 }
+\keyword{internal}

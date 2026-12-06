@@ -4,7 +4,7 @@
   },
   "keys": {
     "type": "named",
-    "must.include": ["schema_version", "dest", "temp", "retries", "timeout", "cleanup", "n_workers"]
+    "must.include": ["schema_version", "dest", "temp", "retries", "timeout", "cleanup", "workers"]
   },
   "fields": {
     "schema_version": {
@@ -101,7 +101,7 @@
         "kind": "flag"
       }
     },
-    "n_workers": {
+    "workers": {
       "check": {
         "kind": "count",
         "positive": false

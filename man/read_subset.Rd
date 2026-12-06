@@ -4,16 +4,22 @@
 \alias{read_subset}
 \title{Read locally saved raw climate neighborhoods}
 \usage{
-read_subset(dest, case_id = NULL, site_id = NULL, variable = NULL, time = NULL)
+read_subset(
+  store,
+  case_id = NULL,
+  site_id = NULL,
+  variables = NULL,
+  time = NULL
+)
 }
 \arguments{
-\item{dest}{Acquisition directory.}
+\item{store}{Acquisition store directory or \code{EsgStore} object.}
 
 \item{case_id}{Optional case labels to select.}
 
 \item{site_id}{Optional site identifiers to select.}
 
-\item{variable}{Optional climate variable names to select.}
+\item{variables}{Optional climate variable names to select.}
 
 \item{time}{Optional pair of native-calendar endpoints.}
 }
@@ -40,3 +46,4 @@ Time selection uses representative labels; their boundary span must not be
 interpreted as continuous weather coverage. Missing or contradictory cached
 statistical metadata raises an error.
 }
+\keyword{internal}

@@ -57,7 +57,7 @@ source__unlink_progress <- function(http) {
 #'   still retires that reader. OPeNDAP reads keep the ordinary deadline.
 #' @return An opaque pool with `poll()`, `status()` and `close()` methods.
 #'   Drain pending tickets before calling `close()`.
-#' @export
+#' @keywords internal
 # source_pool {{{
 source_pool <- function(
     workers = 4L,

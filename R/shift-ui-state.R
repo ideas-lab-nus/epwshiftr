@@ -767,7 +767,7 @@ shift_print__plan_explain <- function(x) {
 
 # shift_print__run_command {{{
 shift_print__run_command <- function(name, run_id, store_path, extra = NULL) {
-    default_store <- store_normalize_path(store_dir(init = FALSE))
+    default_store <- store_normalize_path(esg_store_dir(init = FALSE))
     actual_store <- store_normalize_path(store_path)
     args <- c(
         encodeString(run_id, quote = '"'),

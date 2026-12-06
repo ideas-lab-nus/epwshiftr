@@ -1573,7 +1573,7 @@ store_extract__download_plan_file <- function(
             "_downloader",
             "manifest.duckdb"
         ),
-        n_workers = 0L,
+        workers = 0L,
         cleanup = FALSE
     )
     attr(config, "progress") <- TRUE

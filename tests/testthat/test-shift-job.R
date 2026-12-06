@@ -23,7 +23,7 @@ job_test__plan <- function(
         transform = monthly_transform("epwshiftr"),
         dir = tempfile("shift-job-output-"),
         store = store_path,
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
 }
 
@@ -106,7 +106,7 @@ test_that("failed standalone steps expose recovery identity and resume in place"
     store_path <- tempfile("shift-resume-stage-store-")
     request <- shift_request(
         project = "CMIP6",
-        experiment = "ssp585",
+        scenarios = "ssp585",
         variables = "tas",
         frequency = "day"
     )
@@ -127,7 +127,7 @@ test_that("failed standalone steps expose recovery identity and resume in place"
         normalizePath(store_path, winslash = "/", mustWork = TRUE)
     )
     expect_equal(
-        shift_status(shift_run_get(failure$run_id, store = store_path)),
+        shift_status(shift_get(failure$run_id, store = store_path)),
         "failed"
     )
 
@@ -139,7 +139,7 @@ test_that("failed standalone steps expose recovery identity and resume in place"
     )
     expect_s7_class(resumed, ShiftFiles)
     expect_identical(shift_inspect__ids(resumed)$run_id, failure$run_id)
-    expect_equal(shift_status(shift_run_get(resumed)), "waiting")
+    expect_equal(shift_status(shift_get(resumed)), "waiting")
 })
 
 test_that("foreground interrupts persist one meaningful cancelled state", {
@@ -162,11 +162,11 @@ test_that("foreground interrupts persist one meaningful cancelled state", {
     expect_s3_class(interrupted, "epwshiftr_shift_cancelled")
     expect_equal(conditionMessage(interrupted), "Interrupted by user.")
 
-    run <- shift_run_get(interrupted$run_id, store = store_path)
+    run <- shift_get(interrupted$run_id, store = store_path)
     expect_equal(shift_status(run), "cancelled")
     expect_false(is.na(run@meta$run$completed_at[[1L]]))
     expect_equal(run@meta$run$last_error[[1L]], "Interrupted by user.")
-    logs <- shift_logs(run)
+    logs <- shift_inspect(run, "logs")
     expect_gt(nrow(logs), 0L)
     expect_true(all(logs$source == "event"))
     terminal <- run@meta$events[status %in% c("cancelled", "failed")]
@@ -243,8 +243,8 @@ test_that("durable and live run reads agree on recorded diagnostics", {
 
     shift_run_store__diagnostics_record(store, run_id, diagnostic)
     shift_run_store__diagnostics_record(store, run_id, diagnostic)
-    refreshed <- shift_run_get(run_id, store = store)
-    actual <- shift_diagnostics(refreshed, refresh = FALSE)
+    refreshed <- shift_get(run_id, store = store)
+    actual <- shift_inspect(refreshed, "diagnostics", refresh = FALSE)
 
     expect_identical(actual$code, "dry_baseline_precip")
     expect_identical(actual$severity, "warning")
@@ -265,8 +265,9 @@ test_that("durable and live run reads agree on recorded diagnostics", {
         "failed",
         "Read failed"
     )
-    durable <- shift_diagnostics(
-        shift_run_get(run_id, store = store),
+    durable <- shift_inspect(
+        shift_get(run_id, store = store),
+        "diagnostics",
         refresh = FALSE
     )
     expect_identical(durable$code, c("dry_baseline_precip", "shift_run_error"))
@@ -276,9 +277,12 @@ test_that("durable and live run reads agree on recorded diagnostics", {
     local_mocked_bindings(shift_run_store__open = function(...) {
         stop("IO Error: Could not set lock on file 'manifest.duckdb'.")
     })
-    live <- shift_run_get(run_id, store = store_path)
+    live <- shift_get(run_id, store = store_path)
     expect_true(live@meta$live)
-    expect_identical(shift_diagnostics(live, refresh = FALSE), durable)
+    expect_identical(
+        shift_inspect(live, "diagnostics", refresh = FALSE),
+        durable
+    )
 })
 
 test_that("background runs register live jobs before launching workers", {
@@ -316,7 +320,7 @@ test_that("background runs register live jobs before launching workers", {
     expect_identical(ui_spec$motion, "reduced")
     expect_equal(ui_spec$refresh, 0.25)
     expect_equal(ui_spec$heartbeat, 7)
-    expect_equal(nrow(shift_logs(run)), 0L)
+    expect_equal(nrow(shift_inspect(run, "logs")), 0L)
 
     cancelled <- shift_cancel(run)
     expect_equal(shift_status(cancelled), "cancelled")
@@ -367,12 +371,12 @@ test_that("run readers distinguish Windows sharing violations from IO errors", {
         shift_run_store__live_process_is_active = function(...) FALSE,
         shift_run_store__open = function(...) stop(failure)
     )
-    restored <- shift_run_get(run_id, store = run@store_path)
+    restored <- shift_get(run_id, store = run@store_path)
     expect_s7_class(restored, ShiftRun)
     expect_identical(restored@ids$run_id, run_id)
     expect_identical(restored@meta$run$status, "queued")
     expect_error(
-        shift_run_get("missing-run", store = run@store_path),
+        shift_get("missing-run", store = run@store_path),
         "File is already open in"
     )
 
@@ -385,7 +389,7 @@ test_that("run readers distinguish Windows sharing violations from IO errors", {
     )) {
         failure <- simpleError(message)
         expect_identical(
-            shift_run_get(run_id, store = run@store_path)@ids$run_id,
+            shift_get(run_id, store = run@store_path)@ids$run_id,
             run_id
         )
     }
@@ -397,7 +401,7 @@ test_that("run readers distinguish Windows sharing violations from IO errors", {
         failure <- simpleError(message)
         expect_identical(
             tryCatch(
-                shift_run_get(run_id, store = run@store_path),
+                shift_get(run_id, store = run@store_path),
                 error = identity
             ),
             failure
@@ -506,7 +510,7 @@ test_that("foreground owner death is reconciled without touching live or remote 
             }
         )
         store$close()
-        run <- shift_run_get(run_id, store = path)
+        run <- shift_get(run_id, store = path)
         expect_identical(
             shift_status(run, refresh = FALSE),
             if (kind == "dead") "failed" else "running"
@@ -529,9 +533,9 @@ test_that("saved staged requests restore vectors before public validation", {
     }
     request <- shift_request(
         project = "CMIP6",
-        source = c("Model-A", "Model-B"),
-        experiment = c("ssp245", "ssp585"),
-        variant = c("r1i1p1f1", "r2i1p1f1"),
+        model = c("Model-A", "Model-B"),
+        scenarios = c("ssp245", "ssp585"),
+        member = c("r1i1p1f1", "r2i1p1f1"),
         variables = c("tas", "psl"),
         frequency = c("mon", "day"),
         time = c(2041L, 2060L)
@@ -666,7 +670,7 @@ test_that("shift_resume reopens a stopped process's original download session", 
     expect_identical(prefix, head(bytes, size))
     store <- EsgStore$new(store_path)
     on.exit(store$close(), add = TRUE)
-    downloader <- store$downloader(n_workers = 0L)
+    downloader <- store$downloader(workers = 0L)
     sessions <- downloader$sessions()
     expect_equal(nrow(sessions), 1L)
     tasks <- downloader$tasks(session_id = sessions$session_id)
@@ -683,7 +687,7 @@ test_that("shift_resume reopens a stopped process's original download session", 
         sessions$session_id
     )
     store <- EsgStore$new(store_path)
-    downloader <- store$downloader(n_workers = 0L)
+    downloader <- store$downloader(workers = 0L)
     expect_identical(downloader$sessions()$session_id, sessions$session_id)
     actual <- downloader$tasks(session_id = sessions$session_id)
     expect_identical(actual$task_id, tasks$task_id)
@@ -729,10 +733,10 @@ test_that("a missing saved session reports the original session ID", {
     expect_s3_class(failure, "epwshiftr_shift_error")
     expect_match(conditionMessage(failure), "missing-fixture-session")
     expect_identical(
-        shift_status(shift_run_get(failure$run_id, store = store$path)),
+        shift_status(shift_get(failure$run_id, store = store$path)),
         "failed"
     )
-    expect_equal(nrow(store$downloader(n_workers = 0L)$sessions()), 0L)
+    expect_equal(nrow(store$downloader(workers = 0L)$sessions()), 0L)
 })
 
 shift_job_test__file_env <- environment()
@@ -774,7 +778,7 @@ shift_job_test__finished_background_download <- function(env = parent.frame()) {
         ids = list(query_id = query),
         meta = list(variables = "tas")
     )
-    downloader <- store$downloader(n_workers = 0L)
+    downloader <- store$downloader(workers = 0L)
     stage <- shift_download(
         files,
         downloader = downloader,
@@ -828,7 +832,7 @@ test_that("an interrupted background download publication reopens the original r
         .package = "epwshiftr"
     )
     expect_error(
-        shift_run_get(ids$run_id, store = path),
+        shift_get(ids$run_id, store = path),
         "fixture interruption before run update"
     )
     expect_true(interrupted)
@@ -840,7 +844,7 @@ test_that("an interrupted background download publication reopens the original r
         "running"
     )
     store$close()
-    reopened <- shift_run_get(ids$run_id, store = path)
+    reopened <- shift_get(ids$run_id, store = path)
     expect_identical(shift_status(reopened, refresh = FALSE), "waiting")
     expect_identical(snapshots, 1L)
     expect_equal(
@@ -877,13 +881,13 @@ test_that("reopening a legacy download commit repairs the waiting run once", {
     expect_identical(step$status, "completed")
     store$close()
 
-    run <- shift_run_get(ids$run_id, store = fixture$path)
+    run <- shift_get(ids$run_id, store = fixture$path)
     expect_identical(shift_status(run, refresh = FALSE), "waiting")
     expect_identical(
         shift_inspect__ids(shift_inspect__result(run))$session_id,
         ids$session_id
     )
-    again <- shift_run_get(ids$run_id, store = fixture$path)
+    again <- shift_get(ids$run_id, store = fixture$path)
     expect_equal(
         sum(
             again@meta$events$message %in%

@@ -2,11 +2,28 @@
 % Please edit documentation in R/store.R
 \name{EsgStore}
 \alias{EsgStore}
+\alias{esg_store}
 \title{Local ESGF Store}
+\usage{
+esg_store(path = esg_store_dir(), create = TRUE, overwrite = FALSE)
+}
+\arguments{
+\item{path}{Store directory. Default: \code{\link[=esg_store_dir]{esg_store_dir()}}.}
+
+\item{create}{If \code{TRUE}, create the store directory when it does not exist.
+Default: \code{TRUE}.}
+
+\item{overwrite}{If \code{TRUE}, remove an existing store directory before
+creating a new store. Default: \code{FALSE}.}
+}
+\value{
+An \code{EsgStore} object.
+}
 \description{
-\code{EsgStore} manages a local DuckDB manifest and a fixed directory layout for
-query result snapshots, dictionaries, source files, downloaded NetCDF files,
-Parquet regional extracts, and generated outputs.
+\code{esg_store()} opens or creates a local \code{EsgStore} object managing a DuckDB
+manifest and a fixed directory layout for query result snapshots,
+dictionaries, source files, downloaded NetCDF files, Parquet regional
+extracts, and generated outputs.
 }
 \author{
 Hongyuan Jia
@@ -80,6 +97,9 @@ Hongyuan Jia
     \item \href{#method-EsgStore-coverage}{\code{EsgStore$coverage()}}
     \item \href{#method-EsgStore-assert_complete}{\code{EsgStore$assert_complete()}}
     \item \href{#method-EsgStore-resume_subset}{\code{EsgStore$resume_subset()}}
+    \item \href{#method-EsgStore-read_subset}{\code{EsgStore$read_subset()}}
+    \item \href{#method-EsgStore-subset_status}{\code{EsgStore$subset_status()}}
+    \item \href{#method-EsgStore-import_subsets}{\code{EsgStore$import_subsets()}}
     \item \href{#method-EsgStore-print}{\code{EsgStore$print()}}
     \item \href{#method-EsgStore-clone}{\code{EsgStore$clone()}}
   }
@@ -97,7 +117,7 @@ Hongyuan Jia
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{path}}{Store directory. Default: \code{\link[=store_dir]{store_dir()}}.}
+      \item{\code{path}}{Store directory. Default: \code{\link[=esg_store_dir]{esg_store_dir()}}.}
       \item{\code{create}}{If \code{TRUE}, create the store directory when it does not
 exist. Default: \code{TRUE}.}
       \item{\code{overwrite}}{If \code{TRUE}, remove an existing store directory before
@@ -1195,12 +1215,13 @@ as an absolute mtime cutoff.}
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{...}}{Additional arguments passed to \code{Downloader$new()}.}
+      \item{\code{...}}{Additional arguments passed to the store downloader
+constructor.}
     }
     \if{html}{\out{</div>}}
   }
   \subsection{Returns}{
-    A \link{Downloader} object.
+    A store downloader object.
   }
 }
 
@@ -1704,10 +1725,10 @@ exists).
     \describe{
       \item{\code{files}}{Optional \link{EsgResultFile} catalog overriding the saved
 run catalog (or supplying one when resuming a store populated via
-\code{\link[=import_subset_blocks]{import_subset_blocks()}}).}
+\verb{$import_subsets()}).}
       \item{\code{requests}}{Optional request table overriding the saved run
 requests (or supplying expanded requests after
-\code{\link[=import_subset_blocks]{import_subset_blocks()}}).}
+\verb{$import_subsets()}).}
       \item{\code{workers}}{Optional number of persistent source readers.
 Defaults to the saved run configuration or \code{4L}.}
       \item{\code{resume}}{Reuse locally verified native blocks. Default: \code{TRUE}.}
@@ -1740,6 +1761,99 @@ endpoints with character columns \code{source_key}, \code{url},
 \code{unmatched_requests}, \code{directory_complete}, \code{complete}) matching
 \code{EsgResultFile$fetch_subset()}. \code{complete} reports verified native
 coverage only, independently of study-specific acceptance rules.
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-EsgStore-read_subset"></a>}}
+\if{latex}{\out{\hypertarget{method-EsgStore-read_subset}{}}}
+\subsection{\code{EsgStore$read_subset()}}{
+  Read locally saved raw climate neighborhoods from this store.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgStore$read_subset(
+  case_id = NULL,
+  site_id = NULL,
+  variables = NULL,
+  time = NULL
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{case_id}}{Optional case labels to select.}
+      \item{\code{site_id}}{Optional site identifiers to select.}
+      \item{\code{variables}}{Optional climate variable names to select.}
+      \item{\code{time}}{Optional pair of native-calendar endpoints.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A list with \code{values}, \code{neighborhoods}, \code{links}, and \code{gaps}.
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-EsgStore-subset_status"></a>}}
+\if{latex}{\out{\hypertarget{method-EsgStore-subset_status}{}}}
+\subsection{\code{EsgStore$subset_status()}}{
+  Inspect saved OPeNDAP subset acquisition state in this store.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgStore$subset_status(
+  view = c("summary", "blocks", "attempts", "nodes", "links", "candidates", "coverage",
+    "timing"),
+  source_key = NULL
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{view}}{One of \code{"summary"}, \code{"blocks"}, \code{"attempts"}, \code{"nodes"},
+\code{"links"}, \code{"candidates"}, \code{"coverage"}, or \code{"timing"}.}
+      \item{\code{source_key}}{Optional source identities limiting \code{"coverage"} or
+\code{"timing"} views.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A summary list or a \code{data.table} of local manifest records.
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-EsgStore-import_subsets"></a>}}
+\if{latex}{\out{\hypertarget{method-EsgStore-import_subsets}{}}}
+\subsection{\code{EsgStore$import_subsets()}}{
+  Import verified native subset blocks from another local store into
+this store.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{EsgStore$import_subsets(
+  from,
+  source_keys,
+  artifact_root = file.path(if (inherits(from, "EsgStore")) from$path else from,
+    "subsets")
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{from}}{Path to an existing local subset store, or an \code{EsgStore}
+object.}
+      \item{\code{source_keys}}{Character vector of exact frozen File keys.}
+      \item{\code{artifact_root}}{Directory containing the source manifest's
+artifacts. Defaults to \code{file.path(from, "subsets")} (or
+\code{file.path(from$path, "subsets")} when \code{from} is an \code{EsgStore}).}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A named integer vector with the number of rows imported per
+table.
   }
 }
 

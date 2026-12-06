@@ -308,7 +308,7 @@ test_that("BWS/BTWS validates all five monthly climate inputs", {
 
 test_that("BWS/BTWS public transform survives dry-run plan reconstruction", {
     transform <- monthly_transform("bws_btws")
-    reference <- historical_reference(years = 1995:2014)
+    reference <- shift_reference(years = 1995:2014)
     climate <- shift_cmip6(
         "EC-Earth3",
         "ssp585",
@@ -323,7 +323,7 @@ test_that("BWS/BTWS public transform survives dry-run plan reconstruction", {
         reference = reference,
         dir = tempfile("bws_btws-monthly-output-"),
         store = tempfile("bws_btws-monthly-store-"),
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
     rebuilt <- shift_persist__plan_from_spec(shift_persist__plan_spec(plan))
 
@@ -465,7 +465,7 @@ test_that("daily temperature selects BTWS and survives plan reconstruction", {
         reconstruction = "btws",
         window_days = 15L
     )
-    reference <- historical_reference(years = 1995:2014)
+    reference <- shift_reference(years = 1995:2014)
     climate <- shift_cmip6(
         "EC-Earth3",
         "ssp585",
@@ -480,7 +480,7 @@ test_that("daily temperature selects BTWS and survives plan reconstruction", {
         reference = reference,
         dir = tempfile("daily-btws-output-"),
         store = tempfile("daily-btws-store-"),
-        dry_run = TRUE
+        control = shift_control(dry_run = TRUE)
     )@meta$children[[1L]]
     rebuilt <- shift_persist__plan_from_spec(shift_persist__plan_spec(plan))
 

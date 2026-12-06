@@ -217,7 +217,7 @@ ShiftReferenceSpec <- S7::new_class(
 # ShiftSite {{{
 ShiftSite <- S7::new_class(
     "ShiftSite",
-    parent = ShiftStage,
+    parent = S7::S7_object,
     properties = list(
         id = shift_stage__prop_string(min.chars = 1L),
         lon = shift_stage__prop_number(lower = -180, upper = 360),
@@ -326,8 +326,20 @@ ShiftControl <- S7::new_class(
         overwrite = S7::new_property(S7::class_logical),
         refresh = S7::new_property(S7::class_logical),
         extraction_method = shift_stage__prop_string(min.chars = 1L),
-        output_layout = shift_stage__prop_string(min.chars = 1L)
-    )
+        output_layout = shift_stage__prop_string(min.chars = 1L),
+        dry_run = S7::new_property(S7::class_logical, default = FALSE),
+        background = S7::new_property(S7::class_logical, default = FALSE)
+    ),
+    # validator {{{
+    validator = function(self) {
+        if (isTRUE(self@dry_run) && isTRUE(self@background)) {
+            return(
+                "`dry_run = TRUE` cannot be combined with `background = TRUE`."
+            )
+        }
+        NULL
+    }
+    # }}}
 )
 # }}}
 
@@ -501,14 +513,14 @@ shift_stage__run_if_top <- function(
 # generics
 #' @rdname shift_api
 #' @param x A shift stage object.
-#' @param store An [EsgStore], store path, or `NULL`.
+#' @param store An [esg_store()] object, store path, or `NULL`.
 #' @param fields File fields collected from Dataset records. The default
 #'   requests all fields and lets the result/store layers preserve and validate
 #'   provider response metadata.
-#' @param all,limit Collection controls passed to [EsgQuery] /
-#'   [EsgResultDataset]. If a numeric `limit` is supplied without explicitly
-#'   setting `all`, it caps the Dataset result count. With `all = TRUE`, a
-#'   numeric `limit` retains the low-level meaning of pagination page size.
+#' @param all,limit Collection controls passed to the ESGF query layer. If a
+#'   numeric `limit` is supplied without explicitly setting `all`, it caps the
+#'   Dataset result count. With `all = TRUE`, a numeric `limit` retains the
+#'   low-level meaning of pagination page size.
 #' @param label Optional label recorded with collected File records.
 #' @export
 shift_collect <- S7::new_generic(
@@ -521,7 +533,7 @@ shift_collect <- S7::new_generic(
         all = TRUE,
         limit = FALSE,
         label = NULL,
-        ui = NULL,
+        ui = shift_ui(),
         ...
     ) {
         # At the task API, a bare numeric limit means a user-facing result cap.
@@ -560,17 +572,19 @@ shift_collect <- S7::new_generic(
 )
 
 #' @rdname shift_api
-#' @param downloader Optional [Downloader] instance.
+#' @param downloader Optional `Downloader` instance.
 #' @param run Whether to run queued downloads immediately. Downloading full
 #'   NetCDF files is optional for the normal workflow because [shift_extract()]
 #'   can use OPeNDAP first and only download as a fallback when requested.
 #' @param background For [shift_download()], whether to run queued downloads in
-#'   a background job. For task-level run/resume functions, whether to launch a
-#'   detached `Rscript` worker. Single plans return a queued `ShiftRun`; batches
-#'   return a queued `ShiftBatch` whose single coordinator shares source reads
-#'   and starts child workflows. Both modes honor the same source-worker limit
-#'   from `options(epwshiftr.mirai_workers = 4L)`. Use [shift_status()] or
-#'   [shift_watch()] to follow source reading and newly registered child runs.
+#'   a background job. For [shift_epw_future()], set
+#'   `shift_control(background = TRUE)`. For task-level run/resume functions,
+#'   whether to launch a detached `Rscript` worker. Single plans return a queued
+#'   `ShiftRun`; batches return a queued `ShiftBatch` whose single coordinator
+#'   shares source reads and starts child workflows. Both modes honor the same
+#'   source-worker limit from `options(epwshiftr.mirai_workers = 4L)`. Use
+#'   [shift_status()] or [shift_watch()] to follow source reading and newly
+#'   registered child runs.
 #' @param resume Whether to reuse complete existing downloads, extraction
 #'   outputs, morphing results, or EPW outputs.
 #' @param overwrite Whether to overwrite existing downloads, extraction outputs,
@@ -588,7 +602,7 @@ shift_download <- S7::new_generic(
         resume = TRUE,
         overwrite = FALSE,
         session_label = NULL,
-        ui = NULL,
+        ui = shift_ui(),
         ...
     ) {
         if (S7::S7_inherits(x, ShiftRun)) {
@@ -622,11 +636,9 @@ shift_download <- S7::new_generic(
 )
 
 #' @rdname shift_api
-#' @param site A `shift_site()` object.
-#' @param periods A period table, usually from [epw_morph_periods()].
+#' @param periods A period table or named list of target years.
 #'   [shift_epw_future()] also accepts a numeric vector of
 #'   target years; each year becomes an independently named output period.
-#' @param method Grid extraction method used by [shift_extract()].
 #' @param fallback Extraction fallback policy.
 #' @export
 shift_extract <- S7::new_generic(
@@ -634,28 +646,28 @@ shift_extract <- S7::new_generic(
     "x",
     function(
         x,
-        site = NULL,
+        sites = NULL,
         periods = NULL,
         variables = NULL,
         time = NULL,
         filters = list(),
-        method = "nearest",
+        extraction_method = "nearest",
         fallback = c("auto", "error"),
         overwrite = FALSE,
         resume = TRUE,
-        ui = NULL
+        ui = shift_ui()
     ) {
         if (S7::S7_inherits(x, ShiftRun)) {
             return(S7::S7_dispatch())
         }
         if (is.null(shift_run__current_reporter())) {
             args <- list(
-                site = site,
+                sites = sites,
                 periods = periods,
                 variables = variables,
                 time = time,
                 filters = filters,
-                method = method,
+                extraction_method = extraction_method,
                 fallback = fallback,
                 overwrite = overwrite,
                 resume = resume
@@ -678,9 +690,10 @@ shift_extract <- S7::new_generic(
 #'   `shift_site()` object containing `epw`.
 #' @param reference Optional `ShiftReferenceSpec` or `ShiftClimate` stage
 #'   containing historical model climate when required by `transform`.
-#' @param observed_reference Optional plan-backed `ShiftReferenceSpec` or
-#'   `ShiftClimate` stage containing observed weather when required by
-#'   `transform`.
+#' @param calibration Optional observational reference (`ShiftReanalysisSpec`,
+#'   plan-backed `ShiftReferenceSpec`, or `ShiftClimate` stage) containing
+#'   observed weather when required by `transform`. In [shift_epw_future()], it
+#'   is routed only to methods that accept observational input.
 #' @param complete_only Whether [shift_morph()] should morph only complete
 #'   extraction plans when a climate stage also contains failed or incomplete
 #'   plans.
@@ -694,13 +707,13 @@ shift_morph <- S7::new_generic(
         baseline = NULL,
         transform,
         reference = NULL,
-        observed_reference = NULL,
+        calibration = NULL,
         strict = TRUE,
         complete_only = TRUE,
         by = c("source_id", "experiment_id", "variant_label", "period"),
         overwrite = FALSE,
         resume = TRUE,
-        ui = NULL
+        ui = shift_ui()
     ) {
         if (S7::S7_inherits(x, ShiftRun)) {
             return(S7::S7_dispatch())
@@ -709,13 +722,13 @@ shift_morph <- S7::new_generic(
             transform__validate_execution_inputs(
                 transform,
                 reference,
-                observed_reference
+                calibration
             )
             args <- list(
                 baseline = baseline,
                 transform = transform,
                 reference = reference,
-                observed_reference = observed_reference,
+                calibration = calibration,
                 strict = strict,
                 complete_only = complete_only,
                 by = by,
@@ -743,7 +756,7 @@ shift_morph <- S7::new_generic(
 
 #' @rdname shift_api
 #' @param dir In [shift_epw_future()], the user-facing delivery directory. In
-#'   [shift_epw_write()], an output directory inside the store root when writing
+#'   [shift_write()], an output directory inside the store root when writing
 #'   from a `ShiftMorphed` stage (relative paths are resolved under the store
 #'   root), or the user-facing export directory when exporting an existing
 #'   `ShiftOutputs` stage.
@@ -751,8 +764,8 @@ shift_morph <- S7::new_generic(
 #' @param export_dir Optional directory outside or inside the store where EPW
 #'   files should also be copied for user-facing delivery.
 #' @export
-shift_epw_write <- S7::new_generic(
-    "shift_epw_write",
+shift_write <- S7::new_generic(
+    "shift_write",
     "x",
     function(
         x,
@@ -761,7 +774,7 @@ shift_epw_write <- S7::new_generic(
         export_dir = NULL,
         overwrite = FALSE,
         resume = TRUE,
-        ui = NULL
+        ui = shift_ui()
     ) {
         if (S7::S7_inherits(x, ShiftRun)) {
             return(S7::S7_dispatch())
@@ -787,7 +800,7 @@ shift_epw_write <- S7::new_generic(
             return(shift_stage__run_if_top(
                 if (isTRUE(is_export)) "export_epw" else "write_epw",
                 x,
-                shift_epw_write,
+                shift_write,
                 args = args,
                 ui = ui,
                 spec = spec,
@@ -1060,7 +1073,7 @@ S7::method(shift_check, ShiftOutputs) <- function(
             "missing_epw_output",
             "Expected EPW output files were not found.",
             morph_id = x@ids$morph_id,
-            action = "Run `shift_epw_write()` again or check the output directory."
+            action = "Run `shift_write()` again or check the output directory."
         )
     } else {
         shift_stage__diagnostics_empty()
@@ -1102,7 +1115,7 @@ shift_stage__diagnostics_from_coverage <- function(coverage) {
             query_id = row$query_id[[1L]],
             plan_id = row$plan_id[[1L]],
             variable_id = row$variable_id[[1L]],
-            action = "Run `shift_extract()` again or inspect `shift_coverage()`."
+            action = "Run `shift_extract()` again or inspect `shift_inspect(..., \"coverage\")`."
         )
     }
     do.call(shift_stage__bind_diagnostics, diagnostics)
@@ -1116,7 +1129,7 @@ shift_export__resolve_target_dir <- function(dir = NULL, export_dir = NULL) {
     checkmate::assert_string(export_dir, min.chars = 1L, null.ok = TRUE)
     if (is.null(dir) && is.null(export_dir)) {
         cli::cli_abort(c(
-            "Exporting a {.cls ShiftOutputs} stage with {.fn shift_epw_write} requires a target directory.",
+            "Exporting a {.cls ShiftOutputs} stage with {.fn shift_write} requires a target directory.",
             "i" = "Supply `dir` or `export_dir`."
         ))
     }

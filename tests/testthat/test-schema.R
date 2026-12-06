@@ -81,7 +81,7 @@ test_that("compiled package schemas expose expected fields", {
         c(
             "schema_version",
             "manifest",
-            "n_workers",
+            "workers",
             "ssl_verifypeer",
             "connect_timeout",
             "node_policy"
@@ -110,7 +110,7 @@ test_that("SCHEMA_DOWNLOADER_CONFIG validates persistent downloader config", {
         connect_timeout = 5L,
         useragent = "epwshiftr-test",
         cleanup = TRUE,
-        n_workers = 0L,
+        workers = 0L,
         node_policy = list(
             cooldown_after_failures = 3L,
             cooldown_seconds = 3600L,

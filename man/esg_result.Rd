@@ -17,3 +17,4 @@ An empty \link{EsgResult} object of given type.
 \code{esg_result()} creates an empty query result object of input type, so that
 you can load the saved JSON file via \code{EsgResult$load()}.
 }
+\keyword{internal}

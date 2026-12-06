@@ -142,19 +142,19 @@ store__reset_backup_path <- function(path, version = NA_character_) {
 # store__reset_command {{{
 store__reset_command <- function(path) {
     default <- tryCatch(
-        store_normalize_path(store_dir(init = FALSE)),
+        store_normalize_path(esg_store_dir(init = FALSE)),
         error = function(e) NA_character_
     )
     if (!is.na(default) && identical(store_normalize_path(path), default)) {
-        return("store_reset()")
+        return("esg_store_reset()")
     }
-    sprintf("store_reset(path = %s)", encodeString(path, quote = "\""))
+    sprintf("esg_store_reset(path = %s)", encodeString(path, quote = "\""))
 }
 # }}}
 
 #' Recreate an epwshiftr store
 #'
-#' `store_reset()` creates a current-schema store at `path`. Existing stores are
+#' `esg_store_reset()` creates a current-schema store at `path`. Existing stores are
 #' moved to a timestamped sibling by default, preserving query snapshots,
 #' downloads, extracted climate data, generated EPWs, and run history for
 #' manual recovery. Permanent removal requires both `backup = FALSE` and
@@ -163,7 +163,7 @@ store__reset_command <- function(path) {
 #' This function does not migrate older manifests. Close open [EsgStore]
 #' objects and stop active foreground or background jobs before resetting.
 #'
-#' @param path Store directory to recreate. Defaults to [store_dir()].
+#' @param path Store directory to recreate. Defaults to [esg_store_dir()].
 #' @param backup Whether to move an existing store to a timestamped sibling
 #'   before creating the replacement. Default: `TRUE`.
 #' @param force Required when `backup = FALSE` would permanently remove an
@@ -173,9 +173,9 @@ store__reset_command <- function(path) {
 #'   previous and current schema versions, and the performed `action`.
 #'
 #' @export
-# store_reset {{{
-store_reset <- function(
-    path = store_dir(init = FALSE),
+# esg_store_reset {{{
+esg_store_reset <- function(
+    path = esg_store_dir(init = FALSE),
     backup = TRUE,
     force = FALSE
 ) {
@@ -290,13 +290,33 @@ store_reset <- function(
 #'
 #' @description
 #'
-#' `EsgStore` manages a local DuckDB manifest and a fixed directory layout for
-#' query result snapshots, dictionaries, source files, downloaded NetCDF files,
-#' Parquet regional extracts, and generated outputs.
+#' `esg_store()` opens or creates a local `EsgStore` object managing a DuckDB
+#' manifest and a fixed directory layout for query result snapshots,
+#' dictionaries, source files, downloaded NetCDF files, Parquet regional
+#' extracts, and generated outputs.
+#'
+#' @param path Store directory. Default: [esg_store_dir()].
+#' @param create If `TRUE`, create the store directory when it does not exist.
+#'   Default: `TRUE`.
+#' @param overwrite If `TRUE`, remove an existing store directory before
+#'   creating a new store. Default: `FALSE`.
+#'
+#' @return An `EsgStore` object.
 #'
 #' @author Hongyuan Jia
 #' @name EsgStore
 #' @export
+# esg_store {{{
+esg_store <- function(
+    path = esg_store_dir(),
+    create = TRUE,
+    overwrite = FALSE
+) {
+    EsgStore$new(path = path, create = create, overwrite = overwrite)
+}
+# }}}
+
+#' @name EsgStore
 # EsgStore {{{
 EsgStore <- R6::R6Class(
     "EsgStore",
@@ -307,7 +327,7 @@ EsgStore <- R6::R6Class(
         #' @description
         #' Create or open a local store.
         #'
-        #' @param path Store directory. Default: [store_dir()].
+        #' @param path Store directory. Default: [esg_store_dir()].
         #' @param create If `TRUE`, create the store directory when it does not
         #'        exist. Default: `TRUE`.
         #' @param overwrite If `TRUE`, remove an existing store directory before
@@ -320,7 +340,7 @@ EsgStore <- R6::R6Class(
             checkmate::assert_flag(create)
             checkmate::assert_flag(overwrite)
             if (is.null(path)) {
-                path <- store_dir(init = create)
+                path <- esg_store_dir(init = create)
             }
 
             path <- path.expand(path)
@@ -1339,9 +1359,10 @@ EsgStore <- R6::R6Class(
         #' @description
         #' Return a Downloader bound to this store.
         #'
-        #' @param ... Additional arguments passed to `Downloader$new()`.
+        #' @param ... Additional arguments passed to the store downloader
+        #'   constructor.
         #'
-        #' @return A [Downloader] object.
+        #' @return A store downloader object.
         # downloader {{{
         downloader = function(...) {
             store_download__downloader(self, private, ...)
@@ -1757,10 +1778,10 @@ EsgStore <- R6::R6Class(
         #'
         #' @param files Optional [EsgResultFile] catalog overriding the saved
         #'   run catalog (or supplying one when resuming a store populated via
-        #'   [import_subset_blocks()]).
+        #'   `$import_subsets()`).
         #' @param requests Optional request table overriding the saved run
         #'   requests (or supplying expanded requests after
-        #'   [import_subset_blocks()]).
+        #'   `$import_subsets()`).
         #' @param workers Optional number of persistent source readers.
         #'   Defaults to the saved run configuration or `4L`.
         #' @param resume Reuse locally verified native blocks. Default: `TRUE`.
@@ -1819,6 +1840,94 @@ EsgStore <- R6::R6Class(
                 max_values = max_values,
                 replica_cooldown = replica_cooldown,
                 verified_replicas = verified_replicas
+            )
+        },
+        # }}}
+        # read_subset
+        #' @description
+        #' Read locally saved raw climate neighborhoods from this store.
+        #'
+        #' @param case_id Optional case labels to select.
+        #' @param site_id Optional site identifiers to select.
+        #' @param variables Optional climate variable names to select.
+        #' @param time Optional pair of native-calendar endpoints.
+        #'
+        #' @return A list with `values`, `neighborhoods`, `links`, and `gaps`.
+        # read_subset {{{
+        read_subset = function(
+            case_id = NULL,
+            site_id = NULL,
+            variables = NULL,
+            time = NULL
+        ) {
+            read_subset(
+                store = self$path,
+                case_id = case_id,
+                site_id = site_id,
+                variables = variables,
+                time = time
+            )
+        },
+        # }}}
+        # subset_status
+        #' @description
+        #' Inspect saved OPeNDAP subset acquisition state in this store.
+        #'
+        #' @param view One of `"summary"`, `"blocks"`, `"attempts"`, `"nodes"`,
+        #'   `"links"`, `"candidates"`, `"coverage"`, or `"timing"`.
+        #' @param source_key Optional source identities limiting `"coverage"` or
+        #'   `"timing"` views.
+        #'
+        #' @return A summary list or a `data.table` of local manifest records.
+        # subset_status {{{
+        subset_status = function(
+            view = c(
+                "summary",
+                "blocks",
+                "attempts",
+                "nodes",
+                "links",
+                "candidates",
+                "coverage",
+                "timing"
+            ),
+            source_key = NULL
+        ) {
+            subset_status(
+                store = self$path,
+                view = view,
+                source_key = source_key
+            )
+        },
+        # }}}
+        # import_subsets
+        #' @description
+        #' Import verified native subset blocks from another local store into
+        #' this store.
+        #'
+        #' @param from Path to an existing local subset store, or an `EsgStore`
+        #'   object.
+        #' @param source_keys Character vector of exact frozen File keys.
+        #' @param artifact_root Directory containing the source manifest's
+        #'   artifacts. Defaults to `file.path(from, "subsets")` (or
+        #'   `file.path(from$path, "subsets")` when `from` is an `EsgStore`).
+        #'
+        #' @return A named integer vector with the number of rows imported per
+        #'   table.
+        # import_subsets {{{
+        import_subsets = function(
+            from,
+            source_keys,
+            artifact_root = file.path(
+                if (inherits(from, "EsgStore")) from$path else from,
+                "subsets"
+            )
+        ) {
+            import_subset_blocks(
+                from = from,
+                dest = if (isTRUE(self$is_open)) self else self$path,
+                source_keys = source_keys,
+                artifact_root = artifact_root
             )
         },
         # }}}

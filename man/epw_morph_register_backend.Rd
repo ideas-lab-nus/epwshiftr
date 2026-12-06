@@ -9,7 +9,7 @@ epw_morph_register_backend(name, backend, overwrite = FALSE)
 \arguments{
 \item{name}{Backend name.}
 
-\item{backend}{An \link{EpwMorphBackend} object.}
+\item{backend}{An \code{EpwMorphBackend} object.}
 
 \item{overwrite}{Whether to replace an existing backend.}
 }
@@ -19,3 +19,4 @@ The backend object, invisibly.
 \description{
 Register an EPW morphing backend
 }
+\keyword{internal}

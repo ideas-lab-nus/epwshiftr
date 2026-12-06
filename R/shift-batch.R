@@ -134,69 +134,54 @@ shift_batch__transform_from_method <- function(method, records) {
 }
 # }}}
 
-# Resolve concise method keys through the canonical transform records. Keys
-# with multiple valid configurations remain explicit errors instead of
-# silently selecting a scale or reconstruction that the caller did not request.
+# Resolve transforms or concise method keys through the canonical transform
+# records. Keys with multiple valid configurations remain explicit errors
+# instead of silently selecting a scale or reconstruction that the caller did
+# not request.
 # shift_batch__transforms {{{
-shift_batch__transforms <- function(methods = NULL, transform = NULL) {
-    if (!is.null(methods) && !is.null(transform)) {
-        cli::cli_abort("Supply either `methods` or `transform`, not both.")
-    }
-    if (!is.null(transform)) {
-        explicit <- if (S7::S7_inherits(transform, WeatherTransformSpec)) {
-            list(transform)
-        } else if (
-            is.list(transform) &&
-                length(transform) &&
-                all(vapply(
-                    transform,
-                    function(value) {
-                        S7::S7_inherits(value, WeatherTransformSpec)
-                    },
-                    logical(1L)
-                ))
-        ) {
-            transform
-        } else {
-            cli::cli_abort(
-                "`transform` must contain one or more WeatherTransformSpec objects. Use `methods` for method keys."
-            )
-        }
-        keys <- vapply(explicit, shift_batch__transform_key, character(1L))
-        if (anyDuplicated(keys)) {
-            cli::cli_abort("Every selected weather transform must be unique.")
-        }
-        return(stats::setNames(explicit, keys))
-    }
-    values <- shift_stage__coalesce(methods, transform)
-    if (is.null(values)) {
+shift_batch__transforms <- function(transform = NULL) {
+    if (is.null(transform)) {
         cli::cli_abort(
-            "Supply `methods` or one explicit weather `transform`."
+            "Supply one or more weather transforms or unambiguous method keys in `transform`."
         )
     }
-    if (is.character(values)) {
+    values <- if (S7::S7_inherits(transform, WeatherTransformSpec)) {
+        list(transform)
+    } else if (is.character(transform)) {
         if (
-            !length(values) ||
-                anyNA(values) ||
-                any(!nzchar(values)) ||
-                anyDuplicated(values)
+            !length(transform) ||
+                anyNA(transform) ||
+                any(!nzchar(transform)) ||
+                anyDuplicated(transform)
         ) {
             cli::cli_abort(
-                "`methods` must contain unique, non-empty method keys."
+                "`transform` must contain unique, non-empty method keys or WeatherTransformSpec objects."
             )
         }
         records <- weather_method__transform_records()
-        values <- lapply(values, function(method) {
+        lapply(transform, function(method) {
             shift_batch__transform_from_method(method, records)
         })
+    } else if (
+        is.list(transform) &&
+            length(transform) &&
+            all(vapply(
+                transform,
+                function(value) {
+                    S7::S7_inherits(value, WeatherTransformSpec)
+                },
+                logical(1L)
+            ))
+    ) {
+        transform
     } else {
         cli::cli_abort(
-            "`methods` must contain one or more method keys."
+            "`transform` must be a WeatherTransformSpec, a list of WeatherTransformSpec objects, or a character vector of method keys."
         )
     }
     keys <- vapply(values, shift_batch__transform_key, character(1L))
     if (anyDuplicated(keys)) {
-        cli::cli_abort("Every selected weather method must be unique.")
+        cli::cli_abort("Every selected weather transform must be unique.")
     }
     stats::setNames(values, keys)
 }
@@ -350,7 +335,8 @@ shift_batch__receipt_write <- function(x) {
 #' @param store Root store used for [shift_epw_future()], or the batch directory.
 #' @return A `ShiftBatch` accepted by the ordinary `shift_*()` inspectors,
 #'   [shift_run()], [shift_resume()], [shift_cancel()], and [shift_watch()].
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_batch_get {{{
 shift_batch_get <- function(batch_id, store = NULL) {
     checkmate::assert_string(
@@ -653,9 +639,9 @@ shift_batch__candidate_reader <- function(
                     request <- shift_request(
                         provider = "esgf",
                         project = "CMIP6",
-                        source = source,
-                        experiment = experiments,
-                        variant = member,
+                        model = source,
+                        scenarios = experiments,
+                        member = member,
                         variables = variables,
                         frequency = frequencies,
                         filters = filters,
@@ -1294,7 +1280,7 @@ shift_batch__store_root <- function(store) {
     path <- if (inherits(store, "EsgStore")) {
         store$path
     } else {
-        shift_stage__coalesce(store, store_dir(init = FALSE))
+        shift_stage__coalesce(store, esg_store_dir(init = FALSE))
     }
     path <- path.expand(path)
     # Resolve an existing parent before the new store is created so macOS
@@ -1378,7 +1364,7 @@ shift_batch__references <- function(
         } else {
             1995:2014
         }
-        model_reference <- historical_reference(years)
+        model_reference <- shift_reference(years)
     }
     observed_reference <- if (
         transform__accepts_input(
@@ -1405,7 +1391,7 @@ shift_batch__references <- function(
         ) {
             cli::cli_abort(c(
                 "Batches cannot share an extracted reference plan.",
-                "i" = "Use historical/reanalysis references, or {.fn shift_reference_from_plan} with {.fn shift_morph} for a site-specific extracted reference."
+                "i" = "Use historical/reanalysis references, or {.fn shift_reference} with `plan_id` and {.fn shift_morph} for a site-specific extracted reference."
             ))
         }
     }
@@ -1866,7 +1852,7 @@ shift_batch__diagnostics <- function(
                 "warning",
                 "batch_method_pools_differ",
                 "Methods use different CMIP6 model/member/grid pools.",
-                action = "Inspect shift_cases() before comparing methods, or use common = TRUE."
+                action = "Inspect shift_inspect(..., \"cases\") before comparing methods, or use common = TRUE."
             )
             data.table::set(warning, j = "method", value = "")
             data.table::set(warning, j = "model", value = "")
@@ -2251,7 +2237,7 @@ S7::method(print, ShiftBatch) <- function(x, ...) {
         "Method and model runs",
         c("method", "scale", "model", "member", "grid", "status"),
         n = opts$n,
-        more_hint = "use `shift_cases()` for all child cases."
+        more_hint = "use `shift_inspect(..., \"cases\")` for all child cases."
     )
     invisible(x)
 }

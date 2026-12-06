@@ -10,8 +10,9 @@ epw_morph_backend(name = "original_morphing")
 \item{name}{Backend name.}
 }
 \value{
-An \link{EpwMorphBackend} object.
+An \code{EpwMorphBackend} object.
 }
 \description{
 Get an EPW morphing backend
 }
+\keyword{internal}

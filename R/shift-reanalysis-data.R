@@ -3,13 +3,13 @@ NULL
 
 #' Validate and read local ERA5 point files
 #'
-#' Read the raw dependencies in an independent [shift_plan_reanalysis()] plan.
+#' Read the raw dependencies in an independent `shift_plan_reanalysis()` plan.
 #' Every request must have an explicitly associated local NetCDF file or CDS ZIP
 #' containing one top-level NetCDF member. Files
 #' retain their actual grid coordinates, source values, units and SHA-256 hashes.
 #' No credentials, downloads, derived weather variables or EPW files are involved.
 #'
-#' @param plan An unchanged result of [shift_plan_reanalysis()].
+#' @param plan An unchanged result of `shift_plan_reanalysis()`.
 #' @param files Character vector of existing NetCDF or CDS ZIP paths, named by request ID.
 #'   Supply exactly the requests in `plan`, with no duplicate names.
 #' @return A list with `schema_version`, `normalization_version`,
@@ -41,7 +41,8 @@ NULL
 #' temporary directory using the existing CDS archive validation, read with
 #' the same strict weather rules, then removed. Multiple or nested NetCDF
 #' members are rejected; the archive filename extension is not used for detection.
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_read_reanalysis {{{
 shift_read_reanalysis <- function(plan, files) {
     reanalysis_plan__validate(plan)
@@ -316,8 +317,8 @@ reanalysis_read__convert <- function(
 
 #' Acquire and persist independent hourly ERA5 data
 #'
-#' Combine [shift_plan_reanalysis()], [shift_download_reanalysis()] and
-#' [shift_read_reanalysis()] without an EPW template or future climate case.
+#' Combine `shift_plan_reanalysis()`, `shift_download_reanalysis()` and
+#' `shift_read_reanalysis()` without an EPW template or future climate case.
 #' The saved table contains canonical raw dependencies, not derived weather.
 #'
 #' @inheritParams shift_plan_reanalysis
@@ -351,12 +352,12 @@ reanalysis_read__convert <- function(
 #' and descriptor; corrupt files are not silently accepted or overwritten.
 #'
 #' `limits` constrain the network transfer stage and retain the cumulative
-#' accounting and interrupted-transfer rules of [shift_download_reanalysis()].
+#' accounting and interrupted-transfer rules of `shift_download_reanalysis()`.
 #' Local copies and normalization are not HTTP traffic; use an external process
 #' supervisor for a whole-workflow wall-clock limit. A separate owner lock spans
 #' acquisition, validation and publication. Orphan locks are not taken over.
 #' `resume = FALSE` refuses an existing execution. Failed asset diagnostics use
-#' fixed error categories; [shift_read_reanalysis()] can reproduce detailed local
+#' fixed error categories; `shift_read_reanalysis()` can reproduce detailed local
 #' parsing failures. Configuration errors raise errors; validation or transfer
 #' failures never produce a complete data descriptor.
 #'
@@ -369,7 +370,8 @@ reanalysis_read__convert <- function(
 #'     frequency = "hour", access = "arco")
 #' site <- shift_site("point", lat = 1.25, lon = 104)
 #' shift_data_reanalysis(source, site, dry_run = TRUE)$requests
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_data_reanalysis {{{
 shift_data_reanalysis <- function(
     source,

@@ -10,8 +10,8 @@ vignette: >
     %\VignetteEngine{knitr::rmarkdown}
     %\VignetteEncoding{UTF-8}
 description: >
-    Use Downloader as a general persistent downloader and as the ESGF transfer
-    engine behind EsgStore.
+    Use the store-bound downloader for persistent, resumable downloads with
+    transfer tracking, background jobs, and ESGF download plans.
 ---
 
 ```{r, include = FALSE}
@@ -46,11 +46,12 @@ select_cols <- function(x, cols, n = 10L) {
 }
 ```
 
-`Downloader` is the transfer engine used by `shift_download()`,
-`EsgStore$download_files()`, and the command line interface. It is also a
-general downloader: a plan only needs `logical_file_id`, `filename`, and `url`
-columns. ESGF-specific columns such as `file_key`, `dataset_id`, `service`, or
-`data_node` enrich the manifest but are not required for ordinary HTTPS files.
+The downloader returned by `esg_store()$downloader()` is the transfer engine
+used by `shift_download()`, `store$download_files()`, and the command line
+interface. It is also a general persistent downloader: a plan only needs
+`logical_file_id`, `filename`, and `url` columns. ESGF-specific columns such as
+`file_key`, `dataset_id`, `service`, or `data_node` enrich the manifest but are
+not required for ordinary HTTPS files.
 
 The main [future EPW workflow](future-epw-workflow.html) usually avoids full
 NetCDF downloads because `shift_extract()` reads through OPeNDAP first. Use
@@ -64,15 +65,13 @@ logs, background jobs, node history, and typed transfer configuration.
 
 ```{r create-downloader}
 download_root <- file.path(workflow_root, "general-downloads")
+download_store <- esg_store(download_root)
 
-downloader <- Downloader$new(
-    dest = file.path(download_root, "files"),
-    temp = file.path(download_root, "tmp"),
-    manifest = file.path(download_root, "manifest.duckdb"),
+downloader <- download_store$downloader(
     retries = 2L,
     timeout = 120L,
     connect_timeout = 30L,
-    n_workers = 2L,
+    workers = 2L,
     resource_policy = list(
         disk_preflight = TRUE,
         min_free_space = 0
@@ -197,7 +196,7 @@ select_cols(downloader$events(session_id = session_id), c(
     "event", "message", "task_id", "created_at"
 ), n = 12L)
 
-list.files(file.path(download_root, "files"), recursive = TRUE)
+list.files(file.path(download_store$path, "downloads"), recursive = TRUE)
 ```
 
 Task rows also expose the evidence saved by the actual byte-producing GET:
@@ -382,7 +381,7 @@ manifest, temporary files, final files, and logs then live under the store, and
 completed tasks can be synced back into the store catalog.
 
 ```{r store-bound-downloader, eval = FALSE}
-store <- EsgStore$new(file.path(workflow_root, "store"))
+store <- esg_store(file.path(workflow_root, "store"))
 store_query_id <- store$add_query(
     dl_query,
     label = "tas-ssp585-2060-plan",
@@ -390,7 +389,7 @@ store_query_id <- store$add_query(
 )
 
 store_downloader <- store$downloader(
-    n_workers = 2L,
+    workers = 2L,
     retries = 1L,
     timeout = 120L,
     resource_policy = list(min_free_space = 0)

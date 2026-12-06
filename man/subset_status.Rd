@@ -5,14 +5,14 @@
 \title{Inspect saved OPeNDAP subset acquisition}
 \usage{
 subset_status(
-  dest,
+  store,
   view = c("summary", "blocks", "attempts", "nodes", "links", "candidates", "coverage",
     "timing"),
   source_key = NULL
 )
 }
 \arguments{
-\item{dest}{Acquisition directory returned by \code{fetch_subset()}.}
+\item{store}{Acquisition store directory or \code{EsgStore} object.}
 
 \item{view}{One of summary, blocks, attempts, nodes, links, candidates, coverage or timing.}
 
@@ -37,3 +37,4 @@ For climatological sources, native coverage counts the selected representative
 time labels and their raw corners, not every date enclosed by the climatology
 bounds. Use \code{\link[=read_subset]{read_subset()}} to inspect their explicit statistical metadata.
 }
+\keyword{internal}

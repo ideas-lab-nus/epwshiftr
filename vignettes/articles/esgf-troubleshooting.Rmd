@@ -33,8 +33,8 @@ to point to the layer that needs attention.
 
 ```r
 shift_status(epws)
-shift_diagnostics(epws)
-shift_history(store = store_dir())
+shift_inspect(epws, "diagnostics")
+shift_history(store = esg_store_dir())
 ```
 
 Ordinary scripts should rely on the stage helpers first before inspecting
@@ -71,7 +71,15 @@ Dataset records are parent records. File records identify NetCDF files.
 Aggregation records are optional and may be absent.
 
 ```r
-datasets <- shift_datasets(request)
+query <- esg_query("https://esgf-data.dkrz.de")$
+    activity_id("ScenarioMIP")$
+    experiment_id("ssp585")$
+    source_id("MPI-ESM1-2-LR")$
+    variant_label("r1i1p1f1")$
+    frequency("mon")$
+    params(table_id = "Amon")
+
+datasets <- query$collect(type = "Dataset")
 datasets$count()
 
 files <- datasets$collect(type = "File", fields = "*", all = TRUE, limit = NULL)
@@ -109,7 +117,7 @@ unless you need offline work, repeated extraction, or fallback from unreliable
 remote access.
 
 ```r
-file_table <- shift_files(files_stage)$to_data_table(fields = c(
+file_table <- shift_inspect(files_stage, "files")$to_data_table(fields = c(
     "filename", "variable_id", "data_node", "url_opendap", "url_download"
 ))
 
@@ -127,7 +135,7 @@ When OPeNDAP fails, try:
 - insert `shift_download()` before `shift_extract()` if repeated local reads are
   preferred;
 - check whether the selected files expose `url_opendap`;
-- inspect data-node history in [Downloader](downloader.html).
+- inspect data-node history in [Run Persistent Downloads](downloader.html).
 
 When both OPeNDAP and HTTP fallback fail, retain both attempt contexts. Inspect
 the stage, attempted address, and original message for each attempt. A local
@@ -142,7 +150,7 @@ Downloader state is persistent. Inspect sessions, tasks, jobs, and events before
 re-running a large download.
 
 ```r
-downloader <- EsgStore$new(store_dir())$downloader()
+downloader <- esg_store(esg_store_dir())$downloader()
 
 downloader$sessions()
 downloader$tasks(session_id = session_id)
@@ -187,7 +195,7 @@ Use store validation when local files, manifest records, or download layout look
 inconsistent.
 
 ```r
-store <- EsgStore$new(store_dir())
+store <- esg_store(esg_store_dir())
 
 store$storage_report(detail = TRUE)
 
@@ -234,7 +242,7 @@ store$cleanup_downloads(scope = "tmp", older_than = 7 * 24 * 3600, dry_run = TRU
 Coverage must be complete before strict morphing can write future EPWs.
 
 ```r
-coverage <- shift_coverage(extracted)
+coverage <- shift_inspect(extracted, "coverage")
 coverage[, .(site_id, variable_id, complete, status, output_rows, output_file_count)]
 ```
 
@@ -309,21 +317,21 @@ morphed <- shift_morph(
     transform = monthly_transform("epwshiftr"),
     strict = FALSE
 )
-shift_diagnostics(morphed)
+shift_inspect(morphed, "diagnostics")
 ```
 
-Use the lower-level `EpwMorpher` article when you need to inspect climate
-summaries, baseline summaries, factors, and morphing plan diagnostics directly.
+See [Inspect Future-Weather Transformations](epw-morpher.html) for transform
+input contracts, staged execution, and morphing diagnostics.
 
 # Quick Triage Order
 
-1. `shift_status()` and `shift_diagnostics()`.
+1. `shift_status()` and `shift_inspect(..., "diagnostics")`.
 2. Query values and index/data-node selection.
 3. Dataset count, then File count.
 4. File coverage with `filter_time(method = "drs")`.
 5. OPeNDAP/HTTPServer URL availability.
 6. Downloader sessions/tasks/events if full downloads are involved.
 7. Store validation if local files or manifest state look wrong.
-8. `shift_coverage()` before strict morphing.
+8. `shift_inspect(..., "coverage")` before strict morphing.
 9. For enhanced recipes, inspect the selected table/grid partitions and whether
    optional or required `snd` is available on both sides of the comparison.

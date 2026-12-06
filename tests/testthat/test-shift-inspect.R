@@ -470,4 +470,89 @@ test_that("shift_inspect__read_artifact_rows batches multi-file Parquet reads fo
     )
 })
 
+test_that("shift_get(), shift_inspect(), string-ID inspectors, and as.data.table() work across runs and batches", {
+    root <- tempfile("shift-unified-inspect-")
+    on.exit(unlink(root, recursive = TRUE), add = TRUE)
+    site <- shift_site(epw = get_cache_epw(), id = "SIN")
+
+    expect_false(S7::S7_inherits(site, ShiftStage))
+    expect_true(S7::S7_inherits(site, S7::S7_object))
+    site_dt <- data.table::as.data.table(site)
+    expect_s3_class(site_dt, "data.table")
+    expect_identical(site_dt$id, "SIN")
+    expect_true(site_dt$has_epw)
+
+    batch <- shift_epw_future(
+        sites = site,
+        climate = shift_cmip6(
+            "EC-Earth3",
+            "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "mon",
+            table = "Amon"
+        ),
+        periods = list(`2060s` = 2060L),
+        transform = monthly_transform("epwshiftr"),
+        dir = tempfile("shift-unified-inspect-out-"),
+        store = root,
+        control = shift_control(dry_run = TRUE),
+        ui = shift_ui("none")
+    )
+    batch_id <- batch@ids$batch_id
+    plan <- batch@meta$children[[1L]]
+
+    # as.data.table() returns informative tables for ShiftPlan and ShiftBatch
+    plan_dt <- data.table::as.data.table(plan)
+    batch_dt <- data.table::as.data.table(batch)
+    expect_s3_class(plan_dt, "data.table")
+    expect_true(nrow(plan_dt) >= 1L)
+    expect_s3_class(batch_dt, "data.table")
+    expect_true(nrow(batch_dt) >= 1L)
+
+    # shift_get() auto-detects batch IDs and run IDs
+    reopened_batch <- shift_get(batch_id, store = root)
+    expect_true(S7::S7_inherits(reopened_batch, ShiftBatch))
+    expect_identical(reopened_batch@ids$batch_id, batch_id)
+
+    # Everyday inspectors and shift_inspect() accept string batch IDs + store
+    expect_identical(shift_status(batch_id, store = root), "planned")
+    expect_true(nrow(shift_summary(batch_id, store = root)) >= 1L)
+    expect_equal(nrow(shift_outputs(batch_id, store = root)), 0L)
+    expect_equal(nrow(shift_data(batch_id, store = root)), 0L)
+    expect_true(nrow(shift_inspect(batch_id, "cases", store = root)) >= 1L)
+    expect_true(nrow(shift_inspect(batch_id, "missing", store = root)) >= 1L)
+    expect_s3_class(
+        shift_inspect(batch_id, "diagnostics", store = root),
+        "data.table"
+    )
+    expect_true(nrow(shift_inspect(batch_id, "explain", store = root)) >= 1L)
+    expect_type(shift_inspect(batch_id, "selection", store = root), "list")
+
+    # Register a child run and verify shift_get() + inspectors on string run ID
+    run_id <- shift_run_store__run_register(plan)
+    run_store <- plan@store_path
+    reopened_run <- shift_get(run_id, store = run_store)
+    expect_true(S7::S7_inherits(reopened_run, ShiftRun))
+    expect_identical(reopened_run@ids$run_id, run_id)
+    run_dt <- data.table::as.data.table(reopened_run)
+    expect_s3_class(run_dt, "data.table")
+    expect_true(nrow(run_dt) >= 1L)
+    expect_identical(
+        shift_status(run_id, store = run_store),
+        shift_status(reopened_run, refresh = FALSE)
+    )
+    expect_true(nrow(shift_summary(run_id, store = run_store)) >= 1L)
+    expect_equal(nrow(shift_outputs(run_id, store = run_store)), 0L)
+    expect_s3_class(
+        shift_inspect(run_id, "diagnostics", store = run_store),
+        "data.table"
+    )
+    expect_s3_class(
+        shift_inspect(run_id, "logs", store = run_store),
+        "data.table"
+    )
+    expect_true(nrow(shift_inspect(run_id, "explain", store = run_store)) >= 1L)
+})
+
 # vim: fdm=marker :

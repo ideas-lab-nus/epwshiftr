@@ -4128,5 +4128,78 @@ test_that("opendap__adopt_pending adopts multiple verified receipts atomically i
 })
 # }}}
 
+# EsgStore subset methods {{{
+test_that("EsgStore$read_subset(), $subset_status(), and $import_subsets() delegate cleanly on open stores", {
+    srv <- qr_test__dap_server()
+    f <- qr_test__dap_files(srv, "fast.nc", ids = "store-methods-src")
+    req <- qr_test__dap_request("2060-01-01", "2060-01-02", request_id = "sm-1")
+    src_dir <- withr::local_tempdir("odap-store-src-")
+    dst_dir <- withr::local_tempdir("odap-store-dst-")
+
+    expect_true(qr_test__fetch(f, req, src_dir, workers = 1L)$complete)
+
+    src_store <- esg_store(src_dir, create = FALSE)
+    withr::defer(src_store$close())
+
+    st_summary <- src_store$subset_status()
+    expect_identical(st_summary$blocks, subset_status(store = src_dir)$blocks)
+    st_blocks <- src_store$subset_status("blocks")
+    expect_identical(st_blocks, subset_status(store = src_dir, view = "blocks"))
+
+    raw <- src_store$read_subset(variables = "tas")
+    expect_equal(
+        raw$values,
+        read_subset(store = src_dir, variables = "tas")$values
+    )
+    expect_equal(nrow(raw$gaps$incomplete_requests), 0L)
+    expect_equal(nrow(src_store$read_subset(variables = "pr")$values), 0L)
+
+    dst_store <- esg_store(dst_dir)
+    withr::defer(dst_store$close())
+    keys <- unique(st_blocks$source_key)
+    counts <- dst_store$import_subsets(from = src_dir, source_keys = keys)
+    expect_gte(counts[["subset_blocks"]], 1L)
+    expect_true(dst_store$is_open)
+    expect_equal(
+        dst_store$read_subset(variables = "tas")$values$value,
+        raw$values$value
+    )
+    expect_identical(
+        nrow(dst_store$subset_status("blocks")),
+        nrow(st_blocks)
+    )
+
+    # EsgStore object accepted as `from` with default artifact_root
+    dst_dir2 <- withr::local_tempdir("odap-store-dst-obj-")
+    dst_store2 <- esg_store(dst_dir2)
+    withr::defer(dst_store2$close())
+    counts_obj <- dst_store2$import_subsets(
+        from = src_store,
+        source_keys = keys
+    )
+    expect_gte(counts_obj[["subset_blocks"]], 1L)
+    expect_equal(
+        dst_store2$read_subset(variables = "tas")$values$value,
+        raw$values$value
+    )
+
+    # Closed destination EsgStore object falls back to path-locked open/close
+    dst_dir3 <- withr::local_tempdir("odap-store-dst-closed-")
+    dst_store3 <- esg_store(dst_dir3)
+    dst_store3$close()
+    expect_false(dst_store3$is_open)
+    counts_closed <- import_subset_blocks(
+        from = src_store,
+        dest = dst_store3,
+        source_keys = keys
+    )
+    expect_gte(counts_closed[["subset_blocks"]], 1L)
+    expect_equal(
+        read_subset(store = dst_dir3, variables = "tas")$values$value,
+        raw$values$value
+    )
+})
+# }}}
+
 # }}}
 # vim: fdm=marker :

@@ -48,7 +48,8 @@ NULL
 #' site <- shift_site("point", lon = 104, lat = 1.25)
 #' plan <- shift_plan_reanalysis(source, site)
 #' plan$requests[, c("variable_id", "expected_hours", "status")]
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_plan_reanalysis {{{
 shift_plan_reanalysis <- function(source, sites, dates = NULL) {
     if (
@@ -356,11 +357,11 @@ reanalysis_plan__identical <- function(plan, canonical) {
 
 #' Download planned ERA5 raw assets with durable submission records
 #'
-#' Execute an independent [shift_plan_reanalysis()] plan serially, retaining a
+#' Execute an independent `shift_plan_reanalysis()` plan serially, retaining a
 #' submission ledger and raw assets. This transport stage does not validate
-#' weather; use [shift_read_reanalysis()] after acquiring all required files.
+#' weather; use `shift_read_reanalysis()` after acquiring all required files.
 #'
-#' @param plan An unchanged [shift_plan_reanalysis()] result.
+#' @param plan An unchanged `shift_plan_reanalysis()` result.
 #' @param dir Directory dedicated to this plan and provider origin.
 #' @param limits Named list: `max_submissions`, `max_file_bytes` and
 #'   `max_total_bytes` default to `Inf`; `wait_timeout` defaults to 3600 seconds,
@@ -398,7 +399,8 @@ reanalysis_plan__identical <- function(plan, canonical) {
 #'   original job's refreshed result URL; they do not resume a byte range.
 #'   Asset responses must have HTTP status 200. Completed files are returned
 #'   only after size and SHA-256 verification during the current invocation.
-#' @export
+#' @keywords internal
+#' @noRd
 # shift_download_reanalysis {{{
 shift_download_reanalysis <- function(
     plan,

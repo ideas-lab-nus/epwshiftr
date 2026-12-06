@@ -313,6 +313,22 @@ availability__collect <- function(request, store, ui) {
 }
 # }}}
 
+# Resolve one or more public index-node names/URLs to unique normalized endpoints.
+# availability__index_nodes {{{
+availability__index_nodes <- function(index_nodes) {
+    if (is.null(index_nodes)) {
+        return(availability__index_node(NULL))
+    }
+    checkmate::assert_character(
+        index_nodes,
+        any.missing = FALSE,
+        min.len = 1L,
+        min.chars = 1L
+    )
+    unique(vapply(index_nodes, availability__index_node, character(1L)))
+}
+# }}}
+
 # Resolve a public index-node name or URL to the endpoint used by EsgQuery.
 # availability__index_node {{{
 availability__index_node <- function(index_node) {
@@ -392,13 +408,13 @@ availability__method_summary <- function(evaluated, index_node) {
 #' ESGF treats multiple variables as OR alternatives; required AND combinations
 #' are evaluated locally with `data.table`.
 #'
-#' @param variables CMIP6 variable IDs that must all be present. Supply these,
-#'   `methods`, or `transform`.
+#' @param variables CMIP6 variable IDs that must all be present. Supply either
+#'   `variables` or `transform`, not both.
 #' @param scenarios Future CMIP6 experiment IDs.
 #' @param include_historical For variable queries, require the same variables
 #'   for the `"historical"` experiment. For method queries, historical inputs
 #'   come from the method contract; leave this argument unspecified.
-#' @param source Optional CMIP6 source/model IDs. `NULL` discovers all models.
+#' @param model Optional CMIP6 source/model IDs. `NULL` discovers all models.
 #' @param member Optional CMIP6 variant labels. `NULL` discovers all members.
 #' @param grid Optional single CMIP6 grid label.
 #' @param frequency For variable queries, a scalar frequency or named vector
@@ -409,21 +425,21 @@ availability__method_summary <- function(evaluated, index_node) {
 #'   at the frequencies declared by their contracts; leave this unspecified.
 #' @param activity Future CMIP6 activity ID.
 #' @param historical_activity Historical CMIP6 activity ID.
-#' @param index_node ESGF index-node name or URL. `NULL` uses DKRZ;
-#'   `"ORNL"` and `"LLNL"` use the ORNL ESGF 1.5 Bridge endpoint.
+#' @param index_nodes One or more ESGF index-node names or URLs tried in order
+#'   on failover. `NULL` uses DKRZ; `"ORNL"` and `"LLNL"` use the ORNL ESGF 1.5
+#'   Bridge endpoint.
 #' @param data_node Optional ESGF data-node filter.
 #' @param filters Additional named ESGF filters. Core availability arguments
 #'   take precedence when names overlap.
-#' @param store Optional [EsgStore] or store path forwarded to [shift_datasets()].
-#' @param ui Optional shift UI configuration forwarded to [shift_datasets()].
-#' @param methods Unique weather-method keys, such as `c("qdm", "sobie_curry")`.
-#'   Ambiguous keys require an explicit `transform`.
-#' @param transform One `WeatherTransformSpec` or a list of them, created by
-#'   [monthly_transform()], [daily_transform()], or [hourly_transform()]. Use
-#'   this to specify method options, such as the variables adjusted by morphing.
-#' @param common For method queries, a logical flag. `FALSE` (default)
-#'   selects candidates separately for each method; `TRUE` requires eligibility
-#'   for every selected method.
+#' @param store Optional [esg_store()] or store path used for query caching.
+#' @param ui Shift UI configuration from [shift_ui()].
+#' @param transform One `WeatherTransformSpec`, a list of them (created by
+#'   [monthly_transform()], [daily_transform()], or [hourly_transform()]), or a
+#'   character vector of unambiguous method keys such as
+#'   `c("qdm", "sobie_curry")`. Mutually exclusive with `variables`.
+#' @param common For method queries, a logical flag. `TRUE` (default, matching
+#'   [shift_cmip6()]) requires eligibility for every selected method; `FALSE`
+#'   selects candidates separately for each method.
 #' @param include_optional_historical For method queries, include historical
 #'   model inputs that the method declares optional. Mandatory inputs are always
 #'   required regardless of this flag.
@@ -454,7 +470,7 @@ availability__method_summary <- function(evaluated, index_node) {
 #' @examples
 #' \dontrun{
 #' models <- shift_cmip6_avail(
-#'     methods = c("qdm", "sobie_curry"),
+#'     transform = c("qdm", "sobie_curry"),
 #'     scenarios = c("ssp245", "ssp585")
 #' )
 #' models[selected == TRUE]
@@ -471,40 +487,38 @@ shift_cmip6_avail <- function(
     variables = NULL,
     scenarios = c("ssp245", "ssp585"),
     include_historical = TRUE,
-    source = NULL,
+    model = NULL,
     member = NULL,
     grid = NULL,
     frequency = "day",
     table = NULL,
     activity = "ScenarioMIP",
     historical_activity = "CMIP",
-    index_node = NULL,
+    index_nodes = NULL,
     data_node = NULL,
     filters = list(),
     store = NULL,
-    ui = NULL,
-    methods = NULL,
+    ui = shift_ui(),
     transform = NULL,
-    common = FALSE,
+    common = TRUE,
     include_optional_historical = FALSE
 ) {
     availability__run(
         variables = variables,
         scenarios = scenarios,
         include_historical = include_historical,
-        source = source,
+        model = model,
         member = member,
         grid = grid,
         frequency = frequency,
         table = table,
         activity = activity,
         historical_activity = historical_activity,
-        index_node = index_node,
+        index_nodes = index_nodes,
         data_node = data_node,
         filters = filters,
         store = store,
         ui = ui,
-        methods = methods,
         transform = transform,
         common = common,
         include_optional_historical = include_optional_historical,
@@ -526,21 +540,20 @@ availability__run <- function(
     variables = NULL,
     scenarios = c("ssp245", "ssp585"),
     include_historical = TRUE,
-    source = NULL,
+    model = NULL,
     member = NULL,
     grid = NULL,
     frequency = "day",
     table = NULL,
     activity = "ScenarioMIP",
     historical_activity = "CMIP",
-    index_node = NULL,
+    index_nodes = NULL,
     data_node = NULL,
     filters = list(),
     store = NULL,
-    ui = NULL,
-    methods = NULL,
+    ui = shift_ui(),
     transform = NULL,
-    common = FALSE,
+    common = TRUE,
     include_optional_historical = FALSE,
     catalog_reader = NULL,
     frequency_supplied = FALSE,
@@ -556,7 +569,7 @@ availability__run <- function(
         unique = TRUE
     )
     checkmate::assert_character(
-        source,
+        model,
         any.missing = FALSE,
         min.len = 1L,
         unique = TRUE,
@@ -572,15 +585,14 @@ availability__run <- function(
     checkmate::assert_string(grid, min.chars = 1L, null.ok = TRUE)
     checkmate::assert_string(activity, min.chars = 1L)
     checkmate::assert_string(historical_activity, min.chars = 1L)
-    checkmate::assert_string(index_node, min.chars = 1L, null.ok = TRUE)
     checkmate::assert_string(data_node, min.chars = 1L, null.ok = TRUE)
     checkmate::assert_list(filters, names = "unique")
-    index_node <- availability__index_node(index_node)
-    method_query <- !is.null(methods) || !is.null(transform)
+    nodes <- availability__index_nodes(index_nodes)
+    method_query <- !is.null(transform)
     if (method_query) {
         if (!is.null(variables)) {
             cli::cli_abort(
-                "Supply `variables`, `methods`, or `transform`, not a mixture."
+                "Supply either `variables` or `transform`, not both."
             )
         }
         if (
@@ -599,7 +611,7 @@ availability__run <- function(
         }
         checkmate::assert_flag(common)
         checkmate::assert_flag(include_optional_historical)
-        transforms <- shift_batch__transforms(methods, transform)
+        transforms <- shift_batch__transforms(transform = transform)
         historical <- vapply(
             transforms,
             function(value) {
@@ -623,12 +635,12 @@ availability__run <- function(
         )))
         experiments <- sort(unique(requirements$pairs$experiment_id))
         tables <- NULL
-        source <- sort(source)
+        model <- sort(model)
         member <- sort(member)
     } else {
         if (common_supplied || include_optional_historical_supplied) {
             cli::cli_abort(
-                "`common` and `include_optional_historical` require `methods` or `transform`."
+                "`common` and `include_optional_historical` require `transform`."
             )
         }
         checkmate::assert_character(
@@ -667,27 +679,75 @@ availability__run <- function(
             data_node = data_node
         )
     )
-    request <- shift_request(
-        provider = "esgf",
-        project = "CMIP6",
-        source = source,
-        experiment = experiments,
-        variant = member,
-        variables = query_variables,
-        frequency = query_frequencies,
-        filters = query_filters,
-        options = list(index_node = index_node)
-    )
-    datasets <- eligibility__read_datasets(
-        request,
-        store = store,
-        ui = ui,
-        catalog_reader = catalog_reader
-    )
+    datasets <- NULL
+    selected_node <- nodes[[1L]]
+    if (length(nodes) == 1L) {
+        request <- shift_request(
+            provider = "esgf",
+            project = "CMIP6",
+            model = model,
+            scenarios = experiments,
+            member = member,
+            variables = query_variables,
+            frequency = query_frequencies,
+            filters = query_filters,
+            options = list(index_node = selected_node)
+        )
+        datasets <- eligibility__read_datasets(
+            request,
+            store = store,
+            ui = ui,
+            catalog_reader = catalog_reader
+        )
+    } else {
+        node_errors <- character(length(nodes))
+        n_errors <- 0L
+        for (i in seq_along(nodes)) {
+            node <- nodes[[i]]
+            request <- shift_request(
+                provider = "esgf",
+                project = "CMIP6",
+                model = model,
+                scenarios = experiments,
+                member = member,
+                variables = query_variables,
+                frequency = query_frequencies,
+                filters = query_filters,
+                options = list(index_node = node)
+            )
+            attempt <- tryCatch(
+                eligibility__read_datasets(
+                    request,
+                    store = store,
+                    ui = ui,
+                    catalog_reader = catalog_reader
+                ),
+                error = identity
+            )
+            if (!inherits(attempt, "error")) {
+                datasets <- attempt
+                selected_node <- node
+                break
+            }
+            n_errors <- n_errors + 1L
+            node_errors[[n_errors]] <- sprintf(
+                "%s: %s",
+                node,
+                conditionMessage(attempt)
+            )
+        }
+        if (is.null(datasets)) {
+            node_errors <- node_errors[seq_len(n_errors)]
+            cli::cli_abort(c(
+                "All ESGF index nodes failed while checking CMIP6 availability.",
+                stats::setNames(node_errors, rep("x", length(node_errors)))
+            ))
+        }
+    }
     if (method_query) {
         catalog <- eligibility__catalog(datasets)
-        if (!is.null(source)) {
-            catalog <- catalog[source_id %in% source]
+        if (!is.null(model)) {
+            catalog <- catalog[source_id %in% model]
         }
         if (!is.null(member)) {
             catalog <- catalog[variant_label %in% member]
@@ -700,7 +760,7 @@ availability__run <- function(
             scenarios,
             common
         )
-        return(availability__method_summary(evaluated, index_node))
+        return(availability__method_summary(evaluated, selected_node))
     }
     availability__summarize(
         datasets,
@@ -708,7 +768,7 @@ availability__run <- function(
         variables = variables,
         frequency = frequencies,
         table = table,
-        index_node = index_node
+        index_node = selected_node
     )
 }
 # }}}

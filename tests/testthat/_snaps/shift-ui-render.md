@@ -23,6 +23,8 @@
       * Remote refresh: FALSE
       * Extraction: nearest
       * Output layout: nested
+      * Dry run: FALSE
+      * Background: FALSE
       == Shift UI ============================================================
       * Progress: auto
       * Detail: normal
@@ -99,6 +101,8 @@
       * Remote refresh: FALSE
       * Extraction: nearest
       * Output layout: nested
+      * Dry run: FALSE
+      * Background: FALSE
       == Shift UI ========================================================================================
       * Progress: auto
       * Detail: normal
@@ -142,8 +146,6 @@
       * ID: SIN
       * Label: Singapore
       * Coordinates: 103.980000, 1.370000
-      -- Workflow ----------------------------------------------------------------------------------------
-      * Status: new
 
 # Shift plan and stage printers use bounded semantic previews
 

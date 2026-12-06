@@ -118,7 +118,8 @@ The first example uses the task-oriented API. The staged walkthrough that
 follows exposes the lower-level `shift_*()` facade for inspection and teaching.
 When a step touches a lower-level engine, this article links to the companion article for that layer:
 [ESGF query results](esgf-query-results.html), [ESG dictionaries](esg-dictionaries.html),
-[ESG stores](esg-store.html), [Downloader](downloader.html), [EpwMorpher](epw-morpher.html),
+[ESG stores](esg-store.html), [Run Persistent Downloads](downloader.html),
+[Inspect Future-Weather Transformations](epw-morpher.html),
 [CLI operations](cli-esgf-store.html), and [ESGF troubleshooting](esgf-troubleshooting.html).
 
 Use a temporary store for this article run. For a real project, replace this
@@ -166,34 +167,40 @@ run <- shift_epw_future(
         member = "r1i1p1f1"
     ),
     periods = list(`2050` = 2041:2060, `2080` = 2071:2090),
-    methods = c("original_morphing", "bws_btws", "isimip3basd"),
+    transform = list(
+        monthly_transform("original_morphing"),
+        monthly_transform("bws_btws"),
+        daily_transform("isimip3basd")
+    ),
+    reference = shift_reference(1995:2014),
     calibration = shift_era5(years = 1995:2014),
     dir = file.path(workflow_root, "future-epw")
 )
 
 shift_status(run)
 shift_outputs(run)
-shift_diagnostics(run)
+shift_inspect(run, "diagnostics")
 ```
 
 `bws_btws` is the complete Eames method: BTWS reconstructs hourly temperature,
 while BWS transforms bounded global solar radiation and total sky cover. ERA5
-is used only by ISIMIP3BASD in this selection because that method declares an
-`observed_reference` role. Each method/model child remains independently
-resumable. Output and diagnostic tables include method, model, member, and grid
-columns for downstream analysis. `shift_summary()` groups output counts and
-optional local weather statistics by scientific identity; it does not rank methods.
+is used only by ISIMIP3BASD in this selection because that method declares a
+calibration (`observed_reference`) role. Each method/model child remains
+independently resumable. Output and diagnostic tables include method, model,
+member, and grid columns for downstream analysis. `shift_summary()` groups
+output counts and optional local weather statistics by scientific identity; it
+does not rank methods.
 
-For method/model batches, inspect `shift_history(store = store_dir(), type = "batch")`
+For method/model batches, inspect `shift_history(store = esg_store_dir(), type = "batch")`
 (or `run@ids$batch_id`) to reopen the result in a later R session using the same store:
 
 
 ``` r
-batch <- shift_batch_get(batch_id, store = store_dir())
+batch <- shift_get(batch_id, store = esg_store_dir())
 shift_watch(batch)
 shift_outputs(batch)
-shift_diagnostics(batch)
-shift_history(store = store_dir(), type = "batch")
+shift_inspect(batch, "diagnostics")
+shift_history(store = esg_store_dir(), type = "batch")
 shift_summary(batch, weather = TRUE)
 ```
 
@@ -303,13 +310,13 @@ run <- shift_epw_future(
     ),
     periods = list(`2060s` = 2055:2065),
     transform = monthly_transform("original_morphing"),
-    reference = historical_reference(1995:2014),
+    reference = shift_reference(1995:2014),
     dir = file.path(workflow_root, "future-epw")
 )
 
 shift_status(run)
 shift_outputs(run)
-shift_missing(run)
+shift_inspect(run, "missing")
 ```
 
 Use `weather_transforms()` to inspect the available methods, their source
@@ -340,12 +347,13 @@ climate <- shift_cmip6(
 )
 ```
 
-See [Inspect EPW Morphing](epw-morpher.html) for the complete transform and
-execution contracts.
+See [Inspect Future-Weather Transformations](epw-morpher.html) for the complete
+transform and execution contracts.
 
-Use the same call with `dry_run = TRUE` to obtain a `ShiftBatch`, inspect it with
-`shift_explain()`, and execute it later with `shift_run()`. The persisted batch ID
-supports `shift_status()`, `shift_resume()`, and the corresponding CLI commands.
+Use the same call with `control = shift_control(dry_run = TRUE)` to obtain a
+`ShiftBatch`, inspect it with `shift_inspect(plan, "explain")`, and execute it
+later with `shift_run()`. The persisted batch ID supports `shift_status()`,
+`shift_resume()`, and the corresponding CLI commands.
 
 ## Inspect Shift Objects
 
@@ -368,9 +376,9 @@ plan <- shift_epw_future(
     climate = climate,
     periods = list(`2060s` = 2055:2065),
     transform = transform,
-    reference = historical_reference(1995:2014),
+    reference = shift_reference(1995:2014),
     dir = file.path(workflow_root, "future-epw"),
-    dry_run = TRUE
+    control = shift_control(dry_run = TRUE)
 )
 
 print(climate)
@@ -445,7 +453,7 @@ run <- shift_epw_future(
     climate = shift_cmip6("BCC-CSM2-MR", c("ssp126", "ssp585")),
     periods = list(`2060s` = 2055:2065),
     transform = monthly_transform("original_morphing"),
-    reference = historical_reference(1995:2014),
+    reference = shift_reference(1995:2014),
     dir = file.path(workflow_root, "future-epw"),
     ui = shift_ui(progress = "log", detail = "detail", heartbeat = 10)
 )
@@ -463,14 +471,14 @@ run <- shift_epw_future(
     climate = shift_cmip6("BCC-CSM2-MR", c("ssp126", "ssp585")),
     periods = list(`2060s` = 2055:2065),
     transform = monthly_transform("original_morphing"),
-    reference = historical_reference(1995:2014),
+    reference = shift_reference(1995:2014),
     dir = file.path(workflow_root, "future-epw"),
-    background = TRUE
+    control = shift_control(background = TRUE)
 )
 
 shift_status(run)
 shift_watch(run)
-shift_logs(run, tail = 50)
+shift_inspect(run, "logs", tail = 50)
 
 # Request cancellation at the next workflow boundary:
 shift_cancel(run)
@@ -571,14 +579,14 @@ validation in [ESG dictionaries](esg-dictionaries.html).
 ``` r
 request <- shift_request(
     project = "CMIP6",
+    model = "MPI-ESM1-2-LR",
+    scenarios = "ssp585",
+    member = "r1i1p1f1",
+    frequency = "mon",
+    variables = variables,
     time = 2060L,
     filters = list(
         activity_id = "ScenarioMIP",
-        source_id = "MPI-ESM1-2-LR",
-        experiment_id = "ssp585",
-        variant_label = "r1i1p1f1",
-        frequency = "mon",
-        variable_id = variables,
         data_node = "esgf.ceda.ac.uk",
         table_id = "Amon"
     ),
@@ -609,14 +617,14 @@ request
 
 reference_request <- shift_request(
     project = "CMIP6",
+    model = "MPI-ESM1-2-LR",
+    scenarios = "historical",
+    member = "r1i1p1f1",
+    frequency = "mon",
+    variables = variables,
     time = 1995L,
     filters = list(
         activity_id = "CMIP",
-        source_id = "MPI-ESM1-2-LR",
-        experiment_id = "historical",
-        variant_label = "r1i1p1f1",
-        frequency = "mon",
-        variable_id = variables,
         data_node = "esgf.ceda.ac.uk",
         table_id = "Amon"
     ),
@@ -657,15 +665,13 @@ session object to create or pass.
 <div class="shift-flow" role="img" aria-label="Future EPW workflow from request to EPW outputs">
 <div class="shift-node"><strong>shift_request()</strong><span>Describe ESGF data</span><code>ShiftRequest</code></div>
   <div class="shift-arrow">&rarr;</div>
-<div class="shift-node"><strong>shift_datasets()</strong><span>Inspect Dataset matches</span><code>EsgResultDataset</code></div>
-  <div class="shift-arrow">&rarr;</div>
 <div class="shift-node"><strong>shift_collect()</strong><span>Collect concrete File records</span><code>ShiftFiles</code></div>
   <div class="shift-arrow">&rarr;</div>
 <div class="shift-node"><strong>shift_extract()</strong><span>OPeNDAP-first extraction to store Parquet</span><code>ShiftClimate</code></div>
   <div class="shift-arrow">&rarr;</div>
 <div class="shift-node"><strong>shift_morph()</strong><span>Hourly future weather Parquet</span><code>ShiftMorphed</code></div>
   <div class="shift-arrow">&rarr;</div>
-<div class="shift-node"><strong>shift_epw_write()</strong><span>Write EnergyPlus Weather files</span><code>ShiftOutputs</code></div>
+<div class="shift-node"><strong>shift_write()</strong><span>Write EnergyPlus Weather files</span><code>ShiftOutputs</code></div>
 </div>
 
 <div class="shift-side-note">
@@ -680,15 +686,9 @@ source-file cache.
 
 ## Inspect Dataset Matches
 
-Before collecting File records, inspect the Dataset matches. If this table is
-broader or narrower than intended, change the request filters before continuing.
-`shift_datasets()` runs the Dataset-level ESGF search described by
-`shift_request()`. The returned `EsgResultDataset` object is not the data to
-download yet; it is the list of Dataset records that will later be expanded into
-File records. This standalone query uses the same dashboard, persisted run, and
-query heartbeat reporting as the other `shift_*()` tasks. Use
-`ui = shift_ui(...)` to control its presentation; low-level `EsgQuery$collect()`
-continues to expose its native `progress` control.
+Before collecting File records, you can optionally inspect Dataset-level matches
+directly with `esg_query()`. If the match table is broader or narrower than
+intended, tighten the request filters before running `shift_collect()`.
 
 For a deeper look at Dataset, File, and Aggregation results, see
 [ESGF query results](esgf-query-results.html).
@@ -699,10 +699,17 @@ vignettes deterministic and avoids turning documentation builds into remote
 network jobs. Run them interactively to reproduce the workflow.
 
 
-
-
 ``` r
-datasets <- shift_datasets(request)
+datasets <- esg_query("https://esgf-data.dkrz.de")$
+    activity_id("ScenarioMIP")$
+    source_id("MPI-ESM1-2-LR")$
+    experiment_id("ssp585")$
+    variant_label("r1i1p1f1")$
+    frequency("mon")$
+    variable_id(variables)$
+    data_node("esgf.ceda.ac.uk")$
+    params(table_id = "Amon")$
+    collect(type = "Dataset")
 datasets
 ```
 
@@ -751,8 +758,8 @@ selected_datasets$to_data_table(fields = c(
 
 For a lower-level workflow, you can collect File records from that subset
 directly. The staged `shift_collect()` call below performs the same
-Dataset-to-File expansion for the original request and stores the result in an
-`EsgStore`, so the main workflow continues with `shift_collect()`.
+Dataset-to-File expansion for the original request and stores the result in a
+local store (`esg_store()`), so the main workflow continues with `shift_collect()`.
 
 ```r
 selected_files <- selected_datasets$collect(
@@ -793,13 +800,13 @@ reference_files <- shift_collect(
 reference_files
 ```
 
-Use `shift_files()` when you want to inspect the underlying `EsgResultFile`
-object that was saved into the store. Printing it gives the same high-level
-summary as a direct ESGF File query result.
+Use `shift_inspect(files, "files")` when you want to inspect the underlying
+File result object that was saved into the store. Printing it gives the same
+high-level summary as a direct ESGF File query result.
 
 
 ``` r
-file_result <- shift_files(files)
+file_result <- shift_inspect(files, "files")
 file_result
 ```
 
@@ -858,7 +865,7 @@ chunk below, inspect the result with `shift_status(downloads)`,
 `shift_check(downloads)`, and `data.table::as.data.table(downloads)`.
 
 For persistent sessions, background jobs, daemon mode, retries, and node
-history, see [Downloader](downloader.html). For the same operations from a
+history, see [Run Persistent Downloads](downloader.html). For the same operations from a
 terminal, see [CLI operations](cli-esgf-store.html).
 
 ```r
@@ -884,19 +891,20 @@ site-level climate stage. Its class is `ShiftClimate`, because that stage is the
 climate data that `shift_morph()` will summarise and compare with the baseline
 EPW.
 
-`epw_morph_periods()` maps user-facing period labels to one or more years. The
-name, such as `2060s`, becomes the period label in summaries, morphing cases,
-and output paths. The numeric value is the year or years used to calculate that
-period. This article uses one year so the remote extraction stays small:
+`periods` is a named list mapping user-facing period labels to one or more
+years. The name, such as `2060s`, becomes the period label in summaries,
+morphing cases, and output paths. The numeric value is the year or years used to
+calculate that period. This article uses one year so the remote extraction stays
+small:
 
 ```r
-epw_morph_periods(`2060s` = 2060L)
+list(`2060s` = 2060L)
 ```
 
 A wider period is also valid, for example:
 
 ```r
-epw_morph_periods(`2060s` = 2055:2064)
+list(`2060s` = 2055:2064)
 ```
 
 The collected files must cover every year used by the period.
@@ -905,18 +913,18 @@ The collected files must cover every year used by the period.
 HTTP file downloads when remote OPeNDAP access is unavailable. Use `"error"`
 when you want remote access failures to stop the extraction instead.
 
-Extraction is recorded in the local `EsgStore`; see [ESG stores](esg-store.html)
-for the lower-level API. If OPeNDAP, data-node, or coverage problems appear,
-see [ESGF troubleshooting](esgf-troubleshooting.html).
+Extraction is recorded in the local store (`esg_store()`); see
+[ESG stores](esg-store.html) for the lower-level API. If OPeNDAP, data-node, or
+coverage problems appear, see [ESGF troubleshooting](esgf-troubleshooting.html).
 
 
 ``` r
-periods <- epw_morph_periods(`2060s` = 2060L)
-reference_periods <- epw_morph_periods(reference = 1995L)
+periods <- list(`2060s` = 2060L)
+reference_periods <- list(reference = 1995L)
 
 extracted <- shift_extract(
     files,
-    site = site,
+    sites = site,
     periods = periods,
     variables = variables,
     fallback = "auto"
@@ -926,7 +934,7 @@ extracted
 
 reference <- shift_extract(
     reference_files,
-    site = site,
+    sites = site,
     periods = reference_periods,
     variables = variables,
     fallback = "auto"
@@ -935,12 +943,13 @@ reference <- shift_extract(
 reference
 ```
 
-`shift_coverage()` checks whether every requested variable has extracted rows
-for the selected site and period. This is the main sanity check before morphing.
+`shift_inspect(extracted, "coverage")` checks whether every requested variable
+has extracted rows for the selected site and period. This is the main sanity
+check before morphing.
 
 
 ``` r
-coverage <- shift_coverage(extracted)
+coverage <- shift_inspect(extracted, "coverage")
 coverage[, .(variable_id, complete, status, output_rows, output_file_count)]
 ```
 
@@ -970,14 +979,14 @@ baseline EPW, creates morphing factors, and writes morphed hourly results back
 to the store. With `strict = TRUE`, missing required variables or incomplete
 coverage are blocking errors instead of warnings.
 
-`shift_morph()` wraps the lower-level `EpwMorpher` planning and execution API.
-See [EpwMorpher](epw-morpher.html) when you need to inspect monthly summaries,
-factor diagnostics, case grouping, or transform input contracts.
+`shift_morph()` runs the store-native planning and transformation engine. See
+[Inspect Future-Weather Transformations](epw-morpher.html) for transform input
+contracts, execution roles, and morphing diagnostics.
 
 Matching historical CMIP6 data are required so original morphing can compute
 future-versus-historical change factors. Pass either an extracted historical
 `ShiftClimate` stage or an explicit reference spec such as
-`historical_reference(1995:2014)`. The same transform can be reused across
+`shift_reference(1995:2014)`. The same transform can be reused across
 sites, models, scenarios, and periods.
 
 ```r
@@ -1028,16 +1037,16 @@ morphed_data
 
 ## Write EPW Files
 
-`shift_epw_write()` writes EnergyPlus Weather files from the morphed hourly results.
+`shift_write()` writes EnergyPlus Weather files from the morphed hourly results.
 It returns a `ShiftOutputs` stage. The first chunk assigns the result while
 hiding verbose writer output; the second prints the stage object.
 
-For the lower-level write path and output registry, see
-[EpwMorpher](epw-morpher.html).
+For the transform contracts and output details, see
+[Inspect Future-Weather Transformations](epw-morpher.html).
 
 
 ``` r
-epws <- shift_epw_write(morphed)
+epws <- shift_write(morphed)
 ```
 
 
@@ -1045,7 +1054,7 @@ epws <- shift_epw_write(morphed)
 epws
 ```
 
-`shift_outputs()` lists the EPW files written by `shift_epw_write()`. These are the
+`shift_outputs()` lists the EPW files written by `shift_write()`. These are the
 files you can pass directly to EnergyPlus.
 
 
@@ -1108,9 +1117,9 @@ data.table::data.table(
 ```
 
 Stage status and run status answer different questions. `shift_status(epws)`
-reports that the EPW artifact is `written`; `shift_status(shift_run_get(epws))`
+reports that the EPW artifact is `written`; `shift_status(shift_get(epws))`
 is `waiting` because a store-local EPW can still be exported. Calling
-`shift_epw_write(epws, dir = dir)` (or piping `shift_run_get(epws) |> shift_epw_write(dir = dir)`)
+`shift_write(epws, dir = dir)` (or piping `shift_get(epws) |> shift_write(dir = dir)`)
 exports the written EPW files and completes the run.
 
 ## Read Diagnostics When Something Looks Wrong
@@ -1125,7 +1134,7 @@ For common causes and the first place to look for each class of failure, see
 
 
 ``` r
-shift_diagnostics(epws)
+shift_inspect(epws, "diagnostics")
 ```
 
 ## Confirm Extraction Coverage
@@ -1142,7 +1151,7 @@ collects those checks in one place.
 
 
 ``` r
-coverage <- shift_coverage(epws)
+coverage <- shift_inspect(epws, "coverage")
 coverage[, .(variable_id, complete, status, output_rows, output_file_count)]
 ```
 
@@ -1168,8 +1177,8 @@ outputs[, .(
 ## Advanced: Manifest IDs
 
 Ordinary workflows do not need manifest IDs. They are kept available for advanced
-users who want to inspect the lower-level `EsgStore`, `EpwMorpher`, or manifest
-tables directly.
+users who want to inspect the local store (`esg_store()`) or manifest tables
+directly.
 
 
 ``` r

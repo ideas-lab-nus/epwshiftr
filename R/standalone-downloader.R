@@ -1104,7 +1104,7 @@ downloader__config_validate <- function(config, name = "downloader config") {
             "retries",
             "timeout",
             "cleanup",
-            "n_workers"
+            "workers"
         ),
         .var.name = name
     )
@@ -1126,7 +1126,7 @@ downloader__config_validate <- function(config, name = "downloader config") {
             .var.name = paste0(name, "$", field)
         )
     }
-    checkmate::assert_count(config$n_workers, positive = FALSE)
+    checkmate::assert_count(config$workers, positive = FALSE)
     checkmate::assert_flag(config$cleanup)
     if ("ssl_verifypeer" %in% names(config)) {
         checkmate::assert_flag(config$ssl_verifypeer)
@@ -1298,7 +1298,7 @@ downloader__config_flatten <- function(config) {
         ),
         useragent = downloader__one_chr(config$useragent),
         cleanup = isTRUE(config$cleanup),
-        n_workers = as.integer(config$n_workers),
+        workers = as.integer(config$workers),
         node_cooldown_after_failures = as.integer(
             config$node_policy$cooldown_after_failures
         ),
@@ -1378,9 +1378,12 @@ downloader__config_unflatten <- function(row, manifest = NULL) {
     if (is.null(cleanup)) {
         cleanup <- TRUE
     }
-    n_workers <- downloader__config_null_if_na(row$n_workers, "integer")
-    if (is.null(n_workers)) {
-        n_workers <- 4L
+    workers <- downloader__config_null_if_na(row$workers, "integer")
+    if (is.null(workers) && "n_workers" %in% names(row)) {
+        workers <- downloader__config_null_if_na(row$n_workers, "integer")
+    }
+    if (is.null(workers)) {
+        workers <- 4L
     }
     config <- list(
         schema_version = schema_version,
@@ -1397,7 +1400,7 @@ downloader__config_unflatten <- function(row, manifest = NULL) {
         ),
         useragent = downloader__config_null_if_na(row$useragent, "character"),
         cleanup = cleanup,
-        n_workers = n_workers,
+        workers = workers,
         node_policy = list(
             cooldown_after_failures = downloader__config_null_if_na(
                 row$node_cooldown_after_failures,
@@ -4259,7 +4262,7 @@ downloader_manifest__schema_ddls <- function() {
             dest VARCHAR, temp VARCHAR, retries INTEGER, timeout INTEGER,
             ssl_verifypeer BOOLEAN, proxy VARCHAR,
             connect_timeout INTEGER, useragent VARCHAR,
-            cleanup BOOLEAN, n_workers INTEGER,
+            cleanup BOOLEAN, workers INTEGER,
             node_cooldown_after_failures INTEGER, node_cooldown_seconds INTEGER,
             node_history_ttl_seconds INTEGER, node_min_attempts INTEGER,
             transfer_chunk_size DOUBLE, transfer_bandwidth_limit DOUBLE,
@@ -4369,7 +4372,7 @@ downloader_manifest__schema_additions <- function() {
             "connect_timeout INTEGER",
             "useragent VARCHAR",
             "cleanup BOOLEAN",
-            "n_workers INTEGER",
+            "workers INTEGER",
             "node_cooldown_after_failures INTEGER",
             "node_cooldown_seconds INTEGER",
             "node_history_ttl_seconds INTEGER",
@@ -5652,7 +5655,7 @@ downloader_config__merge_manifest <- function(
         "connect_timeout",
         "useragent",
         "cleanup",
-        "n_workers"
+        "workers"
     )
     for (nm in scalar_fields) {
         if (!isTRUE(supplied[[nm]])) {
@@ -5700,7 +5703,7 @@ downloader_config__validate_and_normalize <- function(values) {
     useragent <- downloader__null_if_empty(values$useragent)
     checkmate::assert_string(useragent, null.ok = TRUE)
     checkmate::assert_flag(values$cleanup)
-    checkmate::assert_count(values$n_workers, positive = FALSE)
+    checkmate::assert_count(values$workers, positive = FALSE)
 
     dest <- normalizePath(dest, mustWork = TRUE, winslash = "/")
     temp <- if (is.null(values$temp)) {
@@ -5727,7 +5730,7 @@ downloader_config__validate_and_normalize <- function(values) {
         connect_timeout = values$connect_timeout,
         useragent = useragent,
         cleanup = values$cleanup,
-        n_workers = values$n_workers,
+        workers = values$workers,
         node_policy = downloader__node_policy_defaults(values$node_policy),
         transfer_policy = downloader__transfer_policy_defaults(
             values$transfer_policy
@@ -5758,7 +5761,7 @@ downloader_config__payload <- function(priv) {
         },
         useragent = priv$useragent,
         cleanup = isTRUE(priv$cleanup),
-        n_workers = as.integer(priv$worker_count),
+        workers = as.integer(priv$worker_count),
         node_policy = priv$node_policy_config,
         transfer_policy = priv$transfer_policy_config,
         resource_policy = priv$resource_policy_config
@@ -8153,7 +8156,7 @@ downloader_transfer__launch_async <- function(
                 cleanup = downloader_params$cleanup,
                 transfer_policy = downloader_params$transfer_policy,
                 resource_policy = downloader_params$resource_policy,
-                n_workers = 0L
+                workers = 0L
             )
 
             dl$download(
@@ -8775,7 +8778,7 @@ downloader_jobs__run_daemon_loop <- function(priv, daemon_id) {
 #'
 #' @author Hongyuan Jia
 #' @name Downloader
-#' @export
+#' @keywords internal
 # Downloader {{{
 Downloader <- R6::R6Class(
     "Downloader",
@@ -8813,7 +8816,7 @@ Downloader <- R6::R6Class(
         #' @param cleanup A logical value specifying whether to automatically clean up failed temporary
         #'        files. Default: `TRUE`.
         #'
-        #' @param n_workers A non-negative integer specifying the number of parallel workers
+        #' @param workers A non-negative integer specifying the number of parallel workers
         #'        for async downloads. If `0`, async downloads will fallback to synchronous mode.
         #'        Default: `4L`.
         #'
@@ -8847,7 +8850,7 @@ Downloader <- R6::R6Class(
         #' dl <- Downloader$new(
         #'     dest = "~/data",
         #'     temp = "~/data/.tmp",
-        #'     n_workers = 8
+        #'     workers = 8
         #' )
         #' }
         # initialize {{{
@@ -8861,7 +8864,7 @@ Downloader <- R6::R6Class(
             connect_timeout = NULL,
             useragent = NULL,
             cleanup = TRUE,
-            n_workers = 4L,
+            workers = 4L,
             node_policy = NULL,
             transfer_policy = NULL,
             resource_policy = NULL,
@@ -8878,7 +8881,7 @@ Downloader <- R6::R6Class(
                 connect_timeout = connect_timeout,
                 useragent = useragent,
                 cleanup = cleanup,
-                n_workers = n_workers,
+                workers = workers,
                 node_policy = node_policy,
                 transfer_policy = transfer_policy,
                 resource_policy = resource_policy
@@ -8906,7 +8909,7 @@ Downloader <- R6::R6Class(
                     connect_timeout = !missing(connect_timeout),
                     useragent = !missing(useragent),
                     cleanup = !missing(cleanup),
-                    n_workers = !missing(n_workers),
+                    workers = !missing(workers),
                     node_policy = !missing(node_policy),
                     transfer_policy = !missing(transfer_policy),
                     resource_policy = !missing(resource_policy)
@@ -8928,7 +8931,7 @@ Downloader <- R6::R6Class(
             private$connect_timeout <- cfg$connect_timeout
             private$useragent <- cfg$useragent
             private$cleanup <- cfg$cleanup
-            private$worker_count <- cfg$n_workers
+            private$worker_count <- cfg$workers
             private$node_policy_config <- cfg$node_policy
             private$transfer_policy_config <- cfg$transfer_policy
             private$resource_policy_config <- cfg$resource_policy
@@ -9023,7 +9026,7 @@ Downloader <- R6::R6Class(
             if (!block) {
                 if (private$worker_count == 0L) {
                     cli::cli_alert_warning(
-                        "Async download not available (n_workers = 0). Running synchronously."
+                        "Async download not available (workers = 0). Running synchronously."
                     )
                 } else {
                     return(private$download_async(
@@ -10227,10 +10230,10 @@ Downloader <- R6::R6Class(
             private$resource_policy_config
         },
         # }}}
-        # n_workers
-        #' @field n_workers Number of parallel workers
-        # n_workers {{{
-        n_workers = function() {
+        # workers
+        #' @field workers Number of parallel workers
+        # workers {{{
+        workers = function() {
             private$worker_count
         },
         # }}}

@@ -4,7 +4,7 @@ NULL
 # Store-native EPW morpher
 #' Create an EPW morpher
 #'
-#' @param store An [EsgStore] object.
+#' @param store An `EsgStore` object.
 #' @param epw Baseline EPW path, internal `EpwFile`, or an external object
 #'   inheriting from `"Epw"`.
 #' @param site_id Optional site identifier.
@@ -12,8 +12,8 @@ NULL
 #'   [monthly_transform()], [daily_transform()], or [hourly_transform()].
 #' @param label Optional source label.
 #'
-#' @return An [EpwMorpher] object.
-#' @export
+#' @return An `EpwMorpher` object.
+#' @keywords internal
 # epw_morpher {{{
 epw_morpher <- function(
     store,
@@ -46,12 +46,12 @@ morpher__report <- function(reporter, method, ...) {
 #' Store-native EPW morpher
 #'
 #' @description
-#' `EpwMorpher` consumes completed [EsgStore] extraction outputs and creates
+#' `EpwMorpher` consumes completed `EsgStore` extraction outputs and creates
 #' future EPW files through a store-backed morphing workflow.
 #'
 #' @author Hongyuan Jia
 #' @name EpwMorpher
-#' @export
+#' @keywords internal
 # EpwMorpher {{{
 EpwMorpher <- R6::R6Class(
     "EpwMorpher",
@@ -61,7 +61,7 @@ EpwMorpher <- R6::R6Class(
         #' @description
         #' Create an EPW morpher.
         #'
-        #' @param store An [EsgStore] object.
+        #' @param store An `EsgStore` object.
         #' @param epw Baseline EPW path, internal `EpwFile`, or an external
         #'   object inheriting from `"Epw"`.
         #' @param site_id Optional site identifier.
@@ -110,11 +110,11 @@ EpwMorpher <- R6::R6Class(
         #' Preflight EPW morphing inputs without writing store state.
         #'
         #' @param plan_id Optional extraction plan IDs.
-        #' @param periods Optional period table from [epw_morph_periods()].
+        #' @param periods Optional period table from `epw_morph_periods()`.
         #' @param reference_plan_id Optional reference extraction plan IDs for
         #'   change-factor backends.
         #' @param reference_periods Optional reference period table from
-        #'   [epw_morph_periods()].
+        #'   `epw_morph_periods()`.
         #' @param summary_id Optional climate summary ID.
         #' @param reference_summary_id Optional reference climate summary ID for
         #'   change-factor backends.
@@ -203,7 +203,7 @@ EpwMorpher <- R6::R6Class(
         #'   `observed_reference`. Workflow calls select this automatically.
         #'
         #' @param plan_id Extraction plan IDs.
-        #' @param periods Period table from [epw_morph_periods()].
+        #' @param periods Period table from `epw_morph_periods()`.
         #' @param strict Whether incomplete extraction coverage is an error.
         #' @param overwrite Whether to replace existing rows for this summary.
         # summarise_climate {{{
@@ -1381,11 +1381,11 @@ EpwMorpher <- R6::R6Class(
         #' Run the store-native EPW morphing workflow.
         #'
         #' @param plan_id Extraction plan IDs.
-        #' @param periods Period table from [epw_morph_periods()].
+        #' @param periods Period table from `epw_morph_periods()`.
         #' @param reference_plan_id Optional reference extraction plan IDs for
         #'   change-factor backends.
         #' @param reference_periods Optional reference period table from
-        #'   [epw_morph_periods()].
+        #'   `epw_morph_periods()`.
         #' @param observed_plan_id Optional observed-weather extraction plan
         #'   IDs.
         #' @param observed_periods Optional observed-weather period table.
