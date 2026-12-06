@@ -647,8 +647,11 @@ shift_spec__merge_metadata <- function(defaults, overrides) {
 }
 # }}}
 
-# Injectable wrapper around lutz::tz_lookup_coords() for administrative
-# timezone resolution without longitude approximation.
+# Injectable wrapper around optional lutz::tz_lookup_coords() for
+# administrative timezone resolution without longitude approximation.
+# Uses exact polygon boundaries ("accurate") when sf is installed and falls
+# back to lutz's built-in administrative lookup ("fast", zero sf dependency)
+# otherwise; getExportedValue() avoids undeclared :: R CMD check NOTEs.
 # shift_spec__lutz_lookup {{{
 shift_spec__lutz_lookup <- function(lat, lon) {
     if (!rlang::is_installed("lutz")) {
@@ -656,7 +659,13 @@ shift_spec__lutz_lookup <- function(lat, lon) {
             "Install the optional {.pkg lutz} package or supply {.field timezone} explicitly."
         )
     }
-    lutz::tz_lookup_coords(lat = lat, lon = lon, method = "accurate")
+    lookup_fn <- getExportedValue("lutz", "tz_lookup_coords")
+    method <- if (rlang::is_installed("sf")) "accurate" else "fast"
+    if (identical(method, "fast") && "warn" %in% names(formals(lookup_fn))) {
+        lookup_fn(lat = lat, lon = lon, method = method, warn = FALSE)
+    } else {
+        lookup_fn(lat = lat, lon = lon, method = method)
+    }
 }
 # }}}
 

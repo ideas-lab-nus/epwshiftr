@@ -454,7 +454,7 @@ test_that("shift_sites() resolves administrative timezones via lutz without long
     )
 })
 
-test_that("shift_spec__lutz_lookup() aborts clearly when lutz is not installed", {
+test_that("shift_spec__lutz_lookup() aborts clearly when lutz is not installed and falls back to fast without sf", {
     testthat::local_mocked_bindings(
         is_installed = function(pkg, ...) FALSE,
         .package = "rlang"
@@ -466,6 +466,45 @@ test_that("shift_spec__lutz_lookup() aborts clearly when lutz is not installed",
         ),
         "Install the optional .*lutz.* package or supply .*timezone.* explicitly"
     )
+
+    seen_methods <- character()
+    seen_warns <- list()
+    fake_lutz <- function(lat, lon, method = "fast", warn = TRUE) {
+        seen_methods <<- c(seen_methods, method)
+        seen_warns <<- c(seen_warns, list(warn))
+        "Asia/Shanghai"
+    }
+
+    # Without sf installed, lutz uses method = "fast" with warn = FALSE.
+    testthat::local_mocked_bindings(
+        is_installed = function(pkg, ...) identical(pkg, "lutz"),
+        .package = "rlang"
+    )
+    testthat::local_mocked_bindings(
+        getExportedValue = function(ns, name) {
+            expect_identical(ns, "lutz")
+            expect_identical(name, "tz_lookup_coords")
+            fake_lutz
+        },
+        .package = "base"
+    )
+    expect_identical(
+        shift_spec__lutz_lookup(lat = 39.9042, lon = 116.4074),
+        "Asia/Shanghai"
+    )
+    expect_identical(seen_methods, "fast")
+    expect_identical(seen_warns[[1L]], FALSE)
+
+    # With sf installed, lutz uses method = "accurate".
+    testthat::local_mocked_bindings(
+        is_installed = function(pkg, ...) pkg %in% c("lutz", "sf"),
+        .package = "rlang"
+    )
+    expect_identical(
+        shift_spec__lutz_lookup(lat = 39.9042, lon = 116.4074),
+        "Asia/Shanghai"
+    )
+    expect_identical(seen_methods, c("fast", "accurate"))
 })
 
 test_that("ShiftSites print() renders bounded semantic tables and returns invisibly", {

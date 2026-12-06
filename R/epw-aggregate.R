@@ -288,17 +288,22 @@ epw_agg__resolve_site_filter <- function(sites) {
     if (S7::S7_inherits(sites, ShiftSite)) {
         return(sites@id)
     }
+    if (S7::S7_inherits(sites, ShiftSites)) {
+        return(collapse::funique(names(sites)))
+    }
     if (is.list(sites)) {
-        ids <- vapply(
-            sites,
-            function(item) {
+        ids <- unlist(
+            lapply(sites, function(item) {
                 if (S7::S7_inherits(item, ShiftSite)) {
                     return(item@id)
                 }
+                if (S7::S7_inherits(item, ShiftSites)) {
+                    return(names(item))
+                }
                 checkmate::assert_string(item, min.chars = 1L)
                 item
-            },
-            character(1L)
+            }),
+            use.names = FALSE
         )
         return(collapse::funique(ids))
     }
@@ -1549,8 +1554,9 @@ epw_agg__try_reuse <- function(epw_path, receipt_path, cache_key) {
 #'   `epw_aggregate("tmy")`), or a method name string (`"tmy"` or `"tmy3"`).
 #' @param dir Output directory where `<site>-<method>.epw` and
 #'   `<site>-<method>.receipt.json` files are written.
-#' @param sites Optional site identifier(s) or [shift_site()] object(s) used to
-#'   label a single-site character-vector input or filter multi-site inputs.
+#' @param sites Optional site identifier(s), [shift_site()] object(s), or a
+#'   [shift_sites()] collection used to label a single-site character-vector
+#'   input or filter multi-site inputs.
 #' @param overwrite Logical; if `TRUE`, recompute and overwrite existing outputs.
 #' @param resume Logical; if `TRUE` (default) and `overwrite = FALSE`, reuse
 #'   existing outputs whose receipt inputs, specification, and output SHA-256

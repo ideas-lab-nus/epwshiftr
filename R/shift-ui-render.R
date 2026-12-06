@@ -517,6 +517,19 @@ shift_print__print_climate <- function(
     })
     cov <- read$data
     site <- tryCatch(shift_inspect__target(x), error = function(e) NULL)
+    site_display <- if (!is.null(site)) {
+        shift_stage__coalesce(site@label, site@id)
+    } else if (S7::S7_inherits(x@meta$site, ShiftSites)) {
+        shift_print__display_values(names(x@meta$site))
+    } else if (is.list(x@meta$sites) && length(x@meta$sites)) {
+        shift_print__display_values(vapply(
+            x@meta$sites,
+            function(s) s@id,
+            character(1L)
+        ))
+    } else {
+        NULL
+    }
     done <- if (nrow(cov) && "complete" %in% names(cov)) {
         sum(cov$complete %in% TRUE)
     } else {
@@ -527,9 +540,7 @@ shift_print__print_climate <- function(
         x,
         title = "Extracted Climate",
         facts = list(
-            "Site" = if (!is.null(site)) {
-                shift_stage__coalesce(site@label, site@id)
-            },
+            "Site" = site_display,
             "Periods" = shift_print__format_periods(x@meta$periods),
             "Coverage" = sprintf("%d/%d complete", done, nrow(cov)),
             "Variables" = if ("variable_id" %in% names(cov)) {

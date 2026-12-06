@@ -546,13 +546,7 @@ test_that("shift_extract(shift_era5()) produces ShiftClimate and Stage 3 reanaly
 test_that("reanalysis_store__normalize_sites accepts ShiftSites containers and CDS planning accepts arbitrary city coordinates", {
     s1 <- shift_site("a", lon = 113.2644, lat = 23.1291)
     s2 <- shift_site("b", lon = 121.4737, lat = 31.2304)
-    # Minimal S7-compatible stand-in with the epwshiftr::ShiftSites class tag
-    MockShiftSites <- S7::new_class(
-        "ShiftSites",
-        package = "epwshiftr",
-        properties = list(sites = S7::class_list)
-    )
-    collection <- MockShiftSites(sites = list(s1, s2))
+    collection <- shift_sites(s1, s2)
     normalized <- reanalysis_store__normalize_sites(collection)
     expect_length(normalized, 2L)
     expect_identical(normalized[[1L]]@id, "a")
@@ -734,6 +728,120 @@ test_that("gridded CDS spatial interpolation acquires enclosing 0.25-deg cells a
     )
     expect_identical(res2$downloaded_requests, 0L)
     expect_identical(submitted, 14L)
+})
+
+test_that("Phase 1 end-to-end chain: shift_sites -> shift_extract(store) -> shift_data -> shift_epw_reanalysis -> shift_epw_aggregate -> shift_site preflight", {
+    shared_store <- withr::local_tempdir()
+    epw_dir <- withr::local_tempdir()
+    tmy_dir <- withr::local_tempdir()
+    mock <- reanalysis_store_test__mock_cds()
+
+    cities_df <- data.frame(
+        id = c("gz", "sg"),
+        label = c("Guangzhou", "Singapore"),
+        lon = c(113.2644, 103.8198),
+        lat = c(23.1291, 1.3521),
+        timezone = c(8, 8),
+        elevation = c(41, 16),
+        state = c("GD", "SG"),
+        country = c("CHN", "SGP"),
+        stringsAsFactors = FALSE
+    )
+    sites <- shift_sites(cities_df)
+    expect_true(S7::S7_inherits(sites, ShiftSites))
+    expect_identical(length(sites), 2L)
+
+    # 1) Stage 1 extraction directly into an explicit shared_store without
+    #    setting global epwshiftr.dir_store options.
+    climate <- shift_extract(
+        shift_era5(2019:2020),
+        sites = sites,
+        store = shared_store,
+        ui = shift_ui(progress = "none")
+    )
+    expect_true(S7::S7_inherits(climate, ShiftClimate))
+    expect_identical(
+        climate@store_path,
+        normalizePath(shared_store, winslash = "/", mustWork = TRUE)
+    )
+    expect_identical(shift_status(climate), "extracted")
+    expect_true(S7::S7_inherits(climate@meta$site, ShiftSites))
+    expect_identical(mock$counter, 20L)
+
+    # Verify multi-site ShiftClimate printing and persisted run round-trip.
+    climate_msg <- paste(
+        cli::ansi_strip(capture.output(
+            print(climate, width = 100L),
+            type = "message"
+        )),
+        collapse = "\n"
+    )
+    expect_match(climate_msg, "gz", fixed = TRUE)
+    expect_match(climate_msg, "sg", fixed = TRUE)
+
+    # 2) shift_data() with variables and n filters on both live stage & persisted run.
+    tas_preview <- shift_data(climate, variables = "tas", n = 25L)
+    expect_s3_class(tas_preview, "data.table")
+    expect_identical(nrow(tas_preview), 25L)
+    expect_identical(unique(tas_preview$variable_id), "tas")
+
+    full_subset <- shift_data(climate, variables = c("tas", "pr"), n = Inf)
+    expect_setequal(unique(full_subset$site_id), c("gz", "sg"))
+    expect_setequal(unique(full_subset$variable_id), c("tas", "pr"))
+    expect_gt(nrow(full_subset), 35000L)
+
+    reopened <- shift_get(climate@ids$run_id, store = shared_store)
+    reopened_preview <- shift_data(reopened, variables = "tas", n = 10L)
+    expect_identical(nrow(reopened_preview), 10L)
+    expect_identical(unique(reopened_preview$variable_id), "tas")
+
+    # 3) shift_epw_reanalysis() reuses shared_store with ZERO extra CDS/ARCO calls
+    #    and defaults to precipitation = "total_water_equivalent".
+    calls_before_epw <- mock$counter
+    annual_epws <- shift_epw_reanalysis(
+        shift_era5(2019:2020),
+        sites = sites,
+        dir = epw_dir,
+        store = shared_store
+    )
+    expect_identical(mock$counter, calls_before_epw)
+    expect_identical(nrow(annual_epws), 4L)
+    expect_true(all(annual_epws$status == "complete"))
+    expect_setequal(unique(annual_epws$site), c("gz", "sg"))
+
+    # 4) shift_epw_aggregate() accepts ShiftSites filter and produces 8760h TMY EPWs.
+    tmy_res <- suppressWarnings(shift_epw_aggregate(
+        annual_epws,
+        method = epw_aggregate("tmy"),
+        dir = tmy_dir,
+        sites = sites
+    ))
+    expect_identical(nrow(tmy_res), 2L)
+    expect_true(all(tmy_res$status == "complete"))
+    expect_true(all(tmy_res$n_years == 2L))
+    expect_setequal(tmy_res$site, c("gz", "sg"))
+
+    # 5) TMY EPWs pass straight into shift_site() & Stage 3 baseline preflight
+    #    with timezone, elevation, and non-missing liquid_precip_depth intact.
+    gz_tmy_path <- tmy_res[site == "gz", epw][[1L]]
+    sg_tmy_path <- tmy_res[site == "sg", epw][[1L]]
+
+    gz_site <- shift_site(epw = gz_tmy_path)
+    sg_site <- shift_site(epw = sg_tmy_path)
+    expect_equal(gz_site@metadata$timezone, 8)
+    expect_equal(gz_site@metadata$elevation, 41)
+    expect_equal(sg_site@metadata$timezone, 8)
+    expect_equal(sg_site@metadata$elevation, 16)
+
+    gz_weather <- epw_file_read(gz_tmy_path)$data()
+    expect_identical(nrow(gz_weather), 8760L)
+    expect_true(all(is.finite(gz_weather$liquid_precip_depth)))
+    expect_true(all(gz_weather$liquid_precip_depth < 999))
+    expect_equal(unique(gz_weather$liquid_precip_depth), 2, tolerance = 1e-6)
+
+    preflight <- shift_batch__sites(shift_sites(gz_site, sg_site))
+    expect_identical(nrow(preflight), 2L)
+    expect_true(all(nzchar(preflight$checksum)))
 })
 
 # vim: fdm=marker :

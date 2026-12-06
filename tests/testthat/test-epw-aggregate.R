@@ -828,6 +828,19 @@ test_that("multi-city inputs, leap normalization, ShiftOutputs, caching, and err
     expect_identical(res_dt$site[[1L]], "beta")
     expect_identical(res_dt$n_years[[1L]], 3L)
 
+    # ShiftSites container works as a sites filter in shift_epw_aggregate().
+    sites_filter <- shift_sites(
+        shift_site("beta", lon = 103.8, lat = 1.35)
+    )
+    res_sites_filter <- suppressWarnings(shift_epw_aggregate(
+        reanalysis_tbl,
+        method = "tmy",
+        dir = file.path(tmp, "out_dt_sites"),
+        sites = sites_filter
+    ))
+    expect_equal(nrow(res_sites_filter), 1L)
+    expect_identical(res_sites_filter$site[[1L]], "beta")
+
     # 9) ShiftOutputs stage input grouped by (site, source_id, experiment_id, variant_label).
     stage_outputs <- shift_stage__new(
         ShiftOutputs,

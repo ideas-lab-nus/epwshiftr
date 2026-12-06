@@ -70,8 +70,7 @@ SHIFT_RUN_SCOPE <- new.env(parent = emptyenv())
 SHIFT_RUN_SCOPE$current <- list(
     reporter = NULL,
     catalog_unit_total = NULL,
-    run_override = NULL,
-    task_store = NULL
+    run_override = NULL
 )
 
 # Read the active scoped execution context or one named field from it.
@@ -91,7 +90,7 @@ shift_run__scope_get <- function(field = NULL, default = NULL) {
 # shift_run__with_scope {{{
 shift_run__with_scope <- function(updates, code) {
     checkmate::assert_list(updates, names = "unique")
-    allowed <- c("reporter", "catalog_unit_total", "run_override", "task_store")
+    allowed <- c("reporter", "catalog_unit_total", "run_override")
     unknown <- setdiff(names(updates), allowed)
     if (length(unknown)) {
         cli::cli_abort(
@@ -106,13 +105,6 @@ shift_run__with_scope <- function(updates, code) {
     SHIFT_RUN_SCOPE$current <- next_scope
     on.exit(SHIFT_RUN_SCOPE$current <- previous, add = TRUE)
     force(code)
-}
-# }}}
-
-# Return the active task store owned by the enclosing operation, if any.
-# shift_run__current_store {{{
-shift_run__current_store <- function() {
-    shift_run__scope_get("task_store")
 }
 # }}}
 
@@ -565,10 +557,7 @@ shift_run__task_execute <- function(
         tryCatch(
             {
                 reporter$check_cancel(task)
-                result <- shift_run__with_scope(
-                    list(task_store = opened),
-                    code(reporter, opened)
-                )
+                result <- code(reporter, opened)
                 shift_stage__assert_stage(result)
                 result@ids <- utils::modifyList(
                     result@ids,
@@ -1681,11 +1670,14 @@ shift_run__extract_stage <- function(
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
+    store = NULL,
     reporter = NULL
 ) {
     checkmate::assert_choice(upstream_name, c("files", "download"))
     site <- if (S7::S7_inherits(sites, ShiftSite)) {
         sites
+    } else if (S7::S7_inherits(sites, ShiftSites) && length(sites) == 1L) {
+        sites[[1L]]
     } else if (
         is.list(sites) &&
             length(sites) == 1L &&
@@ -1704,8 +1696,18 @@ shift_run__extract_stage <- function(
     checkmate::assert_flag(resume)
     fallback <- match.arg(fallback)
 
-    store <- shift_inspect__store(x)
-    on.exit(try(store$close(), silent = TRUE), add = TRUE)
+    # Reuse an already-open store passed by the top-level task boundary, or
+    # open the stage's own store_path when store = NULL.
+    if (is.null(store)) {
+        store <- shift_inspect__store(x)
+        on.exit(try(store$close(), silent = TRUE), add = TRUE)
+    } else {
+        own_store <- !inherits(store, "EsgStore")
+        store <- shift_inspect__store(store, create = FALSE)
+        if (isTRUE(own_store)) {
+            on.exit(try(store$close(), silent = TRUE), add = TRUE)
+        }
+    }
     ids <- shift_inspect__ids(x)
     variables <- shift_stage__coalesce(variables, shift_stage__variables(x))
     time <- shift_spec__time_window(shift_stage__coalesce(
@@ -1882,6 +1884,7 @@ S7::method(shift_extract, ShiftFiles) <- function(
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
+    store = NULL,
     ui = shift_ui()
 ) {
     shift_run__extract_stage(
@@ -1896,6 +1899,7 @@ S7::method(shift_extract, ShiftFiles) <- function(
         fallback = fallback,
         overwrite = overwrite,
         resume = resume,
+        store = store,
         reporter = shift_run__current_reporter()
     )
 }
@@ -1913,6 +1917,7 @@ S7::method(shift_extract, ShiftDownload) <- function(
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
+    store = NULL,
     ui = shift_ui()
 ) {
     shift_run__extract_stage(
@@ -1927,6 +1932,7 @@ S7::method(shift_extract, ShiftDownload) <- function(
         fallback = fallback,
         overwrite = overwrite,
         resume = resume,
+        store = store,
         reporter = shift_run__current_reporter()
     )
 }
@@ -1946,6 +1952,7 @@ shift_run__extract_reanalysis <- function(
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
+    store = NULL,
     reporter = NULL
 ) {
     if (!S7::S7_inherits(x, ShiftReanalysisSpec)) {
@@ -2025,14 +2032,12 @@ shift_run__extract_reanalysis <- function(
         stats::setNames(rep("hour", length(variables)), variables)
     }
 
-    active_store <- shift_run__current_store()
-    own_store <- is.null(active_store)
-    store <- if (isTRUE(own_store)) {
-        store_target <- shift_stage__coalesce(filters$store, esg_store_dir())
-        shift_inspect__store(store_target, create = TRUE)
-    } else {
-        active_store
-    }
+    store_target <- shift_stage__coalesce(
+        store,
+        shift_stage__coalesce(filters$store, esg_store_dir())
+    )
+    own_store <- !inherits(store_target, "EsgStore")
+    store <- shift_inspect__store(store_target, create = TRUE)
     if (isTRUE(own_store)) {
         on.exit(try(store$close(), silent = TRUE), add = TRUE)
     }
@@ -2157,7 +2162,11 @@ shift_run__extract_reanalysis <- function(
             plan_id = all_plan_ids
         ),
         meta = list(
-            site = if (n_sites == 1L) sites_list[[1L]] else sites_list,
+            site = if (n_sites == 1L) {
+                sites_list[[1L]]
+            } else {
+                ShiftSites(sites = sites_list)
+            },
             sites = sites_list,
             periods = data.table::as.data.table(periods),
             variables = variables,
@@ -2187,6 +2196,7 @@ S7::method(shift_extract, ShiftReanalysisSpec) <- function(
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
+    store = NULL,
     ui = shift_ui()
 ) {
     shift_run__extract_reanalysis(
@@ -2200,6 +2210,7 @@ S7::method(shift_extract, ShiftReanalysisSpec) <- function(
         fallback = fallback,
         overwrite = overwrite,
         resume = resume,
+        store = store,
         reporter = shift_run__current_reporter()
     )
 }
@@ -3617,6 +3628,7 @@ S7::method(shift_extract, ShiftRun) <- function(
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
+    store = NULL,
     ui = shift_ui()
 ) {
     stage <- shift_run__unwrap_stage(
@@ -3635,6 +3647,7 @@ S7::method(shift_extract, ShiftRun) <- function(
         fallback = fallback,
         overwrite = overwrite,
         resume = resume,
+        store = store,
         ui = ui
     )
 }

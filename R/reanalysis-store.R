@@ -205,7 +205,10 @@ reanalysis_store__series_id <- function(
 # Normalize a single ShiftSite, list of ShiftSite, or ShiftSites collection.
 # reanalysis_store__normalize_sites {{{
 reanalysis_store__normalize_sites <- function(sites) {
-    if (inherits(sites, "epwshiftr::ShiftSites")) {
+    if (
+        S7::S7_inherits(sites, ShiftSites) ||
+            inherits(sites, "epwshiftr::ShiftSites")
+    ) {
         sites <- sites@sites
     } else if (S7::S7_inherits(sites, ShiftSite)) {
         sites <- list(sites)

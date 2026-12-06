@@ -772,6 +772,7 @@ shift_extract <- S7::new_generic(
         fallback = c("auto", "error"),
         overwrite = FALSE,
         resume = TRUE,
+        store = NULL,
         ui = shift_ui()
     ) {
         if (S7::S7_inherits(x, ShiftRun)) {
@@ -794,8 +795,10 @@ shift_extract <- S7::new_generic(
                 x,
                 shift_extract,
                 args = args,
+                store = store,
                 ui = ui,
-                spec = shift_persist__extract_spec(args)
+                spec = shift_persist__extract_spec(args),
+                pass_store = TRUE
             ))
         }
         S7::S7_dispatch()

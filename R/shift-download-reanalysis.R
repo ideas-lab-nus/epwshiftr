@@ -78,7 +78,10 @@ shift_plan_reanalysis <- function(
     if (is.null(source@variables) || !identical(source@frequency, "hour")) {
         cli::cli_abort("Supply explicit variables and frequency = 'hour'.")
     }
-    if (inherits(sites, "epwshiftr::ShiftSites")) {
+    if (
+        S7::S7_inherits(sites, ShiftSites) ||
+            inherits(sites, "epwshiftr::ShiftSites")
+    ) {
         sites <- sites@sites
     } else if (S7::S7_inherits(sites, ShiftSite)) {
         sites <- list(sites)

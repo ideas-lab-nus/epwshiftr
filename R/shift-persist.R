@@ -14,7 +14,15 @@ shift_persist__periods_value <- function(periods) {
 
 # shift_persist__periods_or_null {{{
 shift_persist__periods_or_null <- function(x) {
-    if (is.null(x)) NULL else shift_spec__periods_from_input(x)
+    if (is.null(x)) {
+        return(NULL)
+    }
+    if (is.list(x) && !is.data.frame(x)) {
+        x <- lapply(x, function(value) {
+            if (is.list(value)) unlist(value, use.names = FALSE) else value
+        })
+    }
+    shift_spec__periods_from_input(x)
 }
 # }}}
 
@@ -376,22 +384,114 @@ shift_persist__site_from_ref <- function(ref) {
 }
 # }}}
 
+# Serialize a single ShiftSite, a ShiftSites collection, or a list of ShiftSite
+# objects while preserving the single-site JSON structure for backward-compatible
+# run hashes.
+# shift_persist__sites_ref {{{
+shift_persist__sites_ref <- function(sites) {
+    if (is.null(sites)) {
+        return(NULL)
+    }
+    if (S7::S7_inherits(sites, ShiftSite)) {
+        return(shift_persist__site_ref(sites))
+    }
+    if (S7::S7_inherits(sites, ShiftSites)) {
+        return(list(
+            type = "sites",
+            sites = lapply(sites@sites, shift_persist__site_ref)
+        ))
+    }
+    if (
+        is.list(sites) &&
+            length(sites) == 1L &&
+            S7::S7_inherits(sites[[1L]], ShiftSite)
+    ) {
+        return(shift_persist__site_ref(sites[[1L]]))
+    }
+    if (
+        is.list(sites) &&
+            length(sites) > 1L &&
+            all(vapply(sites, S7::S7_inherits, logical(1L), class = ShiftSite))
+    ) {
+        return(list(
+            type = "sites",
+            sites = lapply(sites, shift_persist__site_ref)
+        ))
+    }
+    cli::cli_abort("Cannot persist a non-ShiftSite task target.")
+}
+# }}}
+
+# Restore either a single ShiftSite or a ShiftSites collection from its
+# persisted JSON representation, handling both unsimplified list arrays and
+# data frames produced by jsonlite::fromJSON(simplifyVector = TRUE).
+# shift_persist__sites_from_ref {{{
+shift_persist__sites_from_ref <- function(ref) {
+    if (is.null(ref)) {
+        return(NULL)
+    }
+    if (is.list(ref) && identical(as.character(ref$type), "sites")) {
+        items <- ref$sites
+        if (is.data.frame(items)) {
+            n <- nrow(items)
+            site_list <- vector("list", n)
+            scalar_or_null <- function(col, i) {
+                if (!col %in% names(items)) {
+                    return(NULL)
+                }
+                val <- items[[col]][[i]]
+                if (is.null(val) || (length(val) == 1L && is.na(val))) {
+                    return(NULL)
+                }
+                val
+            }
+            for (i in seq_len(n)) {
+                meta_i <- if ("metadata" %in% names(items)) {
+                    m <- items$metadata
+                    if (is.data.frame(m)) {
+                        row_m <- as.list(m[i, , drop = FALSE])
+                        keep <- !vapply(
+                            row_m,
+                            function(v) {
+                                is.null(v) || (length(v) == 1L && is.na(v))
+                            },
+                            logical(1L)
+                        )
+                        row_m[keep]
+                    } else if (is.list(m)) {
+                        shift_stage__coalesce(m[[i]], list())
+                    } else {
+                        list()
+                    }
+                } else {
+                    list()
+                }
+                site_list[[i]] <- shift_persist__site_from_ref(list(
+                    id = items$id[[i]],
+                    lon = items$lon[[i]],
+                    lat = items$lat[[i]],
+                    label = scalar_or_null("label", i),
+                    epw = scalar_or_null("epw", i),
+                    metadata = meta_i
+                ))
+            }
+            return(ShiftSites(sites = site_list))
+        }
+        return(ShiftSites(
+            sites = lapply(items, shift_persist__site_from_ref)
+        ))
+    }
+    shift_persist__site_from_ref(ref)
+}
+# }}}
+
 # Encode extraction arguments once for both ordinary stage execution and
 # existing-plan receipts. Named NULL fields and their order remain part of the
 # saved task specification; only the site and period representations change.
 # shift_persist__extract_spec {{{
 shift_persist__extract_spec <- function(args) {
-    site_value <- if (
-        is.list(args$sites) &&
-            length(args$sites) == 1L &&
-            S7::S7_inherits(args$sites[[1L]], ShiftSite)
-    ) {
-        args$sites[[1L]]
-    } else {
-        args$sites
-    }
     args[c("sites", "periods")] <- list(
-        shift_persist__site_ref(site_value),
+        shift_persist__sites_ref(args$sites),
         shift_persist__periods_value(args$periods)
     )
     args
@@ -403,11 +503,11 @@ shift_persist__extract_spec <- function(args) {
 # shift_persist__extract_args {{{
 shift_persist__extract_args <- function(spec) {
     list(
-        sites = shift_persist__site_from_ref(shift_stage__coalesce(
+        sites = shift_persist__sites_from_ref(shift_stage__coalesce(
             spec$sites,
             spec$site
         )),
-        periods = shift_spec__periods_from_input(spec$periods),
+        periods = shift_persist__periods_or_null(spec$periods),
         variables = shift_persist__chr_or_null(spec$variables),
         time = spec$time,
         filters = shift_stage__coalesce(spec$filters, list()),
@@ -520,12 +620,16 @@ shift_persist__stage_ref <- function(x) {
         list(files = shift_persist__stage_ref(x@meta$files))
     } else if (S7::S7_inherits(x, ShiftClimate)) {
         upstream <- shift_stage__coalesce(x@meta$download, x@meta$files)
-        list(
+        climate_meta <- list(
             upstream = shift_persist__stage_ref(upstream),
-            site = shift_persist__site_ref(x@meta$site),
+            site = shift_persist__sites_ref(x@meta$site),
             periods = shift_persist__periods_value(x@meta$periods),
             variables = x@meta$variables
         )
+        if (S7::S7_inherits(x@meta$source, ShiftReanalysisSpec)) {
+            climate_meta$source <- reanalysis__spec_value(x@meta$source)
+        }
+        climate_meta
     } else if (S7::S7_inherits(x, ShiftMorphed)) {
         baseline <- x@meta$baseline
         list(
@@ -679,11 +783,6 @@ shift_persist__stage_from_ref <- function(ref) {
         ),
         climate = {
             upstream <- shift_persist__stage_from_ref(meta$upstream)
-            upstream_name <- if (S7::S7_inherits(upstream, ShiftDownload)) {
-                "download"
-            } else {
-                "files"
-            }
             # Coverage is a computed store view rather than a persisted table.
             # Use the public store boundary so stage restoration stays aligned
             # with the extraction schema.
@@ -691,18 +790,39 @@ shift_persist__stage_from_ref <- function(ref) {
                 env$store_path,
                 function(store) store$coverage(plan_id = env$ids$plan_id)
             )
-            build(
-                ShiftClimate,
-                c(
-                    stats::setNames(list(upstream), upstream_name),
-                    list(
-                        site = shift_persist__site_from_ref(meta$site),
-                        periods = shift_spec__periods_from_input(meta$periods),
-                        variables = shift_persist__chr_vec(meta$variables),
-                        coverage = coverage
-                    )
+            site_val <- shift_persist__sites_from_ref(meta$site)
+            source_val <- if (!is.null(meta$source)) {
+                reanalysis__from_spec(meta$source)
+            } else {
+                NULL
+            }
+            upstream_part <- if (S7::S7_inherits(upstream, ShiftDownload)) {
+                list(download = upstream)
+            } else if (!is.null(upstream) || is.null(source_val)) {
+                list(files = upstream)
+            } else {
+                list()
+            }
+            stage_meta <- c(
+                upstream_part,
+                list(
+                    site = site_val,
+                    periods = shift_persist__periods_or_null(meta$periods),
+                    variables = shift_persist__chr_vec(meta$variables),
+                    coverage = coverage
                 )
             )
+            if (!is.null(source_val)) {
+                stage_meta$sites <- if (S7::S7_inherits(site_val, ShiftSites)) {
+                    site_val@sites
+                } else if (S7::S7_inherits(site_val, ShiftSite)) {
+                    list(site_val)
+                } else {
+                    NULL
+                }
+                stage_meta$source <- source_val
+            }
+            build(ShiftClimate, stage_meta)
         },
         morphed = {
             climate <- shift_persist__stage_from_ref(meta$climate)
