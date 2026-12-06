@@ -36,40 +36,27 @@ ISIMIP_VARIABLES <- c(
 # native CMIP flux unit kg m-2 s-1.
 ISIMIP_PR_THRESHOLD <- 0.1 / 86400
 
-# Construct the complete tunable settings schema shared by every variable
-# profile. Fixed 3.0.x application conventions (circular running window,
-# 1-day step, no event-likelihood adjustment) are recorded in component
-# metadata and result provenance.
-# isimip__default_settings {{{
-isimip__default_settings <- function(
-    mapping_model,
-    trend_preservation,
-    bounds = c(-Inf, Inf),
-    lower_threshold = NULL,
-    upper_threshold = NULL,
-    unconditional_change_transfer = FALSE,
-    trendless_bound_frequency = FALSE,
-    detrend = FALSE,
-    impute_missing = FALSE,
-    all_missing_fallback = NULL,
-    scale_by_upper_bound_cycle = FALSE
-) {
-    list(
+# Build publication-backed profiles for direct and component variables. The
+# metadata distinguishes direct CMIP variables from quantities that must later
+# be recombined into physically related output variables.
+# isimip__profiles {{{
+isimip__profiles <- function() {
+    base <- list(
         running_window_days = 31L,
         target_year_days = 365L,
         n_quantiles = 50L,
-        mapping_model = mapping_model,
-        trend_preservation = trend_preservation,
-        bounds = bounds,
-        lower_threshold = lower_threshold,
-        upper_threshold = upper_threshold,
-        unconditional_change_transfer = unconditional_change_transfer,
-        trendless_bound_frequency = trendless_bound_frequency,
-        detrend = detrend,
+        mapping_model = "normal",
+        trend_preservation = "additive",
+        bounds = c(-Inf, Inf),
+        lower_threshold = NULL,
+        upper_threshold = NULL,
+        unconditional_change_transfer = FALSE,
+        trendless_bound_frequency = FALSE,
+        detrend = FALSE,
         detrend_alpha = 0.05,
-        impute_missing = impute_missing,
-        all_missing_fallback = all_missing_fallback,
-        scale_by_upper_bound_cycle = scale_by_upper_bound_cycle,
+        impute_missing = FALSE,
+        all_missing_fallback = NULL,
+        scale_by_upper_bound_cycle = FALSE,
         upper_bound_window_days = 31L,
         cdf_epsilon = 1e-10,
         max_change_factor = 100,
@@ -80,70 +67,50 @@ isimip__default_settings <- function(
         fit_tolerance = 1e-10,
         fit_max_iterations = 1000L
     )
-}
-# }}}
-
-# Build publication-backed profiles for direct and component variables. The
-# metadata distinguishes direct CMIP variables from quantities that must later
-# be recombined into physically related output variables.
-# isimip__profiles {{{
-isimip__profiles <- function() {
-    normal_additive <- isimip__default_settings(
-        "normal",
-        "additive",
-        detrend = TRUE
+    normal_additive <- list(detrend = TRUE)
+    weibull_mixed <- list(
+        mapping_model = "weibull",
+        trend_preservation = "mixed",
+        bounds = c(0, Inf),
+        lower_threshold = 0.01
     )
-    weibull_mixed <- isimip__default_settings(
-        "weibull",
-        "mixed",
-        c(0, Inf),
-        0.01
+    unit_bounded <- list(
+        mapping_model = "empirical",
+        trend_preservation = "bounded",
+        bounds = c(0, 1),
+        lower_threshold = 0.0001,
+        upper_threshold = 0.9999
     )
-    settings <- list(
-        hurs = isimip__default_settings(
-            "empirical",
-            "bounded",
-            c(0, 100),
-            0.01,
-            99.99,
-            unconditional_change_transfer = TRUE,
-            trendless_bound_frequency = TRUE
-        ),
-        pr = isimip__default_settings(
-            "gamma",
-            "mixed",
-            c(0, Inf),
-            ISIMIP_PR_THRESHOLD
-        ),
-        ps = normal_additive,
-        psl = normal_additive,
-        rlds = normal_additive,
-        rsds = isimip__default_settings(
-            "empirical",
-            "bounded",
-            c(0, 1),
-            0.0001,
-            0.9999,
-            scale_by_upper_bound_cycle = TRUE
-        ),
-        sfcWind = weibull_mixed,
-        tas = normal_additive,
-        prsnratio = isimip__default_settings(
-            "empirical",
-            "bounded",
-            c(0, 1),
-            0.0001,
-            0.9999,
-            impute_missing = TRUE,
-            all_missing_fallback = 0
-        ),
-        tasrange = weibull_mixed,
-        tasskew = isimip__default_settings(
-            "empirical",
-            "bounded",
-            c(0, 1),
-            0.0001,
-            0.9999
+    settings <- signal__profile_settings(
+        base,
+        list(
+            hurs = list(
+                mapping_model = "empirical",
+                trend_preservation = "bounded",
+                bounds = c(0, 100),
+                lower_threshold = 0.01,
+                upper_threshold = 99.99,
+                unconditional_change_transfer = TRUE,
+                trendless_bound_frequency = TRUE
+            ),
+            pr = list(
+                mapping_model = "gamma",
+                trend_preservation = "mixed",
+                bounds = c(0, Inf),
+                lower_threshold = ISIMIP_PR_THRESHOLD
+            ),
+            ps = normal_additive,
+            psl = normal_additive,
+            rlds = normal_additive,
+            rsds = c(unit_bounded, list(scale_by_upper_bound_cycle = TRUE)),
+            sfcWind = weibull_mixed,
+            tas = normal_additive,
+            prsnratio = c(
+                unit_bounded,
+                list(impute_missing = TRUE, all_missing_fallback = 0)
+            ),
+            tasrange = weibull_mixed,
+            tasskew = unit_bounded
         )
     )
     reconstructed <- list(
@@ -184,211 +151,124 @@ isimip__profiles <- function() {
 # change the official application semantics or create invalid threshold pairs.
 # isimip__settings {{{
 isimip__settings <- function(settings) {
-    expected <- c(
-        "running_window_days",
-        "target_year_days",
-        "n_quantiles",
-        "mapping_model",
-        "trend_preservation",
-        "bounds",
-        "lower_threshold",
-        "upper_threshold",
-        "unconditional_change_transfer",
-        "trendless_bound_frequency",
-        "detrend",
-        "detrend_alpha",
-        "impute_missing",
-        "all_missing_fallback",
-        "scale_by_upper_bound_cycle",
-        "upper_bound_window_days",
-        "cdf_epsilon",
-        "max_change_factor",
-        "max_adjustment_factor",
-        "ks_threshold",
-        "min_samples",
-        "random_seed",
-        "fit_tolerance",
-        "fit_max_iterations"
-    )
-    resolved <- signal__resolve_settings(
+    signal__resolve_method_settings(
         settings,
-        expected,
-        "ISIMIP3BASD"
-    )
-    resolved$running_window_days <- signal__integer_setting(
-        resolved$running_window_days,
-        "running_window_days",
-        lower = 1L
-    )
-    resolved$target_year_days <- signal__integer_setting(
-        resolved$target_year_days,
-        "target_year_days",
-        lower = 3L
-    )
-    resolved$upper_bound_window_days <- signal__integer_setting(
-        resolved$upper_bound_window_days,
-        "upper_bound_window_days",
-        lower = 1L
-    )
-    daily__window_spec(
-        resolved$running_window_days,
-        resolved$target_year_days
-    )
-    daily__window_spec(
-        resolved$upper_bound_window_days,
-        resolved$target_year_days
-    )
-    resolved$n_quantiles <- signal__integer_setting(
-        resolved$n_quantiles,
-        "n_quantiles",
-        lower = 1L
-    )
-    resolved$min_samples <- signal__integer_setting(
-        resolved$min_samples,
-        "min_samples",
-        lower = 2L
-    )
-    checkmate::assert_choice(
-        resolved$mapping_model,
-        c("empirical", "normal", "gamma", "weibull")
-    )
-    checkmate::assert_choice(
-        resolved$trend_preservation,
-        c("additive", "multiplicative", "mixed", "bounded")
-    )
-    signal__ordered_bounds(
-        resolved$bounds,
-        "ISIMIP3BASD bounds must be strictly ordered.",
-        strict = TRUE
-    )
-
-    lower <- resolved$lower_threshold
-    upper <- resolved$upper_threshold
-    if (!is.null(lower)) {
-        checkmate::assert_number(lower, finite = TRUE)
-        if (
-            !is.finite(resolved$bounds[[1L]]) ||
-                lower <= resolved$bounds[[1L]] ||
-                lower >= resolved$bounds[[2L]]
-        ) {
-            cli::cli_abort(
-                "`lower_threshold` must lie strictly above a finite lower bound."
-            )
+        schema = list(
+            running_window_days = list(type = "integer", lower = 1L),
+            target_year_days = list(type = "integer", lower = 3L),
+            n_quantiles = list(type = "integer", lower = 1L),
+            mapping_model = list(
+                type = "choice",
+                choices = c("empirical", "normal", "gamma", "weibull")
+            ),
+            trend_preservation = list(
+                type = "choice",
+                choices = c("additive", "multiplicative", "mixed", "bounded")
+            ),
+            bounds = list(
+                type = "bounds",
+                message = "ISIMIP3BASD bounds must be strictly ordered.",
+                strict = TRUE
+            ),
+            lower_threshold = list(type = "number", null_ok = TRUE),
+            upper_threshold = list(type = "number", null_ok = TRUE),
+            unconditional_change_transfer = "flag",
+            trendless_bound_frequency = "flag",
+            detrend = "flag",
+            detrend_alpha = list(
+                type = "positive_number",
+                upper = 1,
+                strict_upper = TRUE,
+                message = "`detrend_alpha` must lie strictly between zero and one."
+            ),
+            impute_missing = "flag",
+            all_missing_fallback = list(type = "number", null_ok = TRUE),
+            scale_by_upper_bound_cycle = "flag",
+            upper_bound_window_days = list(type = "integer", lower = 1L),
+            cdf_epsilon = list(
+                type = "positive_number",
+                upper = 0.5,
+                strict_upper = TRUE
+            ),
+            max_change_factor = list(type = "number", lower = 1),
+            max_adjustment_factor = list(type = "number", lower = 1),
+            ks_threshold = list(type = "number", lower = 0, upper = 1),
+            min_samples = list(type = "integer", lower = 2L),
+            random_seed = "random_seed",
+            fit_tolerance = "positive_number",
+            fit_max_iterations = list(type = "integer", lower = 1L)
+        ),
+        method_label = "ISIMIP3BASD",
+        daily_windows = c("running_window_days", "upper_bound_window_days"),
+        check_fn = function(resolved) {
+            lower <- resolved$lower_threshold
+            upper <- resolved$upper_threshold
+            if (
+                !is.null(lower) &&
+                    (!is.finite(resolved$bounds[[1L]]) ||
+                        lower <= resolved$bounds[[1L]] ||
+                        lower >= resolved$bounds[[2L]])
+            ) {
+                cli::cli_abort(
+                    "`lower_threshold` must lie strictly above a finite lower bound."
+                )
+            }
+            if (
+                !is.null(upper) &&
+                    (!is.finite(resolved$bounds[[2L]]) ||
+                        upper >= resolved$bounds[[2L]] ||
+                        upper <= resolved$bounds[[1L]])
+            ) {
+                cli::cli_abort(
+                    "`upper_threshold` must lie strictly below a finite upper bound."
+                )
+            }
+            if (!is.null(lower) && !is.null(upper) && lower >= upper) {
+                cli::cli_abort(
+                    "ISIMIP3BASD lower and upper thresholds must be ordered."
+                )
+            }
+            if (
+                identical(resolved$trend_preservation, "bounded") &&
+                    (!is.finite(resolved$bounds[[1L]]) ||
+                        !is.finite(resolved$bounds[[2L]]))
+            ) {
+                cli::cli_abort(
+                    "Bounded ISIMIP3BASD transfer requires two finite bounds."
+                )
+            }
+            if (identical(resolved$mapping_model, "gamma") && is.null(lower)) {
+                cli::cli_abort(
+                    "Gamma ISIMIP3BASD mapping requires a lower threshold."
+                )
+            }
+            if (
+                identical(resolved$mapping_model, "weibull") &&
+                    is.null(lower)
+            ) {
+                cli::cli_abort(
+                    "Weibull ISIMIP3BASD mapping requires a lower threshold."
+                )
+            }
+            if (
+                !resolved$impute_missing &&
+                    !is.null(resolved$all_missing_fallback)
+            ) {
+                cli::cli_abort(
+                    "`all_missing_fallback` requires `impute_missing = TRUE`."
+                )
+            }
+            if (
+                resolved$max_change_factor <= 1 ||
+                    resolved$max_adjustment_factor <= 1
+            ) {
+                cli::cli_abort(
+                    "ISIMIP3BASD change and adjustment factors must exceed one."
+                )
+            }
+            resolved
         }
-    }
-    if (!is.null(upper)) {
-        checkmate::assert_number(upper, finite = TRUE)
-        if (
-            !is.finite(resolved$bounds[[2L]]) ||
-                upper >= resolved$bounds[[2L]] ||
-                upper <= resolved$bounds[[1L]]
-        ) {
-            cli::cli_abort(
-                "`upper_threshold` must lie strictly below a finite upper bound."
-            )
-        }
-    }
-    if (!is.null(lower) && !is.null(upper) && lower >= upper) {
-        cli::cli_abort(
-            "ISIMIP3BASD lower and upper thresholds must be ordered."
-        )
-    }
-    if (
-        identical(resolved$trend_preservation, "bounded") &&
-            (!is.finite(resolved$bounds[[1L]]) ||
-                !is.finite(resolved$bounds[[2L]]))
-    ) {
-        cli::cli_abort(
-            "Bounded ISIMIP3BASD transfer requires two finite bounds."
-        )
-    }
-    if (
-        identical(resolved$mapping_model, "gamma") &&
-            is.null(lower)
-    ) {
-        cli::cli_abort(
-            "Gamma ISIMIP3BASD mapping requires a lower threshold."
-        )
-    }
-    if (
-        identical(resolved$mapping_model, "weibull") &&
-            is.null(lower)
-    ) {
-        cli::cli_abort(
-            "Weibull ISIMIP3BASD mapping requires a lower threshold."
-        )
-    }
-    for (name in c(
-        "unconditional_change_transfer",
-        "trendless_bound_frequency",
-        "detrend",
-        "impute_missing",
-        "scale_by_upper_bound_cycle"
-    )) {
-        checkmate::assert_flag(resolved[[name]])
-    }
-    resolved$detrend_alpha <- signal__positive_number(
-        resolved$detrend_alpha,
-        "detrend_alpha",
-        upper = 1,
-        strict_upper = TRUE,
-        message = "`detrend_alpha` must lie strictly between zero and one."
     )
-    if (
-        !resolved$impute_missing &&
-            !is.null(resolved$all_missing_fallback)
-    ) {
-        cli::cli_abort(
-            "`all_missing_fallback` requires `impute_missing = TRUE`."
-        )
-    }
-    if (!is.null(resolved$all_missing_fallback)) {
-        checkmate::assert_number(
-            resolved$all_missing_fallback,
-            finite = TRUE
-        )
-    }
-    resolved$cdf_epsilon <- signal__positive_number(
-        resolved$cdf_epsilon,
-        "cdf_epsilon",
-        upper = 0.5,
-        strict_upper = TRUE
-    )
-    resolved$fit_tolerance <- signal__positive_number(
-        resolved$fit_tolerance,
-        "fit_tolerance"
-    )
-    checkmate::assert_number(
-        resolved$max_change_factor,
-        lower = 1,
-        finite = TRUE
-    )
-    checkmate::assert_number(
-        resolved$max_adjustment_factor,
-        lower = 1,
-        finite = TRUE
-    )
-    if (
-        resolved$max_change_factor <= 1 ||
-            resolved$max_adjustment_factor <= 1
-    ) {
-        cli::cli_abort(
-            "ISIMIP3BASD change and adjustment factors must exceed one."
-        )
-    }
-    checkmate::assert_number(
-        resolved$ks_threshold,
-        lower = 0,
-        upper = 1,
-        finite = TRUE
-    )
-    resolved$random_seed <- signal__random_seed(resolved$random_seed)
-    resolved$fit_max_iterations <- signal__integer_setting(
-        resolved$fit_max_iterations,
-        "fit_max_iterations",
-        lower = 1L
-    )
-    resolved
 }
 # }}}
 
@@ -421,7 +301,7 @@ isimip__circular_fill <- function(values) {
         finite = TRUE,
         any.missing = TRUE
     )
-    valid <- which(!is.na(values))
+    valid <- collapse::whichNA(values, invert = TRUE)
     if (!length(valid)) {
         cli::cli_abort(
             "ISIMIP3BASD cannot interpolate an empty annual cycle."
@@ -502,7 +382,7 @@ isimip__upper_bound_cycle <- function(
     )
     cycle <- rep.int(NA_real_, target_year_days)
     cycle[g$groups[[1L]]] <- daily_max
-    missing_days <- which(is.na(cycle))
+    missing_days <- collapse::whichNA(cycle)
     cycle <- isimip__circular_fill(cycle)
     running_max <- isimip__circular_running(
         cycle,
@@ -1830,124 +1710,107 @@ isimip__adjust_values <- function(
 }
 # }}}
 
-# Execute one univariate ISIMIP3BASD group and return the shared future-model
-# DailyAdjustedSeries result with complete method and calendar provenance.
-# isimip__apply_group {{{
-isimip__apply_group <- function(inputs, settings, key) {
-    resolved <- isimip__settings(settings)
-    variable <- names(settings)[[1L]]
-    series <- signal__validate_three_role_inputs(
-        inputs,
-        variable = variable,
-        method = "ISIMIP3BASD",
-        allow_missing = resolved$impute_missing,
-        min_value = resolved$bounds[[1L]],
-        min_value_message = sprintf(
-            "ISIMIP3BASD inputs for `%s` contain values below the declared physical lower bound.",
-            variable
+# Construct the package-native signal component for every direct and component
+# variable in the published ISIMIP3BASD application configuration.
+# isimip__component {{{
+isimip__component <- function() {
+    reconstructed_for <- function(variable) {
+        switch(
+            variable,
+            prsnratio = "prsn",
+            tasrange = c("tasmin", "tasmax"),
+            tasskew = c("tasmin", "tasmax"),
+            NULL
         )
+    }
+    shared <- list(
+        method_version = "3.0.x",
+        seasonal_grouping = "circular_running_window",
+        adjust_event_likelihood = FALSE,
+        published_frequency = "day",
+        spatial_downscaling = "separate_stage"
     )
-    mapped <- isimip__adjust_values(
-        series,
-        resolved,
-        key,
-        variable
-    )
-    future <- series$model_future
-    future[["value"]] <- mapped$value
-    derived <- variable %in% ISIMIP_DERIVED_VARIABLES
-    reconstructed <- switch(
-        variable,
-        prsnratio = "prsn",
-        tasrange = c("tasmin", "tasmax"),
-        tasskew = c("tasmin", "tasmax"),
-        NULL
-    )
-
-    bias__daily_adjusted_series(
-        future,
-        output_role = "model_future",
+    signal__bias_method_component(
+        name = "isimip3basd_daily",
+        label = "Daily ISIMIP3BASD",
+        method_id = "isimip3basd",
+        method_label = "ISIMIP3BASD",
         transformation = "isimip3basd_bias_adjustment",
-        variable_metadata = stats::setNames(
-            list(list(
-                units = collapse::funique(future[["units"]]),
-                frequency = "day",
-                calendars = collapse::funique(
-                    future[["cf_calendar"]],
-                    sort = TRUE
-                ),
-                variable_role = if (derived) {
-                    "derived_component"
-                } else {
-                    "direct"
-                },
-                reconstructed_outputs = reconstructed,
+        variables = ISIMIP_VARIABLES,
+        profiles = isimip__profiles(),
+        references = ISIMIP_REFERENCES,
+        settings_fn = isimip__settings,
+        adjust_fn = isimip__adjust_values,
+        stochastic = TRUE,
+        allow_missing_fn = function(resolved) resolved$impute_missing,
+        min_value_fn = function(resolved, variable) {
+            list(
+                min_value = resolved$bounds[[1L]],
+                message = sprintf(
+                    "ISIMIP3BASD inputs for `%s` contain values below the declared physical lower bound.",
+                    variable
+                )
+            )
+        },
+        variable_metadata_fn = function(future, variable, resolved) {
+            derived <- variable %in% ISIMIP_DERIVED_VARIABLES
+            stats::setNames(
+                list(list(
+                    units = collapse::funique(future[["units"]]),
+                    frequency = "day",
+                    calendars = collapse::funique(
+                        future[["cf_calendar"]],
+                        sort = TRUE
+                    ),
+                    variable_role = if (derived) {
+                        "derived_component"
+                    } else {
+                        "direct"
+                    },
+                    reconstructed_outputs = reconstructed_for(variable),
+                    mapping_domain = if (resolved$scale_by_upper_bound_cycle) {
+                        "upper_bound_fraction"
+                    } else {
+                        "native_units"
+                    }
+                )),
+                variable
+            )
+        },
+        provenance = c(
+            shared,
+            list(
+                running_window_step_days = 1L,
+                calendar_source = "epwshiftr_native_cf_phase_adapter",
+                marginal_adjustment = TRUE,
+                stochastic_generator = "park_miller_method_local"
+            )
+        ),
+        provenance_fn = function(resolved, key, variable, mapped) {
+            list(
+                reconstructed_outputs = reconstructed_for(variable),
                 mapping_domain = if (resolved$scale_by_upper_bound_cycle) {
                     "upper_bound_fraction"
                 } else {
                     "native_units"
                 }
-            )),
-            variable
-        ),
-        settings = resolved,
-        provenance = list(
-            method = "isimip3basd",
-            method_version = "3.0.x",
-            seasonal_grouping = "circular_running_window",
-            running_window_step_days = 1L,
-            adjust_event_likelihood = FALSE,
-            references = ISIMIP_REFERENCES,
-            group_key = key,
-            output_backbone = "model_future",
-            published_frequency = "day",
-            calendar_source = "epwshiftr_native_cf_phase_adapter",
-            marginal_adjustment = TRUE,
-            spatial_downscaling = "separate_stage",
-            reconstructed_outputs = reconstructed,
-            mapping_domain = if (resolved$scale_by_upper_bound_cycle) {
-                "upper_bound_fraction"
-            } else {
-                "native_units"
-            },
-            stochastic_generator = "park_miller_method_local",
-            diagnostics = mapped$diagnostics
-        )
-    )
-}
-# }}}
-
-# Construct the package-native signal component for every direct and component
-# variable in the published ISIMIP3BASD application configuration.
-# isimip__component {{{
-isimip__component <- function() {
-    signal__three_role_component(
-        name = "isimip3basd_daily",
-        label = "Daily ISIMIP3BASD",
-        variables = ISIMIP_VARIABLES,
-        profiles = isimip__profiles(),
-        apply_group = isimip__apply_group,
-        validate_options = isimip__settings,
-        method_label = "ISIMIP3BASD",
-        output_role = "model_future",
-        stochastic = TRUE,
-        metadata = list(
-            method_family = "trend_preserving_bias_adjustment",
-            method_version = "3.0.x",
-            seasonal_grouping = "circular_running_window",
-            adjust_event_likelihood = FALSE,
-            output_contract = "daily_adjusted_series",
-            references = ISIMIP_REFERENCES,
-            published_frequency = "day",
-            spatial_downscaling = "separate_stage",
-            calendar_adapter = "native_cf_annual_phase",
-            direct_variables = ISIMIP_DIRECT_VARIABLES,
-            derived_components = ISIMIP_DERIVED_VARIABLES,
-            reconstructed_outputs = c("prsn", "tasmin", "tasmax"),
-            window_defaults = list(
-                seasonal_days = 31L,
-                step_days = 1L,
-                target_year_days = 365L
+            )
+        },
+        metadata = c(
+            list(method_family = "trend_preserving_bias_adjustment"),
+            shared,
+            list(
+                output_contract = "daily_adjusted_series",
+                references = ISIMIP_REFERENCES,
+                calendar_adapter = "native_cf_annual_phase",
+                direct_variables = ISIMIP_DIRECT_VARIABLES,
+                derived_components = ISIMIP_DERIVED_VARIABLES,
+                reconstructed_outputs = c("prsn", "tasmin", "tasmax"),
+                window_defaults = list(
+                    seasonal_days = 31L,
+                    step_days = 1L,
+                    target_year_days = 365L
+                )
             )
         )
     )

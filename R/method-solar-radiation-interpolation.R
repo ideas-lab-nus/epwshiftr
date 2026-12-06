@@ -70,17 +70,14 @@ solar__native_intervals <- function(
     time_step_seconds,
     label
 ) {
-    error <- bias__subdaily_data_error(
-        as.data.frame(data),
-        frequency,
-        time_step_seconds
+    sample <- temporal__validate_subdaily_group(
+        data,
+        frequency = frequency,
+        time_step_seconds = time_step_seconds,
+        label = label,
+        calendar = calendar,
+        group_kind = "Radiation interpolation group"
     )
-    if (!is.null(error)) {
-        cli::cli_abort(
-            "Radiation interpolation group {.val {label}} is invalid: {error}"
-        )
-    }
-    sample <- temporal__native_seconds(data, calendar)
     start <- sample +
         as.numeric(
             data[["time_bound_start"]] - data[["time"]],
@@ -432,6 +429,7 @@ solar__group <- function(
 # Integrate piecewise-constant longwave flux over clock-hour intervals. An
 # interval may overlap two source cells when CF bounds start between hours;
 # partial edge hours are omitted rather than filled from outside the source.
+# solar__longwave_overlap {{{
 solar__longwave_overlap <- function(
     data,
     group_columns,
@@ -511,6 +509,7 @@ solar__longwave_overlap <- function(
         )
     )
 }
+# }}}
 
 # Interpolate every independent radiation group in one semantic role and
 # rebuild its WeatherInput descriptor with retained CF interval bounds.
@@ -521,36 +520,33 @@ solar__role <- function(input, role, context, longwave = FALSE) {
         role,
         if (longwave) "rlds" else SOLAR_RADIATION_VARIABLES
     )
-    group_columns <- temporal__group_columns(
+    mapped <- temporal__map_role_groups(
         source$data,
         input,
         context,
-        role
-    )
-    grp <- collapse::GRP(source$data, group_columns, sort = FALSE)
-    group_indices <- collapse::gsplit(seq_len(nrow(source$data)), grp)
-    results <- lapply(group_indices, function(idx) {
-        group <- collapse::ss(source$data, idx, check = FALSE)
-        frequency <- collapse::funique(as.character(group[["frequency"]]))
-        if (length(frequency) != 1L) {
-            cli::cli_abort(
-                "Each solar radiation interpolation group must contain one source frequency."
+        role,
+        group_kind = "solar radiation interpolation group",
+        group_fn = function(
+            group,
+            group_columns,
+            frequency,
+            time_step_seconds
+        ) {
+            solar__group(
+                group,
+                group_columns = group_columns,
+                frequency = frequency,
+                time_step_seconds = time_step_seconds,
+                allocation = if (longwave) {
+                    "constant_interval_mean"
+                } else {
+                    "solar_projection"
+                }
             )
         }
-        solar__group(
-            group,
-            group_columns = group_columns,
-            frequency = frequency,
-            time_step_seconds = unname(
-                TEMPORAL_SOURCE_STEPS[[frequency]]
-            ),
-            allocation = if (longwave) {
-                "constant_interval_mean"
-            } else {
-                "solar_projection"
-            }
-        )
-    })
+    )
+    group_columns <- mapped$group_columns
+    results <- mapped$results
     interpolation_record <- list(
         method = "solar_radiation_interpolation",
         references = SOLAR_RADIATION_REFERENCES,

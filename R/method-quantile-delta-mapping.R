@@ -24,50 +24,38 @@ QDM_EXPERIMENTAL_VARIABLES <- c(
     "tasmax"
 )
 
-# Construct one tunable QDM settings record. The 91-day seasonal window
-# represents the published three-month pool, while the odd 31-year future
-# window gives a symmetric discrete-year implementation of its 30-year window.
-# qdm__default_settings {{{
-qdm__default_settings <- function(
-    bounds,
-    trend_preservation = c("absolute", "relative"),
-    distribution_model = c("continuous", "precipitation_censored"),
-    dry_threshold = 0
-) {
-    trend_preservation <- match.arg(trend_preservation)
-    distribution_model <- match.arg(distribution_model)
-    list(
-        trend_preservation = trend_preservation,
-        seasonal_window_days = 91L,
-        future_window_years = 31L,
-        target_year_days = 365L,
-        min_samples = 10L,
-        bounds = bounds,
-        distribution_model = distribution_model,
-        dry_threshold = dry_threshold,
-        random_seed = 1L
-    )
-}
-# }}}
-
 # Build method-evidence-aware variable profiles without attributing
 # implementation-selected transformations to the QDM publication.
 # qdm__profiles {{{
 qdm__profiles <- function() {
-    settings <- list(
-        pr = qdm__default_settings(
-            c(0, Inf),
-            "relative",
-            "precipitation_censored",
-            QDM_PR_DRY_THRESHOLD
-        ),
-        tas = qdm__default_settings(c(-Inf, Inf), "absolute"),
-        hurs = qdm__default_settings(c(0, 100), "absolute"),
-        psl = qdm__default_settings(c(0, Inf), "absolute"),
-        rlds = qdm__default_settings(c(0, Inf), "absolute"),
-        sfcWind = qdm__default_settings(c(0, Inf), "absolute"),
-        tasmin = qdm__default_settings(c(-Inf, Inf), "absolute"),
-        tasmax = qdm__default_settings(c(-Inf, Inf), "absolute")
+    base <- list(
+        trend_preservation = "absolute",
+        seasonal_window_days = 91L,
+        future_window_years = 31L,
+        target_year_days = 365L,
+        min_samples = 10L,
+        bounds = c(-Inf, Inf),
+        distribution_model = "continuous",
+        dry_threshold = 0,
+        random_seed = 1L
+    )
+    settings <- signal__profile_settings(
+        base,
+        list(
+            pr = list(
+                trend_preservation = "relative",
+                bounds = c(0, Inf),
+                distribution_model = "precipitation_censored",
+                dry_threshold = QDM_PR_DRY_THRESHOLD
+            ),
+            tas = list(),
+            hurs = list(bounds = c(0, 100)),
+            psl = list(bounds = c(0, Inf)),
+            rlds = list(bounds = c(0, Inf)),
+            sfcWind = list(bounds = c(0, Inf)),
+            tasmin = list(),
+            tasmax = list()
+        )
     )
     signal__build_profiles(
         settings_by_variable = settings,
@@ -92,92 +80,53 @@ qdm__profiles <- function() {
 # Validate all tunable QDM settings at the signal-kernel boundary.
 # qdm__settings {{{
 qdm__settings <- function(settings) {
-    expected <- c(
-        "trend_preservation",
-        "seasonal_window_days",
-        "future_window_years",
-        "target_year_days",
-        "min_samples",
-        "bounds",
-        "distribution_model",
-        "dry_threshold",
-        "random_seed"
-    )
-    resolved <- signal__resolve_settings(
+    signal__resolve_method_settings(
         settings,
-        expected,
-        "Quantile Delta Mapping"
+        schema = list(
+            trend_preservation = list(
+                type = "choice",
+                choices = c("absolute", "relative")
+            ),
+            seasonal_window_days = list(type = "integer", lower = 1L),
+            future_window_years = list(type = "integer", lower = 1L),
+            target_year_days = list(type = "integer", lower = 3L),
+            min_samples = list(type = "integer", lower = 2L),
+            bounds = "bounds",
+            distribution_model = list(
+                type = "choice",
+                choices = c("continuous", "precipitation_censored")
+            ),
+            dry_threshold = list(type = "number", lower = 0),
+            random_seed = "random_seed"
+        ),
+        method_label = "Quantile Delta Mapping",
+        daily_windows = "seasonal_window_days",
+        check_fn = function(resolved) {
+            if (resolved$future_window_years %% 2L != 1L) {
+                cli::cli_abort(
+                    "Quantile Delta Mapping requires an odd `future_window_years` for a symmetric centered window."
+                )
+            }
+            is_censored <- identical(
+                resolved$distribution_model,
+                "precipitation_censored"
+            )
+            if (is_censored && resolved$dry_threshold <= 0) {
+                cli::cli_abort(
+                    "Censored-precipitation Quantile Delta Mapping requires a positive `dry_threshold`."
+                )
+            }
+            if (
+                is_censored &&
+                    !identical(resolved$trend_preservation, "relative")
+            ) {
+                cli::cli_abort(
+                    "Censored-precipitation Quantile Delta Mapping requires relative trend preservation."
+                )
+            }
+            resolved
+        }
     )
-    checkmate::assert_choice(
-        resolved$trend_preservation,
-        c("absolute", "relative")
-    )
-    resolved$seasonal_window_days <- signal__integer_setting(
-        resolved$seasonal_window_days,
-        "seasonal_window_days",
-        lower = 1L
-    )
-    resolved$future_window_years <- signal__integer_setting(
-        resolved$future_window_years,
-        "future_window_years",
-        lower = 1L
-    )
-    resolved$target_year_days <- signal__integer_setting(
-        resolved$target_year_days,
-        "target_year_days",
-        lower = 3L
-    )
-    resolved$min_samples <- signal__integer_setting(
-        resolved$min_samples,
-        "min_samples",
-        lower = 2L
-    )
-    daily__window_spec(
-        resolved$seasonal_window_days,
-        resolved$target_year_days
-    )
-    if (resolved$future_window_years %% 2L != 1L) {
-        cli::cli_abort(
-            "Quantile Delta Mapping requires an odd `future_window_years` for a symmetric centered window."
-        )
-    }
-    signal__ordered_bounds(
-        resolved$bounds,
-        "Quantile Delta Mapping bounds must be ordered from lower to upper."
-    )
-    checkmate::assert_choice(
-        resolved$distribution_model,
-        c("continuous", "precipitation_censored")
-    )
-    checkmate::assert_number(
-        resolved$dry_threshold,
-        lower = 0,
-        finite = TRUE
-    )
-    if (
-        identical(
-            resolved$distribution_model,
-            "precipitation_censored"
-        ) &&
-            resolved$dry_threshold <= 0
-    ) {
-        cli::cli_abort(
-            "Censored-precipitation Quantile Delta Mapping requires a positive `dry_threshold`."
-        )
-    }
-    if (
-        identical(
-            resolved$distribution_model,
-            "precipitation_censored"
-        ) &&
-            !identical(resolved$trend_preservation, "relative")
-    ) {
-        cli::cli_abort(
-            "Censored-precipitation Quantile Delta Mapping requires relative trend preservation."
-        )
-    }
-    resolved$random_seed <- signal__random_seed(resolved$random_seed)
-    resolved
 }
 # }}}
 
@@ -187,43 +136,6 @@ qdm__settings <- function(settings) {
 qdm__future_year_window <- function(year, center, width) {
     half_width <- width %/% 2L
     year >= center - half_width & year <= center + half_width
-}
-# }}}
-
-# Preprocess each role once so a source row receives one reproducible censored
-# value even when it contributes to several overlapping QDM windows.
-# qdm__prepared_values {{{
-qdm__prepared_values <- function(series, resolved, key, variable) {
-    if (
-        !identical(
-            resolved$distribution_model,
-            "precipitation_censored"
-        )
-    ) {
-        return(list(
-            values = lapply(series, `[[`, "value"),
-            precipitation = NULL
-        ))
-    }
-
-    randomized <- signal__randomize_threshold_values(
-        series,
-        resolved$random_seed,
-        key,
-        variable,
-        resolved$dry_threshold,
-        inclusive = TRUE
-    )
-    list(
-        values = randomized$values,
-        precipitation = list(
-            input_censored_values = randomized$counts,
-            random_seed = resolved$random_seed,
-            effective_seeds = randomized$seeds,
-            random_generator = "park_miller_16807",
-            dry_threshold = resolved$dry_threshold
-        )
-    )
 }
 # }}}
 
@@ -348,7 +260,18 @@ qdm__adjust_values <- function(series, resolved, key, variable) {
     observed <- series$observed_reference
     historical <- series$model_historical
     future <- series$model_future
-    prepared <- qdm__prepared_values(series, resolved, key, variable)
+    prepared <- signal__prepare_values(
+        series = series,
+        resolved = resolved,
+        mode = "randomize",
+        active_model = "precipitation_censored",
+        threshold_field = "dry_threshold",
+        count_field = "input_censored_values",
+        inclusive = TRUE,
+        key = key,
+        variable = variable,
+        threshold_first = FALSE
+    )
     observed_value <- as.numeric(prepared$values$observed_reference)
     historical_value <- as.numeric(prepared$values$model_historical)
     future_value <- as.numeric(prepared$values$model_future)
@@ -372,62 +295,48 @@ qdm__adjust_values <- function(series, resolved, key, variable) {
     is_absolute <- identical(resolved$trend_preservation, "absolute")
     year_half_width <- resolved$future_window_years %/% 2L
 
-    obs_ord <- collapse::radixorder(observed_value)
-    obs_s_val <- observed_value[obs_ord]
-    obs_s_phase <- observed_phase[obs_ord]
-
-    hist_ord <- collapse::radixorder(historical_value)
-    hist_s_val <- historical_value[hist_ord]
-    hist_s_phase <- historical_phase[hist_ord]
-
-    fut_ord <- collapse::radixorder(future_value)
-    fut_s_val <- future_value[fut_ord]
-    fut_s_phase <- future_phase[fut_ord]
-    fut_s_years <- future_cf_year[fut_ord]
-
-    if (is_full_cycle) {
-        phase_groups <- list(seq_len(n_future))
-        unique_phases <- future_phase[[1L]]
-    } else {
-        phase_grp <- collapse::GRP(
-            future_phase,
-            sort = FALSE,
-            return.groups = TRUE,
-            return.order = FALSE
-        )
-        unique_phases <- phase_grp$groups[[1L]]
-        phase_groups <- collapse::gsplit(
-            seq_len(n_future),
-            phase_grp,
-            use.g.names = FALSE
-        )
-        u_obs_phase <- collapse::funique(obs_s_phase)
-        obs_phase_id <- collapse::fmatch(obs_s_phase, u_obs_phase)
-        u_hist_phase <- collapse::funique(hist_s_phase)
-        hist_phase_id <- collapse::fmatch(hist_s_phase, u_hist_phase)
-        u_fut_phase <- collapse::funique(fut_s_phase)
-        fut_phase_id <- collapse::fmatch(fut_s_phase, u_fut_phase)
-    }
+    obs_idx <- signal__phase_index(
+        observed_value,
+        observed_phase,
+        is_full_cycle
+    )
+    hist_idx <- signal__phase_index(
+        historical_value,
+        historical_phase,
+        is_full_cycle
+    )
+    fut_idx <- signal__phase_index(
+        future_value,
+        future_phase,
+        is_full_cycle,
+        years = future_cf_year
+    )
+    grouped <- signal__phase_groups(future_phase, is_full_cycle)
+    phase_groups <- grouped$groups
+    unique_phases <- grouped$unique_phases
 
     for (g in seq_along(phase_groups)) {
         idx_phase <- phase_groups[[g]]
         if (is_full_cycle) {
-            obs_sorted <- obs_s_val
-            hist_sorted <- hist_s_val
-            s_vals <- fut_s_val
-            s_years <- fut_s_years
+            obs_sorted <- obs_idx$values
+            hist_sorted <- hist_idx$values
+            s_vals <- fut_idx$values
+            s_years <- fut_idx$years
         } else {
             center_phase <- unique_phases[[g]]
-            obs_keep <- (daily__phase_distance(u_obs_phase, center_phase) <=
-                half_width_tol)[obs_phase_id]
-            hist_keep <- (daily__phase_distance(u_hist_phase, center_phase) <=
-                half_width_tol)[hist_phase_id]
-            fut_keep <- (daily__phase_distance(u_fut_phase, center_phase) <=
-                half_width_tol)[fut_phase_id]
-            obs_sorted <- obs_s_val[obs_keep]
-            hist_sorted <- hist_s_val[hist_keep]
-            s_vals <- fut_s_val[fut_keep]
-            s_years <- fut_s_years[fut_keep]
+            obs_sorted <- obs_idx$values[
+                signal__phase_mask(obs_idx, center_phase, half_width_tol)
+            ]
+            hist_sorted <- hist_idx$values[
+                signal__phase_mask(hist_idx, center_phase, half_width_tol)
+            ]
+            fut_keep <- signal__phase_mask(
+                fut_idx,
+                center_phase,
+                half_width_tol
+            )
+            s_vals <- fut_idx$values[fut_keep]
+            s_years <- fut_idx$years[fut_keep]
         }
 
         n_obs <- length(obs_sorted)
@@ -438,16 +347,8 @@ qdm__adjust_values <- function(series, resolved, key, variable) {
             )
         }
 
-        tied_obs <- if (n_obs <= 1L) {
-            0L
-        } else {
-            sum(obs_sorted[-1L] == obs_sorted[-n_obs])
-        }
-        tied_hist <- if (n_hist <= 1L) {
-            0L
-        } else {
-            sum(hist_sorted[-1L] == hist_sorted[-n_hist])
-        }
+        tied_obs <- signal__sorted_ties(obs_sorted)
+        tied_hist <- signal__sorted_ties(hist_sorted)
 
         fs_present_years <- collapse::funique(s_years)
         yr_rng <- collapse::frange(fs_present_years, na.rm = FALSE)
@@ -498,10 +399,10 @@ qdm__adjust_values <- function(series, resolved, key, variable) {
                     "Quantile Delta Mapping future row {idx_phase[[first_sub]]} has fewer than {resolved$min_samples} observed, historical, or future values in its seasonal and future-period windows."
                 )
             }
-            tied_fut <- if (!fs_has_ties || n_fut <= 1L) {
+            tied_fut <- if (!fs_has_ties) {
                 0L
             } else {
-                sum(sub_vals[-1L] == sub_vals[-n_fut])
+                signal__sorted_ties(sub_vals)
             }
             f_vals <- future_value[idx_phase[sub_pos]]
             end_rank <- findInterval(f_vals, sub_vals, left.open = FALSE)
@@ -583,86 +484,52 @@ qdm__adjust_values <- function(series, resolved, key, variable) {
 }
 # }}}
 
-# Execute QDM for one aligned univariate signal group and return the common
-# DailyAdjustedSeries contract with resolved settings and provenance.
-# qdm__apply_group {{{
-qdm__apply_group <- function(inputs, settings, key) {
-    resolved <- qdm__settings(settings)
-    variable <- names(settings)[[1L]]
-    is_censored <- identical(
-        resolved$distribution_model,
-        "precipitation_censored"
-    )
-    series <- signal__validate_three_role_inputs(
-        inputs,
-        variable = variable,
-        method = "Quantile Delta Mapping",
-        min_value = if (is_censored) 0 else -Inf,
-        min_value_message = if (is_censored) {
-            "Censored-precipitation Quantile Delta Mapping requires non-negative input values."
-        } else {
-            NULL
-        }
-    )
-    mapped <- qdm__adjust_values(series, resolved, key, variable)
-    future <- series$model_future
-    future[["value"]] <- mapped$value
-
-    bias__daily_adjusted_series(
-        future,
-        output_role = "model_future",
-        transformation = "quantile_delta_mapping",
-        settings = resolved,
-        provenance = list(
-            method = "quantile_delta_mapping",
-            mapping_type = "nonparametric",
-            zero_denominator_policy = "error",
-            empirical_conventions = list(
-                cdf = "linear_interpolation",
-                inverse_cdf = "linear_type_7",
-                ties = "average_rank",
-                tails = "future_window_support"
-            ),
-            references = QDM_REFERENCES,
-            group_key = key,
-            output_backbone = "model_future",
-            diagnostics = mapped$diagnostics
-        )
-    )
-}
-# }}}
-
 # Construct the reusable QDM signal with explicit daily roles and
 # method-evidence-aware variable alternatives.
 # qdm__component {{{
 qdm__component <- function() {
-    signal__three_role_component(
+    shared <- list(
+        mapping_type = "nonparametric",
+        zero_denominator_policy = "error",
+        empirical_conventions = list(
+            cdf = "linear_interpolation",
+            inverse_cdf = "linear_type_7",
+            ties = "average_rank",
+            tails = "future_window_support"
+        )
+    )
+    signal__bias_method_component(
         name = "quantile_delta_mapping_daily",
         label = "Daily Quantile Delta Mapping",
+        method_id = "quantile_delta_mapping",
+        method_label = "Quantile Delta Mapping",
+        transformation = "quantile_delta_mapping",
         variables = c(QDM_PUBLISHED_VARIABLES, QDM_EXPERIMENTAL_VARIABLES),
         profiles = qdm__profiles(),
-        apply_group = qdm__apply_group,
-        validate_options = qdm__settings,
-        method_label = "Quantile Delta Mapping",
-        output_role = "model_future",
+        references = QDM_REFERENCES,
+        settings_fn = qdm__settings,
+        adjust_fn = qdm__adjust_values,
         stochastic = TRUE,
-        metadata = list(
-            method_family = "bias_adjustment",
-            output_contract = "daily_adjusted_series",
-            references = QDM_REFERENCES,
-            stochastic_operation = "precipitation_censor_randomization",
-            mapping_type = "nonparametric",
-            zero_denominator_policy = "error",
-            empirical_conventions = list(
-                cdf = "linear_interpolation",
-                inverse_cdf = "linear_type_7",
-                ties = "average_rank",
-                tails = "future_window_support"
+        min_value_fn = signal__nonnegative_when(
+            "distribution_model",
+            "precipitation_censored",
+            "Censored-precipitation Quantile Delta Mapping requires non-negative input values."
+        ),
+        provenance = shared,
+        metadata = c(
+            list(
+                method_family = "bias_adjustment",
+                output_contract = "daily_adjusted_series",
+                references = QDM_REFERENCES,
+                stochastic_operation = "precipitation_censor_randomization"
             ),
-            window_defaults = list(
-                seasonal_days = 91L,
-                future_years = 31L,
-                future_step_years = 1L
+            shared,
+            list(
+                window_defaults = list(
+                    seasonal_days = 91L,
+                    future_years = 31L,
+                    future_step_years = 1L
+                )
             )
         )
     )

@@ -19,61 +19,38 @@ SDM_PR_DRY_THRESHOLD <- 0.1 / 86400
 SDM_PUBLISHED_VARIABLES <- c("pr", "tas")
 SDM_EXPERIMENTAL_VARIABLES <- c("tasmin", "tasmax")
 
-# Construct one complete SDM settings record. Calendar-month grouping,
-# truncated edge windows, wet-day retention, zero-location Gamma MLE, and
-# linear normalized-rank interpolation are fixed published conventions recorded
-# in component metadata and result provenance.
-# sdm__default_settings {{{
-sdm__default_settings <- function(
-    bounds,
-    mapping_type = c("absolute", "relative"),
-    distribution = c("normal", "gamma"),
-    detrending = c("linear", "none"),
-    dry_threshold = 0,
-    cdf_epsilon = 1e-4
-) {
-    mapping_type <- match.arg(mapping_type)
-    distribution <- match.arg(distribution)
-    detrending <- match.arg(detrending)
-    list(
-        mapping_type = mapping_type,
-        distribution = distribution,
-        detrending = detrending,
-        future_window_years = 30L,
-        output_block_years = 10L,
-        min_samples = 10L,
-        cdf_epsilon = cdf_epsilon,
-        bounds = bounds,
-        dry_threshold = dry_threshold,
-        gamma_fit_tolerance = 1e-10,
-        gamma_fit_max_iterations = 1000L
-    )
-}
-# }}}
-
 # Build evidence-aware profiles without attributing the extrema defaults to
 # the SDM publication.
 # sdm__profiles {{{
 sdm__profiles <- function() {
-    normal_settings <- sdm__default_settings(
-        c(-Inf, Inf),
-        "absolute",
-        "normal",
-        "linear",
-        cdf_epsilon = 1e-4
+    base <- list(
+        mapping_type = "absolute",
+        distribution = "normal",
+        detrending = "linear",
+        future_window_years = 30L,
+        output_block_years = 10L,
+        min_samples = 10L,
+        cdf_epsilon = 1e-4,
+        bounds = c(-Inf, Inf),
+        dry_threshold = 0,
+        gamma_fit_tolerance = 1e-10,
+        gamma_fit_max_iterations = 1000L
     )
-    settings <- list(
-        pr = sdm__default_settings(
-            c(0, Inf),
-            "relative",
-            "gamma",
-            "none",
-            SDM_PR_DRY_THRESHOLD,
-            1e-7
-        ),
-        tas = normal_settings,
-        tasmin = normal_settings,
-        tasmax = normal_settings
+    settings <- signal__profile_settings(
+        base,
+        list(
+            pr = list(
+                mapping_type = "relative",
+                distribution = "gamma",
+                detrending = "none",
+                cdf_epsilon = 1e-7,
+                bounds = c(0, Inf),
+                dry_threshold = SDM_PR_DRY_THRESHOLD
+            ),
+            tas = list(),
+            tasmin = list(),
+            tasmax = list()
+        )
     )
     signal__build_profiles(
         settings_by_variable = settings,
@@ -105,84 +82,63 @@ sdm__profiles <- function() {
 # boundary so no incompatible distribution branch can be selected silently.
 # sdm__settings {{{
 sdm__settings <- function(settings) {
-    expected <- c(
-        "mapping_type",
-        "distribution",
-        "detrending",
-        "future_window_years",
-        "output_block_years",
-        "min_samples",
-        "cdf_epsilon",
-        "bounds",
-        "dry_threshold",
-        "gamma_fit_tolerance",
-        "gamma_fit_max_iterations"
-    )
-    resolved <- signal__resolve_settings(
+    signal__resolve_method_settings(
         settings,
-        expected,
-        "Scaled Distribution Mapping"
+        schema = list(
+            mapping_type = list(
+                type = "choice",
+                choices = c("absolute", "relative")
+            ),
+            distribution = list(
+                type = "choice",
+                choices = c("normal", "gamma")
+            ),
+            detrending = list(type = "choice", choices = c("linear", "none")),
+            future_window_years = "future_window",
+            output_block_years = "future_window",
+            min_samples = list(type = "integer", lower = 2L),
+            cdf_epsilon = list(
+                type = "positive_number",
+                upper = 0.5,
+                strict_upper = TRUE
+            ),
+            bounds = "bounds",
+            dry_threshold = list(type = "number", lower = 0),
+            gamma_fit_tolerance = "positive_number",
+            gamma_fit_max_iterations = list(type = "integer", lower = 1L)
+        ),
+        method_label = "Scaled Distribution Mapping",
+        future_block_window = TRUE,
+        check_fn = function(resolved) {
+            if (
+                identical(resolved$mapping_type, "absolute") &&
+                    (!identical(resolved$distribution, "normal") ||
+                        !identical(resolved$detrending, "linear"))
+            ) {
+                cli::cli_abort(
+                    "Absolute Scaled Distribution Mapping requires a Normal distribution and linear detrending."
+                )
+            }
+            if (
+                identical(resolved$mapping_type, "relative") &&
+                    (!identical(resolved$distribution, "gamma") ||
+                        !identical(resolved$detrending, "none"))
+            ) {
+                cli::cli_abort(
+                    "Relative Scaled Distribution Mapping requires a Gamma distribution without detrending."
+                )
+            }
+            if (
+                identical(resolved$mapping_type, "relative") &&
+                    resolved$dry_threshold <= 0
+            ) {
+                cli::cli_abort(
+                    "Relative Scaled Distribution Mapping requires a positive `dry_threshold`."
+                )
+            }
+            resolved
+        }
     )
-    checkmate::assert_choice(resolved$mapping_type, c("absolute", "relative"))
-    checkmate::assert_choice(resolved$distribution, c("normal", "gamma"))
-    checkmate::assert_choice(resolved$detrending, c("linear", "none"))
-    if (
-        identical(resolved$mapping_type, "absolute") &&
-            (!identical(resolved$distribution, "normal") ||
-                !identical(resolved$detrending, "linear"))
-    ) {
-        cli::cli_abort(
-            "Absolute Scaled Distribution Mapping requires a Normal distribution and linear detrending."
-        )
-    }
-    if (
-        identical(resolved$mapping_type, "relative") &&
-            (!identical(resolved$distribution, "gamma") ||
-                !identical(resolved$detrending, "none"))
-    ) {
-        cli::cli_abort(
-            "Relative Scaled Distribution Mapping requires a Gamma distribution without detrending."
-        )
-    }
-    resolved <- signal__validate_future_block_window(resolved)
-    resolved$min_samples <- signal__integer_setting(
-        resolved$min_samples,
-        "min_samples",
-        lower = 2L
-    )
-    resolved$cdf_epsilon <- signal__positive_number(
-        resolved$cdf_epsilon,
-        "cdf_epsilon",
-        upper = 0.5,
-        strict_upper = TRUE
-    )
-    signal__ordered_bounds(
-        resolved$bounds,
-        "Scaled Distribution Mapping bounds must be ordered from lower to upper."
-    )
-    checkmate::assert_number(
-        resolved$dry_threshold,
-        lower = 0,
-        finite = TRUE
-    )
-    if (
-        identical(resolved$mapping_type, "relative") &&
-            resolved$dry_threshold <= 0
-    ) {
-        cli::cli_abort(
-            "Relative Scaled Distribution Mapping requires a positive `dry_threshold`."
-        )
-    }
-    resolved$gamma_fit_tolerance <- signal__positive_number(
-        resolved$gamma_fit_tolerance,
-        "gamma_fit_tolerance"
-    )
-    resolved$gamma_fit_max_iterations <- signal__integer_setting(
-        resolved$gamma_fit_max_iterations,
-        "gamma_fit_max_iterations",
-        lower = 1L
-    )
-    resolved
 }
 # }}}
 
@@ -686,7 +642,7 @@ sdm__window_record <- function(
 # retained block is written, preventing overlapping values from being adjusted
 # more than once.
 # sdm__adjust_values {{{
-sdm__adjust_values <- function(series, resolved) {
+sdm__adjust_values <- function(series, resolved, key = NULL, variable = NULL) {
     observed <- series$observed_reference
     historical <- series$model_historical
     future <- series$model_future
@@ -773,88 +729,59 @@ sdm__adjust_values <- function(series, resolved) {
 }
 # }}}
 
-# Execute SDM for one aligned univariate signal group and return the common
-# future-backbone DailyAdjustedSeries contract.
-# sdm__apply_group {{{
-sdm__apply_group <- function(inputs, settings, key) {
-    resolved <- sdm__settings(settings)
-    variable <- names(settings)[[1L]]
-    is_relative <- identical(resolved$mapping_type, "relative")
-    series <- signal__validate_three_role_inputs(
-        inputs,
-        variable = variable,
-        method = "Scaled Distribution Mapping",
-        min_value = if (is_relative) 0 else -Inf,
-        min_value_message = if (is_relative) {
-            "Relative Scaled Distribution Mapping requires non-negative input values."
-        } else {
-            NULL
-        }
-    )
-    mapped <- sdm__adjust_values(series, resolved)
-    future <- series$model_future
-    future[["value"]] <- mapped$value
-
-    bias__daily_adjusted_series(
-        future,
-        output_role = "model_future",
-        transformation = "scaled_distribution_mapping",
-        settings = resolved,
-        provenance = list(
-            method = "scaled_distribution_mapping",
-            references = SDM_REFERENCES,
-            group_key = key,
-            output_backbone = "model_future",
-            temporal_policy = list(
-                seasonal_grouping = "calendar_month",
-                future_window_years = resolved$future_window_years,
-                output_block_years = resolved$output_block_years,
-                edge_policy = "truncate",
-                source = if (
-                    resolved$future_window_years == 30L &&
-                        resolved$output_block_years == 10L
-                ) {
-                    "method_literature"
-                } else {
-                    "user_override"
-                }
-            ),
-            method_conventions = list(
-                wet_day_increase_policy = "retain_future_count",
-                gamma_fit_method = "maximum_likelihood_zero_location",
-                rank_interpolation = "linear_normalized_rank"
-            ),
-            diagnostics = mapped$diagnostics
-        )
-    )
-}
-# }}}
-
 # Construct the reusable daily SDM signal with three explicit input roles and
 # evidence-aware variable alternatives.
 # sdm__component {{{
 sdm__component <- function() {
-    signal__three_role_component(
+    conventions <- list(
+        wet_day_increase_policy = "retain_future_count",
+        gamma_fit_method = "maximum_likelihood_zero_location",
+        rank_interpolation = "linear_normalized_rank"
+    )
+    signal__bias_method_component(
         name = "scaled_distribution_mapping_daily",
         label = "Daily Scaled Distribution Mapping",
-        variables = c(
-            SDM_PUBLISHED_VARIABLES,
-            SDM_EXPERIMENTAL_VARIABLES
-        ),
-        profiles = sdm__profiles(),
-        apply_group = sdm__apply_group,
-        validate_options = sdm__settings,
+        method_id = "scaled_distribution_mapping",
         method_label = "Scaled Distribution Mapping",
-        output_role = "model_future",
-        metadata = list(
-            method_family = "parametric_distribution_mapping",
-            reference_implementation = "wegener-center/pyCAT",
-            temporal_policy = "calendar_month_30_year_window_10_year_block",
-            seasonal_grouping = "calendar_month",
-            edge_policy = "truncate",
-            wet_day_increase_policy = "retain_future_count",
-            gamma_fit_method = "maximum_likelihood_zero_location",
-            rank_interpolation = "linear_normalized_rank"
+        transformation = "scaled_distribution_mapping",
+        variables = c(SDM_PUBLISHED_VARIABLES, SDM_EXPERIMENTAL_VARIABLES),
+        profiles = sdm__profiles(),
+        references = SDM_REFERENCES,
+        settings_fn = sdm__settings,
+        adjust_fn = sdm__adjust_values,
+        min_value_fn = signal__nonnegative_when(
+            "mapping_type",
+            "relative",
+            "Relative Scaled Distribution Mapping requires non-negative input values."
+        ),
+        provenance_fn = function(resolved, key, variable, mapped) {
+            list(
+                temporal_policy = list(
+                    seasonal_grouping = "calendar_month",
+                    future_window_years = resolved$future_window_years,
+                    output_block_years = resolved$output_block_years,
+                    edge_policy = "truncate",
+                    source = if (
+                        resolved$future_window_years == 30L &&
+                            resolved$output_block_years == 10L
+                    ) {
+                        "method_literature"
+                    } else {
+                        "user_override"
+                    }
+                ),
+                method_conventions = conventions
+            )
+        },
+        metadata = c(
+            list(
+                method_family = "parametric_distribution_mapping",
+                reference_implementation = "wegener-center/pyCAT",
+                temporal_policy = "calendar_month_30_year_window_10_year_block",
+                seasonal_grouping = "calendar_month",
+                edge_policy = "truncate"
+            ),
+            conventions
         )
     )
 }

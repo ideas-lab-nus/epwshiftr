@@ -25,45 +25,35 @@ QM_EXPERIMENTAL_VARIABLES <- c(
     "tasmax"
 )
 
-# Construct the tunable empirical Quantile Mapping settings record shared by
-# every variable profile. Fixed empirical-CDF conventions remain in component
-# metadata and output provenance.
-# qm__default_settings {{{
-qm__default_settings <- function(
-    bounds,
-    distribution_model = c("continuous", "precipitation_hurdle"),
-    dry_threshold = 0
-) {
-    distribution_model <- match.arg(distribution_model)
-    list(
-        seasonal_window_days = 31L,
-        target_year_days = 365L,
-        min_samples = 10L,
-        bounds = bounds,
-        distribution_model = distribution_model,
-        dry_threshold = dry_threshold,
-        random_seed = 1L
-    )
-}
-# }}}
-
 # Build published and experimental profiles without assigning literature
 # provenance to implementation-selected variable defaults.
 # qm__profiles {{{
 qm__profiles <- function() {
-    settings <- list(
-        pr = qm__default_settings(
-            c(0, Inf),
-            "precipitation_hurdle",
-            QM_PR_DRY_THRESHOLD
-        ),
-        tas = qm__default_settings(c(-Inf, Inf)),
-        hurs = qm__default_settings(c(0, 100)),
-        psl = qm__default_settings(c(0, Inf)),
-        rlds = qm__default_settings(c(0, Inf)),
-        sfcWind = qm__default_settings(c(0, Inf)),
-        tasmin = qm__default_settings(c(-Inf, Inf)),
-        tasmax = qm__default_settings(c(-Inf, Inf))
+    base <- list(
+        seasonal_window_days = 31L,
+        target_year_days = 365L,
+        min_samples = 10L,
+        bounds = c(-Inf, Inf),
+        distribution_model = "continuous",
+        dry_threshold = 0,
+        random_seed = 1L
+    )
+    settings <- signal__profile_settings(
+        base,
+        list(
+            pr = list(
+                bounds = c(0, Inf),
+                distribution_model = "precipitation_hurdle",
+                dry_threshold = QM_PR_DRY_THRESHOLD
+            ),
+            tas = list(),
+            hurs = list(bounds = c(0, 100)),
+            psl = list(bounds = c(0, Inf)),
+            rlds = list(bounds = c(0, Inf)),
+            sfcWind = list(bounds = c(0, Inf)),
+            tasmin = list(),
+            tasmax = list()
+        )
     )
     signal__build_profiles(
         settings_by_variable = settings,
@@ -88,56 +78,23 @@ qm__profiles <- function() {
 # Validate all tunable method settings at the kernel boundary.
 # qm__settings {{{
 qm__settings <- function(settings) {
-    expected <- c(
-        "seasonal_window_days",
-        "target_year_days",
-        "min_samples",
-        "bounds",
-        "distribution_model",
-        "dry_threshold",
-        "random_seed"
-    )
-    resolved <- signal__resolve_settings(
+    signal__resolve_method_settings(
         settings,
-        expected,
-        "Quantile Mapping"
+        schema = list(
+            seasonal_window_days = list(type = "integer", lower = 1L),
+            target_year_days = list(type = "integer", lower = 3L),
+            min_samples = list(type = "integer", lower = 2L),
+            bounds = "bounds",
+            distribution_model = list(
+                type = "choice",
+                choices = c("continuous", "precipitation_hurdle")
+            ),
+            dry_threshold = list(type = "number", lower = 0),
+            random_seed = "random_seed"
+        ),
+        method_label = "Quantile Mapping",
+        daily_windows = "seasonal_window_days"
     )
-    resolved$seasonal_window_days <- signal__integer_setting(
-        resolved$seasonal_window_days,
-        "seasonal_window_days",
-        lower = 1L
-    )
-    resolved$target_year_days <- signal__integer_setting(
-        resolved$target_year_days,
-        "target_year_days",
-        lower = 3L
-    )
-    resolved$min_samples <- signal__integer_setting(
-        resolved$min_samples,
-        "min_samples",
-        lower = 2L
-    )
-    # Reuse the calendar-neutral window validator to enforce odd widths and
-    # prevent a wider-than-year seasonal window.
-    daily__window_spec(
-        resolved$seasonal_window_days,
-        resolved$target_year_days
-    )
-    signal__ordered_bounds(
-        resolved$bounds,
-        "Quantile Mapping bounds must be ordered from lower to upper."
-    )
-    checkmate::assert_choice(
-        resolved$distribution_model,
-        c("continuous", "precipitation_hurdle")
-    )
-    checkmate::assert_number(
-        resolved$dry_threshold,
-        lower = 0,
-        finite = TRUE
-    )
-    resolved$random_seed <- signal__random_seed(resolved$random_seed)
-    resolved
 }
 # }}}
 
@@ -213,19 +170,13 @@ qm__map_continuous_sorted <- function(
     future
 ) {
     cdf <- qm__empirical_cdf_sorted(historical_sorted, future)
-    n_obs <- length(observed_sorted)
-    tied_obs <- if (n_obs <= 1L) {
-        0L
-    } else {
-        sum(observed_sorted[-1L] == observed_sorted[-n_obs])
-    }
     list(
         value = qdm__inverse_cdf_sorted(observed_sorted, cdf$probability),
         probability = cdf$probability,
         lower_tail = cdf$lower_tail,
         upper_tail = cdf$upper_tail,
         tied_historical_values = cdf$tied_sample_values,
-        tied_observed_values = tied_obs
+        tied_observed_values = signal__sorted_ties(observed_sorted)
     )
 }
 # }}}
@@ -298,19 +249,13 @@ qm__map_precipitation_sorted <- function(
             conditional_probability
         )
     }
-    n_obs_pos <- length(observed_positive)
-    tied_obs <- if (n_obs_pos <= 1L) {
-        0L
-    } else {
-        sum(observed_positive[-1L] == observed_positive[-n_obs_pos])
-    }
     list(
         value = mapped,
         probability = probability,
         lower_tail = lower_tail,
         upper_tail = upper_tail,
         tied_historical_values = tied_historical,
-        tied_observed_values = tied_obs,
+        tied_observed_values = signal__sorted_ties(observed_positive),
         historical_dry_probability = historical_dry_probability,
         observed_dry_probability = observed_dry_probability,
         randomized_dry_values = sum(future_dry)
@@ -404,49 +349,33 @@ qm__adjust_values <- function(series, resolved, key, variable) {
         "precipitation_hurdle"
     )
 
-    obs_ord <- collapse::radixorder(observed_value)
-    obs_s_val <- observed_value[obs_ord]
-    obs_s_phase <- observed_phase[obs_ord]
-
-    hist_ord <- collapse::radixorder(historical_value)
-    hist_s_val <- historical_value[hist_ord]
-    hist_s_phase <- historical_phase[hist_ord]
-
-    if (is_full_cycle) {
-        phase_groups <- list(seq_len(n_future))
-        unique_phases <- future_phase[[1L]]
-    } else {
-        phase_grp <- collapse::GRP(
-            future_phase,
-            sort = FALSE,
-            return.groups = TRUE,
-            return.order = FALSE
-        )
-        unique_phases <- phase_grp$groups[[1L]]
-        phase_groups <- collapse::gsplit(
-            seq_len(n_future),
-            phase_grp,
-            use.g.names = FALSE
-        )
-        u_obs_phase <- collapse::funique(obs_s_phase)
-        obs_phase_id <- collapse::fmatch(obs_s_phase, u_obs_phase)
-        u_hist_phase <- collapse::funique(hist_s_phase)
-        hist_phase_id <- collapse::fmatch(hist_s_phase, u_hist_phase)
-    }
+    obs_idx <- signal__phase_index(
+        observed_value,
+        observed_phase,
+        is_full_cycle
+    )
+    hist_idx <- signal__phase_index(
+        historical_value,
+        historical_phase,
+        is_full_cycle
+    )
+    grouped <- signal__phase_groups(future_phase, is_full_cycle)
+    phase_groups <- grouped$groups
+    unique_phases <- grouped$unique_phases
 
     for (g in seq_along(phase_groups)) {
         idx <- phase_groups[[g]]
         if (is_full_cycle) {
-            observed_sorted <- obs_s_val
-            historical_sorted <- hist_s_val
+            observed_sorted <- obs_idx$values
+            historical_sorted <- hist_idx$values
         } else {
             center <- unique_phases[[g]]
-            obs_keep <- (daily__phase_distance(u_obs_phase, center) <=
-                half_width_tol)[obs_phase_id]
-            hist_keep <- (daily__phase_distance(u_hist_phase, center) <=
-                half_width_tol)[hist_phase_id]
-            observed_sorted <- obs_s_val[obs_keep]
-            historical_sorted <- hist_s_val[hist_keep]
+            observed_sorted <- obs_idx$values[
+                signal__phase_mask(obs_idx, center, half_width_tol)
+            ]
+            historical_sorted <- hist_idx$values[
+                signal__phase_mask(hist_idx, center, half_width_tol)
+            ]
         }
         n_obs <- length(observed_sorted)
         n_hist <- length(historical_sorted)
@@ -536,82 +465,46 @@ qm__adjust_values <- function(series, resolved, key, variable) {
 }
 # }}}
 
-# Execute empirical Quantile Mapping for one aligned univariate signal group
-# and return the common DailyAdjustedSeries contract.
-# qm__apply_group {{{
-qm__apply_group <- function(inputs, settings, key) {
-    resolved <- qm__settings(settings)
-    variable <- names(settings)[[1L]]
-    is_hurdle <- identical(
-        resolved$distribution_model,
-        "precipitation_hurdle"
-    )
-    series <- signal__validate_three_role_inputs(
-        inputs,
-        variable = variable,
-        method = "Quantile Mapping",
-        min_value = if (is_hurdle) 0 else -Inf,
-        min_value_message = if (is_hurdle) {
-            "Precipitation-hurdle Quantile Mapping requires non-negative input values."
-        } else {
-            NULL
-        }
-    )
-    mapped <- qm__adjust_values(series, resolved, key, variable)
-    future <- series$model_future
-    future[["value"]] <- mapped$value
-
-    bias__daily_adjusted_series(
-        future,
-        output_role = "model_future",
-        transformation = "quantile_mapping",
-        settings = resolved,
-        provenance = list(
-            method = "quantile_mapping",
-            mapping_type = "nonparametric",
-            detrending = "none",
-            empirical_conventions = list(
-                cdf = "linear_interpolation",
-                inverse_cdf = "linear_type_7",
-                ties = "average_rank",
-                tails = "clamp"
-            ),
-            references = QM_REFERENCES,
-            group_key = key,
-            output_backbone = "model_future",
-            diagnostics = mapped$diagnostics
-        )
-    )
-}
-# }}}
-
 # Construct the reusable Quantile Mapping signal with three explicit daily
 # input roles and method-evidence-aware variable alternatives.
 # qm__component {{{
 qm__component <- function() {
-    signal__three_role_component(
+    shared <- list(
+        mapping_type = "nonparametric",
+        detrending = "none",
+        empirical_conventions = list(
+            cdf = "linear_interpolation",
+            inverse_cdf = "linear_type_7",
+            ties = "average_rank",
+            tails = "clamp"
+        )
+    )
+    signal__bias_method_component(
         name = "quantile_mapping_daily",
         label = "Daily Quantile Mapping",
+        method_id = "quantile_mapping",
+        method_label = "Quantile Mapping",
+        transformation = "quantile_mapping",
         variables = c(QM_PUBLISHED_VARIABLES, QM_EXPERIMENTAL_VARIABLES),
         profiles = qm__profiles(),
-        apply_group = qm__apply_group,
-        validate_options = qm__settings,
-        method_label = "Quantile Mapping",
-        output_role = "model_future",
+        references = QM_REFERENCES,
+        settings_fn = qm__settings,
+        adjust_fn = qm__adjust_values,
         stochastic = TRUE,
-        metadata = list(
-            method_family = "bias_adjustment",
-            output_contract = "daily_adjusted_series",
-            references = QM_REFERENCES,
-            stochastic_operation = "precipitation_dry_day_randomization",
-            mapping_type = "nonparametric",
-            detrending = "none",
-            empirical_conventions = list(
-                cdf = "linear_interpolation",
-                inverse_cdf = "linear_type_7",
-                ties = "average_rank",
-                tails = "clamp"
-            )
+        min_value_fn = signal__nonnegative_when(
+            "distribution_model",
+            "precipitation_hurdle",
+            "Precipitation-hurdle Quantile Mapping requires non-negative input values."
+        ),
+        provenance = shared,
+        metadata = c(
+            list(
+                method_family = "bias_adjustment",
+                output_contract = "daily_adjusted_series",
+                references = QM_REFERENCES,
+                stochastic_operation = "precipitation_dry_day_randomization"
+            ),
+            shared
         )
     )
 }
