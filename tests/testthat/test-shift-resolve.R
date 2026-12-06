@@ -607,10 +607,10 @@ test_that("rejected resolver nodes remain results rather than diagnostics", {
         dry_run = TRUE
     )@meta$children[[1L]]
     store_path <- plan@store_path
-    run_id <- shift_job__run_register(plan)
+    run_id <- shift_run_store__run_register(plan)
     store <- shift_inspect__store(plan)
     on.exit(store$close(), add = TRUE)
-    shift_job__run_event(
+    shift_run_store__event_append(
         store,
         run_id,
         "resolve",
@@ -628,7 +628,7 @@ test_that("rejected resolver nodes remain results rather than diagnostics", {
         )
     )
 
-    run <- shift_job__run_handle(store, run_id)
+    run <- shift_run_store__run_handle(store, run_id)
     expect_equal(nrow(shift_diagnostics(run, refresh = FALSE)), 0L)
     nodes <- shift_ui_state__ui_event_nodes(run@meta$events)
     expect_equal(nodes$node, "DKRZ")
@@ -1331,14 +1331,14 @@ test_that("public selection reads durable records and marks legacy absence", {
         error = NULL
     )
     expect_identical(shift_selection(plan)$state, "planned")
-    run_id <- shift_job__run_register(plan)
+    run_id <- shift_run_store__run_register(plan)
     store <- shift_inspect__store(plan)
     on.exit(store$close(), add = TRUE)
     expect_error(
         shift_selection(shift_run_get(run_id, store)),
         "after the run finishes"
     )
-    shift_job__run_update(store, run_id, status = "failed")
+    shift_run_store__run_update(store, run_id, status = "failed")
     legacy <- shift_selection(shift_run_get(run_id, store))
     expect_identical(legacy$state, "not_recorded")
     expect_length(legacy$attempts, 0L)
@@ -1387,10 +1387,10 @@ test_that("shared selection records persist without changing workflow intent", {
         simplifyVector = TRUE
     )
     expect_identical(shift_persist__plan_spec(plan), before)
-    run_id <- shift_job__run_register(plan)
+    run_id <- shift_run_store__run_register(plan)
     store <- shift_inspect__store(plan)
     on.exit(store$close(), add = TRUE)
-    shift_job__run_update(store, run_id, status = "failed")
+    shift_run_store__run_update(store, run_id, status = "failed")
     read <- shift_selection(shift_run_get(run_id, store))
     expect_identical(read$attempts[[1L]]$error, "Service unavailable")
     expect_length(read$attempts[[1L]]$checks, 1L)

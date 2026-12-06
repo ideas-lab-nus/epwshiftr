@@ -554,7 +554,7 @@ test_that("EpwMorpher isolates case failures and persists current case state", {
     )
     expect_identical(morpher$status(plan$morph_id)$status, "result_partial")
 
-    cases <- morpher__read_table(store, "epw_morph_case")
+    cases <- store__read_table(store, "epw_morph_case")
     cases <- cases[cases$morph_id == plan$morph_id]
     expect_identical(
         cases$status[match(c("ssp126", "ssp585"), cases$experiment_id)],
@@ -564,7 +564,7 @@ test_that("EpwMorpher isolates case failures and persists current case state", {
         cases[experiment_id == "ssp126", last_error],
         "synthetic method failure"
     )
-    diagnostics <- morpher__read_table(store, "epw_morph_diagnostic")
+    diagnostics <- store__read_table(store, "epw_morph_diagnostic")
     diagnostic <- diagnostics[diagnostics[["code"]] == "morph_case_failed"]
     expect_equal(nrow(diagnostic), 1L)
     expect_identical(diagnostic$morph_id, plan$morph_id[[1L]])
@@ -606,7 +606,7 @@ test_that("EpwMorpher$summarise_climate() selects 360-day CF years and months", 
     expect_true(all(climate$n_records == 1L))
     expect_true(all(climate$n_valid == 1L))
     expect_true(all(is.na(climate$plan_id)))
-    sources <- morpher__read_table(fx$store, "epw_climate_summary_plan")
+    sources <- store__read_table(fx$store, "epw_climate_summary_plan")
     sources <- sources[sources$summary_id == unique(climate$summary_id)]
     expect_identical(sources$plan_id, fx$plan$plan_id)
 })
@@ -706,7 +706,7 @@ test_that("epw_morpher() / EpwMorpher$required_variables() / EpwMorpher$summaris
     expect_true(file.exists(result_path))
     expect_identical(
         results$result_id,
-        morpher__hash(relaxed$morph_id, results$case_id, result_path)
+        state__hash(relaxed$morph_id, results$case_id, result_path)
     )
 
     result_data <- read_test_parquet(result_path)
@@ -736,7 +736,7 @@ test_that("epw_morpher() / EpwMorpher$required_variables() / EpwMorpher$summaris
     expect_true(file.exists(output_path))
     expect_identical(
         outputs$output_id,
-        morpher__hash(relaxed$morph_id, outputs$case_id, output_path)
+        state__hash(relaxed$morph_id, outputs$case_id, output_path)
     )
     expect_gt(file.size(output_path), 0)
     expect_true(inherits(epw_file_read(output_path), "EpwFile"))
@@ -795,7 +795,7 @@ test_that("epw_morpher() / EpwMorpher$summarise_climate() / EpwMorpher$summarise
             stat
         )
     ]
-    morpher__replace_rows(
+    store__replace_rows(
         store,
         "epw_climate_summary",
         bad_climate,
@@ -1094,7 +1094,7 @@ test_that("repeated runtime warnings do not block EPW output or resume", {
     result <- run()
     expect_equal(nrow(result$outputs), 1L)
     expect_true(file.exists(store_abs_path(result$outputs$path, store$path)))
-    diagnostics <- morpher__read_table(store, "epw_morph_diagnostic")
+    diagnostics <- store__read_table(store, "epw_morph_diagnostic")
     expect_identical(anyDuplicated(diagnostics$diagnostic_id), 0L)
     fallback <- diagnostics[
         diagnostics$code == "fallback_shift_alpha_threshold"
@@ -1106,7 +1106,7 @@ test_that("repeated runtime warnings do not block EPW output or resume", {
     resumed <- run()
     expect_identical(resumed$outputs$output_id, result$outputs$output_id)
     expect_equal(
-        morpher__read_table(store, "epw_morph_diagnostic"),
+        store__read_table(store, "epw_morph_diagnostic"),
         diagnostics
     )
     # Read actual backend parameters through the public interface. The preview
@@ -1321,10 +1321,10 @@ test_that("observed references and output status remain isolated between morph p
     )
     expect_true(reused$reused)
     expect_identical(reused$rows$case_id, second$results$case_id)
-    cases <- morpher__read_table(store, "epw_morph_case")
+    cases <- store__read_table(store, "epw_morph_case")
     select_first <- which(cases$morph_id == first$plan$morph_id)
     data.table::set(cases, i = select_first, j = "status", value = "failed")
-    morpher__replace_rows(store, "epw_morph_case", cases, "case_id")
+    store__replace_rows(store, "epw_morph_case", cases, "case_id")
     morpher$write_epw(
         second$plan$morph_id,
         dir = "outputs/cool",
@@ -1363,12 +1363,12 @@ test_that("case diagnostic replacement cannot delete another plan or case", {
         )
     ))
     data.table::set(rows, j = "diagnostic_id", value = c("d1", "d2", "d3"))
-    morpher__replace_rows(store, "epw_morph_diagnostic", rows, "diagnostic_id")
+    store__replace_rows(store, "epw_morph_diagnostic", rows, "diagnostic_id")
     morpher__delete_case_diagnostics(store, "m1", "c1")
-    kept <- morpher__read_table(store, "epw_morph_diagnostic")
+    kept <- store__read_table(store, "epw_morph_diagnostic")
     expect_setequal(kept$diagnostic_id, c("d2", "d3"))
     morpher__delete_case_diagnostics(store, "missing", "c1")
-    expect_equal(morpher__read_table(store, "epw_morph_diagnostic"), kept)
+    expect_equal(store__read_table(store, "epw_morph_diagnostic"), kept)
 })
 
 test_that("calibrated recipes invalidate earlier shared-store execution plans", {
@@ -1787,15 +1787,15 @@ test_that("morpher__delete_case_diagnostics() deletes via keyed SQL without full
         )
     ))
     data.table::set(rows, j = "diagnostic_id", value = c("d1", "d2"))
-    morpher__replace_rows(store, "epw_morph_diagnostic", rows, "diagnostic_id")
+    store__replace_rows(store, "epw_morph_diagnostic", rows, "diagnostic_id")
 
-    local_mocked_bindings(
-        morpher__read_table = function(...) {
+    with_mocked_bindings(
+        morpher__delete_case_diagnostics(store, "m1", "c1"),
+        store__read_table = function(...) {
             stop("morpher__delete_case_diagnostics must not scan the table")
         },
         .package = "epwshiftr"
     )
-    morpher__delete_case_diagnostics(store, "m1", "c1")
     kept <- store__read_table(store, "epw_morph_diagnostic")
     expect_identical(kept$diagnostic_id, "d2")
 })

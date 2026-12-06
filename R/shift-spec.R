@@ -1573,12 +1573,12 @@ shift_climate__derive_hurs_climate <- function(
             updated_at = now,
             stringsAsFactors = FALSE
         )
-        file_catalog <- data.table::as.data.table(
-            store__read_table(store, "file_catalog")
-        )
-        file <- file_catalog[
-            file_catalog[["file_key"]] == plan$file_key[[1L]]
-        ][1L]
+        file <- store_catalog__read_in(
+            store,
+            "file_catalog",
+            "file_key",
+            plan$file_key[[1L]]
+        )[1L]
         if (!nrow(file)) {
             cli::cli_abort(
                 "Cannot persist derived hurs because its source file catalog row is missing."

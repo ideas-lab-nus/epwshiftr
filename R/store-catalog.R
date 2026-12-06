@@ -561,7 +561,7 @@ store_catalog__read_where <- function(
                 if (is.factor(vals)) {
                     vals <- as.character(vals)
                 }
-                vals <- collapse::funique(vals[!is.na(vals)], sort = FALSE)
+                vals <- collapse::funique(collapse::na_rm(vals), sort = FALSE)
                 n <- length(vals)
                 if (!n) {
                     return(data.table::as.data.table(ddb_query(
@@ -3501,15 +3501,15 @@ store_catalog__with_tx <- function(conn, code, active = TRUE) {
 store_catalog__delete_in <- function(conn, table, column, values) {
     checkmate::assert_string(table, min.chars = 1L)
     checkmate::assert_string(column, min.chars = 1L)
+    conn <- store_catalog__resolve_conn(conn)
     if (is.factor(values)) {
         values <- as.character(values)
     }
-    values <- collapse::funique(values[!is.na(values)], sort = FALSE)
+    values <- collapse::funique(collapse::na_rm(values), sort = FALSE)
     n <- length(values)
     if (!n) {
         return(invisible(NULL))
     }
-    conn <- store_catalog__resolve_conn(conn)
     q_table <- ddb_ident(conn, table)
     q_col <- ddb_ident(conn, column)
     # Chunk large key vectors to match append_new_rows (2,000 keys) and avoid

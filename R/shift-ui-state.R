@@ -403,7 +403,7 @@ shift_print__format_morph_method <- function(
     profile <- shift_ui_state__chr1(recipe$profile)
     if (
         is.null(profile) &&
-            backend %in% c("original_morphing", "original_morphing_absolute")
+            length(weather_method__allowed_profiles(backend)) > 1L
     ) {
         profile <- shift_ui_state__chr1(missing_original_morphing_profile)
     }
@@ -633,44 +633,9 @@ shift_ui_view__ui_eta <- function(seconds) {
 }
 # }}}
 
-# shift_ui_view__format_bytes {{{
-shift_ui_view__format_bytes <- function(x, binary = TRUE, na = "?") {
-    if (is.null(x) || !length(x)) {
-        return(na)
-    }
-    bytes <- suppressWarnings(as.numeric(x))
-    out <- rep(na, length(bytes))
-    ok <- !is.na(bytes) & is.finite(bytes)
-    if (!any(ok)) {
-        return(out)
-    }
-    units <- if (isTRUE(binary)) {
-        c("B", "KiB", "MiB", "GiB", "TiB")
-    } else {
-        c("B", "KB", "MB", "GB", "TB", "PB")
-    }
-    for (i in which(ok)) {
-        v <- bytes[[i]]
-        u <- 1L
-        if (!isTRUE(binary) || v > 0) {
-            while (abs(v) >= 1024 && u < length(units)) {
-                v <- v / 1024
-                u <- u + 1L
-            }
-        }
-        out[[i]] <- sprintf(
-            if (u == 1L) "%.0f %s" else "%.1f %s",
-            v,
-            units[[u]]
-        )
-    }
-    out
-}
-# }}}
-
 # shift_ui_view__ui_bytes {{{
 shift_ui_view__ui_bytes <- function(bytes) {
-    shift_ui_view__format_bytes(if (length(bytes)) bytes[[1L]], TRUE, "?")
+    term__format_bytes(if (length(bytes)) bytes[[1L]], TRUE, "?")
 }
 # }}}
 

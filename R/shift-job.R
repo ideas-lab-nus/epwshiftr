@@ -338,7 +338,14 @@ shift_watch <- function(
         cli::cli_abort("`ui` must be created by {.fn shift_ui}.")
     }
     if (S7::S7_inherits(x, ShiftBatch)) {
-        return(shift_batch_ui__watch(x, follow, interval, events, ui))
+        return(shift_batch_ui__watch(
+            x,
+            follow,
+            interval,
+            events,
+            ui,
+            refresh_fn = shift_batch__refresh
+        ))
     }
     run <- shift_run_store__run_get(x, store = store)
     run_id <- run@ids$run_id
@@ -359,17 +366,17 @@ shift_watch <- function(
         render_view = function(snapshot, motion, frame) {
             shift_ui_view__ui_run_view(
                 snapshot,
-                width = shift_ui_render__width(),
+                width = term__width(),
                 detail = ui@detail,
                 motion = motion,
                 frame = frame
             )
         },
         print_view = function(snapshot, final = FALSE) {
-            shift_ui_render__print_view(
+            term__print_view(
                 shift_ui_view__ui_run_view(
                     snapshot,
-                    width = shift_ui_render__width(),
+                    width = term__width(),
                     detail = ui@detail,
                     motion = "none"
                 ),
@@ -724,140 +731,6 @@ shift_job__job_main <- function(store_path, run_id, job_id) {
         )
     )
     invisible(TRUE)
-}
-# }}}
-
-# Compatibility forwarders for callers in other modules (shift-reporter.R,
-# shift-resolve.R, and UI/persistence tests) until migrated to shift_run_store__.
-
-# Forward run registration to shift-run-store.R.
-# shift_job__run_register {{{
-shift_job__run_register <- function(plan) {
-    shift_run_store__run_register(plan)
-}
-# }}}
-
-# Forward case persistence to shift-run-store.R.
-# shift_job__run_cases_write {{{
-shift_job__run_cases_write <- function(store, run_id, cases) {
-    shift_run_store__cases_write(store, run_id, cases)
-}
-# }}}
-
-# Forward run updates to shift-run-store.R.
-# shift_job__run_update {{{
-shift_job__run_update <- function(store, run_id, ..., snapshot = TRUE) {
-    shift_run_store__run_update(store, run_id, ..., snapshot = snapshot)
-}
-# }}}
-
-# Forward event appends to shift-run-store.R.
-# shift_job__run_event {{{
-shift_job__run_event <- function(
-    store,
-    run_id,
-    stage,
-    status,
-    message = NA_character_,
-    details = NULL,
-    snapshot = TRUE,
-    step_id = NULL,
-    event_id = NULL
-) {
-    shift_run_store__event_append(
-        store,
-        run_id,
-        stage,
-        status,
-        message = message,
-        details = details,
-        snapshot = snapshot,
-        step_id = step_id,
-        event_id = event_id
-    )
-}
-# }}}
-
-# Forward run handle assembly to shift-run-store.R.
-# shift_job__run_handle {{{
-shift_job__run_handle <- function(
-    store,
-    run_id,
-    output_stage = NULL,
-    plan = NULL
-) {
-    shift_run_store__run_handle(
-        store,
-        run_id,
-        output_stage = output_stage,
-        plan = plan
-    )
-}
-# }}}
-
-# Forward latest job lookup to shift-run-store.R.
-# shift_job__latest_job {{{
-shift_job__latest_job <- function(store, run_id) {
-    shift_run_store__latest_job(store, run_id)
-}
-# }}}
-
-# Forward job heartbeat touch to shift-run-store.R.
-# shift_job__job_touch {{{
-shift_job__job_touch <- function(
-    store,
-    job_id,
-    ui_state = NULL,
-    urgent = FALSE
-) {
-    shift_run_store__job_touch(
-        store,
-        job_id,
-        ui_state = ui_state,
-        urgent = urgent
-    )
-}
-# }}}
-
-# Forward cooperative cancellation checks to shift-run-store.R.
-# shift_job__job_check_cancel {{{
-shift_job__job_check_cancel <- function(store, run_id, job_id, stage) {
-    shift_run_store__job_check_cancel(store, run_id, job_id, stage)
-}
-# }}}
-
-# Forward deferred snapshot flush to shift-run-store.R.
-# shift_job__live_snapshot_flush {{{
-shift_job__live_snapshot_flush <- function(store, run_id) {
-    shift_run_store__live_snapshot_flush(store, run_id)
-}
-# }}}
-
-# Forward live sidecar path resolution to shift-run-store.R.
-# shift_job__live_path {{{
-shift_job__live_path <- function(store_path, run_id, suffix = "live.json") {
-    shift_run_store__live_path(store_path, run_id, suffix = suffix)
-}
-# }}}
-
-# Forward live cancel sidecar update to shift-run-store.R.
-# shift_job__live_cancel_mark {{{
-shift_job__live_cancel_mark <- function(store_path, run_id, job_id, status) {
-    shift_run_store__live_cancel_mark(store_path, run_id, job_id, status)
-}
-# }}}
-
-# Forward live timestamp parsing to shift-run-store.R.
-# shift_job__live_time {{{
-shift_job__live_time <- function(x) {
-    shift_run_store__live_time(x)
-}
-# }}}
-
-# Forward live table normalization to shift-run-store.R.
-# shift_job__live_table {{{
-shift_job__live_table <- function(x) {
-    shift_run_store__live_table(x)
 }
 # }}}
 

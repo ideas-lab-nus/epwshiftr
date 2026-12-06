@@ -250,10 +250,10 @@ test_that("ShiftRun print refreshes state and reuses the static dashboard", {
         dry_run = TRUE
     )@meta$children[[1L]]
     store_path <- plan@store_path
-    run_id <- shift_job__run_register(plan)
+    run_id <- shift_run_store__run_register(plan)
     stale <- shift_run_get(run_id, store = store_path)
     store <- shift_inspect__store(plan)
-    shift_job__run_update(
+    shift_run_store__run_update(
         store,
         run_id,
         status = "waiting",
@@ -278,7 +278,7 @@ test_that("ShiftRun print refreshes state and reuses the static dashboard", {
         motion = "none"
     )
     direct <- capture.output(
-        shift_ui_render__print_view(view, include_tables = TRUE),
+        term__print_view(view, include_tables = TRUE),
         type = "message"
     )
     expect_identical(printed, direct)
@@ -826,7 +826,7 @@ test_that("node/case tables, error summaries, and persisted events respect detai
     expect_true(any(grepl("future/hurs", detail_cases, fixed = TRUE)))
 
     expect_identical(
-        shift_print__error_summary(
+        term__error_summary(
             "No ESGF index node produced a complete input set.\nx DKRZ: missing hurs\ni More detail"
         ),
         "No ESGF index node produced a complete input set."
@@ -1280,11 +1280,11 @@ test_that("shift_watch() and generic operation reporters preserve receipts acros
 test_that("heartbeat details merge live state without unthrottled durable touches", {
     touches <- 0L
     testthat::local_mocked_bindings(
-        shift_job__job_touch = function(...) {
+        shift_run_store__job_touch = function(...) {
             touches <<- touches + 1L
             invisible(NULL)
         },
-        shift_job__job_check_cancel = function(...) invisible(FALSE),
+        shift_run_store__job_check_cancel = function(...) invisible(FALSE),
         .package = "epwshiftr"
     )
     reporter <- shift_reporter__reporter(
@@ -1387,7 +1387,7 @@ test_that("discovery owns one reporter across methods and nested catalog stages"
         period = "reference",
         year = 1973:2005
     ))
-    result <- shift_batch_ui__discover_models(
+    result <- shift_batch__discover_models(
         shift_cmip6(
             model = 3L,
             scenarios = c("ssp126", "ssp245", "ssp370", "ssp585")
@@ -1484,7 +1484,7 @@ test_that("discovery restores reporter ownership after failures and interrupts",
         }))
         transforms <- shift_batch__transforms("original_morphing")
         condition <- tryCatch(
-            shift_batch_ui__discover_models(
+            shift_batch__discover_models(
                 shift_cmip6(model = 1L, scenarios = "ssp585"),
                 transforms,
                 shift_spec__periods_from_input(list(mid = 2041:2060)),
@@ -2131,7 +2131,7 @@ test_that("cancellation overrides stale worker frames in R and CLI watch", {
             )
         )
     )
-    path <- shift_job__live_path(root, id)
+    path <- shift_run_store__live_path(root, id)
     dir.create(dirname(path), recursive = TRUE)
     store_write_json_atomic(
         payload,
@@ -2142,7 +2142,7 @@ test_that("cancellation overrides stale worker frames in R and CLI watch", {
         na = "null",
         POSIXt = "ISO8601"
     )
-    run <- shift_job__live_cancel_mark(root, id, "cancel-job", "stopping")
+    run <- shift_run_store__live_cancel_mark(root, id, "cancel-job", "stopping")
     expect_identical(
         c(run@meta$run$status, run@meta$ui_state$status, run@meta$jobs$status),
         rep("stopping", 3L)

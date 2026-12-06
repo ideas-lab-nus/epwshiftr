@@ -3645,7 +3645,7 @@ test_that("opendap acquisition helpers handle 0-row and NA propagation edge case
     s <- EsgStore$new(withr::local_tempdir("odap-edge-"))
     withr::defer(s$close())
     conn <- priv(s)$conn
-    store_catalog__init_subset_schema(conn)
+    subset_store__init_schema(conn)
     expect_identical(nrow(opendap__timing_status(conn)), 0L)
     expect_identical(nrow(opendap__coverage_status(conn)), 0L)
 

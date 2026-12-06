@@ -1907,13 +1907,7 @@ shift_resolve__collect_resolved_inputs <- function(
 ) {
     store <- shift_inspect__store(plan, create = TRUE)
     on.exit(try(store$close(), silent = TRUE), add = TRUE)
-    wanted_run_id <- run_id
-    run_row <- store_catalog__read_in(
-        store,
-        "shift_run",
-        "run_id",
-        wanted_run_id
-    )
+    run_row <- shift_run_store__read_run(store, run_id)
     resolved <- plan@meta$resolved
     if (!is.null(resolved) && nrow(run_row) && !is.na(run_row$query_id[[1L]])) {
         request <- shift_resolve__request_at_node(
@@ -2006,7 +2000,7 @@ shift_resolve__collect_resolved_inputs <- function(
         }
         # The first attempt reports the shared failure without another request.
         # An explicit resume may retry selection through the ordinary resolver.
-        job <- shift_job__latest_job(store, run_id)
+        job <- shift_run_store__latest_job(store, run_id)
         if (!nrow(job) || job$attempt[[1L]] == 1L) {
             cli::cli_abort(
                 "{failure$message}",
@@ -2778,7 +2772,7 @@ shift_selection__persist <- function(store, run_id, evidence) {
     if (is.character(evidence)) {
         evidence <- jsonlite::fromJSON(evidence, simplifyVector = FALSE)
     }
-    shift_job__run_event(
+    shift_run_store__event_append(
         store,
         run_id,
         stage = "resolve",

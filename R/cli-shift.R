@@ -1575,7 +1575,7 @@ epwshiftr_cli_shift_config_validate <- function(
         shift_stage__diagnostics_empty()
     }
     discovery <- if (network) {
-        shift_batch_ui__discover_models(
+        shift_batch__discover_models(
             climate,
             transforms,
             periods = parts$periods,
@@ -2004,7 +2004,7 @@ epwshiftr_cli_shift_watch_follow <- function(
                     detail = detail,
                     motion = motion,
                     frame = frame,
-                    height = shift_ui_render__height()
+                    height = term__height()
                 ))
             }
             view_events <- shift_stage__coalesce(

@@ -563,84 +563,7 @@ shift_tui__watch_loop <- function(
 
 # }}}
 
-# Batch Live Reporting, Watching & Model Discovery Hooks {{{
-
-# Run multi-method CMIP6 model discovery under a single live ShiftReporter.
-# shift_batch_ui__discover_models {{{
-shift_batch_ui__discover_models <- function(
-    climate,
-    transforms,
-    periods,
-    references,
-    store,
-    ui,
-    site = NULL
-) {
-    target <- if (length(climate@model)) {
-        length(climate@model)
-    } else {
-        climate@n_models
-    }
-    ui@batch_context <- list(
-        kind = "discovery",
-        total = length(transforms),
-        target_models = target,
-        common = climate@common,
-        site = site,
-        scenarios = climate@scenarios,
-        periods = shift_ui_view__ui_periods(periods)
-    )
-    shift_reporter__with_operation(
-        ui = ui,
-        task = "discovery",
-        label = "Discover CMIP6 models",
-        context = list(
-            items = c(
-                site,
-                if (is.null(target)) {
-                    "all compatible GCMs"
-                } else {
-                    paste(target, "GCMs requested")
-                },
-                paste(climate@scenarios, collapse = " + "),
-                shift_ui_view__ui_periods(periods)
-            )
-        ),
-        interrupt_message = "Model discovery interrupted.",
-        code = function(reporter) {
-            res <- shift_run__with_reporter(
-                reporter,
-                shift_batch__discover_candidates(
-                    climate,
-                    transforms,
-                    periods,
-                    references,
-                    store,
-                    ui
-                )
-            )
-            reporter$discovery_updated(list(
-                selected_models = res$identities$source_id
-            ))
-            reporter$operation_completed(
-                if (climate@common) {
-                    sprintf(
-                        "%d GCM(s) selected with complete coverage across all %d method(s)",
-                        nrow(res$identities),
-                        length(transforms)
-                    )
-                } else {
-                    sprintf(
-                        "%d method/model selections with complete coverage in separate pools",
-                        nrow(res$selection)
-                    )
-                }
-            )
-            res
-        }
-    )
-}
-# }}}
+# Batch Live Reporting & Watching Hooks {{{
 
 # Push discovery progress updates onto the active discovery reporter if any.
 # shift_batch_ui__discovery_update {{{
@@ -689,12 +612,13 @@ shift_batch_ui__watch <- function(
     events,
     ui,
     terminal = NULL,
+    refresh_fn = identity,
     now_fn = shift_job__watch_now,
     sleep_fn = shift_job__watch_sleep
 ) {
     shift_tui__watch_loop(
         poll = function(polls) {
-            x <<- shift_batch__refresh(x)
+            x <<- refresh_fn(x)
             shift_batch_ui__snapshot(x, event_count = events, refresh = FALSE)
         },
         is_done = function(snap, polls) {

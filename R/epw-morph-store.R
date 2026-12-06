@@ -6,20 +6,6 @@ NULL
 
 # Identity, clock, JSON, and path helpers {{{
 
-# Return the current UTC timestamp (compatibility alias for state__now_utc).
-# morpher__now {{{
-morpher__now <- function() {
-    state__now_utc()
-}
-# }}}
-
-# Compute the canonical SHA-256 identity hash (compatibility alias for state__hash).
-# morpher__hash {{{
-morpher__hash <- function(...) {
-    state__hash(...)
-}
-# }}}
-
 # Vectorize canonical SHA-256 hashing across equal-length or scalar arguments.
 # morpher__hash_rows {{{
 morpher__hash_rows <- function(...) {
@@ -177,29 +163,6 @@ morph_store__result_path <- function(
 # }}}
 
 # DuckDB table primitives & keyed morph repository {{{
-
-# Replace keyed rows in an EsgStore manifest table.
-# morpher__replace_rows {{{
-morpher__replace_rows <- function(store, table, rows, key) {
-    store__replace_rows(store, table, as.data.frame(rows), key)
-    invisible(rows)
-}
-# }}}
-
-# Read a manifest table from an open EsgStore as a data.table.
-# morpher__read_table {{{
-morpher__read_table <- function(store, table) {
-    store__read_table(store, table)
-}
-# }}}
-
-# Delete rows matching a vector of key values from an EsgStore manifest table.
-# morpher__delete_by_key {{{
-morpher__delete_by_key <- function(store, table, key, values) {
-    store__delete_by_key(store, table, key, values)
-    invisible(NULL)
-}
-# }}}
 
 # Delete current diagnostics for exactly one morphing case via keyed SQL so
 # other plans and cases keep their diagnostic evidence without a full scan.
@@ -412,7 +375,7 @@ morph_store__observed_summary_id <- function(store, morph_id) {
 morph_store__extraction_rows <- function(store, plan_id) {
     conn <- store__conn(store)
     ids <- collapse::funique(as.character(plan_id), sort = FALSE)
-    ids <- ids[!is.na(ids)]
+    ids <- collapse::na_rm(ids)
     n <- length(ids)
     if (!n) {
         return(data.table::data.table(
@@ -1009,7 +972,7 @@ morph_store__register_epw <- function(
         updated_at = now,
         stringsAsFactors = FALSE
     )
-    morpher__replace_rows(store, "epw_source", row, "epw_id")
+    store__replace_rows(store, "epw_source", row, "epw_id")
     list(epw_id = epw_id, epw = epw_file_read(target))
 }
 # }}}
@@ -1022,21 +985,21 @@ morph_store__save_climate_summary <- function(
     rows,
     lineage
 ) {
-    morpher__delete_by_key(
+    store__delete_by_key(
         store,
         "epw_climate_summary",
         "summary_id",
         summary_id
     )
-    morpher__delete_by_key(
+    store__delete_by_key(
         store,
         "epw_climate_summary_plan",
         "summary_id",
         summary_id
     )
-    morpher__replace_rows(store, "epw_climate_summary", rows, "summary_row_id")
+    store__replace_rows(store, "epw_climate_summary", rows, "summary_row_id")
     if (nrow(lineage)) {
-        morpher__replace_rows(
+        store__replace_rows(
             store,
             "epw_climate_summary_plan",
             lineage,
@@ -1050,13 +1013,13 @@ morph_store__save_climate_summary <- function(
 # Replace persisted baseline EPW summary rows for one baseline_id.
 # morph_store__save_baseline_summary {{{
 morph_store__save_baseline_summary <- function(store, baseline_id, rows) {
-    morpher__delete_by_key(
+    store__delete_by_key(
         store,
         "epw_baseline_summary",
         "baseline_id",
         baseline_id
     )
-    morpher__replace_rows(
+    store__replace_rows(
         store,
         "epw_baseline_summary",
         rows,
@@ -1076,22 +1039,22 @@ morph_store__save_plan <- function(
     factors,
     observed_summary_id = NULL
 ) {
-    morpher__delete_by_key(store, "epw_morph_factor", "morph_id", morph_id)
-    morpher__delete_by_key(
+    store__delete_by_key(store, "epw_morph_factor", "morph_id", morph_id)
+    store__delete_by_key(
         store,
         "epw_morph_observed_reference",
         "morph_id",
         morph_id
     )
-    morpher__replace_rows(store, "epw_morph_plan", plan, "morph_id")
-    morpher__replace_rows(store, "epw_morph_factor", factors, "factor_id")
+    store__replace_rows(store, "epw_morph_plan", plan, "morph_id")
+    store__replace_rows(store, "epw_morph_factor", factors, "factor_id")
     if (!is.null(observed_summary_id)) {
         observed_row <- data.table::data.table(
             morph_id = morph_id,
             observed_summary_id = observed_summary_id,
             created_at = state__now_utc()
         )
-        morpher__replace_rows(
+        store__replace_rows(
             store,
             "epw_morph_observed_reference",
             observed_row,
@@ -1119,7 +1082,7 @@ morph_store__set_plan_status <- function(
     plan$status <- status
     plan$updated_at <- state__now_utc()
     plan$last_error <- state__chr1(error)
-    morpher__replace_rows(store, "epw_morph_plan", plan, "morph_id")
+    store__replace_rows(store, "epw_morph_plan", plan, "morph_id")
     invisible(NULL)
 }
 # }}}
@@ -1189,9 +1152,9 @@ morph_store__reset_case_statuses <- function(
             status = if (case_id %in% complete_cases) "completed" else "ready"
         )
     }
-    morpher__delete_by_key(store, "epw_morph_case", "morph_id", morph_id)
+    store__delete_by_key(store, "epw_morph_case", "morph_id", morph_id)
     if (length(rows)) {
-        morpher__replace_rows(
+        store__replace_rows(
             store,
             "epw_morph_case",
             data.table::rbindlist(rows, use.names = TRUE, fill = TRUE),
@@ -1213,7 +1176,7 @@ morph_store__set_case_status <- function(
     error = NULL
 ) {
     row <- morph_store__case_status_row(morph_id, case, status, error = error)
-    morpher__replace_rows(store, "epw_morph_case", row, "morph_case_id")
+    store__replace_rows(store, "epw_morph_case", row, "morph_case_id")
     invisible(row)
 }
 # }}}
@@ -1244,7 +1207,7 @@ morph_store__persist_case_diagnostics <- function(store, diagnostics) {
         rows,
         c("diagnostic_id", morpher__diagnostic_columns())
     )
-    morpher__replace_rows(
+    store__replace_rows(
         store,
         "epw_morph_diagnostic",
         rows,
@@ -1257,8 +1220,8 @@ morph_store__persist_case_diagnostics <- function(store, diagnostics) {
 # Replace persisted result manifest rows for one morphing plan.
 # morph_store__save_results {{{
 morph_store__save_results <- function(store, morph_id, results) {
-    morpher__delete_by_key(store, "epw_morph_result", "morph_id", morph_id)
-    morpher__replace_rows(store, "epw_morph_result", results, "result_id")
+    store__delete_by_key(store, "epw_morph_result", "morph_id", morph_id)
+    store__replace_rows(store, "epw_morph_result", results, "result_id")
     invisible(results)
 }
 # }}}
@@ -1266,8 +1229,8 @@ morph_store__save_results <- function(store, morph_id, results) {
 # Replace persisted EPW output manifest rows for one morphing plan.
 # morph_store__save_outputs {{{
 morph_store__save_outputs <- function(store, morph_id, outputs) {
-    morpher__delete_by_key(store, "epw_output", "morph_id", morph_id)
-    morpher__replace_rows(store, "epw_output", outputs, "output_id")
+    store__delete_by_key(store, "epw_output", "morph_id", morph_id)
+    store__replace_rows(store, "epw_output", outputs, "output_id")
     invisible(outputs)
 }
 # }}}
@@ -1390,7 +1353,7 @@ morpher__normalize_result_manifest <- function(rows) {
     )
     for (name in names(defaults)) {
         if (!name %in% names(rows)) {
-            rows[, (name) := defaults[[name]]]
+            data.table::set(rows, j = name, value = defaults[[name]])
             next
         }
         missing <- is.na(rows[[name]])
@@ -1474,13 +1437,17 @@ morpher__order_result_rows <- function(rows, cases) {
     if (!nrow(rows)) {
         return(rows[])
     }
-    rows[, (".case_order") := match(rows[["case_id"]], cases)]
+    data.table::set(
+        rows,
+        j = ".case_order",
+        value = match(rows[["case_id"]], cases)
+    )
     data.table::setorderv(
         rows,
         c(".case_order", "sequence_id", "weather_year", "output_path"),
         na.last = TRUE
     )
-    rows[, (".case_order") := NULL]
+    data.table::set(rows, j = ".case_order", value = NULL)
     rows[]
 }
 # }}}

@@ -2829,6 +2829,26 @@ dataset__with_async_pool <- function(dataset, runtime_pool, expr) {
 }
 # }}}
 
+# Temporarily bind a progress callback on an EsgDataset for the duration of
+# `expr`, restoring any prior callback on exit without exposing private state.
+# dataset__with_progress_callback {{{
+dataset__with_progress_callback <- function(dataset, callback, expr) {
+    if (!is.null(callback) && !is.function(callback)) {
+        stop("`callback` must be a function or NULL.", call. = FALSE)
+    }
+    private <- dataset__private(dataset)
+    previous <- private$progress_callback
+    private$progress_callback <- callback
+    on.exit(
+        {
+            private$progress_callback <- previous
+        },
+        add = TRUE
+    )
+    force(expr)
+}
+# }}}
+
 # Normalize a target longitude into the coordinate convention ([0, 360) or
 # [-180, 180]) used by `grid_lon`.
 # dataset__normalize_lon_for_grid {{{

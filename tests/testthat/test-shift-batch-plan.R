@@ -260,7 +260,7 @@ test_that("shared resolution failures preserve child diagnostics and explicit re
     # permanently pinned to the first attempt's failure.
     retry <- shift_test__mock_collect(fixture$docs)
     testthat::local_mocked_bindings(
-        shift_job__latest_job = function(...) {
+        shift_run_store__latest_job = function(...) {
             data.table::data.table(attempt = 2L)
         }
     )

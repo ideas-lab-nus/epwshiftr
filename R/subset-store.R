@@ -398,37 +398,6 @@ subset_store__merge_table_rows <- function(
 }
 # }}}
 
-# Compatibility delegates preserving historical store_catalog__subset_* entry points.
-# store_catalog__subset_definitions {{{
-store_catalog__subset_definitions <- function() {
-    subset_store__definitions()
-}
-# }}}
-
-# store_catalog__ensure_subset_table {{{
-store_catalog__ensure_subset_table <- function(store_or_conn, table) {
-    subset_store__ensure_table(store_or_conn, table)
-}
-# }}}
-
-# store_catalog__init_subset_schema {{{
-store_catalog__init_subset_schema <- function(store_or_conn) {
-    subset_store__init_schema(store_or_conn)
-}
-# }}}
-
-# store_catalog__subset_source_rows {{{
-store_catalog__subset_source_rows <- function(conn, table, source_key) {
-    subset_store__read_source_rows(conn, table, source_key)
-}
-# }}}
-
-# store_catalog__subset_read_table {{{
-store_catalog__subset_read_table <- function(conn, table, source_key = NULL) {
-    subset_store__read_table(conn, table, source_key)
-}
-# }}}
-
 # Verify a local subset artifact exists and matches its recorded SHA-256 digest.
 # opendap__file_verified {{{
 opendap__file_verified <- function(path, sha256) {

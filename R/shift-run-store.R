@@ -1113,7 +1113,7 @@ shift_run_store__event_diagnostic <- function(event, run_id, store_path) {
         details$cause,
         shift_stage__coalesce(
             details$error_summary,
-            shift_print__error_summary(event$message[[1L]])
+            term__error_summary(event$message[[1L]])
         )
     ))[[1L]]
     if (length(missing)) {

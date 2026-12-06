@@ -1982,9 +1982,16 @@ EpwMorpher <- R6::R6Class(
                 return(morpher__bind_diagnostics(diagnostics))
             }
 
-            periods <- data.table::as.data.table(periods)
-            periods[, year := as.integer(year)]
-            target_years <- unique(periods$year[!is.na(periods$year)])
+            periods <- data.table::as.data.table(data.table::copy(periods))
+            data.table::set(
+                periods,
+                j = "year",
+                value = as.integer(periods[["year"]])
+            )
+            target_years <- collapse::funique(
+                collapse::na_rm(periods[["year"]]),
+                sort = FALSE
+            )
             inspected <- morph_store__inspect_extraction_parquet(
                 private$store,
                 result,

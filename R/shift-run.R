@@ -1424,7 +1424,7 @@ shift_run__download_reporter_bind <- function(
                     "%s download \u00b7 %s unavailable \u00b7 %s",
                     role,
                     shift_stage__coalesce(event$data_node, "candidate"),
-                    shift_print__error_summary(event$error)
+                    term__error_summary(event$error)
                 ),
                 outcome = "fallback",
                 details = details
@@ -2249,7 +2249,7 @@ shift_run__plan_handle_failure <- function(e, ctx) {
         NULL
     }
     failure_summary <- if (is.null(resolution)) {
-        shift_print__error_summary(message)
+        term__error_summary(message)
     } else {
         as.character(resolution$summary)[[1L]]
     }
@@ -2306,13 +2306,81 @@ shift_run__plan_handle_failure <- function(e, ctx) {
     if (isTRUE(cancelled)) {
         stop(e)
     }
-    shift_print__abort_run(
+    shift_run__abort_run(
         e,
         ctx$run_id,
         ctx$store$path,
         ctx$current_stage,
         failure_details,
         debug = debug
+    )
+}
+# }}}
+
+# Raise a structured, actionable epwshiftr_shift_error condition with inspect,
+# retry, and log commands for a failed run.
+# shift_run__abort_run {{{
+shift_run__abort_run <- function(
+    error,
+    run_id,
+    store_path,
+    stage,
+    details,
+    debug = FALSE
+) {
+    res <- if (inherits(error, "epwshiftr_shift_resolution_error")) {
+        error$resolution
+    }
+    message <- conditionMessage(error)
+    fctx <- if (is.null(res)) {
+        shift_print__failure_context(details, debug = debug)
+    } else {
+        ""
+    }
+    ev <- shift_print__resolution_evidence(res)
+    inspect_cmd <- sprintf(
+        "shift_diagnostics(%s)",
+        shift_print__run_command("shift_run_get", run_id, store_path)
+    )
+    resume_cmd <- shift_print__run_command("shift_resume", run_id, store_path)
+    logs_cmd <- shift_print__run_command(
+        "shift_logs",
+        run_id,
+        store_path,
+        "tail = 20L"
+    )
+    cause <- if (is.null(res)) {
+        term__error_summary(message)
+    } else {
+        shift_stage__coalesce(res$cause, res$summary)
+    }
+    cli::cli_abort(
+        c(
+            "Future EPW run {.val {run_id}} failed during {.val {stage}}.",
+            "x" = paste0("Cause: ", cause),
+            if (length(ev)) stats::setNames(ev, rep("i", length(ev))),
+            if (nzchar(fctx)) c("i" = fctx),
+            if (!is.null(res) && identical(res$recovery, "change_request")) {
+                c(
+                    "!" = paste(
+                        "Resuming this request unchanged will repeat the",
+                        "coverage failure. Adjust the climate selection or reference first."
+                    )
+                )
+            },
+            "i" = "Inspect: {.code {inspect_cmd}}",
+            if (is.null(res) || isTRUE(res$retryable)) {
+                c("i" = "Retry: {.code {resume_cmd}}")
+            },
+            "i" = "Logs: {.code {logs_cmd}}"
+        ),
+        class = "epwshiftr_shift_error",
+        run_id = run_id,
+        store = store_path,
+        stage = stage,
+        original_message = message,
+        source_error = error,
+        call = NULL
     )
 }
 # }}}

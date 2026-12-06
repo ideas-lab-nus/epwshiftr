@@ -140,10 +140,6 @@ store__read_extract_dataset <- function(
             invisible(TRUE)
         }
     }
-    dataset_private <- priv(ds)
-    old_callback <- dataset_private$progress_callback
-    dataset_private$progress_callback <- callback
-    on.exit(dataset_private$progress_callback <- old_callback, add = TRUE)
     read_args <- list(
         variable = variable,
         lon = plan$lon[[1L]],
@@ -154,39 +150,43 @@ store__read_extract_dataset <- function(
     use_async <- !is.null(reporter) &&
         identical(opened$access_method, "OPeNDAP")
     read_started <- proc.time()[["elapsed"]]
-    dt <- tryCatch(
+    dt <- dataset__with_progress_callback(
+        ds,
+        callback,
         tryCatch(
-            do.call(ds$read_region, c(read_args, list(async = use_async))),
-            epwshiftr_async_unavailable = function(error) {
-                # A worker launch failure changes liveness only; the
-                # same OPeNDAP read remains valid synchronously.
-                reporter$notice(
-                    paste(
-                        "Worker unavailable; continuing with",
-                        "synchronous OPeNDAP read"
-                    ),
-                    outcome = "fallback",
-                    details = list(
-                        unit_type = "extraction_plan",
-                        scenario = scenario,
-                        variable = variable,
-                        access_method = opened$access_method,
-                        reason = conditionMessage(error)
+            tryCatch(
+                do.call(ds$read_region, c(read_args, list(async = use_async))),
+                epwshiftr_async_unavailable = function(error) {
+                    # A worker launch failure changes liveness only; the
+                    # same OPeNDAP read remains valid synchronously.
+                    reporter$notice(
+                        paste(
+                            "Worker unavailable; continuing with",
+                            "synchronous OPeNDAP read"
+                        ),
+                        outcome = "fallback",
+                        details = list(
+                            unit_type = "extraction_plan",
+                            scenario = scenario,
+                            variable = variable,
+                            access_method = opened$access_method,
+                            reason = conditionMessage(error)
+                        )
                     )
-                )
-                do.call(ds$read_region, c(read_args, list(async = FALSE)))
+                    do.call(ds$read_region, c(read_args, list(async = FALSE)))
+                }
+            ),
+            error = function(error) {
+                stop(store__access_error(
+                    error,
+                    phase = "read",
+                    service = opened$access_method,
+                    target = opened$target,
+                    started_at = read_started,
+                    source_url = opened$download_receipt$source_url
+                ))
             }
-        ),
-        error = function(error) {
-            stop(store__access_error(
-                error,
-                phase = "read",
-                service = opened$access_method,
-                target = opened$target,
-                started_at = read_started,
-                source_url = opened$download_receipt$source_url
-            ))
-        }
+        )
     )
     grid_sources <- attr(dt, "grid_sources", exact = TRUE)
     units <- tryCatch(

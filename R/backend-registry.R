@@ -88,7 +88,7 @@ morpher__rules_optional_variables <- function(rules) {
 # morpher__apply_rule_methods {{{
 morpher__apply_rule_methods <- function(rules, methods) {
     position <- match(rules[["step"]], names(methods))
-    rows <- which(!is.na(position))
+    rows <- collapse::whichNA(position, invert = TRUE)
     data.table::set(
         rules,
         i = rows,

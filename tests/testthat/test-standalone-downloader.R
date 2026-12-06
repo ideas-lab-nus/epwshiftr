@@ -3044,6 +3044,11 @@ test_that("internal downloader sub-modules and 3-stage segmented worker bind cle
     downloader_daemon__append_control(conn, "job", "job-1", "stop")
     expect_true(downloader_daemon__consume_stop_controls(conn, "job", "job-1"))
     expect_false(downloader_daemon__consume_stop_controls(conn, "job", "job-1"))
+
+    # Verify public candidates() and close() methods seal manifest access.
+    expect_true(is.data.frame(fx$dl$candidates()))
+    expect_identical(nrow(fx$dl$candidates(character())), 0L)
+    expect_identical(fx$dl$close(), fx$dl)
 })
 # }}}
 

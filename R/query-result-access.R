@@ -165,20 +165,6 @@ query_result__node_urls <- function(node) {
 }
 # }}}
 
-# Return NULL for empty, missing, or blank scalar strings, otherwise the first string value.
-# query_result__null_if_empty {{{
-query_result__null_if_empty <- function(x) {
-    if (is.null(x) || !length(x)) {
-        return(NULL)
-    }
-    val <- as.character(x[[1L]])
-    if (is.na(val) || !nzchar(val)) {
-        return(NULL)
-    }
-    val
-}
-# }}}
-
 # Build a configured curl handle for query-result reachability checks.
 # query_result__curl_handle {{{
 query_result__curl_handle <- function(
@@ -208,11 +194,11 @@ query_result__curl_handle <- function(
     if (!is.null(connect_timeout)) {
         opts$connecttimeout <- connect_timeout
     }
-    proxy <- query_result__null_if_empty(policy$proxy)
+    proxy <- state__nonempty_chr1(policy$proxy, default = NULL)
     if (!is.null(proxy)) {
         opts$proxy <- proxy
     }
-    useragent <- query_result__null_if_empty(policy$useragent)
+    useragent <- state__nonempty_chr1(policy$useragent, default = NULL)
     if (!is.null(useragent)) {
         opts$useragent <- useragent
     }
@@ -1924,7 +1910,7 @@ query_result__open_dataset <- function(
 
         download_urls <- result$url_download[indices[fallback_pos]]
         if (
-            any(is.na(download_urls)) &&
+            anyNA(download_urls) &&
                 is.null(store) &&
                 is.null(downloader)
         ) {

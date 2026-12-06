@@ -491,17 +491,12 @@ epwphys__recipe_policy <- function(recipe) {
     }
     spec <- morpher__recipe_spec(recipe)
     if (is.null(spec)) {
-        if (
-            recipe$backend %in%
-                c("original_morphing", "original_morphing_absolute")
-        ) {
-            return(epwphys__policy(
-                if (identical(recipe$profile, "enhanced")) {
-                    "monthly_harmonized"
-                } else {
-                    "legacy_independent_fields"
-                }
-            ))
+        hook <- weather_method__capability(recipe, "physical_policy_hook")
+        if (is.function(hook)) {
+            policy_name <- hook(recipe)
+            if (!is.null(policy_name) && length(policy_name)) {
+                return(epwphys__policy(policy_name))
+            }
         }
         return(NULL)
     }

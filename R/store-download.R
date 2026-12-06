@@ -843,6 +843,33 @@ store_download__files <- function(
 }
 # }}}
 
+# Fetch only file_catalog rows potentially matching completed download tasks
+# across the file_key, esgf_id, and filename lookup keys used by sync matching.
+# store_download__read_sync_catalog {{{
+store_download__read_sync_catalog <- function(conn, tasks) {
+    parts <- list()
+    for (col in c("file_key", "esgf_id", "filename")) {
+        vals <- collapse::funique(
+            collapse::na_rm(store_download__chr_col(tasks, col)),
+            sort = FALSE
+        )
+        vals <- vals[nzchar(vals)]
+        if (!length(vals)) {
+            next
+        }
+        rows <- store_catalog__read_in(conn, "file_catalog", col, vals)
+        if (nrow(rows)) {
+            parts[[length(parts) + 1L]] <- rows
+        }
+    }
+    if (!length(parts)) {
+        return(data.table::data.table())
+    }
+    catalog <- data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
+    catalog[!duplicated(catalog[["file_key"]])]
+}
+# }}}
+
 # store_download__sync {{{
 store_download__sync <- function(self, private, downloader = NULL) {
     private$check_open()
@@ -856,10 +883,7 @@ store_download__sync <- function(self, private, downloader = NULL) {
         if (!nrow(tasks)) {
             return(tasks)
         }
-        catalog <- data.table::as.data.table(ddb_read_table(
-            private$conn,
-            "file_catalog"
-        ))
+        catalog <- store_download__read_sync_catalog(private$conn, tasks)
         if (!nrow(catalog)) {
             return(tasks)
         }
@@ -1173,20 +1197,6 @@ store_download__sync_tracked_file <- function(
 
 # Download layout helpers
 
-# Return NULL for empty, missing, or blank scalar strings, otherwise the first string value.
-# store_download__null_if_empty {{{
-store_download__null_if_empty <- function(x) {
-    if (is.null(x) || !length(x)) {
-        return(NULL)
-    }
-    val <- as.character(x[[1L]])
-    if (is.na(val) || !nzchar(val)) {
-        return(NULL)
-    }
-    val
-}
-# }}}
-
 # Normalize and validate a store download layout policy against defaults.
 # store_download__normalize_layout_policy {{{
 store_download__normalize_layout_policy <- function(policy = NULL) {
@@ -1201,7 +1211,7 @@ store_download__normalize_layout_policy <- function(policy = NULL) {
         }
     }
     checkmate::assert_choice(policy$layout, STORE_DOWNLOAD_LAYOUT_CHOICES)
-    policy$template <- store_download__null_if_empty(policy$template)
+    policy$template <- state__nonempty_chr1(policy$template, default = NULL)
     if (identical(policy$layout, "template") && is.null(policy$template)) {
         cli::cli_abort(
             "{.arg template} is required when {.code layout = \"template\"}."

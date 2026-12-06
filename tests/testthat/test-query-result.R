@@ -2802,10 +2802,10 @@ test_that("query_result__curl_handle() configures handle options without standal
         range = TRUE
     )
     expect_s3_class(h_custom, "curl_handle")
-    expect_null(query_result__null_if_empty(NULL))
-    expect_null(query_result__null_if_empty(""))
-    expect_null(query_result__null_if_empty(NA_character_))
-    expect_identical(query_result__null_if_empty("ua"), "ua")
+    expect_null(state__nonempty_chr1(NULL, default = NULL))
+    expect_null(state__nonempty_chr1("", default = NULL))
+    expect_null(state__nonempty_chr1(NA_character_, default = NULL))
+    expect_identical(state__nonempty_chr1("ua", default = NULL), "ua")
 })
 # }}}
 

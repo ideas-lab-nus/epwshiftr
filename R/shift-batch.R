@@ -1154,6 +1154,83 @@ shift_batch__discover_candidates <- function(
 }
 # }}}
 
+# Run multi-method CMIP6 model discovery under a single live ShiftReporter.
+# shift_batch__discover_models {{{
+shift_batch__discover_models <- function(
+    climate,
+    transforms,
+    periods,
+    references,
+    store,
+    ui,
+    site = NULL
+) {
+    target <- if (length(climate@model)) {
+        length(climate@model)
+    } else {
+        climate@n_models
+    }
+    ui@batch_context <- list(
+        kind = "discovery",
+        total = length(transforms),
+        target_models = target,
+        common = climate@common,
+        site = site,
+        scenarios = climate@scenarios,
+        periods = shift_ui_view__ui_periods(periods)
+    )
+    shift_reporter__with_operation(
+        ui = ui,
+        task = "discovery",
+        label = "Discover CMIP6 models",
+        context = list(
+            items = c(
+                site,
+                if (is.null(target)) {
+                    "all compatible GCMs"
+                } else {
+                    paste(target, "GCMs requested")
+                },
+                paste(climate@scenarios, collapse = " + "),
+                shift_ui_view__ui_periods(periods)
+            )
+        ),
+        interrupt_message = "Model discovery interrupted.",
+        code = function(reporter) {
+            res <- shift_run__with_reporter(
+                reporter,
+                shift_batch__discover_candidates(
+                    climate,
+                    transforms,
+                    periods,
+                    references,
+                    store,
+                    ui
+                )
+            )
+            reporter$discovery_updated(list(
+                selected_models = res$identities$source_id
+            ))
+            reporter$operation_completed(
+                if (climate@common) {
+                    sprintf(
+                        "%d GCM(s) selected with complete coverage across all %d method(s)",
+                        nrow(res$identities),
+                        length(transforms)
+                    )
+                } else {
+                    sprintf(
+                        "%d method/model selections with complete coverage in separate pools",
+                        nrow(res$selection)
+                    )
+                }
+            )
+            res
+        }
+    )
+}
+# }}}
+
 # Apply the existing deterministic file-cost ranking within one candidate pool.
 # Named models are an allowlist for per-method pools, and mandatory in common mode.
 # shift_batch__select_models {{{
@@ -1548,7 +1625,7 @@ shift_batch__future_epw <- function(
             catalog_reader = catalog_reader
         )
     } else {
-        shift_batch_ui__discover_models(
+        shift_batch__discover_models(
             climate,
             transforms,
             periods = periods,
@@ -2151,7 +2228,7 @@ shift_batch__cancel <- function(x, force = FALSE) {
 # S7::method(print, ShiftBatch) {{{
 S7::method(print, ShiftBatch) <- function(x, ...) {
     opts <- shift_print__print_options(list(...))
-    shift_ui_render__use_width(opts$width)
+    term__use_width(opts$width)
     manifest <- data.table::copy(x@meta$manifest)
     data.table::set(
         manifest,

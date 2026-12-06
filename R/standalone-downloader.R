@@ -6746,6 +6746,37 @@ Downloader <- R6::R6Class(
             ))
         },
         # }}}
+        # candidates
+        #' @description
+        #' Return persistent download candidate records from the manifest.
+        #'
+        #' @param task_id Optional task ID vector to filter candidates.
+        #'
+        #' @return A data frame of matching candidate records.
+        # candidates {{{
+        candidates = function(task_id = NULL) {
+            private$require_manifest()
+            checkmate::assert_character(
+                task_id,
+                any.missing = FALSE,
+                null.ok = TRUE
+            )
+            if (is.null(task_id)) {
+                return(private$read_table("download_candidate"))
+            }
+            if (!length(task_id)) {
+                return(private$read_table("download_candidate")[
+                    0L,
+                    ,
+                    drop = FALSE
+                ])
+            }
+            private$select_rows(
+                "download_candidate",
+                list(task_id = unique(task_id))
+            )
+        },
+        # }}}
         # status
         #' @description
         #' Return persistent download task status.
@@ -7552,6 +7583,17 @@ Downloader <- R6::R6Class(
         },
         # }}}
         # print
+        #' @description
+        #' Close the manifest database connection held by this downloader.
+        #'
+        #' @return The `Downloader` object itself, invisibly.
+        # close {{{
+        close = function() {
+            private$disconnect_manifest()
+            invisible(self)
+        },
+        # }}}
+
         #' @description
         #' Print downloader summary
         #'

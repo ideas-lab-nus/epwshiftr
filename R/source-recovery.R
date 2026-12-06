@@ -229,7 +229,7 @@ source_recovery__select <- function(
     if (!nrow(tasks)) {
         return(NULL)
     }
-    candidates <- priv(downloader)$read_table("download_candidate")
+    candidates <- downloader$candidates(task_id = tasks$task_id)
     for (index in rev(seq_len(nrow(tasks)))) {
         task <- tasks[index]
         urls <- candidates$url[candidates$task_id == task$task_id[[1L]]]
@@ -360,7 +360,7 @@ source_recovery__with_downloader <- function(manifest, config, read) {
     on.exit(
         {
             if (!is.null(downloader)) {
-                priv(downloader)$disconnect_manifest()
+                downloader$close()
             }
             release()
         },
@@ -1198,12 +1198,12 @@ source_recovery__cache_read <- function(path, file, overwrite = FALSE) {
 # both a receipt and that proof requires recomputation, preserving the file.
 # source_recovery__local_open {{{
 source_recovery__local_open <- function(store, file, path) {
-    artifacts <- store$query("SELECT * FROM artifact")
-    artifact <- artifacts[
-        artifacts$artifact_id %in% file$local_artifact_id,
-        ,
-        drop = FALSE
-    ]
+    artifact <- as.data.frame(store_catalog__read_in(
+        store,
+        "artifact",
+        "artifact_id",
+        state__chr1(file$local_artifact_id)
+    ))
     context <- paste("file", state__chr1(file$file_key), "local source", path)
     source_recovery__artifact_check(artifact, path, context)
     if (

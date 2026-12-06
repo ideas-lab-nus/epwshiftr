@@ -652,7 +652,7 @@ test_that("batch discovery keeps r1i1p1f1 as a hard default", {
     )
 
     expect_error(
-        shift_batch_ui__discover_models(
+        shift_batch__discover_models(
             climate,
             shift_batch__transforms("isimip3basd"),
             shift_spec__periods_from_years(2050L),
@@ -699,7 +699,7 @@ test_that("batch discovery applies historical coverage per method", {
         monthly = list(reference = NULL),
         daily = list(reference = historical_reference(1995:2014))
     )
-    shift_batch_ui__discover_models(
+    shift_batch__discover_models(
         shift_cmip6(model = 1L, scenarios = "ssp585"),
         transforms,
         shift_spec__periods_from_years(2050L),
@@ -738,7 +738,7 @@ test_that("NULL model selection retains every compatible common model", {
         list(list(reference = historical_reference(1995:2014))),
         names(transforms)
     )
-    selection <- shift_batch_ui__discover_models(
+    selection <- shift_batch__discover_models(
         shift_cmip6(model = NULL, scenarios = "ssp585"),
         transforms,
         shift_spec__periods_from_years(2050L),
@@ -767,7 +767,7 @@ test_that("numeric model selection prefers less fragmented complete inputs", {
             candidates
         }
     ))
-    selection <- shift_batch_ui__discover_models(
+    selection <- shift_batch__discover_models(
         shift_cmip6(model = 2L, scenarios = "ssp585"),
         transforms = list(monthly = monthly_transform("original_morphing")),
         periods = shift_spec__periods_from_years(2050L),

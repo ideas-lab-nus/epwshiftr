@@ -171,6 +171,7 @@ manifest's \code{download_config} table.}
     \item \href{#method-Downloader-daemon_stop}{\code{Downloader$daemon_stop()}}
     \item \href{#method-Downloader-sessions}{\code{Downloader$sessions()}}
     \item \href{#method-Downloader-tasks}{\code{Downloader$tasks()}}
+    \item \href{#method-Downloader-candidates}{\code{Downloader$candidates()}}
     \item \href{#method-Downloader-status}{\code{Downloader$status()}}
     \item \href{#method-Downloader-events}{\code{Downloader$events()}}
     \item \href{#method-Downloader-on}{\code{Downloader$on()}}
@@ -189,6 +190,7 @@ manifest's \code{download_config} table.}
     \item \href{#method-Downloader-cancel_task}{\code{Downloader$cancel_task()}}
     \item \href{#method-Downloader-list_incomplete}{\code{Downloader$list_incomplete()}}
     \item \href{#method-Downloader-verify_checksum}{\code{Downloader$verify_checksum()}}
+    \item \href{#method-Downloader-close}{\code{Downloader$close()}}
     \item \href{#method-Downloader-print}{\code{Downloader$print()}}
     \item \href{#method-Downloader-clone}{\code{Downloader$clone()}}
   }
@@ -642,6 +644,28 @@ port is chosen.}
       \item{\code{status}}{Optional task status filter.}
     }
     \if{html}{\out{</div>}}
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-Downloader-candidates"></a>}}
+\if{latex}{\out{\hypertarget{method-Downloader-candidates}{}}}
+\subsection{\code{Downloader$candidates()}}{
+  Return persistent download candidate records from the manifest.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{Downloader$candidates(task_id = NULL)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{task_id}}{Optional task ID vector to filter candidates.}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A data frame of matching candidate records.
   }
 }
 
@@ -1110,6 +1134,21 @@ dl$cancel_task(task_id)
     \preformatted{valid <- downloader$verify_checksum("data.nc", "abc123", "sha256")
 }
     \if{html}{\out{</div>}}
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-Downloader-close"></a>}}
+\if{latex}{\out{\hypertarget{method-Downloader-close}{}}}
+\subsection{\code{Downloader$close()}}{
+  Close the manifest database connection held by this downloader.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{Downloader$close()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The \code{Downloader} object itself, invisibly.
   }
 }
 

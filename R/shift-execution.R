@@ -62,6 +62,18 @@ shift_execution__string_literal <- function(x) {
 }
 # }}}
 
+# Resolve the Rscript binary matching the current R installation without
+# reaching into standalone-downloader internals.
+# shift_execution__rscript {{{
+shift_execution__rscript <- function() {
+    bin <- file.path(
+        R.home("bin"),
+        if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript"
+    )
+    if (file.exists(bin)) bin else "Rscript"
+}
+# }}}
+
 # Start one detached entry point through the same installed library and quoting
 # rules for standalone Shift workflows and batches. Downloader owns its launcher.
 # shift_execution__launch {{{
@@ -89,7 +101,7 @@ shift_execution__launch <- function(entry, args, log_path) {
         arguments
     )
     status <- system2(
-        downloader__rscript(),
+        shift_execution__rscript(),
         c("--vanilla", "-e", shQuote(expr)),
         stdout = log_path,
         stderr = log_path,

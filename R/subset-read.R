@@ -998,7 +998,7 @@ opendap__refresh_clock <- function(values) {
     for (side in c("start", "end")) {
         column <- paste0("bound_", side, "_value")
         if (column %in% names(values)) {
-            present <- which(!is.na(values[[column]]))
+            present <- collapse::whichNA(values[[column]], invert = TRUE)
             if (length(present)) {
                 endpoints <- unique(values[[column]][present])
                 decoded <- parse_cf_time(
@@ -1033,7 +1033,7 @@ subset_read__links <- function(conn, case_id = NULL, site_id = NULL) {
             next
         }
         if (anyNA(vals)) {
-            non_na <- collapse::funique(vals[!is.na(vals)], sort = FALSE)
+            non_na <- collapse::funique(collapse::na_rm(vals), sort = FALSE)
             q_col <- ddb_ident(conn, col)
             n_extra <- n_extra + 1L
             extra_clauses[[n_extra]] <- if (length(non_na)) {

@@ -24,7 +24,7 @@ test_that("an identical complete workflow returns its original durable run", {
         dry_run = TRUE
     )@meta$children[[1L]]
     store_path <- plan@store_path
-    run_id <- shift_job__run_register(plan)
+    run_id <- shift_run_store__run_register(plan)
     store <- shift_inspect__store(plan)
     cases <- store__read_table(store, "shift_run_case")
     cases <- cases[cases[["run_id"]] == run_id]
@@ -43,7 +43,7 @@ test_that("an identical complete workflow returns its original durable run", {
         export_path = exported,
         missing_reason = NA_character_
     )]
-    shift_job__run_cases_write(store, run_id, cases)
+    shift_run_store__cases_write(store, run_id, cases)
     store__append_new_rows(
         store,
         "epw_output",
@@ -70,7 +70,7 @@ test_that("an identical complete workflow returns its original durable run", {
         ),
         "output_id"
     )
-    shift_job__run_update(
+    shift_run_store__run_update(
         store,
         run_id,
         status = "completed",
@@ -114,7 +114,7 @@ test_that("an identical complete workflow returns its original durable run", {
     earlier_hash <- state__hash(earlier_json)
     expect_false(identical(earlier_hash, expected_hash))
     store <- shift_inspect__store(plan)
-    shift_job__run_update(
+    shift_run_store__run_update(
         store,
         run_id,
         spec_json = earlier_json,
@@ -123,7 +123,7 @@ test_that("an identical complete workflow returns its original durable run", {
     store$close()
     expect_null(shift_run__run_existing(plan))
     store <- shift_inspect__store(plan)
-    shift_job__run_update(
+    shift_run_store__run_update(
         store,
         run_id,
         spec_json = shift_persist__spec_json(current_spec),
@@ -178,9 +178,9 @@ test_that("an identical interrupted workflow resumes its original run ID", {
         dry_run = TRUE
     )@meta$children[[1L]]
     store_path <- plan@store_path
-    run_id <- shift_job__run_register(plan)
+    run_id <- shift_run_store__run_register(plan)
     store <- shift_inspect__store(plan)
-    shift_job__run_update(
+    shift_run_store__run_update(
         store,
         run_id,
         status = "failed",
