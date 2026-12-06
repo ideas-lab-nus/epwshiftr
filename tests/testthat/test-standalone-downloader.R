@@ -37,7 +37,7 @@ downloader_test_file_url <- function(root, filename, size) {
 
 # downloader_test__fixture {{{
 downloader_test__fixture <- function(
-    n_workers = 0L,
+    workers = 0L,
     retries = 1L,
     ...,
     manifest = TRUE,
@@ -54,7 +54,7 @@ downloader_test__fixture <- function(
         dest = dest,
         temp = temp,
         retries = retries,
-        n_workers = n_workers,
+        workers = workers,
         ...
     )
     if (!is.null(m)) {
@@ -125,7 +125,7 @@ downloader_test_queued_job <- function(label = "job") {
         temp = temp,
         manifest = manifest,
         retries = 1L,
-        n_workers = 0L
+        workers = 0L
     )
     session_id <- dl$enqueue(downloader_test_df(
         logical_file_id = paste0("tracking:", label),
@@ -262,7 +262,7 @@ test_that("Downloader$enqueue() creates sessions and tasks", {
             disk_preflight = TRUE,
             min_free_space = 4096
         ),
-        n_workers = 0L
+        workers = 0L
     )
 
     expect_true(file.exists(dl$manifest))
@@ -660,7 +660,7 @@ test_that("Downloader$run() downloads manifest-backed single-source pieces", {
 test_that("Downloader$run() downloads pieces inside a persistent worker", {
     bytes <- as.raw(rep(0:255, length.out = 389L))
     tp <- list(range_mode = "single", piece_size = 43L, piece_concurrency = 2L)
-    fx <- downloader_test__fixture(n_workers = 2L, transfer_policy = tp)
+    fx <- downloader_test__fixture(workers = 2L, transfer_policy = tp)
     src <- file.path(fx$root, "worker-source.bin")
     writeBin(bytes, src)
     plan <- downloader_test_df(
@@ -773,7 +773,7 @@ test_that("Downloader$new() migrates older manifests", {
         dest = dest,
         temp = temp,
         manifest = manifest,
-        n_workers = 0L
+        workers = 0L
     )
     rm(dl)
     gc()
@@ -844,7 +844,7 @@ test_that("Downloader$new() migrates older manifests", {
         dest = dest,
         temp = temp,
         manifest = manifest,
-        n_workers = 0L
+        workers = 0L
     )
     expect_identical(restored$transfer_policy$piece_size, 16777216L)
     expect_null(restored$transfer_policy$bandwidth_limit)
@@ -930,7 +930,7 @@ test_that("Downloader$new() stores typed config in the manifest", {
     u <- Downloader$new(
         manifest = fx$manifest,
         timeout = 45L,
-        n_workers = 0L,
+        workers = 0L,
         transfer_policy = list(bandwidth_limit = NULL),
         resource_policy = list(host_concurrency = NULL)
     )
@@ -976,7 +976,7 @@ test_that("Downloader clones preserve manifest ownership during collection", {
         dl <- Downloader$new(
             dest = file.path(d, "dl"),
             manifest = m,
-            n_workers = 0L
+            workers = 0L
         )
         cl <- dl$clone(deep = deep)
         s1 <- dl$enqueue({
@@ -1002,7 +1002,7 @@ test_that("Downloader clones preserve manifest ownership during collection", {
         rm(cl)
         gc()
 
-        re <- Downloader$new(manifest = m, n_workers = 0L)
+        re <- Downloader$new(manifest = m, workers = 0L)
         expect_identical(
             re$tasks(session_id = s1)$logical_file_id,
             p$logical_file_id
@@ -1071,7 +1071,7 @@ test_that("Downloader resumes the same task after a manifest write fails", {
         expect_error(fx$dl$resume(sid), msg)
     })
     priv(fx$dl)$disconnect_manifest()
-    dl <- Downloader$new(manifest = fx$manifest, n_workers = 0L)
+    dl <- Downloader$new(manifest = fx$manifest, workers = 0L)
     withr::defer(priv(dl)$disconnect_manifest())
     r <- dl$tasks(session_id = sid)
     expect_identical(r$task_id, orig$task_id)
@@ -1137,7 +1137,7 @@ test_that("Downloader$run() falls back across candidate URLs", {
         temp = temp,
         manifest = manifest,
         retries = 1L,
-        n_workers = 0L
+        workers = 0L
     )
     plan <- downloader_test_df(
         logical_file_id = "tracking:fallback-test",
@@ -1327,7 +1327,7 @@ test_that("Downloader$on(), $off(), and $events() dispatch callbacks and log man
 # }}}
 # Downloader$run() worker concurrency {{{
 test_that("Downloader$run() uses worker concurrency", {
-    fx <- downloader_test__fixture(n_workers = 2L)
+    fx <- downloader_test__fixture(workers = 2L)
     txt <- c("parallel first", "parallel second")
     fns <- c("parallel-first.txt", "parallel-second.txt")
     p <- downloader_test__local_plan(fx$root, txt, fns)
@@ -1345,7 +1345,7 @@ test_that("Downloader$run() uses worker concurrency", {
 
 test_that("Downloader$run() defers tasks beyond per-host capacity", {
     rp <- list(host_concurrency = 1L)
-    fx <- downloader_test__fixture(n_workers = 2L, resource_policy = rp)
+    fx <- downloader_test__fixture(workers = 2L, resource_policy = rp)
     txt <- c("host limited first", "host limited second")
     fns <- c("host-first.txt", "host-second.txt")
     p <- downloader_test__local_plan(
@@ -1367,7 +1367,7 @@ test_that("Downloader$run() defers tasks beyond per-host capacity", {
 })
 
 test_that("Downloader$run() serializes tasks for the same target path", {
-    fx <- downloader_test__fixture(n_workers = 2L)
+    fx <- downloader_test__fixture(workers = 2L)
     src <- file.path(fx$root, "shared-src.txt")
     writeLines("shared target content", src)
     p <- downloader_test_df(
@@ -1505,7 +1505,7 @@ test_that("Downloader$download() offline mode blocks new downloads", {
     local_cache_mode("offline")
     dl <- Downloader$new(
         dest = withr::local_tempdir("downloader-offline-"),
-        n_workers = 0L
+        workers = 0L
     )
 
     expect_error(
@@ -1521,7 +1521,7 @@ test_that("Downloader$download() offline mode allows verified files", {
     test_file <- file.path(dest, "test-offline-verified.txt")
     writeLines("test content", test_file)
 
-    dl <- Downloader$new(dest = dest, n_workers = 0L)
+    dl <- Downloader$new(dest = dest, workers = 0L)
 
     result <- dl$download(
         url = "https://example.com/test-offline-verified.txt",
@@ -1532,7 +1532,7 @@ test_that("Downloader$download() offline mode allows verified files", {
 # }}}
 # Downloader async task access {{{
 test_that("async task access handles empty lists and rejects unknown IDs", {
-    dl <- Downloader$new(n_workers = 0L)
+    dl <- Downloader$new(workers = 0L)
     expect_equal(dl$wait_for_tasks(progress = FALSE), list())
     expect_error(
         dl$get_task_status("missing-task"),
@@ -1616,8 +1616,8 @@ test_that("Downloader owns its worker pool without interrupting other instances"
     checksum <- unname(tools::md5sum(source))
     prefix <- if (.Platform$OS.type == "windows") "file:///" else "file://"
     url <- paste0(prefix, normalizePath(source, winslash = "/"))
-    first <- Downloader$new(dest = file.path(root, "first"), n_workers = 1L)
-    second <- Downloader$new(dest = file.path(root, "second"), n_workers = 1L)
+    first <- Downloader$new(dest = file.path(root, "first"), workers = 1L)
+    second <- Downloader$new(dest = file.path(root, "second"), workers = 1L)
     on.exit(first$.__enclos_env__$private$finalize(), add = TRUE)
     on.exit(second$.__enclos_env__$private$finalize(), add = TRUE)
     one <- first$download(url, block = FALSE)
@@ -1658,7 +1658,7 @@ test_that("Downloader reports asynchronous worker failures", {
     root <- tempfile("downloader-worker-error-")
     dir.create(root)
     on.exit(unlink(root, recursive = TRUE), add = TRUE)
-    dl <- Downloader$new(dest = root, retries = 1L, n_workers = 1L)
+    dl <- Downloader$new(dest = root, retries = 1L, workers = 1L)
     on.exit(dl$.__enclos_env__$private$finalize(), add = TRUE)
     prefix <- if (.Platform$OS.type == "windows") "file:///" else "file://"
     url <- paste0(prefix, normalizePath(root, winslash = "/"), "/absent.bin")
@@ -1718,7 +1718,7 @@ test_that("ordinary HTTP resume validates GETs and retries at the written offset
         dest = file.path(root, "dest"),
         temp = temp,
         retries = 2L,
-        n_workers = 0L
+        workers = 0L
     )
     prefix <- app$locals$bytes[1:1024]
     # Retry is the first request so only this attempt hits the truncation branch.
@@ -2157,7 +2157,7 @@ test_that("Downloader$enqueue() / Downloader$run() / Downloader$verify() live ES
         manifest = manifest,
         retries = 2L,
         timeout = 240L,
-        n_workers = 0L
+        workers = 0L
     )
 
     expect_s3_class(dl, "Downloader")
@@ -2176,7 +2176,7 @@ test_that("Downloader$enqueue() / Downloader$run() / Downloader$verify() live ES
         temp = file.path(root, "shortcut-tmp"),
         retries = 2L,
         timeout = 240L,
-        n_workers = 0L
+        workers = 0L
     )
     shortcut_path <- skip_live_download_error(shortcut$download(
         url = plan$url[[1L]],
@@ -2318,7 +2318,7 @@ test_that("Downloader$enqueue() / Downloader$run() / Downloader$verify() live ES
     store_dir <- file.path(root, "store")
     store <- EsgStore$new(store_dir)
     on.exit(store$close(), add = TRUE)
-    store_dl <- store$downloader(n_workers = 0L, retries = 2L, timeout = 240L)
+    store_dl <- store$downloader(workers = 0L, retries = 2L, timeout = 240L)
     store_session <- skip_live_download_error(store$download_files(
         files = files,
         replica = "current",
@@ -2534,7 +2534,7 @@ test_that("Downloader$run() records real transfer latency and throughput without
     skip_on_cran()
     skip_if_not_installed("webfakes")
     srv <- downloader_test__http_server()
-    fx <- downloader_test__fixture(n_workers = 0L)
+    fx <- downloader_test__fixture(workers = 0L)
 
     plan <- downloader_test_df(
         logical_file_id = "telemetry:1",
@@ -2568,7 +2568,7 @@ test_that("Downloader$enqueue() and preflight() deduplicate multi-replica tasks 
     skip_on_cran()
     skip_if_not_installed("webfakes")
     srv <- downloader_test__http_server()
-    fx <- downloader_test__fixture(n_workers = 0L, retries = 1L)
+    fx <- downloader_test__fixture(workers = 0L, retries = 1L)
 
     plan <- downloader_test_df(
         logical_file_id = c("master:m1", "master:m1"),
@@ -2617,7 +2617,7 @@ test_that("Downloader$run() records finite transfer telemetry for multi-source s
 
     for (workers in c(0L, 2L)) {
         fx <- downloader_test__fixture(
-            n_workers = workers,
+            workers = workers,
             transfer_policy = tp
         )
         plan <- downloader_test_df(
@@ -2688,11 +2688,11 @@ test_that("Downloader$new() upgrades pre-policy download_config rows without NA 
     conn <- NULL
 
     expect_error(
-        Downloader$new(manifest = manifest, n_workers = 0L),
+        Downloader$new(manifest = manifest, workers = 0L),
         "Downloader manifest does not contain typed configuration"
     )
 
-    dl <- Downloader$new(dest = dest, manifest = manifest, n_workers = 0L)
+    dl <- Downloader$new(dest = dest, manifest = manifest, workers = 0L)
     expect_identical(dl$node_policy, DOWNLOADER_NODE_POLICY_DEFAULT)
     expect_identical(dl$resource_policy, DOWNLOADER_RESOURCE_POLICY_DEFAULT)
     expect_identical(dl$transfer_policy$range_check_timeout, 5L)
@@ -3094,7 +3094,7 @@ test_that("lifted pure downloader_*__* helpers execute cleanly in baseenv()", {
         connect_timeout = 15L,
         useragent = "ua-test",
         cleanup = TRUE,
-        n_workers = 2L,
+        workers = 2L,
         node_policy = env$DOWNLOADER_NODE_POLICY_DEFAULT,
         transfer_policy = env$DOWNLOADER_TRANSFER_POLICY_DEFAULT,
         resource_policy = env$DOWNLOADER_RESOURCE_POLICY_DEFAULT
@@ -3109,7 +3109,7 @@ test_that("lifted pure downloader_*__* helpers execute cleanly in baseenv()", {
         connect_timeout = NULL,
         useragent = NULL,
         cleanup = TRUE,
-        n_workers = 4L,
+        workers = 4L,
         node_policy = NULL,
         transfer_policy = list(piece_size = 1024L),
         resource_policy = NULL

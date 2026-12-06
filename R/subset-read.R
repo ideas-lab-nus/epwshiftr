@@ -716,7 +716,7 @@ opendap__timing_status <- function(conn, source_key = NULL) {
 #' For climatological sources, native coverage counts the selected representative
 #' time labels and their raw corners, not every date enclosed by the climatology
 #' bounds. Use [read_subset()] to inspect their explicit statistical metadata.
-#' @param dest Acquisition directory returned by `fetch_subset()`.
+#' @param store Acquisition store directory or `EsgStore` object.
 #' @param source_key Optional source identities limiting coverage/timing inspection.
 #' @param view One of summary, blocks, attempts, nodes, links, candidates, coverage or timing.
 #' @return A summary list or a data.table of local manifest records. Summary
@@ -729,10 +729,10 @@ opendap__timing_status <- function(conn, source_key = NULL) {
 #'   Timing separates recorded open/metadata/data phases from whole failed tasks,
 #'   whose duration may include useful partial reads and must not be added again.
 #'   Call these views only while the acquisition writer is closed.
-#' @export
+#' @keywords internal
 # subset_status {{{
 subset_status <- function(
-    dest,
+    store,
     view = c(
         "summary",
         "blocks",
@@ -755,8 +755,13 @@ subset_status <- function(
     if (!is.null(source_key) && !view %in% c("coverage", "timing")) {
         stop("source_key limits only coverage and timing views.", call. = FALSE)
     }
+    store_path <- if (inherits(store, "EsgStore")) {
+        store$path
+    } else {
+        path.expand(store)
+    }
     conn <- ddb_connect(
-        file.path(path.expand(dest), "manifest.duckdb"),
+        file.path(store_path, "manifest.duckdb"),
         read_only = TRUE
     )
     on.exit(ddb_disconnect(conn), add = TRUE)
@@ -1409,10 +1414,10 @@ subset_read__blocks <- function(
 #' Time selection uses representative labels; their boundary span must not be
 #' interpreted as continuous weather coverage. Missing or contradictory cached
 #' statistical metadata raises an error.
-#' @param dest Acquisition directory.
+#' @param store Acquisition store directory or `EsgStore` object.
 #' @param case_id Optional case labels to select.
 #' @param site_id Optional site identifiers to select.
-#' @param variable Optional climate variable names to select.
+#' @param variables Optional climate variable names to select.
 #' @param time Optional pair of native-calendar endpoints.
 #' @return A list with values, neighborhoods, links and gaps.
 #'   `gaps$incomplete_requests` identifies selected requests whose exact native
@@ -1420,21 +1425,26 @@ subset_read__blocks <- function(
 #'   windows. A later successful window never clears an earlier request's gap.
 #'   `gaps$directory` lists selected requests from incomplete or unknown File
 #'   directories, separately from native data coverage.
-#' @export
+#' @keywords internal
 # read_subset {{{
 read_subset <- function(
-    dest,
+    store,
     case_id = NULL,
     site_id = NULL,
-    variable = NULL,
+    variables = NULL,
     time = NULL
 ) {
+    store_path <- if (inherits(store, "EsgStore")) {
+        store$path
+    } else {
+        path.expand(store)
+    }
     conn <- ddb_connect(
-        file.path(path.expand(dest), "manifest.duckdb"),
+        file.path(store_path, "manifest.duckdb"),
         read_only = TRUE
     )
     on.exit(ddb_disconnect(conn), add = TRUE)
-    wanted_variables <- variable
+    wanted_variables <- variables
     links <- subset_read__links(conn, case_id = case_id, site_id = site_id)
     if (!is.null(wanted_variables)) {
         inventory <- store_catalog__read_in(

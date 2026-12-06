@@ -1642,7 +1642,7 @@ query_result__download <- function(
     })
     node_policy <- tryCatch(downloader$node_policy, error = function(e) NULL)
     if (is.null(check_concurrency)) {
-        check_concurrency <- min(max(downloader$n_workers, 1L), 8L)
+        check_concurrency <- min(max(downloader$workers, 1L), 8L)
     }
 
     # Let each result class keep its own $download_plan() replica semantics.
@@ -1693,7 +1693,7 @@ query_result__http_fallback <- function(
     # Check the exact recovery subset here and search compatible replicas only
     # for files that genuinely require a full download.
     selected <- result$slice(as.integer(indices))
-    workers <- tryCatch(as.integer(downloader$n_workers), error = function(e) {
+    workers <- tryCatch(as.integer(downloader$workers), error = function(e) {
         1L
     })
     if (length(workers) != 1L || is.na(workers) || workers < 1L) {

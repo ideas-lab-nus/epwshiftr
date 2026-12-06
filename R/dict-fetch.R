@@ -1,5 +1,8 @@
 # dict__source_dir {{{
-dict__source_dir <- function(root = store_dir(init = TRUE), project = "CMIP6") {
+dict__source_dir <- function(
+    root = esg_store_dir(init = TRUE),
+    project = "CMIP6"
+) {
     file.path(root, "sources", "esg-dict", tolower(dict__project(project)))
 }
 # }}}

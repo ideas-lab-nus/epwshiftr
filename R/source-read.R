@@ -622,7 +622,7 @@ store__pool_download_config <- function(file, directory, timeout) {
         dest = directory,
         temp = file.path(directory, ".tmp"),
         manifest = file.path(directory, "manifest.duckdb"),
-        n_workers = 0L,
+        workers = 0L,
         retries = 1L,
         timeout = timeout,
         connect_timeout = 10L,

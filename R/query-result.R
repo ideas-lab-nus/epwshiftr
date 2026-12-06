@@ -3395,7 +3395,7 @@ query_result__new <- function(
 #'
 #' @return An empty [EsgResult] object of given type.
 #'
-#' @export
+#' @keywords internal
 # esg_result {{{
 esg_result <- function(type = c("dataset", "file", "aggregation")) {
     type <- match.arg(type)

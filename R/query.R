@@ -431,7 +431,6 @@ esg_query <- function(index_node = "https://esgf-node.ornl.gov") {
 }
 # }}}
 #' @name EsgQuery
-#' @export
 # EsgQuery
 # EsgQuery {{{
 EsgQuery <- R6::R6Class(
@@ -465,7 +464,7 @@ EsgQuery <- R6::R6Class(
         #'
         #' @examples
         #' \dontrun{
-        #' q <- EsgQuery$new(index_node = "https://esgf-node.ornl.gov")
+        #' q <- esg_query(index_node = "https://esgf-node.ornl.gov")
         #' q
         #' }
         # initialize {{{

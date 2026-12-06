@@ -22,7 +22,7 @@ ESGDICT_FIELD_ALIASES <- c(
 
 #' Discover Valid ESG Dictionary Options
 #'
-#' `esgdict_option()` returns valid values for an ESG dictionary field,
+#' `esg_dict_option()` returns valid values for an ESG dictionary field,
 #' optionally constrained by other supplied fields.
 #'
 #' @param field An ESG dictionary field name or supported alias.
@@ -41,8 +41,8 @@ ESGDICT_FIELD_ALIASES <- c(
 #'   constraints that were not used.
 #'
 #' @export
-# esgdict_option {{{
-esgdict_option <- function(
+# esg_dict_option {{{
+esg_dict_option <- function(
     field,
     ...,
     project = NULL,
@@ -56,12 +56,12 @@ esgdict_option <- function(
 
 #' Check ESG Dictionary Parameter Values
 #'
-#' `esgdict_check()` validates project parameter values against the local ESG
+#' `esg_dict_check()` validates project parameter values against the local ESG
 #' dictionary. It checks individual field values and cross-field relationships
 #' represented in the dictionary's normalized query indices.
 #'
 #' @param ... ESG dictionary field values.
-#' @inheritParams esgdict_option
+#' @inheritParams esg_dict_option
 #' @param error If `TRUE`, throw an error when invalid values or relationships
 #'   are found.
 #' @param suggest If `TRUE`, include near-match suggestions for invalid values.
@@ -74,8 +74,8 @@ esgdict_option <- function(
 #' @return An `esgdict_check_result` [data.table::data.table()].
 #'
 #' @export
-# esgdict_check {{{
-esgdict_check <- function(
+# esg_dict_check {{{
+esg_dict_check <- function(
     ...,
     project = NULL,
     dict = NULL,
@@ -146,7 +146,7 @@ dict__resolve <- function(project = NULL, dict = NULL) {
     if (!dict$has_data()) {
         stop(
             "The ESG dictionary does not contain usable data. Build it with ",
-            "`esgdict()$build()` or load a local project dictionary JSON first.",
+            "`esg_dict()$build()` or load a local project dictionary JSON first.",
             call. = FALSE
         )
     }
