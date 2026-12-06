@@ -361,7 +361,7 @@ era__read_field <- function(
         nearest_convention = nearest_convention
     )
     info <- RNetCDF::var.inq.nc(handle, found)
-    if (!length(info$dimids) || all(is.na(info$dimids))) {
+    if (!length(info$dimids) || collapse::allNA(info$dimids)) {
         cli::cli_abort("ERA5 field lacks its validity-time dimension.")
     }
     dims <- lapply(info$dimids, function(id) RNetCDF::dim.inq.nc(handle, id))
@@ -396,7 +396,8 @@ era__read_field <- function(
     if (is.na(ti)) {
         cli::cli_abort("ERA5 field lacks its validity-time dimension.")
     }
-    extra_indices <- integer()
+    extra_indices <- integer(length(dn))
+    n_extra <- 0L
     for (index in seq_along(dn)) {
         dimid <- info$dimids[[index]]
         if (dimid %in% lat_dims) {
@@ -409,9 +410,11 @@ era__read_field <- function(
                     "Ambiguous ERA5 dimension {.val {dn[[index]]}}; select one version/member first."
                 )
             }
-            extra_indices <- c(extra_indices, index)
+            n_extra <- n_extra + 1L
+            extra_indices[[n_extra]] <- index
         }
     }
+    extra_indices <- extra_indices[seq_len(n_extra)]
     if (length(extra_indices)) {
         # ERA5 results can retain two expver slices near the ERA5/ERA5T
         # boundary. Slice only the nearest point and pick the first finite

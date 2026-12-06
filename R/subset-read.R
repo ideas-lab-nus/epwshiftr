@@ -1356,7 +1356,7 @@ subset_read__blocks <- function(
             needs_exact_schema <- length(mixed_cols) &&
                 any(vapply(
                     mixed_cols,
-                    function(col) all(is.na(sub_dt[[col]])),
+                    function(col) collapse::allNA(sub_dt[[col]]),
                     logical(1L)
                 ))
             if (needs_exact_schema) {

@@ -414,7 +414,8 @@ test_that("shift_inspect__read_artifact_rows batches multi-file Parquet reads fo
         missing = c("Missing Parquet.", "x" = "{.path {path}}"),
         stage = "morphed"
     )
-    expect_equal(query_count, 1L)
+    # Stops after reading only the first 2 of 4 files needed for n = 5L in order.
+    expect_equal(query_count, 2L)
     expect_equal(nrow(lim_rows), 5L)
     expect_named(lim_rows, c("case_id", "file_no", "row_no", "value"))
     expect_identical(

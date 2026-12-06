@@ -4141,7 +4141,7 @@ store_parquet__read_chunks <- function(
                     "`limit` must be `NULL`, `Inf`, or a non-negative integer."
                 )
             }
-            remaining <- as.integer(limit)
+            remaining <- trunc(limit)
         }
     }
 
@@ -4216,7 +4216,7 @@ store_parquet__read_chunks <- function(
             ""
         }
         limit_clause <- if (is.finite(remaining)) {
-            sprintf(" LIMIT %d", remaining)
+            sprintf(" LIMIT %.0f", remaining)
         } else {
             ""
         }
@@ -4237,11 +4237,40 @@ store_parquet__read_chunks <- function(
             limit_clause
         )
         part <- data.table::as.data.table(ddb_query(conn, sql))
+        if (
+            isTRUE(include_source_file) &&
+                source_file_col %in% names(part) &&
+                nrow(part)
+        ) {
+            raw_src <- as.character(part[[source_file_col]])
+            raw_slash <- gsub("\\\\", "/", raw_src)
+            chunk_slash <- gsub("\\\\", "/", chunk)
+            pos <- collapse::fmatch(raw_slash, chunk_slash)
+            miss <- collapse::whichNA(pos)
+            if (length(miss)) {
+                raw_norm <- normalizePath(
+                    raw_src[miss],
+                    winslash = "/",
+                    mustWork = FALSE
+                )
+                chunk_norm <- normalizePath(
+                    chunk,
+                    winslash = "/",
+                    mustWork = FALSE
+                )
+                pos[miss] <- collapse::fmatch(raw_norm, chunk_norm)
+            }
+            hit <- collapse::whichNA(pos, invert = TRUE)
+            if (length(hit)) {
+                raw_src[hit] <- chunk[pos[hit]]
+                data.table::set(part, j = source_file_col, value = raw_src)
+            }
+        }
         n_used <- idx
         parts[[idx]] <- part
         if (is.finite(remaining)) {
             remaining <- remaining - nrow(part)
-            if (remaining <= 0L) {
+            if (remaining <= 0) {
                 break
             }
         }

@@ -1307,6 +1307,30 @@ opendap__load_verified_replicas <- function(conn, source_keys = NULL) {
 opendap__saved_candidates <- function(conn, source_keys = NULL) {
     cand <- subset_store__read_table(conn, "subset_candidates", source_keys)
     if (!nrow(cand)) {
+        if (
+            !is.null(source_keys) &&
+                nrow(ddb_query(conn, "SELECT 1 FROM subset_content LIMIT 1")) >
+                    0L
+        ) {
+            cont_schema <- data.table::as.data.table(ddb_query(
+                conn,
+                "SELECT * FROM subset_content WHERE FALSE"
+            ))
+            add_cols <- setdiff(names(cont_schema), c(names(cand), "version"))
+            for (col in add_cols) {
+                data.table::set(cand, j = col, value = cont_schema[[col]][0L])
+            }
+            for (col in c("checksum_type", "checksum", "size")) {
+                if (!col %in% names(cand)) {
+                    data.table::set(cand, j = col, value = character())
+                }
+            }
+            periods <- opendap__file_periods(character())
+            dataset__set_cols(
+                cand,
+                c(periods, list(record_index = integer()))
+            )
+        }
         return(cand)
     }
     cont <- subset_store__read_source_rows(

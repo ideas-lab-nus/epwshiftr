@@ -2177,12 +2177,18 @@ EsgDataset <- R6::R6Class(
                                     logical(1L)
                                 )
                                 handles <- vector("list", length(urls))
-                                opened_now <- character()
+                                opened_now <- character(length(urls))
+                                n_opened <- 0L
                                 acquired_ok <- FALSE
                                 on.exit(
                                     {
-                                        if (!isTRUE(acquired_ok)) {
-                                            for (u in unique(opened_now)) {
+                                        if (
+                                            !isTRUE(acquired_ok) &&
+                                                n_opened > 0L
+                                        ) {
+                                            for (u in unique(opened_now[seq_len(
+                                                n_opened
+                                            )])) {
                                                 evict_url(u)
                                             }
                                         }
@@ -2201,7 +2207,8 @@ EsgDataset <- R6::R6Class(
                                         urls
                                     )
                                     if (!was_present && nzchar(urls[[i]])) {
-                                        opened_now <- c(opened_now, urls[[i]])
+                                        n_opened <- n_opened + 1L
+                                        opened_now[[n_opened]] <- urls[[i]]
                                     }
                                 }
                                 acquired_ok <- TRUE

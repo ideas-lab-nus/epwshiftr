@@ -5197,8 +5197,10 @@ test_that("store_parquet__read_chunks handles multi-file, heterogeneous schemas,
         all_rows[["__source_file"]][all_rows$id >= 7L],
         rep(p3, 3L)
     )
-    expect_true(all(is.na(all_rows$extra[all_rows$id <= 3L])))
-    expect_true(all(is.na(all_rows$val[all_rows$id >= 4L & all_rows$id <= 6L])))
+    expect_true(collapse::allNA(all_rows$extra[all_rows$id <= 3L]))
+    expect_true(collapse::allNA(all_rows$val[
+        all_rows$id >= 4L & all_rows$id <= 6L
+    ]))
 
     # Column projection with and without include_source_file (accepts raw conn too)
     proj_only <- store_parquet__read_chunks(
@@ -5257,6 +5259,15 @@ test_that("store_parquet__read_chunks handles multi-file, heterogeneous schemas,
     expect_identical(nrow(lim4), 4L)
     expect_identical(lim4$id, 1:4)
     expect_identical(queries_run, 2L)
+
+    # Large finite limits above 32-bit INT_MAX must not overflow to LIMIT NA
+    lim_big <- store_parquet__read_chunks(
+        s,
+        paths,
+        limit = 2147483648,
+        chunk_size = 10L
+    )
+    expect_identical(nrow(lim_big), 9L)
 
     queries_run <- 0L
     lim3 <- store_parquet__read_chunks(

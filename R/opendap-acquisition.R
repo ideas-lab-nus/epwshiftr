@@ -6,6 +6,9 @@ NULL
 # the whole final month/day/hour/minute/second in every supported CF calendar.
 # Requests use zero clock padding, matching the raw neighborhood selector.
 opendap__time_keys <- function(value, upper = FALSE) {
+    if (!length(value)) {
+        return(character())
+    }
     compact <- gsub("[-T :Z]", "", value)
     valid <- !is.na(compact) &
         grepl(

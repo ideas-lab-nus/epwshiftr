@@ -7944,7 +7944,8 @@ downloader_transfer__run_sync <- function(
 
     attempt <- 1L
     last_error <- NULL
-    chksum_history <- character(0)
+    chksum_history <- character(max(1L, as.integer(priv$retries)))
+    n_chksum <- 0L
 
     while (attempt <= priv$retries) {
         if (isTRUE(resume) && file.exists(tmp_part)) {
@@ -7994,11 +7995,15 @@ downloader_transfer__run_sync <- function(
                         )
                     }
                     actual <- priv$get_file_checksum(tmp_done, checksum_type)
-                    chksum_history <- c(chksum_history, actual)
+                    n_chksum <- n_chksum + 1L
+                    chksum_history[[n_chksum]] <- actual
 
                     if (
-                        length(chksum_history) >= 2 &&
-                            all(chksum_history == chksum_history[1])
+                        n_chksum >= 2L &&
+                            all(
+                                chksum_history[seq_len(n_chksum)] ==
+                                    chksum_history[[1L]]
+                            )
                     ) {
                         unlink(c(tmp_part, tmp_done))
                         stop(sprintf(
@@ -8231,14 +8236,9 @@ downloader_transfer__cleanup_tmp <- function(
         return(removed)
     }
 
-    to_remove <- character()
     data_files <- list.files(dest_dir, recursive = TRUE, full.names = TRUE)
     has_final <- any(file.exists(data_files))
-    for (tmp_file in tmp_files) {
-        if (!has_final) {
-            to_remove <- c(to_remove, tmp_file)
-        }
-    }
+    to_remove <- if (!has_final) tmp_files else character()
 
     if (length(to_remove) > 0) {
         removed_files <- sum(file.remove(to_remove), na.rm = TRUE)

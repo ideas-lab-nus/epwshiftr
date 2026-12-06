@@ -4108,6 +4108,23 @@ test_that("opendap__adopt_pending adopts multiple verified receipts atomically i
         nrow(ddb_read_table(priv(store)$conn, "subset_blocks")),
         nrow(blocks)
     )
+
+    # Unknown source_key with saved subset_content preserves content schema columns.
+    empty_scoped <- opendap__saved_candidates(
+        priv(store)$conn,
+        source_keys = "unknown-source-key"
+    )
+    expect_identical(nrow(empty_scoped), 0L)
+    expect_true(all(
+        c(
+            "checksum_type",
+            "checksum",
+            "size",
+            "variable_id",
+            "record_index"
+        ) %in%
+            names(empty_scoped)
+    ))
 })
 # }}}
 

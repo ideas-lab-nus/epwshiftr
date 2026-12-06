@@ -995,13 +995,23 @@ shift_inspect__read_parquet_rows <- function(
     need_source <- !is.null(metadata) || n_records > 1L
     parquet_cols <- if (is.null(metadata)) columns else NULL
     read_limit <- if (is.finite(n) && !has_dup_paths) n else NULL
+    # Preserve deterministic record order when applying a finite LIMIT across
+    # multiple Parquet files; multi-file DuckDB read_parquet() with LIMIT does
+    # not guarantee file-list scan order.
+    read_chunk_size <- if (
+        is.finite(n) && length(unique_paths) > 1L && !has_dup_paths
+    ) {
+        1L
+    } else {
+        chunk_size
+    }
 
     raw <- store_parquet__read_chunks(
         store,
         paths = unique_paths,
         columns = parquet_cols,
         limit = read_limit,
-        chunk_size = chunk_size,
+        chunk_size = read_chunk_size,
         include_source_file = need_source,
         source_file_col = source_col,
         union_by_name = TRUE
