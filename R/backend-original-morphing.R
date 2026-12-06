@@ -149,8 +149,10 @@ EPW_MORPH_ORIGINAL_RULES <- data.table::data.table(
 
 # Temperature alone accepts the automatic combined-to-shift fallback. Other
 # user-selectable fields retain the three published transformation types.
-EPW_MORPH_ORIGINAL_RULES[,
-    method_choices := lapply(step, function(step_name) {
+data.table::set(
+    EPW_MORPH_ORIGINAL_RULES,
+    j = "method_choices",
+    value = lapply(EPW_MORPH_ORIGINAL_RULES[["step"]], function(step_name) {
         if (identical(step_name, "tdb")) {
             c("auto", EPW_MORPH_ORIGINAL_METHOD_CHOICES)
         } else if (
@@ -159,10 +161,12 @@ EPW_MORPH_ORIGINAL_RULES[,
         ) {
             EPW_MORPH_ORIGINAL_METHOD_CHOICES
         } else {
-            method[step == step_name]
+            EPW_MORPH_ORIGINAL_RULES[["method"]][
+                EPW_MORPH_ORIGINAL_RULES[["step"]] == step_name
+            ]
         }
     })
-]
+)
 
 # Resolve partial options and validate the complete profile once before a recipe
 # can be persisted or sent to workers. Check unknown names before merging so
@@ -2522,62 +2526,18 @@ original_morphing__monthly_precip_variable <- function(
     }
     data <- data.table::as.data.table(data.table::copy(data))
     data <- morpher__resolve_calendar_columns(data, month = TRUE, day = TRUE)
-    data[, year := as.integer(year)]
+    data.table::set(data, j = "year", value = as.integer(data[["year"]]))
     data <- data[!(month == 2L & day == 29L)]
-    if (!nrow(data)) {
-        return(data.table::data.table(
-            activity_drs = character(),
-            institution_id = character(),
-            source_id = character(),
-            experiment_id = character(),
-            member_id = character(),
-            table_id = character(),
-            lon = numeric(),
-            lat = numeric(),
-            units = character(),
-            value = numeric(),
-            month = integer(),
-            interval = factor()
-        ))
-    }
-
-    identity <- morpher__context_identity_rows(data)
-    data <- data.table::data.table(
-        identity,
-        units = as.character(data$units),
-        value = as.numeric(data$value),
-        year = as.integer(data$year),
-        month = as.integer(data$month),
-        interval = as.factor(data$period)
-    )
-    group_cols <- c(
-        "activity_drs",
-        "institution_id",
-        "source_id",
-        "experiment_id",
-        "member_id",
-        "table_id",
-        "units",
-        "month",
-        "interval"
-    )
-    g_out <- collapse::GRP(
+    res <- morpher__aggregate_monthly_identity(
         data,
-        group_cols,
-        sort = FALSE,
-        return.groups = TRUE,
-        return.order = FALSE
+        interval = as.factor(data$period),
+        return_groups = TRUE
     )
-    agg <- collapse::fmean(
-        collapse::get_vars(data, c("lon", "lat", "value")),
-        g_out,
-        na.rm = TRUE,
-        use.g.names = FALSE
-    )
-    out <- collapse::add_vars(g_out$groups, agg) |>
-        data.table::copy() |>
-        data.table::setDT()
-    yr_splits <- collapse::gsplit(data[["year"]], g_out, use.g.names = FALSE)
+    out <- res$data
+    if (!nrow(out)) {
+        return(out)
+    }
+    yr_splits <- collapse::gsplit(res$years, res$grp, use.g.names = FALSE)
     out_month <- out$month
     out_val <- out$value
     out_units <- out$units
@@ -2604,23 +2564,6 @@ original_morphing__monthly_precip_variable <- function(
     )
     data.table::set(out, j = "value", value = as.numeric(values))
     data.table::set(out, j = "units", value = "mm")
-    data.table::setcolorder(
-        out,
-        c(
-            "activity_drs",
-            "institution_id",
-            "source_id",
-            "experiment_id",
-            "member_id",
-            "table_id",
-            "lon",
-            "lat",
-            "units",
-            "value",
-            "month",
-            "interval"
-        )
-    )
     out[]
 }
 # }}}

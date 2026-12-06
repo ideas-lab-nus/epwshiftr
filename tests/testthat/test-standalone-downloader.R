@@ -3051,4 +3051,337 @@ test_that("internal downloader sub-modules and 3-stage segmented worker bind cle
 })
 # }}}
 
+# Lifted pure downloader_*__* helpers in baseenv() {{{
+test_that("lifted pure downloader_*__* helpers execute cleanly in baseenv()", {
+    src_path <- system.file(
+        "R",
+        "standalone-downloader.R",
+        package = "epwshiftr"
+    )
+    if (!nzchar(src_path)) {
+        src_path <- testthat::test_path(
+            "..",
+            "..",
+            "R",
+            "standalone-downloader.R"
+        )
+    }
+    skip_if_not(file.exists(src_path))
+
+    env <- new.env(parent = baseenv())
+    expect_no_warning(expect_no_error(sys.source(src_path, envir = env)))
+
+    # Worker dependency bundle keeps newly extracted helpers bound to baseenv().
+    deps <- env$downloader__worker_dependencies()
+    expect_true(all(c("finalize_seal", "reuse_existing") %in% names(deps)))
+    expect_identical(parent.env(environment(deps$finalize_seal)), baseenv())
+    expect_identical(parent.env(environment(deps$reuse_existing)), baseenv())
+
+    root <- tempfile("downloader-pure-helpers-")
+    dir.create(root, recursive = TRUE)
+    on.exit(unlink(root, recursive = TRUE), add = TRUE)
+    dest_dir <- file.path(root, "dest")
+    temp_dir <- file.path(root, "tmp")
+
+    # Config merge & validation helpers.
+    base_cfg <- list(
+        dest = dest_dir,
+        temp = temp_dir,
+        retries = 5L,
+        timeout = 120L,
+        ssl_verifypeer = TRUE,
+        proxy = NULL,
+        connect_timeout = 15L,
+        useragent = "ua-test",
+        cleanup = TRUE,
+        n_workers = 2L,
+        node_policy = env$DOWNLOADER_NODE_POLICY_DEFAULT,
+        transfer_policy = env$DOWNLOADER_TRANSFER_POLICY_DEFAULT,
+        resource_policy = env$DOWNLOADER_RESOURCE_POLICY_DEFAULT
+    )
+    defaults <- list(
+        dest = NULL,
+        temp = NULL,
+        retries = 3L,
+        timeout = 3600L,
+        ssl_verifypeer = TRUE,
+        proxy = NULL,
+        connect_timeout = NULL,
+        useragent = NULL,
+        cleanup = TRUE,
+        n_workers = 4L,
+        node_policy = NULL,
+        transfer_policy = list(piece_size = 1024L),
+        resource_policy = NULL
+    )
+    supplied <- stats::setNames(
+        rep(list(FALSE), length(defaults)),
+        names(defaults)
+    )
+    supplied$transfer_policy <- TRUE
+    merged <- env$downloader_config__merge_manifest(
+        base_cfg,
+        defaults,
+        supplied
+    )
+    expect_identical(merged$dest, dest_dir)
+    expect_identical(merged$retries, 5L)
+    expect_identical(merged$transfer_policy$piece_size, 1024L)
+    expect_identical(
+        merged$transfer_policy$range_mode,
+        env$DOWNLOADER_TRANSFER_POLICY_DEFAULT$range_mode
+    )
+    expect_error(
+        env$downloader_config__merge_manifest(NULL, defaults, supplied),
+        "typed configuration"
+    )
+
+    norm_cfg <- env$downloader_config__validate_and_normalize(merged)
+    expect_true(dir.exists(norm_cfg$dest))
+    expect_true(dir.exists(norm_cfg$temp))
+    expect_false(grepl("\\\\", norm_cfg$dest))
+
+    # Plan normalization, task/candidate building, and preflight helpers.
+    raw_plan <- data.frame(
+        logical_file_id = c("f1", "f1", "f2"),
+        filename = c("a.nc", "a.nc", ""),
+        url = c(
+            "https://node1.example.org/a.nc",
+            "https://node2.example.org/a.nc",
+            "https://node1.example.org/b.nc?token=1"
+        ),
+        size = c(100, 100, 250),
+        data_node = c("node1.example.org", "node2.example.org", NA_character_),
+        stringsAsFactors = FALSE
+    )
+    plan <- env$downloader_plan__normalize(raw_plan)
+    expect_identical(plan$filename[[3L]], "b.nc")
+    expect_identical(plan$priority, 1:3)
+
+    now <- as.POSIXct("2026-12-06 00:00:00", tz = "UTC")
+    tasks <- env$downloader_plan__build_tasks(
+        plan,
+        norm_cfg$dest,
+        "sess-1",
+        now
+    )
+    expect_identical(nrow(tasks), 2L)
+    expect_identical(
+        tasks$target_path[[1L]],
+        env$downloader_plan__target_path(norm_cfg$dest, "a.nc", NA_character_)
+    )
+    cands <- env$downloader_plan__build_candidates(
+        plan,
+        tasks,
+        norm_cfg$dest,
+        now
+    )
+    expect_identical(nrow(cands), 3L)
+    expect_true(all(env$downloader_plan__task_needs_download(tasks)))
+
+    pf <- env$downloader_plan__preflight_space(
+        tasks,
+        dest = norm_cfg$dest,
+        temp = norm_cfg$temp,
+        resource_policy = norm_cfg$resource_policy
+    )
+    expect_identical(pf$task_count, 2L)
+    expect_identical(pf$needs_download, 2L)
+    expect_equal(pf$required_bytes, 350)
+    expect_no_error(env$downloader_plan__assert_disk_preflight(pf))
+    pf_block <- pf
+    pf_block$disk_would_block <- TRUE
+    expect_error(
+        env$downloader_plan__assert_disk_preflight(pf_block),
+        "Insufficient disk space"
+    )
+
+    # Event batching & callback payload helpers.
+    ev_rows <- env$downloader_events__build_rows(
+        session_id = "sess-1",
+        task_id = tasks$task_id,
+        event = "start",
+        message = c("m1", "m2"),
+        job_id = "job-1",
+        now = now
+    )
+    expect_identical(nrow(ev_rows), 2L)
+    expect_identical(
+        env$downloader_events__callback_name("enqueue"),
+        "session_start"
+    )
+    expect_true(is.na(env$downloader_events__callback_name("unknown")))
+    payload <- env$downloader_events__callback_payload(
+        event = "task_error",
+        session_id = "sess-1",
+        task_id = tasks$task_id[[1L]],
+        message = "boom",
+        task = tasks[1L, , drop = FALSE],
+        now = now
+    )
+    expect_identical(payload$error, "boom")
+    expect_identical(payload$filename, "a.nc")
+
+    # Task state transitions, stale partitioning, job/session aggregation, and evidence classification.
+    tasks$status <- c("downloading", "downloading")
+    tasks$lease_until <- as.POSIXct(c("2026-12-05 23:00:00", NA), tz = "UTC")
+    tasks$updated_at <- as.POSIXct(
+        c("2026-12-05 23:00:00", "2026-12-05 22:00:00"),
+        tz = "UTC"
+    )
+    part <- env$downloader_tasks__partition_stale(
+        tasks,
+        now = now,
+        session_started_at = as.POSIXct("2026-12-05 23:30:00", tz = "UTC")
+    )
+    expect_identical(nrow(part$requeue), 1L)
+    expect_identical(part$requeue$status[[1L]], "queued")
+    expect_identical(nrow(part$stale), 1L)
+    expect_identical(part$stale$status[[1L]], "cancelled")
+
+    upd <- env$downloader_tasks__prepare_update(
+        tasks[1L, , drop = FALSE],
+        now = now,
+        current_job_id = "job-1",
+        current_owner_id = "pid-1"
+    )
+    expect_identical(upd$job_id[[1L]], "job-1")
+    expect_identical(upd$owner_id[[1L]], "pid-1")
+    expect_equal(upd$lease_until[[1L]], now + env$DOWNLOADER_JOB_LEASE_SECONDS)
+
+    job_row <- env$downloader_jobs__new_job_row(
+        "job-1",
+        "sess-1",
+        "process",
+        NA_character_,
+        file.path(root, "job-1.log"),
+        FALSE,
+        TRUE,
+        now = now
+    )
+    tasks$job_id <- "job-1"
+    tasks$bytes_done <- c(40, 60)
+    tasks$speed_bps <- c(10, 20)
+    job_prog <- env$downloader_tasks__compute_job_progress(
+        job_row,
+        tasks,
+        now = now
+    )
+    expect_equal(job_prog$bytes_done[[1L]], 100)
+    expect_equal(job_prog$bytes_total[[1L]], 350)
+    expect_equal(job_prog$speed_bps[[1L]], 30)
+    expect_identical(job_prog$active_task_count[[1L]], 2L)
+
+    sess_row <- data.frame(
+        session_id = "sess-1",
+        status = "downloading",
+        updated_at = now,
+        completed_at = as.POSIXct(NA),
+        stringsAsFactors = FALSE
+    )
+    tasks$status <- c("done", "skipped")
+    sess_res <- env$downloader_tasks__compute_session_status(
+        sess_row,
+        tasks,
+        now = now
+    )
+    expect_identical(sess_res$statuses, "done")
+    expect_identical(sess_res$done_sids, "sess-1")
+
+    ev_df <- data.frame(
+        checksum = c("abc", NA_character_, NA_character_),
+        transfer_complete = c(FALSE, TRUE, FALSE),
+        transfer_sha256 = c(NA_character_, "deadbeef", NA_character_),
+        stringsAsFactors = FALSE
+    )
+    expect_identical(
+        env$downloader_tasks__classify_evidence(ev_df),
+        c("publisher_checksum", "saved_transfer", "missing")
+    )
+
+    # Scheduler host capacity and candidate selection helpers.
+    expect_identical(
+        env$downloader_sched__candidate_host(cands[1L, , drop = FALSE]),
+        "node1.example.org"
+    )
+    expect_identical(
+        env$downloader_sched__candidate_host(cands[3L, , drop = FALSE]),
+        "node1.example.org"
+    )
+    counts <- env$downloader_sched__running_host_counts(list(
+        t1 = list(host = "node1.example.org")
+    ))
+    expect_false(env$downloader_sched__host_has_capacity(
+        "node1.example.org",
+        counts,
+        1L
+    ))
+    expect_true(env$downloader_sched__host_has_capacity(
+        "node2.example.org",
+        counts,
+        1L
+    ))
+
+    t1_cands <- cands[cands$task_id == tasks$task_id[[1L]], , drop = FALSE]
+    picked <- env$downloader_sched__select_candidate(
+        t1_cands,
+        active_hosts = counts,
+        host_limit = 1L
+    )
+    expect_identical(picked$status, "selected")
+    expect_identical(picked$host, "node2.example.org")
+    deferred <- env$downloader_sched__select_candidate(
+        t1_cands[1L, , drop = FALSE],
+        active_hosts = counts,
+        host_limit = 1L
+    )
+    expect_identical(deferred$status, "deferred")
+    exhausted <- env$downloader_sched__select_candidate(
+        t1_cands,
+        tried_candidate_id = t1_cands$candidate_id
+    )
+    expect_identical(exhausted$status, "exhausted")
+
+    # Transfer file status, incomplete listing, cleanup, and job log reading helpers.
+    p_part <- file.path(norm_cfg$temp, "x.part")
+    p_done <- file.path(norm_cfg$temp, "y.done")
+    writeBin(as.raw(1:4), p_part)
+    writeBin(as.raw(1:8), p_done)
+    expect_identical(
+        env$downloader_transfer__check_file_status(
+            file.path(norm_cfg$dest, "missing.bin"),
+            p_part,
+            file.path(norm_cfg$temp, "missing.done"),
+            NULL,
+            "sha256"
+        ),
+        env$FileStatus$Downloading
+    )
+    inc <- env$downloader_transfer__list_incomplete(norm_cfg$temp)
+    expect_identical(nrow(inc), 2L)
+    expect_identical(
+        env$downloader_transfer__cleanup_tmp(
+            norm_cfg$temp,
+            norm_cfg$dest,
+            all = TRUE
+        ),
+        2L
+    )
+
+    log_file <- file.path(root, "job-1.log")
+    writeLines(c("line1", "line2", "line3"), log_file)
+    logs <- env$downloader_jobs__read_logs(log_file, "job-1", tail = 2L)
+    expect_identical(logs$message, c("line2", "line3"))
+    daemon_row <- env$downloader_jobs__new_daemon_row(
+        "daemon-1",
+        40001L,
+        5,
+        file.path(root, "daemon-1.log"),
+        now = now
+    )
+    expect_identical(daemon_row$status, "starting")
+    expect_identical(daemon_row$port, 40001L)
+})
+# }}}
+
 # vim: fdm=marker :

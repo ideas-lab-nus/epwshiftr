@@ -6,6 +6,9 @@ NULL
 # the whole final month/day/hour/minute/second in every supported CF calendar.
 # Requests use zero clock padding, matching the raw neighborhood selector.
 opendap__time_keys <- function(value, upper = FALSE) {
+    if (!length(value)) {
+        return(character())
+    }
     compact <- gsub("[-T :Z]", "", value)
     valid <- !is.na(compact) &
         grepl(
@@ -78,7 +81,7 @@ opendap__access_plan <- function(files, expand = TRUE) {
     if (expand) {
         files <- files$expand_replicas(service = "OPENDAP", all = TRUE)
     }
-    docs <- query_result__docs(files)
+    docs <- query_result__state(files)$docs()
     if (!nrow(docs)) {
         out <- data.table::data.table()
         attr(out, "selection") <- files$selection()
@@ -882,7 +885,8 @@ opendap__drain <- function(store, state, client) {
                 open_seconds = chunk$open_seconds,
                 elapsed_seconds = chunk$read_slices$elapsed_seconds,
                 native_values = nrow(chunk$values),
-                error_kind = "data"
+                error_kind = "data",
+                ledger = state$ledger
             )
         }
     }
@@ -899,8 +903,9 @@ opendap__discover <- function(job) {
 # and its unchanged constraints. The owned pool bounds unavailable indexes.
 opendap__complete_directory <- function(job) {
     files <- job$files
-    files_node <- query_result__index_node(files)
-    files_param <- query_result__parameter(files)
+    files_state <- query_result__state(files)
+    files_node <- files_state$index_node
+    files_param <- files_state$parameter
     result <- query_result__collect_batched(
         files_node,
         files_param,
@@ -999,8 +1004,9 @@ opendap__env_has <- function(keys, env) {
 }
 
 opendap__resolve_directory <- function(files, dest, discover) {
+    files_state <- query_result__state(files)
     needed <- discover &&
-        isTRUE(query_result__raw_context(files)$directory_collection) &&
+        isTRUE(files_state$context$directory_collection) &&
         identical(
             opendap__directory(files$selection())$directory_complete,
             FALSE
@@ -1014,8 +1020,8 @@ opendap__resolve_directory <- function(files, dest, discover) {
         identity <- checksum_bytes(
             serialize(
                 list(
-                    query_result__index_node(files),
-                    query_result__parameter(files)$serialize(type = "list"),
+                    files_state$index_node,
+                    files_state$parameter$serialize(type = "list"),
                     as.data.frame(files$to_data_table()),
                     files$selection()
                 ),
@@ -1138,6 +1144,7 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
         state <- new.env(parent = emptyenv())
         state$key <- key
         state$progress <- ctx$progress
+        state$ledger <- ctx$ledger
         state$links <- slice_grp(links, g_links, p_links[[i]])
         demand <- data.table::as.data.table(data.table::copy(
             collapse::funique(
@@ -1257,7 +1264,8 @@ opendap__collect_ticket <- function(ctx, state) {
         ctx$client,
         is.null(state$error),
         err_msg,
-        state$result
+        state$result,
+        ledger = ctx$ledger
     )
     if (
         !is.null(state$error) &&
@@ -1570,12 +1578,7 @@ opendap__run_pool <- function(
         active <- 0L
         for (state in states) {
             if (!is.null(state$ticket)) {
-                ctx$history_dirty <- isTRUE(opendap__drain(
-                    ctx$store,
-                    state,
-                    ctx$client
-                )) ||
-                    ctx$history_dirty
+                opendap__drain(ctx$store, state, ctx$client)
             }
         }
         pool$poll()
@@ -1583,18 +1586,12 @@ opendap__run_pool <- function(
             if (is.null(state$ticket)) {
                 next
             }
-            ctx$history_dirty <- isTRUE(opendap__drain(
-                ctx$store,
-                state,
-                ctx$client
-            )) ||
-                ctx$history_dirty
+            opendap__drain(ctx$store, state, ctx$client)
             if (state$ticket$status == "pending") {
                 active <- active + 1L
                 next
             }
-            ctx$history_dirty <- opendap__collect_ticket(ctx, state) ||
-                ctx$history_dirty
+            opendap__collect_ticket(ctx, state)
         }
         for (state in states[order(vapply(
             states,
@@ -1833,13 +1830,38 @@ opendap__fetch_locked <- function(
                 effective_replicas
             )
         } else {
-            base_candidates <- opendap__saved_candidates(conn)
             checkmate::assert_data_frame(requests, min.rows = 1L)
+            req_source_keys <- NULL
+            if ("source_key" %in% names(requests)) {
+                raw_sk <- if (is.list(requests$source_key)) {
+                    unlist(requests$source_key, use.names = FALSE)
+                } else {
+                    requests$source_key
+                }
+                if (length(raw_sk) && !anyNA(raw_sk)) {
+                    req_source_keys <- collapse::funique(
+                        as.character(raw_sk),
+                        sort = FALSE
+                    )
+                }
+            }
+            base_candidates <- opendap__saved_candidates(
+                conn,
+                source_keys = req_source_keys
+            )
             if (!nrow(base_candidates)) {
-                stop(
-                    "No subset acquisition state found in this store.",
-                    call. = FALSE
-                )
+                has_any <- !is.null(req_source_keys) &&
+                    nrow(ddb_query(
+                        conn,
+                        "SELECT 1 FROM subset_candidates LIMIT 1"
+                    )) >
+                        0L
+                if (!has_any) {
+                    stop(
+                        "No subset acquisition state found in this store.",
+                        call. = FALSE
+                    )
+                }
             }
             req_selectors <- intersect(
                 c(
@@ -1974,6 +1996,32 @@ opendap__fetch_locked <- function(
         current_dir_complete <- directory$directory_complete
         run_finalized <- FALSE
 
+        keys <- collapse::funique(
+            collapse::na_rm(links$source_key),
+            sort = FALSE
+        )
+        ledger_nodes <- if (isTRUE(discover)) {
+            NULL
+        } else if (length(keys)) {
+            collapse::funique(
+                collapse::na_rm(c(
+                    candidates$data_node,
+                    prior_candidates$data_node
+                )),
+                sort = FALSE
+            )
+        } else {
+            character()
+        }
+        attempt_ledger <- subset_store__attempt_ledger(
+            conn = conn,
+            client = client,
+            source_keys = if (isTRUE(discover)) NULL else keys,
+            window_start = as.double(Sys.time()) -
+                DATA_NODE_TELEMETRY_DEFAULTS$opendap_window_seconds,
+            data_nodes = ledger_nodes
+        )
+
         ctx <- list2env(
             c(
                 config,
@@ -1986,8 +2034,7 @@ opendap__fetch_locked <- function(
                     files = files,
                     progress = progress,
                     verified_replicas = effective_replicas,
-                    history = NULL,
-                    history_dirty = TRUE,
+                    ledger = attempt_ledger,
                     history_revision = 0L,
                     recovery_revision = -1L,
                     recovery_nodes = NULL,
@@ -2002,17 +2049,13 @@ opendap__fetch_locked <- function(
             ),
             parent = emptyenv()
         )
-        # Reload persisted observations only after this owner appends new evidence.
-        # Waiting on a node's occupied slots must not rematerialize the full ledger.
+        # Read client-scoped observations from the append-through ledger so
+        # scheduling ticks and attempt writes never rescan subset_attempts.
         ctx$attempt_history <- function() {
-            if (ctx$history_dirty) {
-                ctx$history <- ddb_read_table(conn, "subset_attempts")
-                ctx$history_revision <- ctx$history_revision + 1L
-                ctx$history_dirty <- FALSE
-            }
-            ctx$history
+            hist <- ctx$ledger$history()
+            ctx$history_revision <- ctx$ledger$revision()
+            hist
         }
-        keys <- unique(links$source_key[!is.na(links$source_key)])
         # Save the source-local caller policy so closed-writer inspection can
         # compute eligibility from durable observations instead of parsing errors.
         store_catalog__replace_rows_tx(
@@ -2092,7 +2135,11 @@ opendap__fetch_locked <- function(
         run_finalized <- TRUE
         return(list(
             dest = dest,
-            jobs = ddb_read_table(conn, "subset_jobs"),
+            jobs = as.data.frame(subset_store__read_source_rows(
+                conn,
+                "subset_jobs",
+                keys
+            )),
             unmatched_requests = links[is.na(links$source_key)],
             directory_complete = directory$directory_complete,
             complete = complete_flag

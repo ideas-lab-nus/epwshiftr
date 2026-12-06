@@ -7,8 +7,8 @@ NULL
 # Identity, clock, JSON, and path helpers {{{
 
 # Vectorize canonical SHA-256 hashing across equal-length or scalar arguments.
-# morpher__hash_rows {{{
-morpher__hash_rows <- function(...) {
+# morph_store__hash_rows {{{
+morph_store__hash_rows <- function(...) {
     args <- list(...)
     n <- max(vapply(args, length, integer(1L)), 0L)
     if (!n) {
@@ -88,8 +88,8 @@ morpher__safe_path <- function(x) {
 # }}}
 
 # Extract the backing file path from an internal EpwFile instance.
-# morpher__get_epw_path {{{
-morpher__get_epw_path <- function(epw) {
+# morph_store__epw_path {{{
+morph_store__epw_path <- function(epw) {
     path <- tryCatch(epw$path(), error = function(e) NULL)
     if (
         is.null(path) ||
@@ -107,8 +107,8 @@ morpher__get_epw_path <- function(epw) {
 
 # Resolve an EPW output directory and fail before any filesystem writes when
 # the manifest cannot safely store the path relative to the EsgStore root.
-# morpher__epw_output_root {{{
-morpher__epw_output_root <- function(dir, store_path) {
+# morph_store__epw_output_root {{{
+morph_store__epw_output_root <- function(dir, store_path) {
     root <- store_abs_path(dir, root = store_path)
     tryCatch(
         {
@@ -166,8 +166,8 @@ morph_store__result_path <- function(
 
 # Delete current diagnostics for exactly one morphing case via keyed SQL so
 # other plans and cases keep their diagnostic evidence without a full scan.
-# morpher__delete_case_diagnostics {{{
-morpher__delete_case_diagnostics <- function(store, morph_id, case_id) {
+# morph_store__delete_case_diagnostics {{{
+morph_store__delete_case_diagnostics <- function(store, morph_id, case_id) {
     conn <- store__conn(store)
     morph_id <- state__chr1(morph_id)
     case_id <- state__chr1(case_id)
@@ -242,71 +242,67 @@ morph_store__read_morph_rows <- function(
         )
     }
     if (isTRUE(normalize)) {
-        rows <- morpher__normalize_result_manifest(rows)
+        rows <- morph_store__normalize_result_manifest(rows)
     }
     rows[]
+}
+# }}}
+
+# Read rows from a keyed climate or baseline summary table with optional SQL
+# stat filter pushdown.
+# morph_store__read_stat_rows {{{
+morph_store__read_stat_rows <- function(store, table, id_col, id, stat = NULL) {
+    conn <- store__conn(store)
+    extra_where <- NULL
+    if (!is.null(stat)) {
+        target_stat <- collapse::funique(as.character(stat), sort = FALSE)
+        if (!length(target_stat)) {
+            return(store_catalog__read_in(
+                conn,
+                table,
+                id_col,
+                character()
+            ))
+        }
+        extra_where <- sprintf(
+            "%s IN (%s)",
+            ddb_ident(conn, "stat"),
+            paste(ddb_literal(conn, target_stat), collapse = ",")
+        )
+    }
+    store_catalog__read_in(
+        conn,
+        table,
+        id_col,
+        id,
+        extra_where = extra_where
+    )[]
 }
 # }}}
 
 # Read rows for one climate summary ID with optional SQL stat filter pushdown.
 # morph_store__summary_rows {{{
 morph_store__summary_rows <- function(store, summary_id, stat = NULL) {
-    conn <- store__conn(store)
-    extra_where <- NULL
-    if (!is.null(stat)) {
-        target_stat <- as.character(stat)
-        if (!length(target_stat)) {
-            return(store_catalog__read_in(
-                conn,
-                "epw_climate_summary",
-                "summary_id",
-                character()
-            ))
-        }
-        extra_where <- sprintf(
-            "%s IN (%s)",
-            ddb_ident(conn, "stat"),
-            paste(ddb_literal(conn, unique(target_stat)), collapse = ",")
-        )
-    }
-    store_catalog__read_in(
-        conn,
+    morph_store__read_stat_rows(
+        store,
         "epw_climate_summary",
         "summary_id",
         summary_id,
-        extra_where = extra_where
-    )[]
+        stat = stat
+    )
 }
 # }}}
 
 # Read rows for one baseline summary ID with optional SQL stat filter pushdown.
 # morph_store__baseline_rows {{{
 morph_store__baseline_rows <- function(store, baseline_id, stat = NULL) {
-    conn <- store__conn(store)
-    extra_where <- NULL
-    if (!is.null(stat)) {
-        target_stat <- as.character(stat)
-        if (!length(target_stat)) {
-            return(store_catalog__read_in(
-                conn,
-                "epw_baseline_summary",
-                "baseline_id",
-                character()
-            ))
-        }
-        extra_where <- sprintf(
-            "%s IN (%s)",
-            ddb_ident(conn, "stat"),
-            paste(ddb_literal(conn, unique(target_stat)), collapse = ",")
-        )
-    }
-    store_catalog__read_in(
-        conn,
+    morph_store__read_stat_rows(
+        store,
         "epw_baseline_summary",
         "baseline_id",
         baseline_id,
-        extra_where = extra_where
-    )[]
+        stat = stat
+    )
 }
 # }}}
 
@@ -320,17 +316,12 @@ morph_store__read_summary_mean <- function(
     label,
     id_label
 ) {
-    conn <- store__conn(store)
-    rows <- store_catalog__read_in(
-        conn,
+    rows <- morph_store__read_stat_rows(
+        store,
         table,
         id_col,
         id,
-        extra_where = sprintf(
-            "%s = %s",
-            ddb_ident(conn, "stat"),
-            ddb_literal(conn, "mean")
-        )
+        stat = "mean"
     )
     if (!nrow(rows)) {
         cli::cli_abort(
@@ -505,8 +496,8 @@ morph_store__print_counts <- function(store, epw_id) {
 # Single chunked Parquet reader & writer {{{
 
 # Read one Parquet file via the store's DuckDB connection.
-# morpher__parquet_read {{{
-morpher__parquet_read <- function(store, path) {
+# morph_store__parquet_read {{{
+morph_store__parquet_read <- function(store, path) {
     conn <- store__conn(store)
     data.table::as.data.table(ddb_query(
         conn,
@@ -519,16 +510,16 @@ morpher__parquet_read <- function(store, path) {
 # }}}
 
 # Format a character vector of file paths as a DuckDB SQL list literal.
-# morpher__parquet_sql_list {{{
-morpher__parquet_sql_list <- function(conn, paths) {
+# morph_store__parquet_sql_list {{{
+morph_store__parquet_sql_list <- function(conn, paths) {
     sprintf("[%s]", paste(ddb_literal(conn, paths), collapse = ", "))
 }
 # }}}
 
 # Inspect Parquet column schemas across many files using metadata footers only.
-# morpher__parquet_schema {{{
-morpher__parquet_schema <- function(conn, paths, chunk_size = 1000L) {
-    paths <- unique(as.character(paths))
+# morph_store__parquet_schema {{{
+morph_store__parquet_schema <- function(conn, paths, chunk_size = 1000L) {
+    paths <- collapse::funique(as.character(paths), sort = FALSE)
     if (!length(paths)) {
         return(data.table::data.table(
             file_name = character(),
@@ -544,7 +535,7 @@ morpher__parquet_schema <- function(conn, paths, chunk_size = 1000L) {
             conn,
             sprintf(
                 "SELECT file_name, name FROM parquet_schema(%s)",
-                morpher__parquet_sql_list(conn, chunk)
+                morph_store__parquet_sql_list(conn, chunk)
             )
         ))
     })
@@ -554,8 +545,11 @@ morpher__parquet_schema <- function(conn, paths, chunk_size = 1000L) {
 
 # Build a DuckDB SQL expression matching morpher__resolve_calendar_columns()
 # precedence across modern and legacy extraction Parquet schemas.
-# morpher__parquet_calendar_sql {{{
-morpher__parquet_calendar_sql <- function(cols, field = c("year", "month")) {
+# morph_store__parquet_calendar_sql {{{
+morph_store__parquet_calendar_sql <- function(
+    cols,
+    field = c("year", "month")
+) {
     field <- match.arg(field)
     canonical <- paste0("cf_", field)
     terms <- character()
@@ -586,8 +580,7 @@ morpher__parquet_calendar_sql <- function(cols, field = c("year", "month")) {
 
 # Execute a chunked DuckDB read_parquet(..., union_by_name = true) query across
 # many Parquet files with optional year predicate pushdown and custom SELECT
-# clause construction. Single shared implementation for both extraction loading
-# and preflight calendar discovery.
+# clause construction, delegating chunk execution to store_parquet__read_chunks().
 # morph_store__parquet_read_chunks {{{
 morph_store__parquet_read_chunks <- function(
     conn,
@@ -599,75 +592,81 @@ morph_store__parquet_read_chunks <- function(
     distinct_combine = FALSE,
     chunk_size = 1000L
 ) {
-    unique_paths <- unique(as.character(paths))
+    unique_paths <- collapse::funique(as.character(paths), sort = FALSE)
     if (!length(unique_paths)) {
         return(data.table::data.table())
     }
     filter_years <- NULL
     if (!is.null(years)) {
-        filter_years <- unique(as.integer(years))
-        filter_years <- filter_years[!is.na(filter_years)]
+        filter_years <- collapse::funique(
+            collapse::na_rm(as.integer(years)),
+            sort = FALSE
+        )
     }
     need_schema <- !is.null(schema) ||
         (!is.null(years) && length(filter_years) > 0L)
     if (isTRUE(need_schema) && is.null(schema)) {
-        schema <- morpher__parquet_schema(
+        schema <- morph_store__parquet_schema(
             conn,
             unique_paths,
             chunk_size = chunk_size
         )
     }
-    chunks <- split(
-        unique_paths,
-        ceiling(seq_along(unique_paths) / as.integer(chunk_size))
-    )
-    parts <- vector("list", length(chunks))
-    for (idx in seq_along(chunks)) {
-        chunk <- chunks[[idx]]
-        chunk_cols <- if (!is.null(schema)) {
-            unique(schema[["name"]][schema[["file_name"]] %in% chunk])
+    cols_by_file <- if (!is.null(schema)) {
+        split(schema[["name"]], schema[["file_name"]])
+    } else {
+        NULL
+    }
+    chunk_cols_fn <- function(chunk) {
+        if (is.null(cols_by_file)) {
+            return(character())
+        }
+        raw_cols <- unlist(cols_by_file[chunk], use.names = FALSE)
+        if (length(raw_cols)) {
+            collapse::funique(as.character(raw_cols), sort = FALSE)
         } else {
             character()
         }
-        select_sql <- select_builder(chunk_cols)
-        where_sql <- ""
-        if (!is.null(years)) {
-            if (!length(filter_years)) {
-                where_sql <- " WHERE FALSE"
-            } else {
-                year_sql <- morpher__parquet_calendar_sql(chunk_cols, "year")
-                if (!is.null(year_sql)) {
-                    where_sql <- sprintf(
-                        " WHERE %s IN (%s)",
-                        year_sql,
-                        paste(filter_years, collapse = ", ")
-                    )
-                }
+    }
+    select_fn <- function(chunk) {
+        select_builder(chunk_cols_fn(chunk))
+    }
+    where_arg <- if (is.null(years)) {
+        NULL
+    } else if (!length(filter_years)) {
+        "FALSE"
+    } else {
+        years_sql_list <- paste(filter_years, collapse = ", ")
+        function(chunk) {
+            year_sql <- morph_store__parquet_calendar_sql(
+                chunk_cols_fn(chunk),
+                "year"
+            )
+            if (is.null(year_sql)) {
+                return(NULL)
             }
+            sprintf("%s IN (%s)", year_sql, years_sql_list)
         }
-        src_sql <- if (!is.null(filename_col)) {
-            sprintf(
-                "read_parquet(%s, union_by_name = true, filename = %s)",
-                morpher__parquet_sql_list(conn, chunk),
-                ddb_literal(conn, filename_col)
-            )
+    }
+    combined <- store_parquet__read_chunks(
+        conn = conn,
+        paths = unique_paths,
+        where = where_arg,
+        chunk_size = chunk_size,
+        include_source_file = !is.null(filename_col),
+        source_file_col = if (is.null(filename_col)) {
+            "__source_file"
         } else {
-            sprintf(
-                "read_parquet(%s, union_by_name = true)",
-                morpher__parquet_sql_list(conn, chunk)
-            )
-        }
-        parts[[idx]] <- data.table::as.data.table(ddb_query(
-            conn,
-            paste0("SELECT ", select_sql, " FROM ", src_sql, where_sql)
-        ))
-    }
-    if (length(parts) == 1L) {
-        return(parts[[1L]])
-    }
-    combined <- data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
-    if (isTRUE(distinct_combine)) {
-        combined <- unique(combined)
+            filename_col
+        },
+        union_by_name = TRUE,
+        select_sql = select_fn
+    )
+    if (
+        isTRUE(distinct_combine) &&
+            length(unique_paths) > as.integer(chunk_size)
+    ) {
+        combined <- collapse::funique(combined, sort = FALSE)
     }
     combined
 }
@@ -675,8 +674,8 @@ morph_store__parquet_read_chunks <- function(
 
 # Read many extraction Parquet files through DuckDB's multi-file reader with
 # optional SQL year predicate pushdown, preserving plan_id lineage per file.
-# morpher__parquet_read_many {{{
-morpher__parquet_read_many <- function(
+# morph_store__parquet_read_many {{{
+morph_store__parquet_read_many <- function(
     store,
     paths,
     plan_ids = NULL,
@@ -701,9 +700,8 @@ morpher__parquet_read_many <- function(
     if (isTRUE(use_filename)) {
         plan_ids <- as.character(plan_ids)
         if (!anyDuplicated(paths)) {
-            plan_by_path <- stats::setNames(plan_ids, paths)
             mapped <- if (nrow(dt)) {
-                unname(plan_by_path[dt[[file_col]]])
+                plan_ids[collapse::fmatch(dt[[file_col]], paths)]
             } else {
                 character()
             }
@@ -753,7 +751,7 @@ morph_store__read_extraction_parquet <- function(
         character(1L),
         root = store$path
     )
-    dt <- morpher__parquet_read_many(
+    dt <- morph_store__parquet_read_many(
         store,
         paths = paths,
         plan_ids = result$plan_id,
@@ -789,7 +787,7 @@ morph_store__inspect_extraction_parquet <- function(
     )
     conn <- store__conn(store)
     schema <- tryCatch(
-        morpher__parquet_schema(conn, paths),
+        morph_store__parquet_schema(conn, paths),
         error = function(e) e
     )
     diagnostics <- vector("list", nrow(result))
@@ -821,7 +819,7 @@ morph_store__inspect_extraction_parquet <- function(
                 stop = TRUE
             ))
         }
-        valid_paths <- unique(paths[valid_mask])
+        valid_paths <- collapse::funique(paths[valid_mask], sort = FALSE)
         climate <- tryCatch(
             morph_store__parquet_read_chunks(
                 conn = conn,
@@ -829,8 +827,8 @@ morph_store__inspect_extraction_parquet <- function(
                 select_builder = function(chunk_cols) {
                     sprintf(
                         "DISTINCT variable_id, %s AS year, %s AS month",
-                        morpher__parquet_calendar_sql(chunk_cols, "year"),
-                        morpher__parquet_calendar_sql(chunk_cols, "month")
+                        morph_store__parquet_calendar_sql(chunk_cols, "year"),
+                        morph_store__parquet_calendar_sql(chunk_cols, "month")
                     )
                 },
                 years = target_years,
@@ -847,7 +845,7 @@ morph_store__inspect_extraction_parquet <- function(
         piece_count <- 0L
         for (i in seq_len(nrow(result))) {
             dt <- tryCatch(
-                morpher__parquet_read(store, paths[[i]]),
+                morph_store__parquet_read(store, paths[[i]]),
                 error = function(e) e
             )
             if (inherits(dt, "error")) {
@@ -930,7 +928,7 @@ morph_store__register_epw <- function(
         # Normalize every object input at the engine boundary; external
         # Epw implementations never leak into morphing internals.
         epw_obj <- epw_file_coerce(epw)
-        epw_path <- morpher__get_epw_path(epw_obj)
+        epw_path <- morph_store__epw_path(epw_obj)
     } else {
         checkmate::assert_string(epw, min.chars = 1L)
         checkmate::assert_file_exists(epw)
@@ -1238,8 +1236,8 @@ morph_store__save_outputs <- function(store, morph_id, outputs) {
 # Persist only backend-owned scientific products, without serializing the EPW
 # object, component functions or store connection. Content-addressed files keep
 # earlier result references valid if a later execution stops partway through.
-# morpher__process_write {{{
-morpher__process_write <- function(store, result, plan, case, diagnostics) {
+# morph_store__process_write {{{
+morph_store__process_write <- function(store, result, plan, case, diagnostics) {
     sequence <- S7::S7_inherits(result, WeatherSequenceResult)
     plan <- data.table::copy(plan)
     data.table::set(
@@ -1307,8 +1305,8 @@ morpher__process_write <- function(store, result, plan, case, diagnostics) {
 # Resolve a case's shared process reference and verify its content before either
 # resuming results or exposing data. Old results remain usable as weather files
 # but their missing scientific products must never be reconstructed as actuals.
-# morpher__process_reference {{{
-morpher__process_reference <- function(rows, store_root, required = TRUE) {
+# morph_store__process_reference {{{
+morph_store__process_reference <- function(rows, store_root, required = TRUE) {
     references <- lapply(rows$provenance_json, function(value) {
         jsonlite::fromJSON(value, simplifyVector = FALSE)$process_data
     })
@@ -1339,8 +1337,8 @@ morpher__process_reference <- function(rows, store_root, required = TRUE) {
 # }}}
 
 # Normalize nullable legacy columns on epw_morph_result and epw_output tables.
-# morpher__normalize_result_manifest {{{
-morpher__normalize_result_manifest <- function(rows) {
+# morph_store__normalize_result_manifest {{{
+morph_store__normalize_result_manifest <- function(rows) {
     rows <- data.table::as.data.table(data.table::copy(rows))
     defaults <- list(
         output_type = "representative_year",
@@ -1395,8 +1393,8 @@ morpher__normalize_result_manifest <- function(rows) {
 
 # A resumed case is complete only when every member promised by its manifest
 # still exists; one surviving year must not hide a missing sibling year.
-# morpher__result_case_complete {{{
-morpher__result_case_complete <- function(rows, store_root = NULL) {
+# morph_store__result_case_complete {{{
+morph_store__result_case_complete <- function(rows, store_root = NULL) {
     if (!nrow(rows)) {
         return(FALSE)
     }
@@ -1411,9 +1409,9 @@ morpher__result_case_complete <- function(rows, store_root = NULL) {
             return(FALSE)
         }
         # New results promise durable process data as well as hourly weather.
-        morpher__process_reference(rows, store_root, required = FALSE)
+        morph_store__process_reference(rows, store_root, required = FALSE)
     }
-    expected <- unique(as.integer(rows$member_count))
+    expected <- collapse::funique(as.integer(rows$member_count), sort = FALSE)
     member_keys <- paste(
         rows$output_type,
         rows$sequence_id,
@@ -1431,8 +1429,8 @@ morpher__result_case_complete <- function(rows, store_root = NULL) {
 
 # Restore deterministic case and member order after reading rows from DuckDB,
 # whose physical row order is not a persistence contract.
-# morpher__order_result_rows {{{
-morpher__order_result_rows <- function(rows, cases) {
+# morph_store__order_result_rows {{{
+morph_store__order_result_rows <- function(rows, cases) {
     rows <- data.table::as.data.table(data.table::copy(rows))
     if (!nrow(rows)) {
         return(rows[])
@@ -1440,7 +1438,7 @@ morpher__order_result_rows <- function(rows, cases) {
     data.table::set(
         rows,
         j = ".case_order",
-        value = match(rows[["case_id"]], cases)
+        value = collapse::fmatch(rows[["case_id"]], cases)
     )
     data.table::setorderv(
         rows,

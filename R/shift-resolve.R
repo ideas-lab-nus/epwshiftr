@@ -1629,7 +1629,7 @@ shift_resolve__with_query_reporter <- function(reporter, query, phase, expr) {
     node <- if (inherits(query, "EsgQuery")) {
         query$index_node()
     } else {
-        query_result__index_node(query)
+        query_result__state(query)$index_node
     }
     started <- as.numeric(Sys.time())
     last_response <- NULL
@@ -1698,7 +1698,7 @@ shift_resolve__with_query_reporter <- function(reporter, query, phase, expr) {
         query__set_progress_callback(query, callback)
         on.exit(query__set_progress_callback(query, old), add = TRUE)
     } else {
-        old <- query_result__get_progress_callback(query)
+        old <- query_result__state(query)$progress_callback
         query_result__set_progress_callback(query, callback)
         on.exit(query_result__set_progress_callback(query, old), add = TRUE)
     }

@@ -1,5 +1,7 @@
 # EsgDataset
 ESG_GRID_METHOD_CHOICES <- c("nearest", "idw", "bilinear", "mean")
+DATASET_WORKER_HANDLE_OPTION <- "epwshiftr._worker_nc_handles"
+DATASET_WORKER_HANDLE_CACHE_LIMIT <- 32L
 # DatasetAsyncTask
 # dataset__async_condition {{{
 dataset__async_condition <- function(class, message) {
@@ -712,7 +714,12 @@ EsgDataset <- R6::R6Class(
         #' }
         # close {{{
         close = function() {
-            private$cancel_async_task()
+            cancelled <- private$cancel_async_task()
+            dataset__close_owned_async_pool(
+                self,
+                force = isTRUE(cancelled) ||
+                    private$async_state %in% c("cancelled", "timed_out")
+            )
             private$close_handles()
             invisible(self)
         },
@@ -1389,30 +1396,53 @@ EsgDataset <- R6::R6Class(
 
             time <- private$normalize_region_time(time)
 
-            pieces <- vector("list", length(private$urls) * length(variable))
-            n_pieces <- 0L
-            found <- stats::setNames(rep(FALSE, length(variable)), variable)
-
-            for (i in seq_along(private$urls)) {
+            file_vars <- lapply(seq_along(private$urls), function(i) {
                 # Skip only variables the file does not declare. An inquiry
                 # error for a declared variable must reach the caller.
-                for (var in intersect(variable, self$get_variables(i))) {
-                    chunk <- private$read_region_one(
-                        variable = var,
-                        lon = lon,
-                        lat = lat,
-                        time = time,
-                        method = method,
-                        index = i,
-                        async = async,
-                        timeout = timeout
-                    )
-                    found[[var]] <- TRUE
-                    n_pieces <- n_pieces + 1L
-                    pieces[[n_pieces]] <- chunk
+                intersect(variable, self$get_variables(i))
+            })
+            total_reads <- sum(lengths(file_vars))
+            run_reads <- function() {
+                pieces <- vector("list", total_reads)
+                n_pieces <- 0L
+                found <- stats::setNames(
+                    rep(FALSE, length(variable)),
+                    variable
+                )
+                for (i in seq_along(private$urls)) {
+                    for (var in file_vars[[i]]) {
+                        chunk <- private$read_region_one(
+                            variable = var,
+                            lon = lon,
+                            lat = lat,
+                            time = time,
+                            method = method,
+                            index = i,
+                            async = async,
+                            timeout = timeout
+                        )
+                        found[[var]] <- TRUE
+                        n_pieces <- n_pieces + 1L
+                        pieces[[n_pieces]] <- chunk
+                    }
                 }
+                list(pieces = pieces[seq_len(n_pieces)], found = found)
             }
-            pieces <- pieces[seq_len(n_pieces)]
+            read_result <- if (
+                isTRUE(async) &&
+                    is.null(private$runtime_pool) &&
+                    total_reads > 1L
+            ) {
+                dataset__with_session_async_pool(
+                    self,
+                    run_reads(),
+                    operation = "read variable data"
+                )
+            } else {
+                run_reads()
+            }
+            pieces <- read_result$pieces
+            found <- read_result$found
 
             missing <- names(found)[!found]
             if (length(missing) == length(found)) {
@@ -1582,6 +1612,7 @@ EsgDataset <- R6::R6Class(
         async_task = NULL,
         async_state = "idle",
         runtime_pool = NULL,
+        owned_runtime_pool = NULL,
 
         # get_selection_context
         # get_selection_context {{{
@@ -1923,108 +1954,73 @@ EsgDataset <- R6::R6Class(
                         )
                     }
                     compute_profile <- runtime_pool$profile
-                    if (!is.null(spec)) {
-                        mirai::mirai(
-                            {
-                                handles <- vector("list", length(urls))
-                                on.exit(
-                                    {
-                                        for (i in seq_along(handles)) {
-                                            if (!is.null(handles[[i]])) {
-                                                try(
-                                                    RNetCDF::close.nc(
-                                                        handles[[i]]
-                                                    ),
-                                                    silent = TRUE
-                                                )
-                                            }
-                                        }
-                                    },
-                                    add = TRUE
-                                )
-
-                                for (i in seq_along(urls)) {
-                                    handles[[i]] <- RNetCDF::open.nc(urls[[i]])
+                    reuse_handles <- !owns_pool
+                    max_handles <- DATASET_WORKER_HANDLE_CACHE_LIMIT
+                    cache_option <- DATASET_WORKER_HANDLE_OPTION
+                    mirai::mirai(
+                        {
+                            close_safe <- function(handle) {
+                                if (!is.null(handle)) {
+                                    try(
+                                        RNetCDF::close.nc(handle),
+                                        silent = TRUE
+                                    )
                                 }
-
-                                if (identical(spec$kind, "open")) {
-                                    TRUE
-                                } else if (identical(spec$kind, "var_get")) {
-                                    if (
-                                        is.null(spec$start) &&
-                                            is.null(spec$count)
-                                    ) {
-                                        RNetCDF::var.get.nc(
-                                            handles[[1L]],
-                                            spec$var,
-                                            collapse = spec$collapse
-                                        )
-                                    } else {
-                                        RNetCDF::var.get.nc(
-                                            handles[[1L]],
-                                            spec$var,
-                                            start = spec$start,
-                                            count = spec$count,
-                                            collapse = spec$collapse
-                                        )
+                                invisible(NULL)
+                            }
+                            run_operation <- function(handles) {
+                                if (!is.null(spec)) {
+                                    if (identical(spec$kind, "open")) {
+                                        return(TRUE)
                                     }
-                                } else if (identical(spec$kind, "read_array")) {
-                                    lapply(seq_along(handles), function(i) {
+                                    if (identical(spec$kind, "var_get")) {
                                         if (
                                             is.null(spec$start) &&
                                                 is.null(spec$count)
                                         ) {
                                             return(RNetCDF::var.get.nc(
-                                                handles[[i]],
-                                                spec$variable,
+                                                handles[[1L]],
+                                                spec$var,
                                                 collapse = spec$collapse
                                             ))
                                         }
-
-                                        RNetCDF::var.get.nc(
-                                            handles[[i]],
-                                            spec$variable,
+                                        return(RNetCDF::var.get.nc(
+                                            handles[[1L]],
+                                            spec$var,
                                             start = spec$start,
                                             count = spec$count,
                                             collapse = spec$collapse
-                                        )
-                                    })
-                                } else {
+                                        ))
+                                    }
+                                    if (identical(spec$kind, "read_array")) {
+                                        return(lapply(
+                                            seq_along(handles),
+                                            function(i) {
+                                                if (
+                                                    is.null(spec$start) &&
+                                                        is.null(spec$count)
+                                                ) {
+                                                    return(RNetCDF::var.get.nc(
+                                                        handles[[i]],
+                                                        spec$variable,
+                                                        collapse = spec$collapse
+                                                    ))
+                                                }
+                                                RNetCDF::var.get.nc(
+                                                    handles[[i]],
+                                                    spec$variable,
+                                                    start = spec$start,
+                                                    count = spec$count,
+                                                    collapse = spec$collapse
+                                                )
+                                            }
+                                        ))
+                                    }
                                     stop(sprintf(
                                         "Unknown async dataset operation: %s",
                                         spec$kind
                                     ))
                                 }
-                            },
-                            urls = worker_urls,
-                            spec = spec,
-                            .timeout = timeout_ms,
-                            .compute = compute_profile
-                        )
-                    } else {
-                        mirai::mirai(
-                            {
-                                handles <- vector("list", length(urls))
-                                on.exit(
-                                    {
-                                        for (i in seq_along(handles)) {
-                                            if (!is.null(handles[[i]])) {
-                                                try(
-                                                    RNetCDF::close.nc(
-                                                        handles[[i]]
-                                                    ),
-                                                    silent = TRUE
-                                                )
-                                            }
-                                        }
-                                    },
-                                    add = TRUE
-                                )
-
-                                for (i in seq_along(urls)) {
-                                    handles[[i]] <- RNetCDF::open.nc(urls[[i]])
-                                }
-
                                 do.call(
                                     handler,
                                     c(
@@ -2035,14 +2031,244 @@ EsgDataset <- R6::R6Class(
                                         handler_args
                                     )
                                 )
-                            },
-                            urls = worker_urls,
-                            handler = handler,
-                            handler_args = handler_args,
-                            .timeout = timeout_ms,
-                            .compute = compute_profile
-                        )
-                    }
+                            }
+
+                            if (!isTRUE(reuse_handles)) {
+                                handles <- vector("list", length(urls))
+                                on.exit(
+                                    {
+                                        for (i in seq_along(handles)) {
+                                            close_safe(handles[[i]])
+                                        }
+                                    },
+                                    add = TRUE
+                                )
+                                for (i in seq_along(urls)) {
+                                    handles[[i]] <- RNetCDF::open.nc(urls[[i]])
+                                }
+                                run_operation(handles)
+                            } else {
+                                cache <- getOption(cache_option)
+                                if (
+                                    !is.environment(cache) ||
+                                        !is.environment(cache$handles)
+                                ) {
+                                    cache <- new.env(
+                                        hash = TRUE,
+                                        parent = emptyenv()
+                                    )
+                                    cache$handles <- new.env(
+                                        hash = TRUE,
+                                        parent = emptyenv()
+                                    )
+                                    cache$order <- character()
+                                    reg.finalizer(
+                                        cache,
+                                        function(env) {
+                                            if (is.environment(env$handles)) {
+                                                for (k in ls(
+                                                    env$handles,
+                                                    all.names = TRUE
+                                                )) {
+                                                    h <- get(
+                                                        k,
+                                                        envir = env$handles,
+                                                        inherits = FALSE
+                                                    )
+                                                    rm(
+                                                        list = k,
+                                                        envir = env$handles
+                                                    )
+                                                    if (!is.null(h)) {
+                                                        try(
+                                                            RNetCDF::close.nc(
+                                                                h
+                                                            ),
+                                                            silent = TRUE
+                                                        )
+                                                    }
+                                                }
+                                                env$order <- character()
+                                            }
+                                        },
+                                        onexit = TRUE
+                                    )
+                                    opts <- list(cache)
+                                    names(opts) <- cache_option
+                                    options(opts)
+                                }
+
+                                evict_url <- function(url) {
+                                    if (
+                                        nzchar(url) &&
+                                            exists(
+                                                url,
+                                                envir = cache$handles,
+                                                inherits = FALSE
+                                            )
+                                    ) {
+                                        h <- get(
+                                            url,
+                                            envir = cache$handles,
+                                            inherits = FALSE
+                                        )
+                                        rm(list = url, envir = cache$handles)
+                                        cache$order <- cache$order[
+                                            cache$order != url
+                                        ]
+                                        close_safe(h)
+                                    }
+                                    invisible(NULL)
+                                }
+
+                                acquire_url <- function(url, keep_urls) {
+                                    if (
+                                        nzchar(url) &&
+                                            exists(
+                                                url,
+                                                envir = cache$handles,
+                                                inherits = FALSE
+                                            )
+                                    ) {
+                                        cache$order <- c(
+                                            cache$order[cache$order != url],
+                                            url
+                                        )
+                                        return(get(
+                                            url,
+                                            envir = cache$handles,
+                                            inherits = FALSE
+                                        ))
+                                    }
+                                    evict_candidates <- setdiff(
+                                        cache$order,
+                                        keep_urls
+                                    )
+                                    while (
+                                        length(cache$order) >= max_handles &&
+                                            length(evict_candidates)
+                                    ) {
+                                        evict_url(evict_candidates[[1L]])
+                                        evict_candidates <- evict_candidates[
+                                            -1L
+                                        ]
+                                    }
+                                    h <- RNetCDF::open.nc(url)
+                                    if (nzchar(url)) {
+                                        assign(url, h, envir = cache$handles)
+                                        cache$order <- c(
+                                            cache$order[cache$order != url],
+                                            url
+                                        )
+                                    }
+                                    h
+                                }
+
+                                from_cache <- vapply(
+                                    urls,
+                                    function(u) {
+                                        nzchar(u) &&
+                                            exists(
+                                                u,
+                                                envir = cache$handles,
+                                                inherits = FALSE
+                                            )
+                                    },
+                                    logical(1L)
+                                )
+                                handles <- vector("list", length(urls))
+                                opened_now <- character(length(urls))
+                                n_opened <- 0L
+                                acquired_ok <- FALSE
+                                on.exit(
+                                    {
+                                        if (
+                                            !isTRUE(acquired_ok) &&
+                                                n_opened > 0L
+                                        ) {
+                                            for (u in unique(opened_now[seq_len(
+                                                n_opened
+                                            )])) {
+                                                evict_url(u)
+                                            }
+                                        }
+                                    },
+                                    add = TRUE
+                                )
+                                for (i in seq_along(urls)) {
+                                    was_present <- nzchar(urls[[i]]) &&
+                                        exists(
+                                            urls[[i]],
+                                            envir = cache$handles,
+                                            inherits = FALSE
+                                        )
+                                    handles[[i]] <- acquire_url(
+                                        urls[[i]],
+                                        urls
+                                    )
+                                    if (!was_present && nzchar(urls[[i]])) {
+                                        n_opened <- n_opened + 1L
+                                        opened_now[[n_opened]] <- urls[[i]]
+                                    }
+                                }
+                                acquired_ok <- TRUE
+
+                                tryCatch(
+                                    run_operation(handles),
+                                    error = function(e) {
+                                        if (!is.null(spec) && any(from_cache)) {
+                                            stale_urls <- unique(urls[
+                                                from_cache
+                                            ])
+                                            for (u in stale_urls) {
+                                                evict_url(u)
+                                            }
+                                            retry_ok <- FALSE
+                                            on.exit(
+                                                {
+                                                    if (!isTRUE(retry_ok)) {
+                                                        for (u in unique(
+                                                            urls
+                                                        )) {
+                                                            evict_url(u)
+                                                        }
+                                                    }
+                                                },
+                                                add = TRUE
+                                            )
+                                            for (u in stale_urls) {
+                                                acquire_url(u, urls)
+                                            }
+                                            retry_handles <- handles
+                                            for (i in which(from_cache)) {
+                                                retry_handles[[i]] <- get(
+                                                    urls[[i]],
+                                                    envir = cache$handles,
+                                                    inherits = FALSE
+                                                )
+                                            }
+                                            res <- run_operation(retry_handles)
+                                            retry_ok <- TRUE
+                                            return(res)
+                                        }
+                                        for (u in unique(urls)) {
+                                            evict_url(u)
+                                        }
+                                        stop(e)
+                                    }
+                                )
+                            }
+                        },
+                        urls = worker_urls,
+                        spec = spec,
+                        handler = handler,
+                        handler_args = handler_args,
+                        reuse_handles = reuse_handles,
+                        max_handles = max_handles,
+                        cache_option = cache_option,
+                        .timeout = timeout_ms,
+                        .compute = compute_profile
+                    )
                 },
                 error = function(e) {
                     # Bootstrap cleanup retains the original launch error and
@@ -2826,6 +3052,220 @@ dataset__with_async_pool <- function(dataset, runtime_pool, expr) {
         add = TRUE
     )
     force(expr)
+}
+# }}}
+
+# Return the currently borrowed mirai runtime pool bound to `dataset`, or NULL.
+# dataset__runtime_pool {{{
+dataset__runtime_pool <- function(dataset) {
+    dataset__private(dataset)$runtime_pool
+}
+# }}}
+
+# Open a single-worker mirai runtime pool for dataset async reads, normalizing
+# launch failures into `epwshiftr_async_unavailable` so callers can fall back.
+# dataset__open_async_pool {{{
+dataset__open_async_pool <- function(operation = "read variable data") {
+    tryCatch(
+        mirai_runtime__open_pool(
+            n = 1L,
+            dispatcher = TRUE,
+            prefix = "epwshiftr.esgdataset",
+            bootstrap = FALSE,
+            output = FALSE
+        ),
+        error = function(e) {
+            stop(dataset__async_unavailable(operation, e))
+        }
+    )
+}
+# }}}
+
+# Close all cached worker-local NetCDF handles across every worker in
+# `runtime_pool` and clear the worker-local handle cache option.
+# dataset__close_worker_handles {{{
+dataset__close_worker_handles <- function(
+    runtime_pool,
+    timeout = 5,
+    quiet = FALSE
+) {
+    if (is.null(runtime_pool) || isTRUE(runtime_pool$closed)) {
+        return(invisible(0L))
+    }
+    dataset__validate_runtime_pool(runtime_pool)
+    checkmate::assert_number(timeout, lower = 0.01, finite = TRUE)
+    checkmate::assert_flag(quiet)
+
+    cache_option <- DATASET_WORKER_HANDLE_OPTION
+    close_on_workers <- function() {
+        counts <- mirai_runtime__await(
+            mirai::everywhere(
+                {
+                    cache <- getOption(cache_option)
+                    closed <- 0L
+                    if (
+                        is.environment(cache) &&
+                            is.environment(cache$handles)
+                    ) {
+                        keys <- ls(cache$handles, all.names = TRUE)
+                        for (k in keys) {
+                            h <- get(k, envir = cache$handles, inherits = FALSE)
+                            rm(list = k, envir = cache$handles)
+                            if (!is.null(h)) {
+                                try(RNetCDF::close.nc(h), silent = TRUE)
+                                closed <- closed + 1L
+                            }
+                        }
+                        cache$order <- character()
+                    }
+                    opts <- list(NULL)
+                    names(opts) <- cache_option
+                    options(opts)
+                    closed
+                },
+                cache_option = cache_option,
+                .compute = runtime_pool$profile
+            ),
+            timeout = timeout,
+            timeout_message = "Timed out closing worker NetCDF handles."
+        )
+        if (!is.list(counts)) {
+            counts <- as.list(counts)
+        }
+        sum(vapply(
+            counts,
+            function(x) {
+                if (is.numeric(x) && length(x) == 1L && !is.na(x)) {
+                    as.integer(x)
+                } else {
+                    0L
+                }
+            },
+            integer(1L)
+        ))
+    }
+
+    if (isTRUE(quiet)) {
+        return(invisible(tryCatch(
+            close_on_workers(),
+            error = function(e) 0L
+        )))
+    }
+
+    invisible(close_on_workers())
+}
+# }}}
+
+# Flush worker-local NetCDF handles (when not forcing immediate kill) and close
+# a dataset mirai runtime pool cleanly.
+# dataset__close_async_pool {{{
+dataset__close_async_pool <- function(
+    runtime_pool,
+    force = FALSE,
+    timeout = 5,
+    quiet = TRUE
+) {
+    if (is.null(runtime_pool) || isTRUE(runtime_pool$closed)) {
+        return(invisible(NULL))
+    }
+    if (!isTRUE(force)) {
+        dataset__close_worker_handles(
+            runtime_pool,
+            timeout = min(timeout, 2),
+            quiet = TRUE
+        )
+    }
+    mirai_runtime__close_pool(
+        runtime_pool,
+        force = force,
+        timeout = timeout,
+        quiet = quiet
+    )
+    invisible(NULL)
+}
+# }}}
+
+# Acquire a single session-scoped mirai runtime pool for `dataset` when no pool
+# is already borrowed, binding it across `expr` and closing worker handles and
+# the pool cleanly on exit, error, timeout, or cancellation.
+# dataset__with_session_async_pool {{{
+dataset__with_session_async_pool <- function(
+    dataset,
+    expr,
+    operation = "read variable data"
+) {
+    if (!is.null(dataset__runtime_pool(dataset))) {
+        return(force(expr))
+    }
+    pool <- dataset__open_async_pool(operation = operation)
+    completed <- FALSE
+    on.exit(
+        {
+            state <- dataset__private(dataset)$async_state
+            should_force <- !isTRUE(completed) &&
+                state %in% c("running", "cancelled", "timed_out")
+            dataset__close_async_pool(
+                pool,
+                force = should_force,
+                quiet = TRUE
+            )
+        },
+        add = TRUE
+    )
+    dataset__with_async_pool(dataset, pool, {
+        out <- force(expr)
+        completed <- TRUE
+        out
+    })
+}
+# }}}
+
+# Lazily open and attach a dataset-owned mirai runtime pool reused across
+# multiple async reads until `dataset$close()` or explicit error cleanup.
+# dataset__ensure_owned_async_pool {{{
+dataset__ensure_owned_async_pool <- function(
+    dataset,
+    operation = "read variable data"
+) {
+    private <- dataset__private(dataset)
+    if (!is.null(private$runtime_pool)) {
+        return(private$runtime_pool)
+    }
+    if (
+        !is.null(private$owned_runtime_pool) &&
+            !isTRUE(private$owned_runtime_pool$closed)
+    ) {
+        return(private$owned_runtime_pool)
+    }
+    pool <- dataset__open_async_pool(operation = operation)
+    private$owned_runtime_pool <- pool
+    pool
+}
+# }}}
+
+# Close and clear any mirai runtime pool owned directly by `dataset`.
+# dataset__close_owned_async_pool {{{
+dataset__close_owned_async_pool <- function(
+    dataset,
+    force = FALSE,
+    timeout = 5
+) {
+    private <- dataset__private(dataset)
+    pool <- private$owned_runtime_pool
+    if (is.null(pool)) {
+        return(invisible(NULL))
+    }
+    private$owned_runtime_pool <- NULL
+    if (identical(private$runtime_pool, pool)) {
+        private$runtime_pool <- NULL
+    }
+    dataset__close_async_pool(
+        pool,
+        force = force,
+        timeout = timeout,
+        quiet = TRUE
+    )
+    invisible(NULL)
 }
 # }}}
 

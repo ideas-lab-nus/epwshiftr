@@ -953,30 +953,148 @@ shift_inspect__data_limit <- function(n) {
 }
 # }}}
 
-# shift_inspect__read_parquet {{{
-shift_inspect__read_parquet <- function(store, path, n = Inf, columns = NULL) {
-    conn <- store__conn(store)
-    select <- if (is.null(columns)) {
-        "*"
-    } else {
-        paste(
-            vapply(
-                columns,
-                function(column) ddb_ident(conn, column),
-                character(1L)
-            ),
-            collapse = ", "
+# Read ordered Parquet artifact records in bounded DuckDB multi-file batches via
+# store_parquet__read_chunks(), preserving record order, metadata attachment,
+# column projection, and global row limits.
+# shift_inspect__read_parquet_rows {{{
+shift_inspect__read_parquet_rows <- function(
+    store,
+    records,
+    n,
+    columns = NULL,
+    path_column,
+    metadata = NULL,
+    missing,
+    stage,
+    chunk_size = 1000L
+) {
+    n_records <- nrow(records)
+    if (!n_records || identical(n, 0L) || n <= 0L) {
+        return(data.table::data.table())
+    }
+
+    paths <- vapply(
+        records[[path_column]],
+        function(rel) store_abs_path(rel, root = store$path),
+        character(1L)
+    )
+    missing_idx <- which(!file.exists(paths))
+    if (length(missing_idx)) {
+        cli::cli_abort(
+            missing,
+            .envir = list2env(
+                list(path = paths[[missing_idx[[1L]]]]),
+                parent = environment()
+            )
         )
     }
-    sql <- sprintf(
-        "SELECT %s FROM read_parquet(%s)",
-        select,
-        ddb_literal(conn, path)
-    )
-    if (!is.infinite(n)) {
-        sql <- paste(sql, sprintf("LIMIT %d", n))
+
+    unique_paths <- collapse::funique(paths, sort = FALSE)
+    has_dup_paths <- length(unique_paths) < n_records
+    source_col <- "__source_file"
+    need_source <- !is.null(metadata) || n_records > 1L
+    parquet_cols <- if (is.null(metadata)) columns else NULL
+    read_limit <- if (is.finite(n) && !has_dup_paths) n else NULL
+    # Preserve deterministic record order when applying a finite LIMIT across
+    # multiple Parquet files; multi-file DuckDB read_parquet() with LIMIT does
+    # not guarantee file-list scan order.
+    read_chunk_size <- if (
+        is.finite(n) && length(unique_paths) > 1L && !has_dup_paths
+    ) {
+        1L
+    } else {
+        chunk_size
     }
-    data.table::as.data.table(ddb_query(conn, sql))
+
+    raw <- store_parquet__read_chunks(
+        store,
+        paths = unique_paths,
+        columns = parquet_cols,
+        limit = read_limit,
+        chunk_size = read_chunk_size,
+        include_source_file = need_source,
+        source_file_col = source_col,
+        union_by_name = TRUE
+    )
+
+    drop_source <- need_source && !(source_col %in% columns)
+    if (!nrow(raw)) {
+        if (drop_source && source_col %in% names(raw)) {
+            data.table::set(raw, j = source_col, value = NULL)
+        }
+        if (!is.null(metadata)) {
+            meta_first <- metadata(records, 1L)
+            meta_names <- names(meta_first)
+            for (name in meta_names) {
+                data.table::set(raw, j = name, value = meta_first[[name]][0L])
+            }
+            data.table::setcolorder(
+                raw,
+                c(meta_names, setdiff(names(raw), meta_names))
+            )
+        }
+        return(shift_inspect__select_data_columns(raw, columns, stage))
+    }
+
+    if (need_source) {
+        g_src <- collapse::GRP(raw[[source_col]], sort = FALSE)
+        src_splits <- collapse::gsplit(
+            seq_len(nrow(raw)),
+            g_src,
+            use.g.names = FALSE
+        )
+        rec_pos <- collapse::fmatch(paths, g_src$groups[[1L]])
+        valid_idx <- collapse::whichNA(rec_pos, invert = TRUE)
+        if (!length(valid_idx)) {
+            if (drop_source && source_col %in% names(raw)) {
+                data.table::set(raw, j = source_col, value = NULL)
+            }
+            return(shift_inspect__select_data_columns(
+                raw[0L],
+                columns,
+                stage
+            ))
+        }
+        matched_splits <- src_splits[rec_pos[valid_idx]]
+        row_order <- unlist(matched_splits, use.names = FALSE)
+        dt <- if (!has_dup_paths && identical(row_order, seq_len(nrow(raw)))) {
+            raw
+        } else {
+            collapse::ss(raw, row_order, check = FALSE)
+        }
+        if (drop_source && source_col %in% names(dt)) {
+            data.table::set(dt, j = source_col, value = NULL)
+        }
+        if (!is.null(metadata)) {
+            counts <- lengths(matched_splits)
+            meta_rows <- lapply(valid_idx, function(i) metadata(records, i))
+            meta_dt <- data.table::rbindlist(
+                meta_rows,
+                use.names = TRUE,
+                fill = TRUE
+            )
+            meta_names <- names(meta_dt)
+            expand_idx <- rep.int(seq_along(valid_idx), counts)
+            for (name in meta_names) {
+                data.table::set(
+                    dt,
+                    j = name,
+                    value = meta_dt[[name]][expand_idx]
+                )
+            }
+            data.table::setcolorder(
+                dt,
+                c(meta_names, setdiff(names(dt), meta_names))
+            )
+        }
+    } else {
+        dt <- raw
+    }
+
+    if (is.finite(n) && nrow(dt) > n) {
+        dt <- collapse::ss(dt, seq_len(n), check = FALSE)
+    }
+    shift_inspect__select_data_columns(dt, columns, stage)
 }
 # }}}
 
@@ -1006,7 +1124,9 @@ shift_inspect__add_constant_columns <- function(dt, values) {
 }
 # }}}
 
-# Read ordered artifact records under one global row allowance.
+# Read ordered artifact records under one global row allowance. When `reader`
+# is NULL, Parquet artifacts are read in bounded multi-file DuckDB batches via
+# store_parquet__read_chunks(); custom readers (e.g. EPW files) iterate per file.
 # shift_inspect__read_artifact_rows {{{
 shift_inspect__read_artifact_rows <- function(
     store,
@@ -1014,11 +1134,23 @@ shift_inspect__read_artifact_rows <- function(
     n,
     columns = NULL,
     path_column,
-    reader,
+    reader = NULL,
     metadata = NULL,
     missing,
     stage
 ) {
+    if (is.null(reader)) {
+        return(shift_inspect__read_parquet_rows(
+            store = store,
+            records = records,
+            n = n,
+            columns = columns,
+            path_column = path_column,
+            metadata = metadata,
+            missing = missing,
+            stage = stage
+        ))
+    }
     pieces <- vector("list", nrow(records))
     remaining <- n
     for (i in seq_len(nrow(records))) {
@@ -1057,9 +1189,6 @@ shift_inspect__read_morph_data <- function(store, results, n, columns) {
         n = n,
         columns = columns,
         path_column = "output_path",
-        reader = function(path, limit, columns) {
-            shift_inspect__read_parquet(store, path, n = limit)
-        },
         metadata = function(records, i) {
             list(
                 result_id = records$result_id[[i]],
@@ -1220,8 +1349,9 @@ shift_inspect__batch_or_stage <- function(x, fn, refresh = NULL) {
 }
 # }}}
 
-# Open a stage/path store for one inspection call and always close newly opened
-# handles on exit, leaving caller-supplied EsgStore instances open.
+# Compatibility wrapper retained for external callers outside shift-inspect.R
+# (shift-persist.R, shift-run.R, shift-stage.R, test-shift-stage.R) while
+# delegating lifecycle handling to shift_run_store__with_store().
 # shift_inspect__with_store {{{
 shift_inspect__with_store <- function(
     x,
@@ -1230,21 +1360,14 @@ shift_inspect__with_store <- function(
     allow_error = FALSE,
     default = NULL
 ) {
-    store <- if (isTRUE(allow_error)) {
-        tryCatch(
-            shift_inspect__store(x, create = create),
-            error = function(e) NULL
-        )
-    } else {
-        shift_inspect__store(x, create = create)
-    }
-    if (is.null(store)) {
-        return(default)
-    }
-    if (!inherits(x, "EsgStore")) {
-        on.exit(try(store$close(), silent = TRUE), add = TRUE)
-    }
-    fn(store)
+    shift_run_store__with_store(
+        x,
+        fn,
+        create = create,
+        allow_error = allow_error,
+        default = default,
+        opener = shift_inspect__store
+    )
 }
 # }}}
 
@@ -1407,7 +1530,7 @@ shift_inspect__result <- function(x, store = NULL) {
     if (S7::S7_inherits(output_stage, ShiftStage)) {
         return(shift_run__datasets_unwrap(output_stage))
     }
-    stage <- shift_inspect__with_store(run, function(opened) {
+    stage <- shift_run_store__with_store(run, function(opened) {
         step <- shift_run_store__latest_step(
             opened,
             run@ids$run_id,
@@ -1494,7 +1617,7 @@ shift_logs <- function(x, store = NULL, tail = 100L) {
         ))
     }
     run <- shift_run_store__run_get(x, store = store)
-    downloader_logs <- shift_inspect__with_store(run, function(run_store) {
+    downloader_logs <- shift_run_store__with_store(run, function(run_store) {
         download_context <- shift_run_store__background_download_context(
             run_store,
             run@ids$run_id,
@@ -1590,7 +1713,7 @@ shift_files <- function(x) {
         )
     }
 
-    shift_inspect__with_store(x, function(store) {
+    shift_run_store__with_store(x, function(store) {
         shift_inspect__stage_query_result(
             store,
             ids$query_id[[1L]],
@@ -1762,7 +1885,7 @@ shift_data <- function(
     }
 
     ids <- shift_inspect__ids(x)
-    shift_inspect__with_store(x, function(store) {
+    shift_run_store__with_store(x, function(store) {
         if (S7::S7_inherits(x, ShiftClimate)) {
             if (!is.null(case_id)) {
                 cli::cli_abort(
@@ -1780,22 +1903,14 @@ shift_data <- function(
                 return(data.table::data.table())
             }
 
-            # Keep Parquet projection in DuckDB for extracted climate while the
-            # shared artifact loop owns ordering and the cross-file row allowance.
+            # Keep Parquet projection in DuckDB across bounded multi-file batches
+            # while preserving record ordering and the cross-file row allowance.
             return(shift_inspect__read_artifact_rows(
                 store,
                 results,
                 n = n,
                 columns = columns,
                 path_column = "output_path",
-                reader = function(path, limit, columns) {
-                    shift_inspect__read_parquet(
-                        store,
-                        path,
-                        n = limit,
-                        columns = columns
-                    )
-                },
                 missing = c(
                     "Extracted Parquet data file is missing.",
                     "x" = "{.path {path}}",
@@ -1938,7 +2053,7 @@ shift_coverage <- function(x) {
         if (is.null(ids$plan_id)) {
             return(data.table::data.table())
         }
-        shift_inspect__with_store(stage, function(store) {
+        shift_run_store__with_store(stage, function(store) {
             store$coverage(plan_id = ids$plan_id)
         })
     })
@@ -1972,7 +2087,7 @@ shift_outputs <- function(x, refresh = TRUE) {
                 if (is.na(morph_id) || !nzchar(morph_id)) {
                     return(data.table::data.table())
                 }
-                outputs <- shift_inspect__with_store(
+                outputs <- shift_run_store__with_store(
                     stage,
                     function(run_store) {
                         shift_inspect__epw_output_rows(run_store, morph_id)
@@ -2009,7 +2124,7 @@ shift_outputs <- function(x, refresh = TRUE) {
             if (is.null(ids$morph_id)) {
                 return(data.table::data.table())
             }
-            shift_inspect__with_store(stage, function(store) {
+            shift_run_store__with_store(stage, function(store) {
                 shift_inspect__epw_output_rows(store, ids$morph_id)
             })
         },
@@ -2045,7 +2160,7 @@ shift_status <- function(x, refresh = TRUE) {
     }
 
     ids <- shift_inspect__ids(x)
-    shift_inspect__with_store(
+    shift_run_store__with_store(
         x,
         function(store) {
             if (S7::S7_inherits(x, ShiftDatasets)) {
@@ -2221,7 +2336,7 @@ shift_inspect__stage_as_data_table <- function(x, ...) {
     }
 
     ids <- shift_inspect__ids(x)
-    shift_inspect__with_store(
+    shift_run_store__with_store(
         x,
         function(store) {
             if (S7::S7_inherits(x, ShiftFiles)) {
@@ -2278,22 +2393,6 @@ shift_inspect__completion <- function(cases, outputs, diagnostics) {
             )
         }
     )
-}
-# }}}
-
-# Read only the requested identity rows; lifecycle errors must not become empty
-# successful results. Callers decide explicitly whether a read failure is optional.
-# shift_inspect__rows {{{
-shift_inspect__rows <- function(store, table, key, ids) {
-    shift_run_store__rows(store, table, key, ids)
-}
-# }}}
-
-# Read identity rows from a connection the caller has already verified. Callers
-# that issue several reads in one step check the store once and reuse this.
-# shift_inspect__rows_conn {{{
-shift_inspect__rows_conn <- function(conn, table, key, ids) {
-    shift_run_store__rows_conn(conn, table, key, ids)
 }
 # }}}
 

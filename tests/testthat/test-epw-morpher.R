@@ -245,7 +245,7 @@ test_that("climate statistics pool raw file fragments before summarising", {
         lat = 29.5
     )
 
-    summary <- morpher__stat_rows(climate)
+    summary <- morph_planner__stat_rows(climate)
     expect_equal(nrow(summary), 3L)
     expect_true(all(is.na(summary$plan_id)))
     expect_equal(summary$n_records, rep(5L, 3L))
@@ -271,7 +271,7 @@ test_that("climate statistics preserve all-missing groups as missing", {
         value = NA_real_
     )
 
-    summary <- morpher__stat_rows(climate)
+    summary <- morph_planner__stat_rows(climate)
     expect_true(all(is.na(summary$value)))
     expect_equal(summary$n_records, rep(2L, 3L))
     expect_equal(summary$n_valid, rep(0L, 3L))
@@ -287,7 +287,7 @@ test_that("climate records expand across overlapping morphing periods", {
         year = c(2030L, 2040L, 2040L, 2050L)
     )
 
-    assigned <- morpher__assign_periods(climate, periods)
+    assigned <- morph_planner__assign_periods(climate, periods)
 
     expect_equal(nrow(assigned), 400L)
     expect_equal(assigned[, .N, by = period]$N, c(200L, 200L))
@@ -330,7 +330,7 @@ test_that("legacy fragmented mean summaries use valid record weights", {
     )
 
     expect_equal(
-        morpher__pooled_mean(fragments),
+        morph_planner__pooled_mean(fragments),
         295
     )
 
@@ -338,22 +338,22 @@ test_that("legacy fragmented mean summaries use valid record weights", {
     # total record counts before using equal weights as a last resort.
     legacy <- fragments[, .(stat, value, units, n_records)]
     expect_equal(
-        morpher__pooled_mean(legacy),
+        morph_planner__pooled_mean(legacy),
         295
     )
     uncounted <- fragments[, .(stat, value, units)]
     expect_equal(
-        morpher__pooled_mean(uncounted),
+        morph_planner__pooled_mean(uncounted),
         290
     )
     expect_error(
-        morpher__pooled_mean(
+        morph_planner__pooled_mean(
             data.table::copy(fragments)[, `:=`(stat = "max")]
         ),
         "monthly mean"
     )
     expect_error(
-        morpher__pooled_mean(
+        morph_planner__pooled_mean(
             data.table::copy(fragments)[, `:=`(units = c("K", "degC"))]
         ),
         "different units"
@@ -786,7 +786,7 @@ test_that("epw_morpher() / EpwMorpher$summarise_climate() / EpwMorpher$summarise
     bad_climate[, summary_id := paste0(summary_id, "-bad-units")]
     bad_climate[variable_id == "tas", units := "bad_unit"]
     bad_climate[,
-        summary_row_id := morpher__hash_rows(
+        summary_row_id := morph_store__hash_rows(
             summary_id,
             plan_id,
             variable_id,
@@ -1364,10 +1364,10 @@ test_that("case diagnostic replacement cannot delete another plan or case", {
     ))
     data.table::set(rows, j = "diagnostic_id", value = c("d1", "d2", "d3"))
     store__replace_rows(store, "epw_morph_diagnostic", rows, "diagnostic_id")
-    morpher__delete_case_diagnostics(store, "m1", "c1")
+    morph_store__delete_case_diagnostics(store, "m1", "c1")
     kept <- store__read_table(store, "epw_morph_diagnostic")
     expect_setequal(kept$diagnostic_id, c("d2", "d3"))
-    morpher__delete_case_diagnostics(store, "missing", "c1")
+    morph_store__delete_case_diagnostics(store, "missing", "c1")
     expect_equal(store__read_table(store, "epw_morph_diagnostic"), kept)
 })
 
@@ -1460,10 +1460,12 @@ test_that("EpwMorpher$write_epw(overwrite = FALSE) skips existing EPWs without r
     expect_gt(nrow(out$outputs), 0L)
 
     # Resuming with overwrite = FALSE must skip existing EPWs from manifest
-    # metadata without touching morpher__parquet_read().
+    # metadata without touching morph_store__parquet_read().
     local_mocked_bindings(
-        morpher__parquet_read = function(...) {
-            stop("morpher__parquet_read should not be called on resume skip")
+        morph_store__parquet_read = function(...) {
+            stop(
+                "morph_store__parquet_read should not be called on resume skip"
+            )
         },
         .package = "epwshiftr"
     )
@@ -1765,7 +1767,7 @@ test_that("EpwMorpher$run() fetches plan once instead of twice per case", {
     expect_identical(plan_reads, 1L)
 })
 
-test_that("morpher__delete_case_diagnostics() deletes via keyed SQL without full table reads", {
+test_that("morph_store__delete_case_diagnostics() deletes via keyed SQL without full table reads", {
     store <- EsgStore$new(tempfile("keyed-diag-delete-"))
     withr::defer(store$close())
     rows <- data.table::rbindlist(list(
@@ -1790,14 +1792,201 @@ test_that("morpher__delete_case_diagnostics() deletes via keyed SQL without full
     store__replace_rows(store, "epw_morph_diagnostic", rows, "diagnostic_id")
 
     with_mocked_bindings(
-        morpher__delete_case_diagnostics(store, "m1", "c1"),
+        morph_store__delete_case_diagnostics(store, "m1", "c1"),
         store__read_table = function(...) {
-            stop("morpher__delete_case_diagnostics must not scan the table")
+            stop("morph_store__delete_case_diagnostics must not scan the table")
         },
         .package = "epwshiftr"
     )
     kept <- store__read_table(store, "epw_morph_diagnostic")
     expect_identical(kept$diagnostic_id, "d2")
+})
+
+test_that("EpwMorpher$workflow() avoids redundant Parquet reads and clears ephemeral cache on exit", {
+    skip_on_cran()
+    fx <- morpher_test__extracted_store(experiments = c("ssp126", "ssp585"))
+    morpher <- epw_morpher_test__from_recipe(
+        store = fx$store,
+        epw = get_cache_epw(),
+        site_id = "SIN",
+        recipe = suppressWarnings(epw_morph_recipe(
+            "original_morphing_absolute"
+        ))
+    )
+    periods <- epw_morph_periods(`2060s` = 2060L)
+
+    inspect_calls <- 0L
+    read_calls <- 0L
+    orig_inspect <- morph_store__inspect_extraction_parquet
+    orig_read <- morph_store__read_extraction_parquet
+    local_mocked_bindings(
+        morph_store__inspect_extraction_parquet = function(...) {
+            inspect_calls <<- inspect_calls + 1L
+            orig_inspect(...)
+        },
+        morph_store__read_extraction_parquet = function(...) {
+            read_calls <<- read_calls + 1L
+            orig_read(...)
+        },
+        .package = "epwshiftr"
+    )
+
+    out <- morpher$workflow(
+        plan_id = fx$plan$plan_id,
+        periods = periods,
+        strict = FALSE,
+        dir = "outputs/single-pass",
+        overwrite = TRUE
+    )
+    expect_identical(nrow(out$results), 2L)
+    expect_identical(nrow(out$outputs), 2L)
+    # preflight() inspects once (summarise_climate reuses it); summarise_climate()
+    # reads extraction Parquet once (run() reuses it).
+    expect_identical(inspect_calls, 1L)
+    expect_identical(read_calls, 1L)
+    # Ephemeral cache is unconditionally cleared on workflow exit.
+    expect_null(priv(morpher)$workflow_cache)
+
+    # A subsequent standalone run() reads fresh data rather than a stale cache.
+    morpher$run(out$plan$morph_id, overwrite = TRUE)
+    expect_identical(read_calls, 2L)
+
+    # Cache is also cleared if workflow() aborts during strict preflight.
+    expect_error(
+        morpher$workflow(
+            plan_id = fx$plan$plan_id,
+            periods = periods,
+            strict = TRUE,
+            dir = "outputs/strict-fail"
+        ),
+        "blocking"
+    )
+    expect_null(priv(morpher)$workflow_cache)
+})
+
+test_that("EpwMorpher$execute_case() and write_epw() batch artifact registration via store__register_artifacts()", {
+    skip_on_cran()
+    fx <- morpher_test__extracted_store(experiments = c("ssp126", "ssp585"))
+    morpher <- epw_morpher_test__from_recipe(
+        store = fx$store,
+        epw = get_cache_epw(),
+        site_id = "SIN",
+        recipe = suppressWarnings(epw_morph_recipe(
+            "original_morphing_absolute"
+        ))
+    )
+    periods <- epw_morph_periods(`2060s` = 2060L)
+    climate <- morpher$summarise_climate(
+        fx$plan$plan_id,
+        periods,
+        strict = FALSE
+    )
+    baseline <- morpher$summarise_baseline()
+    plan <- morpher$plan(
+        summary_id = unique(climate$summary_id),
+        baseline_id = unique(baseline$baseline_id),
+        strict = FALSE
+    )
+
+    batch_sizes <- integer()
+    orig_bulk <- store__register_artifacts
+    local_mocked_bindings(
+        store__register_artifacts = function(store, specs) {
+            batch_sizes <<- c(batch_sizes, length(specs))
+            orig_bulk(store, specs)
+        },
+        .package = "epwshiftr"
+    )
+
+    results <- morpher$run(plan$morph_id, overwrite = TRUE)
+    expect_identical(nrow(results), 2L)
+    expect_identical(batch_sizes, c(1L, 1L))
+    expect_false(anyNA(results$artifact_id))
+    val_res <- fx$store$validate(results$artifact_id)
+    expect_true(all(val_res$exists))
+    expect_true(all(val_res$checksum_ok))
+    expect_true(all(val_res$size_ok))
+
+    batch_sizes <- integer()
+    outputs <- morpher$write_epw(
+        plan$morph_id,
+        dir = "outputs/bulk-epw",
+        overwrite = TRUE
+    )
+    expect_identical(nrow(outputs), 2L)
+    # All newly written EPWs register in a single bulk manifest call.
+    expect_identical(batch_sizes, 2L)
+    expect_false(anyNA(outputs$artifact_id))
+    expect_identical(length(unique(outputs$artifact_id)), 2L)
+    val_out <- fx$store$validate(outputs$artifact_id)
+    expect_true(all(val_out$exists))
+    expect_true(all(val_out$checksum_ok))
+    expect_true(all(val_out$size_ok))
+
+    # Resuming write_epw() skips all EPWs and performs zero artifact writes.
+    batch_sizes <- integer()
+    resumed <- morpher$write_epw(
+        plan$morph_id,
+        dir = "outputs/bulk-epw",
+        overwrite = FALSE,
+        resume = TRUE
+    )
+    expect_identical(batch_sizes, integer())
+    expect_identical(resumed$output_id, outputs$output_id)
+    expect_identical(resumed$artifact_id, outputs$artifact_id)
+})
+
+test_that("morph_store__parquet_read_chunks() delegates to store_parquet__read_chunks() and morph_store__baseline_rows() filters by stat", {
+    fx <- morpher_test__extracted_store()
+    morpher <- epw_morpher_test__from_recipe(
+        store = fx$store,
+        epw = get_cache_epw(),
+        site_id = "SIN",
+        recipe = suppressWarnings(epw_morph_recipe(
+            "original_morphing_absolute"
+        ))
+    )
+    baseline <- morpher$summarise_baseline()
+    base_id <- unique(baseline$baseline_id)
+    mean_base <- morph_store__baseline_rows(fx$store, base_id, stat = "mean")
+    expect_gt(nrow(mean_base), 0L)
+    expect_identical(unique(mean_base$stat), "mean")
+    expect_identical(
+        nrow(morph_store__baseline_rows(fx$store, base_id, stat = character())),
+        0L
+    )
+
+    delegated <- 0L
+    orig_shared <- store_parquet__read_chunks
+    local_mocked_bindings(
+        store_parquet__read_chunks = function(...) {
+            delegated <<- delegated + 1L
+            orig_shared(...)
+        },
+        .package = "epwshiftr"
+    )
+    ext_rows <- morph_store__extraction_rows(fx$store, fx$plan$plan_id)
+    paths <- vapply(
+        ext_rows$output_path,
+        store_abs_path,
+        character(1L),
+        root = fx$store$path
+    )
+    chunk_dt <- morph_store__parquet_read_chunks(
+        conn = store__conn(fx$store),
+        paths = paths,
+        years = 2060L,
+        filename_col = "__src"
+    )
+    expect_identical(delegated, 1L)
+    expect_gt(nrow(chunk_dt), 0L)
+    expect_true("__src" %in% names(chunk_dt))
+    empty_yr <- morph_store__parquet_read_chunks(
+        conn = store__conn(fx$store),
+        paths = paths,
+        years = integer()
+    )
+    expect_identical(nrow(empty_yr), 0L)
 })
 
 # vim: fdm=marker :

@@ -886,4 +886,270 @@ test_that("all built-in signal and preprocess components satisfy registration an
     }
 })
 
+test_that("unified bias__adjusted_series defaults to daily and constructs sub-daily explicitly", {
+    daily_data <- signal_test__series("tas", 2061L, c(280, 282, 284, 286))
+    daily <- bias__adjusted_series(
+        daily_data,
+        output_role = "model_future",
+        transformation = "test_adjustment"
+    )
+    expect_s7_class(daily, DailyAdjustedSeries)
+    expect_identical(daily@frequency, "day")
+    expect_identical(as.numeric(daily@time_step_seconds), 86400)
+
+    subdaily_data <- adjusted_series_test__subdaily(
+        frequency = "hour",
+        time_step_seconds = 3600
+    )
+    subdaily <- bias__adjusted_series(
+        subdaily_data,
+        frequency = "hour",
+        time_step_seconds = 3600,
+        output_role = "model_future",
+        transformation = "test_adjustment"
+    )
+    expect_s7_class(subdaily, SubdailyAdjustedSeries)
+    expect_identical(subdaily@frequency, "hour")
+    expect_identical(as.numeric(subdaily@time_step_seconds), 3600)
+})
+
+test_that("signal__profile_settings and signal__resolve_method_settings enforce schemas", {
+    base <- list(
+        mode = "additive",
+        window = 5L,
+        scale = 1.5,
+        threshold = NULL,
+        detrend = FALSE,
+        bounds = c(-Inf, Inf),
+        seed = 1L
+    )
+    merged <- signal__profile_settings(
+        base,
+        list(
+            tas = list(),
+            pr = list(
+                mode = "multiplicative",
+                threshold = 0.1,
+                bounds = c(0, Inf)
+            )
+        )
+    )
+    expect_identical(names(merged$tas), names(base))
+    expect_identical(names(merged$pr), names(base))
+    expect_null(merged$tas$threshold)
+    expect_identical(merged$pr$threshold, 0.1)
+
+    schema <- list(
+        mode = list(type = "choice", choices = c("additive", "multiplicative")),
+        window = list(type = "integer", lower = 1L),
+        scale = "positive_number",
+        threshold = list(type = "number", lower = 0, null_ok = TRUE),
+        detrend = "flag",
+        bounds = "bounds",
+        seed = "random_seed"
+    )
+    resolved <- signal__resolve_method_settings(
+        list(pr = merged$pr),
+        schema = schema,
+        method_label = "Test Method",
+        check_fn = function(r) {
+            if (identical(r$mode, "multiplicative") && is.null(r$threshold)) {
+                cli::cli_abort("Threshold required.")
+            }
+            r
+        }
+    )
+    expect_identical(resolved$window, 5L)
+    expect_identical(resolved$seed, 1L)
+
+    bad_mode <- merged$pr
+    bad_mode["threshold"] <- list(NULL)
+    expect_error(
+        signal__resolve_method_settings(
+            list(pr = bad_mode),
+            schema = schema,
+            method_label = "Test Method",
+            check_fn = function(r) {
+                if (
+                    identical(r$mode, "multiplicative") && is.null(r$threshold)
+                ) {
+                    cli::cli_abort("Threshold required.")
+                }
+                r
+            }
+        ),
+        "Threshold required"
+    )
+    expect_error(
+        signal__resolve_method_settings(
+            list(tas = list(x = 1)),
+            schema = list(x = "unknown_type"),
+            method_label = "Test Method"
+        ),
+        "Unsupported setting schema type"
+    )
+})
+
+test_that("signal__prepare_values unifies pass-through, randomization, and zero-censoring", {
+    values <- c(0, 0.05, 0.2, 0.5)
+    series <- list(
+        observed_reference = signal_test__series("pr", 2001L, values),
+        model_historical = signal_test__series("pr", 1991L, values),
+        model_future = signal_test__series("pr", 2061L, values)
+    )
+    pass <- signal__prepare_values(
+        series,
+        list(distribution_model = "continuous", dry_threshold = 0.1),
+        mode = "zero",
+        active_model = "mixed_gamma",
+        threshold_field = "dry_threshold",
+        count_field = "input_dry_values"
+    )
+    expect_null(pass$precipitation)
+    expect_identical(pass$values$model_future, values)
+
+    zeroed <- signal__prepare_values(
+        series,
+        list(distribution_model = "mixed_gamma", dry_threshold = 0.05),
+        mode = "zero",
+        active_model = "mixed_gamma",
+        threshold_field = "dry_threshold",
+        count_field = "input_dry_values",
+        inclusive = TRUE
+    )
+    expect_identical(zeroed$values$model_future, c(0, 0, 0.2, 0.5))
+    expect_identical(
+        zeroed$precipitation$input_dry_values,
+        c(observed_reference = 2L, model_historical = 2L, model_future = 2L)
+    )
+
+    rand_a <- signal__prepare_values(
+        series,
+        list(
+            distribution_model = "precipitation_censored",
+            dry_threshold = 0.1,
+            random_seed = 7L
+        ),
+        mode = "randomize",
+        active_model = "precipitation_censored",
+        threshold_field = "dry_threshold",
+        count_field = "input_censored_values",
+        inclusive = TRUE,
+        key = list(site = "S"),
+        variable = "pr",
+        threshold_first = FALSE
+    )
+    expect_identical(
+        names(rand_a$precipitation),
+        c(
+            "input_censored_values",
+            "random_seed",
+            "effective_seeds",
+            "random_generator",
+            "dry_threshold"
+        )
+    )
+    expect_true(all(
+        rand_a$values$model_future[1:2] > 0 &
+            rand_a$values$model_future[1:2] < 0.1
+    ))
+})
+
+test_that("signal__bias_method_component owns the six-step three-role lifecycle", {
+    settings_fn <- function(settings) {
+        signal__resolve_method_settings(
+            settings,
+            schema = list(
+                mode = list(type = "choice", choices = c("free", "nonneg")),
+                offset = list(type = "number")
+            ),
+            method_label = "Demo Bias"
+        )
+    }
+    profiles <- signal__build_profiles(
+        settings_by_variable = signal__profile_settings(
+            list(mode = "free", offset = 2),
+            list(tas = list(), pr = list(mode = "nonneg", offset = 0))
+        ),
+        published_variables = "tas",
+        references = "https://doi.org/10.0000/demo",
+        method = "demo_bias"
+    )
+    comp <- signal__bias_method_component(
+        name = "demo_bias_daily",
+        label = "Demo Bias",
+        method_id = "demo_bias",
+        method_label = "Demo Bias",
+        transformation = "demo_bias",
+        variables = c("tas", "pr"),
+        profiles = profiles,
+        references = "https://doi.org/10.0000/demo",
+        settings_fn = settings_fn,
+        adjust_fn = function(series, resolved, key, variable) {
+            list(
+                value = series$model_future$value + resolved$offset,
+                diagnostics = list(n = nrow(series$model_future))
+            )
+        },
+        min_value_fn = signal__nonnegative_when(
+            "mode",
+            "nonneg",
+            "Demo Bias nonneg mode requires non-negative values."
+        ),
+        provenance = list(mapping = "demo_shift")
+    )
+    obs <- signal_test__series("tas", 2001L, c(10, 11, 12, 13))
+    hist <- signal_test__series("tas", 1991L, c(9, 10, 11, 12))
+    fut <- signal_test__series("tas", 2061L, c(12, 13, 14, 15))
+    out <- comp@operations$apply_group(
+        list(
+            observed_reference = obs,
+            model_historical = hist,
+            model_future = fut
+        ),
+        list(tas = list(mode = "free", offset = 2)),
+        list(site = "X")
+    )
+    expect_s7_class(out, DailyAdjustedSeries)
+    expect_identical(out@data$value, fut$value + 2)
+    expect_identical(out@provenance$method, "demo_bias")
+    expect_identical(out@provenance$mapping, "demo_shift")
+    expect_identical(out@provenance$diagnostics$n, 4L)
+
+    neg_pr <- signal_test__series("pr", 2061L, c(-1, 1, 2, 3))
+    expect_error(
+        comp@operations$apply_group(
+            list(
+                observed_reference = signal_test__series(
+                    "pr",
+                    2001L,
+                    c(0, 1, 2, 3)
+                ),
+                model_historical = signal_test__series(
+                    "pr",
+                    1991L,
+                    c(0, 1, 2, 3)
+                ),
+                model_future = neg_pr
+            ),
+            list(pr = list(mode = "nonneg", offset = 0)),
+            list(site = "X")
+        ),
+        "nonneg mode requires non-negative values"
+    )
+})
+
+test_that("shared sorted tie counter and circular phase index match exact subsets", {
+    expect_identical(signal__sorted_ties(numeric()), 0L)
+    expect_identical(signal__sorted_ties(5), 0L)
+    expect_identical(signal__sorted_ties(c(1, 2, 2, 3, 3, 3)), 3L)
+
+    idx <- signal__phase_index(c(3, 1, 2, 2), c(0.2, 0.1, 0.9, 0.2), FALSE)
+    expect_identical(idx$values, c(1, 2, 2, 3))
+    grouped <- signal__phase_groups(c(0.2, 0.1, 0.2), FALSE)
+    expect_identical(grouped$groups, list(c(1L, 3L), 2L))
+    mask <- signal__phase_mask(idx, 0.15, 0.06)
+    expect_identical(idx$values[mask], c(1, 2, 3))
+})
+
 # vim: fdm=marker :

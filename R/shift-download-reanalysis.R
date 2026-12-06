@@ -657,145 +657,116 @@ reanalysis_transfer__process_request <- function(e, i, dir, poll_interval) {
     e$current <- i
     row <- e$ledger$requests[[i]]
     target <- file.path(dir, "raw", paste0(row$request_id, ".asset"))
-    if (identical(row$state, "downloaded")) {
-        if (
-            file.exists(target) &&
-                identical(checksum_file(target), row$raw_asset$sha256) &&
-                file.info(target)$size == row$raw_asset$bytes
-        ) {
-            return(TRUE)
-        }
-        e$ledger$requests[[i]]$state <- "failed"
-        e$ledger$requests[[i]]$error <- "cached_asset_changed"
-        reanalysis_transfer__save(e)
-        return(FALSE)
+    existing_job <- if (is.null(row$locator)) {
+        NULL
+    } else {
+        list(
+            dataset_id = row$dataset,
+            request_id = row$locator,
+            monitor_url = paste0(
+                config$url,
+                "/retrieve/v1/jobs/",
+                row$locator
+            )
+        )
     }
-    if (
-        row$state == "ambiguous" ||
-            (is.null(row$locator) &&
-                !row$state %in% c("not_submitted", "failed"))
-    ) {
-        return(FALSE)
-    }
-    pre_job_rejected <- FALSE
-    failure <- tryCatch(
-        {
-            existing_job <- if (is.null(row$locator)) {
+    res <- cds__retrieve_durable(
+        dataset_id = row$dataset,
+        request = row$request,
+        target = target,
+        config = config,
+        state = list(
+            status = row$state,
+            job = existing_job,
+            expected_sha256 = if (is.null(row$raw_asset)) {
                 NULL
             } else {
+                row$raw_asset$sha256
+            },
+            expected_bytes = if (is.null(row$raw_asset)) {
+                NULL
+            } else {
+                row$raw_asset$bytes
+            }
+        ),
+        submit_timeout = settings$wait_timeout,
+        wait_timeout = settings$wait_timeout,
+        result_timeout = settings$wait_timeout,
+        download_timeout = settings$download_timeout,
+        poll_interval = poll_interval,
+        backoff = FALSE,
+        extract_zip = FALSE,
+        part_path = paste0(target, ".part"),
+        max_control_bytes = 1024^2,
+        max_file_bytes = settings$max_file_bytes,
+        remaining_fn = function() reanalysis_transfer__remaining(e),
+        observer_factory = function(phase) {
+            reanalysis_transfer__observer(e, i, phase)
+        },
+        on_corrupt_cache = "fail",
+        on_ambiguous = "return",
+        error_mode = "capture",
+        callbacks = list(
+            on_corrupt = function() {
+                e$ledger$requests[[i]]$state <- "failed"
+                e$ledger$requests[[i]]$error <- "cached_asset_changed"
+                reanalysis_transfer__save(e)
+            },
+            before_submit = function() {
+                if (
+                    e$prior$submissions + e$execution$submissions >=
+                        settings$max_submissions
+                ) {
+                    reanalysis_transfer__abort("submission_budget")
+                }
+                if (!nzchar(config$key)) {
+                    reanalysis_transfer__abort("missing_credentials")
+                }
+                reanalysis_transfer__remaining(e)
+                reanalysis_transfer__budget(e)
+                e$execution$submissions <- e$execution$submissions + 1
+                e$ledger$requests[[i]]$submission_attempted <- TRUE
+                e$ledger$requests[[i]]$state <- "submitting"
+                reanalysis_transfer__save(e)
+            },
+            on_submitted = function(submitted) {
+                prefix <- paste0(config$url, "/retrieve/v1/jobs/")
+                if (
+                    !startsWith(submitted$monitor_url, prefix) ||
+                        !grepl("^[A-Za-z0-9_-]+$", submitted$request_id)
+                ) {
+                    reanalysis_transfer__abort("invalid_locator")
+                }
+                e$ledger$requests[[i]]$locator <- submitted$request_id
+                e$ledger$requests[[i]]$state <- "submitted"
+                reanalysis_transfer__save(e)
                 list(
                     dataset_id = row$dataset,
-                    request_id = row$locator,
-                    monitor_url = paste0(
-                        config$url,
-                        "/retrieve/v1/jobs/",
-                        row$locator
-                    )
+                    request_id = submitted$request_id,
+                    monitor_url = paste0(prefix, submitted$request_id)
                 )
-            }
-            cds__execute_job(
-                dataset_id = row$dataset,
-                request = row$request,
-                target = target,
-                config = config,
-                job = existing_job,
-                submit_timeout = settings$wait_timeout,
-                wait_timeout = settings$wait_timeout,
-                result_timeout = settings$wait_timeout,
-                download_timeout = settings$download_timeout,
-                poll_interval = poll_interval,
-                backoff = FALSE,
-                extract_zip = FALSE,
-                part_path = paste0(target, ".part"),
-                max_control_bytes = 1024^2,
-                max_file_bytes = settings$max_file_bytes,
-                remaining_fn = function() reanalysis_transfer__remaining(e),
-                observer_factory = function(phase) {
-                    reanalysis_transfer__observer(e, i, phase)
-                },
-                hooks = list(
-                    before_submit = function() {
-                        if (
-                            e$prior$submissions + e$execution$submissions >=
-                                settings$max_submissions
-                        ) {
-                            reanalysis_transfer__abort("submission_budget")
-                        }
-                        if (!nzchar(config$key)) {
-                            reanalysis_transfer__abort("missing_credentials")
-                        }
-                        reanalysis_transfer__remaining(e)
-                        reanalysis_transfer__budget(e)
-                        e$execution$submissions <- e$execution$submissions + 1
-                        e$ledger$requests[[i]]$submission_attempted <- TRUE
-                        e$ledger$requests[[i]]$state <- "submitting"
-                        reanalysis_transfer__save(e)
-                    },
-                    on_submitted = function(submitted) {
-                        prefix <- paste0(config$url, "/retrieve/v1/jobs/")
-                        if (
-                            !startsWith(submitted$monitor_url, prefix) ||
-                                !grepl("^[A-Za-z0-9_-]+$", submitted$request_id)
-                        ) {
-                            reanalysis_transfer__abort("invalid_locator")
-                        }
-                        e$ledger$requests[[i]]$locator <- submitted$request_id
-                        e$ledger$requests[[i]]$state <- "submitted"
-                        reanalysis_transfer__save(e)
-                        list(
-                            dataset_id = row$dataset,
-                            request_id = submitted$request_id,
-                            monitor_url = paste0(prefix, submitted$request_id)
-                        )
-                    },
-                    before_download = function(asset) {
-                        e$ledger$requests[[i]]$state <- "downloading"
-                        reanalysis_transfer__save(e)
-                    },
-                    on_downloaded = function(result) {
-                        e$ledger$requests[[i]]$raw_asset <- list(
-                            bytes = result$bytes,
-                            sha256 = result$sha256
-                        )
-                        e$ledger$requests[[i]]$state <- "downloaded"
-                        e$ledger$requests[[i]]$error <- NULL
-                        reanalysis_transfer__save(e)
-                    }
+            },
+            before_download = function(asset) {
+                e$ledger$requests[[i]]$state <- "downloading"
+                reanalysis_transfer__save(e)
+            },
+            on_downloaded = function(result) {
+                e$ledger$requests[[i]]$raw_asset <- list(
+                    bytes = result$bytes,
+                    sha256 = result$sha256
                 )
-            )
-            NULL
-        },
-        error = function(error) {
-            pre_job_rejected <<- cds__is_pre_job_rejection(error)
-            if (inherits(error, "epwshiftr_transfer_error")) {
-                error$code
-            } else if (
-                !is.null(error$code) && nzchar(as.character(error$code))
-            ) {
-                as.character(error$code)
-            } else {
-                "transport_failed"
+                e$ledger$requests[[i]]$state <- "downloaded"
+                e$ledger$requests[[i]]$error <- NULL
+                reanalysis_transfer__save(e)
+            },
+            on_failure = function(info) {
+                e$ledger$requests[[i]]$state <- info$suggested_state
+                e$ledger$requests[[i]]$error <- info$code
+                reanalysis_transfer__save(e)
             }
-        },
-        interrupt = function(error) "interrupted"
+        )
     )
-    if (!is.null(failure)) {
-        state <- if (
-            e$ledger$requests[[i]]$state == "submitting" &&
-                !isTRUE(pre_job_rejected)
-        ) {
-            "ambiguous"
-        } else if (grepl("budget|timeout", failure)) {
-            "budget_exhausted"
-        } else {
-            "failed"
-        }
-        e$ledger$requests[[i]]$state <- state
-        e$ledger$requests[[i]]$error <- failure
-        reanalysis_transfer__save(e)
-        return(FALSE)
-    }
-    TRUE
+    isTRUE(res$ok)
 }
 
 # Validate the per-invocation contract independently of any provider calls.

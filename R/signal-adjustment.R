@@ -646,12 +646,13 @@ bias__variable_metadata <- function(data, frequency) {
 # }}}
 
 # Construct the frequency-aware result type so signal kernels cannot omit its
-# temporal semantics, role, settings, or provenance.
+# temporal semantics, role, settings, or provenance. Defaults target the common
+# daily contract while sub-daily callers pass explicit frequency and timestep.
 # bias__adjusted_series {{{
 bias__adjusted_series <- function(
     data,
-    frequency,
-    time_step_seconds,
+    frequency = "day",
+    time_step_seconds = if (identical(frequency, "day")) 86400 else NULL,
     output_role,
     transformation,
     variable_metadata = NULL,
@@ -744,53 +745,78 @@ bias__subdaily_table <- function(
 }
 # }}}
 
-# Preserve the daily constructor used by all existing signal kernels while
-# routing its metadata through the common adjusted-series class hierarchy.
+# Compatibility wrappers routing daily and sub-daily callers to the single
+# parameterized bias__adjusted_series() constructor.
 # bias__daily_adjusted_series {{{
-bias__daily_adjusted_series <- function(
-    data,
-    output_role,
-    transformation,
-    variable_metadata = NULL,
-    settings = list(),
-    provenance = list()
-) {
+bias__daily_adjusted_series <- function(data, ...) {
     bias__adjusted_series(
-        data = data,
+        data,
         frequency = "day",
         time_step_seconds = 86400,
-        output_role = output_role,
-        transformation = transformation,
-        variable_metadata = variable_metadata,
-        settings = settings,
-        provenance = provenance
+        ...
     )
 }
 # }}}
 
-# Construct a sub-daily adjusted series only when the caller declares its
-# exact frequency and regular timestep explicitly.
 # bias__subdaily_adjusted_series {{{
-bias__subdaily_adjusted_series <- function(
+bias__subdaily_adjusted_series <- bias__adjusted_series
+# }}}
+
+# Validate one sub-daily interpolation group table against the shared calendar
+# lattice contract and return its native CF elapsed seconds.
+# temporal__validate_subdaily_group {{{
+temporal__validate_subdaily_group <- function(
     data,
     frequency,
     time_step_seconds,
-    output_role,
-    transformation,
-    variable_metadata = NULL,
-    settings = list(),
-    provenance = list()
+    label,
+    calendar = data[["cf_calendar"]][[1L]],
+    group_kind = "Interpolation group"
 ) {
-    bias__adjusted_series(
-        data = data,
-        frequency = frequency,
-        time_step_seconds = time_step_seconds,
-        output_role = output_role,
-        transformation = transformation,
-        variable_metadata = variable_metadata,
-        settings = settings,
-        provenance = provenance
+    # The shared validator selects key columns with data-frame semantics, so
+    # normalize internal data.tables before crossing that boundary.
+    error <- bias__subdaily_data_error(
+        as.data.frame(data),
+        frequency,
+        time_step_seconds
     )
+    if (!is.null(error)) {
+        cli::cli_abort("{group_kind} {.val {label}} is invalid: {error}")
+    }
+    temporal__native_seconds(data, calendar)
+}
+# }}}
+
+# Split one role table into independent native-calendar groups, enforce a
+# single source frequency per group, and apply `group_fn` to each slice.
+# temporal__map_role_groups {{{
+temporal__map_role_groups <- function(
+    data,
+    input,
+    context,
+    role,
+    group_kind,
+    group_fn
+) {
+    group_columns <- temporal__group_columns(data, input, context, role)
+    grp <- collapse::GRP(data, group_columns, sort = FALSE)
+    group_indices <- collapse::gsplit(seq_len(nrow(data)), grp)
+    results <- lapply(group_indices, function(idx) {
+        group <- collapse::ss(data, idx, check = FALSE)
+        frequency <- collapse::funique(as.character(group[["frequency"]]))
+        if (length(frequency) != 1L) {
+            cli::cli_abort(
+                "Each {group_kind} must contain one source frequency."
+            )
+        }
+        group_fn(
+            group = group,
+            group_columns = group_columns,
+            frequency = frequency,
+            time_step_seconds = unname(TEMPORAL_SOURCE_STEPS[[frequency]])
+        )
+    })
+    list(group_columns = group_columns, results = results)
 }
 # }}}
 
@@ -1179,30 +1205,425 @@ signal__three_role_component <- function(
 }
 # }}}
 
+# Merge per-variable setting overrides onto a base template while preserving
+# exact key order and explicit NULL entries for every signal profile.
+# signal__profile_settings {{{
+signal__profile_settings <- function(base, overrides_by_variable) {
+    checkmate::assert_list(base, min.len = 1L, names = "unique")
+    checkmate::assert_list(
+        overrides_by_variable,
+        min.len = 1L,
+        names = "unique"
+    )
+    lapply(overrides_by_variable, function(overrides) {
+        out <- base
+        for (nm in names(overrides)) {
+            out[nm] <- list(overrides[[nm]])
+        }
+        out
+    })
+}
+# }}}
+
+# Count duplicate adjacent values in a pre-sorted finite numeric vector.
+# signal__sorted_ties {{{
+signal__sorted_ties <- function(sorted_values) {
+    n <- length(sorted_values)
+    if (n <= 1L) {
+        return(0L)
+    }
+    sum(sorted_values[-1L] == sorted_values[-n])
+}
+# }}}
+
+# Pre-sort one role's values with its annual phases (and optional years) plus
+# unique-phase lookup indices for repeated circular phase-window slicing.
+# signal__phase_index {{{
+signal__phase_index <- function(values, phase, is_full_cycle, years = NULL) {
+    ord <- collapse::radixorder(values)
+    s_val <- values[ord]
+    s_phase <- phase[ord]
+    s_years <- if (is.null(years)) NULL else years[ord]
+    if (is_full_cycle) {
+        return(list(values = s_val, years = s_years, full_cycle = TRUE))
+    }
+    u_phase <- collapse::funique(s_phase)
+    list(
+        values = s_val,
+        years = s_years,
+        u_phase = u_phase,
+        phase_id = collapse::fmatch(s_phase, u_phase),
+        full_cycle = FALSE
+    )
+}
+# }}}
+
+# Group future row indices by unique annual phase (or one group for full-cycle
+# windows) so circular seasonal windows are evaluated once per distinct phase.
+# signal__phase_groups {{{
+signal__phase_groups <- function(future_phase, is_full_cycle) {
+    n <- length(future_phase)
+    if (is_full_cycle) {
+        return(list(
+            groups = list(seq_len(n)),
+            unique_phases = future_phase[[1L]]
+        ))
+    }
+    grp <- collapse::GRP(
+        future_phase,
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    list(
+        groups = collapse::gsplit(seq_len(n), grp, use.g.names = FALSE),
+        unique_phases = grp$groups[[1L]]
+    )
+}
+# }}}
+
+# Return the circular-window boolean mask for a pre-indexed role at one phase.
+# signal__phase_mask {{{
+signal__phase_mask <- function(index, center_phase, half_width_tol) {
+    (daily__phase_distance(index$u_phase, center_phase) <= half_width_tol)[
+        index$phase_id
+    ]
+}
+# }}}
+
+# Validate and normalize a one-variable bias-correction settings record from a
+# declarative field schema plus optional window and cross-field checks.
+# signal__resolve_method_settings {{{
+signal__resolve_method_settings <- function(
+    settings,
+    schema,
+    method_label,
+    future_block_window = FALSE,
+    daily_windows = character(),
+    check_fn = NULL
+) {
+    checkmate::assert_list(schema, min.len = 1L, names = "unique")
+    checkmate::assert_string(method_label, min.chars = 1L)
+    checkmate::assert_flag(future_block_window)
+    checkmate::assert_character(daily_windows, any.missing = FALSE)
+    if (!is.null(check_fn)) {
+        checkmate::assert_function(check_fn)
+    }
+
+    expected <- names(schema)
+    resolved <- signal__resolve_settings(settings, expected, method_label)
+    if (future_block_window) {
+        resolved <- signal__validate_future_block_window(resolved)
+    }
+
+    for (name in expected) {
+        spec <- schema[[name]]
+        if (is.character(spec)) {
+            spec <- list(type = spec)
+        }
+        type <- spec$type
+        if (identical(type, "future_window")) {
+            next
+        }
+        value <- resolved[[name]]
+        var_name <- paste0("resolved$", name)
+        switch(
+            type,
+            choice = checkmate::assert_choice(
+                value,
+                spec$choices,
+                .var.name = var_name
+            ),
+            integer = {
+                resolved[[name]] <- signal__integer_setting(
+                    value,
+                    name,
+                    lower = if (is.null(spec$lower)) -Inf else spec$lower,
+                    upper = if (is.null(spec$upper)) Inf else spec$upper
+                )
+            },
+            positive_number = {
+                resolved[[name]] <- signal__positive_number(
+                    value,
+                    name,
+                    upper = if (is.null(spec$upper)) Inf else spec$upper,
+                    strict_upper = isTRUE(spec$strict_upper),
+                    message = spec$message
+                )
+            },
+            number = checkmate::assert_number(
+                value,
+                lower = if (is.null(spec$lower)) -Inf else spec$lower,
+                upper = if (is.null(spec$upper)) Inf else spec$upper,
+                finite = if (is.null(spec$finite)) TRUE else spec$finite,
+                null.ok = isTRUE(spec$null_ok),
+                .var.name = var_name
+            ),
+            flag = checkmate::assert_flag(value, .var.name = var_name),
+            bounds = signal__ordered_bounds(
+                value,
+                if (is.null(spec$message)) {
+                    sprintf(
+                        "%s bounds must be ordered from lower to upper.",
+                        method_label
+                    )
+                } else {
+                    spec$message
+                },
+                strict = isTRUE(spec$strict)
+            ),
+            random_seed = {
+                resolved[[name]] <- signal__random_seed(value)
+            },
+            cli::cli_abort("Unsupported setting schema type {.val {type}}.")
+        )
+    }
+
+    for (window_field in daily_windows) {
+        daily__window_spec(
+            resolved[[window_field]],
+            resolved$target_year_days
+        )
+    }
+    if (!is.null(check_fn)) {
+        checked <- check_fn(resolved)
+        if (!is.null(checked)) {
+            resolved <- checked
+        }
+    }
+    resolved
+}
+# }}}
+
+# Prepare per-role value vectors for precipitation preprocessing: pass-through
+# when inactive, deterministic sub-threshold randomization (CDF-t SSR or QDM
+# censoring), or zero-point-mass censoring (EDCDF mixed-Gamma).
+# signal__prepare_values {{{
+signal__prepare_values <- function(
+    series,
+    resolved,
+    mode = c("randomize", "zero"),
+    active_model,
+    threshold_field,
+    count_field,
+    inclusive = TRUE,
+    key = NULL,
+    variable = NULL,
+    threshold_first = FALSE
+) {
+    mode <- match.arg(mode)
+    if (!identical(resolved$distribution_model, active_model)) {
+        return(list(
+            values = lapply(series, `[[`, "value"),
+            precipitation = NULL
+        ))
+    }
+    threshold <- resolved[[threshold_field]]
+    if (identical(mode, "zero")) {
+        values <- lapply(series, `[[`, "value")
+        is_dry <- function(value) {
+            if (inclusive) value <= threshold else value < threshold
+        }
+        counts <- vapply(values, function(v) sum(is_dry(v)), integer(1L))
+        values <- lapply(values, function(v) {
+            v[is_dry(v)] <- 0
+            v
+        })
+        precipitation <- stats::setNames(
+            list(threshold, counts),
+            c(threshold_field, count_field)
+        )
+        return(list(values = values, precipitation = precipitation))
+    }
+
+    randomized <- signal__randomize_threshold_values(
+        series,
+        resolved$random_seed,
+        key,
+        variable,
+        threshold,
+        inclusive = inclusive
+    )
+    common <- stats::setNames(
+        list(
+            randomized$counts,
+            resolved$random_seed,
+            randomized$seeds,
+            "park_miller_16807"
+        ),
+        c(count_field, "random_seed", "effective_seeds", "random_generator")
+    )
+    threshold_entry <- stats::setNames(list(threshold), threshold_field)
+    precipitation <- if (threshold_first) {
+        c(threshold_entry, common)
+    } else {
+        c(common, threshold_entry)
+    }
+    list(values = randomized$values, precipitation = precipitation)
+}
+# }}}
+
+# Build a min_value_fn that enforces non-negative inputs whenever one resolved
+# setting equals a declared mode (e.g., multiplicative or precipitation).
+# signal__nonnegative_when {{{
+signal__nonnegative_when <- function(field, value, message) {
+    force(field)
+    force(value)
+    force(message)
+    function(resolved, variable) {
+        if (identical(resolved[[field]], value)) {
+            list(min_value = 0, message = message)
+        } else {
+            list(min_value = -Inf, message = NULL)
+        }
+    }
+}
+# }}}
+
+# Build a complete three-role bias-correction component from one declarative
+# method specification, owning the six-step group lifecycle (settings
+# resolution, variable extraction, input validation, kernel invocation,
+# output assignment, and provenance/AdjustedWeatherSeries assembly).
+# signal__bias_method_component {{{
+signal__bias_method_component <- function(
+    name,
+    label,
+    method_id,
+    method_label,
+    transformation,
+    variables,
+    profiles,
+    references,
+    settings_fn,
+    adjust_fn,
+    output_role = "model_future",
+    frequency = "day",
+    time_step_seconds = 86400,
+    require_frequencies = frequency,
+    stochastic = FALSE,
+    input_kinds = if (identical(frequency, "day")) {
+        "calendar_indexed_daily_series"
+    } else {
+        "calendar_indexed_subdaily_series"
+    },
+    output_kinds = if (identical(frequency, "day")) {
+        "daily_adjusted_series"
+    } else {
+        "subdaily_adjusted_series"
+    },
+    temporal_message = NULL,
+    min_value_fn = NULL,
+    allow_missing_fn = NULL,
+    variable_metadata_fn = NULL,
+    provenance = list(),
+    provenance_fn = NULL,
+    metadata = list()
+) {
+    checkmate::assert_string(method_id, min.chars = 1L)
+    checkmate::assert_string(transformation, min.chars = 1L)
+    checkmate::assert_function(settings_fn)
+    checkmate::assert_function(adjust_fn)
+
+    apply_group <- function(inputs, settings, key) {
+        resolved <- settings_fn(settings)
+        variable <- names(settings)[[1L]]
+        min_spec <- if (is.function(min_value_fn)) {
+            min_value_fn(resolved, variable)
+        } else {
+            list(min_value = -Inf, message = NULL)
+        }
+        allow_missing <- if (is.function(allow_missing_fn)) {
+            isTRUE(allow_missing_fn(resolved))
+        } else {
+            FALSE
+        }
+        series <- signal__validate_three_role_inputs(
+            inputs,
+            variable = variable,
+            method = method_label,
+            frequency = frequency,
+            time_step_seconds = time_step_seconds,
+            allow_missing = allow_missing,
+            min_value = min_spec$min_value,
+            min_value_message = min_spec$message
+        )
+        mapped <- adjust_fn(series, resolved, key, variable)
+        backbone <- series[[output_role]]
+        backbone[["value"]] <- mapped$value
+
+        variable_metadata <- if (is.function(variable_metadata_fn)) {
+            variable_metadata_fn(backbone, variable, resolved)
+        } else {
+            NULL
+        }
+        extra_provenance <- if (is.function(provenance_fn)) {
+            provenance_fn(resolved, key, variable, mapped)
+        } else {
+            list()
+        }
+        full_provenance <- c(
+            list(method = method_id),
+            provenance,
+            list(
+                references = references,
+                group_key = key,
+                output_backbone = output_role
+            ),
+            extra_provenance
+        )
+        if (!"diagnostics" %in% names(full_provenance)) {
+            full_provenance$diagnostics <- mapped$diagnostics
+        }
+
+        bias__adjusted_series(
+            backbone,
+            frequency = frequency,
+            time_step_seconds = time_step_seconds,
+            output_role = output_role,
+            transformation = transformation,
+            variable_metadata = variable_metadata,
+            settings = resolved,
+            provenance = full_provenance
+        )
+    }
+
+    signal__three_role_component(
+        name = name,
+        label = label,
+        variables = variables,
+        profiles = profiles,
+        apply_group = apply_group,
+        validate_options = settings_fn,
+        method_label = method_label,
+        output_role = output_role,
+        frequency = frequency,
+        time_step_seconds = time_step_seconds,
+        require_frequencies = require_frequencies,
+        stochastic = stochastic,
+        input_kinds = input_kinds,
+        output_kinds = output_kinds,
+        temporal_message = temporal_message,
+        metadata = metadata
+    )
+}
+# }}}
+
 # Resolve the monthly mean-change settings shared by Linear Scaling and Delta
 # Change while keeping method names in user-facing diagnostics.
 # bias__mean_change_settings {{{
 bias__mean_change_settings <- function(settings, method) {
-    expected <- c(
-        "transformation",
-        "bounds",
-        "zero_tolerance"
+    signal__resolve_method_settings(
+        settings,
+        schema = list(
+            transformation = list(
+                type = "choice",
+                choices = c("additive", "multiplicative")
+            ),
+            bounds = "bounds",
+            zero_tolerance = list(type = "number", lower = 0)
+        ),
+        method_label = method
     )
-    resolved <- signal__resolve_settings(settings, expected, method)
-    checkmate::assert_choice(
-        resolved$transformation,
-        c("additive", "multiplicative")
-    )
-    signal__ordered_bounds(
-        resolved$bounds,
-        sprintf("%s bounds must be ordered from lower to upper.", method)
-    )
-    checkmate::assert_number(
-        resolved$zero_tolerance,
-        lower = 0,
-        finite = TRUE
-    )
-    resolved
 }
 # }}}
 
@@ -1354,7 +1775,7 @@ bias__mean_change_apply_group <- function(
     provenance[[provenance_key]] <- monthly
     provenance$clipped_values <- bounded_result$clipped
 
-    bias__daily_adjusted_series(
+    bias__adjusted_series(
         backbone,
         output_role = output_role,
         transformation = resolved$transformation,

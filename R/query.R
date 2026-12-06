@@ -1159,7 +1159,11 @@ EsgQuery <- R6::R6Class(
             }
 
             url <- query__build(private$index_node_url, params)
-            res <- cache__read_json(url, simplifyVector = FALSE)
+            res <- query__read_json(
+                url,
+                simplifyVector = FALSE,
+                transport = private$transport
+            )
 
             if (!facets) {
                 return(res$response$numFound)
@@ -1285,7 +1289,10 @@ EsgQuery <- R6::R6Class(
                     collect_args$progress <- TRUE
                     collect_args$progress_label <- progress_label
                 }
-                result <- do.call(query__collect, collect_args)
+                result <- query__run_collect(
+                    collect_args,
+                    transport = private$transport
+                )
 
                 # replace docs in the last response
                 result$response$response$docs <- result$docs
@@ -1296,13 +1303,15 @@ EsgQuery <- R6::R6Class(
                 }
 
                 # create new results
-                query_result__new(
+                out <- query_result__new(
                     EsgResultDataset,
                     private$index_node_url,
                     result_params,
                     result$response,
                     context = result$context
                 )
+                query_result__set_transport(out, private$transport)
+                out
             }
 
             if (identical(type, "Dataset")) {
@@ -1482,6 +1491,7 @@ EsgQuery <- R6::R6Class(
 
     private = list(
         progress_callback = NULL,
+        transport = NULL,
         index_node_url = NULL,
 
         parameter = NULL,
@@ -1664,7 +1674,14 @@ EsgQuery <- R6::R6Class(
                 ),
                 "Failed to retrieve {type} listing for index node {.var {private$index_node_url}}."
             ))
-            with_timeout(300, cache__read_json(url, simplifyVector = FALSE))
+            with_timeout(
+                300,
+                query__read_json(
+                    url,
+                    simplifyVector = FALSE,
+                    transport = private$transport
+                )
+            )
         }
         # }}}
     )
@@ -1744,10 +1761,19 @@ query__free_text <- function(query) {
 # query__glob_value {{{
 query__glob_value <- function(value) {
     value <- as.character(value)
-    ifelse(
+    if (!length(value)) {
+        return(character())
+    }
+    quoted <- vapply(
+        value,
+        query_param__quote_bound,
+        character(1L),
+        USE.NAMES = FALSE
+    )
+    data.table::fifelse(
         grepl("*", value, fixed = TRUE),
         value,
-        query_param__quote_bound(value)
+        quoted
     )
 }
 # }}}
@@ -2097,9 +2123,18 @@ query__collect_params <- function(
 # Attach all attempted page URLs when a collection must restart with fewer IDs.
 # The caller receives no partial docs from a failed pagination attempt.
 # query__read_page {{{
-query__read_page <- function(url, query_urls, progress_callback = NULL) {
+query__read_page <- function(
+    url,
+    query_urls,
+    progress_callback = NULL,
+    transport = NULL
+) {
     tryCatch(
-        cache__read_json(url, progress_callback = progress_callback),
+        query__read_json(
+            url,
+            progress_callback = progress_callback,
+            transport = transport
+        ),
         epwshiftr_query_uri_too_long = function(error) {
             error$query_urls <- query_urls
             stop(error)
@@ -2120,7 +2155,8 @@ query__collect <- function(
     dict_check = FALSE,
     progress = FALSE,
     progress_label = NULL,
-    progress_callback = NULL
+    progress_callback = NULL,
+    transport = NULL
 ) {
     checkmate::assert_flag(all)
     checkmate::assert_flag(constraints)
@@ -2183,7 +2219,12 @@ query__collect <- function(
 
     url <- query__build(index_node, store)
     query_urls <- c(query_urls, url)
-    response <- query__read_page(url, query_urls, progress_callback)
+    response <- query__read_page(
+        url,
+        query_urls,
+        progress_callback,
+        transport = transport
+    )
     docs <- response$response$docs
     doc_pages <- list(docs)
 
@@ -2217,7 +2258,8 @@ query__collect <- function(
                 response <- query__read_page(
                     url,
                     query_urls,
-                    progress_callback
+                    progress_callback,
+                    transport = transport
                 )
                 page_docs <- response$response$docs
                 page_n <- query__collect_nrow(page_docs)
@@ -2439,6 +2481,121 @@ query__set_progress_callback <- function(query, callback) {
     private <- query__private(query)
     private$progress_callback <- callback
     invisible(callback)
+}
+# }}}
+
+# Build a validated optional transport adapter bundle for ESGF query/result I/O.
+# query__transport {{{
+query__transport <- function(
+    read_json = NULL,
+    collect = NULL,
+    reach_nodes = NULL,
+    reach_service_urls = NULL,
+    reach_urls = NULL,
+    latency_url = NULL
+) {
+    hooks <- list(
+        read_json = read_json,
+        collect = collect,
+        reach_nodes = reach_nodes,
+        reach_service_urls = reach_service_urls,
+        reach_urls = reach_urls,
+        latency_url = latency_url
+    )
+    for (name in names(hooks)) {
+        checkmate::assert_function(
+            hooks[[name]],
+            null.ok = TRUE,
+            .var.name = name
+        )
+    }
+    if (all(vapply(hooks, is.null, logical(1L)))) {
+        return(NULL)
+    }
+    structure(hooks, class = "epwshiftr_query_transport")
+}
+# }}}
+
+# Normalize an optional transport adapter object or list.
+# query__resolve_transport {{{
+query__resolve_transport <- function(transport = NULL) {
+    if (is.null(transport)) {
+        return(NULL)
+    }
+    if (inherits(transport, "epwshiftr_query_transport")) {
+        return(transport)
+    }
+    checkmate::assert_list(transport, names = "named")
+    allowed <- c(
+        "read_json",
+        "collect",
+        "reach_nodes",
+        "reach_service_urls",
+        "reach_urls",
+        "latency_url"
+    )
+    unknown <- setdiff(names(transport), allowed)
+    if (length(unknown)) {
+        stop(
+            sprintf(
+                "Unknown transport adapter hook(s): %s.",
+                paste(unknown, collapse = ", ")
+            ),
+            call. = FALSE
+        )
+    }
+    do.call(query__transport, transport)
+}
+# }}}
+
+# Attach an optional transport adapter bundle to an EsgQuery or EsgResult object.
+# query__with_transport {{{
+query__with_transport <- function(object, transport = NULL, ...) {
+    dots <- list(...)
+    if (!is.null(transport) && length(dots)) {
+        stop(
+            "Provide either `transport` or named hook arguments in `...`, not both.",
+            call. = FALSE
+        )
+    }
+    resolved <- if (length(dots)) {
+        query__resolve_transport(dots)
+    } else {
+        query__resolve_transport(transport)
+    }
+    if (inherits(object, "EsgQuery")) {
+        private <- query__private(object)
+        private$transport <- resolved
+        return(invisible(object))
+    }
+    if (inherits(object, "EsgResult")) {
+        query_result__set_transport(object, resolved)
+        return(invisible(object))
+    }
+    stop("`object` must be an EsgQuery or EsgResult object.", call. = FALSE)
+}
+# }}}
+
+# Dispatch JSON reads through an injected transport hook or cache__read_json().
+# query__read_json {{{
+query__read_json <- function(url, ..., transport = NULL) {
+    if (!is.null(transport) && !is.null(transport$read_json)) {
+        return(transport$read_json(url, ...))
+    }
+    cache__read_json(url, ...)
+}
+# }}}
+
+# Dispatch collection through an injected transport hook or query__collect().
+# query__run_collect {{{
+query__run_collect <- function(args, transport = NULL) {
+    if (!is.null(transport) && !is.null(transport$collect)) {
+        return(do.call(transport$collect, args))
+    }
+    if (!is.null(transport)) {
+        args$transport <- transport
+    }
+    do.call(query__collect, args)
 }
 # }}}
 

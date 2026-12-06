@@ -253,7 +253,7 @@ reanalysis_read__field <- function(path, request) {
     ) {
         cli::cli_abort("Only the deterministic ERA5 member is supported.")
     }
-    field <- era_epw__read_field(
+    field <- era__read_field(
         nc,
         request$variable_id,
         shift_site("read", lat = request$latitude, lon = request$longitude)

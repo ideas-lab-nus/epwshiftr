@@ -12,39 +12,30 @@ EDCDF_REFERENCES <- c(
 # package profiles retain those variables but label daily pooling as adapted.
 EDCDF_LI_VARIABLES <- c("pr", "tas")
 
-# Construct one tunable settings record for the Li distribution families and
-# the package-selected native-calendar daily adaptation. Fixed mapping and
-# fitting conventions remain in component metadata and output provenance.
-# edcdf__default_settings {{{
-edcdf__default_settings <- function(
-    bounds,
-    distribution_model = c("beta_four_parameter", "mixed_gamma")
-) {
-    distribution_model <- match.arg(distribution_model)
-    list(
-        distribution_model = distribution_model,
-        range_extension_sd = 0.5,
-        cdf_epsilon = 1e-10,
-        min_samples = 10L,
-        min_positive_samples = 2L,
-        dry_threshold = 0,
-        bounds = bounds,
-        fit_tolerance = 1e-10,
-        fit_max_iterations = 1000L
-    )
-}
-# }}}
-
 # Build conservative daily profiles: the method-variable pairs are published
 # at monthly frequency, while daily calendar-month pooling is a package
 # adaptation and therefore remains visibly experimental.
 # edcdf__profiles {{{
 edcdf__profiles <- function() {
-    settings <- list(
-        pr = edcdf__default_settings(c(0, Inf), "mixed_gamma"),
-        tas = edcdf__default_settings(
-            c(-Inf, Inf),
-            "beta_four_parameter"
+    base <- list(
+        distribution_model = "beta_four_parameter",
+        range_extension_sd = 0.5,
+        cdf_epsilon = 1e-10,
+        min_samples = 10L,
+        min_positive_samples = 2L,
+        dry_threshold = 0,
+        bounds = c(-Inf, Inf),
+        fit_tolerance = 1e-10,
+        fit_max_iterations = 1000L
+    )
+    settings <- signal__profile_settings(
+        base,
+        list(
+            pr = list(
+                distribution_model = "mixed_gamma",
+                bounds = c(0, Inf)
+            ),
+            tas = list()
         )
     )
     signal__build_profiles(
@@ -68,77 +59,42 @@ edcdf__profiles <- function() {
 # Validate all tunable numerical settings at the method boundary.
 # edcdf__settings {{{
 edcdf__settings <- function(settings) {
-    expected <- c(
-        "distribution_model",
-        "range_extension_sd",
-        "cdf_epsilon",
-        "min_samples",
-        "min_positive_samples",
-        "dry_threshold",
-        "bounds",
-        "fit_tolerance",
-        "fit_max_iterations"
-    )
-    resolved <- signal__resolve_settings(
+    signal__resolve_method_settings(
         settings,
-        expected,
-        "Equidistant CDF Matching"
+        schema = list(
+            distribution_model = list(
+                type = "choice",
+                choices = c("beta_four_parameter", "mixed_gamma")
+            ),
+            range_extension_sd = "positive_number",
+            cdf_epsilon = list(
+                type = "positive_number",
+                upper = 0.5,
+                strict_upper = TRUE
+            ),
+            min_samples = list(type = "integer", lower = 2L),
+            min_positive_samples = list(type = "integer", lower = 2L),
+            dry_threshold = list(type = "number", lower = 0),
+            bounds = list(
+                type = "bounds",
+                message = "Equidistant CDF Matching bounds must be ordered."
+            ),
+            fit_tolerance = "positive_number",
+            fit_max_iterations = list(type = "integer", lower = 1L)
+        ),
+        method_label = "Equidistant CDF Matching",
+        check_fn = function(resolved) {
+            if (
+                identical(resolved$distribution_model, "beta_four_parameter") &&
+                    resolved$dry_threshold != 0
+            ) {
+                cli::cli_abort(
+                    "Temperature Equidistant CDF Matching requires `dry_threshold = 0`."
+                )
+            }
+            resolved
+        }
     )
-    checkmate::assert_choice(
-        resolved$distribution_model,
-        c("beta_four_parameter", "mixed_gamma")
-    )
-    resolved$range_extension_sd <- signal__positive_number(
-        resolved$range_extension_sd,
-        "range_extension_sd"
-    )
-    resolved$cdf_epsilon <- signal__positive_number(
-        resolved$cdf_epsilon,
-        "cdf_epsilon",
-        upper = 0.5,
-        strict_upper = TRUE
-    )
-    resolved$min_samples <- signal__integer_setting(
-        resolved$min_samples,
-        "min_samples",
-        lower = 2L
-    )
-    resolved$min_positive_samples <- signal__integer_setting(
-        resolved$min_positive_samples,
-        "min_positive_samples",
-        lower = 2L
-    )
-    checkmate::assert_number(
-        resolved$dry_threshold,
-        lower = 0,
-        finite = TRUE
-    )
-    signal__ordered_bounds(
-        resolved$bounds,
-        "Equidistant CDF Matching bounds must be ordered."
-    )
-    resolved$fit_tolerance <- signal__positive_number(
-        resolved$fit_tolerance,
-        "fit_tolerance"
-    )
-    resolved$fit_max_iterations <- signal__integer_setting(
-        resolved$fit_max_iterations,
-        "fit_max_iterations",
-        lower = 1L
-    )
-    if (
-        identical(
-            resolved$distribution_model,
-            "beta_four_parameter"
-        ) &&
-            resolved$dry_threshold != 0
-    ) {
-        cli::cli_abort(
-            "Temperature Equidistant CDF Matching requires `dry_threshold = 0`."
-        )
-    }
-
-    resolved
 }
 # }}}
 
@@ -470,33 +426,6 @@ edcdf__quantile <- function(fit, probability) {
 }
 # }}}
 
-# Replace values at or below the declared dry threshold with the point-mass
-# value before fitting, recording role-specific occurrence counts.
-# edcdf__prepared_values {{{
-edcdf__prepared_values <- function(series, resolved) {
-    values <- lapply(series, function(data) data[["value"]])
-    if (!identical(resolved$distribution_model, "mixed_gamma")) {
-        return(list(values = values, precipitation = NULL))
-    }
-    dry_counts <- vapply(
-        values,
-        function(value) sum(value <= resolved$dry_threshold),
-        integer(1L)
-    )
-    values <- lapply(values, function(value) {
-        value[value <= resolved$dry_threshold] <- 0
-        value
-    })
-    list(
-        values = values,
-        precipitation = list(
-            dry_threshold = resolved$dry_threshold,
-            input_dry_values = dry_counts
-        )
-    )
-}
-# }}}
-
 # Apply the Li additive equation
 # x_adjusted = x_future + Q_observed(p) - Q_historical(p),
 # where p is the fitted future-model probability.
@@ -576,8 +505,21 @@ edcdf__month_record <- function(
 # Fit and apply one distribution triplet per native calendar month. This is an
 # explicit daily adaptation of the publication's separate monthly fields.
 # edcdf__adjust_values {{{
-edcdf__adjust_values <- function(series, resolved) {
-    prepared <- edcdf__prepared_values(series, resolved)
+edcdf__adjust_values <- function(
+    series,
+    resolved,
+    key = NULL,
+    variable = NULL
+) {
+    prepared <- signal__prepare_values(
+        series = series,
+        resolved = resolved,
+        mode = "zero",
+        active_model = "mixed_gamma",
+        threshold_field = "dry_threshold",
+        count_field = "input_dry_values",
+        inclusive = TRUE
+    )
     observed <- series$observed_reference
     historical <- series$model_historical
     future <- series$model_future
@@ -654,86 +596,54 @@ edcdf__adjust_values <- function(series, resolved) {
 }
 # }}}
 
-# Execute one univariate Equidistant CDF Matching group and return the common
-# future-backbone DailyAdjustedSeries contract.
-# edcdf__apply_group {{{
-edcdf__apply_group <- function(inputs, settings, key) {
-    resolved <- edcdf__settings(settings)
-    variable <- names(settings)[[1L]]
-    is_mixed_gamma <- identical(
-        resolved$distribution_model,
-        "mixed_gamma"
-    )
-    series <- signal__validate_three_role_inputs(
-        inputs,
-        variable = variable,
-        method = "Equidistant CDF Matching",
-        min_value = if (is_mixed_gamma) 0 else -Inf,
-        min_value_message = if (is_mixed_gamma) {
-            "Mixed-Gamma Equidistant CDF Matching requires non-negative input values."
-        } else {
-            NULL
-        }
-    )
-    mapped <- edcdf__adjust_values(series, resolved)
-    future <- series$model_future
-    future[["value"]] <- mapped$value
-
-    bias__daily_adjusted_series(
-        future,
-        output_role = "model_future",
-        transformation = "equidistant_cdf_matching",
-        settings = resolved,
-        provenance = list(
-            method = "equidistant_cdf_matching",
-            mapping = "additive_equidistant",
-            references = EDCDF_REFERENCES,
-            group_key = key,
-            output_backbone = "model_future",
-            published_frequency = "mon",
-            adapted_frequency = "day",
-            frequency_source = "epwshiftr_daily_adaptation",
-            seasonal_grouping = "native_calendar_month",
-            projection_grouping = "complete_requested_period",
-            beta_fit_method = "maximum_likelihood_fixed_range",
-            gamma_fit_method = "maximum_likelihood_zero_location",
-            negative_precipitation_policy = "clip_zero",
-            equation_equivalence = "absolute_quantile_delta_mapping",
-            diagnostics = mapped$diagnostics
-        )
-    )
-}
-# }}}
-
 # Construct the package-native daily signal with only the Li temperature and
 # precipitation variable alternatives.
 # edcdf__component {{{
 edcdf__component <- function() {
-    signal__three_role_component(
+    shared <- list(
+        mapping = "additive_equidistant",
+        published_frequency = "mon",
+        adapted_frequency = "day",
+        projection_grouping = "complete_requested_period",
+        beta_fit_method = "maximum_likelihood_fixed_range",
+        gamma_fit_method = "maximum_likelihood_zero_location",
+        negative_precipitation_policy = "clip_zero",
+        equation_equivalence = "absolute_quantile_delta_mapping"
+    )
+    signal__bias_method_component(
         name = "equidistant_cdf_matching_daily",
         label = "Daily Equidistant CDF Matching",
+        method_id = "equidistant_cdf_matching",
+        method_label = "Equidistant CDF Matching",
+        transformation = "equidistant_cdf_matching",
         variables = EDCDF_LI_VARIABLES,
         profiles = edcdf__profiles(),
-        apply_group = edcdf__apply_group,
-        validate_options = edcdf__settings,
-        method_label = "Equidistant CDF Matching",
-        output_role = "model_future",
+        references = EDCDF_REFERENCES,
+        settings_fn = edcdf__settings,
+        adjust_fn = edcdf__adjust_values,
         stochastic = FALSE,
-        metadata = list(
-            method_family = "parametric_quantile_mapping",
-            mapping = "additive_equidistant",
-            published_frequency = "mon",
-            adapted_frequency = "day",
-            daily_adaptation = "native_calendar_month_pooling",
-            seasonal_grouping = "calendar_month",
-            projection_grouping = "complete_requested_period",
-            beta_fit_method = "maximum_likelihood_fixed_range",
-            gamma_fit_method = "maximum_likelihood_zero_location",
-            negative_precipitation_policy = "clip_zero",
-            equation_equivalence = "absolute_quantile_delta_mapping",
-            distributions = list(
-                tas = "beta_four_parameter",
-                pr = "mixed_gamma"
+        min_value_fn = signal__nonnegative_when(
+            "distribution_model",
+            "mixed_gamma",
+            "Mixed-Gamma Equidistant CDF Matching requires non-negative input values."
+        ),
+        provenance = c(
+            shared,
+            list(
+                frequency_source = "epwshiftr_daily_adaptation",
+                seasonal_grouping = "native_calendar_month"
+            )
+        ),
+        metadata = c(
+            list(method_family = "parametric_quantile_mapping"),
+            shared,
+            list(
+                daily_adaptation = "native_calendar_month_pooling",
+                seasonal_grouping = "calendar_month",
+                distributions = list(
+                    tas = "beta_four_parameter",
+                    pr = "mixed_gamma"
+                )
             )
         )
     )

@@ -607,8 +607,8 @@ opendap__save_demands <- function(conn, demands, dest, transaction = TRUE) {
 
 # Read normalized previously required interval observations from checked local
 # metadata only. Weather Parquet payloads need not be read for this comparison.
-# opendap__saved_bounds {{{
-opendap__saved_bounds <- function(blocks) {
+# subset_store__saved_bounds {{{
+subset_store__saved_bounds <- function(blocks) {
     if (!nrow(blocks)) {
         return(NULL)
     }
@@ -719,7 +719,8 @@ opendap__register_candidates <- function(conn, candidates) {
 # }}}
 
 # Initialize subset schema on an open Store and adopt any verified pending
-# block publication receipts left behind by an interrupted owner.
+# block publication receipts left behind by an interrupted owner in one
+# atomic transaction.
 # opendap__adopt_pending {{{
 opendap__adopt_pending <- function(store, dest = store$path) {
     dir.create(
@@ -735,6 +736,14 @@ opendap__adopt_pending <- function(store, dest = store$path) {
         pattern = "^pending-.*[.]rds$",
         full.names = TRUE
     )
+    if (!length(pending)) {
+        return(conn)
+    }
+
+    n_pending <- length(pending)
+    valid_paths <- character(n_pending)
+    valid_rows <- vector("list", n_pending)
+    n_valid <- 0L
     for (path in pending) {
         if (!store__extract_cache_available(path)) {
             next
@@ -743,36 +752,159 @@ opendap__adopt_pending <- function(store, dest = store$path) {
         if (!opendap__block_valid(row)) {
             next
         }
-        prior <- ddb_query(
-            conn,
-            sprintf(
-                "SELECT contract FROM subset_blocks WHERE source_key = %s",
-                ddb_literal(conn, row$source_key)
-            )
+        n_valid <- n_valid + 1L
+        valid_paths[[n_valid]] <- path
+        valid_rows[[n_valid]] <- row
+    }
+    if (!n_valid) {
+        return(conn)
+    }
+    valid_paths <- valid_paths[seq_len(n_valid)]
+    rows_dt <- data.table::rbindlist(
+        valid_rows[seq_len(n_valid)],
+        use.names = TRUE,
+        fill = TRUE
+    )
+
+    # Verify native contract consistency across all pending receipts and
+    # existing committed blocks in one batched lookup before mutating.
+    g_sk <- collapse::GRP(rows_dt$source_key, sort = FALSE)
+    if (
+        any(
+            collapse::fndistinct(
+                rows_dt$contract,
+                g = g_sk,
+                use.g.names = FALSE
+            ) >
+                1L
         )
-        if (nrow(prior) && any(prior$contract != row$contract)) {
+    ) {
+        stop(
+            "Pending Replica publication conflicts with native identity.",
+            call. = FALSE
+        )
+    }
+    source_keys <- g_sk$groups[[1L]]
+    prior_blocks <- store_catalog__read_in(
+        conn,
+        "subset_blocks",
+        "source_key",
+        source_keys
+    )
+    if (nrow(prior_blocks)) {
+        first_contracts <- rows_dt$contract[g_sk$group.starts]
+        p_pos <- collapse::fmatch(prior_blocks$source_key, source_keys)
+        if (any(prior_blocks$contract != first_contracts[p_pos])) {
             stop(
                 "Pending Replica publication conflicts with native identity.",
                 call. = FALSE
             )
         }
-        # A refreshed block can retain its native ID while publishing a new
-        # target descriptor. Adopt its complete receipt in one transaction,
-        # including replacement of an older reference to that same block ID.
-        store_catalog__with_tx(conn, {
-            store_catalog__delete_in(
-                conn,
-                "subset_blocks",
-                "block_id",
-                row$block_id
-            )
-            ddb_append_table(conn, "subset_blocks", row)
-            info <- readRDS(row$metadata_path)
-            opendap__save_membership(conn, row$source_key, info$neighborhoods)
-            opendap__save_demands(conn, info$demands, dest, transaction = FALSE)
-        })
-        unlink(c(path, paste0(path, ".json")))
     }
+
+    # Read each unique verified metadata receipt once and assemble batched
+    # membership and demand updates before opening the single transaction.
+    unique_meta_paths <- collapse::funique(rows_dt$metadata_path, sort = FALSE)
+    meta_by_path <- lapply(unique_meta_paths, readRDS)
+    meta_pos <- collapse::fmatch(rows_dt$metadata_path, unique_meta_paths)
+
+    mem_cols <- c(
+        "target_lon",
+        "target_lat",
+        "ind_lat",
+        "ind_lon",
+        "grid_lat",
+        "grid_lon",
+        "role"
+    )
+    mem_parts <- vector("list", n_valid)
+    demand_parts <- vector("list", n_valid)
+    n_mem <- 0L
+    n_dem <- 0L
+    for (i in seq_len(n_valid)) {
+        info <- meta_by_path[[meta_pos[[i]]]]
+        if (!is.null(info$neighborhoods) && nrow(info$neighborhoods)) {
+            nb <- data.table::as.data.table(data.table::copy(
+                collapse::ss(info$neighborhoods, j = mem_cols, check = FALSE)
+            ))
+            data.table::set(
+                nb,
+                j = "source_key",
+                value = rows_dt$source_key[[i]]
+            )
+            data.table::setcolorder(nb, c("source_key", mem_cols))
+            n_mem <- n_mem + 1L
+            mem_parts[[n_mem]] <- nb
+        }
+        if (!is.null(info$demands) && nrow(info$demands)) {
+            n_dem <- n_dem + 1L
+            demand_parts[[n_dem]] <- data.table::as.data.table(info$demands)
+        }
+    }
+    all_membership <- if (n_mem) {
+        unique(data.table::rbindlist(
+            mem_parts[seq_len(n_mem)],
+            use.names = TRUE
+        ))
+    } else {
+        NULL
+    }
+    all_demands <- if (n_dem) {
+        unique(
+            data.table::rbindlist(
+                demand_parts[seq_len(n_dem)],
+                use.names = TRUE,
+                fill = TRUE
+            ),
+            by = "demand_id",
+            fromLast = TRUE
+        )
+    } else {
+        NULL
+    }
+    blocks_to_write <- unique(rows_dt, by = "block_id", fromLast = TRUE)
+
+    # A refreshed block can retain its native ID while publishing a new
+    # target descriptor. Adopt all verified receipts in one transaction,
+    # including replacement of older references to refreshed block IDs.
+    store_catalog__with_tx(conn, {
+        store_catalog__delete_in(
+            conn,
+            "subset_blocks",
+            "block_id",
+            blocks_to_write$block_id
+        )
+        ddb_append_table(
+            conn,
+            "subset_blocks",
+            as.data.frame(blocks_to_write)
+        )
+        if (!is.null(all_membership) && nrow(all_membership)) {
+            existing_mem <- store_catalog__read_in(
+                conn,
+                "subset_neighborhoods",
+                "source_key",
+                collapse::funique(all_membership$source_key, sort = FALSE)
+            )
+            mem_additions <- data.table::fsetdiff(all_membership, existing_mem)
+            if (nrow(mem_additions)) {
+                ddb_append_table(
+                    conn,
+                    "subset_neighborhoods",
+                    as.data.frame(mem_additions)
+                )
+            }
+        }
+        if (!is.null(all_demands) && nrow(all_demands)) {
+            opendap__save_demands(
+                conn,
+                all_demands,
+                dest,
+                transaction = FALSE
+            )
+        }
+    })
+    unlink(c(valid_paths, paste0(valid_paths, ".json")))
     conn
 }
 # }}}
@@ -825,7 +957,7 @@ opendap__saved_identity <- function(conn, source_key) {
     )
     list(
         contract = if (length(contracts)) contracts[[1L]] else NULL,
-        bounds = opendap__saved_bounds(metadata[checked])
+        bounds = subset_store__saved_bounds(metadata[checked])
     )
 }
 # }}}
@@ -886,6 +1018,138 @@ opendap__block_artifact_path <- function(dest, block_id, sha256, extension) {
 }
 # }}}
 
+# Incremental append-through ledger for client-scoped OPeNDAP attempt history.
+# Performs one SQL-pushed-down initial load filtered to the active client,
+# ranking/cooldown window, and optional source_key/data_node scope, then durably
+# appends new observations to DuckDB while buffering them in memory for lazy
+# merging on history().
+# subset_store__attempt_ledger {{{
+subset_store__attempt_ledger <- function(
+    conn,
+    client,
+    source_keys = NULL,
+    window_start = as.double(Sys.time()) -
+        DATA_NODE_TELEMETRY_DEFAULTS$opendap_window_seconds,
+    data_nodes = NULL
+) {
+    conn <- store_catalog__resolve_conn(conn)
+    checkmate::assert_string(client, min.chars = 1L)
+    checkmate::assert_number(window_start, finite = TRUE)
+    checkmate::assert_character(source_keys, null.ok = TRUE)
+    checkmate::assert_character(data_nodes, null.ok = TRUE)
+
+    sk <- if (is.null(source_keys)) {
+        NULL
+    } else {
+        collapse::funique(
+            collapse::na_rm(as.character(source_keys)),
+            sort = FALSE
+        )
+    }
+    dn <- if (is.null(data_nodes)) {
+        NULL
+    } else {
+        collapse::funique(
+            collapse::na_rm(as.character(data_nodes)),
+            sort = FALSE
+        )
+    }
+
+    clauses <- c(
+        sprintf("client = %s", ddb_literal(conn, client)),
+        sprintf("observed_at >= %s", ddb_literal(conn, as.double(window_start)))
+    )
+
+    if (!is.null(sk) || !is.null(dn)) {
+        n_sk <- length(sk)
+        n_dn <- length(dn)
+        if (!n_sk && !n_dn) {
+            clauses <- "FALSE"
+        } else if (n_sk <= 2000L && n_dn <= 2000L) {
+            scope <- character()
+            if (n_sk) {
+                sk_lit <- paste(ddb_literal(conn, sk), collapse = ",")
+                scope <- c(scope, sprintf("source_key IN (%s)", sk_lit))
+            }
+            if (!is.null(dn)) {
+                if (n_dn) {
+                    scope <- c(
+                        scope,
+                        sprintf(
+                            "data_node IN (%s)",
+                            paste(ddb_literal(conn, dn), collapse = ",")
+                        )
+                    )
+                }
+            } else if (n_sk && "subset_candidates" %in% ddb_list_tables(conn)) {
+                scope <- c(
+                    scope,
+                    sprintf(
+                        "data_node IN (SELECT DISTINCT data_node FROM subset_candidates WHERE source_key IN (%s) AND data_node IS NOT NULL)",
+                        sk_lit
+                    )
+                )
+            }
+            if (length(scope)) {
+                clauses <- c(
+                    clauses,
+                    sprintf("(%s)", paste(scope, collapse = " OR "))
+                )
+            }
+        }
+    }
+
+    sql <- paste0(
+        "SELECT * FROM subset_attempts WHERE ",
+        paste(clauses, collapse = " AND ")
+    )
+    base <- data.table::as.data.table(ddb_query(conn, sql))
+    pending <- vector("list", 16L)
+    n_pending <- 0L
+    rev <- 1L
+
+    record <- function(row) {
+        checkmate::assert_data_frame(row)
+        if (!nrow(row)) {
+            return(invisible(row))
+        }
+        row_df <- as.data.frame(row)
+        ddb_append_table(conn, "subset_attempts", row_df)
+        if (n_pending == length(pending)) {
+            length(pending) <<- length(pending) * 2L
+        }
+        n_pending <<- n_pending + 1L
+        pending[[n_pending]] <<- row_df
+        rev <<- rev + 1L
+        invisible(row_df)
+    }
+
+    history <- function() {
+        if (n_pending > 0L) {
+            batch <- pending[seq_len(n_pending)]
+            base <<- data.table::rbindlist(
+                c(list(base), batch),
+                use.names = TRUE,
+                fill = TRUE
+            )
+            pending <<- vector("list", 16L)
+            n_pending <<- 0L
+        }
+        base
+    }
+
+    revision <- function() {
+        rev
+    }
+
+    list(
+        record = record,
+        history = history,
+        revision = revision
+    )
+}
+# }}}
+
 # A source job result or failure becomes a small observation, never a new case.
 # opendap__attempt {{{
 opendap__attempt <- function(
@@ -902,22 +1166,28 @@ opendap__attempt <- function(
     },
     elapsed_seconds = as.double(Sys.time()) - job$began,
     native_values = 0,
-    error_kind = opendap__failure_kind(error)
+    error_kind = opendap__failure_kind(error),
+    ledger = NULL
 ) {
     row <- data.frame(
-        source_key = job$source_key,
-        url = job$url,
-        data_node = job$data_node,
-        client = client,
+        source_key = as.character(job$source_key),
+        url = as.character(job$url),
+        data_node = as.character(job$data_node),
+        client = as.character(client),
         observed_at = as.double(Sys.time()),
-        open_seconds = open_seconds,
-        elapsed_seconds = elapsed_seconds,
-        native_values = native_values,
-        success = success,
-        error = error,
-        error_kind = error_kind
+        open_seconds = as.double(open_seconds),
+        elapsed_seconds = as.double(elapsed_seconds),
+        native_values = as.double(native_values),
+        success = as.logical(success),
+        error = as.character(error),
+        error_kind = as.character(error_kind),
+        stringsAsFactors = FALSE
     )
-    ddb_append_table(store__conn(store), "subset_attempts", row)
+    if (!is.null(ledger)) {
+        ledger$record(row)
+    } else {
+        ddb_append_table(store__conn(store), "subset_attempts", row)
+    }
 }
 # }}}
 
@@ -1034,12 +1304,40 @@ opendap__load_verified_replicas <- function(conn, source_keys = NULL) {
 # Reconstruct candidate rows from subset_candidates and subset_content when
 # resuming a store seeded without a saved EsgResultFile snapshot.
 # opendap__saved_candidates {{{
-opendap__saved_candidates <- function(conn) {
-    cand <- data.table::as.data.table(ddb_read_table(conn, "subset_candidates"))
+opendap__saved_candidates <- function(conn, source_keys = NULL) {
+    cand <- subset_store__read_table(conn, "subset_candidates", source_keys)
     if (!nrow(cand)) {
+        if (
+            !is.null(source_keys) &&
+                nrow(ddb_query(conn, "SELECT 1 FROM subset_content LIMIT 1")) >
+                    0L
+        ) {
+            cont_schema <- data.table::as.data.table(ddb_query(
+                conn,
+                "SELECT * FROM subset_content WHERE FALSE"
+            ))
+            add_cols <- setdiff(names(cont_schema), c(names(cand), "version"))
+            for (col in add_cols) {
+                data.table::set(cand, j = col, value = cont_schema[[col]][0L])
+            }
+            for (col in c("checksum_type", "checksum", "size")) {
+                if (!col %in% names(cand)) {
+                    data.table::set(cand, j = col, value = character())
+                }
+            }
+            periods <- opendap__file_periods(character())
+            dataset__set_cols(
+                cand,
+                c(periods, list(record_index = integer()))
+            )
+        }
         return(cand)
     }
-    cont <- data.table::as.data.table(ddb_read_table(conn, "subset_content"))
+    cont <- subset_store__read_source_rows(
+        conn,
+        "subset_content",
+        collapse::funique(collapse::na_rm(cand$source_key), sort = FALSE)
+    )
     if (nrow(cont)) {
         cont <- data.table::copy(collapse::funique(cont, cols = "source_key"))
         drop_ver <- intersect("version", names(cont))
@@ -1073,8 +1371,8 @@ opendap__saved_candidates <- function(conn) {
 # Reconstruct request rows from subset_links when resuming a store that has no
 # saved requests payload (e.g., seeded via import_subset_blocks()).
 # opendap__saved_requests {{{
-opendap__saved_requests <- function(conn) {
-    links <- data.table::as.data.table(ddb_read_table(conn, "subset_links"))
+opendap__saved_requests <- function(conn, source_keys = NULL) {
+    links <- subset_store__read_table(conn, "subset_links", source_keys)
     if (!nrow(links)) {
         stop("No subset acquisition state found in this store.", call. = FALSE)
     }
@@ -1119,8 +1417,14 @@ opendap__saved_requests <- function(conn) {
 # }}}
 
 # Write an immutable run provenance receipt hashing inputs and implementation.
-# opendap__record_run {{{
-opendap__record_run <- function(dest, requests, files, candidates, config) {
+# subset_store__record_run {{{
+subset_store__record_run <- function(
+    dest,
+    requests,
+    files,
+    candidates,
+    config
+) {
     run_id <- basename(tempfile("run-", tmpdir = file.path(dest, "subsets")))
     ns <- environment(opendap__fetch)
     impl_names <- c(
@@ -1209,7 +1513,13 @@ opendap__save_run <- function(
         store__extract_cache_write(requests_path, req_df)
     }
     requests_sha256 <- checksum_file(requests_path)
-    run_id <- opendap__record_run(dest, req_df, files, candidates, config)
+    run_id <- subset_store__record_run(
+        dest,
+        req_df,
+        files,
+        candidates,
+        config
+    )
     config_json <- as.character(jsonlite::toJSON(
         config,
         auto_unbox = TRUE,

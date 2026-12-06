@@ -20,48 +20,42 @@ KQDM_PUBLISHED_VARIABLES <- c(
 )
 KQDM_EXPERIMENTAL_VARIABLES <- c("psl", "rlds")
 
-# Construct the complete tunable settings schema while keeping fixed published
-# conventions (centered three-month window and kernel-density CDF) in component
-# metadata and result provenance.
-# kqdm__default_settings {{{
-kqdm__default_settings <- function(
-    transformation = c("additive", "multiplicative"),
-    bounds
-) {
-    transformation <- match.arg(transformation)
-    list(
-        transformation = transformation,
+# Build variable-specific profiles. Every profile is labelled experimental
+# because the publication does not report the kernel, bandwidth, grid, tail,
+# or zero-denominator conventions needed for an executable implementation.
+# kqdm__profiles {{{
+kqdm__profiles <- function() {
+    base <- list(
+        transformation = "additive",
         kernel = "gaussian",
         bandwidth_method = "nrd0",
         bandwidth_adjust = 1,
         grid_points = 2048L,
         tail_policy = "density_grid_clamp",
         min_samples = 30L,
-        bounds = bounds,
+        bounds = c(-Inf, Inf),
         zero_tolerance = sqrt(.Machine$double.eps),
         zero_denominator_policy = "zero_future_else_error"
     )
-}
-# }}}
-
-# Build variable-specific profiles. Every profile is labelled experimental
-# because the publication does not report the kernel, bandwidth, grid, tail,
-# or zero-denominator conventions needed for an executable implementation.
-# kqdm__profiles {{{
-kqdm__profiles <- function() {
-    specifications <- list(
-        tas = list("additive", c(-Inf, Inf)),
-        ps = list("additive", c(0, Inf)),
-        hurs = list("multiplicative", c(0, 100)),
-        sfcWind = list("multiplicative", c(0, Inf)),
-        rsds = list("multiplicative", c(0, Inf)),
-        rsdsdiff = list("multiplicative", c(0, Inf)),
-        psl = list("additive", c(0, Inf)),
-        rlds = list("multiplicative", c(0, Inf))
+    settings <- signal__profile_settings(
+        base,
+        list(
+            tas = list(),
+            ps = list(bounds = c(0, Inf)),
+            hurs = list(transformation = "multiplicative", bounds = c(0, 100)),
+            sfcWind = list(
+                transformation = "multiplicative",
+                bounds = c(0, Inf)
+            ),
+            rsds = list(transformation = "multiplicative", bounds = c(0, Inf)),
+            rsdsdiff = list(
+                transformation = "multiplicative",
+                bounds = c(0, Inf)
+            ),
+            psl = list(bounds = c(0, Inf)),
+            rlds = list(transformation = "multiplicative", bounds = c(0, Inf))
+        )
     )
-    settings <- lapply(specifications, function(specification) {
-        kqdm__default_settings(specification[[1L]], specification[[2L]])
-    })
     signal__build_profiles(
         settings_by_variable = settings,
         published_variables = KQDM_PUBLISHED_VARIABLES,
@@ -103,81 +97,57 @@ kqdm__profiles <- function() {
 # overrides cannot silently introduce an unsupported numerical method.
 # kqdm__settings {{{
 kqdm__settings <- function(settings) {
-    expected <- c(
-        "transformation",
-        "kernel",
-        "bandwidth_method",
-        "bandwidth_adjust",
-        "grid_points",
-        "tail_policy",
-        "min_samples",
-        "bounds",
-        "zero_tolerance",
-        "zero_denominator_policy"
-    )
-    resolved <- signal__resolve_settings(
+    signal__resolve_method_settings(
         settings,
-        expected,
-        "Kernel-density Quantile Delta Mapping"
+        schema = list(
+            transformation = list(
+                type = "choice",
+                choices = c("additive", "multiplicative")
+            ),
+            kernel = list(
+                type = "choice",
+                choices = c(
+                    "gaussian",
+                    "epanechnikov",
+                    "rectangular",
+                    "triangular",
+                    "biweight",
+                    "cosine",
+                    "optcosine"
+                )
+            ),
+            bandwidth_method = list(
+                type = "choice",
+                choices = c("nrd0", "nrd", "ucv", "bcv", "SJ-ste", "SJ-dpi")
+            ),
+            bandwidth_adjust = "positive_number",
+            grid_points = list(type = "integer", lower = 128L),
+            tail_policy = list(
+                type = "choice",
+                choices = c("density_grid_clamp", "error")
+            ),
+            min_samples = list(type = "integer", lower = 3L),
+            bounds = "bounds",
+            zero_tolerance = list(type = "number", lower = 0),
+            zero_denominator_policy = list(
+                type = "choice",
+                choices = c("zero_future_else_error", "error")
+            )
+        ),
+        method_label = "Kernel-density Quantile Delta Mapping",
+        check_fn = function(resolved) {
+            if (
+                abs(
+                    log2(resolved$grid_points) -
+                        round(log2(resolved$grid_points))
+                ) >
+                    sqrt(.Machine$double.eps)
+            ) {
+                cli::cli_abort("`grid_points` must be a power of two.")
+            }
+            resolved
+        }
     )
-    checkmate::assert_choice(
-        resolved$transformation,
-        c("additive", "multiplicative")
-    )
-    checkmate::assert_choice(
-        resolved$kernel,
-        c(
-            "gaussian",
-            "epanechnikov",
-            "rectangular",
-            "triangular",
-            "biweight",
-            "cosine",
-            "optcosine"
-        )
-    )
-    checkmate::assert_choice(
-        resolved$bandwidth_method,
-        c("nrd0", "nrd", "ucv", "bcv", "SJ-ste", "SJ-dpi")
-    )
-    resolved$bandwidth_adjust <- signal__positive_number(
-        resolved$bandwidth_adjust,
-        "bandwidth_adjust"
-    )
-    resolved$grid_points <- signal__integer_setting(
-        resolved$grid_points,
-        "grid_points",
-        lower = 128L
-    )
-    if (
-        abs(log2(resolved$grid_points) - round(log2(resolved$grid_points))) >
-            sqrt(.Machine$double.eps)
-    ) {
-        cli::cli_abort("`grid_points` must be a power of two.")
-    }
-    checkmate::assert_choice(
-        resolved$tail_policy,
-        c("density_grid_clamp", "error")
-    )
-    resolved$min_samples <- signal__integer_setting(
-        resolved$min_samples,
-        "min_samples",
-        lower = 3L
-    )
-    signal__ordered_bounds(
-        resolved$bounds,
-        "Kernel-density Quantile Delta Mapping bounds must be ordered from lower to upper."
-    )
-    checkmate::assert_number(
-        resolved$zero_tolerance,
-        lower = 0,
-        finite = TRUE
-    )
-    checkmate::assert_choice(
-        resolved$zero_denominator_policy,
-        c("zero_future_else_error", "error")
-    )
-    resolved
 }
 # }}}
 
@@ -384,7 +354,7 @@ kqdm__map_values <- function(
 # Fit centered three-month KDEs independently for each output month, then map
 # all rows while retaining the original future-model ordering and coordinates.
 # kqdm__adjust_values {{{
-kqdm__adjust_values <- function(series, resolved) {
+kqdm__adjust_values <- function(series, resolved, key = NULL, variable = NULL) {
     observed <- series$observed_reference
     historical <- series$model_historical
     future <- series$model_future
@@ -591,59 +561,11 @@ kqdm__adjust_values <- function(series, resolved) {
 }
 # }}}
 
-# Execute one aligned hourly univariate group and return the common
-# frequency-aware adjusted-series contract with full numerical provenance.
+# Execute one aligned hourly univariate group through the shared signal
+# component pipeline for callers and tests invoking the kernel directly.
 # kqdm__apply_group {{{
 kqdm__apply_group <- function(inputs, settings, key) {
-    resolved <- kqdm__settings(settings)
-    variable <- names(settings)[[1L]]
-    is_multiplicative <- identical(resolved$transformation, "multiplicative")
-    series <- signal__validate_three_role_inputs(
-        inputs,
-        variable = variable,
-        method = "Kernel-density Quantile Delta Mapping",
-        frequency = "hour",
-        time_step_seconds = 3600,
-        min_value = if (is_multiplicative) 0 else -Inf,
-        min_value_message = if (is_multiplicative) {
-            "Multiplicative kernel-density Quantile Delta Mapping requires non-negative input values."
-        } else {
-            NULL
-        }
-    )
-    mapped <- kqdm__adjust_values(series, resolved)
-    future <- series$model_future
-    future[["value"]] <- mapped$value
-
-    bias__subdaily_adjusted_series(
-        future,
-        frequency = "hour",
-        time_step_seconds = 3600,
-        output_role = "model_future",
-        transformation = "kernel_quantile_delta_mapping",
-        settings = resolved,
-        provenance = list(
-            method = "kernel_quantile_delta_mapping",
-            references = KQDM_REFERENCES,
-            group_key = key,
-            output_backbone = "model_future",
-            published_method_settings = c(
-                "kernel_density_cdf",
-                "centered_three_month_window",
-                resolved$transformation
-            ),
-            package_selected_numerics = list(
-                kernel = resolved$kernel,
-                bandwidth_method = resolved$bandwidth_method,
-                bandwidth_adjust = resolved$bandwidth_adjust,
-                grid_points = resolved$grid_points,
-                tail_policy = resolved$tail_policy,
-                zero_denominator_policy = resolved$zero_denominator_policy
-            ),
-            diagnostics = mapped$diagnostics,
-            mapping = mapped$mapping
-        )
-    )
+    kqdm__component()@operations$apply_group(inputs, settings, key)
 }
 # }}}
 
@@ -654,18 +576,17 @@ kqdm__component <- function() {
     # Source roles may begin at three- or six-hour resolution because a
     # preprocessing stage produces the hourly intermediate consumed here. The
     # input kind and group kernel enforce the actual hourly boundary.
-    signal__three_role_component(
+    signal__bias_method_component(
         name = "kernel_quantile_delta_mapping_hourly",
         label = "Hourly kernel-density Quantile Delta Mapping",
-        variables = c(
-            KQDM_PUBLISHED_VARIABLES,
-            KQDM_EXPERIMENTAL_VARIABLES
-        ),
-        profiles = kqdm__profiles(),
-        apply_group = kqdm__apply_group,
-        validate_options = kqdm__settings,
+        method_id = "kernel_quantile_delta_mapping",
         method_label = "Kernel-density Quantile Delta Mapping",
-        output_role = "model_future",
+        transformation = "kernel_quantile_delta_mapping",
+        variables = c(KQDM_PUBLISHED_VARIABLES, KQDM_EXPERIMENTAL_VARIABLES),
+        profiles = kqdm__profiles(),
+        references = KQDM_REFERENCES,
+        settings_fn = kqdm__settings,
+        adjust_fn = kqdm__adjust_values,
         frequency = "hour",
         time_step_seconds = 3600,
         require_frequencies = character(),
@@ -675,6 +596,30 @@ kqdm__component <- function() {
             "Kernel-density Quantile Delta Mapping output must retain the ",
             "hourly frequency and 3600-second timestep."
         ),
+        min_value_fn = signal__nonnegative_when(
+            "transformation",
+            "multiplicative",
+            "Multiplicative kernel-density Quantile Delta Mapping requires non-negative input values."
+        ),
+        provenance_fn = function(resolved, key, variable, mapped) {
+            list(
+                published_method_settings = c(
+                    "kernel_density_cdf",
+                    "centered_three_month_window",
+                    resolved$transformation
+                ),
+                package_selected_numerics = resolved[c(
+                    "kernel",
+                    "bandwidth_method",
+                    "bandwidth_adjust",
+                    "grid_points",
+                    "tail_policy",
+                    "zero_denominator_policy"
+                )],
+                diagnostics = mapped$diagnostics,
+                mapping = mapped$mapping
+            )
+        },
         metadata = list(
             method_family = "bias_adjustment",
             output_contract = "subdaily_adjusted_series",

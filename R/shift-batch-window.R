@@ -246,7 +246,7 @@ shift_batch_window__window_write <- function(
                 sources[0L]
             )
         )
-        saveRDS(payload, temporary, version = 3L, compress = "gzip")
+        saveRDS(payload, temporary, version = 3L, compress = FALSE)
         sha <- store_hash_file(temporary, "sha256")
         if (!file.rename(temporary, target)) {
             cli::cli_abort(

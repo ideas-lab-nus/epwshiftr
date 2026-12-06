@@ -1539,6 +1539,332 @@ cds__execute_job <- function(
 }
 # }}}
 
+# Verify whether a cached local asset satisfies optional byte-size and SHA-256
+# expectations before reusing it without network calls.
+# cds__verify_cached_asset {{{
+cds__verify_cached_asset <- function(
+    target,
+    expected_sha256 = NULL,
+    expected_bytes = NULL
+) {
+    if (!file.exists(target)) {
+        return(FALSE)
+    }
+    if (!is.null(expected_bytes)) {
+        size <- file.info(target)$size
+        if (
+            is.na(size) ||
+                !identical(as.numeric(size), as.numeric(expected_bytes))
+        ) {
+            return(FALSE)
+        }
+    }
+    is.null(expected_sha256) ||
+        identical(checksum_file(target), expected_sha256)
+}
+# }}}
+
+# Classify a CDS retrieval error or interrupt into durable state metadata
+# (phase, pre-job rejection, stable code, redacted message, suggested state).
+# cds__classify_failure {{{
+cds__classify_failure <- function(
+    error,
+    phase = "retrieve",
+    key = NULL,
+    interrupted = FALSE
+) {
+    pre_job <- !isTRUE(interrupted) && cds__is_pre_job_rejection(error)
+    code <- if (isTRUE(interrupted)) {
+        "interrupted"
+    } else if (inherits(error, "epwshiftr_transfer_error")) {
+        error$code
+    } else if (!is.null(error$code) && nzchar(as.character(error$code))) {
+        as.character(error$code)
+    } else {
+        "transport_failed"
+    }
+    suggested_state <- if (identical(phase, "submit") && !pre_job) {
+        "ambiguous"
+    } else if (grepl("budget|timeout", code)) {
+        "budget_exhausted"
+    } else {
+        "failed"
+    }
+    list(
+        error = error,
+        phase = phase,
+        pre_job_rejected = pre_job,
+        code = code,
+        redacted_message = if (isTRUE(interrupted)) {
+            "interrupted"
+        } else {
+            cds__redact(conditionMessage(error), key)
+        },
+        suggested_state = suggested_state,
+        interrupted = isTRUE(interrupted)
+    )
+}
+# }}}
+
+# Execute a durable CDS retrieval with checksum-verified reuse, existing-job
+# resumption, ambiguous-submission protection, optional cross-process locking,
+# pre-job rejection classification, and standardized lifecycle callbacks.
+# cds__retrieve_durable {{{
+cds__retrieve_durable <- function(
+    dataset_id,
+    request,
+    target,
+    config = NULL,
+    state = NULL,
+    overwrite = FALSE,
+    lock_path = NULL,
+    lock_timeout = 86400,
+    on_corrupt_cache = c("redownload", "fail"),
+    on_ambiguous = c("abort", "return"),
+    ambiguous_detail = NULL,
+    error_mode = c("abort", "capture"),
+    callbacks = list(),
+    executor = NULL,
+    transport = NULL,
+    ...
+) {
+    checkmate::assert_string(target, min.chars = 1L)
+    checkmate::assert_flag(overwrite)
+    checkmate::assert_list(callbacks)
+    on_corrupt_cache <- match.arg(on_corrupt_cache)
+    on_ambiguous <- match.arg(on_ambiguous)
+    error_mode <- match.arg(error_mode)
+    allowed <- c(
+        "before_attempt",
+        "on_corrupt",
+        "before_submit",
+        "on_submitted",
+        "on_completed",
+        "before_download",
+        "on_downloaded",
+        "on_failure"
+    )
+    if (length(callbacks)) {
+        unknown <- setdiff(names(callbacks), allowed)
+        if (is.null(names(callbacks)) || length(unknown)) {
+            cli::cli_abort(
+                "Unknown CDS durable retrieval callback(s): {.val {unknown}}."
+            )
+        }
+    }
+    outcome <- function(
+        ok,
+        status,
+        reused = FALSE,
+        path = NULL,
+        job = NULL,
+        asset = NULL,
+        bytes = NA_real_,
+        sha256 = NULL,
+        error = NULL
+    ) {
+        list(
+            ok = ok,
+            status = status,
+            reused = reused,
+            path = path,
+            job = job,
+            asset = asset,
+            bytes = bytes,
+            sha256 = sha256,
+            error = error
+        )
+    }
+
+    run_once <- function() {
+        existing_job <- NULL
+        if (is.null(state)) {
+            if (!isTRUE(overwrite) && file.exists(target)) {
+                return(outcome(
+                    TRUE,
+                    "reused",
+                    reused = TRUE,
+                    path = normalizePath(
+                        target,
+                        winslash = "/",
+                        mustWork = TRUE
+                    ),
+                    bytes = file.info(target)$size
+                ))
+            }
+        } else {
+            status <- state__coalesce(state$status, "not_submitted")
+            existing_job <- state$job
+            if (!isTRUE(overwrite) && identical(status, "downloaded")) {
+                if (
+                    cds__verify_cached_asset(
+                        target,
+                        state$expected_sha256,
+                        state$expected_bytes
+                    )
+                ) {
+                    return(outcome(
+                        TRUE,
+                        "reused",
+                        reused = TRUE,
+                        path = normalizePath(
+                            target,
+                            winslash = "/",
+                            mustWork = TRUE
+                        ),
+                        job = existing_job,
+                        bytes = state$expected_bytes,
+                        sha256 = state$expected_sha256
+                    ))
+                }
+                if (identical(on_corrupt_cache, "fail")) {
+                    if (is.function(callbacks$on_corrupt)) {
+                        callbacks$on_corrupt()
+                    }
+                    return(outcome(
+                        FALSE,
+                        "corrupt_cache",
+                        job = existing_job,
+                        error = "cached_asset_changed"
+                    ))
+                }
+            }
+            if (
+                identical(status, "ambiguous") ||
+                    (is.null(existing_job) &&
+                        !status %in% c("not_submitted", "failed"))
+            ) {
+                if (identical(on_ambiguous, "abort")) {
+                    if (
+                        checkmate::test_string(ambiguous_detail, min.chars = 1L)
+                    ) {
+                        cli::cli_abort(
+                            "CDS submission needs review; no remote locator was recorded. Receipt: {.path {ambiguous_detail}}."
+                        )
+                    }
+                    cli::cli_abort(
+                        "CDS submission needs review; no remote locator was recorded."
+                    )
+                }
+                return(outcome(FALSE, "ambiguous"))
+            }
+        }
+
+        if (is.function(callbacks$before_attempt)) {
+            callbacks$before_attempt()
+        }
+        if (!is.null(executor)) {
+            out <- executor(dataset_id, request, target)
+            return(outcome(
+                TRUE,
+                if (isTRUE(out$reused)) "reused" else "downloaded",
+                reused = isTRUE(out$reused),
+                path = out$path,
+                job = out$job,
+                bytes = out$bytes,
+                sha256 = out$sha256
+            ))
+        }
+
+        resolved_config <- if (is.null(config)) {
+            cds__config()
+        } else if (is.function(config)) {
+            config()
+        } else {
+            config
+        }
+        resolved_transport <- if (is.null(transport)) {
+            cds__default_transport()
+        } else {
+            transport
+        }
+        phase <- if (is.null(existing_job)) "pre_submit" else "retrieve"
+        hooks <- c(
+            list(
+                before_submit = function() {
+                    if (is.function(callbacks$before_submit)) {
+                        callbacks$before_submit()
+                    }
+                    phase <<- "submit"
+                },
+                on_submitted = function(submitted) {
+                    persisted <- if (is.function(callbacks$on_submitted)) {
+                        callbacks$on_submitted(submitted)
+                    }
+                    phase <<- "retrieve"
+                    persisted
+                }
+            ),
+            callbacks[intersect(
+                names(callbacks),
+                c("on_completed", "before_download", "on_downloaded")
+            )]
+        )
+
+        execute_once <- function() {
+            executed <- cds__execute_job(
+                dataset_id = dataset_id,
+                request = request,
+                target = target,
+                config = resolved_config,
+                job = existing_job,
+                hooks = hooks,
+                transport = resolved_transport,
+                ...
+            )
+            outcome(
+                TRUE,
+                "downloaded",
+                path = executed$path,
+                job = executed$job,
+                asset = executed$asset,
+                bytes = executed$bytes,
+                sha256 = executed$sha256
+            )
+        }
+        handle_failure <- function(error, interrupted = FALSE) {
+            info <- cds__classify_failure(
+                error,
+                phase = phase,
+                key = resolved_config$key,
+                interrupted = interrupted
+            )
+            if (is.function(callbacks$on_failure)) {
+                callbacks$on_failure(info)
+            }
+            if (identical(error_mode, "capture")) {
+                return(outcome(
+                    FALSE,
+                    info$suggested_state,
+                    job = existing_job,
+                    error = info
+                ))
+            }
+            stop(error)
+        }
+
+        if (identical(error_mode, "capture")) {
+            tryCatch(
+                execute_once(),
+                error = function(error) handle_failure(error, FALSE),
+                interrupt = function(error) handle_failure(error, TRUE)
+            )
+        } else {
+            tryCatch(
+                execute_once(),
+                error = function(error) handle_failure(error, FALSE)
+            )
+        }
+    }
+
+    if (!is.null(lock_path)) {
+        state__with_lock(lock_path, run_once(), timeout = max(30, lock_timeout))
+    } else {
+        run_once()
+    }
+}
+# }}}
+
 # Run the complete CDS submit, wait, result, and download sequence for one
 # variable-sized request. Splitting ERA fields into separate jobs keeps errors
 # attributable and avoids grouped archive outputs.
@@ -1554,19 +1880,12 @@ cds__retrieve <- function(
     overwrite = FALSE,
     transport = cds__default_transport()
 ) {
-    checkmate::assert_flag(overwrite)
-    if (file.exists(target) && !isTRUE(overwrite)) {
-        return(list(
-            path = normalizePath(target, winslash = "/", mustWork = TRUE),
-            job = NULL,
-            reused = TRUE
-        ))
-    }
-    executed <- cds__execute_job(
+    res <- cds__retrieve_durable(
         dataset_id = dataset_id,
         request = request,
         target = target,
         config = config,
+        overwrite = overwrite,
         wait_timeout = timeout,
         poll_interval = poll_interval,
         reporter = reporter,
@@ -1574,7 +1893,7 @@ cds__retrieve <- function(
         compute_checksum = FALSE,
         transport = transport
     )
-    list(path = executed$path, job = executed$job, reused = FALSE)
+    list(path = res$path, job = res$job, reused = res$reused)
 }
 # }}}
 

@@ -187,6 +187,16 @@
   transport, `shift_run` persistence, and terminal rendering boundaries into
   acyclic modules with copy-safe preflight and sealed R6 seams (#336).
 
+* Reused session-scoped `mirai` pools and worker-local NetCDF handle caches
+  across multi-slice `EsgDataset` and store extraction reads; unified chunked
+  multi-file Parquet reads (`read_subset()`, `shift_data()`, store exchange,
+  and morphing); batched bulk artifact registration, run-event appends,
+  derived `hurs` commits, and pending subset adoption; added pre-indexed
+  `EpwMorpher` case lookups, single-pass workflow caching, and an incremental
+  OPeNDAP attempt ledger; and consolidated `EsgResultService`, weather-method
+  metadata/bias-correction factories, hyperslab ERA5/CDS retrieval, and
+  standalone `Downloader` internals (#337).
+
 ## Documentation
 
 * Rewrote the README around the `shift_*()` workflow with a recorded multi-site

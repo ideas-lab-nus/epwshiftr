@@ -582,4 +582,37 @@ test_that("cache receipts detect changed bytes and invalid shapes before shared 
     expect_false(store__extract_cache_available(path))
 })
 
+test_that("shift_batch_window__window_write stores uncompressed RDS chunks with SHA-256 receipts", {
+    dir <- file.path(withr::local_tempdir(), "window-fast-staging")
+    values <- data.table::data.table(
+        demand_id = c("d1", "d1", "d2"),
+        value = c(10.5, 11.5, 20.5)
+    )
+    attr(values, "grid_sources") <- data.table::data.table(
+        demand_id = c("d1", "d2"),
+        weight = c(1, 1)
+    )
+    chunks <- shift_batch_window__window_write(
+        dir,
+        identity = "win-id-1",
+        values = values,
+        demand_ids = c("d1", "d2")
+    )
+    expect_length(chunks, 2L)
+    expect_true(all(file.exists(chunks)))
+
+    # Uncompressed RDS v3 does not begin with the gzip magic header (1f 8b).
+    header <- readBin(chunks[["d1"]], what = "raw", n = 2L)
+    expect_false(identical(header, as.raw(c(0x1f, 0x8b))))
+    restored <- readRDS(chunks[["d1"]])
+    expect_identical(restored$data$value, c(10.5, 11.5))
+
+    verified <- shift_batch_window__window_read(
+        dir,
+        identity = "win-id-1",
+        demand_ids = c("d1", "d2")
+    )
+    expect_identical(unname(verified), unname(chunks))
+})
+
 # vim: fdm=marker :

@@ -640,8 +640,13 @@ test_that("file identity only qualifies a confirmed dataset-scoped master ID", {
 })
 
 # Edge cases: >2000L SQL chunking, missing columns, and Parquet filename collision {{{
-test_that("store_exchange__rows and store_catalog__read_in handle >2000L IDs", {
+test_that("store_catalog__read_in replaces store_exchange__rows and handles >2000L IDs", {
     withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    expect_false(exists(
+        "store_exchange__rows",
+        envir = asNamespace("epwshiftr")
+    ))
+
     s <- EsgStore$new(withr::local_tempdir())
     on.exit(s$close(), add = TRUE)
     conn <- priv(s)$conn
@@ -671,27 +676,14 @@ test_that("store_exchange__rows and store_catalog__read_in handle >2000L IDs", {
     )
     priv(s)$append_rows("file_catalog", df)
 
-    res1 <- store_exchange__rows(
+    res <- store_catalog__read_in(
         conn,
         "file_catalog",
         "file_key",
         c(ids, ids[1:10], NA_character_)
     )
-    expect_identical(nrow(res1), n)
-    expect_setequal(res1$file_key, ids)
-    expect_identical(
-        nrow(store_exchange__rows(
-            conn,
-            "file_catalog",
-            "file_key",
-            character()
-        )),
-        0L
-    )
-
-    res2 <- store_catalog__read_in(conn, "file_catalog", "file_key", ids)
-    expect_identical(nrow(res2), n)
-    expect_setequal(res2$file_key, ids)
+    expect_identical(nrow(res), n)
+    expect_setequal(res$file_key, ids)
     expect_identical(
         nrow(store_catalog__read_in(
             conn,
@@ -717,7 +709,7 @@ test_that("store__file_keys handles NULL and missing optional identity columns",
     )
 })
 
-test_that("store_exchange__import handles Parquet files with a pre-existing filename column", {
+test_that("store_exchange__import handles Parquet files with a pre-existing filename column via store_parquet__read_chunks", {
     withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
     f <- ex__setup()
     private <- priv(f$source)
@@ -738,9 +730,27 @@ test_that("store_exchange__import handles Parquet files with a pre-existing file
     )
     f$source$close()
 
+    parquet_queries <- character()
+    orig_ddb_query <- ddb_query
+    testthat::local_mocked_bindings(
+        ddb_query = function(conn, sql, ...) {
+            if (grepl("read_parquet|parquet_schema", sql)) {
+                parquet_queries <<- c(parquet_queries, sql)
+            }
+            orig_ddb_query(conn, sql, ...)
+        }
+    )
+
     res <- ex__ext(f$owner, r)
     expect_identical(res$plan_id, id)
     expect_identical(res$status, "done")
+    expect_identical(length(parquet_queries), 1L)
+    expect_false(any(grepl("parquet_schema", parquet_queries, fixed = TRUE)))
+    expect_match(
+        parquet_queries[[1L]],
+        "filename = '__source_file'",
+        fixed = TRUE
+    )
     ext_res <- f$owner$query(sprintf(
         "SELECT row_count FROM extraction_result WHERE plan_id = '%s'",
         id

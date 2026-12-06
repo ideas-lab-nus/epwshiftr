@@ -39,21 +39,11 @@ temporal__validate_linear_group <- function(
     time_step_seconds,
     label
 ) {
-    # The shared validator selects key columns with data-frame semantics, so
-    # normalize the internal data.table before crossing that boundary.
-    error <- bias__subdaily_data_error(
-        as.data.frame(data),
-        frequency,
-        time_step_seconds
-    )
-    if (!is.null(error)) {
-        cli::cli_abort(
-            "Interpolation group {.val {label}} is invalid: {error}"
-        )
-    }
-    native_seconds <- temporal__native_seconds(
+    native_seconds <- temporal__validate_subdaily_group(
         data,
-        data[["cf_calendar"]][[1L]]
+        frequency = frequency,
+        time_step_seconds = time_step_seconds,
+        label = label
     )
     if (collapse::any_duplicated(native_seconds)) {
         cli::cli_abort(
@@ -368,39 +358,34 @@ temporal__linear_role <- function(
     anchor_factory = NULL
 ) {
     source <- temporal__linear_source(input, role)
-    group_columns <- temporal__group_columns(
+    mapped <- temporal__map_role_groups(
         source$data,
         input,
         context,
-        role
-    )
-    grp <- collapse::GRP(source$data, group_columns, sort = FALSE)
-    group_indices <- collapse::gsplit(seq_len(nrow(source$data)), grp)
-    results <- lapply(group_indices, function(idx) {
-        group <- collapse::ss(source$data, idx, check = FALSE)
-        # Frequency is part of the group identity, allowing one role to retain
-        # variables drawn from different supported CMIP6 sub-daily tables.
-        frequency <- collapse::funique(as.character(group[["frequency"]]))
-        if (length(frequency) != 1L) {
-            cli::cli_abort(
-                "Each temporal interpolation group must contain one source frequency."
+        role,
+        group_kind = "temporal interpolation group",
+        group_fn = function(
+            group,
+            group_columns,
+            frequency,
+            time_step_seconds
+        ) {
+            anchors <- if (is.null(anchor_factory)) {
+                NULL
+            } else {
+                anchor_factory(group, group_columns)
+            }
+            temporal__linear_group(
+                group,
+                group_columns = group_columns,
+                frequency = frequency,
+                time_step_seconds = time_step_seconds,
+                anchors = anchors
             )
         }
-        anchors <- if (is.null(anchor_factory)) {
-            NULL
-        } else {
-            anchor_factory(group, group_columns)
-        }
-        temporal__linear_group(
-            group,
-            group_columns = group_columns,
-            frequency = frequency,
-            time_step_seconds = unname(
-                TEMPORAL_SOURCE_STEPS[[frequency]]
-            ),
-            anchors = anchors
-        )
-    })
+    )
+    group_columns <- mapped$group_columns
+    results <- mapped$results
     interpolation_record <- list(
         method = "linear_temporal_interpolation",
         source_frequencies = sort(source$frequencies),

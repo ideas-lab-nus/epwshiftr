@@ -295,15 +295,27 @@ test_that("identity row reads match store queries", {
         "SELECT * FROM \"store_meta\" WHERE \"key\" IN ('sentinel')"
     )
     expect_identical(
-        shift_inspect__rows(store, "store_meta", "key", "sentinel"),
+        store_catalog__read_in(store, "store_meta", "key", "sentinel"),
         expected
     )
     expect_identical(
-        shift_inspect__rows(store, "store_meta", "key", "no-such-key"),
+        store_catalog__read_in(store, "store_meta", "key", "no-such-key"),
         store$query(
             "SELECT * FROM \"store_meta\" WHERE \"key\" IN ('no-such-key')"
         )
     )
+    ns <- asNamespace("epwshiftr")
+    expect_false(exists("shift_inspect__rows", envir = ns, inherits = FALSE))
+    expect_false(exists(
+        "shift_inspect__rows_conn",
+        envir = ns,
+        inherits = FALSE
+    ))
+    expect_false(exists(
+        "shift_run_store__rows_conn",
+        envir = ns,
+        inherits = FALSE
+    ))
 })
 
 test_that("identity row reads reject a closed store", {
@@ -312,8 +324,149 @@ test_that("identity row reads reject a closed store", {
     store <- EsgStore$new(path)
     store$close()
     expect_error(
-        shift_inspect__rows(store, "store_meta", "key", "schema_version"),
+        store_catalog__read_in(store, "store_meta", "key", "schema_version"),
         "closed"
+    )
+})
+
+test_that("shift_inspect__read_artifact_rows batches multi-file Parquet reads for n = Inf and finite n", {
+    store_path <- tempfile("inspect-batched-parquet-")
+    on.exit(unlink(store_path, recursive = TRUE), add = TRUE)
+    store <- EsgStore$new(store_path)
+    on.exit(store$close(), add = TRUE)
+
+    rel_paths <- file.path("data", sprintf("part-%02d.parquet", 1:4))
+    abs_paths <- vapply(
+        rel_paths,
+        function(rel) store_abs_path(rel, root = store$path),
+        character(1L)
+    )
+    for (i in seq_along(abs_paths)) {
+        dt <- data.table::data.table(
+            filename = sprintf("user-file-%02d", i),
+            file_no = rep(as.integer(i), 3L),
+            row_no = seq_len(3L),
+            value = as.double(i * 10 + seq_len(3L))
+        )
+        priv(store)$write_parquet(dt, abs_paths[[i]], overwrite = TRUE)
+    }
+
+    records <- data.table::data.table(
+        output_path = rel_paths,
+        case_id = sprintf("case-%02d", 1:4),
+        weather_year = 2060L + seq_len(4L)
+    )
+
+    # Spy on ddb_query to confirm multi-file n = Inf issues ONE batched query.
+    query_count <- 0L
+    orig_ddb_query <- ddb_query
+    testthat::local_mocked_bindings(
+        ddb_query = function(conn, sql) {
+            query_count <<- query_count + 1L
+            orig_ddb_query(conn, sql)
+        },
+        .package = "epwshiftr"
+    )
+
+    all_rows <- shift_inspect__read_artifact_rows(
+        store = store,
+        records = records,
+        n = Inf,
+        columns = NULL,
+        path_column = "output_path",
+        metadata = function(recs, i) {
+            list(
+                case_id = recs$case_id[[i]],
+                weather_year = recs$weather_year[[i]]
+            )
+        },
+        missing = c("Missing Parquet.", "x" = "{.path {path}}"),
+        stage = "morphed"
+    )
+    expect_equal(query_count, 1L)
+    expect_equal(nrow(all_rows), 12L)
+    expect_identical(
+        names(all_rows),
+        c("case_id", "weather_year", "filename", "file_no", "row_no", "value")
+    )
+    expect_identical(all_rows$case_id, rep(records$case_id, each = 3L))
+    expect_identical(all_rows$file_no, rep(1:4, each = 3L))
+    expect_identical(all_rows$row_no, rep(1:3, times = 4L))
+    expect_identical(
+        all_rows$filename,
+        rep(sprintf("user-file-%02d", 1:4), each = 3L)
+    )
+
+    # Finite n preserves exact record ordering, column filtering, and metadata.
+    query_count <- 0L
+    lim_rows <- shift_inspect__read_artifact_rows(
+        store = store,
+        records = records,
+        n = 5L,
+        columns = c("case_id", "file_no", "row_no", "value"),
+        path_column = "output_path",
+        metadata = function(recs, i) {
+            list(
+                case_id = recs$case_id[[i]],
+                weather_year = recs$weather_year[[i]]
+            )
+        },
+        missing = c("Missing Parquet.", "x" = "{.path {path}}"),
+        stage = "morphed"
+    )
+    # Stops after reading only the first 2 of 4 files needed for n = 5L in order.
+    expect_equal(query_count, 2L)
+    expect_equal(nrow(lim_rows), 5L)
+    expect_named(lim_rows, c("case_id", "file_no", "row_no", "value"))
+    expect_identical(
+        lim_rows$case_id,
+        c("case-01", "case-01", "case-01", "case-02", "case-02")
+    )
+    expect_identical(lim_rows$row_no, c(1L, 2L, 3L, 1L, 2L))
+
+    # Column projection without metadata (ShiftClimate path) uses one query.
+    query_count <- 0L
+    proj_rows <- shift_inspect__read_artifact_rows(
+        store = store,
+        records = records,
+        n = Inf,
+        columns = c("file_no", "value"),
+        path_column = "output_path",
+        missing = c("Missing Parquet.", "x" = "{.path {path}}"),
+        stage = "extracted"
+    )
+    expect_equal(query_count, 1L)
+    expect_equal(nrow(proj_rows), 12L)
+    expect_named(proj_rows, c("file_no", "value"))
+    expect_identical(proj_rows$file_no, rep(1:4, each = 3L))
+
+    # Unknown columns still raise stage-specific error when metadata is attached.
+    expect_error(
+        shift_inspect__read_artifact_rows(
+            store = store,
+            records = records,
+            n = 2L,
+            columns = "does_not_exist",
+            path_column = "output_path",
+            metadata = function(recs, i) list(case_id = recs$case_id[[i]]),
+            missing = c("Missing Parquet.", "x" = "{.path {path}}"),
+            stage = "morphed"
+        ),
+        "Unknown morphed data column"
+    )
+
+    # Missing file reports the exact missing path cleanly.
+    unlink(abs_paths[[3L]])
+    expect_error(
+        shift_inspect__read_artifact_rows(
+            store = store,
+            records = records,
+            n = Inf,
+            path_column = "output_path",
+            missing = c("Missing Parquet.", "x" = "{.path {path}}"),
+            stage = "extracted"
+        ),
+        "Missing Parquet"
     )
 })
 

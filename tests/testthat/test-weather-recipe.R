@@ -104,14 +104,9 @@ test_that("registered recipe policies, versions, and backend contracts enforce c
         "persisted version"
     )
 
-    # Incompatible pipeline components are rejected at registration time
-    registry <- new.env(parent = emptyenv())
+    # Incompatible pipeline components are rejected during catalog validation
     daily_spec <- recipe__get("epwshiftr_daily_power")
-    recipe__register(daily_spec, registry = registry)
-    expect_error(
-        recipe__register(daily_spec, registry = registry),
-        "already registered"
-    )
+    expect_identical(recipe__validate_registration(daily_spec), daily_spec)
     bad_components <- daily_spec@components
     bad_components$signal <- "missing_signal"
     incompatible <- recipe__spec(
@@ -132,7 +127,7 @@ test_that("registered recipe policies, versions, and backend contracts enforce c
         default_policy = "harmonized"
     )
     expect_error(
-        recipe__register(incompatible, registry = registry),
+        recipe__validate_registration(incompatible),
         "do not match"
     )
 

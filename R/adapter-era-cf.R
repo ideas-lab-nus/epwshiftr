@@ -223,9 +223,284 @@ era__netcdf_time <- function(handle, names) {
 }
 # }}}
 
+# Select native ERA5 source points before temporal or psychrometric transforms.
+# Nearest selection supports either coordinate-wise indexing (reference EPW) or
+# 3D chord distance (CF adapter); interpolated methods require a complete 0.25-
+# degree enclosing cell.
+# era__grid_sources {{{
+era__grid_sources <- function(
+    latitude,
+    longitude,
+    site,
+    method = "nearest",
+    nearest_convention = c("coordinate_wise", "tunnel_dist")
+) {
+    checkmate::assert_choice(method, c("nearest", "idw", "bilinear", "mean"))
+    nearest_convention <- match.arg(nearest_convention)
+    if (identical(method, "nearest")) {
+        if (identical(nearest_convention, "tunnel_dist")) {
+            return(spatial__region_grid_sources(
+                "nearest",
+                latitude,
+                longitude,
+                site@lat,
+                reanalysis__longitude(site@lon)
+            ))
+        }
+        yi <- which.min(abs(latitude - site@lat))
+        xi <- which.min(abs(((longitude - site@lon + 180) %% 360) - 180))
+        sources <- spatial__region_grid_sources(
+            method,
+            latitude[yi],
+            longitude[xi],
+            site@lat,
+            site@lon
+        )
+        data.table::set(sources, j = "ind_lat", value = yi)
+        data.table::set(sources, j = "ind_lon", value = xi)
+        return(sources)
+    }
+    if (anyDuplicated(latitude) || anyDuplicated((longitude + 180) %% 360)) {
+        cli::cli_abort("Interpolated ERA5 axes must have unique coordinates.")
+    }
+    # This bounded adapter accepts the regular 0.25-degree ERA5 product.
+    # Check a real enclosing cell even for IDW, preventing a partial point
+    # download from being silently advertised as a four-point extraction.
+    cell <- spatial__region_grid_sources(
+        "bilinear",
+        latitude,
+        longitude,
+        site@lat,
+        site@lon,
+        cyclic = FALSE
+    )
+    lat_span <- diff(range(cell$grid_lat))
+    lon_span <- diff(range((cell$grid_lon - site@lon + 180) %% 360 - 180))
+    if (abs(lat_span - 0.25) > 1e-8 || abs(lon_span - 0.25) > 1e-8) {
+        cli::cli_abort(
+            "Interpolated ERA5 input must enclose the site with a complete 0.25-degree cell."
+        )
+    }
+    spatial__region_grid_sources(
+        method,
+        latitude,
+        longitude,
+        site@lat,
+        site@lon,
+        cyclic = FALSE
+    )
+}
+# }}}
+
+# Read at most four rectilinear points using bounded NetCDF hyperslab slicing.
+# Extra non-time/non-spatial dimensions either abort (strict default) or
+# collapse to the first finite slice in coordinate order per valid time.
+# era__read_field {{{
+era__read_field <- function(
+    handle,
+    variable,
+    site,
+    method = "nearest",
+    nearest_convention = c("coordinate_wise", "tunnel_dist"),
+    require_gregorian = TRUE,
+    require_coordinates = TRUE,
+    allow_extra_dims = FALSE
+) {
+    nearest_convention <- match.arg(nearest_convention)
+    names <- era__netcdf_variables(handle)
+    manifest <- era5__variable_manifest()
+    aliases <- manifest$aliases[[match(variable, manifest$variable_id)]]
+    found <- intersect(aliases, names)
+    if (length(found) != 1L) {
+        cli::cli_abort("Expected exactly one ERA5 field for {.val {variable}}.")
+    }
+    time <- era__netcdf_time(handle, names)
+    if (isTRUE(require_gregorian)) {
+        calendar <- as.character(era__netcdf_attribute(
+            handle,
+            time$name,
+            "calendar",
+            "standard"
+        ))
+        if (!calendar %in% c("standard", "gregorian", "proleptic_gregorian")) {
+            cli::cli_abort("ERA5 reference EPW requires a Gregorian calendar.")
+        }
+    }
+    lat_name <- intersect(c("latitude", "lat"), names)
+    lon_name <- intersect(c("longitude", "lon"), names)
+    if (
+        length(lat_name) > 1L ||
+            length(lon_name) > 1L ||
+            (isTRUE(require_coordinates) &&
+                (length(lat_name) != 1L || length(lon_name) != 1L))
+    ) {
+        cli::cli_abort(
+            "ERA5 files must declare latitude and longitude coordinates."
+        )
+    }
+    latitude <- if (length(lat_name) == 1L) {
+        era__netcdf_coordinate(handle, lat_name)
+    } else {
+        as.numeric(site@lat)
+    }
+    longitude <- reanalysis__longitude(
+        if (length(lon_name) == 1L) {
+            era__netcdf_coordinate(handle, lon_name)
+        } else {
+            as.numeric(site@lon)
+        }
+    )
+    if (any(!is.finite(c(latitude, longitude)))) {
+        cli::cli_abort("Non-finite ERA5 grid coordinates.")
+    }
+    sources <- era__grid_sources(
+        latitude,
+        longitude,
+        site,
+        method = method,
+        nearest_convention = nearest_convention
+    )
+    info <- RNetCDF::var.inq.nc(handle, found)
+    if (!length(info$dimids) || collapse::allNA(info$dimids)) {
+        cli::cli_abort("ERA5 field lacks its validity-time dimension.")
+    }
+    dims <- lapply(info$dimids, function(id) RNetCDF::dim.inq.nc(handle, id))
+    dn <- vapply(dims, "[[", character(1L), "name")
+    counts <- vapply(dims, function(x) as.integer(x$length), integer(1L))
+    starts <- rep(1L, length(dn))
+    # RNetCDF represents a scalar's dimids with NA, not integer(0).
+    # Use ndims to distinguish a scalar coordinate from an unresolved axis.
+    dimensions <- function(name) {
+        if (!length(name)) {
+            return(integer())
+        }
+        var_info <- RNetCDF::var.inq.nc(handle, name)
+        if (var_info$ndims == 0L) integer() else var_info$dimids
+    }
+    time_dims <- dimensions(time$name)
+    lat_dims <- dimensions(lat_name)
+    lon_dims <- dimensions(lon_name)
+    if (
+        length(time_dims) != 1L ||
+            length(lat_dims) > 1L ||
+            length(lon_dims) > 1L ||
+            (length(lat_dims) &&
+                length(lon_dims) &&
+                identical(lat_dims, lon_dims))
+    ) {
+        cli::cli_abort(
+            "Only rectilinear ERA5 grids or scalar point coordinates are supported."
+        )
+    }
+    ti <- match(time_dims, info$dimids)
+    if (is.na(ti)) {
+        cli::cli_abort("ERA5 field lacks its validity-time dimension.")
+    }
+    extra_indices <- integer(length(dn))
+    n_extra <- 0L
+    for (index in seq_along(dn)) {
+        dimid <- info$dimids[[index]]
+        if (dimid %in% lat_dims) {
+            counts[[index]] <- 1L
+        } else if (dimid %in% lon_dims) {
+            counts[[index]] <- 1L
+        } else if (index != ti && counts[[index]] != 1L) {
+            if (!isTRUE(allow_extra_dims) || !identical(method, "nearest")) {
+                cli::cli_abort(
+                    "Ambiguous ERA5 dimension {.val {dn[[index]]}}; select one version/member first."
+                )
+            }
+            n_extra <- n_extra + 1L
+            extra_indices[[n_extra]] <- index
+        }
+    }
+    extra_indices <- extra_indices[seq_len(n_extra)]
+    if (length(extra_indices)) {
+        # ERA5 results can retain two expver slices near the ERA5/ERA5T
+        # boundary. Slice only the nearest point and pick the first finite
+        # value in extra-coordinate order for each valid time.
+        starts[info$dimids %in% lat_dims] <- sources$ind_lat[[1L]]
+        starts[info$dimids %in% lon_dims] <- sources$ind_lon[[1L]]
+        raw_slice <- RNetCDF::var.get.nc(
+            handle,
+            found,
+            start = starts,
+            count = counts,
+            collapse = FALSE,
+            unpack = TRUE
+        )
+        kept_dims <- sort(c(ti, extra_indices))
+        dim(raw_slice) <- counts[kept_dims]
+        time_pos <- match(ti, kept_dims)
+        extra_pos <- setdiff(seq_along(kept_dims), time_pos)
+        perm <- c(time_pos, extra_pos)
+        if (!identical(perm, seq_along(kept_dims))) {
+            raw_slice <- aperm(raw_slice, perm)
+        }
+        extra_names <- dn[kept_dims[extra_pos]]
+        extra_coords <- lapply(seq_along(extra_names), function(k) {
+            nm <- extra_names[[k]]
+            if (nm %in% names) {
+                era__netcdf_coordinate(handle, nm)
+            } else {
+                seq_len(counts[[kept_dims[extra_pos[[k]]]]])
+            }
+        })
+        mat <- matrix(as.numeric(raw_slice), nrow = length(time$value))[,
+            do.call(order, do.call(expand.grid, extra_coords)),
+            drop = FALSE
+        ]
+        values <- rep(NA_real_, length(time$value))
+        for (col_idx in seq_len(ncol(mat))) {
+            need <- !is.finite(values)
+            if (!any(need)) {
+                break
+            }
+            fill <- need & is.finite(mat[, col_idx])
+            values[fill] <- mat[fill, col_idx]
+        }
+    } else {
+        values <- numeric(length(time$value))
+        # Bounded external I/O: each selected point is read once, including
+        # zero-weight points. Missing values are not silently reweighted away.
+        for (i in seq_len(nrow(sources))) {
+            starts[info$dimids %in% lat_dims] <- sources$ind_lat[[i]]
+            starts[info$dimids %in% lon_dims] <- sources$ind_lon[[i]]
+            point <- as.numeric(RNetCDF::var.get.nc(
+                handle,
+                found,
+                start = starts,
+                count = counts,
+                unpack = TRUE
+            ))
+            if (length(point) != length(time$value)) {
+                cli::cli_abort(
+                    "ERA5 values and validity-time coordinate differ in length."
+                )
+            }
+            values <- values + point * sources$weight[[i]]
+        }
+    }
+    list(
+        data = data.table::data.table(utc_time = time$value, value = values),
+        units = as.character(era__netcdf_attribute(handle, found, "units", "")),
+        variable = found,
+        grid = if (identical(method, "nearest")) {
+            c(
+                latitude = sources$grid_lat[[1L]],
+                longitude = sources$grid_lon[[1L]]
+            )
+        } else {
+            c(latitude = site@lat, longitude = reanalysis__longitude(site@lon))
+        },
+        grid_sources = sources
+    )
+}
+# }}}
+
 # Read one requested ERA source field and select the nearest returned grid
-# centre. The full CDS request may return a small cell while the ARCO-backed
-# time-series service normally returns one point.
+# centre via bounded hyperslab slicing. The full CDS request may return a small
+# cell while the ARCO-backed time-series service normally returns one point.
 # era__read_netcdf {{{
 era__read_netcdf <- function(path, source_variable, site) {
     checkmate::assert_string(path, min.chars = 1L)
@@ -235,140 +510,38 @@ era__read_netcdf <- function(path, source_variable, site) {
     }
     handle <- RNetCDF::open.nc(path)
     on.exit(RNetCDF::close.nc(handle), add = TRUE)
-    variables <- era__netcdf_variables(handle)
-    manifest <- era5__variable_manifest()
-    row <- manifest[variable_id == source_variable]
-    aliases <- row$aliases[[1L]]
-    data_name <- intersect(aliases, variables)
-    if (!length(data_name)) {
-        cli::cli_abort(
-            "ERA NetCDF result does not contain {.val {row$era_variable}}."
-        )
-    }
-    data_name <- data_name[[1L]]
-    info <- RNetCDF::var.inq.nc(handle, data_name)
-    dimensions <- lapply(info$dimids, function(id) {
-        RNetCDF::dim.inq.nc(handle, id)
-    })
-    dimension_names <- vapply(dimensions, `[[`, character(1L), "name")
-    dimension_lengths <- vapply(
-        dimensions,
-        function(value) {
-            as.integer(value$length)
-        },
-        integer(1L)
+    field <- era__read_field(
+        handle = handle,
+        variable = source_variable,
+        site = site,
+        method = "nearest",
+        nearest_convention = "tunnel_dist",
+        require_gregorian = FALSE,
+        require_coordinates = FALSE,
+        allow_extra_dims = TRUE
     )
-    values <- RNetCDF::var.get.nc(handle, data_name, collapse = FALSE)
-    if (!length(dimension_lengths)) {
-        cli::cli_abort("ERA weather variables must contain a time dimension.")
-    }
-    dim(values) <- dimension_lengths
-    indices <- arrayInd(seq_along(values), .dim = dimension_lengths)
-    data <- data.table::data.table(value = as.numeric(values))
-    time <- era__netcdf_time(handle, variables)
-
-    for (index in seq_along(dimension_names)) {
-        name <- dimension_names[[index]]
-        coordinate_name <- if (name %in% variables) {
-            name
-        } else if (name == "latitude" && "lat" %in% variables) {
-            "lat"
-        } else if (name == "longitude" && "lon" %in% variables) {
-            "lon"
-        } else {
-            NULL
-        }
-        if (is.null(coordinate_name)) {
-            data[[name]] <- indices[, index]
-        } else if (coordinate_name == time$name) {
-            data[["utc_time"]] <- time$value[indices[, index]]
-        } else {
-            coordinate <- era__netcdf_coordinate(handle, coordinate_name)
-            data[[name]] <- coordinate[indices[, index]]
-        }
-    }
-    if (!"utc_time" %in% names(data)) {
-        cli::cli_abort("ERA weather variable is not indexed by its time axis.")
-    }
-
-    latitude_name <- intersect(c("latitude", "lat"), names(data))
-    longitude_name <- intersect(c("longitude", "lon"), names(data))
-    grid_lat <- if (length(latitude_name)) {
-        as.numeric(data[[latitude_name[[1L]]]])
-    } else {
-        scalar <- intersect(c("latitude", "lat"), variables)
-        if (length(scalar)) {
-            era__netcdf_coordinate(handle, scalar[[1L]])
-        } else {
-            site@lat
-        }
-    }
-    grid_lon <- if (length(longitude_name)) {
-        as.numeric(data[[longitude_name[[1L]]]])
-    } else {
-        scalar <- intersect(c("longitude", "lon"), variables)
-        if (length(scalar)) {
-            era__netcdf_coordinate(handle, scalar[[1L]])
-        } else {
-            site@lon
-        }
-    }
-    if (length(grid_lat) == 1L) {
-        grid_lat <- rep(grid_lat, nrow(data))
-    }
-    if (length(grid_lon) == 1L) {
-        grid_lon <- rep(grid_lon, nrow(data))
-    }
-    if (length(grid_lat) != nrow(data) || length(grid_lon) != nrow(data)) {
-        cli::cli_abort("ERA grid coordinates do not align with weather values.")
-    }
-    normalized_lon <- reanalysis__longitude(grid_lon)
-    site_lon <- reanalysis__longitude(site@lon)
-    distances <- tunnel_dist(grid_lat, normalized_lon, site@lat, site_lon)
-    nearest <- which.min(distances)
-    selected_lat <- grid_lat[[nearest]]
-    selected_lon <- normalized_lon[[nearest]]
-    keep <- abs(grid_lat - selected_lat) <= sqrt(.Machine$double.eps) &
-        abs(normalized_lon - selected_lon) <= sqrt(.Machine$double.eps)
-    data <- data[keep]
-    data[, grid_lat := selected_lat]
-    data[, grid_lon := selected_lon]
-    data[,
-        grid_dist_km := tunnel_dist(
-            selected_lat,
-            selected_lon,
-            site@lat,
-            site_lon
-        )
-    ]
-    # ERA5 results can retain two expver slices near the ERA5/ERA5T boundary.
-    # Prefer the first finite value in coordinate order for each valid time.
-    data <- data[is.finite(value)]
+    data <- field$data[is.finite(field$data$value)]
     if (!nrow(data)) {
         cli::cli_abort(
             "ERA NetCDF result contains no finite {.val {source_variable}} values."
         )
     }
-    data.table::setorderv(data, setdiff(names(data), "value"))
-    data <- data[,
-        .(
-            value = value[[1L]],
-            grid_lat = grid_lat[[1L]],
-            grid_lon = grid_lon[[1L]],
-            grid_dist_km = grid_dist_km[[1L]]
-        ),
-        by = utc_time
-    ]
-    units <- as.character(era__netcdf_attribute(
-        handle,
-        data_name,
-        "units",
-        default = ""
-    ))
+    data.table::setorderv(data, "utc_time")
+    if (collapse::any_duplicated(data$utc_time)) {
+        data <- data[!duplicated(data$utc_time)]
+    }
+    source_row <- field$grid_sources
+    data.table::set(data, j = "grid_lat", value = source_row$grid_lat[[1L]])
+    data.table::set(data, j = "grid_lon", value = source_row$grid_lon[[1L]])
+    data.table::set(
+        data,
+        j = "grid_dist_km",
+        value = source_row$grid_dist_km[[1L]]
+    )
     list(
         data = data[],
-        units = units,
-        variable = data_name,
+        units = field$units,
+        variable = field$variable,
         path = normalizePath(path, winslash = "/", mustWork = TRUE)
     )
 }
@@ -937,9 +1110,15 @@ reanalysis__persist <- function(
     overwrite = FALSE
 ) {
     store__check_open(store)
-    plan_ids <- character()
-    jobs <- list()
-    for (variable in variables) {
+    n_vars <- length(variables)
+    plan_ids <- character(n_vars)
+    jobs <- stats::setNames(vector("list", n_vars), variables)
+    file_rows <- vector("list", n_vars)
+    plan_rows <- vector("list", n_vars)
+    result_rows <- vector("list", n_vars)
+    grid_source_rows <- vector("list", n_vars)
+    for (idx in seq_along(variables)) {
+        variable <- variables[[idx]]
         source_variables <- era5__source_variables(variable, spec@product)
         source_variable <- source_variables[[1L]]
         source <- raw[[source_variable]]
@@ -974,7 +1153,7 @@ reanalysis__persist <- function(
                 ))
             )
         )
-        rows <- normalized$data[variable_id == variable]
+        rows <- normalized$data[normalized$data$variable_id == variable]
         file <- reanalysis__file_row(
             store,
             spec,
@@ -987,7 +1166,6 @@ reanalysis__persist <- function(
             normalized$grid,
             rows
         )
-        store__replace_rows(store, "file_catalog", file, "file_key")
         now <- state__now_utc()
         plan <- data.frame(
             plan_id = identities$plan_ids[[variable]],
@@ -1008,7 +1186,7 @@ reanalysis__persist <- function(
             updated_at = now,
             stringsAsFactors = FALSE
         )
-        rows[, `:=`(
+        row_meta <- list(
             plan_id = plan$plan_id[[1L]],
             file_key = file_key,
             query_id = identities$query_id,
@@ -1020,14 +1198,10 @@ reanalysis__persist <- function(
             variable = variable,
             grid_label = file$grid_label[[1L]],
             method = "nearest"
-        )]
-        store__replace_rows(store, "extraction_plan", plan, "plan_id")
-        store__delete_by_key(
-            store,
-            "extraction_result",
-            "plan_id",
-            plan$plan_id
         )
+        for (col in names(row_meta)) {
+            data.table::set(rows, j = col, value = row_meta[[col]])
+        }
         results <- store__write_extract_partitions(
             store,
             rows,
@@ -1035,12 +1209,6 @@ reanalysis__persist <- function(
             data.table::as.data.table(file),
             overwrite = overwrite,
             project = toupper(spec@dataset)
-        )
-        store__replace_rows(
-            store,
-            "extraction_result",
-            as.data.frame(results),
-            "result_id"
         )
         grid_source <- data.frame(
             source_row_id = state__hash(plan$plan_id, "grid", 1L),
@@ -1059,18 +1227,50 @@ reanalysis__persist <- function(
             created_at = now,
             stringsAsFactors = FALSE
         )
-        store__replace_rows(
-            store,
-            "extraction_grid_source",
-            grid_source,
-            "source_row_id"
-        )
-        plan_ids <- c(plan_ids, plan$plan_id)
-        jobs[[variable]] <- unname(vapply(
+        file_rows[[idx]] <- file
+        plan_rows[[idx]] <- plan
+        result_rows[[idx]] <- as.data.frame(results)
+        grid_source_rows[[idx]] <- grid_source
+        plan_ids[[idx]] <- plan$plan_id
+        jobs[[idx]] <- unname(vapply(
             raw[source_variables],
             function(value) as.character(value$request_id),
             character(1L)
         ))
+    }
+    if (n_vars) {
+        tx_spec <- function(table, column, rows_list, keys = NULL) {
+            rows_df <- as.data.frame(data.table::rbindlist(
+                rows_list,
+                use.names = TRUE,
+                fill = TRUE
+            ))
+            list(
+                table = table,
+                column = column,
+                keys = if (is.null(keys)) unique(rows_df[[column]]) else keys,
+                rows = rows_df
+            )
+        }
+        store_catalog__replace_rows_tx(
+            store,
+            list(
+                tx_spec("file_catalog", "file_key", file_rows),
+                tx_spec("extraction_plan", "plan_id", plan_rows),
+                tx_spec(
+                    "extraction_result",
+                    "plan_id",
+                    result_rows,
+                    keys = unique(plan_ids)
+                ),
+                tx_spec(
+                    "extraction_grid_source",
+                    "source_row_id",
+                    grid_source_rows
+                )
+            ),
+            store = store
+        )
     }
     coverage <- store$coverage(plan_id = plan_ids)
     diagnostics <- shift_stage__bind_diagnostics(
@@ -1236,43 +1436,38 @@ reanalysis__retrieve_cached <- function(
     ) {
         lock_timeout <- 86400
     }
-    retrieved <- state__with_lock(
-        cache_target,
-        {
-            if (file.exists(cache_target) && !isTRUE(overwrite)) {
-                list(
-                    path = normalizePath(
-                        cache_target,
-                        winslash = "/",
-                        mustWork = TRUE
+    retrieved <- cds__retrieve_durable(
+        dataset_id = dataset_id,
+        request = request,
+        target = cache_target,
+        overwrite = overwrite,
+        lock_path = cache_target,
+        lock_timeout = max(30, lock_timeout),
+        executor = function(dataset_id, request, target) {
+            do.call(
+                retrieve,
+                c(
+                    list(
+                        dataset_id,
+                        request,
+                        target,
+                        reporter = reporter,
+                        overwrite = overwrite
                     ),
-                    job = NULL,
-                    reused = TRUE
+                    spec@options
                 )
-            } else {
-                do.call(
-                    retrieve,
-                    c(
-                        list(
-                            dataset_id,
-                            request,
-                            cache_target,
-                            reporter = reporter,
-                            overwrite = overwrite
-                        ),
-                        spec@options
-                    )
-                )
-            }
-        },
-        timeout = max(30, lock_timeout)
+            )
+        }
     )
-    retrieved$path <- reanalysis__materialize_source(
-        retrieved$path,
-        target,
-        overwrite = overwrite
+    list(
+        path = reanalysis__materialize_source(
+            retrieved$path,
+            target,
+            overwrite = overwrite
+        ),
+        job = retrieved$job,
+        reused = retrieved$reused
     )
-    retrieved
 }
 # }}}
 

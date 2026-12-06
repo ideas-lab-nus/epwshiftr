@@ -772,4 +772,132 @@ test_that("shift_climate__derive_hurs_climate() skips workflows with pre_morph_h
     )
 })
 
+test_that("shift_climate__derive_hurs_climate() batches multi-identity lookups and commits atomically", {
+    skip_on_cran()
+
+    vars <- c("huss", "tas", "ps")
+    nc_dir <- withr::local_tempdir(pattern = "spec-batch-hurs-nc-")
+    build_docs <- function(experiment_id, prefix) {
+        rows <- lapply(vars, function(v) {
+            nc <- file.path(nc_dir, sprintf("%s_%s_2060.nc", prefix, v))
+            write_local_cmip6_netcdf_fixture(
+                nc,
+                2060L,
+                variable_id = v,
+                frequency = "day"
+            )
+            doc <- esgf_test__file_docs(
+                basename(nc),
+                opendap_url = nc,
+                download_url = nc,
+                variable_id = v
+            )
+            doc$experiment_id <- experiment_id
+            doc
+        })
+        data.table::rbindlist(rows, use.names = TRUE, fill = TRUE)
+    }
+
+    docs <- data.table::rbindlist(
+        list(
+            build_docs("ssp245", "batch-hurs-a"),
+            build_docs("ssp585", "batch-hurs-b")
+        ),
+        use.names = TRUE,
+        fill = TRUE
+    )
+    calls <- new.env(parent = emptyenv())
+    calls$values <- character()
+    calls$file_fields <- list()
+    shift_test__mock_collect(docs, calls)
+
+    request <- shift_request(
+        project = "CMIP6",
+        experiment = c("ssp245", "ssp585"),
+        variables = vars,
+        frequency = "day"
+    )
+    store_path <- tempfile("shift-batch-derived-hurs-")
+    on.exit(unlink(store_path, recursive = TRUE), add = TRUE)
+    site <- shift_site(
+        "SIN",
+        lon = 103.98,
+        lat = 1.37,
+        label = "singapore",
+        epw = get_cache_epw()
+    )
+    climate <- request |>
+        shift_collect(store = store_path) |>
+        shift_extract(
+            site = site,
+            periods = epw_morph_periods(`2060s` = 2060L),
+            time = c("2060-01-01T00:00:00Z", "2060-01-31T23:59:59Z"),
+            fallback = "error"
+        )
+
+    fc_reads <- 0L
+    tx_calls <- 0L
+    orig_read_in <- store_catalog__read_in
+    orig_tx <- store_catalog__replace_rows_tx
+    testthat::local_mocked_bindings(
+        store_catalog__read_in = function(conn, table, column, values, ...) {
+            if (identical(table, "file_catalog")) {
+                fc_reads <<- fc_reads + 1L
+            }
+            orig_read_in(conn, table, column, values, ...)
+        },
+        store_catalog__replace_rows_tx = function(...) {
+            tx_calls <<- tx_calls + 1L
+            orig_tx(...)
+        },
+        .package = "epwshiftr"
+    )
+
+    derived <- shift_climate__derive_hurs_climate(
+        climate,
+        epw_morph_recipe("original_morphing")
+    )
+
+    # 1 batched file_catalog read in derive_hurs + coverage reads, and 1 atomic TX commit.
+    expect_equal(tx_calls, 1L)
+    expect_lte(fc_reads, 3L)
+
+    cov <- shift_coverage(derived)
+    hurs_cov <- cov[variable_id == "hurs"]
+    expect_equal(nrow(hurs_cov), 2L)
+    expect_true(all(hurs_cov$complete))
+    expect_setequal(hurs_cov$experiment_id, c("ssp245", "ssp585"))
+    expect_equal(length(derived@meta$derived_variables), 2L)
+    expect_true(all(vapply(
+        derived@meta$derived_variables,
+        function(item) identical(item$reused, FALSE),
+        logical(1L)
+    )))
+
+    hurs_data <- shift_data(derived, n = Inf, variables = "hurs")
+    expect_gt(nrow(hurs_data), 0L)
+    expect_true(all(hurs_data$units == "%"))
+    expect_true(all(is.finite(hurs_data$value)))
+    expect_true(all(hurs_data$derived_from == "huss,tas,ps"))
+
+    # Resuming from the pre-derivation climate stage reuses both persisted plans
+    # via the batched existing-coverage lookup with zero DB transactions.
+    tx_calls <- 0L
+    reused <- shift_climate__derive_hurs_climate(
+        climate,
+        epw_morph_recipe("original_morphing"),
+        resume = TRUE
+    )
+    expect_equal(tx_calls, 0L)
+    expect_identical(
+        shift_inspect__ids(reused)$plan_id,
+        shift_inspect__ids(derived)$plan_id
+    )
+    expect_true(all(vapply(
+        reused@meta$derived_variables,
+        function(item) identical(item$reused, TRUE),
+        logical(1L)
+    )))
+})
+
 # vim: fdm=marker :

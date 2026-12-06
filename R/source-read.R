@@ -94,6 +94,7 @@ store__read_extract_dataset <- function(
             list(info = value, valid = valid)
         },
         error = function(error) {
+            dataset__close_owned_async_pool(ds)
             stop(store__access_error(
                 error,
                 phase = "metadata",
@@ -150,12 +151,43 @@ store__read_extract_dataset <- function(
     use_async <- !is.null(reporter) &&
         identical(opened$access_method, "OPeNDAP")
     read_started <- proc.time()[["elapsed"]]
+    run_region_read <- function() {
+        if (!isTRUE(use_async)) {
+            return(do.call(ds$read_region, c(read_args, list(async = FALSE))))
+        }
+        if (!is.null(dataset__runtime_pool(ds))) {
+            return(do.call(ds$read_region, c(read_args, list(async = TRUE))))
+        }
+        pool <- dataset__ensure_owned_async_pool(
+            ds,
+            operation = "read variable data"
+        )
+        succeeded <- FALSE
+        on.exit(
+            {
+                if (!isTRUE(succeeded)) {
+                    state <- dataset__private(ds)$async_state
+                    dataset__close_owned_async_pool(
+                        ds,
+                        force = state %in%
+                            c("running", "cancelled", "timed_out")
+                    )
+                }
+            },
+            add = TRUE
+        )
+        dataset__with_async_pool(ds, pool, {
+            out <- do.call(ds$read_region, c(read_args, list(async = TRUE)))
+            succeeded <- TRUE
+            out
+        })
+    }
     dt <- dataset__with_progress_callback(
         ds,
         callback,
         tryCatch(
             tryCatch(
-                do.call(ds$read_region, c(read_args, list(async = use_async))),
+                run_region_read(),
                 epwshiftr_async_unavailable = function(error) {
                     # A worker launch failure changes liveness only; the
                     # same OPeNDAP read remains valid synchronously.

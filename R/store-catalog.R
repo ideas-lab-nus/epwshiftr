@@ -475,7 +475,7 @@ store_catalog__read_in <- function(
     if (is.factor(values)) {
         values <- as.character(values)
     }
-    values <- collapse::funique(values[!is.na(values)], sort = FALSE)
+    values <- collapse::funique(collapse::na_rm(values), sort = FALSE)
     n <- length(values)
     suffix <- if (!is.null(extra_where) && nzchar(extra_where)) {
         paste0(" AND (", extra_where, ")")
@@ -666,6 +666,411 @@ store_catalog__artifact_rows <- function(conn, artifact_id = NULL) {
 }
 # }}}
 
+STORE_ARTIFACT_KINDS <- c(
+    "query",
+    "dict",
+    "source",
+    "cmip6_index",
+    "netcdf",
+    "extract",
+    "output"
+)
+STORE_ARTIFACT_ROLES <- c(
+    "input",
+    "source",
+    "download",
+    "derived",
+    "output"
+)
+STORE_ARTIFACT_STATUSES <- c("planned", "available", "failed", "missing")
+STORE_ARTIFACT_CHECKSUM_TYPES <- c("md5", "sha256")
+STORE_ARTIFACT_DEFAULT_ROLES <- c(
+    query = "input",
+    dict = "input",
+    source = "source",
+    cmip6_index = "input",
+    netcdf = "download",
+    extract = "derived",
+    output = "output"
+)
+
+# Register one or more file artifacts in a single manifest lock and write batch.
+# Accepts either a list of named specification lists or a data frame whose rows
+# describe artifacts. Preserves exact artifact_id hashing, role inference, and
+# all-or-nothing validation semantics before mutating the manifest.
+# store_catalog__register_artifacts {{{
+store_catalog__register_artifacts <- function(self, private, specs) {
+    private$check_open()
+    is_df <- is.data.frame(specs)
+    if (!is_df && !is.list(specs)) {
+        cli::cli_abort(
+            "`specs` must be a list of artifact specifications or a data frame."
+        )
+    }
+    n <- if (is_df) nrow(specs) else length(specs)
+    if (!n) {
+        return(character())
+    }
+
+    if (is_df) {
+        spec_names <- names(specs)
+        if (!all(c("kind", "path") %in% spec_names)) {
+            cli::cli_abort(
+                "Artifact specification data frame must include `kind` and `path` columns."
+            )
+        }
+        kind_vec <- specs[["kind"]]
+        checkmate::assert_character(kind_vec, any.missing = FALSE, len = n)
+        checkmate::assert_subset(kind_vec, STORE_ARTIFACT_KINDS)
+
+        path_vec <- specs[["path"]]
+        checkmate::assert_character(
+            path_vec,
+            any.missing = FALSE,
+            min.chars = 1L,
+            len = n
+        )
+
+        if ("status" %in% spec_names) {
+            status_vec <- specs[["status"]]
+            checkmate::assert_character(
+                status_vec,
+                any.missing = FALSE,
+                len = n
+            )
+            checkmate::assert_subset(status_vec, STORE_ARTIFACT_STATUSES)
+        } else {
+            status_vec <- rep.int("available", n)
+        }
+
+        if ("checksum_type" %in% spec_names) {
+            checksum_type_vec <- specs[["checksum_type"]]
+            checkmate::assert_character(
+                checksum_type_vec,
+                any.missing = FALSE,
+                len = n
+            )
+            checkmate::assert_subset(
+                checksum_type_vec,
+                STORE_ARTIFACT_CHECKSUM_TYPES
+            )
+        } else {
+            checksum_type_vec <- rep.int("sha256", n)
+        }
+
+        if ("metadata" %in% spec_names) {
+            metadata_list <- specs[["metadata"]]
+            checkmate::assert_list(metadata_list, len = n)
+            for (i in seq_len(n)) {
+                checkmate::assert_list(metadata_list[[i]], null.ok = TRUE)
+            }
+        } else {
+            metadata_list <- NULL
+        }
+
+        if ("role" %in% spec_names) {
+            role_raw <- as.character(specs[["role"]])
+            role_infer <- is.na(role_raw)
+            role_vec <- role_raw
+        } else {
+            role_infer <- rep.int(TRUE, n)
+            role_vec <- rep.int(NA_character_, n)
+        }
+
+        if ("size" %in% spec_names) {
+            size_vec <- as.numeric(specs[["size"]])
+            size_missing <- is.na(size_vec)
+        } else {
+            size_vec <- rep.int(NA_real_, n)
+            size_missing <- rep.int(TRUE, n)
+        }
+
+        if ("checksum" %in% spec_names) {
+            checksum_vec <- as.character(specs[["checksum"]])
+            checksum_vec[is.na(checksum_vec)] <- NA_character_
+            checksum_missing <- is.na(checksum_vec)
+        } else {
+            checksum_vec <- rep.int(NA_character_, n)
+            checksum_missing <- rep.int(TRUE, n)
+        }
+
+        chr_col <- function(col_name) {
+            if (col_name %in% spec_names) {
+                val <- as.character(specs[[col_name]])
+                val[is.na(val)] <- NA_character_
+                val
+            } else {
+                rep.int(NA_character_, n)
+            }
+        }
+        project_vec <- chr_col("project")
+        query_id_vec <- chr_col("query_id")
+        file_key_vec <- chr_col("file_key")
+        dict_id_vec <- chr_col("dict_id")
+        source_url_vec <- chr_col("source_url")
+        source_repo_vec <- chr_col("source_repo")
+        source_tag_vec <- chr_col("source_tag")
+        source_commit_vec <- chr_col("source_commit")
+
+        # Match single-item register_artifact() hash identity where omitted
+        # optional links are NULL rather than NA_character_.
+        hash_opt_col <- function(vec) {
+            out <- vector("list", n)
+            present <- collapse::whichNA(vec, invert = TRUE)
+            for (i in present) {
+                out[[i]] <- vec[[i]]
+            }
+            out
+        }
+        file_key_hash <- hash_opt_col(file_key_vec)
+        dict_id_hash <- hash_opt_col(dict_id_vec)
+        source_commit_hash <- hash_opt_col(source_commit_vec)
+    } else {
+        kind_vec <- character(n)
+        path_vec <- character(n)
+        role_vec <- rep.int(NA_character_, n)
+        role_infer <- logical(n)
+        role_raw_list <- vector("list", n)
+        project_vec <- rep.int(NA_character_, n)
+        status_vec <- character(n)
+        checksum_vec <- rep.int(NA_character_, n)
+        checksum_missing <- logical(n)
+        checksum_type_vec <- character(n)
+        size_vec <- rep.int(NA_real_, n)
+        size_missing <- logical(n)
+        query_id_vec <- rep.int(NA_character_, n)
+        file_key_vec <- rep.int(NA_character_, n)
+        dict_id_vec <- rep.int(NA_character_, n)
+        source_url_vec <- rep.int(NA_character_, n)
+        source_repo_vec <- rep.int(NA_character_, n)
+        source_tag_vec <- rep.int(NA_character_, n)
+        source_commit_vec <- rep.int(NA_character_, n)
+        file_key_hash <- vector("list", n)
+        dict_id_hash <- vector("list", n)
+        source_commit_hash <- vector("list", n)
+        metadata_list <- vector("list", n)
+
+        for (i in seq_len(n)) {
+            spec <- specs[[i]]
+            checkmate::assert_list(spec)
+            nm <- names(spec)
+
+            kind_i <- spec[["kind"]]
+            checkmate::assert_choice(kind_i, STORE_ARTIFACT_KINDS)
+            kind_vec[[i]] <- kind_i
+
+            path_i <- spec[["path"]]
+            checkmate::assert_string(path_i, min.chars = 1L)
+            path_vec[[i]] <- path_i
+
+            status_i <- if ("status" %in% nm) spec[["status"]] else "available"
+            checkmate::assert_choice(status_i, STORE_ARTIFACT_STATUSES)
+            status_vec[[i]] <- status_i
+
+            ct_i <- if ("checksum_type" %in% nm) {
+                spec[["checksum_type"]]
+            } else {
+                "sha256"
+            }
+            checkmate::assert_choice(ct_i, STORE_ARTIFACT_CHECKSUM_TYPES)
+            checksum_type_vec[[i]] <- ct_i
+
+            meta_i <- if ("metadata" %in% nm) spec[["metadata"]] else list()
+            checkmate::assert_list(meta_i, null.ok = TRUE)
+            metadata_list[[i]] <- meta_i
+
+            role_i <- if ("role" %in% nm) spec[["role"]] else NULL
+            if (is.null(role_i)) {
+                role_infer[[i]] <- TRUE
+            } else {
+                role_raw_list[[i]] <- role_i
+            }
+
+            sz_i <- if ("size" %in% nm) spec[["size"]] else NULL
+            if (is.null(sz_i)) {
+                size_missing[[i]] <- TRUE
+            } else {
+                size_vec[[i]] <- as.numeric(sz_i)
+            }
+
+            cs_i <- if ("checksum" %in% nm) spec[["checksum"]] else NULL
+            if (is.null(cs_i)) {
+                checksum_missing[[i]] <- TRUE
+            } else {
+                checksum_vec[[i]] <- state__chr1(cs_i)
+            }
+
+            project_vec[[i]] <- state__chr1(spec[["project"]])
+            query_id_vec[[i]] <- state__chr1(spec[["query_id"]])
+            fk_i <- spec[["file_key"]]
+            di_i <- spec[["dict_id"]]
+            sc_i <- spec[["source_commit"]]
+            if (!is.null(fk_i)) {
+                file_key_hash[[i]] <- fk_i
+                file_key_vec[[i]] <- state__chr1(fk_i)
+            }
+            if (!is.null(di_i)) {
+                dict_id_hash[[i]] <- di_i
+                dict_id_vec[[i]] <- state__chr1(di_i)
+            }
+            source_url_vec[[i]] <- state__chr1(spec[["source_url"]])
+            source_repo_vec[[i]] <- state__chr1(spec[["source_repo"]])
+            source_tag_vec[[i]] <- state__chr1(spec[["source_tag"]])
+            if (!is.null(sc_i)) {
+                source_commit_hash[[i]] <- sc_i
+                source_commit_vec[[i]] <- state__chr1(sc_i)
+            }
+        }
+    }
+
+    private$with_store_lock({
+        abs_paths <- vapply(
+            path_vec,
+            store_abs_path,
+            character(1L),
+            root = private$store_path,
+            USE.NAMES = FALSE
+        )
+        rel_paths <- vapply(
+            abs_paths,
+            store_rel_path,
+            character(1L),
+            root = private$store_path,
+            USE.NAMES = FALSE
+        )
+        if (any(role_infer)) {
+            role_vec[role_infer] <- unname(
+                STORE_ARTIFACT_DEFAULT_ROLES[kind_vec[role_infer]]
+            )
+        }
+        explicit_roles <- collapse::whichv(role_infer, FALSE)
+        if (length(explicit_roles)) {
+            if (is_df) {
+                checkmate::assert_subset(
+                    role_vec[explicit_roles],
+                    STORE_ARTIFACT_ROLES
+                )
+            } else {
+                for (i in explicit_roles) {
+                    checkmate::assert_choice(
+                        role_raw_list[[i]],
+                        STORE_ARTIFACT_ROLES
+                    )
+                    role_vec[[i]] <- role_raw_list[[i]]
+                }
+            }
+        }
+
+        exists_vec <- file.exists(abs_paths)
+        need_size <- size_missing & exists_vec
+        if (any(need_size)) {
+            size_vec[need_size] <- as.numeric(
+                file.info(abs_paths[need_size], extra_cols = FALSE)$size
+            )
+        }
+        need_hash <- collapse::whichv(
+            checksum_missing & exists_vec & status_vec == "available",
+            TRUE
+        )
+        if (length(need_hash)) {
+            hash_keys <- paste0(
+                checksum_type_vec[need_hash],
+                "\r",
+                abs_paths[need_hash]
+            )
+            uniq_pos <- collapse::whichv(duplicated(hash_keys), FALSE)
+            uniq_idx <- need_hash[uniq_pos]
+            uniq_hashes <- vapply(
+                uniq_idx,
+                function(i) {
+                    store_hash_file(abs_paths[[i]], checksum_type_vec[[i]])
+                },
+                character(1L)
+            )
+            checksum_vec[need_hash] <- uniq_hashes[collapse::fmatch(
+                hash_keys,
+                hash_keys[uniq_pos]
+            )]
+        }
+
+        artifact_ids <- vapply(
+            seq_len(n),
+            function(i) {
+                state__hash(
+                    kind_vec[[i]],
+                    rel_paths[[i]],
+                    checksum_vec[[i]],
+                    file_key_hash[[i]],
+                    dict_id_hash[[i]],
+                    source_commit_hash[[i]]
+                )
+            },
+            character(1L)
+        )
+        empty_meta_json <- as.character(jsonlite::toJSON(
+            list(),
+            auto_unbox = TRUE,
+            null = "null"
+        ))
+        metadata_json <- if (is.null(metadata_list)) {
+            rep.int(empty_meta_json, n)
+        } else {
+            vapply(
+                metadata_list,
+                function(meta) {
+                    if (
+                        is.null(meta) ||
+                            (length(meta) == 0L && is.null(names(meta)))
+                    ) {
+                        empty_meta_json
+                    } else {
+                        as.character(jsonlite::toJSON(
+                            meta,
+                            auto_unbox = TRUE,
+                            null = "null"
+                        ))
+                    }
+                },
+                character(1L)
+            )
+        }
+
+        now <- state__now_utc()
+        rows <- data.frame(
+            artifact_id = artifact_ids,
+            kind = kind_vec,
+            role = role_vec,
+            project = project_vec,
+            relative_path = rel_paths,
+            checksum = checksum_vec,
+            checksum_type = checksum_type_vec,
+            size = as.numeric(size_vec),
+            status = status_vec,
+            query_id = query_id_vec,
+            file_key = file_key_vec,
+            dict_id = dict_id_vec,
+            source_url = source_url_vec,
+            source_repo = source_repo_vec,
+            source_tag = source_tag_vec,
+            source_commit = source_commit_vec,
+            metadata_json = metadata_json,
+            created_at = rep(now, n),
+            updated_at = rep(now, n),
+            stringsAsFactors = FALSE
+        )
+        if (anyDuplicated(rows$artifact_id)) {
+            rows <- rows[
+                !duplicated(rows$artifact_id, fromLast = TRUE),
+                ,
+                drop = FALSE
+            ]
+        }
+        private$replace_rows("artifact", rows, "artifact_id")
+        artifact_ids
+    })
+}
+# }}}
+
 # store_catalog__register_artifact {{{
 store_catalog__register_artifact <- function(
     self,
@@ -687,106 +1092,28 @@ store_catalog__register_artifact <- function(
     source_commit = NULL,
     metadata = list()
 ) {
-    private$check_open()
-    checkmate::assert_choice(
-        kind,
-        c(
-            "query",
-            "dict",
-            "source",
-            "cmip6_index",
-            "netcdf",
-            "extract",
-            "output"
-        )
-    )
-    checkmate::assert_string(path, min.chars = 1L)
-    checkmate::assert_choice(
-        status,
-        c("planned", "available", "failed", "missing")
-    )
-    checkmate::assert_choice(checksum_type, c("md5", "sha256"))
-    checkmate::assert_list(metadata, null.ok = TRUE)
-
-    private$with_store_lock({
-        path <- store_abs_path(path, root = private$store_path)
-        rel_path <- store_rel_path(path, root = private$store_path)
-        exists <- file.exists(path)
-        if (is.null(role)) {
-            role <- switch(
-                kind,
-                query = "input",
-                dict = "input",
-                source = "source",
-                cmip6_index = "input",
-                netcdf = "download",
-                extract = "derived",
-                output = "output"
-            )
-        }
-        checkmate::assert_choice(
-            role,
-            c("input", "source", "download", "derived", "output")
-        )
-
-        if (is.null(size) && exists) {
-            size <- as.numeric(file.info(path, extra_cols = FALSE)$size)
-        }
-        if (
-            is.null(checksum) &&
-                exists &&
-                identical(status, "available")
-        ) {
-            checksum <- store_hash_file(path, checksum_type)
-        }
-        if (is.null(size)) {
-            size <- NA_real_
-        }
-        if (is.null(checksum)) {
-            checksum <- NA_character_
-        }
-        if (is.null(metadata)) {
-            metadata <- list()
-        }
-
-        artifact_id <- state__hash(
-            kind,
-            rel_path,
-            checksum,
-            file_key,
-            dict_id,
-            source_commit
-        )
-        now <- state__now_utc()
-        row <- data.frame(
-            artifact_id = artifact_id,
+    store_catalog__register_artifacts(
+        self,
+        private,
+        list(list(
             kind = kind,
+            path = path,
             role = role,
-            project = state__chr1(project),
-            relative_path = rel_path,
-            checksum = state__chr1(checksum),
-            checksum_type = checksum_type,
-            size = as.numeric(size),
+            project = project,
             status = status,
-            query_id = state__chr1(query_id),
-            file_key = state__chr1(file_key),
-            dict_id = state__chr1(dict_id),
-            source_url = state__chr1(source_url),
-            source_repo = state__chr1(source_repo),
-            source_tag = state__chr1(source_tag),
-            source_commit = state__chr1(source_commit),
-            metadata_json = jsonlite::toJSON(
-                metadata,
-                auto_unbox = TRUE,
-                null = "null"
-            ),
-            created_at = now,
-            updated_at = now,
-            stringsAsFactors = FALSE
-        )
-        private$replace_rows("artifact", row, "artifact_id")
-        artifact_id
-    })
+            checksum = checksum,
+            checksum_type = checksum_type,
+            size = size,
+            query_id = query_id,
+            file_key = file_key,
+            dict_id = dict_id,
+            source_url = source_url,
+            source_repo = source_repo,
+            source_tag = source_tag,
+            source_commit = source_commit,
+            metadata = metadata
+        ))
+    )[[1L]]
 }
 # }}}
 
@@ -1958,8 +2285,9 @@ store_catalog__add_files <- function(self, private, files, label = NULL) {
     private$with_store_lock({
         result_type <- store__result_type(files)
         dt <- store__file_table(files)
-        files_node <- query_result__index_node(files)
-        files_param <- query_result__parameter(files)
+        files_state <- query_result__state(files)
+        files_node <- files_state$index_node
+        files_param <- files_state$parameter
         query_id <- state__hash(
             result_type,
             files_node,
@@ -3748,6 +4076,210 @@ store_catalog__write_parquet <- function(
     }
 
     invisible(path)
+}
+# }}}
+
+# Read one or more Parquet files in bounded DuckDB multi-file batches with
+# optional column projection, WHERE/GROUP BY pushdown, early row-limit stop,
+# and collision-free source-file tagging via DuckDB's named `filename` option.
+# Accepts either an open EsgStore or a valid DuckDB connection.
+# store_parquet__read_chunks {{{
+store_parquet__read_chunks <- function(
+    conn,
+    paths,
+    columns = NULL,
+    where = NULL,
+    limit = NULL,
+    chunk_size = 1000L,
+    include_source_file = FALSE,
+    source_file_col = "__source_file",
+    union_by_name = TRUE,
+    select_sql = NULL,
+    group_by = NULL
+) {
+    conn <- store_catalog__resolve_conn(conn)
+    checkmate::assert_character(paths, any.missing = FALSE, min.chars = 1L)
+    checkmate::assert_character(
+        columns,
+        any.missing = FALSE,
+        min.chars = 1L,
+        min.len = 1L,
+        null.ok = TRUE
+    )
+    checkmate::assert_count(chunk_size, positive = TRUE)
+    chunk_size <- as.integer(chunk_size)
+    checkmate::assert_flag(include_source_file)
+    checkmate::assert_string(source_file_col, min.chars = 1L)
+    checkmate::assert_flag(union_by_name)
+    checkmate::assert_string(group_by, min.chars = 1L, null.ok = TRUE)
+
+    if (!is.null(select_sql) && !is.null(columns)) {
+        cli::cli_abort("Specify either `columns` or `select_sql`, not both.")
+    }
+    if (!is.null(select_sql) && !is.function(select_sql)) {
+        checkmate::assert_string(select_sql, min.chars = 1L)
+    }
+    if (!is.null(where) && !is.function(where)) {
+        checkmate::assert_string(where, min.chars = 1L)
+    }
+
+    remaining <- Inf
+    if (!is.null(limit)) {
+        if (
+            !is.numeric(limit) ||
+                length(limit) != 1L ||
+                is.na(limit) ||
+                limit < 0
+        ) {
+            cli::cli_abort(
+                "`limit` must be `NULL`, `Inf`, or a non-negative integer."
+            )
+        }
+        if (is.finite(limit)) {
+            if (limit != trunc(limit)) {
+                cli::cli_abort(
+                    "`limit` must be `NULL`, `Inf`, or a non-negative integer."
+                )
+            }
+            remaining <- trunc(limit)
+        }
+    }
+
+    unique_paths <- collapse::funique(as.character(paths), sort = FALSE)
+    n_paths <- length(unique_paths)
+    if (!n_paths) {
+        return(data.table::data.table())
+    }
+
+    static_select <- if (!is.null(select_sql)) {
+        if (is.function(select_sql)) NULL else select_sql
+    } else if (is.null(columns)) {
+        "*"
+    } else {
+        proj_cols <- if (
+            isTRUE(include_source_file) && !(source_file_col %in% columns)
+        ) {
+            c(source_file_col, columns)
+        } else {
+            columns
+        }
+        paste(
+            vapply(
+                proj_cols,
+                function(col) ddb_ident(conn, col),
+                character(1L)
+            ),
+            collapse = ", "
+        )
+    }
+
+    read_opts <- character()
+    if (isTRUE(union_by_name)) {
+        read_opts <- c(read_opts, "union_by_name = true")
+    }
+    if (isTRUE(include_source_file)) {
+        read_opts <- c(
+            read_opts,
+            sprintf("filename = %s", ddb_literal(conn, source_file_col))
+        )
+    }
+    opt_suffix <- if (length(read_opts)) {
+        paste0(", ", paste(read_opts, collapse = ", "))
+    } else {
+        ""
+    }
+    group_clause <- if (!is.null(group_by)) {
+        paste0(" GROUP BY ", group_by)
+    } else {
+        ""
+    }
+
+    starts <- seq.int(1L, n_paths, by = chunk_size)
+    n_chunks <- length(starts)
+    parts <- vector("list", n_chunks)
+    n_used <- 0L
+
+    for (idx in seq_len(n_chunks)) {
+        s <- starts[[idx]]
+        e <- min(s + chunk_size - 1L, n_paths)
+        chunk <- unique_paths[s:e]
+
+        select_clause <- if (is.null(static_select)) {
+            select_sql(chunk)
+        } else {
+            static_select
+        }
+        where_val <- if (is.function(where)) where(chunk) else where
+        where_clause <- if (!is.null(where_val) && nzchar(where_val)) {
+            paste0(" WHERE ", where_val)
+        } else {
+            ""
+        }
+        limit_clause <- if (is.finite(remaining)) {
+            sprintf(" LIMIT %.0f", remaining)
+        } else {
+            ""
+        }
+
+        path_list <- sprintf(
+            "[%s]",
+            paste(ddb_literal(conn, chunk), collapse = ", ")
+        )
+        sql <- paste0(
+            "SELECT ",
+            select_clause,
+            " FROM read_parquet(",
+            path_list,
+            opt_suffix,
+            ")",
+            where_clause,
+            group_clause,
+            limit_clause
+        )
+        part <- data.table::as.data.table(ddb_query(conn, sql))
+        if (
+            isTRUE(include_source_file) &&
+                source_file_col %in% names(part) &&
+                nrow(part)
+        ) {
+            raw_src <- as.character(part[[source_file_col]])
+            raw_slash <- gsub("\\\\", "/", raw_src)
+            chunk_slash <- gsub("\\\\", "/", chunk)
+            pos <- collapse::fmatch(raw_slash, chunk_slash)
+            miss <- collapse::whichNA(pos)
+            if (length(miss)) {
+                raw_norm <- normalizePath(
+                    raw_src[miss],
+                    winslash = "/",
+                    mustWork = FALSE
+                )
+                chunk_norm <- normalizePath(
+                    chunk,
+                    winslash = "/",
+                    mustWork = FALSE
+                )
+                pos[miss] <- collapse::fmatch(raw_norm, chunk_norm)
+            }
+            hit <- collapse::whichNA(pos, invert = TRUE)
+            if (length(hit)) {
+                raw_src[hit] <- chunk[pos[hit]]
+                data.table::set(part, j = source_file_col, value = raw_src)
+            }
+        }
+        n_used <- idx
+        parts[[idx]] <- part
+        if (is.finite(remaining)) {
+            remaining <- remaining - nrow(part)
+            if (remaining <= 0) {
+                break
+            }
+        }
+    }
+
+    if (n_used == 1L) {
+        return(parts[[1L]])
+    }
+    data.table::rbindlist(parts[seq_len(n_used)], use.names = TRUE, fill = TRUE)
 }
 # }}}
 

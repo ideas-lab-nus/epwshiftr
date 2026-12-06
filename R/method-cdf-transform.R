@@ -29,46 +29,35 @@ CDFT_FAMIEN_VARIABLES <- c(
 # precipitation flux has the numerically equivalent kg m-2 s-1 unit.
 CDFT_PR_SSR_THRESHOLD <- 1e-8
 
-# Construct the tunable settings record shared by the Famien et al. daily
-# profiles. Their Africa application supplies the 17-year fitting window and
-# central 9-year output block; fixed empirical and edge conventions remain in
-# component metadata and output provenance.
-# cdft__default_settings {{{
-cdft__default_settings <- function(
-    bounds,
-    distribution_model = c("continuous", "precipitation_ssr"),
-    ssr_threshold = 0
-) {
-    distribution_model <- match.arg(distribution_model)
-    list(
+# Build only literature-supported variable profiles; unlike more generic
+# quantile methods, no unvalidated variable alternatives are added here.
+# cdft__profiles {{{
+cdft__profiles <- function() {
+    base <- list(
         future_window_years = 17L,
         output_block_years = 9L,
         min_samples = 10L,
         target_grid_points = 1000L,
         tail_development_factor = 2,
-        bounds = bounds,
-        distribution_model = distribution_model,
-        ssr_threshold = ssr_threshold,
+        bounds = c(-Inf, Inf),
+        distribution_model = "continuous",
+        ssr_threshold = 0,
         random_seed = 1L
     )
-}
-# }}}
-
-# Build only literature-supported variable profiles; unlike more generic
-# quantile methods, no unvalidated variable alternatives are added here.
-# cdft__profiles {{{
-cdft__profiles <- function() {
-    settings <- list(
-        pr = cdft__default_settings(
-            c(0, Inf),
-            "precipitation_ssr",
-            CDFT_PR_SSR_THRESHOLD
-        ),
-        tas = cdft__default_settings(c(-Inf, Inf)),
-        tasmin = cdft__default_settings(c(-Inf, Inf)),
-        tasmax = cdft__default_settings(c(-Inf, Inf)),
-        rsds = cdft__default_settings(c(0, Inf)),
-        sfcWind = cdft__default_settings(c(0, Inf))
+    settings <- signal__profile_settings(
+        base,
+        list(
+            pr = list(
+                bounds = c(0, Inf),
+                distribution_model = "precipitation_ssr",
+                ssr_threshold = CDFT_PR_SSR_THRESHOLD
+            ),
+            tas = list(),
+            tasmin = list(),
+            tasmax = list(),
+            rsds = list(bounds = c(0, Inf)),
+            sfcWind = list(bounds = c(0, Inf))
+        )
     )
     signal__build_profiles(
         settings_by_variable = settings,
@@ -92,64 +81,44 @@ cdft__profiles <- function() {
 # Validate all tunable CDF-t settings at the signal-kernel boundary.
 # cdft__settings {{{
 cdft__settings <- function(settings) {
-    expected <- c(
-        "future_window_years",
-        "output_block_years",
-        "min_samples",
-        "target_grid_points",
-        "tail_development_factor",
-        "bounds",
-        "distribution_model",
-        "ssr_threshold",
-        "random_seed"
+    signal__resolve_method_settings(
+        settings,
+        schema = list(
+            future_window_years = "future_window",
+            output_block_years = "future_window",
+            min_samples = list(type = "integer", lower = 2L),
+            target_grid_points = list(type = "integer", lower = 100L),
+            tail_development_factor = "positive_number",
+            bounds = "bounds",
+            distribution_model = list(
+                type = "choice",
+                choices = c("continuous", "precipitation_ssr")
+            ),
+            ssr_threshold = list(type = "number", lower = 0),
+            random_seed = "random_seed"
+        ),
+        method_label = "CDF-t",
+        future_block_window = TRUE,
+        check_fn = function(resolved) {
+            if (
+                identical(resolved$distribution_model, "precipitation_ssr") &&
+                    resolved$ssr_threshold <= 0
+            ) {
+                cli::cli_abort(
+                    "Precipitation CDF-t requires a positive `ssr_threshold`."
+                )
+            }
+            if (
+                identical(resolved$distribution_model, "continuous") &&
+                    resolved$ssr_threshold != 0
+            ) {
+                cli::cli_abort(
+                    "Continuous CDF-t requires `ssr_threshold = 0`."
+                )
+            }
+            resolved
+        }
     )
-    resolved <- signal__resolve_settings(settings, expected, "CDF-t")
-    resolved <- signal__validate_future_block_window(resolved)
-    resolved$min_samples <- signal__integer_setting(
-        resolved$min_samples,
-        "min_samples",
-        lower = 2L
-    )
-    resolved$target_grid_points <- signal__integer_setting(
-        resolved$target_grid_points,
-        "target_grid_points",
-        lower = 100L
-    )
-    resolved$tail_development_factor <- signal__positive_number(
-        resolved$tail_development_factor,
-        "tail_development_factor"
-    )
-    signal__ordered_bounds(
-        resolved$bounds,
-        "CDF-t bounds must be ordered from lower to upper."
-    )
-    checkmate::assert_choice(
-        resolved$distribution_model,
-        c("continuous", "precipitation_ssr")
-    )
-    checkmate::assert_number(
-        resolved$ssr_threshold,
-        lower = 0,
-        finite = TRUE
-    )
-    if (
-        identical(resolved$distribution_model, "precipitation_ssr") &&
-            resolved$ssr_threshold <= 0
-    ) {
-        cli::cli_abort(
-            "Precipitation CDF-t requires a positive `ssr_threshold`."
-        )
-    }
-    if (
-        identical(resolved$distribution_model, "continuous") &&
-            resolved$ssr_threshold != 0
-    ) {
-        cli::cli_abort(
-            "Continuous CDF-t requires `ssr_threshold = 0`."
-        )
-    }
-    resolved$random_seed <- signal__random_seed(resolved$random_seed)
-    resolved
 }
 # }}}
 
@@ -385,35 +354,17 @@ cdft__map_window <- function(observed, historical, future, resolved) {
 # a reproducible method-local generator, leaving R's global RNG untouched.
 # cdft__prepared_values {{{
 cdft__prepared_values <- function(series, resolved, key, variable) {
-    if (
-        !identical(
-            resolved$distribution_model,
-            "precipitation_ssr"
-        )
-    ) {
-        return(list(
-            values = lapply(series, `[[`, "value"),
-            precipitation = NULL
-        ))
-    }
-
-    randomized <- signal__randomize_threshold_values(
-        series,
-        resolved$random_seed,
-        key,
-        variable,
-        resolved$ssr_threshold,
-        inclusive = FALSE
-    )
-    list(
-        values = randomized$values,
-        precipitation = list(
-            ssr_threshold = resolved$ssr_threshold,
-            input_randomized_values = randomized$counts,
-            random_seed = resolved$random_seed,
-            effective_seeds = randomized$seeds,
-            random_generator = "park_miller_16807"
-        )
+    signal__prepare_values(
+        series = series,
+        resolved = resolved,
+        mode = "randomize",
+        active_model = "precipitation_ssr",
+        threshold_field = "ssr_threshold",
+        count_field = "input_randomized_values",
+        inclusive = FALSE,
+        key = key,
+        variable = variable,
+        threshold_first = TRUE
     )
 }
 # }}}
@@ -517,97 +468,61 @@ cdft__adjust_values <- function(series, resolved, key, variable) {
 }
 # }}}
 
-# Execute CDF-t for one aligned univariate signal group and return the common
-# future-backbone DailyAdjustedSeries contract.
-# cdft__apply_group {{{
-cdft__apply_group <- function(inputs, settings, key) {
-    resolved <- cdft__settings(settings)
-    variable <- names(settings)[[1L]]
-    is_ssr <- identical(
-        resolved$distribution_model,
-        "precipitation_ssr"
-    )
-    series <- signal__validate_three_role_inputs(
-        inputs,
-        variable = variable,
-        method = "CDF-t",
-        min_value = if (is_ssr) 0 else -Inf,
-        min_value_message = if (is_ssr) {
-            "Precipitation CDF-t requires non-negative input values."
-        } else {
-            NULL
-        }
-    )
-    mapped <- cdft__adjust_values(
-        series,
-        resolved,
-        key,
-        variable
-    )
-    future <- series$model_future
-    future[["value"]] <- mapped$value
-
-    bias__daily_adjusted_series(
-        future,
-        output_role = "model_future",
-        transformation = "cdf_transform",
-        settings = resolved,
-        provenance = list(
-            method = "cdf_transform",
-            range_alignment = "additive_mean",
-            empirical_conventions = list(
-                cdf = "empirical_step",
-                inverse_cdf = "linear_type_7",
-                ties = "left_endpoint",
-                tails = "constant_correction"
-            ),
-            references = CDFT_REFERENCES,
-            group_key = key,
-            output_backbone = "model_future",
-            temporal_policy = list(
-                seasonal_grouping = "calendar_month",
-                future_window_years = resolved$future_window_years,
-                output_block_years = resolved$output_block_years,
-                edge_policy = "truncate",
-                seasonal_grouping_source = "famien_2018_application",
-                window_source = if (
-                    resolved$future_window_years == 17L &&
-                        resolved$output_block_years == 9L
-                ) {
-                    "famien_2018_application"
-                } else {
-                    "user_override"
-                },
-                window_reference = if (
-                    resolved$future_window_years == 17L &&
-                        resolved$output_block_years == 9L
-                ) {
-                    CDFT_FAMIEN_REFERENCE
-                } else {
-                    NA_character_
-                },
-                edge_policy_source = "epwshiftr_implementation"
-            ),
-            diagnostics = mapped$diagnostics
-        )
-    )
-}
-# }}}
-
 # Construct the reusable daily CDF-t signal with the six variables used by
 # Famien et al. and the package-native three-role contract.
 # cdft__component {{{
 cdft__component <- function() {
-    signal__three_role_component(
+    empirical_conventions <- list(
+        cdf = "empirical_step",
+        inverse_cdf = "linear_type_7",
+        ties = "left_endpoint",
+        tails = "constant_correction"
+    )
+    signal__bias_method_component(
         name = "cdf_transform_daily",
         label = "Daily CDF-t",
+        method_id = "cdf_transform",
+        method_label = "CDF-t",
+        transformation = "cdf_transform",
         variables = CDFT_FAMIEN_VARIABLES,
         profiles = cdft__profiles(),
-        apply_group = cdft__apply_group,
-        validate_options = cdft__settings,
-        method_label = "CDF-t",
-        output_role = "model_future",
+        references = CDFT_REFERENCES,
+        settings_fn = cdft__settings,
+        adjust_fn = cdft__adjust_values,
         stochastic = TRUE,
+        min_value_fn = signal__nonnegative_when(
+            "distribution_model",
+            "precipitation_ssr",
+            "Precipitation CDF-t requires non-negative input values."
+        ),
+        provenance = list(
+            range_alignment = "additive_mean",
+            empirical_conventions = empirical_conventions
+        ),
+        provenance_fn = function(resolved, key, variable, mapped) {
+            is_default_window <- resolved$future_window_years == 17L &&
+                resolved$output_block_years == 9L
+            list(
+                temporal_policy = list(
+                    seasonal_grouping = "calendar_month",
+                    future_window_years = resolved$future_window_years,
+                    output_block_years = resolved$output_block_years,
+                    edge_policy = "truncate",
+                    seasonal_grouping_source = "famien_2018_application",
+                    window_source = if (is_default_window) {
+                        "famien_2018_application"
+                    } else {
+                        "user_override"
+                    },
+                    window_reference = if (is_default_window) {
+                        CDFT_FAMIEN_REFERENCE
+                    } else {
+                        NA_character_
+                    },
+                    edge_policy_source = "epwshiftr_implementation"
+                )
+            )
+        },
         metadata = list(
             method_family = "future_target_distribution_mapping",
             output_contract = "daily_adjusted_series",
@@ -615,12 +530,7 @@ cdft__component <- function() {
             reference_implementation = "CRAN CDFt",
             stochastic_operation = "precipitation_ssr",
             range_alignment = "additive_mean",
-            empirical_conventions = list(
-                cdf = "empirical_step",
-                inverse_cdf = "linear_type_7",
-                ties = "left_endpoint",
-                tails = "constant_correction"
-            ),
+            empirical_conventions = empirical_conventions,
             temporal_policy = list(
                 seasonal_grouping = "calendar_month",
                 seasonal_grouping_source = "famien_2018_application",

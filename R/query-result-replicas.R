@@ -271,8 +271,9 @@ query_result__collect_stores <- function(
     all = TRUE,
     merge_params = list()
 ) {
+    state <- query_result__state(result)
     if (is.null(index_node)) {
-        index_node <- query_result__index_node(result)
+        index_node <- state$index_node
     } else {
         checkmate::assert_string(index_node)
         index_node <- query__normalize_node(index_node)
@@ -289,7 +290,8 @@ query_result__collect_stores <- function(
             required_fields = query_result__required(type),
             all = all,
             limit = this$data_max_limit,
-            constraints = FALSE
+            constraints = FALSE,
+            transport = state$transport
         )
     })
     collected <- query_result__merge_collects(collected_parts, stores[[1L]])
@@ -298,13 +300,15 @@ query_result__collect_stores <- function(
     response <- collected$response
     response$response$docs <- collected$docs
 
-    query_result__new(
+    out <- query_result__new(
         query_result__generator(type),
         index_node,
         collected$parameter,
         response,
         context = collected$context
     )
+    query_result__set_transport(out, state$transport)
+    out
 }
 # }}}
 
@@ -404,10 +408,11 @@ query_result__expand_by_identity <- function(
         index_node = index_node,
         all = all
     )
-    expanded_docs <- query_result__docs(expanded)
+    expanded_state <- query_result__state(expanded)
+    expanded_docs <- expanded_state$docs()
     expanded_identity <- query_result__identity(expanded_docs)
     keep <- query_result__identity_in(expanded_identity, identity)
-    query_result__with_docs(expanded, expanded_docs[keep, , drop = FALSE])
+    expanded_state$with_docs(expanded_docs[keep, , drop = FALSE])
 }
 # }}}
 
@@ -434,7 +439,7 @@ query_result__expand_datasets <- function(
     index_node = NULL
 ) {
     by <- match.arg(by)
-    docs <- query_result__docs(result)
+    docs <- query_result__state(result)$docs()
     if (!nrow(docs)) {
         return(result)
     }
@@ -476,8 +481,9 @@ query_result__repair_config <- function(check = NULL) {
 
 # query_result__merge_urls {{{
 query_result__merge_urls <- function(result, extra_context = NULL) {
-    context <- query_result__context(query_result__raw_context(result))
-    urls <- unname(query_result__query_url_context(result))
+    state <- query_result__state(result)
+    context <- query_result__context(state$context)
+    urls <- unname(state$query_url_context())
     extra <- query_result__context(extra_context)
     if (!is.null(extra$query_url)) {
         urls <- c(urls, unname(extra$query_url))
@@ -547,15 +553,16 @@ query_result__repair_urls <- function(
 ) {
     service <- match.arg(service)
     check <- query_result__repair_config(check)
+    state <- query_result__state(result)
     type <- query_result__type(
-        query_result__result_type(result),
+        state$result_type,
         choices = c("File", "Aggregation")
     )
 
-    docs <- query_result__docs(result)
+    docs <- state$docs()
     n <- nrow(docs)
     if (!n) {
-        return(query_result__with_docs(result, docs))
+        return(state$with_docs(docs))
     }
 
     reach <- result$reachable(
@@ -565,7 +572,7 @@ query_result__repair_urls <- function(
     )
     needs_repair <- !(reach$reachable %in% TRUE)
     if (!any(needs_repair)) {
-        return(query_result__with_docs(result, docs))
+        return(state$with_docs(docs))
     }
 
     identity <- query_result__identity(docs)
@@ -581,7 +588,7 @@ query_result__repair_urls <- function(
         )
     }
     if (!length(repair_targets)) {
-        return(query_result__with_docs(result, docs))
+        return(state$with_docs(docs))
     }
 
     out <- data.table::copy(data.table::as.data.table(docs))
@@ -753,7 +760,7 @@ query_result__repair_urls <- function(
     external_targets <- repair_targets[
         !repaired[repair_targets] & can_collect[repair_targets]
     ]
-    context <- query_result__context(query_result__raw_context(result))
+    context <- query_result__context(state$context)
     if (length(external_targets)) {
         candidates <- query_result__collect_identity(
             result,
@@ -762,10 +769,11 @@ query_result__repair_urls <- function(
             index_node = index_node,
             all = TRUE
         )
-        candidate_docs <- query_result__docs(candidates)
+        candidate_state <- query_result__state(candidates)
+        candidate_docs <- candidate_state$docs()
         context <- query_result__merge_urls(
             result,
-            query_result__raw_context(candidates)
+            candidate_state$context
         )
         if (nrow(candidate_docs)) {
             candidate_reach <- candidates$reachable(
@@ -793,8 +801,7 @@ query_result__repair_urls <- function(
         )
     }
 
-    query_result__with_docs(
-        result,
+    state$with_docs(
         as.data.frame(out, stringsAsFactors = FALSE),
         context = context
     )
@@ -828,14 +835,15 @@ query_result__set_service_url <- function(value, service, url) {
 # selected recovery candidate from evidence that it has already succeeded.
 # query_result__deferred_service_rows {{{
 query_result__deferred_service_rows <- function(result, service) {
-    docs <- query_result__docs(result)
+    state <- query_result__state(result)
+    docs <- state$docs()
     n <- nrow(docs)
     data.table::data.table(
         record_index = seq_len(n),
         id = as.character(query_result__col(docs, "id")),
         data_node = as.character(query_result__col(docs, "data_node")),
         service = rep(service, n),
-        url = query_result__service_url(result, service, service),
+        url = state$service_url(service, service),
         reachable = rep(NA, n),
         latency_ms = rep(NA_real_, n),
         error = rep(NA_character_, n),
@@ -857,8 +865,9 @@ query_result__sample_service_nodes <- function(
 ) {
     checkmate::assert_count(sample_per_node, positive = TRUE)
     config <- query_result__reach_config(check)
-    docs <- query_result__docs(result)
-    urls <- query_result__service_url(result, service, service)
+    state <- query_result__state(result)
+    docs <- state$docs()
+    urls <- state$service_url(service, service)
     data_node <- as.character(query_result__col(docs, "data_node"))
     variable_id <- as.character(query_result__col(docs, "variable_id"))
     valid_url <- !is.na(urls) & nzchar(urls) & query_result__url_http(urls)
@@ -954,7 +963,8 @@ query_result__sample_service_nodes <- function(
                 network_policy = config$network_policy,
                 concurrency = config$concurrency,
                 cache_seconds = config$cache_seconds,
-                cache_failures_seconds = config$cache_failures_seconds
+                cache_failures_seconds = config$cache_failures_seconds,
+                transport = state$transport
             )
             successes <- checked$reachable %in% TRUE
             # Every sampled variable must pass before a node can supply the full
@@ -1021,11 +1031,12 @@ query_result__resolve_file_services <- function(
     } else {
         check[setdiff(names(check), "sample_per_node")]
     }
-    original_docs <- query_result__docs(result)
+    state <- query_result__state(result)
+    original_docs <- state$docs()
     resolved <- stats::setNames(vector("list", length(services)), services)
     resolved_urls <- stats::setNames(vector("list", length(services)), services)
     diagnostics <- vector("list", length(services))
-    contexts <- list(query_result__raw_context(result))
+    contexts <- list(state$context)
 
     for (i in seq_along(services)) {
         service <- services[[i]]
@@ -1061,13 +1072,13 @@ query_result__resolve_file_services <- function(
                 service
             )
         }
+        current_state <- query_result__state(current)
         resolved[[service]] <- current
-        resolved_urls[[service]] <- query_result__service_url(
-            current,
+        resolved_urls[[service]] <- current_state$service_url(
             service,
             service
         )
-        contexts[[length(contexts) + 1L]] <- query_result__raw_context(current)
+        contexts[[length(contexts) + 1L]] <- current_state$context
     }
 
     n_orig <- nrow(original_docs)
@@ -1195,11 +1206,10 @@ query_result__resolve_file_services <- function(
         }),
         use.names = FALSE
     ))
-    context <- query_result__context(query_result__raw_context(result))
+    context <- query_result__context(state$context)
     context$query_url <- query_result__query_urls(context_urls, named = FALSE)
     list(
-        result = query_result__with_docs(
-            result,
+        result = state$with_docs(
             docs,
             context = context
         ),
