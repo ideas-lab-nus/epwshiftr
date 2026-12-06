@@ -5,16 +5,17 @@ test_that("DATA_NODE_STRATEGIES and data_node_ranking__strategy() are shared acr
     expect_identical(data_node_ranking__strategy("stable"), "stable")
     expect_error(data_node_ranking__strategy("invalid"))
 
+    expect_identical(EsgResultFile$get_inherit(), EsgResultService)
+    expect_identical(EsgResultAggregation$get_inherit(), EsgResultService)
+
     for (fn in list(
         EsgStore$public_methods$update_queries,
         EsgStore$public_methods$download_preflight,
         EsgStore$public_methods$download_query,
         EsgStore$public_methods$download_files,
-        EsgResultFile$public_methods$download_plan,
+        EsgResultService$public_methods$download_plan,
+        EsgResultService$public_methods$download,
         EsgResultFile$public_methods$select_replica,
-        EsgResultFile$public_methods$download,
-        EsgResultAggregation$public_methods$download_plan,
-        EsgResultAggregation$public_methods$download,
         query_result__download_plan,
         query_result__download,
         store_catalog__update_queries,

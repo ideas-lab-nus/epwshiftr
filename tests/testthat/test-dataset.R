@@ -1416,7 +1416,8 @@ test_that("EsgDataset$reachable() checks local files, Windows paths, and remote 
             network_policy = NULL,
             check_concurrency = 1L,
             cache_seconds = 3600L,
-            cache_failures_seconds = 0L
+            cache_failures_seconds = 0L,
+            transport = NULL
         ) {
             seen <<- list(
                 data_node = data_node,
