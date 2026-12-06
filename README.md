@@ -70,7 +70,7 @@ batch <- shift_epw_future(
         monthly_transform("original_morphing", precipitation = "off"),
         monthly_transform("bws_btws")
     ),
-    reference = historical_reference(1995:2014),
+    reference = shift_reference(1995:2014),
     dir = "future-epw-batch",
     store = "store",
     control = shift_control(
@@ -112,7 +112,7 @@ summary[, .(site_id, method, weather_hours, mean_temperature_c)]
 #> 2: SanFrancisco          bws_btws          8760           15.42045
 #> 3:    Singapore original_morphing          8760           28.28410
 #> 4:    Singapore          bws_btws          8760           28.28410
-shift_diagnostics(batch)[, .N, by = severity]
+shift_inspect(batch, "diagnostics")[, .N, by = severity]
 #>    severity     N
 #>      <char> <int>
 #> 1:  warning     1

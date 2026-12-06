@@ -48,14 +48,14 @@ projects also publish request-table metadata that describes valid relationships
 between fields such as activities, experiments, variables, tables, and
 frequencies.
 
-`EsgDict` is epwshiftr's project-aware dictionary object. The main
+`esg_dict()` creates epwshiftr's project-aware dictionary object. The main
 [future EPW workflow](future-epw-workflow.html) can run without manual
 dictionary code, but dictionaries are the best first check when you want to
 validate request values before sending a live ESGF query.
 
 # Build a CMIP6 Dictionary
 
-`EsgDict$new(project = "CMIP6")` creates an empty dictionary object. `$build()`
+`esg_dict(project = "CMIP6")` creates an empty dictionary object. `$build()`
 downloads upstream controlled-vocabulary and request-table sources, parses
 them, and builds normalized indices used by `options()` and `check()`.
 
@@ -66,7 +66,7 @@ from a live upstream build.
 ``` r
 cmip6_source_dir <- file.path(workflow_root, "sources", "CMIP6")
 
-dict <- EsgDict$new(project = "CMIP6")
+dict <- esg_dict(project = "CMIP6")
 dict$status()
 #> [1] "empty"
 
@@ -480,7 +480,7 @@ dictionary. Supplying `dict =` makes the example explicit.
 
 ``` r
 show_rows(
-    esgdict_option("experiment_id", activity_id = "ScenarioMIP", dict = dict),
+    esg_dict_option("experiment_id", activity_id = "ScenarioMIP", dict = dict),
     12L
 )
 #>             field       value
@@ -615,12 +615,12 @@ show_rows(
 #> 3:
 ```
 
-The same check is available through `esgdict_check()`.
+The same check is available through `esg_dict_check()`.
 
 
 ``` r
 show_rows(
-    esgdict_check(
+    esg_dict_check(
         activity_id = "ScenarioMIP",
         experiment_id = "ssp585",
         variable_id = "tas",
@@ -654,7 +654,7 @@ dict_path <- file.path(workflow_root, "cmip6-dict-live.json")
 dict$save(dict_path)
 #> [1] "/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T//RtmpMQQ6xU/epwshiftr-esg-dictionaries/cmip6-dict-live.json"
 
-restored <- EsgDict$new(project = "CMIP6")
+restored <- esg_dict(project = "CMIP6")
 restored$load(dict_path)
 
 restored$status()
@@ -679,7 +679,7 @@ checks reflect what is available upstream.
 ``` r
 cmip6plus_source_dir <- file.path(workflow_root, "sources", "CMIP6PLUS")
 
-cmip6plus <- EsgDict$new(project = "CMIP6PLUS")
+cmip6plus <- esg_dict(project = "CMIP6PLUS")
 cmip6plus$build(
     source_dir = cmip6plus_source_dir,
     use_cache = FALSE
@@ -773,7 +773,7 @@ if ("experiment_id" %in% cmip6plus$fields()) {
 # Where Dictionaries Fit
 
 - In the main workflow, dictionary checks protect request construction before
-  `shift_datasets()` contacts ESGF.
+  `shift_collect()` contacts ESGF.
 - In [ESGF query results](esgf-query-results.html), dictionary checks
   complement live index-node metadata such as facets, fields, shards, and
   values.

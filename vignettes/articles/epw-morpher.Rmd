@@ -11,8 +11,9 @@ vignette: >
     %\VignetteEngine{knitr::rmarkdown}
     %\VignetteEncoding{UTF-8}
 description: >
-    Discover weather transformations, inspect their input contracts, and use
-    EpwMorpher for store-native climate summaries and EPW generation.
+    Discover weather transformations, inspect their input contracts, and run
+    store-native climate summaries and EPW generation with shift_epw_future(),
+    shift_morph(), and shift_write().
 ---
 
 <!--
@@ -134,7 +135,7 @@ The main roles are:
 | `weather_template` | `epw` |
 | `model_future` | `climate` |
 | `model_historical` | `reference` |
-| `observed_reference` | `observed_reference` |
+| `observed_reference` | `calibration` |
 
 `shift_epw_future()` checks these roles before collecting or calculating data.
 Supplying an irrelevant reference is an error, as is omitting a required one.
@@ -164,13 +165,13 @@ run <- shift_epw_future(
     ),
     periods = list(`2060s` = 2055:2065),
     transform = monthly_transform("original_morphing"),
-    reference = historical_reference(1995:2014),
+    reference = shift_reference(1995:2014),
     dir = "future-epw"
 )
 
 shift_status(run)
 shift_outputs(run)
-shift_diagnostics(run)
+shift_inspect(run, "diagnostics")
 ```
 
 The package's enhanced monthly method accepts a matching historical model
@@ -193,7 +194,7 @@ historical model and observed reference data. Declare the historical model and o
 resolves its own reference data.
 
 ```r
-historical <- historical_reference(1995:2014)
+historical <- shift_reference(1995:2014)
 observed <- shift_era5(1995:2014)
 
 run <- shift_epw_future(
@@ -207,8 +208,8 @@ run <- shift_epw_future(
 )
 ```
 
-Use `dry_run = TRUE` to discover eligible datasets and inspect the batch without
-extracting climate values or generating EPWs:
+Use `shift_control(dry_run = TRUE)` to discover eligible datasets and inspect
+the batch without extracting climate values or generating EPWs:
 
 ```r
 plan <- shift_epw_future(
@@ -216,12 +217,12 @@ plan <- shift_epw_future(
     climate = shift_cmip6("BCC-CSM2-MR", "ssp585"),
     periods = list(`2060s` = 2055:2065),
     transform = monthly_transform("original_morphing"),
-    reference = historical_reference(1995:2014),
+    reference = shift_reference(1995:2014),
     dir = "future-epw",
-    dry_run = TRUE
+    control = shift_control(dry_run = TRUE)
 )
 
-shift_explain(plan)
+shift_inspect(plan, "explain")
 run <- shift_run(plan)
 ```
 
@@ -232,47 +233,41 @@ writing. Set `control = shift_control(refresh = TRUE)` only when remote CMIP6
 catalog and service information must be refreshed deliberately. The refreshed
 selection is then persisted for later ordinary resumes.
 
-# Use EpwMorpher Directly
+# Staged Execution with `shift_morph()` and `shift_write()`
 
-`EpwMorpher` is the store-native calculation engine used by `shift_morph()`.
-Use it directly when extraction plans already exist and you need separate
-climate summaries, baseline summaries, preflight diagnostics, factor previews,
-or control over morph/write reruns.
+When you want explicit stage-by-stage control over collection, extraction,
+morphing, and EPW writing — or want to bind an existing store extraction plan as
+a reference — use the staged pipeline directly:
 
 ```r
-store <- EsgStore$new("~/cmip6-singapore-store", create = FALSE)
+site <- shift_site(id = "SIN", epw = epw)
+transform <- monthly_transform("original_morphing")
 
-morpher <- epw_morpher(
-    store = store,
-    epw = epw,
-    site_id = "SIN",
-    transform = monthly_transform("original_morphing"),
-    label = "Singapore baseline"
+morphed <- shift_morph(
+    extracted_future,
+    baseline = site,
+    transform = transform,
+    reference = shift_reference(
+        plan_id = historical_plan_id,
+        periods = list(reference = 1995:2014)
+    ),
+    by = c("source_id", "experiment_id", "variant_label", "period"),
+    strict = TRUE
 )
 
-morpher$required_variables()
-periods <- epw_morph_periods(`2060s` = 2055:2065)
-reference_periods <- epw_morph_periods(reference = 1995:2014)
-
-result <- morpher$workflow(
-    plan_id = future_plan_id,
-    periods = periods,
-    reference_plan_id = historical_plan_id,
-    reference_periods = reference_periods,
-    by = c("source_id", "experiment_id", "variant_label", "period"),
-    strict = TRUE,
+outputs <- shift_write(
+    morphed,
     dir = "outputs/future-epw",
     overwrite = FALSE,
     resume = TRUE
 )
-
-names(result)
 ```
 
-The morpher stores climate summaries, baseline summaries, plans, intermediate
-hourly weather, diagnostics, and EPW outputs in `EsgStore`. Existing results are
-addressed by stable IDs, so a failed or interrupted execution can resume without
-repeating completed calculations.
+Under the hood, the internal store-native morphing engine persists climate
+summaries, baseline summaries, plans, intermediate hourly weather, diagnostics,
+and EPW outputs in the local store opened via `esg_store()`. Existing results
+are addressed by stable IDs, so a failed or interrupted execution can resume
+without repeating completed calculations.
 
 # Internal Execution Stages
 
@@ -297,15 +292,15 @@ to be reused by all implementations.
 
 # Diagnostics and Provenance
 
-`shift_diagnostics()` reports input coverage, calendar mapping, fallback use,
-physical closure, and output status with the case identity that produced each
-message. `shift_explain()` reports the selected public transform and its
-execution inputs; backend, component, and internal recipe keys are not required
-to configure a normal run.
+`shift_inspect(run, "diagnostics")` reports input coverage, calendar mapping,
+fallback use, physical closure, and output status with the case identity that
+produced each message. `shift_inspect(plan, "explain")` reports the selected
+public transform and its execution inputs; backend, component, and internal
+recipe keys are not required to configure a normal run.
 
 ```r
-shift_explain(plan)
-shift_diagnostics(run)
+shift_inspect(plan, "explain")
+shift_inspect(run, "diagnostics")
 shift_data(run, n = 24L)
 ```
 
