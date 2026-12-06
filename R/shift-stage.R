@@ -278,23 +278,25 @@ ShiftSites <- S7::new_class(
 # }}}
 
 # Return the number of sites stored in a ShiftSites collection.
-# S7::method(length, ShiftSites) {{{
-S7::method(length, ShiftSites) <- function(x) {
+# Registered via registerS3method() in .onLoad() so base primitives are never
+# shadowed inside the package namespace.
+# shift_sites__length {{{
+shift_sites__length <- function(x) {
     length(x@sites)
 }
 # }}}
 
 # Return the character vector of site IDs in collection order.
-# S7::method(names, ShiftSites) {{{
-S7::method(names, ShiftSites) <- function(x) {
+# shift_sites__names {{{
+shift_sites__names <- function(x) {
     vapply(x@sites, function(site) site@id, character(1L))
 }
 # }}}
 
 # Subset a ShiftSites collection by ID, position, or logical mask, always
 # returning a non-empty ShiftSites container.
-# S7::method(`[`, ShiftSites) {{{
-S7::method(`[`, ShiftSites) <- function(x, i, ...) {
+# shift_sites__subset {{{
+shift_sites__subset <- function(x, i, ...) {
     if (missing(i)) {
         return(x)
     }
@@ -330,8 +332,8 @@ S7::method(`[`, ShiftSites) <- function(x, i, ...) {
 # }}}
 
 # Extract a single ShiftSite from a ShiftSites collection by ID or position.
-# S7::method(`[[`, ShiftSites) {{{
-S7::method(`[[`, ShiftSites) <- function(x, i, ...) {
+# shift_sites__extract {{{
+shift_sites__extract <- function(x, i, ...) {
     sites <- x@sites
     if (is.character(i)) {
         checkmate::assert_string(i, min.chars = 1L)

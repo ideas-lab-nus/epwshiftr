@@ -1064,6 +1064,13 @@ reanalysis__file_row <- function(
 ) {
     now <- state__now_utc()
     file_key <- identities$file_keys[[variable]]
+    path_abs <- store_abs_path(path, store$path)
+    root_prefix <- paste0(sub("/+$", "", store_normalize_path(store$path)), "/")
+    local_path <- if (startsWith(path_abs, root_prefix)) {
+        store_rel_path(path, store$path)
+    } else {
+        NA_character_
+    }
     data.frame(
         file_key = file_key,
         query_id = identities$query_id,
@@ -1098,7 +1105,7 @@ reanalysis__file_row <- function(
         actual_time_end = max(data$time),
         url_opendap = NA_character_,
         url_download = NA_character_,
-        local_path = store_rel_path(path, store$path),
+        local_path = local_path,
         local_artifact_id = artifact_id,
         created_at = now,
         stringsAsFactors = FALSE
@@ -1139,36 +1146,50 @@ reanalysis__persist <- function(
         source <- raw[[source_variable]]
         file_key <- identities$file_keys[[variable]]
         is_parquet <- grepl("[.]parquet$", source$path, ignore.case = TRUE)
-        artifact_id <- store$register_artifact(
-            kind = if (isTRUE(is_parquet)) "extract" else "netcdf",
-            path = source$path,
-            role = if (isTRUE(is_parquet)) "source" else "download",
-            project = toupper(spec@dataset),
-            query_id = identities$query_id,
-            file_key = file_key,
-            source_url = sprintf(
-                "https://cds.climate.copernicus.eu/datasets/%s",
-                dataset_id
-            ),
-            metadata = list(
-                provider = spec@provider,
-                dataset = spec@dataset,
-                product = spec@product,
-                access = access,
-                request_ids = unname(vapply(
-                    raw[source_variables],
-                    function(value) as.character(value$request_id),
-                    character(1L)
-                )),
-                source_variables = source_variables,
-                source_paths = unname(vapply(
-                    raw[source_variables],
-                    `[[`,
-                    character(1L),
-                    "path"
-                ))
-            )
+        source_abs <- store_abs_path(source$path, store$path)
+        root_prefix <- paste0(
+            sub("/+$", "", store_normalize_path(store$path)),
+            "/"
         )
+        # Only register source artifacts owned inside `store$path`. When a batch
+        # child store hydrates from the shared root reanalysis store, its own
+        # normalized Parquet extracts are registered below while file_catalog
+        # retains the shared source checksum and size without violating the
+        # child store root boundary.
+        artifact_id <- if (startsWith(source_abs, root_prefix)) {
+            store$register_artifact(
+                kind = if (isTRUE(is_parquet)) "extract" else "netcdf",
+                path = source$path,
+                role = if (isTRUE(is_parquet)) "source" else "download",
+                project = toupper(spec@dataset),
+                query_id = identities$query_id,
+                file_key = file_key,
+                source_url = sprintf(
+                    "https://cds.climate.copernicus.eu/datasets/%s",
+                    dataset_id
+                ),
+                metadata = list(
+                    provider = spec@provider,
+                    dataset = spec@dataset,
+                    product = spec@product,
+                    access = access,
+                    request_ids = unname(vapply(
+                        raw[source_variables],
+                        function(value) as.character(value$request_id),
+                        character(1L)
+                    )),
+                    source_variables = source_variables,
+                    source_paths = unname(vapply(
+                        raw[source_variables],
+                        `[[`,
+                        character(1L),
+                        "path"
+                    ))
+                )
+            )
+        } else {
+            NA_character_
+        }
         rows <- normalized$data[normalized$data$variable_id == variable]
         file <- reanalysis__file_row(
             store,

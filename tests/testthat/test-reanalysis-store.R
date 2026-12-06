@@ -1271,16 +1271,20 @@ test_that("Stage 1 -> Stage 3 shift_epw_future(calibration = shift_era5(), store
     tmy_dir <- file.path(tmp, "tmy_epws")
     future_dir <- file.path(tmp, "future_epws")
     nc_dir <- file.path(tmp, "cmip6_nc")
+    cache_dir <- file.path(tmp, "cache")
     dir.create(nc_dir, recursive = TRUE, showWarnings = FALSE)
+    dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+    withr::local_options(epwshiftr.dir_cache = cache_dir)
 
     mock_cds <- reanalysis_store_test__mock_cds()
 
-    # Stage 1: populate shared_store with ERA5 2019:2020 under site_id = "Guangzhou"
+    # Stage 1: populate shared_store with ERA5 2019:2020 under site_id = "Singapore"
+    # (within the local CMIP6 fixture grid lon = [103.5, 104.5], lat = [1.0, 2.0]).
     stage1_site <- shift_site(
-        id = "Guangzhou",
-        lon = 113.3,
-        lat = 23.1,
-        metadata = list(timezone = 8, elevation = 41, country = "China")
+        id = "Singapore",
+        lon = 103.98,
+        lat = 1.37,
+        metadata = list(timezone = 8, elevation = 16, country = "Singapore")
     )
     climate <- shift_extract(
         shift_era5(2019:2020),
@@ -1292,8 +1296,8 @@ test_that("Stage 1 -> Stage 3 shift_epw_future(calibration = shift_era5(), store
     expect_identical(mock_cds$counter, 10L)
 
     # Stage 2: synthesize reference EPWs + TMY EPW from shared_store (0 CDS calls).
-    # Loading baseline_sites from TMY EPW assigns id = "Guangzhou-tmy" at the
-    # exact same coordinates (113.3, 23.1) as Stage 1 "Guangzhou".
+    # Loading baseline_sites from TMY EPW assigns id = "Singapore-tmy" at the
+    # exact same coordinates (103.98, 1.37) as Stage 1 "Singapore".
     annual_epws <- shift_epw_reanalysis(
         shift_era5(2019:2020),
         sites = stage1_site,
@@ -1349,11 +1353,12 @@ test_that("Stage 1 -> Stage 3 shift_epw_future(calibration = shift_era5(), store
             datetime_end = dt_end
         )
         doc$checksum <- checksum_file(path)
+        doc$size <- file.size(path)
         doc$activity_id <- act_id
-        doc$source_id <- "BCC-CSM2-MR"
+        doc$source_id <- "EC-Earth3"
         doc$experiment_id <- exp_id
         doc$variant_label <- "r1i1p1f1"
-        doc$grid_label <- "gn"
+        doc$grid_label <- "gr"
         doc$frequency <- "day"
         doc$table_id <- "day"
         doc$dataset_id <- sprintf("ds-%s-tas", exp_id)
@@ -1399,10 +1404,10 @@ test_that("Stage 1 -> Stage 3 shift_epw_future(calibration = shift_era5(), store
                         if (length(exps)) exps else c("ssp585", "historical"),
                         function(ex) {
                             d <- esgf_test__dataset_docs("tas")
-                            d$source_id <- "BCC-CSM2-MR"
+                            d$source_id <- "EC-Earth3"
                             d$experiment_id <- ex
                             d$variant_label <- "r1i1p1f1"
-                            d$grid_label <- "gn"
+                            d$grid_label <- "gr"
                             d$frequency <- "day"
                             d$table_id <- "day"
                             d$activity_id <- if (identical(ex, "historical")) {
@@ -1444,10 +1449,10 @@ test_that("Stage 1 -> Stage 3 shift_epw_future(calibration = shift_era5(), store
     batch <- shift_epw_future(
         sites = baseline_sites,
         climate = shift_cmip6(
-            model = "BCC-CSM2-MR",
+            model = "EC-Earth3",
             scenarios = "ssp585",
             member = "r1i1p1f1",
-            grid = "gn",
+            grid = "gr",
             frequency = "day",
             table = "day",
             index_nodes = "https://example.org"

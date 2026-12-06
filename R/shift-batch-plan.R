@@ -231,15 +231,17 @@ shift_batch_plan__shared_plan <- function(catalog, consumers) {
         ),
         with = FALSE
     ]
+    # Preserve full ISO-8601 UTC clock times (e.g. `2060-12-31T23:59:59Z`) so
+    # daily files ending at Dec 31 midday are never truncated to midnight.
     data.table::set(
         catalog,
         j = "file_start",
-        value = as.POSIXct(catalog$datetime_start, tz = "UTC")
+        value = shift_resolve__parse_utc(catalog$datetime_start)
     )
     data.table::set(
         catalog,
         j = "file_stop",
-        value = as.POSIXct(catalog$datetime_end, tz = "UTC")
+        value = shift_resolve__parse_utc(catalog$datetime_end)
     )
     valid <- !is.na(catalog$file_start) &
         !is.na(catalog$file_stop) &

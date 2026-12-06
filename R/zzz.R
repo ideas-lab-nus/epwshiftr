@@ -21,6 +21,33 @@
         shift_inspect__sites_as_data_table,
         envir = asNamespace("data.table")
     )
+    # Register base primitive methods on ShiftSites directly in base so S7
+    # never creates non-function `[` / `[[` / `length` / `names` bindings
+    # inside the epwshiftr namespace.
+    registerS3method(
+        "length",
+        "epwshiftr::ShiftSites",
+        shift_sites__length,
+        envir = asNamespace("base")
+    )
+    registerS3method(
+        "names",
+        "epwshiftr::ShiftSites",
+        shift_sites__names,
+        envir = asNamespace("base")
+    )
+    registerS3method(
+        "[",
+        "epwshiftr::ShiftSites",
+        shift_sites__subset,
+        envir = asNamespace("base")
+    )
+    registerS3method(
+        "[[",
+        "epwshiftr::ShiftSites",
+        shift_sites__extract,
+        envir = asNamespace("base")
+    )
     # S7 refreshes the package method table during load. Re-register the
     # dependency-free byte vector methods afterwards so base format()/print()
     # keep the established human-readable EsgResult size contract.

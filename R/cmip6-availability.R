@@ -1702,18 +1702,59 @@ eligibility__partitions <- function(value) {
 }
 # }}}
 
-# Parse UTC timestamps vectorized first, falling back only for mixed formats.
+# Parse UTC timestamps while preserving ISO-8601 time-of-day suffixes such as
+# `T23:59:59Z`. Bare `as.POSIXct()` tries `%Y-%m-%d` and silently drops clock
+# times on `T...Z` strings, truncating Dec 31 daily endpoints to 00:00:00 UTC.
 # eligibility__parse_utc {{{
 eligibility__parse_utc <- function(x) {
     if (inherits(x, "POSIXt")) {
         return(as.POSIXct(x, tz = "UTC"))
     }
-    parsed <- suppressWarnings(as.POSIXct(x, tz = "UTC"))
-    retry <- which(is.na(parsed) & !is.na(x) & nzchar(as.character(x)))
-    for (i in retry) {
-        parsed[[i]] <- suppressWarnings(as.POSIXct(x[[i]], tz = "UTC"))
+    x_chr <- as.character(x)
+    out <- as.POSIXct(
+        rep(NA_real_, length(x_chr)),
+        origin = "1970-01-01",
+        tz = "UTC"
+    )
+    ok <- !is.na(x_chr) & nzchar(trimws(x_chr))
+    if (!any(ok)) {
+        return(out)
     }
-    parsed
+    vals <- trimws(x_chr[ok])
+    parsed <- as.POSIXct(
+        rep(NA_real_, length(vals)),
+        origin = "1970-01-01",
+        tz = "UTC"
+    )
+    has_offset <- grepl("[+-][0-9]{2}:?[0-9]{2}$", vals)
+    if (any(has_offset)) {
+        parsed[has_offset] <- suppressWarnings(
+            solrdate__parse(vals[has_offset], tz = "UTC")
+        )
+    }
+    formats <- c(
+        "%Y-%m-%dT%H:%M:%OSZ",
+        "%Y-%m-%d %H:%M:%OS",
+        "%Y-%m-%dT%H:%M:%OS",
+        "%Y-%m-%d"
+    )
+    for (fmt in formats) {
+        missing <- is.na(parsed) & !has_offset
+        if (!any(missing)) {
+            break
+        }
+        parsed[missing] <- suppressWarnings(
+            as.POSIXct(vals[missing], format = fmt, tz = "UTC")
+        )
+    }
+    still_missing <- is.na(parsed)
+    if (any(still_missing)) {
+        parsed[still_missing] <- suppressWarnings(
+            solrdate__parse(vals[still_missing], tz = "UTC")
+        )
+    }
+    out[ok] <- parsed
+    out
 }
 # }}}
 
