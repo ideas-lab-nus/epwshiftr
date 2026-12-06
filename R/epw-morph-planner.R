@@ -17,8 +17,8 @@ MORPHER_GROUP_COLS <- c(
 # Argument validation & reference-role contracts {{{
 
 # Validate optional or required character identifier vectors consistently.
-# morpher__assert_id_vec {{{
-morpher__assert_id_vec <- function(x, null_ok = TRUE) {
+# morph_planner__assert_id_vec {{{
+morph_planner__assert_id_vec <- function(x, null_ok = TRUE) {
     checkmate::assert_character(
         x,
         any.missing = FALSE,
@@ -30,8 +30,8 @@ morpher__assert_id_vec <- function(x, null_ok = TRUE) {
 # }}}
 
 # Validate an epw_morph_periods() data frame when supplied or required.
-# morpher__assert_periods {{{
-morpher__assert_periods <- function(periods, null_ok = FALSE) {
+# morph_planner__assert_periods {{{
+morph_planner__assert_periods <- function(periods, null_ok = FALSE) {
     if (is.null(periods) && isTRUE(null_ok)) {
         return(invisible(NULL))
     }
@@ -42,8 +42,8 @@ morpher__assert_periods <- function(periods, null_ok = FALSE) {
 # }}}
 
 # Shared argument validation for preflight(), plan(), preview_plan(), and workflow().
-# morpher__assert_plan_args {{{
-morpher__assert_plan_args <- function(
+# morph_planner__assert_plan_args {{{
+morph_planner__assert_plan_args <- function(
     plan_id = NULL,
     periods = NULL,
     reference_plan_id = NULL,
@@ -60,12 +60,12 @@ morpher__assert_plan_args <- function(
     require_summary = FALSE,
     require_any = FALSE
 ) {
-    morpher__assert_id_vec(plan_id, null_ok = !isTRUE(require_plan))
-    morpher__assert_id_vec(reference_plan_id, null_ok = TRUE)
-    morpher__assert_id_vec(observed_plan_id, null_ok = TRUE)
-    morpher__assert_periods(periods, null_ok = !isTRUE(require_plan))
-    morpher__assert_periods(reference_periods, null_ok = TRUE)
-    morpher__assert_periods(observed_periods, null_ok = TRUE)
+    morph_planner__assert_id_vec(plan_id, null_ok = !isTRUE(require_plan))
+    morph_planner__assert_id_vec(reference_plan_id, null_ok = TRUE)
+    morph_planner__assert_id_vec(observed_plan_id, null_ok = TRUE)
+    morph_planner__assert_periods(periods, null_ok = !isTRUE(require_plan))
+    morph_planner__assert_periods(reference_periods, null_ok = TRUE)
+    morph_planner__assert_periods(observed_periods, null_ok = TRUE)
     checkmate::assert_string(
         summary_id,
         min.chars = if (isTRUE(require_summary)) 1L else 0L,
@@ -74,7 +74,7 @@ morpher__assert_plan_args <- function(
     checkmate::assert_string(reference_summary_id, null.ok = TRUE)
     checkmate::assert_string(observed_summary_id, null.ok = TRUE)
     checkmate::assert_string(baseline_id, null.ok = TRUE)
-    morpher__assert_id_vec(by, null_ok = FALSE)
+    morph_planner__assert_id_vec(by, null_ok = FALSE)
     checkmate::assert_subset(by, MORPHER_GROUP_COLS)
     checkmate::assert_flag(strict)
     if (isTRUE(require_any) && is.null(plan_id) && is.null(summary_id)) {
@@ -99,8 +99,8 @@ morpher__assert_plan_args <- function(
 
 # Compute structural requirement/rejection flags for historical and observed
 # reference inputs against the active recipe.
-# morpher__reference_role_state {{{
-morpher__reference_role_state <- function(
+# morph_planner__reference_role_state {{{
+morph_planner__reference_role_state <- function(
     recipe,
     reference_supplied,
     observed_supplied
@@ -126,13 +126,13 @@ morpher__reference_role_state <- function(
 
 # Abort before summaries or store writes when workflow reference arguments
 # violate the selected backend's structural input contract.
-# morpher__check_reference_roles {{{
-morpher__check_reference_roles <- function(
+# morph_planner__check_reference_roles {{{
+morph_planner__check_reference_roles <- function(
     recipe,
     reference_supplied,
     observed_supplied
 ) {
-    state <- morpher__reference_role_state(
+    state <- morph_planner__reference_role_state(
         recipe,
         reference_supplied,
         observed_supplied
@@ -174,7 +174,7 @@ morph_planner__reference_role_diagnostics <- function(
     mode = c("plan", "summary")
 ) {
     mode <- match.arg(mode)
-    state <- morpher__reference_role_state(
+    state <- morph_planner__reference_role_state(
         recipe,
         reference_supplied,
         observed_supplied
@@ -247,8 +247,8 @@ morph_planner__reference_role_diagnostics <- function(
 # Pure summary, period, and case-grouping helpers {{{
 
 # Match a vector against a scalar character value while treating NA == NA.
-# morpher__identical_match {{{
-morpher__identical_match <- function(x, value) {
+# morph_planner__identical_match {{{
+morph_planner__identical_match <- function(x, value) {
     value <- state__chr1(value)
     if (is.na(value)) {
         return(is.na(x))
@@ -258,8 +258,8 @@ morpher__identical_match <- function(x, value) {
 # }}}
 
 # Compute monthly mean/max/min long-format baseline EPW summaries.
-# morpher__monthly_long {{{
-morpher__monthly_long <- function(data, id_cols, value_cols, units_map) {
+# morph_planner__monthly_long {{{
+morph_planner__monthly_long <- function(data, id_cols, value_cols, units_map) {
     present_cols <- intersect(value_cols, names(data))
     if (!length(present_cols)) {
         return(data.table::data.table())
@@ -332,8 +332,8 @@ morpher__monthly_long <- function(data, id_cols, value_cols, units_map) {
 # Recover one pooled mean from legacy fragment-level summary rows. New
 # summaries aggregate raw records first and therefore normally contain one
 # monthly mean row; this helper exists for compatible reading of old stores.
-# morpher__pooled_mean {{{
-morpher__pooled_mean <- function(rows) {
+# morph_planner__pooled_mean {{{
+morph_planner__pooled_mean <- function(rows) {
     if (is.null(rows) || !nrow(rows) || !"value" %in% names(rows)) {
         return(NA_real_)
     }
@@ -381,8 +381,8 @@ morpher__pooled_mean <- function(rows) {
 # Assign extracted climate records to every requested period that contains
 # their year. Overlapping future windows intentionally create a one-to-many
 # mapping, so the cartesian expansion is allowed only at this explicit join.
-# morpher__assign_periods {{{
-morpher__assign_periods <- function(climate, periods) {
+# morph_planner__assign_periods {{{
+morph_planner__assign_periods <- function(climate, periods) {
     climate[
         periods,
         on = "year",
@@ -393,8 +393,8 @@ morpher__assign_periods <- function(climate, periods) {
 # }}}
 
 # Aggregate extracted climate records into pooled monthly mean/min/max rows.
-# morpher__stat_rows {{{
-morpher__stat_rows <- function(dt) {
+# morph_planner__stat_rows {{{
+morph_planner__stat_rows <- function(dt) {
     group_columns <- c(
         "site_id",
         "source_id",
@@ -605,9 +605,101 @@ morph_planner__filter_case_climate <- function(climate, case, by) {
     keep <- rep(TRUE, nrow(climate))
     for (name in intersect(by, intersect(names(case), names(climate)))) {
         value <- state__chr1(case_values[[name]])
-        keep <- keep & morpher__identical_match(climate[[name]], value)
+        keep <- keep & morph_planner__identical_match(climate[[name]], value)
     }
     climate[keep][]
+}
+# }}}
+
+# Encode one character key vector for collision-free composite key matching,
+# keeping NA, "", and literal "NA" strictly distinct.
+# morph_planner__encode_key_col {{{
+morph_planner__encode_key_col <- function(x) {
+    chr <- state__chr(x)
+    data.table::fifelse(
+        is.na(chr),
+        "N",
+        paste0("V", nchar(chr, type = "bytes"), ":", chr)
+    )
+}
+# }}}
+
+# Encode a list of key columns into one composite key vector.
+# morph_planner__composite_keys {{{
+morph_planner__composite_keys <- function(key_cols) {
+    if (length(key_cols) == 1L) {
+        return(state__chr(key_cols[[1L]]))
+    }
+    encoded <- lapply(key_cols, morph_planner__encode_key_col)
+    do.call(paste, c(encoded, list(sep = "|")))
+}
+# }}}
+
+# Pre-partition a role climate table once across grouping columns `role_by`
+# using collapse::GRP() and collapse::gsplit() so per-case lookup runs in O(1)
+# via collapse::fmatch() with exact parity to morph_planner__filter_case_climate().
+# morph_planner__index_role_climate {{{
+morph_planner__index_role_climate <- function(role_data, role_by) {
+    if (is.null(role_data)) {
+        return(NULL)
+    }
+    dt <- data.table::as.data.table(role_data)
+    cols <- intersect(as.character(role_by), names(dt))
+    n <- nrow(dt)
+    if (!length(cols) || !n) {
+        return(list(
+            data = dt,
+            cols = cols,
+            all_rows = !length(cols),
+            keys = character(),
+            groups = list()
+        ))
+    }
+    key_cols <- lapply(cols, function(col) state__chr(dt[[col]]))
+    names(key_cols) <- cols
+    grp <- collapse::GRP(
+        key_cols,
+        sort = FALSE,
+        return.groups = TRUE,
+        return.order = FALSE
+    )
+    groups <- collapse::gsplit(seq_len(n), g = grp, use.g.names = FALSE)
+    group_cols <- unname(as.list(grp[["groups"]]))
+    keys <- morph_planner__composite_keys(group_cols)
+    list(
+        data = dt,
+        cols = cols,
+        all_rows = FALSE,
+        keys = keys,
+        groups = groups
+    )
+}
+# }}}
+
+# Look up one case slice from a pre-partitioned role climate index in O(1).
+# morph_planner__lookup_case_climate {{{
+morph_planner__lookup_case_climate <- function(index, case) {
+    if (is.null(index)) {
+        return(NULL)
+    }
+    dt <- index[["data"]]
+    if (!nrow(dt)) {
+        return(collapse::ss(dt, integer(0L), check = FALSE))
+    }
+    if (isTRUE(index[["all_rows"]])) {
+        return(collapse::ss(dt, seq_len(nrow(dt)), check = FALSE))
+    }
+    cols <- index[["cols"]]
+    if (!all(cols %in% names(case))) {
+        return(morph_planner__filter_case_climate(dt, case, cols))
+    }
+    case_vals <- lapply(cols, function(col) state__chr1(case[[col]]))
+    case_key <- morph_planner__composite_keys(case_vals)
+    pos <- collapse::fmatch(case_key, index[["keys"]])
+    if (is.na(pos)) {
+        return(collapse::ss(dt, integer(0L), check = FALSE))
+    }
+    collapse::ss(dt, index[["groups"]][[pos]], check = FALSE)
 }
 # }}}
 
@@ -831,7 +923,7 @@ morph_planner__preflight_extraction_calendar <- function(
     severity <- if (isTRUE(strict)) "error" else "warning"
     periods <- data.table::as.data.table(data.table::copy(periods))
     data.table::set(periods, j = "year", value = as.integer(periods[["year"]]))
-    assigned <- morpher__assign_periods(climate, periods)
+    assigned <- morph_planner__assign_periods(climate, periods)
     if (!nrow(assigned)) {
         return(morpher__diagnostic(
             stage = "extraction",
@@ -917,10 +1009,11 @@ morph_planner__preflight_summary <- function(
         collapse::ss(climate, j = by, check = FALSE),
         sort = FALSE
     )
+    climate_index <- morph_planner__index_role_climate(climate, by)
     case_diags <- vector("list", nrow(cases))
     for (i in seq_len(nrow(cases))) {
         case <- cases[i]
-        case_climate <- morph_planner__filter_case_climate(climate, case, by)
+        case_climate <- morph_planner__lookup_case_climate(climate_index, case)
         case_id <- state__hash(summary_id, morpher__json(as.list(case)))
         case_diags[[i]] <- morph_planner__missing_month_diagnostics(
             data = case_climate,
@@ -1164,7 +1257,7 @@ morph_planner__empty_factors <- function() {
 
 # Pool summary rows to one record per key tuple, avoiding per-group loops when
 # every group is already a single modern summary row while preserving legacy
-# weighted fragment pooling via morpher__pooled_mean().
+# weighted fragment pooling via morph_planner__pooled_mean().
 # morph_planner__pool_summary {{{
 morph_planner__pool_summary <- function(dt, key_cols, prefix) {
     val_col <- paste0(prefix, "_value")
@@ -1265,7 +1358,7 @@ morph_planner__pool_summary <- function(dt, key_cols, prefix) {
             }
             vals[[g]] <- val_clean[[first_i]]
         } else {
-            vals[[g]] <- morpher__pooled_mean(
+            vals[[g]] <- morph_planner__pooled_mean(
                 collapse::ss(work, idx, check = FALSE)
             )
         }
@@ -1720,7 +1813,7 @@ morph_planner__factor_rows <- function(
     variable_id_vec <- rule_variables[rule_idx]
 
     data.table::data.table(
-        factor_id = morpher__hash_rows(
+        factor_id = morph_store__hash_rows(
             morph_id,
             case_id_vec,
             epw_field_vec,

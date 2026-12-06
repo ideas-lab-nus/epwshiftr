@@ -476,4 +476,151 @@ test_that("pure preflight planners report extraction, summary, baseline, and rol
     )
 })
 
+test_that("morph_planner__index_role_climate() matches morph_planner__filter_case_climate() bit-for-bit", {
+    expect_null(morph_planner__index_role_climate(
+        NULL,
+        c("source_id", "period")
+    ))
+    expect_null(morph_planner__lookup_case_climate(
+        NULL,
+        data.table::data.table(source_id = "M1")
+    ))
+
+    # Multi-column table covering normal keys, NA keys, empty strings, literal
+    # "NA", delimiter characters ("|", ":", "\r"), and non-character columns.
+    climate <- data.table::data.table(
+        source_id = c(
+            "Model-A",
+            "Model-A",
+            NA_character_,
+            "NA",
+            "",
+            "A|B:1",
+            "A",
+            NA_character_
+        ),
+        experiment_id = c(
+            "ssp245",
+            "ssp245",
+            "ssp245",
+            "ssp245",
+            "ssp245",
+            "C",
+            "B:1|C",
+            NA_character_
+        ),
+        period = c(
+            "2050s",
+            "2080s",
+            "2050s",
+            "2050s",
+            "2050s",
+            "2050s",
+            "2050s",
+            NA_character_
+        ),
+        year = c(2050L, 2080L, 2050L, 2050L, 2050L, 2050L, 2050L, NA_integer_),
+        value = as.numeric(seq_len(8L))
+    )
+
+    # Multi-column key parity across all present rows + missing + tricky keys.
+    by_multi <- c("source_id", "experiment_id", "period")
+    idx_multi <- morph_planner__index_role_climate(climate, by_multi)
+    test_cases <- data.table::data.table(
+        source_id = c(
+            "Model-A",
+            "Model-A",
+            NA_character_,
+            "NA",
+            "",
+            "A|B:1",
+            "A",
+            NA_character_,
+            "Absent"
+        ),
+        experiment_id = c(
+            "ssp245",
+            "ssp245",
+            "ssp245",
+            "ssp245",
+            "ssp245",
+            "C",
+            "B:1|C",
+            NA_character_,
+            "ssp245"
+        ),
+        period = c(
+            "2050s",
+            "2080s",
+            "2050s",
+            "2050s",
+            "2050s",
+            "2050s",
+            "2050s",
+            NA_character_,
+            "2050s"
+        )
+    )
+    for (i in seq_len(nrow(test_cases))) {
+        one_case <- test_cases[i]
+        expect_identical(
+            morph_planner__lookup_case_climate(idx_multi, one_case),
+            morph_planner__filter_case_climate(climate, one_case, by_multi)
+        )
+    }
+
+    # Single-column key parity including NA, "", literal "NA", and integer key.
+    idx_single <- morph_planner__index_role_climate(climate, "source_id")
+    for (val in c("Model-A", NA_character_, "NA", "", "Absent")) {
+        one_case <- data.table::data.table(source_id = val)
+        expect_identical(
+            morph_planner__lookup_case_climate(idx_single, one_case),
+            morph_planner__filter_case_climate(climate, one_case, "source_id")
+        )
+    }
+    idx_int <- morph_planner__index_role_climate(climate, "year")
+    for (yr in c(2050L, 2080L, NA_integer_, 2099L)) {
+        one_case <- data.table::data.table(year = yr)
+        expect_identical(
+            morph_planner__lookup_case_climate(idx_int, one_case),
+            morph_planner__filter_case_climate(climate, one_case, "year")
+        )
+    }
+
+    # Partial case missing one of role_by columns falls back cleanly.
+    partial_case <- data.table::data.table(source_id = "Model-A")
+    expect_identical(
+        morph_planner__lookup_case_climate(idx_multi, partial_case),
+        morph_planner__filter_case_climate(climate, partial_case, by_multi)
+    )
+
+    # Empty role_by, NULL role_by, and absent role_by columns return all rows.
+    for (empty_by in list(character(), NULL, "nonexistent_col")) {
+        idx_all <- morph_planner__index_role_climate(climate, empty_by)
+        got <- morph_planner__lookup_case_climate(idx_all, test_cases[1L])
+        expect_identical(
+            got,
+            morph_planner__filter_case_climate(
+                climate,
+                test_cases[1L],
+                empty_by
+            )
+        )
+    }
+
+    # 0-row climate table preserves schema and types across all key shapes.
+    empty_climate <- climate[0L]
+    for (by_shape in list(by_multi, "source_id", character())) {
+        idx_empty <- morph_planner__index_role_climate(empty_climate, by_shape)
+        expect_identical(
+            morph_planner__lookup_case_climate(idx_empty, test_cases[1L]),
+            morph_planner__filter_case_climate(
+                empty_climate,
+                test_cases[1L],
+                by_shape
+            )
+        )
+    }
+})
+
 # vim: fdm=marker :

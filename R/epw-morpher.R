@@ -140,7 +140,7 @@ EpwMorpher <- R6::R6Class(
             by = c("source_id", "experiment_id", "variant_label", "period"),
             strict = TRUE
         ) {
-            morpher__assert_plan_args(
+            morph_planner__assert_plan_args(
                 plan_id = plan_id,
                 periods = periods,
                 reference_plan_id = reference_plan_id,
@@ -214,8 +214,8 @@ EpwMorpher <- R6::R6Class(
             overwrite = FALSE,
             input_role = "model_future"
         ) {
-            morpher__assert_id_vec(plan_id, null_ok = FALSE)
-            morpher__assert_periods(periods)
+            morph_planner__assert_id_vec(plan_id, null_ok = FALSE)
+            morph_planner__assert_periods(periods)
             checkmate::assert_flag(strict)
             checkmate::assert_flag(overwrite)
             checkmate::assert_choice(
@@ -252,14 +252,28 @@ EpwMorpher <- R6::R6Class(
                 return(current_summary)
             }
 
-            periods <- data.table::as.data.table(periods)
-            periods[, year := as.integer(year)]
-            climate <- morph_store__read_extraction_parquet(
-                private$store,
+            periods <- data.table::as.data.table(data.table::copy(periods))
+            data.table::set(
+                periods,
+                j = "year",
+                value = as.integer(periods[["year"]])
+            )
+            load_years <- if (!is.null(private$workflow_cache)) {
+                morph_planner__target_years(
+                    periods,
+                    private$recipe
+                )$target_years
+            } else {
+                collapse::funique(
+                    collapse::na_rm(periods[["year"]]),
+                    sort = FALSE
+                )
+            }
+            climate <- private$read_extraction_cached(
                 plan_id,
                 empty_message = "No extraction results were found for the selected plan IDs.",
                 ensure_units = TRUE,
-                years = unique(periods$year)
+                years = load_years
             )
             climate <- morpher__resolve_calendar_columns(climate, month = TRUE)
             period_years <- periods[,
@@ -268,7 +282,7 @@ EpwMorpher <- R6::R6Class(
                 ),
                 by = "period"
             ]
-            climate <- morpher__assign_periods(climate, periods)
+            climate <- morph_planner__assign_periods(climate, periods)
             if (!nrow(climate)) {
                 cli::cli_abort(
                     "No extracted climate rows matched the supplied EPW morphing periods."
@@ -278,30 +292,39 @@ EpwMorpher <- R6::R6Class(
                 climate$plan_id
             )))
 
-            rows <- morpher__stat_rows(climate)
+            rows <- morph_planner__stat_rows(climate)
             rows <- period_years[rows, on = "period"]
             created_at <- state__now_utc()
-            rows[, `:=`(
-                summary_id = summary_id,
-                coverage = 1,
-                created_at = created_at
-            )]
-            rows[,
-                summary_row_id := morpher__hash_rows(
-                    summary_id,
-                    site_id,
-                    source_id,
-                    experiment_id,
-                    variant_label,
-                    frequency,
-                    table_id,
-                    variable_id,
-                    period,
-                    month,
-                    stat,
-                    units
+            n_rows <- nrow(rows)
+            data.table::set(
+                rows,
+                j = "summary_id",
+                value = rep.int(summary_id, n_rows)
+            )
+            data.table::set(rows, j = "coverage", value = rep.int(1, n_rows))
+            data.table::set(
+                rows,
+                j = "created_at",
+                value = rep(created_at, n_rows)
+            )
+            data.table::set(
+                rows,
+                j = "summary_row_id",
+                value = morph_store__hash_rows(
+                    rows[["summary_id"]],
+                    rows[["site_id"]],
+                    rows[["source_id"]],
+                    rows[["experiment_id"]],
+                    rows[["variant_label"]],
+                    rows[["frequency"]],
+                    rows[["table_id"]],
+                    rows[["variable_id"]],
+                    rows[["period"]],
+                    rows[["month"]],
+                    rows[["stat"]],
+                    rows[["units"]]
                 )
-            ]
+            )
             data.table::setcolorder(
                 rows,
                 c(
@@ -334,9 +357,14 @@ EpwMorpher <- R6::R6Class(
                 plan_id = source_plan_ids,
                 created_at = created_at
             )
-            lineage[,
-                summary_plan_id := morpher__hash_rows(summary_id, plan_id)
-            ]
+            data.table::set(
+                lineage,
+                j = "summary_plan_id",
+                value = morph_store__hash_rows(
+                    lineage[["summary_id"]],
+                    lineage[["plan_id"]]
+                )
+            )
             data.table::setcolorder(
                 lineage,
                 c("summary_plan_id", "summary_id", "plan_id", "created_at")
@@ -380,25 +408,43 @@ EpwMorpher <- R6::R6Class(
                 lapply(fields, epw_file_unit),
                 fields
             )
-            rows <- morpher__monthly_long(data, character(), fields, units_map)
+            rows <- morph_planner__monthly_long(
+                data,
+                character(),
+                fields,
+                units_map
+            )
             if (!nrow(rows)) {
                 cli::cli_abort(
                     "No recipe EPW fields were found in the baseline EPW."
                 )
             }
-            rows[, `:=`(
-                baseline_id = baseline_id,
-                epw_id = private$epw_id,
-                created_at = state__now_utc()
-            )]
-            rows[,
-                baseline_row_id := morpher__hash_rows(
-                    baseline_id,
-                    epw_field,
-                    month,
-                    stat
+            n_rows <- nrow(rows)
+            data.table::set(
+                rows,
+                j = "baseline_id",
+                value = rep.int(baseline_id, n_rows)
+            )
+            data.table::set(
+                rows,
+                j = "epw_id",
+                value = rep.int(private$epw_id, n_rows)
+            )
+            data.table::set(
+                rows,
+                j = "created_at",
+                value = rep(state__now_utc(), n_rows)
+            )
+            data.table::set(
+                rows,
+                j = "baseline_row_id",
+                value = morph_store__hash_rows(
+                    rows[["baseline_id"]],
+                    rows[["epw_field"]],
+                    rows[["month"]],
+                    rows[["stat"]]
                 )
-            ]
+            )
             data.table::setcolorder(
                 rows,
                 c(
@@ -439,7 +485,7 @@ EpwMorpher <- R6::R6Class(
             strict = TRUE,
             overwrite = FALSE
         ) {
-            morpher__assert_plan_args(
+            morph_planner__assert_plan_args(
                 summary_id = summary_id,
                 reference_summary_id = reference_summary_id,
                 observed_summary_id = observed_summary_id,
@@ -498,7 +544,7 @@ EpwMorpher <- R6::R6Class(
             by = c("source_id", "experiment_id", "variant_label", "period"),
             strict = TRUE
         ) {
-            morpher__assert_plan_args(
+            morph_planner__assert_plan_args(
                 summary_id = summary_id,
                 reference_summary_id = reference_summary_id,
                 observed_summary_id = observed_summary_id,
@@ -566,7 +612,7 @@ EpwMorpher <- R6::R6Class(
                 strict = strict,
                 reference = reference
             )
-            role_state <- morpher__reference_role_state(
+            role_state <- morph_planner__reference_role_state(
                 private$recipe,
                 !is.null(reference_summary_id),
                 !is.null(observed_summary_id)
@@ -728,23 +774,28 @@ EpwMorpher <- R6::R6Class(
                 morph_id,
                 normalize = TRUE
             )
-            complete_existing <- existing[existing[["case_id"]] %in% cases]
-            complete_cases <- cases[vapply(
-                cases,
-                function(case_id) {
-                    if (isTRUE(overwrite)) {
-                        return(FALSE)
-                    }
-                    rows <- complete_existing[
-                        which(complete_existing[["case_id"]] == case_id)
-                    ]
-                    morpher__result_case_complete(
-                        rows,
-                        store_root = private$store$path
-                    )
-                },
-                logical(1L)
-            )]
+            existing_index <- morph_planner__index_role_climate(
+                existing,
+                "case_id"
+            )
+            complete_cases <- if (isTRUE(overwrite)) {
+                character()
+            } else {
+                cases[vapply(
+                    seq_len(nrow(plan_cases)),
+                    function(idx) {
+                        rows <- morph_planner__lookup_case_climate(
+                            existing_index,
+                            plan_cases[idx]
+                        )
+                        morph_store__result_case_complete(
+                            rows,
+                            store_root = private$store$path
+                        )
+                    },
+                    logical(1L)
+                )]
+            }
             morph_store__reset_case_statuses(
                 private$store,
                 morph_id,
@@ -786,7 +837,8 @@ EpwMorpher <- R6::R6Class(
                         )
                     }
                 }
-                return(morpher__order_result_rows(complete_existing, cases))
+                complete_existing <- existing[existing[["case_id"]] %in% cases]
+                return(morph_store__order_result_rows(complete_existing, cases))
             }
 
             morph_store__set_plan_status(
@@ -827,6 +879,18 @@ EpwMorpher <- R6::R6Class(
                     by <- morph_planner__plan_by(plan)
                     reference_by <- morpher__reference_case_by(by)
                     observed_by <- morpher__observed_case_by(by)
+                    climate_index <- morph_planner__index_role_climate(
+                        climate,
+                        by
+                    )
+                    reference_index <- morph_planner__index_role_climate(
+                        reference_climate,
+                        reference_by
+                    )
+                    observed_index <- morph_planner__index_role_climate(
+                        observed_climate,
+                        observed_by
+                    )
                     n_cases <- length(cases)
                     result_rows <- vector("list", n_cases)
                     result_count <- 0L
@@ -862,12 +926,16 @@ EpwMorpher <- R6::R6Class(
                                 existing,
                                 overwrite,
                                 resume,
-                                plan = plan
+                                plan = plan,
+                                climate_index = climate_index,
+                                reference_index = reference_index,
+                                observed_index = observed_index,
+                                existing_index = existing_index
                             ),
                             error = identity
                         )
                         if (inherits(attempt, "error")) {
-                            morpher__delete_case_diagnostics(
+                            morph_store__delete_case_diagnostics(
                                 private$store,
                                 morph_id,
                                 case_id
@@ -909,7 +977,7 @@ EpwMorpher <- R6::R6Class(
                             next
                         }
                         if (!isTRUE(attempt$reused)) {
-                            morpher__delete_case_diagnostics(
+                            morph_store__delete_case_diagnostics(
                                 private$store,
                                 morph_id,
                                 case_id
@@ -987,7 +1055,7 @@ EpwMorpher <- R6::R6Class(
                         },
                         plan = plan
                     )
-                    morpher__order_result_rows(results, cases)
+                    morph_store__order_result_rows(results, cases)
                 },
                 error = function(e) {
                     morph_store__set_plan_status(
@@ -1041,17 +1109,20 @@ EpwMorpher <- R6::R6Class(
                     "No morphing results were found. Run {.code EpwMorpher$run()} first."
                 )
             }
-            results <- morpher__order_result_rows(
+            results <- morph_store__order_result_rows(
                 results,
                 private$case_rows(plan)$case_id
             )
 
             tryCatch(
                 {
-                    root <- morpher__epw_output_root(dir, private$store$path)
+                    root <- morph_store__epw_output_root(
+                        dir,
+                        private$store$path
+                    )
                     dir.create(root, recursive = TRUE, showWarnings = FALSE)
                     epw_stem <- tools::file_path_sans_ext(basename(
-                        morpher__get_epw_path(private$epw)
+                        morph_store__epw_path(private$epw)
                     ))
                     template_spec <- NULL
                     current_outputs <- morph_store__read_morph_rows(
@@ -1060,8 +1131,16 @@ EpwMorpher <- R6::R6Class(
                         morph_id,
                         normalize = TRUE
                     )
-                    output_rows <- vector("list", nrow(results))
-                    for (i in seq_len(nrow(results))) {
+                    lookup_outputs <- private$index_outputs(
+                        current_outputs,
+                        results
+                    )
+                    n_results <- nrow(results)
+                    output_rows <- vector("list", n_results)
+                    artifact_specs <- vector("list", n_results)
+                    pending_idx <- integer(n_results)
+                    pending_count <- 0L
+                    for (i in seq_len(n_results)) {
                         morpher__report(reporter, "check_cancel", "write_epw")
                         result <- results[i]
                         result_path <- store_abs_path(
@@ -1069,12 +1148,7 @@ EpwMorpher <- R6::R6Class(
                             root = private$store$path
                         )
                         sequence_meta <- morph_writer__sequence_meta(result)
-                        same_result <- current_outputs[["result_id"]] ==
-                            result$result_id[[1L]]
-                        same_result[is.na(same_result)] <-
-                            current_outputs[["case_id"]][is.na(same_result)] ==
-                                result$case_id[[1L]]
-                        candidate_outputs <- current_outputs[same_result]
+                        candidate_outputs <- lookup_outputs(result)
                         # Check resume skip from manifest metadata before
                         # reading the full 8,760-row morphed Parquet file.
                         if (
@@ -1096,9 +1170,14 @@ EpwMorpher <- R6::R6Class(
                                 skip_target$output_path,
                                 root = private$store$path
                             )
-                            existing_output <- candidate_outputs[
-                                candidate_outputs[["path"]] == skip_rel
-                            ]
+                            existing_output <- collapse::ss(
+                                candidate_outputs,
+                                collapse::whichv(
+                                    candidate_outputs[["path"]],
+                                    skip_rel
+                                ),
+                                check = FALSE
+                            )
                             if (
                                 nrow(existing_output) &&
                                     file.exists(skip_target$output_path)
@@ -1108,7 +1187,7 @@ EpwMorpher <- R6::R6Class(
                                     "unit_started",
                                     skip_target$display_label,
                                     current = i,
-                                    total = nrow(results),
+                                    total = n_results,
                                     details = list(
                                         unit_type = "epw_case",
                                         scenario = skip_meta$experiment_id,
@@ -1121,12 +1200,15 @@ EpwMorpher <- R6::R6Class(
                                     "unit_skipped",
                                     sprintf("Reused EPW %s", skip_target$label),
                                     current = i,
-                                    total = nrow(results)
+                                    total = n_results
                                 )
                                 next
                             }
                         }
-                        dt <- morpher__parquet_read(private$store, result_path)
+                        dt <- morph_store__parquet_read(
+                            private$store,
+                            result_path
+                        )
                         meta <- morph_writer__case_metadata_from_result(dt)
                         target <- morph_writer__target(
                             meta,
@@ -1145,7 +1227,7 @@ EpwMorpher <- R6::R6Class(
                             "unit_started",
                             target$display_label,
                             current = i,
-                            total = nrow(results),
+                            total = n_results,
                             details = list(
                                 unit_type = "epw_case",
                                 scenario = meta$experiment_id,
@@ -1189,7 +1271,9 @@ EpwMorpher <- R6::R6Class(
                             member_count = result$member_count[[1L]],
                             provenance_json = result$provenance_json[[1L]]
                         )
-                        artifact_id <- private$store$register_artifact(
+                        pending_count <- pending_count + 1L
+                        pending_idx[[pending_count]] <- i
+                        artifact_specs[[pending_count]] <- list(
                             kind = "output",
                             path = output_path,
                             role = "output",
@@ -1223,7 +1307,7 @@ EpwMorpher <- R6::R6Class(
                             morph_id = morph_id,
                             case_id = result$case_id[[1L]],
                             result_id = result$result_id[[1L]],
-                            artifact_id = artifact_id,
+                            artifact_id = NA_character_,
                             path = output_rel,
                             source_id = state__chr1(meta$source_id),
                             experiment_id = state__chr1(meta$experiment_id),
@@ -1238,9 +1322,20 @@ EpwMorpher <- R6::R6Class(
                             "unit_completed",
                             sprintf("Wrote EPW %s", target$label),
                             current = i,
-                            total = nrow(results),
+                            total = n_results,
                             outcome = "completed"
                         )
+                    }
+                    if (pending_count > 0L) {
+                        artifact_ids <- store__register_artifacts(
+                            private$store,
+                            artifact_specs[seq_len(pending_count)]
+                        )
+                        for (k in seq_len(pending_count)) {
+                            output_rows[[pending_idx[[
+                                k
+                            ]]]]$artifact_id <- artifact_ids[[k]]
+                        }
                     }
                     outputs <- data.table::rbindlist(
                         output_rows,
@@ -1317,7 +1412,7 @@ EpwMorpher <- R6::R6Class(
             resume = TRUE,
             reporter = NULL
         ) {
-            morpher__assert_plan_args(
+            morph_planner__assert_plan_args(
                 plan_id = plan_id,
                 periods = periods,
                 reference_plan_id = reference_plan_id,
@@ -1335,10 +1430,21 @@ EpwMorpher <- R6::R6Class(
 
             # Stop before summaries or store writes when reference structure is
             # incompatible with the selected backend.
-            morpher__check_reference_roles(
+            morph_planner__check_reference_roles(
                 private$recipe,
                 !is.null(reference_plan_id),
                 !is.null(observed_plan_id)
+            )
+
+            # Share ephemeral extraction and preflight results across stages of
+            # this single workflow() invocation and always clear on exit.
+            prev_cache <- private$workflow_cache
+            private$workflow_cache <- new.env(parent = emptyenv())
+            on.exit(
+                {
+                    private$workflow_cache <- prev_cache
+                },
+                add = TRUE
             )
 
             preflight <- self$preflight(
@@ -1414,7 +1520,11 @@ EpwMorpher <- R6::R6Class(
                 morph_id
             )
             if ("diagnostic_id" %in% names(runtime_diagnostics)) {
-                runtime_diagnostics[, diagnostic_id := NULL]
+                data.table::set(
+                    runtime_diagnostics,
+                    j = "diagnostic_id",
+                    value = NULL
+                )
             }
             diagnostics <- morpher__bind_diagnostics(
                 diagnostics,
@@ -1457,7 +1567,7 @@ EpwMorpher <- R6::R6Class(
         #' @param morph_id Optional morphing plan IDs.
         # status {{{
         status = function(morph_id = NULL) {
-            morpher__assert_id_vec(morph_id, null_ok = TRUE)
+            morph_planner__assert_id_vec(morph_id, null_ok = TRUE)
             morph_store__read_morph_rows(
                 private$store,
                 "epw_morph_plan",
@@ -1507,7 +1617,7 @@ EpwMorpher <- R6::R6Class(
             stats::setNames(
                 lapply(cases, function(id) {
                     members <- rows[rows[["case_id"]] == id]
-                    reference <- morpher__process_reference(
+                    reference <- morph_store__process_reference(
                         members,
                         private$store$path
                     )
@@ -1538,7 +1648,7 @@ EpwMorpher <- R6::R6Class(
         #' @param morph_id Optional morphing plan IDs.
         # outputs {{{
         outputs = function(morph_id = NULL) {
-            morpher__assert_id_vec(morph_id, null_ok = TRUE)
+            morph_planner__assert_id_vec(morph_id, null_ok = TRUE)
             morph_store__read_morph_rows(private$store, "epw_output", morph_id)
         },
         # }}}
@@ -1563,7 +1673,7 @@ EpwMorpher <- R6::R6Class(
                 error = function(e) "<none>"
             )
             epw_name <- tryCatch(
-                basename(morpher__get_epw_path(private$epw)),
+                basename(morph_store__epw_path(private$epw)),
                 error = function(e) "<none>"
             )
             recipe_name <- if (
@@ -1664,6 +1774,200 @@ EpwMorpher <- R6::R6Class(
         label = NULL,
         transform = NULL,
         recipe = NULL,
+        workflow_cache = NULL,
+
+        # Build a canonical ephemeral workflow cache key from sorted plan IDs,
+        # sorted year windows, and optional role/stage metadata.
+        # workflow_cache_key {{{
+        workflow_cache_key = function(
+            prefix,
+            plan_id,
+            years = NULL,
+            extra = NULL
+        ) {
+            pid_key <- paste(
+                sort(collapse::funique(as.character(plan_id), sort = FALSE)),
+                collapse = "\r"
+            )
+            yr_key <- if (is.null(years)) {
+                "<all>"
+            } else {
+                yrs <- sort(collapse::funique(
+                    collapse::na_rm(as.integer(years)),
+                    sort = FALSE
+                ))
+                paste(yrs, collapse = ",")
+            }
+            if (is.null(extra)) {
+                paste(prefix, pid_key, yr_key, sep = "\n")
+            } else {
+                paste(prefix, pid_key, yr_key, extra, sep = "\n")
+            }
+        },
+        # }}}
+
+        # Read extraction Parquet files once per (plan_ids, years) signature
+        # while a workflow() ephemeral cache is active, returning an isolated
+        # copy so callers never mutate cached tables across stages.
+        # read_extraction_cached {{{
+        read_extraction_cached = function(
+            plan_id,
+            empty_message,
+            ensure_units = FALSE,
+            years = NULL
+        ) {
+            cache <- private$workflow_cache
+            if (is.null(cache)) {
+                return(morph_store__read_extraction_parquet(
+                    private$store,
+                    plan_id,
+                    empty_message = empty_message,
+                    ensure_units = ensure_units,
+                    years = years
+                ))
+            }
+            key <- private$workflow_cache_key(
+                "extract",
+                plan_id,
+                years = years
+            )
+            if (exists(key, envir = cache, inherits = FALSE)) {
+                dt <- data.table::copy(get(
+                    key,
+                    envir = cache,
+                    inherits = FALSE
+                ))
+                if (isTRUE(ensure_units) && !"units" %in% names(dt)) {
+                    data.table::set(
+                        dt,
+                        j = "units",
+                        value = rep.int(NA_character_, nrow(dt))
+                    )
+                }
+                return(dt[])
+            }
+            dt <- morph_store__read_extraction_parquet(
+                private$store,
+                plan_id,
+                empty_message = empty_message,
+                ensure_units = TRUE,
+                years = years
+            )
+            assign(key, data.table::copy(dt), envir = cache)
+            dt[]
+        },
+        # }}}
+
+        # Pre-index existing epw_output rows by result_id (with legacy case_id
+        # fallback when result_id is NA) so write_epw() resolves candidates in O(1).
+        # index_outputs {{{
+        index_outputs = function(current_outputs, results) {
+            n_cur <- nrow(current_outputs)
+            if (!n_cur) {
+                return(function(result) {
+                    collapse::ss(current_outputs, integer(0L), check = FALSE)
+                })
+            }
+            rid_col <- current_outputs[["result_id"]]
+            na_rid <- collapse::whichNA(rid_col)
+            non_na_rid <- collapse::whichNA(rid_col, invert = TRUE)
+
+            rid_keys <- character()
+            rid_groups <- list()
+            if (length(non_na_rid)) {
+                grp_rid <- collapse::GRP(
+                    rid_col[non_na_rid],
+                    sort = FALSE,
+                    return.groups = TRUE,
+                    return.order = FALSE
+                )
+                rid_keys <- as.character(grp_rid[["groups"]][[1L]])
+                rid_groups <- collapse::gsplit(
+                    non_na_rid,
+                    g = grp_rid,
+                    use.g.names = FALSE
+                )
+            }
+
+            legacy_keys <- character()
+            legacy_groups <- list()
+            if (length(na_rid)) {
+                grp_leg <- collapse::GRP(
+                    current_outputs[["case_id"]][na_rid],
+                    sort = FALSE,
+                    return.groups = TRUE,
+                    return.order = FALSE
+                )
+                legacy_keys <- as.character(grp_leg[["groups"]][[1L]])
+                legacy_groups <- collapse::gsplit(
+                    na_rid,
+                    g = grp_leg,
+                    use.g.names = FALSE
+                )
+            }
+
+            all_case_keys <- character()
+            all_case_groups <- list()
+            if (anyNA(results[["result_id"]])) {
+                grp_all <- collapse::GRP(
+                    current_outputs[["case_id"]],
+                    sort = FALSE,
+                    return.groups = TRUE,
+                    return.order = FALSE
+                )
+                all_case_keys <- as.character(grp_all[["groups"]][[1L]])
+                all_case_groups <- collapse::gsplit(
+                    seq_len(n_cur),
+                    g = grp_all,
+                    use.g.names = FALSE
+                )
+            }
+
+            function(result) {
+                rid <- result$result_id[[1L]]
+                cid <- result$case_id[[1L]]
+                if (is.na(rid)) {
+                    if (is.na(cid)) {
+                        return(collapse::ss(
+                            current_outputs,
+                            integer(0L),
+                            check = FALSE
+                        ))
+                    }
+                    pos <- collapse::fmatch(cid, all_case_keys)
+                    idx <- if (is.na(pos)) {
+                        integer(0L)
+                    } else {
+                        all_case_groups[[pos]]
+                    }
+                    return(collapse::ss(current_outputs, idx, check = FALSE))
+                }
+                pos_r <- collapse::fmatch(rid, rid_keys)
+                idx_r <- if (is.na(pos_r)) {
+                    integer(0L)
+                } else {
+                    rid_groups[[pos_r]]
+                }
+                if (!length(legacy_keys) || is.na(cid)) {
+                    return(collapse::ss(current_outputs, idx_r, check = FALSE))
+                }
+                pos_l <- collapse::fmatch(cid, legacy_keys)
+                idx_l <- if (is.na(pos_l)) {
+                    integer(0L)
+                } else {
+                    legacy_groups[[pos_l]]
+                }
+                idx <- if (!length(idx_r)) {
+                    idx_l
+                } else if (!length(idx_l)) {
+                    idx_r
+                } else {
+                    sort(c(idx_r, idx_l))
+                }
+                collapse::ss(current_outputs, idx, check = FALSE)
+            }
+        },
+        # }}}
 
         # Build one stable user-facing label from the scientific case identity,
         # avoiding opaque internal case hashes in progress displays.
@@ -1897,13 +2201,13 @@ EpwMorpher <- R6::R6Class(
                 summary_id
             )
             window <- morph_planner__target_years(period_years, private$recipe)
-            climate <- morph_store__read_extraction_parquet(
-                private$store,
+            climate <- private$read_extraction_cached(
                 plan_id,
                 empty_message = sprintf(
                     "No extraction result files were found for climate summary ID '%s'.",
                     summary_id
                 ),
+                ensure_units = FALSE,
                 years = window$target_years
             )
             if (!nrow(climate)) {
@@ -1943,7 +2247,11 @@ EpwMorpher <- R6::R6Class(
             }
 
             if (!"units" %in% names(climate)) {
-                climate[, units := NA_character_]
+                data.table::set(
+                    climate,
+                    j = "units",
+                    value = rep.int(NA_character_, nrow(climate))
+                )
             }
             climate[]
         },
@@ -1956,6 +2264,33 @@ EpwMorpher <- R6::R6Class(
             strict = TRUE,
             input_role = "model_future"
         ) {
+            cache <- private$workflow_cache
+            cache_key <- NULL
+            if (!is.null(cache)) {
+                cache_key <- private$workflow_cache_key(
+                    "preflight",
+                    plan_id,
+                    extra = paste(
+                        input_role,
+                        isTRUE(strict),
+                        morpher__json(periods),
+                        sep = "\r"
+                    )
+                )
+                if (exists(cache_key, envir = cache, inherits = FALSE)) {
+                    return(data.table::copy(get(
+                        cache_key,
+                        envir = cache,
+                        inherits = FALSE
+                    )))
+                }
+            }
+            store_cache <- function(diags) {
+                if (!is.null(cache_key)) {
+                    assign(cache_key, data.table::copy(diags), envir = cache)
+                }
+                diags
+            }
             coverage <- private$store$coverage(plan_id = plan_id)
             cov_check <- morph_planner__preflight_extraction_coverage(
                 recipe = private$recipe,
@@ -1965,7 +2300,7 @@ EpwMorpher <- R6::R6Class(
                 input_role = input_role
             )
             if (isTRUE(cov_check$stop)) {
-                return(cov_check$diagnostics)
+                return(store_cache(cov_check$diagnostics))
             }
             diagnostics <- list(cov_check$diagnostics)
 
@@ -1979,7 +2314,7 @@ EpwMorpher <- R6::R6Class(
                     plan_id = paste(plan_id, collapse = ", "),
                     action = "Run EsgStore$extract() first."
                 )
-                return(morpher__bind_diagnostics(diagnostics))
+                return(store_cache(morpher__bind_diagnostics(diagnostics)))
             }
 
             periods <- data.table::as.data.table(data.table::copy(periods))
@@ -1999,9 +2334,9 @@ EpwMorpher <- R6::R6Class(
             )
             diagnostics <- c(diagnostics, inspected$diagnostics)
             if (isTRUE(inspected$stop)) {
-                return(morpher__bind_diagnostics(diagnostics))
+                return(store_cache(morpher__bind_diagnostics(diagnostics)))
             }
-            morpher__bind_diagnostics(
+            store_cache(morpher__bind_diagnostics(
                 diagnostics,
                 morph_planner__preflight_extraction_calendar(
                     recipe = private$recipe,
@@ -2010,7 +2345,7 @@ EpwMorpher <- R6::R6Class(
                     strict = strict,
                     input_role = input_role
                 )
-            )
+            ))
         },
         # }}}
 
@@ -2111,15 +2446,26 @@ EpwMorpher <- R6::R6Class(
             existing,
             overwrite,
             resume,
-            plan = NULL
+            plan = NULL,
+            climate_index = NULL,
+            reference_index = NULL,
+            observed_index = NULL,
+            existing_index = NULL
         ) {
             case_id <- case$case_id[[1L]]
-            selected <- which(existing[["case_id"]] == case_id)
-            existing_case <- existing[selected]
+            existing_case <- if (!is.null(existing_index)) {
+                morph_planner__lookup_case_climate(existing_index, case)
+            } else {
+                collapse::ss(
+                    existing,
+                    collapse::whichv(existing[["case_id"]], case_id),
+                    check = FALSE
+                )
+            }
             if (
                 !isTRUE(overwrite) &&
                     isTRUE(resume) &&
-                    morpher__result_case_complete(
+                    morph_store__result_case_complete(
                         existing_case,
                         store_root = private$store$path
                     )
@@ -2135,15 +2481,19 @@ EpwMorpher <- R6::R6Class(
                 plan <- private$get_plan(morph_id)
             }
 
-            filter_role <- function(role_data, role_by, label) {
-                if (is.null(role_data)) {
+            filter_role <- function(role_index, role_data, role_by, label) {
+                if (is.null(role_index) && is.null(role_data)) {
                     return(NULL)
                 }
-                filtered <- morph_planner__filter_case_climate(
-                    role_data,
-                    case,
-                    role_by
-                )
+                filtered <- if (!is.null(role_index)) {
+                    morph_planner__lookup_case_climate(role_index, case)
+                } else {
+                    morph_planner__filter_case_climate(
+                        role_data,
+                        case,
+                        role_by
+                    )
+                }
                 if (!nrow(filtered)) {
                     cli::cli_abort(
                         "No {label} rows matched morphing case {.val {case_id}}."
@@ -2151,13 +2501,20 @@ EpwMorpher <- R6::R6Class(
                 }
                 filtered
             }
-            case_climate <- filter_role(climate, by, "extracted climate")
+            case_climate <- filter_role(
+                climate_index,
+                climate,
+                by,
+                "extracted climate"
+            )
             reference_case_climate <- filter_role(
+                reference_index,
                 reference_climate,
                 reference_by,
                 "reference climate"
             )
             observed_case_climate <- filter_role(
+                observed_index,
                 observed_climate,
                 observed_by,
                 "observed climate"
@@ -2182,7 +2539,7 @@ EpwMorpher <- R6::R6Class(
             )
             member_records <- sequence__records(case_result)
             member_count <- length(member_records)
-            process_reference <- morpher__process_write(
+            process_reference <- morph_store__process_write(
                 private$store,
                 case_result,
                 plan,
@@ -2192,7 +2549,7 @@ EpwMorpher <- R6::R6Class(
             # Partial recovery may retain intact weather members only when the
             # rerun produced the same scientific products and configuration.
             if (!overwrite && resume && nrow(existing_case)) {
-                previous_reference <- morpher__process_reference(
+                previous_reference <- morph_store__process_reference(
                     existing_case,
                     private$store$path
                 )
@@ -2208,6 +2565,9 @@ EpwMorpher <- R6::R6Class(
                 }
             }
             rows <- vector("list", member_count)
+            artifact_specs <- vector("list", member_count)
+            pending_idx <- integer(member_count)
+            pending_count <- 0L
             for (m_idx in seq_len(member_count)) {
                 member <- member_records[[m_idx]]
                 case_data <- member$data
@@ -2225,11 +2585,11 @@ EpwMorpher <- R6::R6Class(
                     weather_year = member$weather_year
                 )
                 path_rel <- store_rel_path(path, root = private$store$path)
-                selected <- which(
-                    existing[["case_id"]] == case_id &
-                        existing[["output_path"]] == path_rel
+                existing_member <- collapse::ss(
+                    existing_case,
+                    collapse::whichv(existing_case[["output_path"]], path_rel),
+                    check = FALSE
                 )
-                existing_member <- existing[selected]
                 if (
                     !isTRUE(overwrite) &&
                         isTRUE(resume) &&
@@ -2277,7 +2637,9 @@ EpwMorpher <- R6::R6Class(
                     member_count = member_count,
                     provenance_json = provenance_json
                 )
-                artifact_id <- private$store$register_artifact(
+                pending_count <- pending_count + 1L
+                pending_idx[[pending_count]] <- m_idx
+                artifact_specs[[pending_count]] <- list(
                     kind = "output",
                     path = path,
                     role = "derived",
@@ -2305,13 +2667,22 @@ EpwMorpher <- R6::R6Class(
                     result_id = result_id,
                     morph_id = morph_id,
                     case_id = case_id,
-                    artifact_id = artifact_id,
+                    artifact_id = NA_character_,
                     output_path = path_rel,
                     row_count = nrow(case_data),
                     identity,
                     created_at = state__now_utc(),
                     stringsAsFactors = FALSE
                 )
+            }
+            if (pending_count > 0L) {
+                artifact_ids <- store__register_artifacts(
+                    private$store,
+                    artifact_specs[seq_len(pending_count)]
+                )
+                for (k in seq_len(pending_count)) {
+                    rows[[pending_idx[[k]]]]$artifact_id <- artifact_ids[[k]]
+                }
             }
             list(
                 rows = data.table::rbindlist(
