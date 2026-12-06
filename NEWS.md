@@ -65,7 +65,7 @@
   into EPW liquid precipitation depth (with provenance recording unresolved
   rain/snow phase) so generated ERA5 EPWs work out-of-the-box with default
   `monthly_transform()` workflows. Pass `precipitation = "missing"` to keep EPW
-  liquid precipitation missing.
+  liquid precipitation missing (#339).
 
 * Removed the dev-only dictionary `build(dreq_tag)` parameter alias (use
   `request_tag` instead) and consolidated internal morphing, UI, and solar
@@ -100,7 +100,8 @@
   timezone lookup via `timezone_resolver = "lutz"` (standard non-DST UTC offset
   without longitude approximation). `shift_site()` now also automatically
   inherits `timezone`, `elevation`, `state`, `country`, and `wmo_number` from
-  local EPW `LOCATION` headers while preserving caller `metadata` overrides.
+  local EPW `LOCATION` headers while preserving caller `metadata` overrides
+  (#339).
 
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
@@ -126,14 +127,14 @@
   `geopotential` (`z / 9.80665`) when site elevation is omitted, reusing
   acquired ERA5 slices across `shift_extract()`, `shift_epw_reanalysis()`, and
   `shift_epw_future(..., calibration = shift_era5(...))` with zero duplicate
-  downloads.
+  downloads (#339).
 
 * Added `epw_aggregate()` and `shift_epw_aggregate()` to synthesize 8760-hour
   Typical Meteorological Year (TMY) EPW files from multi-year annual EPWs using
   ISO 15927-4 (`"tmy"`) or Sandia / Wilcox & Marion 2008 (`"tmy3"`)
   Finkelstein-Schafer ranking, smooth cosine month-boundary blending, ASHRAE
   physical closure, recalculated EPW headers, and content-addressed receipt
-  caching.
+  caching (#339).
 
 ### Weather generation methods & physical closure
 
