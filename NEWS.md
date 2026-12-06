@@ -29,7 +29,8 @@
     `background` into `shift_control()`, removing `methods` and
     `observed_reference`), aligned parameter names across `shift_cmip6_avail()`,
     `shift_request()`, `shift_extract()`, `shift_morph()`, and the store
-    downloader (`workers`), and reparented `ShiftSite` cleanly under `ShiftSpec`.
+    downloader (`workers`), and detached `ShiftSite` from `ShiftStage` so it
+    inherits directly from `S7::S7_object`.
   - Internalized low-level R6/S7 classes and helper constructors (`EsgStore`,
     `EsgQuery`, `EsgDict`, `EsgDataset`, `Downloader`, `EpwMorpher`,
     `EpwMorphBackend`, `epw_morph_*()`, `esg_result()`, `esgdict_*_default()`,

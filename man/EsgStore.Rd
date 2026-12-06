@@ -1215,12 +1215,13 @@ as an absolute mtime cutoff.}
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{...}}{Additional arguments passed to \code{Downloader$new()}.}
+      \item{\code{...}}{Additional arguments passed to the store downloader
+constructor.}
     }
     \if{html}{\out{</div>}}
   }
   \subsection{Returns}{
-    A \link{Downloader} object.
+    A store downloader object.
   }
 }
 
@@ -1724,10 +1725,10 @@ exists).
     \describe{
       \item{\code{files}}{Optional \link{EsgResultFile} catalog overriding the saved
 run catalog (or supplying one when resuming a store populated via
-\code{\link[=import_subset_blocks]{import_subset_blocks()}}).}
+\verb{$import_subsets()}).}
       \item{\code{requests}}{Optional request table overriding the saved run
 requests (or supplying expanded requests after
-\code{\link[=import_subset_blocks]{import_subset_blocks()}}).}
+\verb{$import_subsets()}).}
       \item{\code{workers}}{Optional number of persistent source readers.
 Defaults to the saved run configuration or \code{4L}.}
       \item{\code{resume}}{Reuse locally verified native blocks. Default: \code{TRUE}.}
@@ -1833,17 +1834,20 @@ this store.
     \preformatted{EsgStore$import_subsets(
   from,
   source_keys,
-  artifact_root = file.path(from, "subsets")
+  artifact_root = file.path(if (inherits(from, "EsgStore")) from$path else from,
+    "subsets")
 )}
     \if{html}{\out{</div>}}
   }
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{from}}{Path to an existing local subset store.}
+      \item{\code{from}}{Path to an existing local subset store, or an \code{EsgStore}
+object.}
       \item{\code{source_keys}}{Character vector of exact frozen File keys.}
       \item{\code{artifact_root}}{Directory containing the source manifest's
-artifacts. Defaults to \code{file.path(from, "subsets")}.}
+artifacts. Defaults to \code{file.path(from, "subsets")} (or
+\code{file.path(from$path, "subsets")} when \code{from} is an \code{EsgStore}).}
     }
     \if{html}{\out{</div>}}
   }

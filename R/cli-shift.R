@@ -438,6 +438,8 @@ epwshiftr_cli_years <- function(value) {
 # }}}
 
 # config coercion
+# Resolve the transformation specification from a v3 CLI shift config, rejecting
+# ambiguous definitions that supply both `methods` and `transform`.
 # cli_shift__config_transform_arg {{{
 cli_shift__config_transform_arg <- function(config) {
     if (!is.null(config$methods) && !is.null(config$transform)) {

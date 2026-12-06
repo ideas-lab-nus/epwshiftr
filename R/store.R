@@ -1359,9 +1359,10 @@ EsgStore <- R6::R6Class(
         #' @description
         #' Return a Downloader bound to this store.
         #'
-        #' @param ... Additional arguments passed to `Downloader$new()`.
+        #' @param ... Additional arguments passed to the store downloader
+        #'   constructor.
         #'
-        #' @return A [Downloader] object.
+        #' @return A store downloader object.
         # downloader {{{
         downloader = function(...) {
             store_download__downloader(self, private, ...)
@@ -1777,10 +1778,10 @@ EsgStore <- R6::R6Class(
         #'
         #' @param files Optional [EsgResultFile] catalog overriding the saved
         #'   run catalog (or supplying one when resuming a store populated via
-        #'   [import_subset_blocks()]).
+        #'   `$import_subsets()`).
         #' @param requests Optional request table overriding the saved run
         #'   requests (or supplying expanded requests after
-        #'   [import_subset_blocks()]).
+        #'   `$import_subsets()`).
         #' @param workers Optional number of persistent source readers.
         #'   Defaults to the saved run configuration or `4L`.
         #' @param resume Reuse locally verified native blocks. Default: `TRUE`.
@@ -1904,10 +1905,12 @@ EsgStore <- R6::R6Class(
         #' Import verified native subset blocks from another local store into
         #' this store.
         #'
-        #' @param from Path to an existing local subset store.
+        #' @param from Path to an existing local subset store, or an `EsgStore`
+        #'   object.
         #' @param source_keys Character vector of exact frozen File keys.
         #' @param artifact_root Directory containing the source manifest's
-        #'   artifacts. Defaults to `file.path(from, "subsets")`.
+        #'   artifacts. Defaults to `file.path(from, "subsets")` (or
+        #'   `file.path(from$path, "subsets")` when `from` is an `EsgStore`).
         #'
         #' @return A named integer vector with the number of rows imported per
         #'   table.
@@ -1915,7 +1918,10 @@ EsgStore <- R6::R6Class(
         import_subsets = function(
             from,
             source_keys,
-            artifact_root = file.path(from, "subsets")
+            artifact_root = file.path(
+                if (inherits(from, "EsgStore")) from$path else from,
+                "subsets"
+            )
         ) {
             import_subset_blocks(
                 from = from,

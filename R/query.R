@@ -899,11 +899,12 @@ EsgQuery <- R6::R6Class(
         #' @description
         #' Get or set temporal coverage overlap constraints.
         #'
-        #' @param start,stop Temporal boundary strings accepted by `solr_date()`,
-        #'        complete Solr range expressions, `"*"`, or `NULL`. If both are
-        #'        omitted, the current range state is returned. The helper renders
-        #'        Solr constraints for the ESGF REST `start`/`end` temporal
-        #'        coverage keyword semantics.
+        #' @param start,stop Temporal boundary strings (ISO-8601 dates,
+        #'        timestamps, or Solr Date Math expressions), complete Solr range
+        #'        expressions, `"*"`, or `NULL`. If both are omitted, the current
+        #'        range state is returned. The helper renders Solr constraints
+        #'        for the ESGF REST `start`/`end` temporal coverage keyword
+        #'        semantics.
         #'
         #' @return If either boundary is supplied, the modified `EsgQuery`
         #'         object. Otherwise, a list with `start` and `stop` elements.
@@ -916,10 +917,10 @@ EsgQuery <- R6::R6Class(
         #' @description
         #' Get or set Solr index timestamp range constraints.
         #'
-        #' @param from,to Timestamp boundary strings accepted by `solr_date()`,
-        #'        `"*"`, or `NULL`. Complete Solr range expressions are not
-        #'        accepted here. If both are omitted, the current range state is
-        #'        returned.
+        #' @param from,to Timestamp boundary strings (ISO-8601 dates,
+        #'        timestamps, or Solr Date Math expressions), `"*"`, or `NULL`.
+        #'        Complete Solr range expressions are not accepted here. If both
+        #'        are omitted, the current range state is returned.
         #'
         #' @return If either boundary is supplied, the modified `EsgQuery`
         #'         object. Otherwise, a list with `from` and `to` elements.

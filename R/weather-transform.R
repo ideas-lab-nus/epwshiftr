@@ -1057,20 +1057,25 @@ transform__validate_execution_inputs <- function(
         reference = "model_historical",
         observed_reference = "observed_reference"
     )
+    labels <- c(
+        reference = "reference",
+        observed_reference = "calibration"
+    )
     for (name in names(values)) {
         value <- values[[name]]
         role <- roles[[name]]
+        label <- labels[[name]]
         if (is.null(value)) {
             if (transform__requires_input(transform, role)) {
                 cli::cli_abort(
-                    "Weather transformation {.val {transform@method}} requires {.arg {name}}."
+                    "Weather transformation {.val {transform@method}} requires {.arg {label}}."
                 )
             }
             next
         }
         if (!transform__accepts_input(transform, role)) {
             cli::cli_abort(
-                "Weather transformation {.val {transform@method}} does not use {.arg {name}}."
+                "Weather transformation {.val {transform@method}} does not use {.arg {label}}."
             )
         }
         is_reanalysis <- S7::S7_inherits(value, ShiftReanalysisSpec)
@@ -1081,14 +1086,14 @@ transform__validate_execution_inputs <- function(
         ) {
             cli::cli_abort(
                 paste(
-                    "{.arg {name}} must be a {.cls ShiftReferenceSpec},",
+                    "{.arg {label}} must be a {.cls ShiftReferenceSpec},",
                     "a {.cls ShiftReanalysisSpec}, or a {.cls ShiftClimate} stage."
                 )
             )
         }
         if (is_reanalysis && !identical(role, "observed_reference")) {
             cli::cli_abort(
-                "A reanalysis source can only satisfy {.arg observed_reference}."
+                "A reanalysis source can only satisfy {.arg calibration}."
             )
         }
         if (
@@ -1096,7 +1101,7 @@ transform__validate_execution_inputs <- function(
                 !identical(value@role, role)
         ) {
             cli::cli_abort(
-                "{.arg {name}} declares role {.val {value@role}} but {.val {role}} is required."
+                "{.arg {label}} declares role {.val {value@role}} but {.val {role}} is required."
             )
         }
         # A ShiftClimate stage has no intrinsic observational/model tag. Its
@@ -1109,7 +1114,7 @@ transform__validate_execution_inputs <- function(
     ) {
         cli::cli_abort(
             paste(
-                "{.arg observed_reference} must use a plan-backed reference;",
+                "{.arg calibration} must use a plan-backed reference;",
                 "automatic historical CMIP resolution produces model output,",
                 "not observations."
             )

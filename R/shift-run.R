@@ -1678,7 +1678,7 @@ shift_run__extract_stage <- function(
             "`sites` must be a {.cls ShiftSite} created by {.fn shift_site}."
         )
     }
-    checkmate::assert_data_frame(periods)
+    periods <- shift_spec__periods_from_input(periods)
     checkmate::assert_list(filters, names = "unique")
     extraction_method <- match.arg(extraction_method, ESG_GRID_METHOD_CHOICES)
     checkmate::assert_flag(overwrite)
@@ -1805,12 +1805,12 @@ shift_run__extract_plans_task <- function(
         )
     )
     spec <- shift_persist__extract_spec(list(
-        site = site,
+        sites = site,
         periods = periods,
         variables = unique(plans$variable_id),
         time = c(time_start, time_stop),
         filters = list(),
-        method = identity$method[[1L]],
+        extraction_method = identity$method[[1L]],
         fallback = fallback,
         overwrite = overwrite,
         resume = resume

@@ -577,12 +577,14 @@ shift_collect <- S7::new_generic(
 #'   NetCDF files is optional for the normal workflow because [shift_extract()]
 #'   can use OPeNDAP first and only download as a fallback when requested.
 #' @param background For [shift_download()], whether to run queued downloads in
-#'   a background job. For task-level run/resume functions, whether to launch a
-#'   detached `Rscript` worker. Single plans return a queued `ShiftRun`; batches
-#'   return a queued `ShiftBatch` whose single coordinator shares source reads
-#'   and starts child workflows. Both modes honor the same source-worker limit
-#'   from `options(epwshiftr.mirai_workers = 4L)`. Use [shift_status()] or
-#'   [shift_watch()] to follow source reading and newly registered child runs.
+#'   a background job. For [shift_epw_future()], set
+#'   `shift_control(background = TRUE)`. For task-level run/resume functions,
+#'   whether to launch a detached `Rscript` worker. Single plans return a queued
+#'   `ShiftRun`; batches return a queued `ShiftBatch` whose single coordinator
+#'   shares source reads and starts child workflows. Both modes honor the same
+#'   source-worker limit from `options(epwshiftr.mirai_workers = 4L)`. Use
+#'   [shift_status()] or [shift_watch()] to follow source reading and newly
+#'   registered child runs.
 #' @param resume Whether to reuse complete existing downloads, extraction
 #'   outputs, morphing results, or EPW outputs.
 #' @param overwrite Whether to overwrite existing downloads, extraction outputs,

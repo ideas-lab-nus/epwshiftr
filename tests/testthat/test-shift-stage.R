@@ -588,7 +588,7 @@ test_that("shift_morph() resolves automatic and manual historical references", {
             transform = monthly_transform("epwshiftr"),
             calibration = reference_climate
         ),
-        "does not use.*observed_reference"
+        "does not use.*calibration"
     )
     expect_true(sum(calls$values %in% "File") >= 2L)
 })
@@ -768,6 +768,98 @@ test_that("shift_write() exports ShiftOutputs without rewriting store EPWs", {
         ui = shift_ui("none")
     )
     expect_true(all(file.exists(shift_outputs(exported2)$export_path)))
+})
+
+test_that("shift_extract() accepts named-list periods and shift_inspect() respects refresh", {
+    skip_on_cran()
+
+    nc <- stage_test__nc_fixtures("tas", 2060L)[["tas"]]
+    docs <- stage_test__file_docs(c(tas = nc), prefix = "named-periods")
+    calls <- stage_test__calls()
+    shift_test__mock_collect(docs, calls)
+
+    req <- shift_request(
+        project = "CMIP6",
+        scenarios = "ssp585",
+        variables = "tas",
+        frequency = "day"
+    )
+    site <- stage_test__site()
+    store_root <- withr::local_tempdir("shift-named-periods-")
+
+    climate <- shift_collect(req, store = store_root, ui = shift_ui("none")) |>
+        shift_extract(
+            sites = site,
+            periods = list(p2060 = 2060L),
+            time = c("2060-01-01T00:00:00Z", "2060-12-31T23:59:59Z"),
+            ui = shift_ui("none")
+        )
+    expect_s7_class(climate, ShiftClimate)
+    expect_identical(unique(climate@meta$periods$period), "p2060")
+    expect_identical(climate@meta$periods$year, 2060L)
+    expect_identical(
+        shift_persist__periods_value(list(p2060 = 2060L)),
+        list(p2060 = 2060L)
+    )
+
+    run <- shift_get(climate)
+    expect_s7_class(run, ShiftRun)
+
+    # shift_inspect() with refresh = FALSE avoids reloading ShiftRun from disk
+    # across explain, selection, and logs views.
+    reload_calls <- 0L
+    orig_run_get <- shift_run_store__run_get
+    testthat::local_mocked_bindings(
+        shift_run_store__run_get = function(...) {
+            reload_calls <<- reload_calls + 1L
+            orig_run_get(...)
+        }
+    )
+    expect_s3_class(
+        shift_inspect(run, "explain", refresh = FALSE),
+        "data.table"
+    )
+    expect_type(shift_inspect(run, "selection", refresh = FALSE), "list")
+    expect_s3_class(shift_inspect(run, "logs", refresh = FALSE), "data.table")
+    expect_identical(reload_calls, 0L)
+
+    # Calling shift_inspect() with a character run ID reloads exactly once.
+    reload_calls <- 0L
+    expect_s3_class(
+        shift_inspect(run@ids$run_id, "explain", store = store_root),
+        "data.table"
+    )
+    expect_identical(reload_calls, 1L)
+
+    expect_error(
+        shift_inspect(climate, "explain"),
+        "shift_inspect.*expects"
+    )
+})
+
+test_that("shift_get() does not treat a non-batch store directory matching id as a batch", {
+    parent <- withr::local_tempdir("shift-get-collision-")
+    run_id <- "run_same_name"
+    store_dir <- file.path(parent, run_id)
+    dir.create(store_dir, recursive = TRUE)
+
+    called_batch <- FALSE
+    called_run <- FALSE
+    testthat::local_mocked_bindings(
+        shift_batch_get = function(...) {
+            called_batch <<- TRUE
+            stop("Should not dispatch to shift_batch_get")
+        },
+        shift_run_store__run_get = function(id, store = NULL) {
+            called_run <<- TRUE
+            list(id = id, store = store)
+        }
+    )
+
+    res <- shift_get(run_id, store = store_dir)
+    expect_false(called_batch)
+    expect_true(called_run)
+    expect_identical(res$id, run_id)
 })
 
 # vim: fdm=marker :

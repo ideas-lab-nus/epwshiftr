@@ -7,6 +7,7 @@ shift_persist__periods_value <- function(periods) {
     if (is.null(periods)) {
         return(NULL)
     }
+    periods <- shift_spec__periods_from_input(periods)
     split(as.integer(periods$year), periods$period)
 }
 # }}}

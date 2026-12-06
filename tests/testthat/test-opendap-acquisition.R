@@ -4168,6 +4168,36 @@ test_that("EsgStore$read_subset(), $subset_status(), and $import_subsets() deleg
         nrow(dst_store$subset_status("blocks")),
         nrow(st_blocks)
     )
+
+    # EsgStore object accepted as `from` with default artifact_root
+    dst_dir2 <- withr::local_tempdir("odap-store-dst-obj-")
+    dst_store2 <- esg_store(dst_dir2)
+    withr::defer(dst_store2$close())
+    counts_obj <- dst_store2$import_subsets(
+        from = src_store,
+        source_keys = keys
+    )
+    expect_gte(counts_obj[["subset_blocks"]], 1L)
+    expect_equal(
+        dst_store2$read_subset(variables = "tas")$values$value,
+        raw$values$value
+    )
+
+    # Closed destination EsgStore object falls back to path-locked open/close
+    dst_dir3 <- withr::local_tempdir("odap-store-dst-closed-")
+    dst_store3 <- esg_store(dst_dir3)
+    dst_store3$close()
+    expect_false(dst_store3$is_open)
+    counts_closed <- import_subset_blocks(
+        from = src_store,
+        dest = dst_store3,
+        source_keys = keys
+    )
+    expect_gte(counts_closed[["subset_blocks"]], 1L)
+    expect_equal(
+        read_subset(store = dst_dir3, variables = "tas")$values$value,
+        raw$values$value
+    )
 })
 # }}}
 

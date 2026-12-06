@@ -241,12 +241,14 @@ NetCDF files is optional for the normal workflow because \code{\link[=shift_extr
 can use OPeNDAP first and only download as a fallback when requested.}
 
 \item{background}{For \code{\link[=shift_download]{shift_download()}}, whether to run queued downloads in
-a background job. For task-level run/resume functions, whether to launch a
-detached \code{Rscript} worker. Single plans return a queued \code{ShiftRun}; batches
-return a queued \code{ShiftBatch} whose single coordinator shares source reads
-and starts child workflows. Both modes honor the same source-worker limit
-from \code{options(epwshiftr.mirai_workers = 4L)}. Use \code{\link[=shift_status]{shift_status()}} or
-\code{\link[=shift_watch]{shift_watch()}} to follow source reading and newly registered child runs.}
+a background job. For \code{\link[=shift_epw_future]{shift_epw_future()}}, set
+\code{shift_control(background = TRUE)}. For task-level run/resume functions,
+whether to launch a detached \code{Rscript} worker. Single plans return a queued
+\code{ShiftRun}; batches return a queued \code{ShiftBatch} whose single coordinator
+shares source reads and starts child workflows. Both modes honor the same
+source-worker limit from \code{options(epwshiftr.mirai_workers = 4L)}. Use
+\code{\link[=shift_status]{shift_status()}} or \code{\link[=shift_watch]{shift_watch()}} to follow source reading and newly
+registered child runs.}
 
 \item{resume}{Whether to reuse complete existing downloads, extraction
 outputs, morphing results, or EPW outputs.}

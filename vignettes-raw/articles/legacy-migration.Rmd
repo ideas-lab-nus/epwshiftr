@@ -16,7 +16,7 @@ description: >
 
 epwshiftr's recommended workflow is now
 [Create Future EPW Files](future-epw-workflow.html), built around `shift_*()`,
-`EsgStore`, `Downloader`, and `EpwMorpher`.
+`esg_store()`, and `esg_query()`.
 
 This guide covers migration from the published **CRAN v0.1.4** API,
 which is preserved on the `legacy` branch. Those functions and their profile
@@ -37,25 +37,27 @@ This naming update does not change the CRAN v0.1.4 API retained on `legacy`.
 | --- | --- | --- |
 | `shift_future_epw()` | `shift_epw_future()` | Run a future-weather batch from baseline EPWs and climate scenarios. |
 | `shift_reference_epw()` | `shift_epw_reanalysis()` | Generate annual ERA5 EPWs from local or downloaded data. |
-| `shift_epw()` | `shift_epw_write()` | Write transformed weather to EPWs in the store. |
-| `shift_export_epw()` / `shift_epw_export()` | `shift_epw_write(..., dir = ...)` | Export workflow EPWs from `ShiftOutputs`, `ShiftMorphed`, or `ShiftRun`. |
-| `shift_reanalysis_data()` | `shift_data_reanalysis()` | Acquire and persist independent hourly ERA5 data. |
-| `shift_reference_plan()` | `shift_reference_from_plan()` | Configure a reference using existing extraction plan IDs. |
+| `shift_epw()` / `shift_epw_write()` / `shift_export_epw()` / `shift_epw_export()` | `shift_write()` | Write or export workflow EPWs from `ShiftOutputs`, `ShiftMorphed`, or `ShiftRun`. |
+| `historical_reference()` / `shift_reference_from_plan()` / `shift_reference_plan()` | `shift_reference()` | Configure automatic historical or plan-backed references. |
+| `shift_run_get()` / `shift_batch_get()` | `shift_get()` | Reopen a persisted `ShiftRun` or `ShiftBatch` by ID. |
+| `shift_diagnostics()`, `shift_cases()`, `shift_missing()`, `shift_coverage()`, `shift_selection()`, `shift_explain()`, `shift_logs()`, `shift_files()` | `shift_inspect(..., what = ...)` | Inspect diagnostics, cases, coverage, plans, logs, or file manifests. |
+| `EsgStore$new()`, `store_dir()`, `store_reset()` | `esg_store()`, `esg_store_dir()`, `esg_store_reset()` | Open, locate, and reset local DuckDB stores. |
+| `EsgQuery$new()`, `esgdict()`, `esgdict_option()`, `esgdict_check()`, `data_node_status()` | `esg_query()`, `esg_dict()`, `esg_dict_option()`, `esg_dict_check()`, `esg_node_status()` | Build ESGF queries, validate controlled vocabularies, and check data nodes. |
+| `install_cli()`, `uninstall_cli()` | `epwshiftr_cli_install()`, `epwshiftr_cli_uninstall()` | Install or remove the `epwshiftr` command-line executable. |
 
-Use `historical_reference()` and `shift_reference_from_plan()` to configure
-references; EPW entry points execute generation or delivery.
+Use `shift_reference()` to configure model or plan-backed references; EPW entry points execute generation or delivery.
 The CLI command names and persisted workflow stage names are unchanged.
 
 # Concept Map
 
 | Legacy step | Store-native replacement | Why it changed |
 | --- | --- | --- |
-| `init_cmip6_index()` | `shift_request()` plus `shift_datasets()` / `shift_collect()` | Search and file metadata are now query snapshots and result objects instead of one monolithic local index. |
-| `summary_database()` | `EsgStore` file catalog and `storage_report()` | File identity, local paths, checksums, and artifacts live in a durable manifest. |
-| `match_coord()` | `shift_site()` and `EsgStore$plan_region()` | Site metadata and extraction plans are explicit workflow objects. |
-| `extract_data()` | `shift_extract()` or `EsgStore$extract()` | Extraction writes partitioned Parquet artifacts and records coverage. |
-| `morphing_epw()` | `shift_morph()` or `EpwMorpher$run()` | Morphing factors and diagnostics are store-native and resumable. |
-| `future_epw()` | `shift_epw_write()` or `EpwMorpher$write_epw()` | EPW outputs are registered with case metadata and artifact provenance. |
+| `init_cmip6_index()` | `shift_request()` plus `shift_collect()` | Search and file metadata are now query snapshots and result objects instead of one monolithic local index. |
+| `summary_database()` | `esg_store()` file catalog and `store$storage_report()` | File identity, local paths, checksums, and artifacts live in a durable manifest. |
+| `match_coord()` | `shift_site()` and `store$plan_region()` | Site metadata and extraction plans are explicit workflow objects. |
+| `extract_data()` | `shift_extract()` or `store$extract()` | Extraction writes partitioned Parquet artifacts and records coverage. |
+| `morphing_epw()` | `shift_morph()` | Morphing factors and diagnostics are store-native and resumable. |
+| `future_epw()` | `shift_write()` | EPW outputs are registered with case metadata and artifact provenance. |
 
 # Old Shape
 
@@ -92,14 +94,14 @@ site <- shift_site(
 
 request <- shift_request(
     project = "CMIP6",
+    model = "MPI-ESM1-2-LR",
+    scenarios = "ssp585",
+    member = "r1i1p1f1",
+    frequency = "mon",
+    variables = variables,
     time = 2060L,
     filters = list(
         activity_id = "ScenarioMIP",
-        source_id = "MPI-ESM1-2-LR",
-        experiment_id = "ssp585",
-        variant_label = "r1i1p1f1",
-        frequency = "mon",
-        variable_id = variables,
         data_node = "esgf.ceda.ac.uk",
         table_id = "Amon"
     ),
@@ -108,17 +110,18 @@ request <- shift_request(
 
 epws <- request |>
     shift_collect(store = "~/cmip6-singapore-store") |>
-    shift_extract(site = site, periods = epw_morph_periods(`2060s` = 2060L)) |>
+    shift_extract(sites = site, periods = list(`2060s` = 2060L)) |>
     shift_morph(
         baseline = site,
         transform = transform,
         strict = TRUE
     ) |>
-    shift_epw_write()
+    shift_write()
 ```
 
-Use `shift_status()`, `shift_diagnostics()`, `shift_coverage()`,
-`shift_outputs()`, and `shift_data()` to inspect stage state.
+Use `shift_status()`, `shift_inspect(epws, "diagnostics")`,
+`shift_inspect(epws, "coverage")`, `shift_outputs()`, and `shift_data()` to
+inspect stage state.
 
 ## Select a Current Canonical Method
 
@@ -137,7 +140,7 @@ run <- shift_epw_future(
     ),
     periods = list(`2060s` = 2060L),
     transform = monthly_transform("original_morphing"),
-    reference = historical_reference(1995:2014),
+    reference = shift_reference(1995:2014),
     dir = "outputs/future-epw"
 )
 ```
@@ -170,7 +173,7 @@ datasets <- query$collect(type = "Dataset")
 files <- datasets$collect(type = "File", fields = "*")$
     filter_time("2060-01-01", "2060-12-31", method = "drs")
 
-store <- EsgStore$new("~/cmip6-singapore-store")
+store <- esg_store("~/cmip6-singapore-store")
 query_id <- store$add_files(files, label = "singapore-ssp585-2060")
 
 plan <- store$plan_region(
@@ -183,23 +186,15 @@ plan <- store$plan_region(
 )
 
 store$extract(plan_id = plan$plan_id, fallback = "auto")
-
-morpher <- epw_morpher(
-    store,
-    epw = epw,
-    site_id = "SIN",
-    transform = transform
-)
-morpher$workflow(
-    plan_id = plan$plan_id,
-    periods = epw_morph_periods(`2060s` = 2060L),
-    strict = TRUE,
-    dir = "outputs/future-epw"
-)
 ```
 
+To run future-weather transformations and write EPW files from collected or
+extracted store data, use `shift_extract()`, `shift_morph()`, and
+`shift_write()` (passing `shift_reference(plan_id = ..., periods = ...)` when
+reusing an existing extraction plan as a reference).
+
 See [ESGF query results](esgf-query-results.html), [ESG stores](esg-store.html),
-and [EpwMorpher](epw-morpher.html) for the details behind each layer.
+and [Inspect Future-Weather Transformations](epw-morpher.html) for the details behind each layer.
 
 # Migration Checks
 

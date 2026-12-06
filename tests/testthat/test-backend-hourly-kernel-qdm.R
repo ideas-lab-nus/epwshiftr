@@ -380,7 +380,7 @@ test_that("hourly kernel QDM configures an explicit site-specific shift plan", {
             hourly_transform("kernel_qdm"),
             reference = reference
         ),
-        "requires.*observed_reference"
+        "requires.*calibration"
     )
     expect_error(
         shift_epw_future(

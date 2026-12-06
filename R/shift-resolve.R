@@ -2847,13 +2847,21 @@ shift_selection__decode <- function(record) {
 #' @keywords internal
 #' @noRd
 # shift_selection {{{
-shift_selection <- function(x, store = NULL) {
+shift_selection <- function(x, store = NULL, refresh = TRUE) {
+    checkmate::assert_flag(refresh)
     if (is.character(x)) {
         x <- shift_get(x, store = store)
+        refresh <- FALSE
     }
     shift_stage__assert_stage(x)
     if (S7::S7_inherits(x, ShiftBatch)) {
-        return(lapply(x@meta$children, shift_selection))
+        x <- shift_inspect__refresh_if_needed(x, refresh)
+        return(lapply(
+            x@meta$children,
+            shift_selection,
+            store = store,
+            refresh = FALSE
+        ))
     }
     if (S7::S7_inherits(x, ShiftPlan)) {
         return(list(
@@ -2862,11 +2870,13 @@ shift_selection <- function(x, store = NULL) {
             requested = shift_persist__plan_spec(x),
             resolved = NULL,
             attempts = list(),
-            cases = shift_cases(x),
-            diagnostics = shift_diagnostics(x)
+            cases = shift_cases(x, refresh = FALSE),
+            diagnostics = shift_diagnostics(x, refresh = FALSE)
         ))
     }
-    x <- shift_run_get(x, store = store)
+    if (!S7::S7_inherits(x, ShiftRun) || isTRUE(refresh)) {
+        x <- shift_run_get(x, store = store)
+    }
     if (x@meta$run$status[[1L]] %in% STATE_ACTIVE_STATUSES) {
         cli::cli_abort("Read durable input selection after the run finishes.")
     }

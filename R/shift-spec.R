@@ -1765,6 +1765,11 @@ shift_reference <- function(
                 "Supply `periods`, not `years`, when `plan_id` is provided to {.fn shift_reference}."
             )
         }
+        if (!missing(period)) {
+            cli::cli_abort(
+                "Supply `periods`, not `period`, when `plan_id` is provided to {.fn shift_reference}."
+            )
+        }
         if (length(list(...))) {
             cli::cli_abort(
                 "Additional historical options in `...` cannot be combined with `plan_id` in {.fn shift_reference}."
@@ -1809,6 +1814,11 @@ shift_reference <- function(
         if (!missing(years)) {
             cli::cli_abort(
                 "Supply either `years` or `periods`, not both, in {.fn shift_reference}."
+            )
+        }
+        if (!missing(period)) {
+            cli::cli_abort(
+                "Supply `period` only with `years`, not with `periods`, in {.fn shift_reference}."
             )
         }
         shift_reference__periods(periods)
@@ -1883,9 +1893,7 @@ shift_reference__historical <- function(
 
 # shift_reference__periods {{{
 shift_reference__periods <- function(periods) {
-    checkmate::assert_data_frame(periods)
-    checkmate::assert_names(names(periods), must.include = c("period", "year"))
-    data.table::as.data.table(periods)
+    shift_spec__periods_from_input(periods, arg = "periods")
 }
 # }}}
 
@@ -1993,7 +2001,7 @@ shift_reference__observed_reference_resolve <- function(
     ) {
         cli::cli_abort(
             paste(
-                "{.arg observed_reference} must use an existing extraction",
+                "{.arg calibration} must use an existing extraction",
                 "plan; historical CMIP output is not an observation."
             )
         )
@@ -2117,17 +2125,23 @@ shift_reference__resolve_historical <- function(
         )
     )]
     extract_defaults <- list(
-        site = site,
+        sites = site,
         periods = periods,
         variables = variables,
         time = shift_spec__method_time_window(periods, recipe),
         filters = extract_filters,
-        method = "nearest",
+        extraction_method = "nearest",
         fallback = "auto",
         overwrite = overwrite,
         resume = resume
     )
     extract_overrides <- spec@extract
+    if ("method" %in% names(extract_overrides)) {
+        if (!"extraction_method" %in% names(extract_overrides)) {
+            extract_overrides$extraction_method <- extract_overrides$method
+        }
+        extract_overrides$method <- NULL
+    }
     if (!is.null(extract_overrides$filters)) {
         extract_overrides$filters <- utils::modifyList(
             extract_filters,
@@ -2135,7 +2149,7 @@ shift_reference__resolve_historical <- function(
         )
     }
     extract_args <- utils::modifyList(extract_defaults, extract_overrides)
-    extract_args$site <- site
+    extract_args$sites <- site
     extract_args$periods <- periods
     extract_args$overwrite <- overwrite
     extract_args$resume <- resume

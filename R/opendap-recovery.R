@@ -438,7 +438,7 @@ import_subset_blocks <- function(
         })
         counts
     }
-    if (!is.null(dest_store)) {
+    if (!is.null(dest_store) && isTRUE(dest_store$is_open)) {
         return(store__with_store_lock(dest_store, {
             opendap__adopt_pending(dest_store, dest_path)
             run_import(dest_store, close_store = FALSE)

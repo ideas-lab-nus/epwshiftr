@@ -700,8 +700,10 @@ availability__run <- function(
             catalog_reader = catalog_reader
         )
     } else {
-        node_errors <- character()
-        for (node in nodes) {
+        node_errors <- character(length(nodes))
+        n_errors <- 0L
+        for (i in seq_along(nodes)) {
+            node <- nodes[[i]]
             request <- shift_request(
                 provider = "esgf",
                 project = "CMIP6",
@@ -727,12 +729,15 @@ availability__run <- function(
                 selected_node <- node
                 break
             }
-            node_errors <- c(
-                node_errors,
-                sprintf("%s: %s", node, conditionMessage(attempt))
+            n_errors <- n_errors + 1L
+            node_errors[[n_errors]] <- sprintf(
+                "%s: %s",
+                node,
+                conditionMessage(attempt)
             )
         }
         if (is.null(datasets)) {
+            node_errors <- node_errors[seq_len(n_errors)]
             cli::cli_abort(c(
                 "All ESGF index nodes failed while checking CMIP6 availability.",
                 stats::setNames(node_errors, rep("x", length(node_errors)))

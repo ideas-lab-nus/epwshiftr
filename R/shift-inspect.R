@@ -1379,54 +1379,61 @@ shift_inspect__with_store <- function(
 #' @keywords internal
 #' @noRd
 # shift_explain {{{
-shift_explain <- function(x, ...) {
+shift_explain <- function(x, ..., refresh = TRUE) {
     # Preserve method/model identity when explaining independent child plans
     # or runs restored from a batch receipt.
-    shift_inspect__batch_or_stage(x, function(stage) {
-        if (S7::S7_inherits(stage, ShiftPlan)) {
-            return(shift_print__plan_explain(stage))
-        }
-        if (S7::S7_inherits(stage, ShiftRun)) {
-            stage <- shift_inspect__refresh(stage)
-            row <- stage@meta$run
-            fields <- c(
-                "run_id",
-                "status",
-                "current_stage",
-                "spec_hash",
-                "output_dir",
-                "last_error"
-            )
-            out <- data.table::data.table(
-                field = fields,
-                value = as.character(unlist(
-                    row[, fields, with = FALSE],
-                    use.names = FALSE
-                ))
-            )
-            steps <- data.table::as.data.table(stage@meta$steps)
-            if (nrow(steps)) {
-                out <- data.table::rbindlist(
-                    list(
-                        out,
-                        data.table::data.table(
-                            field = c("steps", "latest_step", "latest_task"),
-                            value = c(
-                                nrow(steps),
-                                steps$step_id[[nrow(steps)]],
-                                steps$task[[nrow(steps)]]
-                            )
-                        )
-                    ),
-                    use.names = TRUE
-                )
+    shift_inspect__batch_or_stage(
+        x,
+        function(stage) {
+            if (S7::S7_inherits(stage, ShiftPlan)) {
+                return(shift_print__plan_explain(stage))
             }
-            return(out)
-        }
-        cli::cli_abort(
-            "{.fn shift_explain} expects a {.cls ShiftPlan} or {.cls ShiftRun}."
-        )
-    })
+            if (S7::S7_inherits(stage, ShiftRun)) {
+                row <- stage@meta$run
+                fields <- c(
+                    "run_id",
+                    "status",
+                    "current_stage",
+                    "spec_hash",
+                    "output_dir",
+                    "last_error"
+                )
+                out <- data.table::data.table(
+                    field = fields,
+                    value = as.character(unlist(
+                        row[, fields, with = FALSE],
+                        use.names = FALSE
+                    ))
+                )
+                steps <- data.table::as.data.table(stage@meta$steps)
+                if (nrow(steps)) {
+                    out <- data.table::rbindlist(
+                        list(
+                            out,
+                            data.table::data.table(
+                                field = c(
+                                    "steps",
+                                    "latest_step",
+                                    "latest_task"
+                                ),
+                                value = c(
+                                    nrow(steps),
+                                    steps$step_id[[nrow(steps)]],
+                                    steps$task[[nrow(steps)]]
+                                )
+                            )
+                        ),
+                        use.names = TRUE
+                    )
+                }
+                return(out)
+            }
+            cli::cli_abort(
+                "{.fn shift_inspect} expects a {.cls ShiftPlan} or {.cls ShiftRun}."
+            )
+        },
+        refresh = refresh
+    )
 }
 # }}}
 
@@ -1520,14 +1527,15 @@ shift_get <- function(id, store = NULL) {
     checkmate::assert_string(id, min.chars = 1L)
     if (grepl("^[A-Za-z0-9_-]+$", id)) {
         root <- shift_batch__store_root(store)
-        batch_root <- if (identical(basename(root), id)) {
+        is_direct_batch_root <- identical(basename(root), id)
+        batch_root <- if (is_direct_batch_root) {
             root
         } else {
             file.path(root, "batches", id)
         }
         if (
             file.exists(shift_batch__receipt_path(batch_root)) ||
-                dir.exists(batch_root)
+                (!is_direct_batch_root && dir.exists(batch_root))
         ) {
             return(shift_batch_get(id, store = store))
         }
@@ -1600,16 +1608,19 @@ shift_inspect <- function(
         ),
         selection = shift_selection(
             target,
-            store = store
+            store = store,
+            refresh = effective_refresh
         ),
         explain = shift_explain(
             target,
+            refresh = effective_refresh,
             ...
         ),
         logs = shift_logs(
             target,
             store = store,
-            tail = tail
+            tail = tail,
+            refresh = effective_refresh
         ),
         files = shift_files(
             target
@@ -1705,9 +1716,11 @@ shift_inspect__result <- function(x, store = NULL) {
 #' @keywords internal
 #' @noRd
 # shift_logs {{{
-shift_logs <- function(x, store = NULL, tail = 100L) {
+shift_logs <- function(x, store = NULL, tail = 100L, refresh = TRUE) {
     checkmate::assert_count(tail, positive = FALSE)
+    checkmate::assert_flag(refresh)
     if (S7::S7_inherits(x, ShiftBatch)) {
+        x <- shift_inspect__refresh_if_needed(x, refresh)
         job <- shift_batch_execution__job_read(x@store_path)
         if (!is.null(job) && isTRUE(job$background)) {
             # The coordinator captures shared reads and child stdout together;
@@ -1732,11 +1745,15 @@ shift_logs <- function(x, store = NULL, tail = 100L) {
                 if (S7::S7_inherits(child, ShiftPlan)) {
                     return(data.table::data.table())
                 }
-                shift_logs(child, tail = tail)
+                shift_logs(child, tail = tail, refresh = FALSE)
             }
         ))
     }
-    run <- shift_run_store__run_get(x, store = store)
+    run <- if (S7::S7_inherits(x, ShiftRun) && !isTRUE(refresh)) {
+        x
+    } else {
+        shift_run_store__run_get(x, store = store)
+    }
     downloader_logs <- shift_run_store__with_store(run, function(run_store) {
         download_context <- shift_run_store__background_download_context(
             run_store,
@@ -2424,6 +2441,7 @@ S7::method(summary, ShiftStage) <- function(object, ...) {
 }
 # }}}
 
+# Convert a ShiftSite specification into a single-row inspection table.
 # shift_inspect__site_as_data_table {{{
 shift_inspect__site_as_data_table <- function(x, ...) {
     data.table::data.table(
@@ -2438,10 +2456,6 @@ shift_inspect__site_as_data_table <- function(x, ...) {
 
 # shift_inspect__stage_as_data_table {{{
 shift_inspect__stage_as_data_table <- function(x, ...) {
-    if (S7::S7_inherits(x, ShiftSite)) {
-        return(shift_inspect__site_as_data_table(x, ...))
-    }
-
     if (S7::S7_inherits(x, ShiftRequest)) {
         filters <- x@meta$filters
         return(data.table::data.table(

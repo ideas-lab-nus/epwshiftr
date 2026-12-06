@@ -229,7 +229,7 @@ test_that("weather transforms remain reusable and validate execution references"
             monthly_transform("epwshiftr"),
             observed_reference = manual
         ),
-        "does not use.*observed_reference"
+        "does not use.*calibration"
     )
 })
 
@@ -918,6 +918,127 @@ test_that("shift_climate__derive_hurs_climate() batches multi-identity lookups a
         function(item) identical(item$reused, TRUE),
         logical(1L)
     )))
+})
+
+test_that("shift_reference() supports named-list periods and rejects conflicting period", {
+    plan_ref <- shift_reference(
+        plan_id = "p1",
+        periods = list(ref = 1995:2014)
+    )
+    expect_s7_class(plan_ref, ShiftReferenceSpec)
+    expect_identical(plan_ref@mode, "plan")
+    expect_identical(plan_ref@plan_id, "p1")
+    expect_identical(unique(plan_ref@periods$period), "ref")
+    expect_identical(plan_ref@periods$year, 1995:2014)
+
+    hist_ref <- shift_reference(periods = list(ref = 1995:2014))
+    expect_s7_class(hist_ref, ShiftReferenceSpec)
+    expect_identical(hist_ref@mode, "historical")
+    expect_identical(unique(hist_ref@periods$period), "ref")
+    expect_identical(hist_ref@periods$year, 1995:2014)
+
+    expect_error(
+        shift_reference(
+            plan_id = "p1",
+            periods = list(ref = 1995:2014),
+            period = "ref"
+        ),
+        "period"
+    )
+    expect_error(
+        shift_reference(periods = list(ref = 1995:2014), period = "ref"),
+        "period"
+    )
+})
+
+test_that("shift_reference__resolve_historical() forwards sites and normalizes extraction_method", {
+    store_path <- withr::local_tempdir("shift-ref-resolve-")
+    req <- shift_request(
+        provider = "esgf",
+        project = "CMIP6",
+        model = "EC-Earth3",
+        scenarios = "ssp585",
+        member = "r1i1p1f1",
+        frequency = "mon",
+        variables = "tas",
+        filters = list(table_id = "Amon", grid_label = "gr")
+    )
+    stage <- shift_stage__new(
+        ShiftFiles,
+        "files",
+        store_path = store_path,
+        ids = list(query_id = "q-1"),
+        meta = list(request = req, file_count = 1L)
+    )
+    site <- shift_site("SIN", lon = 103.98, lat = 1.37)
+    recipe <- epw_morph_recipe("original_morphing")
+
+    captured_args <- list()
+    fake_files <- shift_stage__new(
+        ShiftFiles,
+        "files",
+        store_path = store_path,
+        ids = list(query_id = "q-hist"),
+        meta = list(file_count = 1L)
+    )
+    fake_climate <- shift_stage__new(
+        ShiftClimate,
+        "climate",
+        store_path = store_path,
+        ids = list(plan_id = "p-hist"),
+        meta = list(periods = shift_spec__periods_from_input(list(ref = 1995L)))
+    )
+
+    testthat::local_mocked_bindings(
+        shift_inspect__store = function(...) {
+            esg_store(store_path)
+        },
+        shift_inspect__file_catalog = function(...) {
+            data.table::data.table()
+        },
+        shift_run__do_call_with_reporter = function(reporter, fn, args) {
+            if (identical(fn, shift_collect)) {
+                return(fake_files)
+            }
+            if (identical(fn, shift_extract)) {
+                captured_args <<- append(captured_args, list(args))
+                return(fake_climate)
+            }
+            stop("Unexpected call")
+        },
+        shift_climate__derive_hurs_climate = function(climate, ...) climate
+    )
+
+    spec_default <- shift_reference(periods = list(ref = 1995L))
+    res_default <- shift_reference__resolve_historical(
+        x = stage,
+        recipe = recipe,
+        site = site,
+        spec = spec_default
+    )
+    expect_s7_class(res_default, ShiftClimate)
+    call1 <- captured_args[[1L]]
+    expect_true("sites" %in% names(call1))
+    expect_false("site" %in% names(call1))
+    expect_identical(call1$sites, site)
+    expect_identical(call1$extraction_method, "nearest")
+    expect_false("method" %in% names(call1))
+
+    spec_legacy_method <- shift_reference(
+        periods = list(ref = 1995L),
+        extract = list(method = "bilinear")
+    )
+    res_override <- shift_reference__resolve_historical(
+        x = stage,
+        recipe = recipe,
+        site = site,
+        spec = spec_legacy_method
+    )
+    expect_s7_class(res_override, ShiftClimate)
+    call2 <- captured_args[[2L]]
+    expect_identical(call2$sites, site)
+    expect_identical(call2$extraction_method, "bilinear")
+    expect_false("method" %in% names(call2))
 })
 
 # vim: fdm=marker :
