@@ -259,8 +259,7 @@ WeatherTransformSpec <- S7::new_class(
 )
 # }}}
 
-# Delegate built-in public selections to the unified method-descriptor catalog.
-# Public constructors validate caller choices against this mapping.
+# Compatibility alias for external callers (R/shift-batch.R).
 # transform__records {{{
 transform__records <- function() {
     weather_method__transform_records()
@@ -279,7 +278,7 @@ transform__record <- function(scale, method, reconstruction = NULL) {
         null.ok = TRUE
     )
     method <- tolower(method)
-    registry <- transform__records()
+    registry <- weather_method__transform_records()
     records <- Filter(
         function(record) {
             identical(record$scale, scale) &&
@@ -329,19 +328,6 @@ transform__record <- function(scale, method, reconstruction = NULL) {
 }
 # }}}
 
-# Convert public scientific options to the canonical recipe option contract
-# directly through the unified method descriptor without constructing a recipe.
-# transform__recipe_options {{{
-transform__recipe_options <- function(record, options) {
-    resolved <- recipe__resolve(record$recipe)
-    weather_method__resolve_public_options(
-        resolved$spec,
-        resolved$profile,
-        options
-    )
-}
-# }}}
-
 # Expand canonical variable alternatives into complete source-variable sets.
 # Each returned vector is one valid AND-set and the list retains OR semantics.
 # transform__variable_sets {{{
@@ -361,58 +347,32 @@ transform__variable_sets <- function(requirements) {
 }
 # }}}
 
-# Rebuild one input requirement while preserving every descriptor except the
-# option-dependent variable alternatives supplied by the resolved method.
-# transform__with_variable_sets {{{
-transform__with_variable_sets <- function(requirement, variable_sets) {
-    component__input_requirement(
-        role = requirement@role,
-        representations = requirement@representations,
-        frequencies = requirement@frequencies,
-        variable_frequencies = requirement@variable_frequencies,
-        calendars = requirement@calendars,
-        variable_sets = variable_sets
-    )
-}
-# }}}
-
 # Apply option-dependent model variable sets when the backend descriptor
 # declares dynamic input contracts; fixed-contract methods pass through intact.
 # transform__input_contracts_from_requirements {{{
 transform__input_contracts_from_requirements <- function(
     recipe_spec,
     backend,
-    requirements
+    requirements,
+    hooks = weather_method__backend_hooks(backend)
 ) {
-    required_inputs <- recipe_spec@required_inputs
-    optional_inputs <- recipe_spec@optional_inputs
-    if (
-        !isTRUE(weather_method__capability(backend, "dynamic_input_contracts"))
-    ) {
-        return(list(
-            required_inputs = required_inputs,
-            optional_inputs = optional_inputs
-        ))
-    }
-
-    variable_sets <- transform__variable_sets(requirements)
-    model_roles <- c("model_historical", "model_future")
-    for (role in intersect(model_roles, names(required_inputs))) {
-        required_inputs[[role]] <- transform__with_variable_sets(
-            required_inputs[[role]],
-            variable_sets
-        )
-    }
-    for (role in intersect(model_roles, names(optional_inputs))) {
-        optional_inputs[[role]] <- transform__with_variable_sets(
-            optional_inputs[[role]],
-            variable_sets
-        )
-    }
-    list(
-        required_inputs = required_inputs,
-        optional_inputs = optional_inputs
+    contracts <- list(
+        required_inputs = recipe_spec@required_inputs,
+        optional_inputs = recipe_spec@optional_inputs
     )
+    if (!isTRUE(hooks$capabilities$dynamic_input_contracts)) {
+        return(contracts)
+    }
+    variable_sets <- component__variable_sets(
+        transform__variable_sets(requirements)
+    )
+    model_roles <- c("model_historical", "model_future")
+    for (slot in names(contracts)) {
+        for (role in intersect(model_roles, names(contracts[[slot]]))) {
+            contracts[[slot]][[role]]@variable_sets <- variable_sets
+        }
+    }
+    contracts
 }
 # }}}
 
@@ -534,15 +494,16 @@ transform__build_spec <- function(
     rules = NULL,
     spec_resolved = FALSE
 ) {
+    hooks <- weather_method__backend_hooks(recipe_spec@backend)
     effective_spec <- if (isTRUE(spec_resolved)) {
         recipe_spec
     } else {
-        weather_method__resolve_recipe_spec(recipe_spec, options)
+        hooks$resolve_recipe_spec(recipe_spec, options)
     }
     backend <- effective_spec@backend
     backend_spec <- epw_morph_backend(backend)
     if (is.null(methods)) {
-        methods <- weather_method__resolve_profile_methods(
+        methods <- hooks$resolve_profile_methods(
             backend_spec,
             profile,
             NULL
@@ -552,8 +513,7 @@ transform__build_spec <- function(
         }
     }
     if (is.null(rules)) {
-        rules <- weather_method__resolve_rules(
-            backend,
+        rules <- hooks$resolve_rules(
             backend_spec$rules(),
             methods,
             options
@@ -566,8 +526,7 @@ transform__build_spec <- function(
                 !rules[["derived"]]
         )
     ])
-    requirements <- weather_method__variable_requirements(
-        backend = backend,
+    requirements <- hooks$resolve_variable_requirements(
         canonical = canonical,
         profile = profile,
         methods = methods,
@@ -576,20 +535,19 @@ transform__build_spec <- function(
     inputs <- transform__input_contracts_from_requirements(
         recipe_spec = effective_spec,
         backend = backend,
-        requirements = requirements
+        requirements = requirements,
+        hooks = hooks
     )
     required_inputs_flat <- unique(unlist(
         requirements,
         recursive = TRUE,
         use.names = FALSE
     ))
-    filtered_optional <- weather_method__filter_optional_variables(
-        backend,
+    filtered_optional <- hooks$filter_optional_variables(
         morpher__rules_optional_variables(rules),
         options
     )
-    all_variables <- weather_method__input_variables(
-        backend = backend,
+    all_variables <- hooks$resolve_input_variables(
         required_inputs = required_inputs_flat,
         optional = unique(c(canonical, filtered_optional)),
         methods = methods,
@@ -693,7 +651,7 @@ transform__from_recipe_object <- function(recipe) {
     } else {
         recipe_spec@name
     }
-    for (record in transform__records()) {
+    for (record in weather_method__transform_records()) {
         recipe_names <- unname(record$recipe)
         index <- match(recipe_name, recipe_names)
         if (is.na(index)) {
@@ -725,7 +683,9 @@ transform__new <- function(
 ) {
     record <- transform__record(scale, method, reconstruction)
     resolved <- recipe__resolve(record$recipe)
-    recipe_options <- weather_method__resolve_public_options(
+    recipe_options <- weather_method__backend_hooks(
+        resolved$spec@backend
+    )$resolve_public_options(
         resolved$spec,
         resolved$profile,
         options
@@ -1018,8 +978,9 @@ transform__from_spec <- function(spec) {
         record$recipe,
         version = as.integer(spec$recipe_version)
     )
-    restored_options <- weather_method__resolve_options(
-        resolved$spec@backend,
+    restored_options <- weather_method__backend_hooks(
+        resolved$spec@backend
+    )$resolve_options(
         resolved$profile,
         transform__options_from_spec(
             shift_stage__coalesce(spec$options, list())
@@ -1048,10 +1009,17 @@ transform__from_spec <- function(spec) {
 }
 # }}}
 
-# Test whether a transform declares one semantic role in its complete recipe
-# contract, including optional inputs where relevant.
+# Test whether a transform, recipe spec, or configured recipe declares one
+# semantic role, including optional inputs where relevant.
 # transform__accepts_input {{{
 transform__accepts_input <- function(transform, role) {
+    if (inherits(transform, "epw_morph_recipe")) {
+        return(morpher__recipe_has_role(
+            transform,
+            role,
+            include_optional = TRUE
+        ))
+    }
     role %in%
         c(
             names(transform@required_inputs),
@@ -1064,6 +1032,13 @@ transform__accepts_input <- function(transform, role) {
 # source-data access starts.
 # transform__requires_input {{{
 transform__requires_input <- function(transform, role) {
+    if (inherits(transform, "epw_morph_recipe")) {
+        return(morpher__recipe_has_role(
+            transform,
+            role,
+            include_optional = FALSE
+        ))
+    }
     role %in% names(transform@required_inputs)
 }
 # }}}
@@ -1224,7 +1199,7 @@ hourly_transform <- function(method, reconstruction = NULL, ...) {
 #' @export
 # weather_transforms {{{
 weather_transforms <- function() {
-    rows <- lapply(transform__records(), function(record) {
+    rows <- lapply(weather_method__transform_records(), function(record) {
         lapply(record$reconstructions, function(reconstruction) {
             transform <- transform__new(
                 record$scale,

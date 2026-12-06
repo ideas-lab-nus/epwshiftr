@@ -257,7 +257,7 @@ ek__daily_temperature_factors <- function(
         mean_delta = future_mean - historical_mean,
         dtr_relative_change = relative_change,
         dtr_ratio = 1 + relative_change,
-        dtr_status = ifelse(
+        dtr_status = data.table::fifelse(
             adjusted,
             "adjusted",
             "inherited_zero_historical_dtr"

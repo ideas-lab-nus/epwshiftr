@@ -14,9 +14,12 @@ test_that("weather transform registry exposes canonical methods with controlled 
             names(transforms)
     ))
 
-    resolved_recipes <- unlist(lapply(transform__records(), function(r) {
-        unname(r$recipe)
-    }))
+    resolved_recipes <- unlist(lapply(
+        weather_method__transform_records(),
+        function(r) {
+            unname(r$recipe)
+        }
+    ))
     expect_setequal(resolved_recipes, epw_morph_recipes()$name)
     expect_false(any(grepl("_", transforms$reconstruction_label)))
     expect_true(all(is.na(transforms[
@@ -211,7 +214,7 @@ test_that("transform options validate schemas, reject unknown settings, and roun
 })
 
 test_that("built-in transforms resolve canonical physical policy, survive persistence, and reject drift", {
-    for (record in transform__records()) {
+    for (record in weather_method__transform_records()) {
         for (reconstruction in record$reconstructions) {
             transform <- transform__new(
                 record$scale,

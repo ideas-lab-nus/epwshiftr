@@ -48,8 +48,9 @@ epw_morph_variables <- function(
         if (!isTRUE(include_optional)) {
             return(required)
         }
-        optional <- weather_method__filter_optional_variables(
-            level$backend,
+        optional <- weather_method__backend_hooks(
+            level$backend
+        )$filter_optional_variables(
             morpher__rules_optional_variables(rules),
             level$options
         )
@@ -68,7 +69,7 @@ epw_morph_variables <- function(
             length(level) == 1L &&
             !level %in% names(EPW_MORPH_VARIABLE_LEVELS)
     ) {
-        if (tolower(level) %in% epw_morph_recipes()[["name"]]) {
+        if (tolower(level) %in% names(weather_method__catalog())) {
             return(epw_morph_variables(
                 epw_morph_recipe(level),
                 include_optional = include_optional
@@ -104,8 +105,9 @@ morpher__variable_requirements <- function(recipe) {
             canonical
         ))
     }
-    weather_method__variable_requirements(
-        backend = recipe$backend,
+    weather_method__backend_hooks(
+        recipe$backend
+    )$resolve_variable_requirements(
         canonical = canonical,
         profile = recipe$profile,
         methods = recipe$methods,
@@ -129,8 +131,7 @@ morpher__input_variables <- function(recipe) {
     if (!inherits(recipe, "epw_morph_recipe")) {
         return(unique(c(required_inputs, optional)))
     }
-    weather_method__input_variables(
-        backend = recipe$backend,
+    weather_method__backend_hooks(recipe$backend)$resolve_input_variables(
         required_inputs = required_inputs,
         optional = optional,
         methods = recipe$methods,
@@ -199,19 +200,16 @@ morpher__build_recipe <- function(
 
     backend <- tolower(backend)
     backend_spec <- epw_morph_backend(backend)
-    profile <- weather_method__resolve_profile(backend, profile)
-    methods <- weather_method__resolve_profile_methods(
-        backend_spec,
-        profile,
-        methods
-    )
+    hooks <- weather_method__backend_hooks(backend)
+    profile <- weather_method__resolve_profile(backend, profile, hooks = hooks)
+    methods <- hooks$resolve_profile_methods(backend_spec, profile, methods)
     if (!isTRUE(options_validated)) {
-        options <- weather_method__resolve_options(backend, profile, options)
+        options <- hooks$resolve_options(profile, options)
     }
 
-    methods <- morpher__recipe_methods(methods, backend_spec)
+    methods <- backend_spec$validate_methods(methods)
     rules <- morpher__apply_rule_methods(backend_spec$rules(), methods)
-    rules <- weather_method__resolve_rules(backend, rules, methods, options)
+    rules <- hooks$resolve_rules(rules, methods, options)
 
     components <- if (!is.null(resolved)) {
         resolved$spec@components
@@ -381,18 +379,6 @@ morpher__recipe_time_padding_seconds <- function(recipe) {
 }
 # }}}
 
-# morpher__recipe_methods {{{
-morpher__recipe_methods <- function(
-    methods = NULL,
-    backend = epw_morph_backend("original_morphing")
-) {
-    if (!inherits(backend, "EpwMorphBackend")) {
-        cli::cli_abort("`backend` must be an {.cls EpwMorphBackend} object.")
-    }
-    backend$validate_methods(methods)
-}
-# }}}
-
 # Resolve the stable complete-recipe definition recorded with a configured
 # recipe. Ad hoc backend recipes deliberately return NULL.
 # morpher__recipe_spec {{{
@@ -407,78 +393,75 @@ morpher__recipe_spec <- function(recipe) {
         recipe$recipe_spec,
         version = recipe$recipe_version
     )
-    weather_method__resolve_recipe_spec(spec, recipe$options)
+    weather_method__backend_hooks(spec@backend)$resolve_recipe_spec(
+        spec,
+        recipe$options
+    )
 }
 # }}}
 
-# Report whether one semantic input role is required by a registered recipe.
-# Ad hoc backends predate role-addressable contracts and can require only the
-# historical model reference represented by their backend flag.
-# morpher__recipe_requires_role {{{
-morpher__recipe_requires_role <- function(recipe, role) {
+# Report whether one semantic input role is required (or optionally accepted)
+# by a configured recipe, delegating registered-recipe checks to the shared
+# transform role contract.
+# morpher__recipe_has_role {{{
+morpher__recipe_has_role <- function(recipe, role, include_optional = FALSE) {
     if (!inherits(recipe, "epw_morph_recipe")) {
         cli::cli_abort("`recipe` must be created by {.fn epw_morph_recipe}.")
     }
     checkmate::assert_choice(role, WEATHER_INPUT_ROLES)
     spec <- morpher__recipe_spec(recipe)
     if (!is.null(spec)) {
-        return(role %in% names(spec@required_inputs))
+        if (isTRUE(include_optional)) {
+            return(transform__accepts_input(spec, role))
+        }
+        return(transform__requires_input(spec, role))
+    }
+    flag <- if (isTRUE(include_optional)) {
+        "accepts_reference"
+    } else {
+        "requires_reference"
     }
     identical(role, "model_historical") &&
-        isTRUE(epw_morph_backend(recipe$backend)$requires_reference)
-}
-# }}}
-
-# Report whether one semantic input role is accepted by a registered recipe.
-# Required roles are necessarily accepted; optional roles remain explicit.
-# morpher__recipe_accepts_role {{{
-morpher__recipe_accepts_role <- function(recipe, role) {
-    if (!inherits(recipe, "epw_morph_recipe")) {
-        cli::cli_abort("`recipe` must be created by {.fn epw_morph_recipe}.")
-    }
-    checkmate::assert_choice(role, WEATHER_INPUT_ROLES)
-    spec <- morpher__recipe_spec(recipe)
-    if (!is.null(spec)) {
-        return(
-            role %in%
-                c(
-                    names(spec@required_inputs),
-                    names(spec@optional_inputs)
-                )
-        )
-    }
-    identical(role, "model_historical") &&
-        isTRUE(epw_morph_backend(recipe$backend)$accepts_reference)
+        isTRUE(epw_morph_backend(recipe$backend)[[flag]])
 }
 # }}}
 
 # morpher__recipe_requires_reference {{{
 morpher__recipe_requires_reference <- function(recipe) {
-    morpher__recipe_requires_role(recipe, "model_historical")
+    morpher__recipe_has_role(recipe, "model_historical", FALSE)
 }
 # }}}
 
-# Report whether a recipe can consume external climate reference data while
-# still distinguishing optional-reference backends from required ones.
 # morpher__recipe_accepts_reference {{{
 morpher__recipe_accepts_reference <- function(recipe) {
-    morpher__recipe_accepts_role(recipe, "model_historical")
+    morpher__recipe_has_role(recipe, "model_historical", TRUE)
 }
 # }}}
 
-# Keep observations separate from historical model output throughout workflow
-# validation so methods needing all four input roles cannot accept one in place
-# of the other.
 # morpher__recipe_requires_observed_reference {{{
 morpher__recipe_requires_observed_reference <- function(recipe) {
-    morpher__recipe_requires_role(recipe, "observed_reference")
+    morpher__recipe_has_role(recipe, "observed_reference", FALSE)
 }
 # }}}
 
-# Report whether a recipe can consume a multi-year observed daily reference.
 # morpher__recipe_accepts_observed_reference {{{
 morpher__recipe_accepts_observed_reference <- function(recipe) {
-    morpher__recipe_accepts_role(recipe, "observed_reference")
+    morpher__recipe_has_role(recipe, "observed_reference", TRUE)
+}
+# }}}
+
+# Enforce the single-frequency contract when no variable-specific mapping exists.
+# morpher__select_frequency {{{
+morpher__select_frequency <- function(variable_frequencies, choices) {
+    if (length(variable_frequencies)) {
+        return(variable_frequencies)
+    }
+    if (length(choices) > 1L) {
+        cli::cli_abort(
+            "The current shift workflow requires one CMIP frequency; recipe choices are {.val {choices}}."
+        )
+    }
+    choices
 }
 # }}}
 
@@ -486,17 +469,29 @@ morpher__recipe_accepts_observed_reference <- function(recipe) {
 # one WeatherRecipeSpec without constructing an executable recipe.
 # morpher__recipe_spec_frequency {{{
 morpher__recipe_spec_frequency <- function(recipe_spec) {
-    variable_frequencies <- recipe__variable_frequencies(recipe_spec)
+    requirements <- c(recipe_spec@required_inputs, recipe_spec@optional_inputs)
+    roles <- intersect(
+        c("model_historical", "model_future"),
+        names(requirements)
+    )
+    variable_frequencies <- weather__combine_variable_frequencies(
+        lapply(roles, function(role) requirements[[role]]@variable_frequencies),
+        sprintf("Recipe %s", recipe_spec@name)
+    )
     if (length(variable_frequencies)) {
         return(variable_frequencies)
     }
-    choices <- recipe__frequency_choices(recipe_spec)
-    if (length(choices) > 1L) {
+    freq_lists <- Filter(
+        length,
+        lapply(roles, function(role) requirements[[role]]@frequencies)
+    )
+    choices <- if (length(freq_lists)) Reduce(intersect, freq_lists) else NULL
+    if (length(freq_lists) && !length(choices)) {
         cli::cli_abort(
-            "The current shift workflow requires one CMIP frequency; recipe choices are {.val {choices}}."
+            "Recipe {.val {recipe_spec@name}} declares incompatible climate frequencies."
         )
     }
-    choices
+    morpher__select_frequency(list(), choices)
 }
 # }}}
 
@@ -515,17 +510,10 @@ morpher__recipe_required_frequency <- function(recipe) {
     if (is.null(spec)) {
         return(NULL)
     }
-    variable_frequencies <- pipeline__variable_frequencies(spec)
-    if (length(variable_frequencies)) {
-        return(variable_frequencies)
-    }
-    choices <- pipeline__frequency_choices(spec)
-    if (length(choices) > 1L) {
-        cli::cli_abort(
-            "The current shift workflow requires one CMIP frequency; recipe choices are {.val {choices}}."
-        )
-    }
-    choices
+    morpher__select_frequency(
+        pipeline__variable_frequencies(spec),
+        pipeline__frequency_choices(spec)
+    )
 }
 # }}}
 

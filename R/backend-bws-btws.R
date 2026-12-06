@@ -610,7 +610,7 @@ bws_btws_epw__hourly_reconstruct <- function(data, options = NULL) {
     data.table::set(
         bws_factors,
         j = "model_future_mean",
-        value = ifelse(
+        value = data.table::fifelse(
             radiation_row,
             bounded[["future_rsds_mean"]][bounded_row],
             bounded[["future_clt_mean"]][bounded_row]
@@ -619,7 +619,7 @@ bws_btws_epw__hourly_reconstruct <- function(data, options = NULL) {
     data.table::set(
         bws_factors,
         j = "model_historical_mean",
-        value = ifelse(
+        value = data.table::fifelse(
             radiation_row,
             bounded[["historical_rsds_mean"]][bounded_row],
             bounded[["historical_clt_mean"]][bounded_row]

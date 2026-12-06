@@ -949,20 +949,7 @@ morpher__monthly_climate <- function(
         }
     }
     if (!nrow(data)) {
-        return(data.table::data.table(
-            activity_drs = character(),
-            institution_id = character(),
-            source_id = character(),
-            experiment_id = character(),
-            member_id = character(),
-            table_id = character(),
-            lon = numeric(),
-            lat = numeric(),
-            units = character(),
-            value = numeric(),
-            month = integer(),
-            interval = factor()
-        ))
+        return(morpher__aggregate_monthly_identity(data))
     }
 
     if (isTRUE(warning)) {
@@ -1023,13 +1010,60 @@ morpher__monthly_climate <- function(
         }
     }
 
+    morpher__aggregate_monthly_identity(data)
+}
+# }}}
+
+# Aggregate canonical climate rows by CMIP identity, units, month, and interval
+# while preserving exact column order and empty-schema behavior.
+# morpher__aggregate_monthly_identity {{{
+morpher__aggregate_monthly_identity <- function(
+    data,
+    interval = data$interval,
+    return_groups = FALSE
+) {
+    cols <- c(
+        "activity_drs",
+        "institution_id",
+        "source_id",
+        "experiment_id",
+        "member_id",
+        "table_id",
+        "lon",
+        "lat",
+        "units",
+        "value",
+        "month",
+        "interval"
+    )
+    if (!nrow(data)) {
+        empty <- data.table::data.table(
+            activity_drs = character(),
+            institution_id = character(),
+            source_id = character(),
+            experiment_id = character(),
+            member_id = character(),
+            table_id = character(),
+            lon = numeric(),
+            lat = numeric(),
+            units = character(),
+            value = numeric(),
+            month = integer(),
+            interval = factor()
+        )
+        if (isTRUE(return_groups)) {
+            return(list(data = empty, grp = NULL, years = integer()))
+        }
+        return(empty)
+    }
+
     identity <- morpher__context_identity_rows(data)
-    data <- data.table::data.table(
+    agg_dt <- data.table::data.table(
         identity,
         units = as.character(data$units),
         value = as.numeric(data$value),
         month = as.integer(data$month),
-        interval = data$interval
+        interval = interval
     )
     group_cols <- c(
         "activity_drs",
@@ -1043,14 +1077,14 @@ morpher__monthly_climate <- function(
         "interval"
     )
     g_out <- collapse::GRP(
-        data,
+        agg_dt,
         group_cols,
         sort = FALSE,
         return.groups = TRUE,
         return.order = FALSE
     )
     agg <- collapse::fmean(
-        collapse::get_vars(data, c("lon", "lat", "value")),
+        collapse::get_vars(agg_dt, c("lon", "lat", "value")),
         g_out,
         na.rm = TRUE,
         use.g.names = FALSE
@@ -1058,23 +1092,14 @@ morpher__monthly_climate <- function(
     out <- collapse::add_vars(g_out$groups, agg) |>
         data.table::copy() |>
         data.table::setDT()
-    data.table::setcolorder(
-        out,
-        c(
-            "activity_drs",
-            "institution_id",
-            "source_id",
-            "experiment_id",
-            "member_id",
-            "table_id",
-            "lon",
-            "lat",
-            "units",
-            "value",
-            "month",
-            "interval"
-        )
-    )
+    data.table::setcolorder(out, cols)
+    if (isTRUE(return_groups)) {
+        return(list(
+            data = out,
+            grp = g_out,
+            years = as.integer(data$year)
+        ))
+    }
     out[]
 }
 # }}}

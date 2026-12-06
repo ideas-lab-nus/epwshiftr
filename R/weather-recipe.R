@@ -101,13 +101,9 @@ WEATHER_METHOD_DAILY_ADJUSTMENT_CATALOG <- list(
     )
 )
 
-# Process-local caches for unified backend and method descriptors.
-WEATHER_METHOD_BACKEND_CACHE <- new.env(parent = emptyenv())
-WEATHER_METHOD_TRANSFORM_CACHE <- new.env(parent = emptyenv())
-
-# Recipe definitions contain only stable metadata. Executable functions remain
-# in the backend and component registries.
-WEATHER_RECIPE_REGISTRY <- new.env(parent = emptyenv())
+# Process-local cache for unified backend descriptors, catalog metadata,
+# transform records, and lazily built WeatherRecipeSpec definitions.
+WEATHER_METHOD_CACHE <- new.env(parent = emptyenv())
 
 # WeatherRecipeSpec describes one complete future-weather method independently
 # of a configured run. Its identifiers are safe to persist and resolve later.
@@ -155,12 +151,14 @@ WeatherRecipeSpec <- S7::new_class(
     ),
     # validator {{{
     validator = function(self) {
-        if (
-            length(self@name) != 1L ||
-                is.na(self@name) ||
-                !grepl("^[a-z][a-z0-9_]*$", self@name)
-        ) {
-            return("`name` must be one lower snake_case recipe identifier.")
+        for (property in c("name", "method", "backend", "calendar_policy")) {
+            value <- S7::prop(self, property)
+            if (!checkmate::test_string(value, pattern = "^[a-z][a-z0-9_]*$")) {
+                return(sprintf(
+                    "`%s` must be one lower snake_case identifier.",
+                    property
+                ))
+            }
         }
         for (property in c("version", "method_version")) {
             value <- S7::prop(self, property)
@@ -170,10 +168,10 @@ WeatherRecipeSpec <- S7::new_class(
         }
         if (
             !is.null(self@signal_component) &&
-                (!is.character(self@signal_component) ||
-                    length(self@signal_component) != 1L ||
-                    is.na(self@signal_component) ||
-                    !grepl("^[a-z][a-z0-9_]*$", self@signal_component))
+                !checkmate::test_string(
+                    self@signal_component,
+                    pattern = "^[a-z][a-z0-9_]*$"
+                )
         ) {
             return(
                 "`signal_component` must be NULL or one lower snake_case component name."
@@ -181,9 +179,6 @@ WeatherRecipeSpec <- S7::new_class(
         }
         for (property in c(
             "label",
-            "method",
-            "backend",
-            "calendar_policy",
             "default_policy",
             "output_type",
             "status"
@@ -332,8 +327,7 @@ WeatherRecipeSpec <- S7::new_class(
 )
 # }}}
 
-# Construct and normalize one serializable recipe specification before it
-# enters the process-local registry.
+# Construct and normalize one serializable recipe specification.
 # recipe__spec {{{
 recipe__spec <- function(
     name,
@@ -361,13 +355,6 @@ recipe__spec <- function(
 ) {
     checkmate::assert_count(version, positive = TRUE)
     checkmate::assert_count(method_version, positive = TRUE)
-    checkmate::assert_string(method, pattern = "^[a-z][a-z0-9_]*$")
-    checkmate::assert_string(backend, pattern = "^[a-z][a-z0-9_]*$")
-    checkmate::assert_string(
-        signal_component,
-        pattern = "^[a-z][a-z0-9_]*$",
-        null.ok = TRUE
-    )
     checkmate::assert_list(source, names = "unique")
     source <- lapply(source, function(value) {
         checkmate::assert_character(value, any.missing = FALSE)
@@ -380,10 +367,6 @@ recipe__spec <- function(
     optional_inputs <- component__requirements(
         optional_inputs,
         "optional_inputs"
-    )
-    checkmate::assert_string(
-        calendar_policy,
-        pattern = "^[a-z][a-z0-9_]*$"
     )
     if (identical(implementation, "pipeline")) {
         if (is.character(components) && !is.null(names(components))) {
@@ -988,13 +971,13 @@ weather_method__backend_descriptors <- function() {
     if (
         exists(
             "descriptors",
-            envir = WEATHER_METHOD_BACKEND_CACHE,
+            envir = WEATHER_METHOD_CACHE,
             inherits = FALSE
         )
     ) {
         return(get(
             "descriptors",
-            envir = WEATHER_METHOD_BACKEND_CACHE,
+            envir = WEATHER_METHOD_CACHE,
             inherits = FALSE
         ))
     }
@@ -1191,7 +1174,7 @@ weather_method__backend_descriptors <- function() {
     )
 
     descriptors <- c(builtins, daily_adj_descriptors)
-    assign("descriptors", descriptors, envir = WEATHER_METHOD_BACKEND_CACHE)
+    assign("descriptors", descriptors, envir = WEATHER_METHOD_CACHE)
     descriptors
 }
 # }}}
@@ -1216,6 +1199,10 @@ weather_method__backend_name <- function(x) {
         return(tolower(x@backend))
     }
     if (S7::S7_inherits(x, WeatherTransformSpec)) {
+        entry <- weather_method__catalog()[[x@recipe]]
+        if (!is.null(entry)) {
+            return(tolower(entry$backend))
+        }
         return(tolower(
             recipe__get(x@recipe, version = x@recipe_version)@backend
         ))
@@ -1225,19 +1212,12 @@ weather_method__backend_name <- function(x) {
     }
     if (checkmate::test_string(x, min.chars = 1L)) {
         key <- tolower(x)
-        descriptors <- weather_method__backend_descriptors()
-        if (key %in% names(descriptors)) {
+        if (key %in% names(weather_method__backend_descriptors())) {
             return(key)
         }
-        recipe__register_defaults()
-        if (exists(key, envir = WEATHER_RECIPE_REGISTRY, inherits = FALSE)) {
-            return(tolower(
-                get(
-                    key,
-                    envir = WEATHER_RECIPE_REGISTRY,
-                    inherits = FALSE
-                )@backend
-            ))
+        entry <- weather_method__catalog()[[key]]
+        if (!is.null(entry)) {
+            return(tolower(entry$backend))
         }
         return(key)
     }
@@ -1257,14 +1237,49 @@ weather_method__backend_descriptor <- function(x) {
 }
 # }}}
 
+# Return contract hooks and capability flags for any built-in or custom
+# backend, falling back to the cached custom-backend default family.
+# weather_method__backend_hooks {{{
+weather_method__backend_hooks <- function(x) {
+    desc <- weather_method__backend_descriptor(x)
+    if (!is.null(desc)) {
+        return(desc)
+    }
+    if (
+        !exists(
+            "custom_family",
+            envir = WEATHER_METHOD_CACHE,
+            inherits = FALSE
+        )
+    ) {
+        custom_options <- function(options) {
+            if (is.null(options)) {
+                return(list())
+            }
+            if (!is.list(options)) {
+                cli::cli_abort("Custom backend `options` must be a named list.")
+            }
+            options
+        }
+        family <- weather_method__standard_family(custom_options)
+        family$resolve_public_options <- function(
+            recipe_spec,
+            profile,
+            options
+        ) {
+            checkmate::assert_list(options, names = "unique")
+            custom_options(options)
+        }
+        assign("custom_family", family, envir = WEATHER_METHOD_CACHE)
+    }
+    get("custom_family", envir = WEATHER_METHOD_CACHE, inherits = FALSE)
+}
+# }}}
+
 # Return the complete capability-flag list for any built-in or custom method.
 # weather_method__capabilities {{{
 weather_method__capabilities <- function(x) {
-    desc <- weather_method__backend_descriptor(x)
-    if (is.null(desc)) {
-        return(weather_method__default_capabilities())
-    }
-    desc$capabilities
+    weather_method__backend_hooks(x)$capabilities
 }
 # }}}
 
@@ -1283,22 +1298,20 @@ weather_method__capability <- function(x, flag) {
 # "default" for custom user-registered backends.
 # weather_method__allowed_profiles {{{
 weather_method__allowed_profiles <- function(backend) {
-    desc <- weather_method__backend_descriptor(backend)
-    if (is.null(desc)) {
-        return("default")
-    }
-    desc$allowed_profiles()
+    weather_method__backend_hooks(backend)$allowed_profiles()
 }
 # }}}
 
 # Validate and normalize one backend profile using the descriptor's profile contract.
 # weather_method__resolve_profile {{{
-weather_method__resolve_profile <- function(backend, profile = NULL) {
-    desc <- weather_method__backend_descriptor(backend)
-    allowed <- if (is.null(desc)) "default" else desc$allowed_profiles()
-    default_profile <- if (is.null(desc)) "default" else desc$default_profile
+weather_method__resolve_profile <- function(
+    backend,
+    profile = NULL,
+    hooks = weather_method__backend_hooks(backend)
+) {
+    allowed <- hooks$allowed_profiles()
     if (is.null(profile)) {
-        return(default_profile)
+        return(hooks$default_profile)
     }
     if (length(allowed) == 1L && identical(allowed, "default")) {
         if (!identical(profile, "default")) {
@@ -1313,155 +1326,19 @@ weather_method__resolve_profile <- function(backend, profile = NULL) {
 }
 # }}}
 
-# Resolve profile-specific default methods merged with caller overrides.
-# weather_method__resolve_profile_methods {{{
-weather_method__resolve_profile_methods <- function(
-    backend_spec,
-    profile,
-    methods = NULL
-) {
-    desc <- weather_method__backend_descriptor(backend_spec)
-    if (is.null(desc)) {
-        return(methods)
-    }
-    desc$resolve_profile_methods(backend_spec, profile, methods)
-}
-# }}}
-
-# Resolve and validate canonical recipe-level options through the backend descriptor.
-# weather_method__resolve_options {{{
-weather_method__resolve_options <- function(
-    backend,
-    profile = "default",
-    options = NULL
-) {
-    desc <- weather_method__backend_descriptor(backend)
-    if (!is.null(desc)) {
-        return(desc$resolve_options(profile, options))
-    }
-    if (is.null(options)) {
-        return(list())
-    }
-    if (!is.list(options)) {
-        cli::cli_abort("Custom backend `options` must be a named list.")
-    }
-    options
-}
-# }}}
-
-# Resolve and validate user-facing constructor options directly into the
-# canonical recipe option envelope without building a throwaway recipe.
-# weather_method__resolve_public_options {{{
-weather_method__resolve_public_options <- function(
-    recipe_spec,
-    profile,
-    options = list()
-) {
-    checkmate::assert_list(options, names = "unique")
-    desc <- weather_method__backend_descriptor(recipe_spec@backend)
-    if (is.null(desc)) {
-        return(weather_method__resolve_options(
-            recipe_spec@backend,
-            profile,
-            options
-        ))
-    }
-    desc$resolve_public_options(recipe_spec, profile, options)
-}
-# }}}
-
-# Apply option- and method-aware rule adjustments owned by the backend descriptor.
-# weather_method__resolve_rules {{{
-weather_method__resolve_rules <- function(backend, rules, methods, options) {
-    desc <- weather_method__backend_descriptor(backend)
-    if (is.null(desc)) {
-        return(rules)
-    }
-    desc$resolve_rules(rules, methods, options)
-}
-# }}}
-
-# Apply option-dependent recipe-spec extensions (such as hourly longwave).
-# weather_method__resolve_recipe_spec {{{
-weather_method__resolve_recipe_spec <- function(spec, options) {
-    if (is.null(spec)) {
-        return(NULL)
-    }
-    desc <- weather_method__backend_descriptor(spec@backend)
-    if (is.null(desc)) {
-        return(spec)
-    }
-    desc$resolve_recipe_spec(spec, options)
-}
-# }}}
-
-# Filter optional rule variables according to option-aware descriptor rules.
-# weather_method__filter_optional_variables {{{
-weather_method__filter_optional_variables <- function(
-    backend,
-    optional,
-    options
-) {
-    desc <- weather_method__backend_descriptor(backend)
-    if (is.null(desc)) {
-        return(optional)
-    }
-    desc$filter_optional_variables(optional, options)
-}
-# }}}
-
-# Resolve canonical-to-source variable alternatives through the backend descriptor.
-# weather_method__variable_requirements {{{
-weather_method__variable_requirements <- function(
-    backend,
-    canonical,
-    profile = "default",
-    methods = NULL,
-    options = list()
-) {
-    desc <- weather_method__backend_descriptor(backend)
-    if (is.null(desc)) {
-        return(stats::setNames(
-            lapply(canonical, function(variable) list(variable)),
-            canonical
-        ))
-    }
-    desc$resolve_variable_requirements(
-        canonical = canonical,
-        profile = profile,
-        methods = methods,
-        options = options
-    )
-}
-# }}}
-
-# Resolve the complete set of query/extraction input variables through the
-# backend descriptor.
-# weather_method__input_variables {{{
-weather_method__input_variables <- function(
-    backend,
-    required_inputs,
-    optional,
-    methods = NULL,
-    options = list()
-) {
-    desc <- weather_method__backend_descriptor(backend)
-    if (is.null(desc)) {
-        return(unique(c(required_inputs, optional)))
-    }
-    desc$resolve_input_variables(
-        required_inputs = required_inputs,
-        optional = optional,
-        methods = methods,
-        options = options
-    )
-}
-# }}}
-
-# Build complete temperature recipes from registered daily signal components.
+# Build one complete daily bias-adjustment temperature recipe specification.
 # Only the signal component and backend identifier vary; the EPW adapter stays fixed.
-# recipe__daily_adjustment_specs {{{
-recipe__daily_adjustment_specs <- function() {
+# recipe__daily_adjustment_spec {{{
+recipe__daily_adjustment_spec <- function(key) {
+    method_name <- DAILY_ADJUSTMENT_METHOD_COMPONENTS[[key]]
+    signal <- component__get("signal", method_name)
+    profile <- signal@metadata$signal_profiles$tas
+    pipeline <- daily_adjustment__pipeline(key)
+    transform_evidence <- if (identical(profile$evidence, "experimental")) {
+        "experimental"
+    } else {
+        "adapted_publication"
+    }
     inputs <- c(
         list(weather_template = weather__epw_template_requirement()),
         signal__three_role_requirements(
@@ -1470,56 +1347,51 @@ recipe__daily_adjustment_specs <- function() {
             calendars = CF_TIME_CALENDARS
         )
     )
-    specs <- lapply(names(DAILY_ADJUSTMENT_METHOD_COMPONENTS), function(key) {
-        method_name <- DAILY_ADJUSTMENT_METHOD_COMPONENTS[[key]]
-        signal <- component__get("signal", method_name)
-        profile <- signal@metadata$signal_profiles$tas
-        pipeline <- daily_adjustment__pipeline(key)
-        transform_evidence <- if (identical(profile$evidence, "experimental")) {
-            "experimental"
-        } else {
-            "adapted_publication"
-        }
-        recipe__spec(
-            name = paste0(method_name, "_temperature"),
-            label = paste(signal@label, "temperature EPW"),
-            method = method_name,
-            signal_component = method_name,
-            backend = DAILY_ADJUSTMENT_BACKENDS[[key]],
-            implementation = "pipeline",
-            source = list(
-                type = transform_evidence,
-                citation = signal@label,
-                signal_evidence = profile$evidence,
-                references = profile$references
-            ),
-            required_inputs = inputs,
-            calendar_policy = "cf_annual_phase_365",
-            components = pipeline__records(pipeline),
-            policy_profiles = c(harmonized = "default"),
-            physical_policies = c(harmonized = "preserve_specific_humidity"),
-            default_policy = "harmonized",
-            output_type = "representative_year",
-            stochastic = FALSE,
-            diagnostics = c(
-                "daily_target_closure",
-                "humidity_closure",
-                "physical_bounds"
-            ),
-            provenance = c(
-                "weather_method",
-                "input_periods",
-                "calendar_mapping",
-                "signal_settings",
-                "physical_policy"
-            ),
-            status = "experimental",
-            # Version 2 rejects plans created before per-plan observation isolation.
-            version = 2L
-        )
-    })
-    names(specs) <- vapply(specs, function(spec) spec@name, character(1L))
-    specs
+    recipe__spec(
+        name = paste0(method_name, "_temperature"),
+        label = paste(signal@label, "temperature EPW"),
+        method = method_name,
+        signal_component = method_name,
+        backend = DAILY_ADJUSTMENT_BACKENDS[[key]],
+        implementation = "pipeline",
+        source = list(
+            type = transform_evidence,
+            citation = signal@label,
+            signal_evidence = profile$evidence,
+            references = profile$references
+        ),
+        required_inputs = inputs,
+        calendar_policy = "cf_annual_phase_365",
+        components = pipeline__records(pipeline),
+        policy_profiles = c(harmonized = "default"),
+        physical_policies = c(harmonized = "preserve_specific_humidity"),
+        default_policy = "harmonized",
+        output_type = "representative_year",
+        stochastic = FALSE,
+        diagnostics = c(
+            "daily_target_closure",
+            "humidity_closure",
+            "physical_bounds"
+        ),
+        provenance = c(
+            "weather_method",
+            "input_periods",
+            "calendar_mapping",
+            "signal_settings",
+            "physical_policy"
+        ),
+        status = "experimental",
+        # Version 2 rejects plans created before per-plan observation isolation.
+        version = 2L
+    )
+}
+# }}}
+
+# Return the eight built-in daily bias-adjustment temperature recipe specs.
+# recipe__daily_adjustment_specs {{{
+recipe__daily_adjustment_specs <- function() {
+    keys <- paste0(unname(DAILY_ADJUSTMENT_METHOD_COMPONENTS), "_temperature")
+    stats::setNames(lapply(keys, recipe__get), keys)
 }
 # }}}
 
@@ -1531,19 +1403,20 @@ weather_method__catalog <- function() {
     if (
         exists(
             "catalog",
-            envir = WEATHER_METHOD_TRANSFORM_CACHE,
+            envir = WEATHER_METHOD_CACHE,
             inherits = FALSE
         )
     ) {
         return(get(
             "catalog",
-            envir = WEATHER_METHOD_TRANSFORM_CACHE,
+            envir = WEATHER_METHOD_CACHE,
             inherits = FALSE
         ))
     }
     daily_adj_entries <- lapply(
         names(DAILY_ADJUSTMENT_METHOD_COMPONENTS),
         function(key) {
+            force(key)
             meta <- WEATHER_METHOD_DAILY_ADJUSTMENT_CATALOG[[key]]
             method_name <- DAILY_ADJUSTMENT_METHOD_COMPONENTS[[key]]
             list(
@@ -1554,8 +1427,7 @@ weather_method__catalog <- function() {
                 statistical_grouping = meta$statistical_grouping,
                 recipe = paste0(method_name, "_temperature"),
                 backend = DAILY_ADJUSTMENT_BACKENDS[[key]],
-                daily_adjustment = TRUE,
-                build_spec = NULL
+                build_spec = function() recipe__daily_adjustment_spec(key)
             )
         }
     )
@@ -1569,8 +1441,7 @@ weather_method__catalog <- function() {
                 statistical_grouping = "calendar_month",
                 recipe = "original_morphing_monthly",
                 backend = "original_morphing",
-                daily_adjustment = FALSE,
-                build_spec = function(ctx) {
+                build_spec = function() {
                     recipe__spec(
                         name = "original_morphing_monthly",
                         label = "Original monthly morphing",
@@ -1593,7 +1464,9 @@ weather_method__catalog <- function() {
                                 "daily maximum minus average daily minimum."
                             )
                         ),
-                        required_inputs = ctx$faithful_inputs,
+                        required_inputs = recipe__monthly_inputs(
+                            enhanced = FALSE
+                        ),
                         calendar_policy = "monthly_gregorian",
                         target_calendar = "epw_365_day",
                         policy_profiles = c(paper_faithful = "legacy"),
@@ -1623,8 +1496,8 @@ weather_method__catalog <- function() {
                 statistical_grouping = "calendar_month",
                 recipe = "epwshiftr_monthly",
                 backend = "original_morphing",
-                daily_adjustment = FALSE,
-                build_spec = function(ctx) {
+                build_spec = function() {
+                    enhanced_inputs <- recipe__monthly_inputs(enhanced = TRUE)
                     recipe__spec(
                         name = "epwshiftr_monthly",
                         label = "Enhanced epwshiftr monthly morphing",
@@ -1648,10 +1521,10 @@ weather_method__catalog <- function() {
                                 "calendar independently of historical source-year labels."
                             )
                         ),
-                        required_inputs = ctx$enhanced_inputs[
+                        required_inputs = enhanced_inputs[
                             c("weather_template", "model_future")
                         ],
-                        optional_inputs = ctx$enhanced_inputs[
+                        optional_inputs = enhanced_inputs[
                             "model_historical"
                         ],
                         calendar_policy = "monthly_gregorian",
@@ -1686,8 +1559,7 @@ weather_method__catalog <- function() {
                 statistical_grouping = "calendar_month",
                 recipe = "bws_btws_monthly",
                 backend = "bws_btws_monthly",
-                daily_adjustment = FALSE,
-                build_spec = function(ctx) {
+                build_spec = function() {
                     recipe__spec(
                         name = "bws_btws_monthly",
                         label = "BWS and BTWS monthly weather morphing",
@@ -1772,8 +1644,7 @@ weather_method__catalog <- function() {
                 statistical_grouping = "circular_daily_climatology",
                 recipe = "epwshiftr_daily_power",
                 backend = "daily_temperature",
-                daily_adjustment = FALSE,
-                build_spec = function(ctx) {
+                build_spec = function() {
                     recipe__spec(
                         name = "epwshiftr_daily_power",
                         label = "Daily power-constrained temperature projection",
@@ -1794,7 +1665,9 @@ weather_method__catalog <- function() {
                         ),
                         required_inputs = recipe__role_inputs("day", "tas"),
                         calendar_policy = "cf_annual_phase_365",
-                        components = pipeline__records(ctx$daily_pipeline),
+                        components = pipeline__records(
+                            daily__temperature_pipeline()
+                        ),
                         policy_profiles = c(harmonized = "default"),
                         physical_policies = c(
                             harmonized = "preserve_specific_humidity"
@@ -1827,8 +1700,7 @@ weather_method__catalog <- function() {
                 statistical_grouping = "circular_daily_climatology",
                 recipe = "epwshiftr_daily_btws",
                 backend = "daily_temperature_btws",
-                daily_adjustment = FALSE,
-                build_spec = function(ctx) {
+                build_spec = function() {
                     recipe__spec(
                         name = "epwshiftr_daily_btws",
                         label = "Daily CMIP6 signal with BTWS projection",
@@ -1864,7 +1736,9 @@ weather_method__catalog <- function() {
                             c("tas", "tasmin", "tasmax")
                         ),
                         calendar_policy = "cf_annual_phase_365",
-                        components = pipeline__records(ctx$daily_btws_pipeline),
+                        components = pipeline__records(
+                            daily__temperature_pipeline("btws")
+                        ),
                         policy_profiles = c(harmonized = "default"),
                         physical_policies = c(
                             harmonized = "preserve_specific_humidity"
@@ -1899,8 +1773,7 @@ weather_method__catalog <- function() {
                 statistical_grouping = "calendar_neutral_day",
                 recipe = "ek_daily_factors",
                 backend = "ek_daily_temperature",
-                daily_adjustment = FALSE,
-                build_spec = function(ctx) {
+                build_spec = function() {
                     recipe__spec(
                         name = "ek_daily_factors",
                         label = "Ek daily temperature change factors",
@@ -1979,8 +1852,7 @@ weather_method__catalog <- function() {
                 statistical_grouping = "calendar_month_distribution",
                 recipe = "quantile_mapping_morphing_daily",
                 backend = "quantile_mapping_morphing",
-                daily_adjustment = FALSE,
-                build_spec = function(ctx) {
+                build_spec = function() {
                     recipe__spec(
                         name = "quantile_mapping_morphing_daily",
                         label = "Quantile-mapping morphing for daily temperature",
@@ -2058,8 +1930,7 @@ weather_method__catalog <- function() {
                 statistical_grouping = "circular_daily_window",
                 recipe = "sobie_curry_daily",
                 backend = "sobie_curry_daily",
-                daily_adjustment = FALSE,
-                build_spec = function(ctx) {
+                build_spec = function() {
                     recipe__spec(
                         name = "sobie_curry_daily",
                         label = "Sobie-Curry daily morphing",
@@ -2126,8 +1997,29 @@ weather_method__catalog <- function() {
                 statistical_grouping = "centered_three_month_window",
                 recipe = "hourly_kernel_qdm",
                 backend = "hourly_kernel_qdm",
-                daily_adjustment = FALSE,
-                build_spec = function(ctx) {
+                build_spec = function() {
+                    hourly_kqdm_inputs <- c(
+                        list(
+                            weather_template = weather__epw_template_requirement(),
+                            observed_reference = component__input_requirement(
+                                "observed_reference",
+                                representations = "series",
+                                frequencies = "hour",
+                                calendars = CF_TIME_CALENDARS,
+                                variable_sets = EPW_MORPH_HOURLY_KQDM_VARIABLES
+                            )
+                        ),
+                        recipe__role_inputs(
+                            frequencies = unique(unname(
+                                HOURLY_KQDM_MODEL_FREQUENCIES
+                            )),
+                            variable_sets = EPW_MORPH_HOURLY_KQDM_MODEL_VARIABLES,
+                            calendars = CF_TIME_CALENDARS,
+                            variable_frequencies = as.list(
+                                HOURLY_KQDM_MODEL_FREQUENCIES
+                            )
+                        )[c("model_historical", "model_future")]
+                    )
                     recipe__spec(
                         name = "hourly_kernel_qdm",
                         label = "Hourly kernel QDM multi-year future weather",
@@ -2152,10 +2044,10 @@ weather_method__catalog <- function() {
                                 "explicit experimental settings."
                             )
                         ),
-                        required_inputs = ctx$hourly_kqdm_inputs,
+                        required_inputs = hourly_kqdm_inputs,
                         calendar_policy = "native_cf_hourly_to_epw_365",
                         components = pipeline__records(
-                            ctx$hourly_kqdm_pipeline
+                            hourly_kqdm__pipeline()
                         ),
                         policy_profiles = c(harmonized = "default"),
                         physical_policies = c(
@@ -2190,7 +2082,7 @@ weather_method__catalog <- function() {
         )
     )
     names(entries) <- vapply(entries, `[[`, character(1L), "recipe")
-    assign("catalog", entries, envir = WEATHER_METHOD_TRANSFORM_CACHE)
+    assign("catalog", entries, envir = WEATHER_METHOD_CACHE)
     entries
 }
 # }}}
@@ -2202,13 +2094,13 @@ weather_method__transform_records <- function() {
     if (
         exists(
             "records",
-            envir = WEATHER_METHOD_TRANSFORM_CACHE,
+            envir = WEATHER_METHOD_CACHE,
             inherits = FALSE
         )
     ) {
         return(get(
             "records",
-            envir = WEATHER_METHOD_TRANSFORM_CACHE,
+            envir = WEATHER_METHOD_CACHE,
             inherits = FALSE
         ))
     }
@@ -2250,47 +2142,8 @@ weather_method__transform_records <- function() {
             reconstruction_labels = stats::setNames(labels, reconstructions)
         )
     })
-    assign("records", records, envir = WEATHER_METHOD_TRANSFORM_CACHE)
+    assign("records", records, envir = WEATHER_METHOD_CACHE)
     records
-}
-# }}}
-
-# Build the complete built-in recipes directly from the unified method catalog
-# without embedding backend runners or component functions in their definitions.
-# recipe__default_specs {{{
-recipe__default_specs <- function() {
-    recipe__register_components()
-    ctx <- list(
-        faithful_inputs = recipe__monthly_inputs(enhanced = FALSE),
-        enhanced_inputs = recipe__monthly_inputs(enhanced = TRUE),
-        daily_pipeline = daily__temperature_pipeline(),
-        daily_btws_pipeline = daily__temperature_pipeline("btws"),
-        hourly_kqdm_pipeline = hourly_kqdm__pipeline(),
-        hourly_kqdm_inputs = c(
-            list(
-                weather_template = weather__epw_template_requirement(),
-                observed_reference = component__input_requirement(
-                    "observed_reference",
-                    representations = "series",
-                    frequencies = "hour",
-                    calendars = CF_TIME_CALENDARS,
-                    variable_sets = EPW_MORPH_HOURLY_KQDM_VARIABLES
-                )
-            ),
-            recipe__role_inputs(
-                frequencies = unique(unname(HOURLY_KQDM_MODEL_FREQUENCIES)),
-                variable_sets = EPW_MORPH_HOURLY_KQDM_MODEL_VARIABLES,
-                calendars = CF_TIME_CALENDARS,
-                variable_frequencies = as.list(HOURLY_KQDM_MODEL_FREQUENCIES)
-            )[c("model_historical", "model_future")]
-        )
-    )
-    catalog <- Filter(
-        function(entry) !isTRUE(entry$daily_adjustment),
-        weather_method__catalog()
-    )
-    builtins <- lapply(catalog, function(entry) entry$build_spec(ctx))
-    c(builtins, recipe__daily_adjustment_specs())
 }
 # }}}
 
@@ -2363,59 +2216,36 @@ recipe__validate_registration <- function(spec) {
 }
 # }}}
 
-# Register one complete recipe while preventing accidental replacement of a
-# stable method identifier.
-# recipe__register {{{
-recipe__register <- function(
-    spec,
-    registry = WEATHER_RECIPE_REGISTRY
-) {
-    checkmate::assert_environment(registry)
-    recipe__validate_registration(spec)
-    if (exists(spec@name, envir = registry, inherits = FALSE)) {
-        cli::cli_abort(
-            "Future-weather recipe {.val {spec@name}} is already registered."
-        )
-    }
-    assign(spec@name, spec, envir = registry)
-    invisible(spec)
-}
-# }}}
-
-# Populate the built-in catalog once while retaining existing process-local entries.
-# recipe__register_defaults {{{
-recipe__register_defaults <- function() {
-    registered <- ls(envir = WEATHER_RECIPE_REGISTRY, all.names = FALSE)
-    if (all(WEATHER_RECIPE_DEFAULTS %in% registered)) {
-        return(invisible(NULL))
-    }
-    specs <- recipe__default_specs()
-    for (name in names(specs)) {
-        if (!exists(name, envir = WEATHER_RECIPE_REGISTRY, inherits = FALSE)) {
-            recipe__register(specs[[name]])
-        }
-    }
-    invisible(NULL)
-}
-# }}}
-
-# Retrieve one registered recipe and optionally enforce its persisted
-# definition version.
+# Retrieve one built-in recipe specification directly from the unified catalog
+# cache and optionally enforce its persisted definition version.
 # recipe__get {{{
-recipe__get <- function(
-    name,
-    version = NULL,
-    registry = WEATHER_RECIPE_REGISTRY
-) {
-    checkmate::assert_environment(registry)
+recipe__get <- function(name, version = NULL) {
     checkmate::assert_string(name, pattern = "^[a-z][a-z0-9_]*$")
-    if (identical(registry, WEATHER_RECIPE_REGISTRY)) {
-        recipe__register_defaults()
-    }
-    if (!exists(name, envir = registry, inherits = FALSE)) {
+    entry <- weather_method__catalog()[[name]]
+    if (is.null(entry)) {
         cli::cli_abort("Unknown future-weather recipe: {.val {name}}.")
     }
-    spec <- get(name, envir = registry, inherits = FALSE)
+    cache_key <- paste0("spec::", name)
+    if (exists(cache_key, envir = WEATHER_METHOD_CACHE, inherits = FALSE)) {
+        spec <- get(cache_key, envir = WEATHER_METHOD_CACHE, inherits = FALSE)
+    } else {
+        if (
+            !isTRUE(get0(
+                "components_registered",
+                envir = WEATHER_METHOD_CACHE,
+                inherits = FALSE
+            ))
+        ) {
+            recipe__register_components()
+            assign(
+                "components_registered",
+                TRUE,
+                envir = WEATHER_METHOD_CACHE
+            )
+        }
+        spec <- recipe__validate_registration(entry$build_spec())
+        assign(cache_key, spec, envir = WEATHER_METHOD_CACHE)
+    }
     if (!is.null(version)) {
         checkmate::assert_count(version, positive = TRUE)
         if (!identical(spec@version, as.integer(version))) {
@@ -2428,16 +2258,59 @@ recipe__get <- function(
 }
 # }}}
 
-# Return inspectable catalog metadata without exposing backend runners or
-# component functions.
-# recipe__list {{{
-recipe__list <- function(registry = WEATHER_RECIPE_REGISTRY) {
-    checkmate::assert_environment(registry)
-    if (identical(registry, WEATHER_RECIPE_REGISTRY)) {
-        recipe__register_defaults()
+# Resolve a catalog recipe and its explicit execution policy without changing
+# unregistered custom-backend recipe behavior.
+# recipe__resolve {{{
+recipe__resolve <- function(name, policy = NULL, version = NULL) {
+    checkmate::assert_string(name, min.chars = 1L)
+    key <- tolower(name)
+    if (!key %in% names(weather_method__catalog())) {
+        return(NULL)
     }
-    names <- sort(ls(envir = registry, all.names = FALSE))
-    specs <- lapply(names, get, envir = registry, inherits = FALSE)
+    spec <- recipe__get(key, version = version)
+    if (is.null(policy)) {
+        policy <- spec@default_policy
+    }
+    checkmate::assert_choice(policy, names(spec@policy_profiles))
+    list(
+        spec = spec,
+        policy = policy,
+        profile = unname(spec@policy_profiles[[policy]])
+    )
+}
+# }}}
+
+# Abort with the complete role diagnostics so queued and foreground execution
+# enforce the same catalog recipe contract.
+# recipe__validate_inputs {{{
+recipe__validate_inputs <- function(
+    spec,
+    inputs,
+    required_inputs = spec@required_inputs,
+    optional_inputs = spec@optional_inputs
+) {
+    errors <- weather__input_requirement_errors(
+        required_inputs,
+        optional_inputs,
+        inputs
+    )
+    if (length(errors)) {
+        cli::cli_abort(c(
+            "Future-weather recipe {.val {spec@name}} input requirements are not satisfied.",
+            stats::setNames(errors, rep("x", length(errors)))
+        ))
+    }
+    invisible(inputs)
+}
+# }}}
+
+# Return inspectable catalog metadata for all built-in recipes without exposing
+# backend runners or component functions.
+#' @noRd
+# epw_morph_recipes {{{
+epw_morph_recipes <- function() {
+    names <- sort(names(weather_method__catalog()))
+    specs <- lapply(names, recipe__get)
     target_calendars <- vapply(
         specs,
         function(spec) {
@@ -2484,116 +2357,6 @@ recipe__list <- function(registry = WEATHER_RECIPE_REGISTRY) {
         diagnostics = lapply(specs, function(s) s@diagnostics),
         provenance = lapply(specs, function(s) s@provenance)
     )
-}
-# }}}
-
-# Resolve a registered method and its explicit execution policy without
-# changing unregistered custom-backend recipe behavior.
-# recipe__resolve {{{
-recipe__resolve <- function(name, policy = NULL, version = NULL) {
-    checkmate::assert_string(name, min.chars = 1L)
-    recipe__register_defaults()
-    key <- tolower(name)
-    if (!exists(key, envir = WEATHER_RECIPE_REGISTRY, inherits = FALSE)) {
-        return(NULL)
-    }
-    spec <- recipe__get(key, version = version)
-    if (is.null(policy)) {
-        policy <- spec@default_policy
-    }
-    checkmate::assert_choice(policy, names(spec@policy_profiles))
-    list(
-        spec = spec,
-        policy = policy,
-        profile = unname(spec@policy_profiles[[policy]])
-    )
-}
-# }}}
-
-# Report the frequency intersection declared by complete recipe inputs rather
-# than inferring it from backend names.
-# recipe__frequency_choices {{{
-recipe__frequency_choices <- function(
-    spec,
-    roles = c("model_historical", "model_future")
-) {
-    if (!S7::S7_inherits(spec, WeatherRecipeSpec)) {
-        cli::cli_abort("{.arg spec} must be a WeatherRecipeSpec object.")
-    }
-    checkmate::assert_subset(roles, WEATHER_INPUT_ROLES)
-    requirements <- c(spec@required_inputs, spec@optional_inputs)
-    choices <- Filter(
-        length,
-        lapply(
-            intersect(roles, names(requirements)),
-            function(role) requirements[[role]]@frequencies
-        )
-    )
-    if (!length(choices)) {
-        return(NULL)
-    }
-    allowed <- Reduce(intersect, choices)
-    if (!length(allowed)) {
-        cli::cli_abort(
-            "Recipe {.val {spec@name}} declares incompatible climate frequencies."
-        )
-    }
-    allowed
-}
-# }}}
-
-# Resolve the per-variable frequency contract shared by historical and future
-# model roles while keeping scalar recipe frequencies backward compatible.
-# recipe__variable_frequencies {{{
-recipe__variable_frequencies <- function(
-    spec,
-    roles = c("model_historical", "model_future")
-) {
-    if (!S7::S7_inherits(spec, WeatherRecipeSpec)) {
-        cli::cli_abort("{.arg spec} must be a WeatherRecipeSpec object.")
-    }
-    checkmate::assert_subset(roles, WEATHER_INPUT_ROLES)
-    requirements <- c(spec@required_inputs, spec@optional_inputs)
-    mappings <- lapply(
-        intersect(roles, names(requirements)),
-        function(role) requirements[[role]]@variable_frequencies
-    )
-    weather__combine_variable_frequencies(
-        mappings,
-        sprintf("Recipe %s", spec@name)
-    )
-}
-# }}}
-
-# Abort with the complete role diagnostics so queued and foreground execution
-# enforce the same registered recipe contract.
-# recipe__validate_inputs {{{
-recipe__validate_inputs <- function(
-    spec,
-    inputs,
-    required_inputs = spec@required_inputs,
-    optional_inputs = spec@optional_inputs
-) {
-    errors <- weather__input_requirement_errors(
-        required_inputs,
-        optional_inputs,
-        inputs
-    )
-    if (length(errors)) {
-        cli::cli_abort(c(
-            "Future-weather recipe {.val {spec@name}} input requirements are not satisfied.",
-            stats::setNames(errors, rep("x", length(errors)))
-        ))
-    }
-    invisible(inputs)
-}
-# }}}
-
-# Return internal executable recipe records for registry validation.
-#' @noRd
-# epw_morph_recipes {{{
-epw_morph_recipes <- function() {
-    recipe__list()
 }
 # }}}
 
