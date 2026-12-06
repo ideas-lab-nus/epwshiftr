@@ -143,8 +143,8 @@ incomplete coverage.</p>
 are meant to point to the layer that needs attention.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/shift_api.html">shift_status</a></span><span class="op">(</span><span class="va">epws</span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/shift_api.html">shift_diagnostics</a></span><span class="op">(</span><span class="va">epws</span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/shift_history.html">shift_history</a></span><span class="op">(</span>store <span class="op">=</span> <span class="fu"><a href="../reference/store_dir.html">store_dir</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="../reference/shift_api.html">shift_inspect</a></span><span class="op">(</span><span class="va">epws</span>, <span class="st">"diagnostics"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/shift_history.html">shift_history</a></span><span class="op">(</span>store <span class="op">=</span> <span class="fu"><a href="../reference/esg_store_dir.html">esg_store_dir</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <p>Ordinary scripts should rely on the stage helpers first before
 inspecting lower-level manifest records.</p>
 </div>
@@ -182,7 +182,15 @@ request values before contacting ESGF.</li>
 <p>Dataset records are parent records. File records identify NetCDF
 files. Aggregation records are optional and may be absent.</p>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">datasets</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_datasets</a></span><span class="op">(</span><span class="va">request</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="va">query</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgQuery.html">esg_query</a></span><span class="op">(</span><span class="st">"https://esgf-data.dkrz.de"</span><span class="op">)</span><span class="op">$</span></span>
+<span>    <span class="fu">activity_id</span><span class="op">(</span><span class="st">"ScenarioMIP"</span><span class="op">)</span><span class="op">$</span></span>
+<span>    <span class="fu">experiment_id</span><span class="op">(</span><span class="st">"ssp585"</span><span class="op">)</span><span class="op">$</span></span>
+<span>    <span class="fu">source_id</span><span class="op">(</span><span class="st">"MPI-ESM1-2-LR"</span><span class="op">)</span><span class="op">$</span></span>
+<span>    <span class="fu">variant_label</span><span class="op">(</span><span class="st">"r1i1p1f1"</span><span class="op">)</span><span class="op">$</span></span>
+<span>    <span class="fu">frequency</span><span class="op">(</span><span class="st">"mon"</span><span class="op">)</span><span class="op">$</span></span>
+<span>    <span class="fu">params</span><span class="op">(</span>table_id <span class="op">=</span> <span class="st">"Amon"</span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">datasets</span> <span class="op">&lt;-</span> <span class="va">query</span><span class="op">$</span><span class="fu">collect</span><span class="op">(</span>type <span class="op">=</span> <span class="st">"Dataset"</span><span class="op">)</span></span>
 <span><span class="va">datasets</span><span class="op">$</span><span class="fu">count</span><span class="op">(</span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">files</span> <span class="op">&lt;-</span> <span class="va">datasets</span><span class="op">$</span><span class="fu">collect</span><span class="op">(</span>type <span class="op">=</span> <span class="st">"File"</span>, fields <span class="op">=</span> <span class="st">"*"</span>, all <span class="op">=</span> <span class="cn">TRUE</span>, limit <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span>
@@ -216,7 +224,7 @@ time axes and can tolerate live network reads.</p>
 are optional unless you need offline work, repeated extraction, or
 fallback from unreliable remote access.</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">file_table</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_files</a></span><span class="op">(</span><span class="va">files_stage</span><span class="op">)</span><span class="op">$</span><span class="fu">to_data_table</span><span class="op">(</span>fields <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
+<code class="sourceCode R"><span><span class="va">file_table</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_inspect</a></span><span class="op">(</span><span class="va">files_stage</span>, <span class="st">"files"</span><span class="op">)</span><span class="op">$</span><span class="fu">to_data_table</span><span class="op">(</span>fields <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
 <span>    <span class="st">"filename"</span>, <span class="st">"variable_id"</span>, <span class="st">"data_node"</span>, <span class="st">"url_opendap"</span>, <span class="st">"url_download"</span></span>
 <span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
@@ -233,7 +241,8 @@ fallback from unreliable remote access.</p>
 <code><a href="../reference/shift_api.html">shift_extract()</a></code> if repeated local reads are preferred;</li>
 <li>check whether the selected files expose
 <code>url_opendap</code>;</li>
-<li>inspect data-node history in <a href="downloader.html">Downloader</a>.</li>
+<li>inspect data-node history in <a href="downloader.html">Run
+Persistent Downloads</a>.</li>
 </ul>
 <p>When both OPeNDAP and HTTP fallback fail, retain both attempt
 contexts. Inspect the stage, attempted address, and original message for
@@ -249,7 +258,7 @@ remains OPeNDAP-only.</p>
 <p>Downloader state is persistent. Inspect sessions, tasks, jobs, and
 events before re-running a large download.</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">downloader</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgStore.html">EsgStore</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span><span class="fu"><a href="../reference/store_dir.html">store_dir</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span><span class="op">$</span><span class="fu">downloader</span><span class="op">(</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="va">downloader</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgStore.html">esg_store</a></span><span class="op">(</span><span class="fu"><a href="../reference/esg_store_dir.html">esg_store_dir</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span><span class="op">$</span><span class="fu">downloader</span><span class="op">(</span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">downloader</span><span class="op">$</span><span class="fu">sessions</span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="va">downloader</span><span class="op">$</span><span class="fu">tasks</span><span class="op">(</span>session_id <span class="op">=</span> <span class="va">session_id</span><span class="op">)</span></span>
@@ -288,7 +297,7 @@ timeout, and worker settings still apply.</p>
 <p>Use store validation when local files, manifest records, or download
 layout look inconsistent.</p>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">store</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgStore.html">EsgStore</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span><span class="fu"><a href="../reference/store_dir.html">store_dir</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="va">store</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgStore.html">esg_store</a></span><span class="op">(</span><span class="fu"><a href="../reference/esg_store_dir.html">esg_store_dir</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">store</span><span class="op">$</span><span class="fu">storage_report</span><span class="op">(</span>detail <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
@@ -358,7 +367,7 @@ preview-first. Execute only after reviewing actions.</p>
 <p>Coverage must be complete before strict morphing can write future
 EPWs.</p>
 <div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">coverage</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_coverage</a></span><span class="op">(</span><span class="va">extracted</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="va">coverage</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_inspect</a></span><span class="op">(</span><span class="va">extracted</span>, <span class="st">"coverage"</span><span class="op">)</span></span>
 <span><span class="va">coverage</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span><span class="va">site_id</span>, <span class="va">variable_id</span>, <span class="va">complete</span>, <span class="va">status</span>, <span class="va">output_rows</span>, <span class="va">output_file_count</span><span class="op">)</span><span class="op">]</span></span></code></pre></div>
 <p>If coverage is incomplete:</p>
 <ul>
@@ -436,10 +445,10 @@ baseline EPW fields, or incomplete monthly summaries.</p>
 <span>    transform <span class="op">=</span> <span class="fu"><a href="../reference/monthly_transform.html">monthly_transform</a></span><span class="op">(</span><span class="st">"epwshiftr"</span><span class="op">)</span>,</span>
 <span>    strict <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/shift_api.html">shift_diagnostics</a></span><span class="op">(</span><span class="va">morphed</span><span class="op">)</span></span></code></pre></div>
-<p>Use the lower-level <code>EpwMorpher</code> article when you need to
-inspect climate summaries, baseline summaries, factors, and morphing
-plan diagnostics directly.</p>
+<span><span class="fu"><a href="../reference/shift_api.html">shift_inspect</a></span><span class="op">(</span><span class="va">morphed</span>, <span class="st">"diagnostics"</span><span class="op">)</span></span></code></pre></div>
+<p>See <a href="epw-morpher.html">Inspect Future-Weather
+Transformations</a> for transform input contracts, staged execution, and
+morphing diagnostics.</p>
 </div>
 <div class="section level2">
 <h2 id="quick-triage-order">Quick Triage Order<a class="anchor" aria-label="anchor" href="#quick-triage-order"></a>
@@ -447,7 +456,7 @@ plan diagnostics directly.</p>
 <ol style="list-style-type: decimal">
 <li>
 <code><a href="../reference/shift_api.html">shift_status()</a></code> and
-<code><a href="../reference/shift_api.html">shift_diagnostics()</a></code>.</li>
+<code>shift_inspect(..., "diagnostics")</code>.</li>
 <li>Query values and index/data-node selection.</li>
 <li>Dataset count, then File count.</li>
 <li>File coverage with <code>filter_time(method = "drs")</code>.</li>
@@ -456,7 +465,8 @@ plan diagnostics directly.</p>
 involved.</li>
 <li>Store validation if local files or manifest state look wrong.</li>
 <li>
-<code><a href="../reference/shift_api.html">shift_coverage()</a></code> before strict morphing.</li>
+<code>shift_inspect(..., "coverage")</code> before strict
+morphing.</li>
 <li>For enhanced recipes, inspect the selected table/grid partitions and
 whether optional or required <code>snd</code> is available on both sides
 of the comparison.</li>

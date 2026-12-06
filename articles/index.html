@@ -99,17 +99,17 @@
       <dl><dt><a href="cli-esgf-store.html">Manage ESGF Stores from the Command Line</a></dt>
         <dd><p>Install and use the optional epwshiftr command launcher for ESGF query, download, and local store maintenance tasks.</p>
         </dd><dt><a href="downloader.html">Run Persistent Downloads</a></dt>
-        <dd><p>Use Downloader as a general persistent downloader and as the ESGF transfer engine behind EsgStore.</p>
+        <dd><p>Use the store-bound downloader for persistent, resumable downloads with transfer tracking, background jobs, and ESGF download plans.</p>
         </dd><dt><a href="epw-morpher.html">Inspect Future-Weather Transformations</a></dt>
-        <dd><p>Discover weather transformations, inspect their input contracts, and use EpwMorpher for store-native climate summaries and EPW generation.</p>
+        <dd><p>Discover weather transformations, inspect their input contracts, and run store-native climate summaries and EPW generation with shift_epw_future(), shift_morph(), and shift_write().</p>
         </dd><dt><a href="era5-reference-epw.html">Create ERA5 Reference EPW Files</a></dt>
         <dd><p>Convert hourly ERA5 data into annual reference weather files with explicit input requirements, conversion assumptions, and source records.</p>
         </dd><dt><a href="esg-dictionaries.html">Manage ESG Dictionaries</a></dt>
         <dd><p>Build, inspect, save, reload, and validate live project-aware ESG dictionaries.</p>
         </dd><dt><a href="esg-store.html">Manage ESG Stores</a></dt>
-        <dd><p>Use EsgStore to keep live query snapshots, file catalogs, download plans, extraction plans, artifacts, and generated outputs connected.</p>
+        <dd><p>Use esg_store() to keep live query snapshots, file catalogs, download plans, extraction plans, artifacts, and generated outputs connected.</p>
         </dd><dt><a href="esgf-query-results.html">Work with ESGF Query Results</a></dt>
-        <dd><p>Use live EsgQuery and ESGF result objects to inspect Dataset, File, and Aggregation records before running the future EPW workflow.</p>
+        <dd><p>Use live esg_query() calls and ESGF result objects to inspect Dataset, File, and Aggregation records before running the future EPW workflow.</p>
         </dd><dt><a href="esgf-troubleshooting.html">Troubleshoot ESGF Workflows</a></dt>
         <dd><p>Diagnose index-node, data-node, OPeNDAP, download, extraction coverage, store validation, and morphing issues.</p>
         </dd><dt><a href="future-epw-workflow.html">Create Future EPW Files</a></dt>

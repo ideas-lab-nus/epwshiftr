@@ -93,112 +93,24 @@
     </div>
 
     <table class="ref-index"><colgroup><col class="alias"><col class="title"></colgroup><tbody><tr><th colspan="2">
-          <h2 id="esg-dictionaries-and-vocabularies">ESG dictionaries and vocabularies <a href="#esg-dictionaries-and-vocabularies" class="anchor" aria-hidden="true"></a></h2>
-          <p class="section-desc"></p><p>Build and validate project-specific controlled vocabularies.</p>
+          <h2 id="future-and-reanalysis-epw-workflows">Future and reanalysis EPW workflows <a href="#future-and-reanalysis-epw-workflows" class="anchor" aria-hidden="true"></a></h2>
+          <p class="section-desc"></p><p>One-call workflows and typed specifications for sites, climate sources, references, and runtime controls.</p>
         </th>
       </tr></tbody><tbody><tr><td>
-          <p><code><a href="EsgDict.html">esgdict()</a></code> <code><a href="EsgDict.html">esgdict_set_default()</a></code> <code><a href="EsgDict.html">esgdict_get_default()</a></code> </p>
+          <p><code><a href="shift_api.html">shift_collect()</a></code> <code><a href="shift_api.html">shift_download()</a></code> <code><a href="shift_api.html">shift_extract()</a></code> <code><a href="shift_api.html">shift_morph()</a></code> <code><a href="shift_api.html">shift_write()</a></code> <code><a href="shift_api.html">shift_check()</a></code> <code><a href="shift_api.html">shift_ui()</a></code> <code><a href="shift_api.html">shift_get()</a></code> <code><a href="shift_api.html">shift_inspect()</a></code> <code><a href="shift_api.html">shift_data()</a></code> <code><a href="shift_api.html">shift_outputs()</a></code> <code><a href="shift_api.html">shift_status()</a></code> <code><a href="shift_api.html">shift_resume()</a></code> <code><a href="shift_api.html">shift_watch()</a></code> <code><a href="shift_api.html">shift_cancel()</a></code> <code><a href="shift_api.html">shift_run()</a></code> <code><a href="shift_api.html">shift_request()</a></code> <code><a href="shift_api.html">shift_site()</a></code> <code><a href="shift_api.html">shift_cmip6()</a></code> <code><a href="shift_api.html">shift_control()</a></code> <code><a href="shift_api.html">shift_epw_future()</a></code> <code><a href="shift_api.html">shift_reference()</a></code> </p>
         </td>
-        <td><p>ESG Project Dictionary</p></td>
+        <td><p>Store-native shift workflow API</p></td>
       </tr><tr><td>
-          <p><code><a href="esgdict_option.html">esgdict_option()</a></code> </p>
-        </td>
-        <td><p>Discover Valid ESG Dictionary Options</p></td>
-      </tr><tr><td>
-          <p><code><a href="esgdict_check.html">esgdict_check()</a></code> </p>
-        </td>
-        <td><p>Check ESG Dictionary Parameter Values</p></td>
-      </tr></tbody><tbody><tr><th colspan="2">
-          <h2 id="esgf-queries-and-results">ESGF queries and results <a href="#esgf-queries-and-results" class="anchor" aria-hidden="true"></a></h2>
-          <p class="section-desc"></p><p>Query ESGF search services and work with returned result objects.</p>
-        </th>
-      </tr></tbody><tbody><tr><td>
-          <p><code><a href="EsgQuery.html">esg_query()</a></code> </p>
-        </td>
-        <td><p>Query CMIP6 data using ESGF search RESTful API</p></td>
-      </tr><tr><td>
-          <p><code><a href="esg_result.html">esg_result()</a></code> </p>
-        </td>
-        <td><p>Create empty query result object</p></td>
-      </tr><tr><td>
-          <p><code><a href="sub-.EsgResult.html">`[`(<i>&lt;EsgResult&gt;</i>)</a></code> </p>
-        </td>
-        <td><p>Subset an ESGF query result</p></td>
-      </tr><tr><td>
-          <p><code><a href="data_node_status.html">data_node_status()</a></code> </p>
-        </td>
-        <td><p>Get status of ESGF data nodes</p></td>
-      </tr><tr><td>
-          <p><code><a href="solr_date.html">solr_date()</a></code> </p>
-        </td>
-        <td><p>Parse a Solr date, Date Math expression, or range</p></td>
-      </tr><tr><td>
-          <p><code><a href="is.solr_date.html">is.solr_date()</a></code> </p>
-        </td>
-        <td><p>Check whether an object is a parsed Solr date</p></td>
-      </tr></tbody><tbody><tr><th colspan="2">
-          <h2 id="climate-data-access-and-storage">Climate data access and storage <a href="#climate-data-access-and-storage" class="anchor" aria-hidden="true"></a></h2>
-          <p class="section-desc"></p><p>Open remote datasets, manage local stores, and run persistent downloads.</p>
-        </th>
-      </tr></tbody><tbody><tr><td>
-          <p><code><a href="EsgDataset.html">EsgDataset</a></code> </p>
-        </td>
-        <td><p>Remote NetCDF Dataset Access via OPeNDAP</p></td>
-      </tr><tr><td>
-          <p><code><a href="read_subset.html">read_subset()</a></code> </p>
-        </td>
-        <td><p>Read locally saved raw climate neighborhoods</p></td>
-      </tr><tr><td>
-          <p><code><a href="subset_status.html">subset_status()</a></code> </p>
-        </td>
-        <td><p>Inspect saved OPeNDAP subset acquisition</p></td>
-      </tr><tr><td>
-          <p><code><a href="import_subset_blocks.html">import_subset_blocks()</a></code> </p>
-        </td>
-        <td><p>Transfer verified native subset blocks between closed Stores</p></td>
-      </tr><tr><td>
-          <p><code><a href="EsgStore.html">EsgStore</a></code> </p>
-        </td>
-        <td><p>Local ESGF Store</p></td>
-      </tr><tr><td>
-          <p><code><a href="source_pool.html">source_pool()</a></code> </p>
-        </td>
-        <td><p>Create a reusable pool of source-reading workers</p></td>
-      </tr><tr><td>
-          <p><code><a href="Downloader.html">Downloader</a></code> </p>
-        </td>
-        <td><p>General Purpose File Downloader</p></td>
-      </tr><tr><td>
-          <p><code><a href="store_reset.html">store_reset()</a></code> </p>
-        </td>
-        <td><p>Recreate an epwshiftr store</p></td>
-      </tr></tbody><tbody><tr><th colspan="2">
-          <h2 id="historical-reference-weather">Historical reference weather <a href="#historical-reference-weather" class="anchor" aria-hidden="true"></a></h2>
-          <p class="section-desc"></p><p>Create annual ERA5 EPW files with explicit source and conversion records.</p>
-        </th>
-      </tr></tbody><tbody><tr><td>
           <p><code><a href="shift_epw_reanalysis.html">shift_epw_reanalysis()</a></code> </p>
         </td>
         <td><p>Generate annual EPW files from ERA5 reanalysis</p></td>
       </tr><tr><td>
-          <p><code><a href="shift_data_reanalysis.html">shift_data_reanalysis()</a></code> </p>
+          <p><code><a href="shift_era5.html">shift_era5()</a></code> </p>
         </td>
-        <td><p>Acquire and persist independent hourly ERA5 data</p></td>
-      </tr><tr><td>
-          <p><code><a href="shift_plan_reanalysis.html">shift_plan_reanalysis()</a></code> </p>
-        </td>
-        <td><p>Plan independent hourly ERA5 point requests</p></td>
-      </tr><tr><td>
-          <p><code><a href="shift_download_reanalysis.html">shift_download_reanalysis()</a></code> </p>
-        </td>
-        <td><p>Download planned ERA5 raw assets with durable submission records</p></td>
-      </tr><tr><td>
-          <p><code><a href="shift_read_reanalysis.html">shift_read_reanalysis()</a></code> </p>
-        </td>
-        <td><p>Validate and read local ERA5 point files</p></td>
+        <td><p>Use ERA5 as an observed weather reference</p></td>
       </tr></tbody><tbody><tr><th colspan="2">
-          <h2 id="future-weather-transformations">Future-weather transformations <a href="#future-weather-transformations" class="anchor" aria-hidden="true"></a></h2>
-          <p class="section-desc"></p><p>Discover, configure, and execute built-in future-weather methods.</p>
+          <h2 id="weather-generation-transforms">Weather-generation transforms <a href="#weather-generation-transforms" class="anchor" aria-hidden="true"></a></h2>
+          <p class="section-desc"></p><p>Discover and configure built-in monthly, daily, and hourly future-weather transformations.</p>
         </th>
       </tr></tbody><tbody><tr><td>
           <p><code><a href="weather_transforms.html">weather_transforms()</a></code> </p>
@@ -208,118 +120,94 @@
           <p><code><a href="monthly_transform.html">monthly_transform()</a></code> <code><a href="monthly_transform.html">daily_transform()</a></code> <code><a href="monthly_transform.html">hourly_transform()</a></code> </p>
         </td>
         <td><p>Configure a built-in future-weather transformation</p></td>
-      </tr><tr><td>
-          <p><code><a href="shift_api.html">shift_collect()</a></code> <code><a href="shift_api.html">shift_download()</a></code> <code><a href="shift_api.html">shift_extract()</a></code> <code><a href="shift_api.html">shift_morph()</a></code> <code><a href="shift_api.html">shift_epw_write()</a></code> <code><a href="shift_api.html">shift_check()</a></code> <code><a href="shift_api.html">shift_ui()</a></code> <code><a href="shift_api.html">shift_explain()</a></code> <code><a href="shift_api.html">shift_cases()</a></code> <code><a href="shift_api.html">shift_missing()</a></code> <code><a href="shift_api.html">shift_run_get()</a></code> <code><a href="shift_api.html">shift_logs()</a></code> <code><a href="shift_api.html">shift_files()</a></code> <code><a href="shift_api.html">shift_data()</a></code> <code><a href="shift_api.html">shift_diagnostics()</a></code> <code><a href="shift_api.html">shift_coverage()</a></code> <code><a href="shift_api.html">shift_outputs()</a></code> <code><a href="shift_api.html">shift_status()</a></code> <code><a href="shift_api.html">shift_resume()</a></code> <code><a href="shift_api.html">shift_watch()</a></code> <code><a href="shift_api.html">shift_cancel()</a></code> <code><a href="shift_api.html">shift_run()</a></code> <code><a href="shift_api.html">shift_datasets()</a></code> <code><a href="shift_api.html">shift_request()</a></code> <code><a href="shift_api.html">shift_site()</a></code> <code><a href="shift_api.html">shift_cmip6()</a></code> <code><a href="shift_api.html">shift_control()</a></code> <code><a href="shift_api.html">shift_epw_future()</a></code> <code><a href="shift_api.html">shift_reference_from_plan()</a></code> <code><a href="shift_api.html">historical_reference()</a></code> </p>
-        </td>
-        <td><p>Store-native shift workflow API</p></td>
-      </tr><tr><td>
-          <p><code><a href="shift_era5.html">shift_era5()</a></code> </p>
-        </td>
-        <td><p>Use ERA5 as an observed weather reference</p></td>
-      </tr><tr><td>
-          <p><code><a href="EpwMorpher.html">EpwMorpher</a></code> </p>
-        </td>
-        <td><p>Store-native EPW morpher</p></td>
-      </tr><tr><td>
-          <p><code><a href="epw_morpher.html">epw_morpher()</a></code> </p>
-        </td>
-        <td><p>Create an EPW morpher</p></td>
-      </tr><tr><td>
-          <p><code><a href="epw_morph_periods.html">epw_morph_periods()</a></code> </p>
-        </td>
-        <td><p>EPW morphing periods</p></td>
       </tr></tbody><tbody><tr><th colspan="2">
-          <h2 id="backend-extension">Backend extension <a href="#backend-extension" class="anchor" aria-hidden="true"></a></h2>
-          <p class="section-desc"></p><p>Inspect and register low-level execution backends for package extensions.</p>
+          <h2 id="staged-shift-pipeline">Staged shift pipeline <a href="#staged-shift-pipeline" class="anchor" aria-hidden="true"></a></h2>
+          <p class="section-desc"></p><p>Check availability and compose individual workflow stages from query collection to EPW export.</p>
         </th>
       </tr></tbody><tbody><tr><td>
-          <p><code><a href="EpwMorphBackend.html">EpwMorphBackend</a></code> </p>
-        </td>
-        <td><p>EPW morphing backend</p></td>
-      </tr><tr><td>
-          <p><code><a href="epw_morph_backends.html">epw_morph_backends()</a></code> </p>
-        </td>
-        <td><p>EPW morphing backends</p></td>
-      </tr><tr><td>
-          <p><code><a href="epw_morph_backend.html">epw_morph_backend()</a></code> </p>
-        </td>
-        <td><p>Get an EPW morphing backend</p></td>
-      </tr><tr><td>
-          <p><code><a href="epw_morph_register_backend.html">epw_morph_register_backend()</a></code> </p>
-        </td>
-        <td><p>Register an EPW morphing backend</p></td>
-      </tr><tr><td>
-          <p><code><a href="epw_morph_result.html">epw_morph_result()</a></code> </p>
-        </td>
-        <td><p>Create an EPW morphing backend result</p></td>
-      </tr></tbody><tbody><tr><th colspan="2">
-          <h2 id="store-native-shift-workflow">Store-native shift workflow <a href="#store-native-shift-workflow" class="anchor" aria-hidden="true"></a></h2>
-          <p class="section-desc"></p><p>Configure requests and run the staged workflow from collection to future EPW output.</p>
-        </th>
-      </tr></tbody><tbody><tr><td>
-          <p><code><a href="shift_api.html">shift_collect()</a></code> <code><a href="shift_api.html">shift_download()</a></code> <code><a href="shift_api.html">shift_extract()</a></code> <code><a href="shift_api.html">shift_morph()</a></code> <code><a href="shift_api.html">shift_epw_write()</a></code> <code><a href="shift_api.html">shift_check()</a></code> <code><a href="shift_api.html">shift_ui()</a></code> <code><a href="shift_api.html">shift_explain()</a></code> <code><a href="shift_api.html">shift_cases()</a></code> <code><a href="shift_api.html">shift_missing()</a></code> <code><a href="shift_api.html">shift_run_get()</a></code> <code><a href="shift_api.html">shift_logs()</a></code> <code><a href="shift_api.html">shift_files()</a></code> <code><a href="shift_api.html">shift_data()</a></code> <code><a href="shift_api.html">shift_diagnostics()</a></code> <code><a href="shift_api.html">shift_coverage()</a></code> <code><a href="shift_api.html">shift_outputs()</a></code> <code><a href="shift_api.html">shift_status()</a></code> <code><a href="shift_api.html">shift_resume()</a></code> <code><a href="shift_api.html">shift_watch()</a></code> <code><a href="shift_api.html">shift_cancel()</a></code> <code><a href="shift_api.html">shift_run()</a></code> <code><a href="shift_api.html">shift_datasets()</a></code> <code><a href="shift_api.html">shift_request()</a></code> <code><a href="shift_api.html">shift_site()</a></code> <code><a href="shift_api.html">shift_cmip6()</a></code> <code><a href="shift_api.html">shift_control()</a></code> <code><a href="shift_api.html">shift_epw_future()</a></code> <code><a href="shift_api.html">shift_reference_from_plan()</a></code> <code><a href="shift_api.html">historical_reference()</a></code> </p>
-        </td>
-        <td><p>Store-native shift workflow API</p></td>
-      </tr><tr><td>
           <p><code><a href="shift_cmip6_avail.html">shift_cmip6_avail()</a></code> </p>
         </td>
         <td><p>Query CMIP6 availability by variables or weather methods</p></td>
-      </tr></tbody><tbody><tr><th colspan="2">
-          <h2 id="shift-run-and-batch-lifecycle">Shift run and batch lifecycle <a href="#shift-run-and-batch-lifecycle" class="anchor" aria-hidden="true"></a></h2>
-          <p class="section-desc"></p><p>Execute, resume, monitor, and manage persistent shift runs and batches.</p>
-        </th>
-      </tr></tbody><tbody><tr><td>
-          <p><code><a href="shift_api.html">shift_collect()</a></code> <code><a href="shift_api.html">shift_download()</a></code> <code><a href="shift_api.html">shift_extract()</a></code> <code><a href="shift_api.html">shift_morph()</a></code> <code><a href="shift_api.html">shift_epw_write()</a></code> <code><a href="shift_api.html">shift_check()</a></code> <code><a href="shift_api.html">shift_ui()</a></code> <code><a href="shift_api.html">shift_explain()</a></code> <code><a href="shift_api.html">shift_cases()</a></code> <code><a href="shift_api.html">shift_missing()</a></code> <code><a href="shift_api.html">shift_run_get()</a></code> <code><a href="shift_api.html">shift_logs()</a></code> <code><a href="shift_api.html">shift_files()</a></code> <code><a href="shift_api.html">shift_data()</a></code> <code><a href="shift_api.html">shift_diagnostics()</a></code> <code><a href="shift_api.html">shift_coverage()</a></code> <code><a href="shift_api.html">shift_outputs()</a></code> <code><a href="shift_api.html">shift_status()</a></code> <code><a href="shift_api.html">shift_resume()</a></code> <code><a href="shift_api.html">shift_watch()</a></code> <code><a href="shift_api.html">shift_cancel()</a></code> <code><a href="shift_api.html">shift_run()</a></code> <code><a href="shift_api.html">shift_datasets()</a></code> <code><a href="shift_api.html">shift_request()</a></code> <code><a href="shift_api.html">shift_site()</a></code> <code><a href="shift_api.html">shift_cmip6()</a></code> <code><a href="shift_api.html">shift_control()</a></code> <code><a href="shift_api.html">shift_epw_future()</a></code> <code><a href="shift_api.html">shift_reference_from_plan()</a></code> <code><a href="shift_api.html">historical_reference()</a></code> </p>
+      </tr><tr><td>
+          <p><code><a href="shift_api.html">shift_collect()</a></code> <code><a href="shift_api.html">shift_download()</a></code> <code><a href="shift_api.html">shift_extract()</a></code> <code><a href="shift_api.html">shift_morph()</a></code> <code><a href="shift_api.html">shift_write()</a></code> <code><a href="shift_api.html">shift_check()</a></code> <code><a href="shift_api.html">shift_ui()</a></code> <code><a href="shift_api.html">shift_get()</a></code> <code><a href="shift_api.html">shift_inspect()</a></code> <code><a href="shift_api.html">shift_data()</a></code> <code><a href="shift_api.html">shift_outputs()</a></code> <code><a href="shift_api.html">shift_status()</a></code> <code><a href="shift_api.html">shift_resume()</a></code> <code><a href="shift_api.html">shift_watch()</a></code> <code><a href="shift_api.html">shift_cancel()</a></code> <code><a href="shift_api.html">shift_run()</a></code> <code><a href="shift_api.html">shift_request()</a></code> <code><a href="shift_api.html">shift_site()</a></code> <code><a href="shift_api.html">shift_cmip6()</a></code> <code><a href="shift_api.html">shift_control()</a></code> <code><a href="shift_api.html">shift_epw_future()</a></code> <code><a href="shift_api.html">shift_reference()</a></code> </p>
         </td>
         <td><p>Store-native shift workflow API</p></td>
-      </tr><tr><td>
-          <p><code><a href="shift_batch_get.html">shift_batch_get()</a></code> </p>
+      </tr></tbody><tbody><tr><th colspan="2">
+          <h2 id="run-lifecycle-and-inspection">Run lifecycle and inspection <a href="#run-lifecycle-and-inspection" class="anchor" aria-hidden="true"></a></h2>
+          <p class="section-desc"></p><p>Execute, monitor, resume, and inspect persisted runs, batches, diagnostics, and outputs.</p>
+        </th>
+      </tr></tbody><tbody><tr><td>
+          <p><code><a href="shift_api.html">shift_collect()</a></code> <code><a href="shift_api.html">shift_download()</a></code> <code><a href="shift_api.html">shift_extract()</a></code> <code><a href="shift_api.html">shift_morph()</a></code> <code><a href="shift_api.html">shift_write()</a></code> <code><a href="shift_api.html">shift_check()</a></code> <code><a href="shift_api.html">shift_ui()</a></code> <code><a href="shift_api.html">shift_get()</a></code> <code><a href="shift_api.html">shift_inspect()</a></code> <code><a href="shift_api.html">shift_data()</a></code> <code><a href="shift_api.html">shift_outputs()</a></code> <code><a href="shift_api.html">shift_status()</a></code> <code><a href="shift_api.html">shift_resume()</a></code> <code><a href="shift_api.html">shift_watch()</a></code> <code><a href="shift_api.html">shift_cancel()</a></code> <code><a href="shift_api.html">shift_run()</a></code> <code><a href="shift_api.html">shift_request()</a></code> <code><a href="shift_api.html">shift_site()</a></code> <code><a href="shift_api.html">shift_cmip6()</a></code> <code><a href="shift_api.html">shift_control()</a></code> <code><a href="shift_api.html">shift_epw_future()</a></code> <code><a href="shift_api.html">shift_reference()</a></code> </p>
         </td>
-        <td><p>Read a persisted future-weather batch</p></td>
+        <td><p>Store-native shift workflow API</p></td>
       </tr><tr><td>
           <p><code><a href="shift_history.html">shift_history()</a></code> </p>
         </td>
         <td><p>List saved workflow runs and batches</p></td>
-      </tr></tbody><tbody><tr><th colspan="2">
-          <h2 id="shift-inspection-and-diagnostics">Shift inspection and diagnostics <a href="#shift-inspection-and-diagnostics" class="anchor" aria-hidden="true"></a></h2>
-          <p class="section-desc"></p><p>Inspect stage status, cases, files, outputs, extracted data, and diagnostics.</p>
-        </th>
-      </tr></tbody><tbody><tr><td>
-          <p><code><a href="shift_api.html">shift_collect()</a></code> <code><a href="shift_api.html">shift_download()</a></code> <code><a href="shift_api.html">shift_extract()</a></code> <code><a href="shift_api.html">shift_morph()</a></code> <code><a href="shift_api.html">shift_epw_write()</a></code> <code><a href="shift_api.html">shift_check()</a></code> <code><a href="shift_api.html">shift_ui()</a></code> <code><a href="shift_api.html">shift_explain()</a></code> <code><a href="shift_api.html">shift_cases()</a></code> <code><a href="shift_api.html">shift_missing()</a></code> <code><a href="shift_api.html">shift_run_get()</a></code> <code><a href="shift_api.html">shift_logs()</a></code> <code><a href="shift_api.html">shift_files()</a></code> <code><a href="shift_api.html">shift_data()</a></code> <code><a href="shift_api.html">shift_diagnostics()</a></code> <code><a href="shift_api.html">shift_coverage()</a></code> <code><a href="shift_api.html">shift_outputs()</a></code> <code><a href="shift_api.html">shift_status()</a></code> <code><a href="shift_api.html">shift_resume()</a></code> <code><a href="shift_api.html">shift_watch()</a></code> <code><a href="shift_api.html">shift_cancel()</a></code> <code><a href="shift_api.html">shift_run()</a></code> <code><a href="shift_api.html">shift_datasets()</a></code> <code><a href="shift_api.html">shift_request()</a></code> <code><a href="shift_api.html">shift_site()</a></code> <code><a href="shift_api.html">shift_cmip6()</a></code> <code><a href="shift_api.html">shift_control()</a></code> <code><a href="shift_api.html">shift_epw_future()</a></code> <code><a href="shift_api.html">shift_reference_from_plan()</a></code> <code><a href="shift_api.html">historical_reference()</a></code> </p>
-        </td>
-        <td><p>Store-native shift workflow API</p></td>
       </tr><tr><td>
           <p><code><a href="shift_summary.html">shift_summary()</a></code> </p>
         </td>
         <td><p>Summarize future-weather outputs for comparison</p></td>
-      </tr><tr><td>
-          <p><code><a href="shift_selection.html">shift_selection()</a></code> </p>
-        </td>
-        <td><p>Inspect Recorded Climate Input Selection</p></td>
       </tr></tbody><tbody><tr><th colspan="2">
-          <h2 id="command-line-and-package-options">Command line and package options <a href="#command-line-and-package-options" class="anchor" aria-hidden="true"></a></h2>
-          <p class="section-desc"></p>
+          <h2 id="low-level-esgf-queries-dictionaries-and-stores">Low-level ESGF queries, dictionaries, and stores <a href="#low-level-esgf-queries-dictionaries-and-stores" class="anchor" aria-hidden="true"></a></h2>
+          <p class="section-desc"></p><p>Work directly with local DuckDB stores, ESGF search queries, controlled vocabularies, and data-node status.</p>
+        </th>
+      </tr></tbody><tbody><tr><td>
+          <p><code><a href="EsgStore.html">esg_store()</a></code> </p>
+        </td>
+        <td><p>Local ESGF Store</p></td>
+      </tr><tr><td>
+          <p><code><a href="esg_store_dir.html">esg_store_dir()</a></code> </p>
+        </td>
+        <td><p>Get the epwshiftr store directory</p></td>
+      </tr><tr><td>
+          <p><code><a href="esg_store_reset.html">esg_store_reset()</a></code> </p>
+        </td>
+        <td><p>Recreate an epwshiftr store</p></td>
+      </tr><tr><td>
+          <p><code><a href="EsgQuery.html">esg_query()</a></code> </p>
+        </td>
+        <td><p>Query CMIP6 data using ESGF search RESTful API</p></td>
+      </tr><tr><td>
+          <p><code><a href="sub-.EsgResult.html">`[`(<i>&lt;EsgResult&gt;</i>)</a></code> </p>
+        </td>
+        <td><p>Subset an ESGF query result</p></td>
+      </tr><tr><td>
+          <p><code><a href="EsgDict.html">esg_dict()</a></code> </p>
+        </td>
+        <td><p>ESG Project Dictionary</p></td>
+      </tr><tr><td>
+          <p><code><a href="esg_dict_option.html">esg_dict_option()</a></code> </p>
+        </td>
+        <td><p>Discover Valid ESG Dictionary Options</p></td>
+      </tr><tr><td>
+          <p><code><a href="esg_dict_check.html">esg_dict_check()</a></code> </p>
+        </td>
+        <td><p>Check ESG Dictionary Parameter Values</p></td>
+      </tr><tr><td>
+          <p><code><a href="esg_node_status.html">esg_node_status()</a></code> </p>
+        </td>
+        <td><p>Get status of ESGF data nodes</p></td>
+      </tr></tbody><tbody><tr><th colspan="2">
+          <h2 id="command-line-and-package">Command line and package <a href="#command-line-and-package" class="anchor" aria-hidden="true"></a></h2>
+          <p class="section-desc"></p><p>Run and install the epwshiftr command-line interface and view package-level options.</p>
         </th>
       </tr></tbody><tbody><tr><td>
           <p><code><a href="epwshiftr_cli.html">epwshiftr_cli()</a></code> </p>
         </td>
         <td><p>Run the epwshiftr command line interface</p></td>
       </tr><tr><td>
-          <p><code><a href="install_cli.html">install_cli()</a></code> </p>
+          <p><code><a href="epwshiftr_cli_install.html">epwshiftr_cli_install()</a></code> </p>
         </td>
         <td><p>Install the epwshiftr command launcher</p></td>
       </tr><tr><td>
-          <p><code><a href="uninstall_cli.html">uninstall_cli()</a></code> </p>
+          <p><code><a href="epwshiftr_cli_uninstall.html">epwshiftr_cli_uninstall()</a></code> </p>
         </td>
         <td><p>Uninstall the epwshiftr command launcher</p></td>
       </tr><tr><td>
           <p><code><a href="epwshiftr-package.html">epwshiftr</a></code> <code><a href="epwshiftr-package.html">epwshiftr-package</a></code> </p>
         </td>
         <td><p>epwshiftr: Create future EnergyPlus Weather files using CMIP6 data</p></td>
-      </tr><tr><td>
-          <p><code><a href="store_dir.html">store_dir()</a></code> </p>
-        </td>
-        <td><p>Get the epwshiftr store directory</p></td>
       </tr></tbody></table></div>
 
   <div class="col-md-3 hidden-xs hidden-sm" id="pkgdown-sidebar">

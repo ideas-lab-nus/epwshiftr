@@ -108,7 +108,7 @@ bounds. Use <code><a href="read_subset.html">read_subset()</a></code> to inspect
 
     <div id="ref-usage">
     <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">subset_status</span><span class="op">(</span></span>
-<span>  <span class="va">dest</span>,</span>
+<span>  <span class="va">store</span>,</span>
 <span>  view <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"summary"</span>, <span class="st">"blocks"</span>, <span class="st">"attempts"</span>, <span class="st">"nodes"</span>, <span class="st">"links"</span>, <span class="st">"candidates"</span>, <span class="st">"coverage"</span>,</span>
 <span>    <span class="st">"timing"</span><span class="op">)</span>,</span>
 <span>  source_key <span class="op">=</span> <span class="cn">NULL</span></span>
@@ -119,8 +119,8 @@ bounds. Use <code><a href="read_subset.html">read_subset()</a></code> to inspect
     <h2>Arguments</h2>
 
 
-<dl><dt id="arg-dest">dest<a class="anchor" aria-label="anchor" href="#arg-dest"></a></dt>
-<dd><p>Acquisition directory returned by <code>fetch_subset()</code>.</p></dd>
+<dl><dt id="arg-store">store<a class="anchor" aria-label="anchor" href="#arg-store"></a></dt>
+<dd><p>Acquisition store directory or <code>EsgStore</code> object.</p></dd>
 
 
 <dt id="arg-view">view<a class="anchor" aria-label="anchor" href="#arg-view"></a></dt>

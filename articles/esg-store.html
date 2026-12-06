@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.12.1/css/v4-shims.min.css" integrity="sha256-wZjR52fzng1pJHwx4aV2AO3yyTOXrcDW7jBpJtTwVxw=" crossorigin="anonymous">
 <!-- clipboard.js --><script src="https://cdnjs.cloudflare.com/ajax/libs/clipboard.js/2.0.6/clipboard.min.js" integrity="sha256-inc5kl9MA1hkeYUt+EC3BhlIgyp/2jDIyBLS6k3UxPI=" crossorigin="anonymous"></script><!-- headroom.js --><script src="https://cdnjs.cloudflare.com/ajax/libs/headroom/0.11.0/headroom.min.js" integrity="sha256-AsUX4SJE1+yuDu5+mAVzJbuYNPHj/WroHuZ8Ir/CkE0=" crossorigin="anonymous"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/headroom/0.11.0/jQuery.headroom.min.js" integrity="sha256-ZX/yNShbjqsohH1k95liqY9Gd8uOiE1S4vZc+9KQ1K4=" crossorigin="anonymous"></script><!-- pkgdown --><link href="../pkgdown.css" rel="stylesheet">
 <script src="../pkgdown.js"></script><meta property="og:title" content="Manage ESG Stores">
-<meta property="og:description" content="Use EsgStore to keep live query snapshots, file catalogs, download plans, extraction plans, artifacts, and generated outputs connected.">
+<meta property="og:description" content="Use esg_store() to keep live query snapshots, file catalogs, download plans, extraction plans, artifacts, and generated outputs connected.">
 <meta property="og:image" content="https://ideas-lab-nus.github.io/epwshiftr/logo.svg">
 <!-- mathjax --><script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/MathJax.js" integrity="sha256-nvJJv9wWKEm88qvoQl9ekL2J+k/RWIsaSScxxlsrv8k=" crossorigin="anonymous"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/config/TeX-AMS-MML_HTMLorMML.js" integrity="sha256-84DKXVJXs0/F8OTMzX4UR909+jtl4G7SPypPavF+GfA=" crossorigin="anonymous"></script><!--[if lt IE 9]>
 <script src="https://oss.maxcdn.com/html5shiv/3.7.3/html5shiv.min.js"></script>
@@ -154,7 +154,7 @@ Jia</h4>
 <span>    <span class="op">}</span></span>
 <span>    <span class="fu">utils</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">head</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">n</span><span class="op">)</span></span>
 <span><span class="op">}</span></span></code></pre></div>
-<p><code>EsgStore</code> is the durable workspace behind the <a href="future-epw-workflow.html">future EPW workflow</a>. The high-level
+<p><code><a href="../reference/EsgStore.html">esg_store()</a></code> opens the durable workspace behind the <a href="future-epw-workflow.html">future EPW workflow</a>. The high-level
 <code>shift_*()</code> functions carry store paths and manifest IDs for
 ordinary workflows, but the lower-level store API is useful when you
 need to inspect, update, maintain, or repair a project.</p>
@@ -176,7 +176,7 @@ temporary path and removes it before each render so the live output is
 reproducible.</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">store_path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">workflow_root</span>, <span class="st">"store"</span><span class="op">)</span></span>
-<span><span class="va">store</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgStore.html">EsgStore</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span><span class="va">store_path</span><span class="op">)</span></span>
+<span><span class="va">store</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgStore.html">esg_store</a></span><span class="op">(</span><span class="va">store_path</span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">store</span><span class="op">$</span><span class="va">path</span></span>
 <span><span class="co">#&gt; [1] "/private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/Rtmpj4lrX1/epwshiftr-esg-store/store"</span></span>
@@ -187,7 +187,7 @@ reproducible.</p>
 <span><span class="co">#&gt;  [4] "logs"                "manifest.duckdb"     "manifest.duckdb.wal"</span></span>
 <span><span class="co">#&gt;  [7] "outputs"             "queries"             "sources"</span></span>
 <span><span class="co">#&gt; [10] "tmp"</span></span></code></pre></div>
-<p><code>EsgStore$new()</code> creates these directories:</p>
+<p><code><a href="../reference/EsgStore.html">esg_store()</a></code> creates these directories:</p>
 <ul>
 <li>
 <code>queries/</code>: serialized query and result snapshots.</li>
@@ -500,7 +500,7 @@ back into <code>esg_file</code>, <code>file_catalog</code>, and
 <code>artifact</code>.</p>
 <div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">downloader</span> <span class="op">&lt;-</span> <span class="va">store</span><span class="op">$</span><span class="fu">downloader</span><span class="op">(</span></span>
-<span>    n_workers <span class="op">=</span> <span class="fl">2L</span>,</span>
+<span>    workers <span class="op">=</span> <span class="fl">2L</span>,</span>
 <span>    retries <span class="op">=</span> <span class="fl">1L</span>,</span>
 <span>    timeout <span class="op">=</span> <span class="fl">120L</span>,</span>
 <span>    resource_policy <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>min_free_space <span class="op">=</span> <span class="fl">0</span><span class="op">)</span></span>
@@ -573,13 +573,13 @@ may fall back to local or HTTP downloads when needed. This whole-file
 fallback belongs to Store extraction; native subset acquisition remains
 OPeNDAP-only and retains its requested native grid neighbourhood and
 time coordinates.</p>
-<p>Ordinary extraction and extraction through <code><a href="../reference/source_pool.html">source_pool()</a></code>
-use the same source ownership and recovery rules. Known model,
-experiment, member, table, variable, grid, and version fields must
-agree. Without a supported publisher checksum, a saved source keeps its
-catalogue record and complete HTTP endpoint. Matching same-version
-publisher content evidence can establish an eligible replica at another
-endpoint; filenames or tracking IDs alone cannot. See <a href="downloader.html#recover-interrupted-transfers">Downloader
+<p>Ordinary extraction and pooled multi-site extraction use the same
+source ownership and recovery rules. Known model, experiment, member,
+table, variable, grid, and version fields must agree. Without a
+supported publisher checksum, a saved source keeps its catalogue record
+and complete HTTP endpoint. Matching same-version publisher content
+evidence can establish an eligible replica at another endpoint;
+filenames or tracking IDs alone cannot. See <a href="downloader.html#recover-interrupted-transfers">Downloader
 recovery</a> for byte continuation and actual-GET evidence.</p>
 <p><code>resume = TRUE</code> reuses complete extraction outputs after
 checking their saved source lineage and local integrity. It does not
@@ -668,17 +668,17 @@ many broken local-path or artifact-record problems.</p>
 versions. If a package update rejects an older manifest, recreate the
 default store with:</p>
 <div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/store_reset.html">store_reset</a></span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
+<code class="sourceCode R"><span><span class="fu"><a href="../reference/esg_store_reset.html">esg_store_reset</a></span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
 <p>The previous store is moved to a timestamped sibling, so its queries,
 downloads, extracts, generated EPWs, and run history remain available
 for manual recovery. Permanent removal requires both safeguards
 explicitly:</p>
 <div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/store_reset.html">store_reset</a></span><span class="op">(</span>backup <span class="op">=</span> <span class="cn">FALSE</span>, force <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div>
-<p>Close open <code>EsgStore</code> objects and stop active jobs before
-resetting. To retain the old store in place, pass a new directory
-through the <code>store</code> argument or change
-<code>epwshiftr.dir_store</code> instead.</p>
+<code class="sourceCode R"><span><span class="fu"><a href="../reference/esg_store_reset.html">esg_store_reset</a></span><span class="op">(</span>backup <span class="op">=</span> <span class="cn">FALSE</span>, force <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div>
+<p>Close open store handles and stop active jobs before resetting. To
+retain the old store in place, pass a new directory through the
+<code>store</code> argument or change <code>epwshiftr.dir_store</code>
+instead.</p>
 </div>
 </div>
 <div class="section level2">
@@ -687,16 +687,17 @@ through the <code>store</code> argument or change
 <ul>
 <li>Use <code>shift_*()</code> for the normal end-to-end future EPW
 workflow.</li>
-<li>Use <code>EsgQuery</code> when you need to understand live
+<li>Use <code><a href="../reference/EsgQuery.html">esg_query()</a></code> when you need to understand live
 Dataset/File/Aggregation results before they enter a store.</li>
-<li>Use <code>EsgStore</code> when you need durable state, query
+<li>Use <code><a href="../reference/EsgStore.html">esg_store()</a></code> when you need durable state, query
 tracking, file catalog inspection, extraction planning, artifact
 validation, or maintenance.</li>
-<li>Use <code>Downloader</code> when you need transfer execution
+<li>Use <code>store$downloader()</code> when you need transfer execution
 details: sessions, tasks, retries, background jobs, daemon mode, and
 node history.</li>
-<li>Use <code>EpwMorpher</code> when you need lower-level control over
-climate summaries, morphing factors, diagnostics, and EPW writing.</li>
+<li>Use <code><a href="../reference/shift_api.html">shift_morph()</a></code> and <code><a href="../reference/shift_api.html">shift_write()</a></code> when
+you need stage-by-stage control over transformations, diagnostics, and
+EPW writing.</li>
 </ul>
 </div>
   </div>

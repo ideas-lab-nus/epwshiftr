@@ -97,7 +97,7 @@ weather transformations and executed by EpwMorpher."><meta property="og:image" c
 
     <div class="ref-description">
     <p><code>EpwMorphBackend</code> defines a low-level execution backend used by registered
-weather transformations and executed by <a href="EpwMorpher.html">EpwMorpher</a>.</p>
+weather transformations and executed by <code>EpwMorpher</code>.</p>
     </div>
 
 
@@ -138,6 +138,7 @@ requiring one.</p></dd>
 <li><p><a href="#method-EpwMorphBackend-validate_methods"><code>EpwMorphBackend$validate_methods()</code></a></p></li>
 <li><p><a href="#method-EpwMorphBackend-rules_with_methods"><code>EpwMorphBackend$rules_with_methods()</code></a></p></li>
 <li><p><a href="#method-EpwMorphBackend-run"><code>EpwMorphBackend$run()</code></a></p></li>
+<li><p><a href="#method-EpwMorphBackend-print"><code>EpwMorphBackend$print()</code></a></p></li>
 <li><p><a href="#method-EpwMorphBackend-clone"><code>EpwMorphBackend$clone()</code></a></p></li>
 </ul></div><p></p><hr><a id="method-EpwMorphBackend-initialize"></a><div class="section">
 <h3 id="epwmorphbackend-new-"><code>EpwMorphBackend$new()</code><a class="anchor" aria-label="anchor" href="#epwmorphbackend-new-"></a></h3>
@@ -288,10 +289,22 @@ returning an <code>epw_morph_result</code>. Exactly one of <code>pipeline</code>
 
 </div>
 
+<p></p><hr><a id="method-EpwMorphBackend-print"></a><div class="section">
+<h3 id="epwmorphbackend-print-"><code>EpwMorphBackend$print()</code><a class="anchor" aria-label="anchor" href="#epwmorphbackend-print-"></a></h3>
+<p>Print a concise summary of this backend.</p><div class="section">
+<h4 id="usage-9">Usage<a class="anchor" aria-label="anchor" href="#usage-9"></a></h4>
+<p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EpwMorphBackend</span><span class="op">$</span><span class="fu">print</span><span class="op">(</span><span class="op">)</span></span></code></pre></div><p></p></div>
+</div><p></p><div class="section">
+<h4 id="returns">Returns<a class="anchor" aria-label="anchor" href="#returns"></a></h4>
+<p>The <code>EpwMorphBackend</code> object itself, invisibly.</p>
+</div>
+
+</div>
+
 <p></p><hr><a id="method-EpwMorphBackend-clone"></a><div class="section">
 <h3 id="epwmorphbackend-clone-"><code>EpwMorphBackend$clone()</code><a class="anchor" aria-label="anchor" href="#epwmorphbackend-clone-"></a></h3>
 <p>The objects of this class are cloneable with this method.</p><div class="section">
-<h4 id="usage-9">Usage<a class="anchor" aria-label="anchor" href="#usage-9"></a></h4>
+<h4 id="usage-10">Usage<a class="anchor" aria-label="anchor" href="#usage-10"></a></h4>
 <p></p><div class="r"><div class="sourceCode"><pre><code><span><span class="va">EpwMorphBackend</span><span class="op">$</span><span class="fu">clone</span><span class="op">(</span>deep <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div><p></p><div class="section">
 <h4 id="arguments-4">Arguments<a class="anchor" aria-label="anchor" href="#arguments-4"></a></h4>

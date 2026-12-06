@@ -109,7 +109,8 @@ Repeating the import reuses identical files and rows.</p>
 <span>  <span class="va">from</span>,</span>
 <span>  <span class="va">dest</span>,</span>
 <span>  <span class="va">source_keys</span>,</span>
-<span>  artifact_root <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">from</span>, <span class="st">"subsets"</span><span class="op">)</span></span>
+<span>  artifact_root <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/class.html" class="external-link">inherits</a></span><span class="op">(</span><span class="va">from</span>, <span class="st">"EsgStore"</span><span class="op">)</span><span class="op">)</span> <span class="va">from</span><span class="op">$</span><span class="va">path</span> <span class="kw">else</span> <span class="va">from</span>,</span>
+<span>    <span class="st">"subsets"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 

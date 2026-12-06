@@ -134,8 +134,8 @@ Jia</h4>
   =====================================================================
 -->
 <p>epwshiftr’s recommended workflow is now <a href="future-epw-workflow.html">Create Future EPW Files</a>, built
-around <code>shift_*()</code>, <code>EsgStore</code>,
-<code>Downloader</code>, and <code>EpwMorpher</code>.</p>
+around <code>shift_*()</code>, <code><a href="../reference/EsgStore.html">esg_store()</a></code>, and
+<code><a href="../reference/EsgQuery.html">esg_query()</a></code>.</p>
 <p>This guide covers migration from the published <strong>CRAN
 v0.1.4</strong> API, which is preserved on the <code>legacy</code>
 branch. Those functions and their profile switches are no longer
@@ -176,35 +176,83 @@ scenarios.</td>
 <td>Generate annual ERA5 EPWs from local or downloaded data.</td>
 </tr>
 <tr class="odd">
-<td><code>shift_epw()</code></td>
-<td><code><a href="../reference/shift_api.html">shift_epw_write()</a></code></td>
-<td>Write transformed weather to EPWs in the store.</td>
+<td>
+<code>shift_epw()</code> / <code>shift_epw_write()</code> /
+<code>shift_export_epw()</code> / <code>shift_epw_export()</code>
+</td>
+<td><code><a href="../reference/shift_api.html">shift_write()</a></code></td>
+<td>Write or export workflow EPWs from <code>ShiftOutputs</code>,
+<code>ShiftMorphed</code>, or <code>ShiftRun</code>.</td>
 </tr>
 <tr class="even">
 <td>
-<code>shift_export_epw()</code> /
-<code>shift_epw_export()</code>
+<code>historical_reference()</code> /
+<code>shift_reference_from_plan()</code> /
+<code>shift_reference_plan()</code>
 </td>
-<td><code>shift_epw_write(..., dir = ...)</code></td>
-<td>Export workflow EPWs from <code>ShiftOutputs</code>,
-<code>ShiftMorphed</code>, or <code>ShiftRun</code>.</td>
+<td><code><a href="../reference/shift_api.html">shift_reference()</a></code></td>
+<td>Configure automatic historical or plan-backed references.</td>
 </tr>
 <tr class="odd">
-<td><code>shift_reanalysis_data()</code></td>
-<td><code><a href="../reference/shift_data_reanalysis.html">shift_data_reanalysis()</a></code></td>
-<td>Acquire and persist independent hourly ERA5 data.</td>
+<td>
+<code>shift_run_get()</code> / <code>shift_batch_get()</code>
+</td>
+<td><code><a href="../reference/shift_api.html">shift_get()</a></code></td>
+<td>Reopen a persisted <code>ShiftRun</code> or <code>ShiftBatch</code>
+by ID.</td>
 </tr>
 <tr class="even">
-<td><code>shift_reference_plan()</code></td>
-<td><code><a href="../reference/shift_api.html">shift_reference_from_plan()</a></code></td>
-<td>Configure a reference using existing extraction plan IDs.</td>
+<td>
+<code>shift_diagnostics()</code>, <code>shift_cases()</code>,
+<code>shift_missing()</code>, <code>shift_coverage()</code>,
+<code>shift_selection()</code>, <code>shift_explain()</code>,
+<code>shift_logs()</code>, <code>shift_files()</code>
+</td>
+<td><code>shift_inspect(..., what = ...)</code></td>
+<td>Inspect diagnostics, cases, coverage, plans, logs, or file
+manifests.</td>
+</tr>
+<tr class="odd">
+<td>
+<code>EsgStore$new()</code>, <code>store_dir()</code>,
+<code>store_reset()</code>
+</td>
+<td>
+<code><a href="../reference/EsgStore.html">esg_store()</a></code>, <code><a href="../reference/esg_store_dir.html">esg_store_dir()</a></code>,
+<code><a href="../reference/esg_store_reset.html">esg_store_reset()</a></code>
+</td>
+<td>Open, locate, and reset local DuckDB stores.</td>
+</tr>
+<tr class="even">
+<td>
+<code>EsgQuery$new()</code>, <code>esgdict()</code>,
+<code>esgdict_option()</code>, <code>esgdict_check()</code>,
+<code>data_node_status()</code>
+</td>
+<td>
+<code><a href="../reference/EsgQuery.html">esg_query()</a></code>, <code><a href="../reference/EsgDict.html">esg_dict()</a></code>,
+<code><a href="../reference/esg_dict_option.html">esg_dict_option()</a></code>, <code><a href="../reference/esg_dict_check.html">esg_dict_check()</a></code>,
+<code><a href="../reference/esg_node_status.html">esg_node_status()</a></code>
+</td>
+<td>Build ESGF queries, validate controlled vocabularies, and check data
+nodes.</td>
+</tr>
+<tr class="odd">
+<td>
+<code>install_cli()</code>, <code>uninstall_cli()</code>
+</td>
+<td>
+<code><a href="../reference/epwshiftr_cli_install.html">epwshiftr_cli_install()</a></code>,
+<code><a href="../reference/epwshiftr_cli_uninstall.html">epwshiftr_cli_uninstall()</a></code>
+</td>
+<td>Install or remove the <code>epwshiftr</code> command-line
+executable.</td>
 </tr>
 </tbody>
 </table>
-<p>Use <code><a href="../reference/shift_api.html">historical_reference()</a></code> and
-<code><a href="../reference/shift_api.html">shift_reference_from_plan()</a></code> to configure references; EPW
-entry points execute generation or delivery. The CLI command names and
-persisted workflow stage names are unchanged.</p>
+<p>Use <code><a href="../reference/shift_api.html">shift_reference()</a></code> to configure model or plan-backed
+references; EPW entry points execute generation or delivery. The CLI
+command names and persisted workflow stage names are unchanged.</p>
 </div>
 <div class="section level2">
 <h2 id="concept-map">Concept Map<a class="anchor" aria-label="anchor" href="#concept-map"></a>
@@ -224,8 +272,7 @@ persisted workflow stage names are unchanged.</p>
 <tr class="odd">
 <td><code>init_cmip6_index()</code></td>
 <td>
-<code><a href="../reference/shift_api.html">shift_request()</a></code> plus <code><a href="../reference/shift_api.html">shift_datasets()</a></code> /
-<code><a href="../reference/shift_api.html">shift_collect()</a></code>
+<code><a href="../reference/shift_api.html">shift_request()</a></code> plus <code><a href="../reference/shift_api.html">shift_collect()</a></code>
 </td>
 <td>Search and file metadata are now query snapshots and result objects
 instead of one monolithic local index.</td>
@@ -233,8 +280,8 @@ instead of one monolithic local index.</td>
 <tr class="even">
 <td><code>summary_database()</code></td>
 <td>
-<code>EsgStore</code> file catalog and
-<code>storage_report()</code>
+<code><a href="../reference/EsgStore.html">esg_store()</a></code> file catalog and
+<code>store$storage_report()</code>
 </td>
 <td>File identity, local paths, checksums, and artifacts live in a
 durable manifest.</td>
@@ -242,8 +289,7 @@ durable manifest.</td>
 <tr class="odd">
 <td><code>match_coord()</code></td>
 <td>
-<code><a href="../reference/shift_api.html">shift_site()</a></code> and
-<code>EsgStore$plan_region()</code>
+<code><a href="../reference/shift_api.html">shift_site()</a></code> and <code>store$plan_region()</code>
 </td>
 <td>Site metadata and extraction plans are explicit workflow
 objects.</td>
@@ -251,25 +297,20 @@ objects.</td>
 <tr class="even">
 <td><code>extract_data()</code></td>
 <td>
-<code><a href="../reference/shift_api.html">shift_extract()</a></code> or <code>EsgStore$extract()</code>
+<code><a href="../reference/shift_api.html">shift_extract()</a></code> or <code>store$extract()</code>
 </td>
 <td>Extraction writes partitioned Parquet artifacts and records
 coverage.</td>
 </tr>
 <tr class="odd">
 <td><code>morphing_epw()</code></td>
-<td>
-<code><a href="../reference/shift_api.html">shift_morph()</a></code> or <code>EpwMorpher$run()</code>
-</td>
+<td><code><a href="../reference/shift_api.html">shift_morph()</a></code></td>
 <td>Morphing factors and diagnostics are store-native and
 resumable.</td>
 </tr>
 <tr class="even">
 <td><code>future_epw()</code></td>
-<td>
-<code><a href="../reference/shift_api.html">shift_epw_write()</a></code> or
-<code>EpwMorpher$write_epw()</code>
-</td>
+<td><code><a href="../reference/shift_api.html">shift_write()</a></code></td>
 <td>EPW outputs are registered with case metadata and artifact
 provenance.</td>
 </tr>
@@ -309,14 +350,14 @@ small stage objects between steps.</p>
 <span></span>
 <span><span class="va">request</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_request</a></span><span class="op">(</span></span>
 <span>    project <span class="op">=</span> <span class="st">"CMIP6"</span>,</span>
+<span>    model <span class="op">=</span> <span class="st">"MPI-ESM1-2-LR"</span>,</span>
+<span>    scenarios <span class="op">=</span> <span class="st">"ssp585"</span>,</span>
+<span>    member <span class="op">=</span> <span class="st">"r1i1p1f1"</span>,</span>
+<span>    frequency <span class="op">=</span> <span class="st">"mon"</span>,</span>
+<span>    variables <span class="op">=</span> <span class="va">variables</span>,</span>
 <span>    time <span class="op">=</span> <span class="fl">2060L</span>,</span>
 <span>    filters <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
 <span>        activity_id <span class="op">=</span> <span class="st">"ScenarioMIP"</span>,</span>
-<span>        source_id <span class="op">=</span> <span class="st">"MPI-ESM1-2-LR"</span>,</span>
-<span>        experiment_id <span class="op">=</span> <span class="st">"ssp585"</span>,</span>
-<span>        variant_label <span class="op">=</span> <span class="st">"r1i1p1f1"</span>,</span>
-<span>        frequency <span class="op">=</span> <span class="st">"mon"</span>,</span>
-<span>        variable_id <span class="op">=</span> <span class="va">variables</span>,</span>
 <span>        data_node <span class="op">=</span> <span class="st">"esgf.ceda.ac.uk"</span>,</span>
 <span>        table_id <span class="op">=</span> <span class="st">"Amon"</span></span>
 <span>    <span class="op">)</span>,</span>
@@ -325,16 +366,18 @@ small stage objects between steps.</p>
 <span></span>
 <span><span class="va">epws</span> <span class="op">&lt;-</span> <span class="va">request</span> <span class="op">|&gt;</span></span>
 <span>    <span class="fu"><a href="../reference/shift_api.html">shift_collect</a></span><span class="op">(</span>store <span class="op">=</span> <span class="st">"~/cmip6-singapore-store"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>    <span class="fu"><a href="../reference/shift_api.html">shift_extract</a></span><span class="op">(</span>site <span class="op">=</span> <span class="va">site</span>, periods <span class="op">=</span> <span class="fu"><a href="../reference/epw_morph_periods.html">epw_morph_periods</a></span><span class="op">(</span>`2060s` <span class="op">=</span> <span class="fl">2060L</span><span class="op">)</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>    <span class="fu"><a href="../reference/shift_api.html">shift_extract</a></span><span class="op">(</span>sites <span class="op">=</span> <span class="va">site</span>, periods <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>`2060s` <span class="op">=</span> <span class="fl">2060L</span><span class="op">)</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>    <span class="fu"><a href="../reference/shift_api.html">shift_morph</a></span><span class="op">(</span></span>
 <span>        baseline <span class="op">=</span> <span class="va">site</span>,</span>
 <span>        transform <span class="op">=</span> <span class="va">transform</span>,</span>
 <span>        strict <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span>    <span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>    <span class="fu"><a href="../reference/shift_api.html">shift_epw_write</a></span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
-<p>Use <code><a href="../reference/shift_api.html">shift_status()</a></code>, <code><a href="../reference/shift_api.html">shift_diagnostics()</a></code>,
-<code><a href="../reference/shift_api.html">shift_coverage()</a></code>, <code><a href="../reference/shift_api.html">shift_outputs()</a></code>, and
-<code><a href="../reference/shift_api.html">shift_data()</a></code> to inspect stage state.</p>
+<span>    <span class="fu"><a href="../reference/shift_api.html">shift_write</a></span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
+<p>Use <code><a href="../reference/shift_api.html">shift_status()</a></code>,
+<code>shift_inspect(epws, "diagnostics")</code>,
+<code>shift_inspect(epws, "coverage")</code>,
+<code><a href="../reference/shift_api.html">shift_outputs()</a></code>, and <code><a href="../reference/shift_api.html">shift_data()</a></code> to inspect
+stage state.</p>
 <div class="section level3">
 <h3 id="select-a-current-canonical-method">Select a Current Canonical Method<a class="anchor" aria-label="anchor" href="#select-a-current-canonical-method"></a>
 </h3>
@@ -351,7 +394,7 @@ belongs to this run and is not stored inside the reusable transform:</p>
 <span>    <span class="op">)</span>,</span>
 <span>    periods <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>`2060s` <span class="op">=</span> <span class="fl">2060L</span><span class="op">)</span>,</span>
 <span>    transform <span class="op">=</span> <span class="fu"><a href="../reference/monthly_transform.html">monthly_transform</a></span><span class="op">(</span><span class="st">"original_morphing"</span><span class="op">)</span>,</span>
-<span>    reference <span class="op">=</span> <span class="fu"><a href="../reference/shift_api.html">historical_reference</a></span><span class="op">(</span><span class="fl">1995</span><span class="op">:</span><span class="fl">2014</span><span class="op">)</span>,</span>
+<span>    reference <span class="op">=</span> <span class="fu"><a href="../reference/shift_api.html">shift_reference</a></span><span class="op">(</span><span class="fl">1995</span><span class="op">:</span><span class="fl">2014</span><span class="op">)</span>,</span>
 <span>    dir <span class="op">=</span> <span class="st">"outputs/future-epw"</span></span>
 <span><span class="op">)</span></span></code></pre></div>
 <p>Use <code>monthly_transform("epwshiftr")</code> for the package’s
@@ -384,7 +427,7 @@ of recreating the old global index.</p>
 <span><span class="va">files</span> <span class="op">&lt;-</span> <span class="va">datasets</span><span class="op">$</span><span class="fu">collect</span><span class="op">(</span>type <span class="op">=</span> <span class="st">"File"</span>, fields <span class="op">=</span> <span class="st">"*"</span><span class="op">)</span><span class="op">$</span></span>
 <span>    <span class="fu">filter_time</span><span class="op">(</span><span class="st">"2060-01-01"</span>, <span class="st">"2060-12-31"</span>, method <span class="op">=</span> <span class="st">"drs"</span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">store</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgStore.html">EsgStore</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span><span class="st">"~/cmip6-singapore-store"</span><span class="op">)</span></span>
+<span><span class="va">store</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgStore.html">esg_store</a></span><span class="op">(</span><span class="st">"~/cmip6-singapore-store"</span><span class="op">)</span></span>
 <span><span class="va">query_id</span> <span class="op">&lt;-</span> <span class="va">store</span><span class="op">$</span><span class="fu">add_files</span><span class="op">(</span><span class="va">files</span>, label <span class="op">=</span> <span class="st">"singapore-ssp585-2060"</span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">plan</span> <span class="op">&lt;-</span> <span class="va">store</span><span class="op">$</span><span class="fu">plan_region</span><span class="op">(</span></span>
@@ -396,22 +439,14 @@ of recreating the old global index.</p>
 <span>    variable_id <span class="op">=</span> <span class="va">variables</span></span>
 <span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">store</span><span class="op">$</span><span class="fu">extract</span><span class="op">(</span>plan_id <span class="op">=</span> <span class="va">plan</span><span class="op">$</span><span class="va">plan_id</span>, fallback <span class="op">=</span> <span class="st">"auto"</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">morpher</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/epw_morpher.html">epw_morpher</a></span><span class="op">(</span></span>
-<span>    <span class="va">store</span>,</span>
-<span>    epw <span class="op">=</span> <span class="va">epw</span>,</span>
-<span>    site_id <span class="op">=</span> <span class="st">"SIN"</span>,</span>
-<span>    transform <span class="op">=</span> <span class="va">transform</span></span>
-<span><span class="op">)</span></span>
-<span><span class="va">morpher</span><span class="op">$</span><span class="fu">workflow</span><span class="op">(</span></span>
-<span>    plan_id <span class="op">=</span> <span class="va">plan</span><span class="op">$</span><span class="va">plan_id</span>,</span>
-<span>    periods <span class="op">=</span> <span class="fu"><a href="../reference/epw_morph_periods.html">epw_morph_periods</a></span><span class="op">(</span>`2060s` <span class="op">=</span> <span class="fl">2060L</span><span class="op">)</span>,</span>
-<span>    strict <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>    dir <span class="op">=</span> <span class="st">"outputs/future-epw"</span></span>
-<span><span class="op">)</span></span></code></pre></div>
-<p>See <a href="esgf-query-results.html">ESGF query results</a>, <a href="esg-store.html">ESG stores</a>, and <a href="epw-morpher.html">EpwMorpher</a> for the details behind each
-layer.</p>
+<span><span class="va">store</span><span class="op">$</span><span class="fu">extract</span><span class="op">(</span>plan_id <span class="op">=</span> <span class="va">plan</span><span class="op">$</span><span class="va">plan_id</span>, fallback <span class="op">=</span> <span class="st">"auto"</span><span class="op">)</span></span></code></pre></div>
+<p>To run future-weather transformations and write EPW files from
+collected or extracted store data, use <code><a href="../reference/shift_api.html">shift_extract()</a></code>,
+<code><a href="../reference/shift_api.html">shift_morph()</a></code>, and <code><a href="../reference/shift_api.html">shift_write()</a></code> (passing
+<code>shift_reference(plan_id = ..., periods = ...)</code> when reusing
+an existing extraction plan as a reference).</p>
+<p>See <a href="esgf-query-results.html">ESGF query results</a>, <a href="esg-store.html">ESG stores</a>, and <a href="epw-morpher.html">Inspect Future-Weather Transformations</a> for
+the details behind each layer.</p>
 </div>
 <div class="section level2">
 <h2 id="migration-checks">Migration Checks<a class="anchor" aria-label="anchor" href="#migration-checks"></a>

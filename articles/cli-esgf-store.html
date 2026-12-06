@@ -139,27 +139,31 @@ future-weather workflows: checking the local environment, creating and
 tracking queries, previewing updates, running downloads, validating
 local files, extracting site climate data, morphing baseline EPW files,
 and writing future EPW outputs.</p>
-<p>The CLI mirrors the same layers documented in <a href="esgf-query-results.html">ESGF query results</a>, <a href="esg-store.html">ESG stores</a>, <a href="downloader.html">Downloader</a>, <a href="future-epw-workflow.html">Create Future EPW Files</a>, and <a href="esgf-troubleshooting.html">ESGF troubleshooting</a>. Workflow
-state is store backed. Commands exchange persistent
-<code>query_id</code>, <code>plan_id</code>, and <code>morph_id</code>
-values from the <code>EsgStore</code> manifest rather than writing
-separate stage files.</p>
+<p>The CLI mirrors the same layers documented in <a href="esgf-query-results.html">ESGF query results</a>, <a href="esg-store.html">ESG stores</a>, <a href="downloader.html">Run
+Persistent Downloads</a>, <a href="future-epw-workflow.html">Create
+Future EPW Files</a>, and <a href="esgf-troubleshooting.html">ESGF
+troubleshooting</a>. Workflow state is store backed. Commands exchange
+persistent <code>query_id</code>, <code>plan_id</code>, and
+<code>morph_id</code> values from the local store manifest rather than
+writing separate stage files.</p>
 <p>It is not a separate cross-platform binary. The launcher installed by
-<code><a href="../reference/install_cli.html">install_cli()</a></code> calls the current <code>Rscript</code> and
-runs <code>epwshiftr::epwshiftr_cli(exit = TRUE)</code>. This keeps
+<code><a href="../reference/epwshiftr_cli_install.html">epwshiftr_cli_install()</a></code> calls the current
+<code>Rscript</code> and runs
+<code>epwshiftr::epwshiftr_cli(exit = TRUE)</code>. This keeps
 command-line behaviour close to the R package while still giving you a
 convenient <code>epwshiftr</code> command.</p>
 <div class="section level2">
 <h2 id="install-the-launcher">Install the Launcher<a class="anchor" aria-label="anchor" href="#install-the-launcher"></a>
 </h2>
 <p>Install the launcher once from R:</p>
-<div class="sourceCode" id="cb1"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">-e</span> <span class="st">'epwshiftr::install_cli()'</span></span></code></pre></div>
+<div class="sourceCode" id="cb1"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">-e</span> <span class="st">'epwshiftr::epwshiftr_cli_install()'</span></span></code></pre></div>
 <p>On macOS and Linux, the default location is
 <code>~/.local/bin/epwshiftr</code>. On Windows, it is
 <code>%LOCALAPPDATA%/epwshiftr/bin/epwshiftr.cmd</code>.
-<code><a href="../reference/install_cli.html">install_cli()</a></code> does not edit shell profiles or
+<code><a href="../reference/epwshiftr_cli_install.html">epwshiftr_cli_install()</a></code> does not edit shell profiles or
 <code>PATH</code>; if the target directory is not on <code>PATH</code>,
-add it yourself or call the launcher by its full path.</p>
+add it yourself or call the launcher by its full path. Remove it later
+with <code><a href="../reference/epwshiftr_cli_uninstall.html">epwshiftr::epwshiftr_cli_uninstall()</a></code>.</p>
 <p>You can also use the CLI entry point directly without installing a
 launcher:</p>
 <div class="sourceCode" id="cb2"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">-e</span> <span class="st">'epwshiftr::epwshiftr_cli(c("doctor"), exit = TRUE)'</span></span></code></pre></div>
@@ -172,12 +176,13 @@ check an ESGF index node.</p>
 <div class="section level2">
 <h2 id="choose-a-store">Choose a Store<a class="anchor" aria-label="anchor" href="#choose-a-store"></a>
 </h2>
-<p>Most commands operate on an <code>EsgStore</code>. Use
-<code>--store</code> to choose the store for one command:</p>
+<p>Most commands operate on a local store created by
+<code><a href="../reference/EsgStore.html">esg_store()</a></code>. Use <code>--store</code> to choose the store
+for one command:</p>
 <div class="sourceCode" id="cb4"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query list</span></code></pre></div>
 <p>When <code>--store</code> is omitted, the CLI uses
-<code><a href="../reference/store_dir.html">store_dir()</a></code>, the same default store location used by the R
-API.</p>
+<code><a href="../reference/esg_store_dir.html">esg_store_dir()</a></code>, the same default store location used by
+the R API.</p>
 </div>
 <div class="section level2">
 <h2 id="run-a-future-epw-workflow-from-json">Run a Future EPW Workflow from JSON<a class="anchor" aria-label="anchor" href="#run-a-future-epw-workflow-from-json"></a>
@@ -334,7 +339,7 @@ objects. For example, replace <code>methods</code> with this
 <p>New dry-run receipts persist child plans, so
 <code>resume --batch</code> can start them in a later session without
 repeating discovery. In R, reopen the same receipt with
-<code>shift_batch_get(batch_id, store)</code> and use the ordinary
+<code>shift_get(batch_id, store)</code> and use the ordinary
 <code>shift_*()</code> inspectors. Older receipts containing child runs
 remain readable; older dry-run receipts without saved plans require the
 original configuration to be run again.</p>
@@ -453,9 +458,9 @@ JSON arrays preserve vector settings:</p>
 <div class="section level2">
 <h2 id="search-without-saving">Search Without Saving<a class="anchor" aria-label="anchor" href="#search-without-saving"></a>
 </h2>
-<p><code>query search</code> builds an <code>EsgQuery</code> from
-<code>key=value</code> constraints. The command contacts ESGF unless you
-pass <code>--dry-run</code>.</p>
+<p><code>query search</code> builds an ESGF query
+(<code><a href="../reference/EsgQuery.html">esg_query()</a></code>) from <code>key=value</code> constraints. The
+command contacts ESGF unless you pass <code>--dry-run</code>.</p>
 <div class="sourceCode" id="cb19"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb19-1"><a href="#cb19-1" tabindex="-1"></a><span class="ex">epwshiftr</span> query search <span class="at">--dry-run</span> <span class="dt">\</span></span>
 <span id="cb19-2"><a href="#cb19-2" tabindex="-1"></a>  <span class="at">--index-node</span> https://esgf-data.dkrz.de <span class="dt">\</span></span>
 <span id="cb19-3"><a href="#cb19-3" tabindex="-1"></a>  <span class="at">--type</span> Dataset <span class="dt">\</span></span>
@@ -482,8 +487,8 @@ the CLI. If a display column is an ESGF result field, include it in
 <span id="cb20-6"><a href="#cb20-6" tabindex="-1"></a>  datetime_start=2050-01-01 <span class="dt">\</span></span>
 <span id="cb20-7"><a href="#cb20-7" tabindex="-1"></a>  datetime_stop=2050-12-31</span></code></pre></div>
 <p>Use <code>datetime_start</code> and <code>datetime_stop</code> for
-data coverage constraints. These are mapped to
-<code>EsgQuery$datetime_range()</code>, so they are not plain ESGF
+data coverage constraints. These are mapped to the query’s
+<code>$datetime_range()</code> method, so they are not plain ESGF
 facets. For a target year, set both boundaries:</p>
 <div class="sourceCode" id="cb21"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb21-1"><a href="#cb21-1" tabindex="-1"></a><span class="ex">epwshiftr</span> query search <span class="at">--dry-run</span> <span class="dt">\</span></span>
 <span id="cb21-2"><a href="#cb21-2" tabindex="-1"></a>  project=CMIP6 <span class="dt">\</span></span>

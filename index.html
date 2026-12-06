@@ -167,7 +167,7 @@
 <span>        <span class="fu"><a href="reference/monthly_transform.html">monthly_transform</a></span><span class="op">(</span><span class="st">"original_morphing"</span>, precipitation <span class="op">=</span> <span class="st">"off"</span><span class="op">)</span>,</span>
 <span>        <span class="fu"><a href="reference/monthly_transform.html">monthly_transform</a></span><span class="op">(</span><span class="st">"bws_btws"</span><span class="op">)</span></span>
 <span>    <span class="op">)</span>,</span>
-<span>    reference <span class="op">=</span> <span class="fu"><a href="reference/shift_api.html">historical_reference</a></span><span class="op">(</span><span class="fl">1995</span><span class="op">:</span><span class="fl">2014</span><span class="op">)</span>,</span>
+<span>    reference <span class="op">=</span> <span class="fu"><a href="reference/shift_api.html">shift_reference</a></span><span class="op">(</span><span class="fl">1995</span><span class="op">:</span><span class="fl">2014</span><span class="op">)</span>,</span>
 <span>    dir <span class="op">=</span> <span class="st">"future-epw-batch"</span>,</span>
 <span>    store <span class="op">=</span> <span class="st">"store"</span>,</span>
 <span>    control <span class="op">=</span> <span class="fu"><a href="reference/shift_api.html">shift_control</a></span><span class="op">(</span></span>
@@ -200,7 +200,7 @@
 <span><span class="co">#&gt; 2: SanFrancisco          bws_btws          8760           15.42045</span></span>
 <span><span class="co">#&gt; 3:    Singapore original_morphing          8760           28.28410</span></span>
 <span><span class="co">#&gt; 4:    Singapore          bws_btws          8760           28.28410</span></span>
-<span><span class="fu"><a href="reference/shift_api.html">shift_diagnostics</a></span><span class="op">(</span><span class="va">batch</span><span class="op">)</span><span class="op">[</span>, <span class="va">.N</span>, by <span class="op">=</span> <span class="va">severity</span><span class="op">]</span></span>
+<span><span class="fu"><a href="reference/shift_api.html">shift_inspect</a></span><span class="op">(</span><span class="va">batch</span>, <span class="st">"diagnostics"</span><span class="op">)</span><span class="op">[</span>, <span class="va">.N</span>, by <span class="op">=</span> <span class="va">severity</span><span class="op">]</span></span>
 <span><span class="co">#&gt;    severity     N</span></span>
 <span><span class="co">#&gt;      &lt;char&gt; &lt;int&gt;</span></span>
 <span><span class="co">#&gt; 1:  warning     1</span></span>

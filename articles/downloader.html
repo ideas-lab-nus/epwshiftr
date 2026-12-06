@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.12.1/css/v4-shims.min.css" integrity="sha256-wZjR52fzng1pJHwx4aV2AO3yyTOXrcDW7jBpJtTwVxw=" crossorigin="anonymous">
 <!-- clipboard.js --><script src="https://cdnjs.cloudflare.com/ajax/libs/clipboard.js/2.0.6/clipboard.min.js" integrity="sha256-inc5kl9MA1hkeYUt+EC3BhlIgyp/2jDIyBLS6k3UxPI=" crossorigin="anonymous"></script><!-- headroom.js --><script src="https://cdnjs.cloudflare.com/ajax/libs/headroom/0.11.0/headroom.min.js" integrity="sha256-AsUX4SJE1+yuDu5+mAVzJbuYNPHj/WroHuZ8Ir/CkE0=" crossorigin="anonymous"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/headroom/0.11.0/jQuery.headroom.min.js" integrity="sha256-ZX/yNShbjqsohH1k95liqY9Gd8uOiE1S4vZc+9KQ1K4=" crossorigin="anonymous"></script><!-- pkgdown --><link href="../pkgdown.css" rel="stylesheet">
 <script src="../pkgdown.js"></script><meta property="og:title" content="Run Persistent Downloads">
-<meta property="og:description" content="Use Downloader as a general persistent downloader and as the ESGF transfer engine behind EsgStore.">
+<meta property="og:description" content="Use the store-bound downloader for persistent, resumable downloads with transfer tracking, background jobs, and ESGF download plans.">
 <meta property="og:image" content="https://ideas-lab-nus.github.io/epwshiftr/logo.svg">
 <!-- mathjax --><script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/MathJax.js" integrity="sha256-nvJJv9wWKEm88qvoQl9ekL2J+k/RWIsaSScxxlsrv8k=" crossorigin="anonymous"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/config/TeX-AMS-MML_HTMLorMML.js" integrity="sha256-84DKXVJXs0/F8OTMzX4UR909+jtl4G7SPypPavF+GfA=" crossorigin="anonymous"></script><!--[if lt IE 9]>
 <script src="https://oss.maxcdn.com/html5shiv/3.7.3/html5shiv.min.js"></script>
@@ -154,10 +154,11 @@ Jia</h4>
 <span>    <span class="op">}</span></span>
 <span>    <span class="fu">utils</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">head</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">n</span><span class="op">)</span></span>
 <span><span class="op">}</span></span></code></pre></div>
-<p><code>Downloader</code> is the transfer engine used by
-<code><a href="../reference/shift_api.html">shift_download()</a></code>, <code>EsgStore$download_files()</code>,
-and the command line interface. It is also a general downloader: a plan
-only needs <code>logical_file_id</code>, <code>filename</code>, and
+<p>The downloader returned by <code>esg_store()$downloader()</code> is
+the transfer engine used by <code><a href="../reference/shift_api.html">shift_download()</a></code>,
+<code>store$download_files()</code>, and the command line interface. It
+is also a general persistent downloader: a plan only needs
+<code>logical_file_id</code>, <code>filename</code>, and
 <code>url</code> columns. ESGF-specific columns such as
 <code>file_key</code>, <code>dataset_id</code>, <code>service</code>, or
 <code>data_node</code> enrich the manifest but are not required for
@@ -176,15 +177,13 @@ status, event logs, background jobs, node history, and typed transfer
 configuration.</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">download_root</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">workflow_root</span>, <span class="st">"general-downloads"</span><span class="op">)</span></span>
+<span><span class="va">download_store</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgStore.html">esg_store</a></span><span class="op">(</span><span class="va">download_root</span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">downloader</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/Downloader.html">Downloader</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span></span>
-<span>    dest <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">download_root</span>, <span class="st">"files"</span><span class="op">)</span>,</span>
-<span>    temp <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">download_root</span>, <span class="st">"tmp"</span><span class="op">)</span>,</span>
-<span>    manifest <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">download_root</span>, <span class="st">"manifest.duckdb"</span><span class="op">)</span>,</span>
+<span><span class="va">downloader</span> <span class="op">&lt;-</span> <span class="va">download_store</span><span class="op">$</span><span class="fu">downloader</span><span class="op">(</span></span>
 <span>    retries <span class="op">=</span> <span class="fl">2L</span>,</span>
 <span>    timeout <span class="op">=</span> <span class="fl">120L</span>,</span>
 <span>    connect_timeout <span class="op">=</span> <span class="fl">30L</span>,</span>
-<span>    n_workers <span class="op">=</span> <span class="fl">2L</span>,</span>
+<span>    workers <span class="op">=</span> <span class="fl">2L</span>,</span>
 <span>    resource_policy <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
 <span>        disk_preflight <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>        min_free_space <span class="op">=</span> <span class="fl">0</span></span>
@@ -193,7 +192,7 @@ configuration.</p>
 <span></span>
 <span><span class="va">downloader</span></span>
 <span><span class="va">downloader</span><span class="op">$</span><span class="va">manifest</span></span>
-<span><span class="co">#&gt; [1] "/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T//Rtmpj4lrX1/epwshiftr-downloader/general-downloads/manifest.duckdb"</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] "/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T//Rtmpj4lrX1/epwshiftr-downloader/general-downloads/tmp/downloads/manifest.duckdb"</span></span></code></pre></div>
 <p>The manifest stores configuration, sessions, tasks, candidate URLs,
 transfer events, background jobs, daemon state, control messages, and
 data-node history.</p>
@@ -445,7 +444,7 @@ was selected.</p>
 <span><span class="co">#&gt; 7: 2026-11-25 07:49:11</span></span>
 <span><span class="co">#&gt; 8: 2026-11-25 07:49:11</span></span>
 <span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/list.files.html" class="external-link">list.files</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">download_root</span>, <span class="st">"files"</span><span class="op">)</span>, recursive <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/list.files.html" class="external-link">list.files</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">download_store</span><span class="op">$</span><span class="va">path</span>, <span class="st">"downloads"</span><span class="op">)</span>, recursive <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] "batch/check-r-package-action.yaml"</span></span>
 <span><span class="co">#&gt; [2] "batch/setup-r-action.yml"</span></span>
 <span><span class="co">#&gt; [3] "batch/setup-r-dependencies-action.yaml"</span></span>
@@ -647,7 +646,7 @@ The downloader manifest, temporary files, final files, and logs then
 live under the store, and completed tasks can be synced back into the
 store catalog.</p>
 <div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">store</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/EsgStore.html">EsgStore</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">workflow_root</span>, <span class="st">"store"</span><span class="op">)</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="va">store</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgStore.html">esg_store</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">workflow_root</span>, <span class="st">"store"</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">store_query_id</span> <span class="op">&lt;-</span> <span class="va">store</span><span class="op">$</span><span class="fu">add_query</span><span class="op">(</span></span>
 <span>    <span class="va">dl_query</span>,</span>
 <span>    label <span class="op">=</span> <span class="st">"tas-ssp585-2060-plan"</span>,</span>
@@ -655,7 +654,7 @@ store catalog.</p>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">store_downloader</span> <span class="op">&lt;-</span> <span class="va">store</span><span class="op">$</span><span class="fu">downloader</span><span class="op">(</span></span>
-<span>    n_workers <span class="op">=</span> <span class="fl">2L</span>,</span>
+<span>    workers <span class="op">=</span> <span class="fl">2L</span>,</span>
 <span>    retries <span class="op">=</span> <span class="fl">1L</span>,</span>
 <span>    timeout <span class="op">=</span> <span class="fl">120L</span>,</span>
 <span>    resource_policy <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>min_free_space <span class="op">=</span> <span class="fl">0</span><span class="op">)</span></span>

@@ -215,7 +215,8 @@ complete directory retains its directory evidence.</p>
 <span><span class="op">)</span></span>
 <span><span class="va">result</span><span class="op">$</span><span class="va">directory_complete</span></span>
 <span><span class="va">result</span><span class="op">$</span><span class="va">complete</span></span>
-<span><span class="fu"><a href="../reference/subset_status.html">subset_status</a></span><span class="op">(</span><span class="va">dest</span>, <span class="st">"nodes"</span><span class="op">)</span></span></code></pre></div>
+<span><span class="va">store</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgStore.html">esg_store</a></span><span class="op">(</span><span class="va">dest</span>, create <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+<span><span class="va">store</span><span class="op">$</span><span class="fu">subset_status</span><span class="op">(</span><span class="st">"nodes"</span><span class="op">)</span></span></code></pre></div>
 <p>The package switches to another compatible Replica after a read
 failure and updates node ranking from actual demand reads. It does not
 require a separate speed test of every candidate. A file whose
@@ -294,8 +295,8 @@ a later read failure can retain the exact native denominator and
 four-corner membership. After the acquisition writer closes, inspect
 checked physical coverage:</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">coverage</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/subset_status.html">subset_status</a></span><span class="op">(</span><span class="va">dest</span>, <span class="st">"coverage"</span><span class="op">)</span></span>
-<span><span class="va">timing</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/subset_status.html">subset_status</a></span><span class="op">(</span><span class="va">dest</span>, <span class="st">"timing"</span>, source_key <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/unique.html" class="external-link">unique</a></span><span class="op">(</span><span class="va">coverage</span><span class="op">$</span><span class="va">source_key</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<code class="sourceCode R"><span><span class="va">coverage</span> <span class="op">&lt;-</span> <span class="va">store</span><span class="op">$</span><span class="fu">subset_status</span><span class="op">(</span><span class="st">"coverage"</span><span class="op">)</span></span>
+<span><span class="va">timing</span> <span class="op">&lt;-</span> <span class="va">store</span><span class="op">$</span><span class="fu">subset_status</span><span class="op">(</span><span class="st">"timing"</span>, source_key <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/unique.html" class="external-link">unique</a></span><span class="op">(</span><span class="va">coverage</span><span class="op">$</span><span class="va">source_key</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <p><code>complete</code> requires every requested native time at all
 four original corners. The coverage view preserves request and case
 associations; deduplicate physical File/location/window keys for totals.
@@ -321,9 +322,9 @@ does not launch a later acquisition. Persist the spent budget across
 restarts and report unresolved gaps explicitly.</p>
 <p>After an acquisition call returns, inspect its local results:</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/subset_status.html">subset_status</a></span><span class="op">(</span><span class="va">dest</span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/subset_status.html">subset_status</a></span><span class="op">(</span><span class="va">dest</span>, <span class="st">"attempts"</span><span class="op">)</span></span>
-<span><span class="va">raw</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/read_subset.html">read_subset</a></span><span class="op">(</span><span class="va">dest</span>, case_id <span class="op">=</span> <span class="st">"example-case"</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="va">store</span><span class="op">$</span><span class="fu">subset_status</span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="va">store</span><span class="op">$</span><span class="fu">subset_status</span><span class="op">(</span><span class="st">"attempts"</span><span class="op">)</span></span>
+<span><span class="va">raw</span> <span class="op">&lt;-</span> <span class="va">store</span><span class="op">$</span><span class="fu">read_subset</span><span class="op">(</span>case_id <span class="op">=</span> <span class="st">"example-case"</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">head</a></span><span class="op">(</span><span class="va">raw</span><span class="op">$</span><span class="va">values</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">head</a></span><span class="op">(</span><span class="va">raw</span><span class="op">$</span><span class="va">neighborhoods</span><span class="op">)</span></span>
 <span><span class="va">raw</span><span class="op">$</span><span class="va">gaps</span><span class="op">$</span><span class="va">directory</span></span>
@@ -336,24 +337,27 @@ their coordinates and CF time information.
 and requested window; <code>raw$links</code> retains the case/request
 associations. Keep these together when comparing interpolation
 algorithms.</p>
-<p><code><a href="../reference/subset_status.html">subset_status()</a></code> and <code><a href="../reference/read_subset.html">read_subset()</a></code> use local
-data only. Directory gaps, unmatched requests, missing native coverage
-and invalid saved blocks remain explicit; the reader does not fill them
-through hidden network access.</p>
+<p><code>store$subset_status()</code> and
+<code>store$read_subset()</code> use local data only. Directory gaps,
+unmatched requests, missing native coverage and invalid saved blocks
+remain explicit; the reader does not fill them through hidden network
+access.</p>
 </div>
 <div class="section level2">
 <h2 id="resume-in-the-same-directory">Resume in the Same Directory<a class="anchor" aria-label="anchor" href="#resume-in-the-same-directory"></a>
 </h2>
 <p>Repeat the acquisition with the same requests and destination:</p>
 <div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">resumed</span> <span class="op">&lt;-</span> <span class="va">files</span><span class="op">$</span><span class="fu">fetch_subset</span><span class="op">(</span></span>
+<code class="sourceCode R"><span><span class="va">store</span><span class="op">$</span><span class="fu">close</span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="va">resumed</span> <span class="op">&lt;-</span> <span class="va">files</span><span class="op">$</span><span class="fu">fetch_subset</span><span class="op">(</span></span>
 <span>    <span class="va">requests</span>,</span>
 <span>    <span class="va">dest</span>,</span>
 <span>    resume <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>    workers <span class="op">=</span> <span class="fl">4L</span>,</span>
 <span>    network_id <span class="op">=</span> <span class="st">"single-machine"</span></span>
 <span><span class="op">)</span></span>
-<span><span class="va">raw</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/read_subset.html">read_subset</a></span><span class="op">(</span><span class="va">dest</span>, case_id <span class="op">=</span> <span class="st">"example-case"</span><span class="op">)</span></span>
+<span><span class="va">store</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/EsgStore.html">esg_store</a></span><span class="op">(</span><span class="va">dest</span>, create <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+<span><span class="va">raw</span> <span class="op">&lt;-</span> <span class="va">store</span><span class="op">$</span><span class="fu">read_subset</span><span class="op">(</span>case_id <span class="op">=</span> <span class="st">"example-case"</span><span class="op">)</span></span>
 <span><span class="va">raw</span><span class="op">$</span><span class="va">gaps</span><span class="op">$</span><span class="va">incomplete_requests</span></span></code></pre></div>
 <p>Verified saved blocks are reused and only outstanding demand is read.
 A fully saved request does not need another climate-data read. With the

@@ -160,7 +160,7 @@ the host package; ordinary downloads do not require epwshiftr to be loaded.</p>
 <dd><p>Local resource and scheduling policy.</p></dd>
 
 
-    <dt><code>n_workers</code></dt>
+    <dt><code>workers</code></dt>
 <dd><p>Number of parallel workers</p></dd>
 
 
@@ -232,7 +232,7 @@ manifest's <code>download_config</code> table.</p></dd>
 <span>  connect_timeout <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  useragent <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  cleanup <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  n_workers <span class="op">=</span> <span class="fl">4L</span>,</span>
+<span>  workers <span class="op">=</span> <span class="fl">4L</span>,</span>
 <span>  node_policy <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  transfer_policy <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  resource_policy <span class="op">=</span> <span class="cn">NULL</span>,</span>
@@ -277,7 +277,7 @@ Default: <code>NULL</code>.</p></dd>
 <dd><p>A logical value specifying whether to automatically clean up failed temporary
 files. Default: <code>TRUE</code>.</p></dd>
 
-      <dt><code>n_workers</code></dt>
+      <dt><code>workers</code></dt>
 <dd><p>A non-negative integer specifying the number of parallel workers
 for async downloads. If <code>0</code>, async downloads will fallback to synchronous mode.
 Default: <code>4L</code>.</p></dd>
@@ -319,7 +319,7 @@ the single-file shortcut API is available. Default: <code>NULL</code>.</p></dd>
 <span><span class="va">dl</span> <span class="op">&lt;-</span> <span class="va"><a href="../reference/Downloader.html">Downloader</a></span><span class="op">$</span><span class="fu">new</span><span class="op">(</span></span>
 <span>    dest <span class="op">=</span> <span class="st">"~/data"</span>,</span>
 <span>    temp <span class="op">=</span> <span class="st">"~/data/.tmp"</span>,</span>
-<span>    n_workers <span class="op">=</span> <span class="fl">8</span></span>
+<span>    workers <span class="op">=</span> <span class="fl">8</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div>
 
@@ -1203,7 +1203,7 @@ waits for all tasks. Default: <code>NULL</code>.</p></dd>
 <span class="r-in"><span><span class="va">dl</span> <span class="op">&lt;-</span> <span class="va">Downloader</span><span class="op">$</span><span class="fu">new</span><span class="op">(</span></span></span>
 <span class="r-in"><span>    dest <span class="op">=</span> <span class="st">"~/data"</span>,</span></span>
 <span class="r-in"><span>    temp <span class="op">=</span> <span class="st">"~/data/.tmp"</span>,</span></span>
-<span class="r-in"><span>    n_workers <span class="op">=</span> <span class="fl">8</span></span></span>
+<span class="r-in"><span>    workers <span class="op">=</span> <span class="fl">8</span></span></span>
 <span class="r-in"><span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 <span class="r-in"><span></span></span>
