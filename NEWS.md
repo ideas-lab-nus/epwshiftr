@@ -37,7 +37,7 @@
     `solr_date()`, `source_pool()`, `shift_datasets()`, and low-level reanalysis
     stage helpers), while exposing `store$read_subset()`,
     `store$subset_status()`, `store$import_subsets()`, and `store$downloader()`
-    directly on stores returned by `esg_store()` (Phase 0 API consolidation).
+    directly on stores returned by `esg_store()` (#338).
 
 * Removed the `eplusr`, `psychrolib`, `units`, `fst`, `future.apply`,
   `progressr`, `pingr`, `PCICt`, and `rappdirs` runtime dependencies. EPW files
