@@ -28,7 +28,7 @@ test_that("epwshiftr_cli_download() dispatches download workflows", {
             "tmp_dir",
             "retries",
             "timeout",
-            "n_workers",
+            "workers",
             "network_policy",
             "node_policy",
             "transfer_policy",
@@ -59,7 +59,7 @@ test_that("epwshiftr_cli_download() dispatches download workflows", {
         "10"
     )
     expect_equal(config_set$status, 0L)
-    expect_equal(config_set$result$n_workers, 0L)
+    expect_equal(config_set$result$workers, 0L)
     expect_equal(config_set$result$timeout, 120L)
     expect_false(config_set$result$network_policy$ssl_verifypeer)
     expect_equal(config_set$result$transfer_policy$bandwidth_limit, 4096)
@@ -69,10 +69,10 @@ test_that("epwshiftr_cli_download() dispatches download workflows", {
 
     config_reload <- cli_run(dir, "download", "config", "show")
     expect_equal(config_reload$status, 0L)
-    expect_equal(config_reload$result$n_workers, 0L)
+    expect_equal(config_reload$result$workers, 0L)
     expect_equal(config_reload$result$timeout, 120L)
 
-    dl <- store$downloader(n_workers = 0L)
+    dl <- store$downloader(workers = 0L)
     catalog <- store$query("SELECT file_key FROM file_catalog")
     src <- tempfile()
     writeLines("cli download placeholder", src)
@@ -278,7 +278,7 @@ test_that("epwshiftr_cli_download() dispatches download workflows", {
     expect_equal(job_logs$status, 0L)
     expect_true(all(c("job_id", "line", "message") %in% names(job_logs$result)))
 
-    shift_background <- shift_run_get(background$result$run_id, store = dir)
+    shift_background <- shift_get(background$result$run_id, store = dir)
     expect_equal(shift_status(shift_background), "running")
     stopped <- cli_run(
         dir,
@@ -289,7 +289,7 @@ test_that("epwshiftr_cli_download() dispatches download workflows", {
     )
     expect_equal(stopped$status, 0L)
     expect_equal(stopped$result$status, "cancelled")
-    shift_cancelled <- shift_run_get(background$result$run_id, store = dir)
+    shift_cancelled <- shift_get(background$result$run_id, store = dir)
     expect_equal(shift_status(shift_cancelled), "cancelled")
 
     nodes <- cli_run(dir, "download", "nodes", "--service", "HTTPServer")

@@ -389,22 +389,22 @@ cli_morph__parse_references <- function(parsed) {
                     "--reference-plan is required when --reference is plan."
                 )
             }
-            reference <- shift_reference_from_plan(
-                reference_plan_id,
-                reference_periods
+            reference <- shift_reference(
+                plan_id = reference_plan_id,
+                periods = reference_periods
             )
         }
     }
-    observed_reference <- NULL
+    calibration <- NULL
     observed_plan_id <- epwshiftr_cli_ids(
         parsed$options[["--observed-plan"]],
         "--observed-plan",
         required = FALSE
     )
     if (length(observed_plan_id)) {
-        observed_reference <- shift_reference_from_plan(
-            observed_plan_id,
-            epwshiftr_cli_periods_from_cli(
+        calibration <- shift_reference(
+            plan_id = observed_plan_id,
+            periods = epwshiftr_cli_periods_from_cli(
                 parsed$options[["--observed-period"]]
             ),
             role = "observed_reference"
@@ -414,7 +414,7 @@ cli_morph__parse_references <- function(parsed) {
             "--observed-period requires --observed-plan."
         )
     }
-    list(reference = reference, observed_reference = observed_reference)
+    list(reference = reference, calibration = calibration)
 }
 # }}}
 
@@ -476,7 +476,7 @@ epwshiftr_cli_morph_run <- function(
         baseline = epw,
         transform = transform,
         reference = refs$reference,
-        observed_reference = refs$observed_reference,
+        calibration = refs$calibration,
         by = by,
         strict = strict,
         overwrite = isTRUE(parsed$flags[["--overwrite"]]),
@@ -512,7 +512,7 @@ epwshiftr_cli_morph_epw <- function(
     )
     morph_id <- epwshiftr_cli_required_ids(parsed, "--morph")
     morphed <- epwshiftr_cli_morphed_stage_from_morph_id(store, morph_id)
-    outputs <- shift_epw_write(
+    outputs <- shift_write(
         morphed,
         dir = epwshiftr_cli_config_string(
             parsed$options[["--dir"]],
@@ -597,7 +597,10 @@ epwshiftr_cli_morph_retry <- function(
             baseline = previous@meta$baseline,
             transform = previous@meta$transform,
             reference = previous@meta$reference,
-            observed_reference = previous@meta$observed_reference,
+            calibration = shift_stage__coalesce(
+                previous@meta$calibration,
+                previous@meta$observed_reference
+            ),
             by = previous@meta$by,
             strict = previous@meta$strict,
             overwrite = isTRUE(parsed$flags[["--overwrite"]]),
