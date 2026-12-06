@@ -306,7 +306,7 @@ epw_morph_recipe <- function(
 #' @param ... Named integer year vectors.
 #'
 #' @return A data.table with columns `period` and `year`.
-#' @export
+#' @keywords internal
 # epw_morph_periods {{{
 epw_morph_periods <- function(...) {
     periods <- list(...)

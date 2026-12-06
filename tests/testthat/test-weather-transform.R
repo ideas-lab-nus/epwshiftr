@@ -335,10 +335,13 @@ test_that("resolved options update the public input contract", {
 
 test_that("reference roles and required vs optional source frequencies remain distinct", {
     periods <- epw_morph_periods(reference = 1995:2014)
-    historical <- shift_reference_from_plan("historical-plan", periods)
-    observed <- shift_reference_from_plan(
-        "observed-plan",
-        periods,
+    historical <- shift_reference(
+        plan_id = "historical-plan",
+        periods = periods
+    )
+    observed <- shift_reference(
+        plan_id = "observed-plan",
+        periods = periods,
         role = "observed_reference"
     )
     observed_stage <- shift_stage__new(

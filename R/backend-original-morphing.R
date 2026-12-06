@@ -206,7 +206,6 @@ original_morphing__resolve_options <- function(profile, options = NULL) {
         }
         options[[name]] <- value
     }
-    class(options) <- unique(c("original_morphing_options", class(options)))
     options
 }
 # }}}
