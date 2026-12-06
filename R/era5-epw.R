@@ -75,161 +75,29 @@ era_epw__site <- function(site) {
 }
 
 # Select native ERA5 points before temporal or psychrometric transformations.
-# Keep the existing coordinate-wise nearest convention; interpolated methods
-# share the GCM weight implementation but require a complete local cell.
+# Delegates to the shared hyperslab grid selector with coordinate-wise nearest.
 era_epw__grid_sources <- function(latitude, longitude, site, method) {
-    checkmate::assert_choice(method, c("nearest", "idw", "bilinear", "mean"))
-    if (method == "nearest") {
-        yi <- which.min(abs(latitude - site@lat))
-        xi <- which.min(abs(((longitude - site@lon + 180) %% 360) - 180))
-        sources <- spatial__region_grid_sources(
-            method,
-            latitude[yi],
-            longitude[xi],
-            site@lat,
-            site@lon
-        )
-        data.table::set(sources, j = "ind_lat", value = yi)
-        data.table::set(sources, j = "ind_lon", value = xi)
-        return(sources)
-    }
-    if (anyDuplicated(latitude) || anyDuplicated((longitude + 180) %% 360)) {
-        cli::cli_abort("Interpolated ERA5 axes must have unique coordinates.")
-    }
-    # This bounded adapter accepts the regular 0.25-degree ERA5 product.
-    # Check a real enclosing cell even for IDW, preventing a partial point
-    # download from being silently advertised as a four-point extraction.
-    cell <- spatial__region_grid_sources(
-        "bilinear",
-        latitude,
-        longitude,
-        site@lat,
-        site@lon,
-        cyclic = FALSE
-    )
-    lat_span <- diff(range(cell$grid_lat))
-    lon_span <- diff(range((cell$grid_lon - site@lon + 180) %% 360 - 180))
-    if (abs(lat_span - 0.25) > 1e-8 || abs(lon_span - 0.25) > 1e-8) {
-        cli::cli_abort(
-            "Interpolated ERA5 input must enclose the site with a complete 0.25-degree cell."
-        )
-    }
-    spatial__region_grid_sources(
-        method,
-        latitude,
-        longitude,
-        site@lat,
-        site@lon,
-        cyclic = FALSE
+    era__grid_sources(
+        latitude = latitude,
+        longitude = longitude,
+        site = site,
+        method = method,
+        nearest_convention = "coordinate_wise"
     )
 }
 
 # Read at most four rectilinear points without loading the spatial weather
-# array. Extra ensemble/forecast dimensions are never silently combined.
+# array. Delegates to the shared hyperslab ERA5 field reader in strict mode.
 era_epw__read_field <- function(handle, variable, site, method = "nearest") {
-    names <- era__netcdf_variables(handle)
-    aliases <- era5__variable_manifest()[variable_id == variable]$aliases[[1L]]
-    found <- intersect(aliases, names)
-    if (length(found) != 1L) {
-        cli::cli_abort("Expected exactly one ERA5 field for {.val {variable}}.")
-    }
-    time <- era__netcdf_time(handle, names)
-    calendar <- as.character(era__netcdf_attribute(
-        handle,
-        time$name,
-        "calendar",
-        "standard"
-    ))
-    if (!calendar %in% c("standard", "gregorian", "proleptic_gregorian")) {
-        cli::cli_abort("ERA5 reference EPW requires a Gregorian calendar.")
-    }
-    lat_name <- intersect(c("latitude", "lat"), names)
-    lon_name <- intersect(c("longitude", "lon"), names)
-    if (length(lat_name) != 1L || length(lon_name) != 1L) {
-        cli::cli_abort(
-            "ERA5 files must declare latitude and longitude coordinates."
-        )
-    }
-    latitude <- era__netcdf_coordinate(handle, lat_name)
-    longitude <- reanalysis__longitude(era__netcdf_coordinate(handle, lon_name))
-    if (any(!is.finite(c(latitude, longitude)))) {
-        cli::cli_abort("Non-finite ERA5 grid coordinates.")
-    }
-    sources <- era_epw__grid_sources(latitude, longitude, site, method)
-    info <- RNetCDF::var.inq.nc(handle, found)
-    dims <- lapply(info$dimids, function(id) RNetCDF::dim.inq.nc(handle, id))
-    dn <- vapply(dims, "[[", character(1L), "name")
-    counts <- vapply(dims, function(x) as.integer(x$length), integer(1L))
-    starts <- rep(1L, length(dn))
-    # RNetCDF represents a scalar's dimids with NA, not integer(0).
-    # Use ndims to distinguish a scalar coordinate from an unresolved axis.
-    dimensions <- function(name) {
-        info <- RNetCDF::var.inq.nc(handle, name)
-        if (info$ndims == 0L) integer() else info$dimids
-    }
-    time_dims <- dimensions(time$name)
-    lat_dims <- dimensions(lat_name)
-    lon_dims <- dimensions(lon_name)
-    if (
-        length(time_dims) != 1L ||
-            length(lat_dims) > 1L ||
-            length(lon_dims) > 1L ||
-            (length(lat_dims) &&
-                length(lon_dims) &&
-                identical(lat_dims, lon_dims))
-    ) {
-        cli::cli_abort(
-            "Only rectilinear ERA5 grids or scalar point coordinates are supported."
-        )
-    }
-    ti <- match(time_dims, info$dimids)
-    if (is.na(ti)) {
-        cli::cli_abort("ERA5 field lacks its validity-time dimension.")
-    }
-    for (index in seq_along(dn)) {
-        dimid <- info$dimids[[index]]
-        if (dimid %in% lat_dims) {
-            counts[[index]] <- 1L
-        } else if (dimid %in% lon_dims) {
-            counts[[index]] <- 1L
-        } else if (index != ti && counts[[index]] != 1L) {
-            cli::cli_abort(
-                "Ambiguous ERA5 dimension {.val {dn[[index]]}}; select one version/member first."
-            )
-        }
-    }
-    values <- numeric(length(time$value))
-    # Bounded external I/O: each selected point is read once, including
-    # zero-weight points. Missing values are not silently reweighted away.
-    for (i in seq_len(nrow(sources))) {
-        starts[info$dimids %in% lat_dims] <- sources$ind_lat[[i]]
-        starts[info$dimids %in% lon_dims] <- sources$ind_lon[[i]]
-        point <- as.numeric(RNetCDF::var.get.nc(
-            handle,
-            found,
-            start = starts,
-            count = counts,
-            unpack = TRUE
-        ))
-        if (length(point) != length(time$value)) {
-            cli::cli_abort(
-                "ERA5 values and validity-time coordinate differ in length."
-            )
-        }
-        values <- values + point * sources$weight[[i]]
-    }
-    list(
-        data = data.table::data.table(utc_time = time$value, value = values),
-        units = as.character(era__netcdf_attribute(handle, found, "units", "")),
-        grid = if (method == "nearest") {
-            c(
-                latitude = sources$grid_lat[[1L]],
-                longitude = sources$grid_lon[[1L]]
-            )
-        } else {
-            c(latitude = site@lat, longitude = reanalysis__longitude(site@lon))
-        },
-        grid_sources = sources
+    era__read_field(
+        handle = handle,
+        variable = variable,
+        site = site,
+        method = method,
+        nearest_convention = "coordinate_wise",
+        require_gregorian = TRUE,
+        require_coordinates = TRUE,
+        allow_extra_dims = FALSE
     )
 }
 
@@ -580,80 +448,70 @@ era_epw__retrieve <- function(request, source, directory) {
     } else {
         NULL
     }
-    identity <- era_epw__hash(list(
-        dataset = era5__dataset_id("single_levels", "cds"),
-        request = request
-    ))
+    dataset_id <- era5__dataset_id("single_levels", "cds")
+    identity <- era_epw__hash(list(dataset = dataset_id, request = request))
     if (!is.null(receipt) && !identical(receipt$input_sha256, identity)) {
         cli::cli_abort("CDS request receipt does not match its input.")
     }
-    if (
-        !is.null(receipt) &&
-            identical(receipt$status, "downloaded") &&
-            file.exists(target) &&
-            identical(checksum_file(target), receipt$output_sha256)
-    ) {
-        return(target)
-    }
-    if (
-        !is.null(receipt) &&
-            is.null(receipt$job) &&
-            !identical(receipt$status, "failed")
-    ) {
-        cli::cli_abort(
-            "CDS submission needs review; no remote locator was recorded. Receipt: {.path {receipt_path}}."
-        )
-    }
-    # Keep interrupted request receipts and corrupt cache bytes as evidence
-    # before resuming their original provider locator.
-    history <- file.path(directory, "attempts")
-    dir.create(history, showWarnings = FALSE)
-    attempt <- file.path(
-        history,
-        sprintf(
-            "attempt-%03d",
-            length(list.dirs(history, recursive = FALSE)) + 1L
-        )
-    )
-    if (!dir.create(attempt)) {
-        cli::cli_abort("Cannot record CDS retrieval attempt.")
-    }
-    if (file.exists(receipt_path)) {
-        file.copy(receipt_path, file.path(attempt, "previous-receipt.json"))
-    }
-    if (file.exists(target)) {
-        file.copy(target, file.path(attempt, "previous-source.nc"))
-    }
+    attempt <- NULL
     on.exit(
-        {
-            if (file.exists(receipt_path)) {
-                file.copy(
-                    receipt_path,
-                    file.path(attempt, "receipt.json"),
-                    overwrite = TRUE
-                )
-            }
+        if (!is.null(attempt) && file.exists(receipt_path)) {
+            file.copy(
+                receipt_path,
+                file.path(attempt, "receipt.json"),
+                overwrite = TRUE
+            )
         },
         add = TRUE
     )
-    config <- cds__config()
-    existing_job <- if (
-        is.null(receipt) ||
-            (identical(receipt$status, "failed") && is.null(receipt$job))
-    ) {
-        NULL
-    } else {
-        receipt$job
+    set_receipt <- function(...) {
+        updates <- list(...)
+        for (nm in names(updates)) {
+            receipt[[nm]] <<- updates[[nm]]
+        }
+        era_epw__json(receipt, receipt_path)
     }
-    cds__execute_job(
-        dataset_id = era5__dataset_id("single_levels", "cds"),
+    cds__retrieve_durable(
+        dataset_id = dataset_id,
         request = request,
         target = target,
-        config = config,
-        job = existing_job,
+        state = list(
+            status = if (is.null(receipt)) "not_submitted" else receipt$status,
+            job = receipt$job,
+            expected_sha256 = receipt$output_sha256
+        ),
         wait_timeout = state__coalesce(source@options$timeout, 86400),
         poll_interval = state__coalesce(source@options$poll_interval, 5),
-        hooks = list(
+        on_corrupt_cache = "redownload",
+        on_ambiguous = "abort",
+        ambiguous_detail = receipt_path,
+        error_mode = "abort",
+        callbacks = list(
+            before_attempt = function() {
+                # Keep interrupted request receipts and corrupt cache bytes as
+                # evidence before resuming their original provider locator.
+                history <- file.path(directory, "attempts")
+                dir.create(history, showWarnings = FALSE)
+                attempt <<- file.path(
+                    history,
+                    sprintf(
+                        "attempt-%03d",
+                        length(list.dirs(history, recursive = FALSE)) + 1L
+                    )
+                )
+                if (!dir.create(attempt)) {
+                    cli::cli_abort("Cannot record CDS retrieval attempt.")
+                }
+                if (file.exists(receipt_path)) {
+                    file.copy(
+                        receipt_path,
+                        file.path(attempt, "previous-receipt.json")
+                    )
+                }
+                if (file.exists(target)) {
+                    file.copy(target, file.path(attempt, "previous-source.nc"))
+                }
+            },
             before_submit = function() {
                 receipt <<- list(
                     input_sha256 = identity,
@@ -667,44 +525,42 @@ era_epw__retrieve <- function(request, source, directory) {
                 )
                 era_epw__json(receipt, receipt_path)
             },
-            on_submit_error = function(error, is_pre_job) {
-                if (isTRUE(is_pre_job)) {
-                    receipt$status <<- "failed"
-                    receipt$error <<- cds__redact(
-                        conditionMessage(error),
-                        config$key
-                    )
-                    era_epw__json(receipt, receipt_path)
-                }
-            },
             on_submitted = function(submitted) {
-                receipt$job <<- submitted
-                receipt$status <<- "submitted"
-                era_epw__json(receipt, receipt_path)
+                set_receipt(job = submitted, status = "submitted")
                 NULL
             },
             on_completed = function(completed) {
-                receipt$job <<- completed[c(
-                    "dataset_id",
-                    "request_id",
-                    "monitor_url",
-                    "status"
-                )]
-                receipt$status <<- "successful"
-                era_epw__json(receipt, receipt_path)
+                set_receipt(
+                    job = completed[c(
+                        "dataset_id",
+                        "request_id",
+                        "monitor_url",
+                        "status"
+                    )],
+                    status = "successful"
+                )
             },
             on_downloaded = function(result) {
-                receipt$status <<- "downloaded"
-                receipt$output_sha256 <<- result$sha256
-                era_epw__json(receipt, receipt_path)
-            },
-            on_retrieval_error = function(error) {
-                receipt$status <<- "retrieval_error"
-                receipt$error <<- cds__redact(
-                    conditionMessage(error),
-                    config$key
+                set_receipt(
+                    status = "downloaded",
+                    output_sha256 = result$sha256
                 )
-                era_epw__json(receipt, receipt_path)
+            },
+            on_failure = function(info) {
+                if (
+                    identical(info$phase, "submit") &&
+                        isTRUE(info$pre_job_rejected)
+                ) {
+                    set_receipt(
+                        status = "failed",
+                        error = info$redacted_message
+                    )
+                } else if (identical(info$phase, "retrieve")) {
+                    set_receipt(
+                        status = "retrieval_error",
+                        error = info$redacted_message
+                    )
+                }
             }
         )
     )
@@ -1146,6 +1002,8 @@ era_epw__implementation <- function() {
         "era_epw__read_field",
         "era_epw__read_files",
         "era_epw__grid_sources",
+        "era__read_field",
+        "era__grid_sources",
         "spatial__region_grid_sources",
         "spatial__make_region_grid_coords",
         "spatial__select_nearest_grid_sources",

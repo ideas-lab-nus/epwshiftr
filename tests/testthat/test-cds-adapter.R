@@ -1262,4 +1262,220 @@ test_that("cds__download preserves existing target on failure and replaces atomi
     expect_length(list.files(work, pattern = "\\.part$"), 0L)
 })
 
+test_that("cds__retrieve_durable unifies checksum reuse, corrupt/ambiguous policies, and failure classification", {
+    work <- withr::local_tempdir()
+    target <- file.path(work, "durable.nc")
+    config <- list(url = "https://example.test/api", key = "secret-durable-key")
+    posts <- 0L
+    downloads <- 0L
+    fail_mode <- "none"
+    transport <- cds__transport_port(
+        request_json = function(method, url, ...) {
+            if (identical(method, "POST")) {
+                posts <<- posts + 1L
+                if (identical(fail_mode, "pre_job_403")) {
+                    cli::cli_abort(
+                        "forbidden secret-durable-key",
+                        class = c(
+                            "epwshiftr_cds_license_error",
+                            "epwshiftr_cds_request_error"
+                        ),
+                        status_code = 403L,
+                        code = "HTTP_403"
+                    )
+                }
+                if (identical(fail_mode, "submit_timeout")) {
+                    cli::cli_abort(
+                        "timeout secret-durable-key",
+                        class = c(
+                            "epwshiftr_cds_timeout",
+                            "epwshiftr_cds_request_error"
+                        ),
+                        code = "wait_timeout"
+                    )
+                }
+                return(list(
+                    status_code = 201L,
+                    body = list(
+                        status = "accepted",
+                        links = list(list(
+                            rel = "monitor",
+                            href = "/api/retrieve/v1/jobs/job-durable-1"
+                        ))
+                    ),
+                    url = url
+                ))
+            }
+            if (endsWith(url, "/results")) {
+                return(list(
+                    status_code = 200L,
+                    body = list(
+                        asset = list(
+                            value = list(
+                                href = "https://cdn.example/durable.nc",
+                                `file:size` = 6
+                            )
+                        )
+                    ),
+                    url = url
+                ))
+            }
+            list(
+                status_code = 200L,
+                body = list(status = "successful", links = list()),
+                url = url
+            )
+        },
+        download_stream = function(url, target, ...) {
+            downloads <<- downloads + 1L
+            writeBin(as.raw(21:26), target)
+            list(status_code = 200L, headers = raw(), url = url)
+        }
+    )
+
+    expect_error(
+        cds__retrieve_durable(
+            "era5",
+            list(variable = "tas"),
+            target,
+            config = config,
+            callbacks = list(bad_cb = function() NULL),
+            transport = transport
+        ),
+        "Unknown CDS durable retrieval callback"
+    )
+
+    # Fresh download succeeds and computes sha256 + bytes
+    fresh <- cds__retrieve_durable(
+        "era5",
+        list(variable = "tas"),
+        target,
+        config = config,
+        poll_interval = 0,
+        transport = transport
+    )
+    expect_true(fresh$ok)
+    expect_false(fresh$reused)
+    expect_identical(posts, 1L)
+    expect_identical(downloads, 1L)
+    expect_identical(fresh$sha256, checksum_file(target))
+    expect_equal(fresh$bytes, 6)
+
+    # Checksum + byte-size verified reuse performs zero network calls
+    saved_state <- list(
+        status = "downloaded",
+        job = fresh$job,
+        expected_sha256 = fresh$sha256,
+        expected_bytes = fresh$bytes
+    )
+    reused <- cds__retrieve_durable(
+        "era5",
+        list(variable = "tas"),
+        target,
+        config = function() stop("must not read config on reuse"),
+        state = saved_state,
+        transport = transport
+    )
+    expect_true(reused$ok)
+    expect_true(reused$reused)
+    expect_identical(posts, 1L)
+    expect_identical(downloads, 1L)
+
+    # Corrupt cache: "fail" mode invokes on_corrupt without downloading
+    writeBin(as.raw(1:6), target)
+    corrupt_called <- FALSE
+    corrupt_fail <- cds__retrieve_durable(
+        "era5",
+        list(variable = "tas"),
+        target,
+        config = config,
+        state = saved_state,
+        on_corrupt_cache = "fail",
+        callbacks = list(on_corrupt = function() corrupt_called <<- TRUE),
+        transport = transport
+    )
+    expect_false(corrupt_fail$ok)
+    expect_identical(corrupt_fail$status, "corrupt_cache")
+    expect_true(corrupt_called)
+    expect_identical(downloads, 1L)
+
+    # Corrupt cache: "redownload" mode resumes existing job without resubmitting
+    redownloaded <- cds__retrieve_durable(
+        "era5",
+        list(variable = "tas"),
+        target,
+        config = config,
+        state = saved_state,
+        on_corrupt_cache = "redownload",
+        poll_interval = 0,
+        transport = transport
+    )
+    expect_true(redownloaded$ok)
+    expect_false(redownloaded$reused)
+    expect_identical(posts, 1L)
+    expect_identical(downloads, 2L)
+
+    # Ambiguous state handling: abort vs return
+    amb_state <- list(status = "submitting", job = NULL)
+    expect_error(
+        cds__retrieve_durable(
+            "era5",
+            list(variable = "tas"),
+            target,
+            state = amb_state,
+            on_ambiguous = "abort",
+            ambiguous_detail = file.path(work, "receipt.json")
+        ),
+        "no remote locator"
+    )
+    amb_ret <- cds__retrieve_durable(
+        "era5",
+        list(variable = "tas"),
+        target,
+        state = amb_state,
+        on_ambiguous = "return"
+    )
+    expect_false(amb_ret$ok)
+    expect_identical(amb_ret$status, "ambiguous")
+
+    # Failure classification in capture mode: pre-job 403 -> failed; submit timeout -> ambiguous
+    fail_mode <- "pre_job_403"
+    seen <- NULL
+    cap_403 <- cds__retrieve_durable(
+        "era5",
+        list(variable = "tas"),
+        target,
+        config = config,
+        state = list(status = "not_submitted", job = NULL),
+        error_mode = "capture",
+        callbacks = list(on_failure = function(info) seen <<- info),
+        transport = transport
+    )
+    expect_false(cap_403$ok)
+    expect_identical(cap_403$status, "failed")
+    expect_true(seen$pre_job_rejected)
+    expect_identical(seen$phase, "submit")
+    expect_false(grepl(
+        "secret-durable-key",
+        seen$redacted_message,
+        fixed = TRUE
+    ))
+
+    fail_mode <- "submit_timeout"
+    cap_timeout <- cds__retrieve_durable(
+        "era5",
+        list(variable = "tas"),
+        target,
+        config = config,
+        state = list(status = "not_submitted", job = NULL),
+        error_mode = "capture",
+        callbacks = list(on_failure = function(info) seen <<- info),
+        transport = transport
+    )
+    expect_false(cap_timeout$ok)
+    expect_identical(cap_timeout$status, "ambiguous")
+    expect_false(seen$pre_job_rejected)
+    expect_identical(seen$code, "wait_timeout")
+})
+
 # vim: fdm=marker :

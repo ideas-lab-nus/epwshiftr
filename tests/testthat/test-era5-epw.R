@@ -355,6 +355,61 @@ test_that("reference NetCDF extraction selects bounded nearest point and unpacks
     withr::defer(RNetCDF::close.nc(handle))
     packed <- era_epw__read_field(handle, "tas", reference_test__site())
     expect_equal(packed$data$value, c(277.4, 277.8))
+
+    # Unified hyperslab reader preserves numerical parity with era__read_netcdf()
+    cf_read <- era__read_netcdf(path, "tas", reference_test__site())
+    expect_equal(cf_read$data$value, packed$data$value)
+    expect_equal(cf_read$data$grid_lat, rep(23.25, 2L))
+    expect_equal(cf_read$data$grid_lon, rep(113.25, 2L))
+    expect_identical(cf_read$units, "K")
+    expect_identical(cf_read$variable, "t2m")
+})
+
+test_that("unified hyperslab reader enforces strict expver in EPW mode and collapses expver in CF mode", {
+    path <- withr::local_tempfile(fileext = ".nc")
+    handle <- RNetCDF::create.nc(path)
+    for (axis in c("longitude", "latitude", "expver", "valid_time")) {
+        n <- if (axis == "valid_time") 3L else 2L
+        RNetCDF::dim.def.nc(handle, axis, n)
+        RNetCDF::var.def.nc(handle, axis, "NC_DOUBLE", axis)
+    }
+    RNetCDF::var.put.nc(handle, "latitude", c(23, 23.25))
+    RNetCDF::var.put.nc(handle, "longitude", c(113, 113.25))
+    # Reversed expver order: 5 before 1; CF reader must prefer expver=1 first
+    RNetCDF::var.put.nc(handle, "expver", c(5, 1))
+    RNetCDF::var.put.nc(handle, "valid_time", c(0, 3600, 7200))
+    RNetCDF::att.put.nc(
+        handle,
+        "valid_time",
+        "units",
+        "NC_CHAR",
+        "seconds since 2000-01-01 00:00:00"
+    )
+    RNetCDF::var.def.nc(
+        handle,
+        "t2m",
+        "NC_DOUBLE",
+        c("longitude", "latitude", "expver", "valid_time")
+    )
+    RNetCDF::att.put.nc(handle, "t2m", "units", "NC_CHAR", "K")
+    vals <- array(NA_real_, dim = c(2, 2, 2, 3))
+    # Nearest point is (lon=2, lat=2) -> (113.25, 23.25)
+    # expver slice 1 is expver=5; slice 2 is expver=1
+    vals[2, 2, 1, ] <- c(295, 296, 297)
+    vals[2, 2, 2, ] <- c(281, NA_real_, 283)
+    RNetCDF::var.put.nc(handle, "t2m", vals)
+    RNetCDF::close.nc(handle)
+
+    nc <- RNetCDF::open.nc(path)
+    withr::defer(RNetCDF::close.nc(nc))
+    expect_error(
+        era_epw__read_field(nc, "tas", reference_test__site()),
+        "Ambiguous ERA5 dimension"
+    )
+    cf <- era__read_netcdf(path, "tas", reference_test__site())
+    expect_equal(cf$data$value, c(281, 296, 283))
+    expect_equal(cf$data$grid_lat, rep(23.25, 3L))
+    expect_equal(cf$data$grid_lon, rep(113.25, 3L))
 })
 
 test_that("CDS interruption resumes the original job and validates cached bytes", {
