@@ -340,4 +340,153 @@ test_that("shift_epw_future rejects an overlapping delivery and store tree", {
     )
 })
 
+test_that("shift_run_store__events_append batches manifest writes, deduplicates event_id, and flushes snapshot once", {
+    store_path <- tempfile("shift-events-batch-")
+    on.exit(unlink(store_path, recursive = TRUE), add = TRUE)
+    store <- EsgStore$new(store_path)
+    on.exit(store$close(), add = TRUE)
+
+    run_id <- shift_run_store__task_run_register(
+        store,
+        "future_epw",
+        list(
+            task = "future_epw",
+            stages = list(epw = list(export_dir = store_path))
+        )
+    )
+
+    append_calls <- 0L
+    snapshot_calls <- 0L
+    snapshot_urgents <- logical()
+    orig_append <- store__append_new_rows
+    orig_snapshot <- shift_run_store__live_snapshot
+    testthat::local_mocked_bindings(
+        store__append_new_rows = function(store, table, rows, key) {
+            if (identical(table, "shift_run_event")) {
+                append_calls <<- append_calls + 1L
+            }
+            orig_append(store, table, rows, key)
+        },
+        shift_run_store__live_snapshot = function(
+            store,
+            run_id,
+            urgent = FALSE,
+            ...
+        ) {
+            snapshot_calls <<- snapshot_calls + 1L
+            snapshot_urgents <<- c(snapshot_urgents, isTRUE(urgent))
+            orig_snapshot(store, run_id, urgent = urgent, ...)
+        },
+        .package = "epwshiftr"
+    )
+
+    # Empty batch is a no-op with zero DB writes or snapshots.
+    empty_out <- shift_run_store__events_append(
+        store,
+        run_id,
+        data.table::data.table(stage = character(), status = character()),
+        snapshot = TRUE
+    )
+    expect_equal(nrow(empty_out), 0L)
+    expect_equal(append_calls, 0L)
+    expect_equal(snapshot_calls, 0L)
+
+    # Multiple rows including an intra-batch duplicate event_id write in 1 call + 1 snapshot.
+    batch <- data.table::data.table(
+        event_id = c("evt-1", "evt-2", "evt-1", NA_character_),
+        stage = c("resolve", "extract", "resolve", "morph"),
+        status = c("running", "running", "running", "completed"),
+        message = c("first", "second", "duplicate-ignored", "done"),
+        details_json = c('{"a":1}', '{"a":2}', '{"a":99}', NA_character_)
+    )
+    written <- shift_run_store__events_append(
+        store,
+        run_id,
+        batch,
+        snapshot = TRUE
+    )
+    expect_equal(append_calls, 1L)
+    expect_equal(snapshot_calls, 1L)
+    expect_true(snapshot_urgents[[1L]])
+    expect_equal(nrow(written), 3L)
+    expect_identical(written$message[[1L]], "first")
+
+    stored <- store_catalog__read_in(store, "shift_run_event", "run_id", run_id)
+    expect_true(all(written$event_id %in% stored$event_id))
+
+    # shift_run_store__diagnostics_record batches multiple diagnostics into 1 write + 1 snapshot.
+    append_calls <- 0L
+    snapshot_calls <- 0L
+    diags <- data.table::data.table(
+        stage = c("extract", "morph", "extract"),
+        severity = c("warning", "info", "warning"),
+        code = c("w1", "i1", "w1"),
+        message = c("warn one", "info one", "warn one")
+    )
+    shift_run_store__diagnostics_record(store, run_id, diags)
+    expect_equal(append_calls, 1L)
+    expect_equal(snapshot_calls, 1L)
+    diag_events <- store_catalog__read_in(
+        store,
+        "shift_run_event",
+        "run_id",
+        run_id
+    )[status == "diagnostic"]
+    expect_equal(nrow(diag_events), 2L)
+})
+
+test_that("shift_run_store__run_register batches selection_records into one event append", {
+    store_path <- tempfile("shift-register-batch-")
+    on.exit(unlink(store_path, recursive = TRUE), add = TRUE)
+    plan <- shift_epw_future(
+        sites = shift_site(epw = get_cache_epw()),
+        climate = shift_cmip6(
+            "EC-Earth3",
+            "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "mon",
+            table = "Amon"
+        ),
+        periods = list(`2060s` = 2060L),
+        transform = monthly_transform("epwshiftr"),
+        dir = tempfile("shift-register-batch-out-"),
+        store = store_path,
+        dry_run = TRUE
+    )@meta$children[[1L]]
+    plan@meta$shared_inputs$selection_records <- list(
+        list(source = "catalog-a", count = 2L),
+        jsonlite::toJSON(
+            list(source = "catalog-b", count = 3L),
+            auto_unbox = TRUE
+        ),
+        list(source = "catalog-a", count = 2L)
+    )
+
+    event_appends <- 0L
+    orig_append <- store__append_new_rows
+    testthat::local_mocked_bindings(
+        store__append_new_rows = function(store, table, rows, key) {
+            if (identical(table, "shift_run_event")) {
+                event_appends <<- event_appends + 1L
+            }
+            orig_append(store, table, rows, key)
+        },
+        .package = "epwshiftr"
+    )
+
+    run_id <- shift_run_store__run_register(plan)
+    # 1 append for task registration event + 1 batched append for all 3 selection records.
+    expect_equal(event_appends, 2L)
+    reopened <- shift_inspect__store(plan)
+    on.exit(reopened$close(), add = TRUE)
+    sel_events <- store_catalog__read_in(
+        reopened,
+        "shift_run_event",
+        "run_id",
+        run_id
+    )[status == "selection"]
+    expect_equal(nrow(sel_events), 2L)
+})
+
 # vim: fdm=marker :

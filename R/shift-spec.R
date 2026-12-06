@@ -1445,9 +1445,10 @@ shift_climate__derive_hurs_climate <- function(
     }
 
     store <- shift_inspect__store(climate)
+    on.exit(try(store$close(), silent = TRUE), add = TRUE)
     store__check_open(store)
     coverage <- store$coverage(plan_id = climate@ids$plan_id)
-    coverage <- coverage[complete %in% TRUE]
+    coverage <- coverage[coverage[["complete"]] %in% TRUE]
     if (!nrow(coverage)) {
         return(climate)
     }
@@ -1464,11 +1465,13 @@ shift_climate__derive_hurs_climate <- function(
         names(coverage)
     )
     identities <- unique(coverage[, identity_columns, with = FALSE])
-    raw <- NULL
-    derived_ids <- character()
-    provenance <- list()
+    n_ident <- nrow(identities)
+    inputs <- c("huss", "tas", "ps")
 
-    for (i in seq_len(nrow(identities))) {
+    candidates <- vector("list", n_ident)
+    cand_plan_ids <- character(n_ident)
+    n_cand <- 0L
+    for (i in seq_len(n_ident)) {
         identity <- identities[i]
         rows <- coverage[
             shift_climate__humidity_identity_match(
@@ -1482,9 +1485,11 @@ shift_climate__derive_hurs_climate <- function(
         if (any(rows$variable_id == "hurs" & rows$complete %in% TRUE)) {
             next
         }
-        inputs <- c("huss", "tas", "ps")
         source_rows <- lapply(inputs, function(variable) {
-            rows[variable_id == variable & complete %in% TRUE]
+            rows[
+                rows[["variable_id"]] == variable &
+                    rows[["complete"]] %in% TRUE
+            ]
         })
         # A zero-row data.table still has a non-zero length because `length()`
         # counts columns. Check rows so optional table partitions without the
@@ -1500,21 +1505,58 @@ shift_climate__derive_hurs_climate <- function(
             "derived-hurs-v1",
             paste(source_plan_ids, collapse = "\r")
         )
-        existing <- tryCatch(
-            store$coverage(plan_id = derived_plan_id),
+        n_cand <- n_cand + 1L
+        cand_plan_ids[[n_cand]] <- derived_plan_id
+        candidates[[n_cand]] <- list(
+            index = n_cand,
+            identity = identity,
+            source_plan_ids = source_plan_ids,
+            derived_plan_id = derived_plan_id,
+            huss_row = source_rows[[1L]][1L]
+        )
+    }
+    if (!n_cand) {
+        return(climate)
+    }
+    cand_plan_ids <- cand_plan_ids[seq_len(n_cand)]
+    candidates <- candidates[seq_len(n_cand)]
+
+    reusable_ids <- character()
+    if (!isTRUE(overwrite) && isTRUE(resume)) {
+        existing_cov <- tryCatch(
+            store$coverage(
+                plan_id = collapse::funique(cand_plan_ids, sort = FALSE)
+            ),
             error = function(e) data.table::data.table()
         )
-        if (
-            !isTRUE(overwrite) &&
-                isTRUE(resume) &&
-                nrow(existing) &&
-                all(existing$complete %in% TRUE)
-        ) {
-            derived_ids <- c(derived_ids, derived_plan_id)
-            provenance[[length(provenance) + 1L]] <- list(
-                plan_id = derived_plan_id,
+        if (nrow(existing_cov)) {
+            g_ex <- collapse::GRP(existing_cov$plan_id, sort = FALSE)
+            ex_splits <- collapse::gsplit(
+                seq_len(nrow(existing_cov)),
+                g_ex,
+                use.g.names = FALSE
+            )
+            ex_complete <- vapply(
+                ex_splits,
+                function(idx) all(existing_cov$complete[idx] %in% TRUE),
+                logical(1L)
+            )
+            reusable_ids <- g_ex$groups[[1L]][ex_complete]
+        }
+    }
+
+    derived_ids <- character(n_cand)
+    provenance <- vector("list", n_cand)
+    pending <- vector("list", n_cand)
+    n_pending <- 0L
+    for (k in seq_len(n_cand)) {
+        cand <- candidates[[k]]
+        if (cand$derived_plan_id %in% reusable_ids) {
+            derived_ids[[k]] <- cand$derived_plan_id
+            provenance[[k]] <- list(
+                plan_id = cand$derived_plan_id,
                 derived_from = inputs,
-                source_plan_ids = source_plan_ids,
+                source_plan_ids = cand$source_plan_ids,
                 reused = TRUE
             )
             if (!is.null(reporter)) {
@@ -1527,110 +1569,168 @@ shift_climate__derive_hurs_climate <- function(
                     )
                 )
             }
-            next
+        } else {
+            n_pending <- n_pending + 1L
+            pending[[n_pending]] <- cand
         }
+    }
 
-        if (is.null(raw)) {
-            # Derivation must read every source partition. `shift_data()` is a
-            # preview API by default and would otherwise stop after 100 rows,
-            # often before tas and ps partitions are reached.
-            raw <- shift_data(climate, n = Inf, variables = inputs)
-        }
-        data_rows <- raw[
-            shift_climate__humidity_identity_match(
-                raw,
-                identity,
-                identity_columns
-            )
-        ]
-        data_rows <- data_rows[plan_id %in% source_plan_ids]
-        derived <- morpher__derive_hurs_rows(data_rows)
-        if (!nrow(derived)) {
-            cli::cli_abort(
-                "Derived hurs produced no rows for the resolved CMIP identity.",
-                class = "epwshiftr_hurs_derivation_error"
-            )
-        }
-
-        huss_row <- source_rows[[1L]][1L]
-        now <- state__now_utc()
-        plan <- data.frame(
-            plan_id = derived_plan_id,
-            query_id = huss_row$query_id[[1L]],
-            file_key = huss_row$file_key[[1L]],
-            site_id = huss_row$site_id[[1L]],
-            variable_id = "hurs",
-            lon = huss_row$lon[[1L]],
-            lat = huss_row$lat[[1L]],
-            method = huss_row$method[[1L]],
-            time_start = min(derived$time, na.rm = TRUE),
-            time_stop = max(derived$time, na.rm = TRUE),
-            status = "done",
-            available_time_count = data.table::uniqueN(derived$time),
-            attempt_count = 1L,
-            last_error = NA_character_,
-            created_at = now,
-            updated_at = now,
-            stringsAsFactors = FALSE
+    if (n_pending > 0L) {
+        pending <- pending[seq_len(n_pending)]
+        pending_file_keys <- vapply(
+            pending,
+            function(item) item$huss_row$file_key[[1L]],
+            character(1L)
         )
-        file <- store_catalog__read_in(
+        file_catalog <- store_catalog__read_in(
             store,
             "file_catalog",
             "file_key",
-            plan$file_key[[1L]]
-        )[1L]
-        if (!nrow(file)) {
+            collapse::funique(pending_file_keys, sort = FALSE)
+        )
+        file_pos <- collapse::fmatch(pending_file_keys, file_catalog$file_key)
+        if (anyNA(file_pos)) {
             cli::cli_abort(
                 "Cannot persist derived hurs because its source file catalog row is missing."
             )
         }
-        derived[, `:=`(
-            plan_id = derived_plan_id,
-            file_key = plan$file_key[[1L]],
-            query_id = plan$query_id[[1L]],
-            method = plan$method[[1L]]
-        )]
 
-        # Write the plan before its result rows so a crash leaves an explicit,
-        # resumable incomplete plan instead of an orphaned Parquet artifact.
-        store__replace_rows(store, "extraction_plan", plan, "plan_id")
-        store__delete_by_key(
-            store,
-            "extraction_result",
-            "plan_id",
-            derived_plan_id
-        )
-        results <- store__write_extract_partitions(
-            store,
-            derived,
-            data.table::as.data.table(plan),
-            file,
-            overwrite = overwrite
-        )
-        store__replace_rows(
-            store,
-            "extraction_result",
-            as.data.frame(results),
-            "result_id"
-        )
-        derived_ids <- c(derived_ids, derived_plan_id)
-        provenance[[length(provenance) + 1L]] <- list(
-            plan_id = derived_plan_id,
-            derived_from = inputs,
-            source_plan_ids = source_plan_ids,
-            equation = "e=q*p/(epsilon+(1-epsilon)*q); hurs=100*e/pws(tas)",
-            reused = FALSE
-        )
-        if (!is.null(reporter)) {
-            reporter$notice(
-                "Derived hurs from huss + tas + ps",
-                outcome = "completed",
-                details = list(
-                    unit_type = "derived_variable",
-                    variable = "hurs",
-                    rows = nrow(derived)
+        # Derivation must read every source partition. `shift_data()` is a
+        # preview API by default and would otherwise stop after 100 rows,
+        # often before tas and ps partitions are reached.
+        raw <- shift_data(climate, n = Inf, variables = inputs)
+
+        pending_plans <- vector("list", n_pending)
+        pending_results <- vector("list", n_pending)
+        pending_rows <- integer(n_pending)
+        for (k in seq_len(n_pending)) {
+            cand <- pending[[k]]
+            data_rows <- raw[
+                shift_climate__humidity_identity_match(
+                    raw,
+                    cand$identity,
+                    identity_columns
                 )
+            ]
+            data_rows <- data_rows[
+                data_rows[["plan_id"]] %in% cand$source_plan_ids
+            ]
+            derived <- morpher__derive_hurs_rows(data_rows)
+            if (!nrow(derived)) {
+                cli::cli_abort(
+                    "Derived hurs produced no rows for the resolved CMIP identity.",
+                    class = "epwshiftr_hurs_derivation_error"
+                )
+            }
+
+            huss_row <- cand$huss_row
+            now <- state__now_utc()
+            plan_dt <- data.table::data.table(
+                plan_id = cand$derived_plan_id,
+                query_id = huss_row$query_id[[1L]],
+                file_key = huss_row$file_key[[1L]],
+                site_id = huss_row$site_id[[1L]],
+                variable_id = "hurs",
+                lon = huss_row$lon[[1L]],
+                lat = huss_row$lat[[1L]],
+                method = huss_row$method[[1L]],
+                time_start = min(derived$time, na.rm = TRUE),
+                time_stop = max(derived$time, na.rm = TRUE),
+                status = "done",
+                available_time_count = data.table::uniqueN(derived$time),
+                attempt_count = 1L,
+                last_error = NA_character_,
+                created_at = now,
+                updated_at = now
             )
+            data.table::set(
+                derived,
+                j = "plan_id",
+                value = cand$derived_plan_id
+            )
+            data.table::set(
+                derived,
+                j = "file_key",
+                value = plan_dt$file_key[[1L]]
+            )
+            data.table::set(
+                derived,
+                j = "query_id",
+                value = plan_dt$query_id[[1L]]
+            )
+            data.table::set(derived, j = "method", value = plan_dt$method[[1L]])
+
+            file_row <- collapse::ss(
+                file_catalog,
+                file_pos[[k]],
+                check = FALSE
+            )
+            results <- store__write_extract_partitions(
+                store,
+                derived,
+                plan_dt,
+                file_row,
+                overwrite = overwrite
+            )
+            pending_plans[[k]] <- plan_dt
+            pending_results[[k]] <- results
+            pending_rows[[k]] <- nrow(derived)
+        }
+
+        all_plans <- data.table::rbindlist(
+            pending_plans,
+            use.names = TRUE,
+            fill = TRUE
+        )
+        all_results <- data.table::rbindlist(
+            pending_results,
+            use.names = TRUE,
+            fill = TRUE
+        )
+        plan_ids_new <- collapse::funique(all_plans$plan_id, sort = FALSE)
+        # Commit all derived extraction plans and results together in one
+        # atomic transaction after their Parquet partitions and artifacts exist.
+        store_catalog__replace_rows_tx(
+            store,
+            list(
+                list(
+                    table = "extraction_plan",
+                    column = "plan_id",
+                    keys = plan_ids_new,
+                    rows = all_plans
+                ),
+                list(
+                    table = "extraction_result",
+                    column = "plan_id",
+                    keys = plan_ids_new,
+                    rows = all_results
+                )
+            ),
+            store = store
+        )
+
+        for (k in seq_len(n_pending)) {
+            cand <- pending[[k]]
+            idx <- cand$index
+            derived_ids[[idx]] <- cand$derived_plan_id
+            provenance[[idx]] <- list(
+                plan_id = cand$derived_plan_id,
+                derived_from = inputs,
+                source_plan_ids = cand$source_plan_ids,
+                equation = "e=q*p/(epsilon+(1-epsilon)*q); hurs=100*e/pws(tas)",
+                reused = FALSE
+            )
+            if (!is.null(reporter)) {
+                reporter$notice(
+                    "Derived hurs from huss + tas + ps",
+                    outcome = "completed",
+                    details = list(
+                        unit_type = "derived_variable",
+                        variable = "hurs",
+                        rows = pending_rows[[k]]
+                    )
+                )
+            }
         }
     }
 

@@ -36,15 +36,16 @@ shift_run_store__with_store <- function(
     fn,
     create = FALSE,
     allow_error = FALSE,
-    default = NULL
+    default = NULL,
+    opener = shift_run_store__open
 ) {
     store <- if (isTRUE(allow_error)) {
         tryCatch(
-            shift_run_store__open(x, create = create),
+            opener(x, create = create),
             error = function(e) NULL
         )
     } else {
-        shift_run_store__open(x, create = create)
+        opener(x, create = create)
     }
     if (is.null(store)) {
         return(default)
@@ -180,19 +181,11 @@ shift_run_store__decode_json <- function(
 }
 # }}}
 
-# Read identity rows from a verified DuckDB connection. Callers issuing several
-# reads in one step check the store once via store__conn() and reuse this.
-# shift_run_store__rows_conn {{{
-shift_run_store__rows_conn <- function(conn, table, key, ids) {
-    store_catalog__read_in(conn, table, key, ids)
-}
-# }}}
-
 # Read only the requested identity rows from an open store; lifecycle errors
 # surface directly from store__conn() rather than becoming empty results.
 # shift_run_store__rows {{{
 shift_run_store__rows <- function(store, table, key, ids) {
-    shift_run_store__rows_conn(store__conn(store), table, key, ids)
+    store_catalog__read_in(store, table, key, ids)
 }
 # }}}
 
@@ -441,25 +434,39 @@ shift_run_store__run_register <- function(plan) {
     shift_run_store__cases_write(store, run_id, plan@meta$expected_cases)
     # Shared catalog checks belong to every consuming child and survive fresh
     # worker sessions even though they are excluded from the plan hash.
-    for (record in plan@meta$shared_inputs$selection_records) {
-        evidence <- if (is.character(record)) {
-            jsonlite::fromJSON(record, simplifyVector = FALSE)
-        } else {
-            record
-        }
-        shift_run_store__event_append(
-            store,
-            run_id,
-            stage = "resolve",
-            status = "selection",
-            message = "Recorded input selection evidence.",
-            details = list(kind = "input_selection", evidence = evidence),
-            snapshot = FALSE,
-            event_id = state__hash(
+    records <- plan@meta$shared_inputs$selection_records
+    n_records <- length(records)
+    if (n_records) {
+        event_ids <- character(n_records)
+        details_json <- character(n_records)
+        for (i in seq_len(n_records)) {
+            record <- records[[i]]
+            evidence <- if (is.character(record)) {
+                jsonlite::fromJSON(record, simplifyVector = FALSE)
+            } else {
+                record
+            }
+            event_ids[[i]] <- state__hash(
                 run_id,
                 "input_selection",
                 shift_persist__spec_json(evidence)
             )
+            details_json[[i]] <- shift_persist__spec_json(list(
+                kind = "input_selection",
+                evidence = evidence
+            ))
+        }
+        shift_run_store__events_append(
+            store,
+            run_id,
+            data.table::data.table(
+                event_id = event_ids,
+                stage = rep("resolve", n_records),
+                status = rep("selection", n_records),
+                message = rep("Recorded input selection evidence.", n_records),
+                details_json = details_json
+            ),
+            snapshot = FALSE
         )
     }
     run_id
@@ -557,6 +564,132 @@ shift_run_store__cases_write <- function(store, run_id, cases) {
 }
 # }}}
 
+# Batch-append immutable run events in one manifest write and at most one live
+# sidecar snapshot flush. Intra-batch duplicate event_ids keep the first row to
+# match idempotent per-row append semantics.
+# shift_run_store__events_append {{{
+shift_run_store__events_append <- function(
+    store,
+    run_id,
+    events_dt,
+    snapshot = TRUE
+) {
+    checkmate::assert_string(run_id, min.chars = 1L)
+    checkmate::assert_flag(snapshot)
+    empty_events <- function() {
+        data.table::data.table(
+            event_id = character(),
+            run_id = character(),
+            step_id = character(),
+            stage = character(),
+            status = character(),
+            message = character(),
+            details_json = character(),
+            created_at = as.POSIXct(character(), tz = "UTC")
+        )
+    }
+    if (is.null(events_dt)) {
+        return(invisible(empty_events()))
+    }
+    checkmate::assert_data_frame(events_dt)
+    n_rows <- nrow(events_dt)
+    if (!n_rows) {
+        return(invisible(empty_events()))
+    }
+
+    dt_names <- names(events_dt)
+    stage <- as.character(events_dt[["stage"]])
+    status <- as.character(events_dt[["status"]])
+    now <- state__now_utc()
+    created_at <- if ("created_at" %in% dt_names) {
+        as.POSIXct(events_dt[["created_at"]], tz = "UTC")
+    } else {
+        rep(now, n_rows)
+    }
+    step_id <- if ("step_id" %in% dt_names) {
+        val <- events_dt[["step_id"]]
+        if (is.list(val)) {
+            vapply(val, state__chr1, character(1L))
+        } else {
+            as.character(val)
+        }
+    } else {
+        rep(NA_character_, n_rows)
+    }
+    message <- if ("message" %in% dt_names) {
+        val <- events_dt[["message"]]
+        if (is.list(val)) {
+            vapply(val, state__chr1, character(1L))
+        } else {
+            as.character(val)
+        }
+    } else {
+        rep(NA_character_, n_rows)
+    }
+    details_json <- if ("details_json" %in% dt_names) {
+        as.character(events_dt[["details_json"]])
+    } else if ("details" %in% dt_names) {
+        vapply(
+            events_dt[["details"]],
+            function(item) {
+                if (is.null(item)) {
+                    NA_character_
+                } else {
+                    shift_persist__spec_json(item)
+                }
+            },
+            character(1L)
+        )
+    } else {
+        rep(NA_character_, n_rows)
+    }
+    event_id <- if ("event_id" %in% dt_names) {
+        as.character(events_dt[["event_id"]])
+    } else {
+        rep(NA_character_, n_rows)
+    }
+    missing_id <- which(is.na(event_id) | !nzchar(event_id))
+    if (length(missing_id)) {
+        rand <- stats::runif(length(missing_id))
+        for (k in seq_along(missing_id)) {
+            idx <- missing_id[[k]]
+            event_id[[idx]] <- state__hash(
+                run_id,
+                stage[[idx]],
+                status[[idx]],
+                created_at[[idx]],
+                rand[[k]]
+            )
+        }
+    }
+
+    rows <- data.table::data.table(
+        event_id = event_id,
+        run_id = rep(run_id, n_rows),
+        step_id = step_id,
+        stage = stage,
+        status = status,
+        message = message,
+        details_json = details_json,
+        created_at = created_at
+    )
+    keep <- !duplicated(rows$event_id)
+    if (!all(keep)) {
+        rows <- collapse::ss(rows, which(keep), check = FALSE)
+    }
+    store__append_new_rows(store, "shift_run_event", rows, "event_id")
+    if (isTRUE(snapshot)) {
+        # A terminal event must reach observers at once; others may coalesce.
+        shift_run_store__live_snapshot(
+            store,
+            run_id,
+            urgent = any(rows$status %in% STATE_TERMINAL_STATUSES)
+        )
+    }
+    invisible(rows)
+}
+# }}}
+
 # Append one immutable run event for status displays and recovery diagnostics.
 # Reporter callers may defer the sidecar snapshot until their paired heartbeat
 # update so a single milestone does not rewrite the same live state twice.
@@ -591,16 +724,7 @@ shift_run_store__event_append <- function(
         },
         created_at = now
     )
-    store__append_new_rows(store, "shift_run_event", row, "event_id")
-    if (isTRUE(snapshot)) {
-        # A terminal event must reach observers at once; others may coalesce.
-        shift_run_store__live_snapshot(
-            store,
-            run_id,
-            urgent = status %in% STATE_TERMINAL_STATUSES
-        )
-    }
-    invisible(row)
+    shift_run_store__events_append(store, run_id, row, snapshot = snapshot)
 }
 # }}}
 
@@ -609,30 +733,36 @@ shift_run_store__event_append <- function(
 # shift_run_store__diagnostics_record {{{
 shift_run_store__diagnostics_record <- function(store, run_id, diagnostics) {
     diagnostics <- shift_stage__diagnostics_normalize(diagnostics)
-    if (!nrow(diagnostics)) {
+    n_diag <- nrow(diagnostics)
+    if (!n_diag) {
         return(invisible(diagnostics))
     }
-    for (i in seq_len(nrow(diagnostics))) {
-        row <- diagnostics[i]
-        details <- c(
-            list(kind = "scientific_diagnostic"),
-            as.list(row)
-        )
-        shift_run_store__event_append(
-            store,
+    event_ids <- character(n_diag)
+    details_json <- character(n_diag)
+    for (i in seq_len(n_diag)) {
+        row_list <- as.list(diagnostics[i])
+        event_ids[[i]] <- state__hash(
             run_id,
-            stage = row$stage[[1L]],
-            status = "diagnostic",
-            message = row$message[[1L]],
-            details = details,
-            snapshot = i == nrow(diagnostics),
-            event_id = state__hash(
-                run_id,
-                "scientific-diagnostic",
-                as.list(row)
-            )
+            "scientific-diagnostic",
+            row_list
         )
+        details_json[[i]] <- shift_persist__spec_json(c(
+            list(kind = "scientific_diagnostic"),
+            row_list
+        ))
     }
+    shift_run_store__events_append(
+        store,
+        run_id,
+        data.table::data.table(
+            event_id = event_ids,
+            stage = diagnostics$stage,
+            status = rep("diagnostic", n_diag),
+            message = diagnostics$message,
+            details_json = details_json
+        ),
+        snapshot = TRUE
+    )
     invisible(diagnostics)
 }
 # }}}
@@ -1241,28 +1371,28 @@ shift_run_store__run_handle <- function(
     plan = NULL
 ) {
     conn <- store__conn(store)
-    row <- shift_run_store__rows_conn(conn, "shift_run", "run_id", run_id)
+    row <- store_catalog__read_in(conn, "shift_run", "run_id", run_id)
     if (!nrow(row)) {
         cli::cli_abort(
             "Shift run {.val {run_id}} was not found in {.path {store$path}}."
         )
     }
-    cases <- shift_run_store__rows_conn(
+    cases <- store_catalog__read_in(
         conn,
         "shift_run_case",
         "run_id",
         run_id
     )
-    events <- shift_run_store__rows_conn(
+    events <- store_catalog__read_in(
         conn,
         "shift_run_event",
         "run_id",
         run_id
     )
     events <- events[order(events[["created_at"]])]
-    jobs <- shift_run_store__rows_conn(conn, "shift_run_job", "run_id", run_id)
+    jobs <- store_catalog__read_in(conn, "shift_run_job", "run_id", run_id)
     jobs <- jobs[order(jobs[["attempt"]])]
-    steps <- shift_run_store__rows_conn(
+    steps <- store_catalog__read_in(
         conn,
         "shift_run_step",
         "run_id",
@@ -1329,7 +1459,7 @@ shift_run_store__live_snapshot_write <- function(
     # repeats the same answer; a connection failure still surfaces from DuckDB.
     conn <- store__conn(store)
     rows <- function(table, key, ids) {
-        shift_run_store__rows_conn(conn, table, key, ids)
+        store_catalog__read_in(conn, table, key, ids)
     }
     run <- rows("shift_run", "run_id", run_id)
     if (!nrow(run)) {
