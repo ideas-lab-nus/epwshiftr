@@ -939,13 +939,69 @@ store_extract__run <- function(
 
     # Only uncached remote work enters the pool. Local reads, complete
     # plans and cached payloads keep their inexpensive synchronous path.
+    # Batch manifest reads for all already-done plans before the loop so
+    # resume verification runs in O(1) queries instead of O(N) queries.
+    done_results_all <- NULL
+    done_res_splits <- list()
+    done_res_keys <- character()
+    done_artifacts_all <- NULL
+    if (!overwrite && resume) {
+        done_plan_ids <- plans$plan_id[plans$status == "done"]
+        if (length(done_plan_ids)) {
+            done_results_all <- store_catalog__read_in(
+                private$conn,
+                "extraction_result",
+                "plan_id",
+                done_plan_ids
+            )
+            if (nrow(done_results_all)) {
+                g_res <- collapse::GRP(done_results_all$plan_id, sort = FALSE)
+                done_res_splits <- collapse::gsplit(
+                    seq_len(nrow(done_results_all)),
+                    g_res,
+                    use.g.names = FALSE
+                )
+                done_res_keys <- g_res$groups[[1L]]
+                done_artifacts_all <- store_catalog__read_in(
+                    private$conn,
+                    "artifact",
+                    "artifact_id",
+                    done_results_all$artifact_id
+                )
+            }
+        }
+    }
+
     jobs <- vector("list", nrow(plans))
     for (i in seq_len(nrow(plans))) {
         plan <- plans[i]
         resumed_outputs[i] <- list(
-            if (!overwrite && resume) {
+            if (
+                !overwrite &&
+                    resume &&
+                    identical(plan$status[[1L]], "done")
+            ) {
+                rp <- collapse::fmatch(plan$plan_id[[1L]], done_res_keys)
+                plan_results <- if (is.na(rp)) {
+                    done_results_all[0L]
+                } else {
+                    collapse::ss(
+                        done_results_all,
+                        done_res_splits[[rp]],
+                        check = FALSE
+                    )
+                }
+                plan_file <- catalog[
+                    if (is.na(file_rows[[i]])) integer() else file_rows[[i]]
+                ]
                 tryCatch(
-                    store_extract__resume_plan(private, plan),
+                    store_extract__resume_plan(
+                        private,
+                        plan,
+                        results = plan_results,
+                        artifacts = done_artifacts_all,
+                        file = plan_file
+                    ),
                     error = identity
                 )
             } else {
@@ -1159,17 +1215,25 @@ store_extract__run <- function(
 # }}}
 
 # store_extract__resume_plan {{{
-store_extract__resume_plan <- function(private, plan) {
+store_extract__resume_plan <- function(
+    private,
+    plan,
+    results = NULL,
+    artifacts = NULL,
+    file = NULL
+) {
     if (!identical(plan$status[[1L]], "done")) {
         return(NULL)
     }
     target_plan_id <- plan$plan_id[[1L]]
-    results <- store_catalog__read_in(
-        private$conn,
-        "extraction_result",
-        "plan_id",
-        target_plan_id
-    )
+    if (is.null(results)) {
+        results <- store_catalog__read_in(
+            private$conn,
+            "extraction_result",
+            "plan_id",
+            target_plan_id
+        )
+    }
     if (!nrow(results)) {
         return(NULL)
     }
@@ -1184,26 +1248,34 @@ store_extract__resume_plan <- function(private, plan) {
     }
     # Check only this requested plan, using the artifact snapshot that
     # committed with its result rather than current catalogue labels.
-    artifacts <- store_catalog__read_in(
-        private$conn,
-        "artifact",
-        "artifact_id",
-        results$artifact_id
-    )
-    file <- store_catalog__read_in(
-        private$conn,
-        "file_catalog",
-        "file_key",
-        plan$file_key[[1L]]
-    )
+    if (is.null(artifacts)) {
+        artifacts <- store_catalog__read_in(
+            private$conn,
+            "artifact",
+            "artifact_id",
+            results$artifact_id
+        )
+    }
+    if (is.null(file)) {
+        file <- store_catalog__read_in(
+            private$conn,
+            "file_catalog",
+            "file_key",
+            plan$file_key[[1L]]
+        )
+    }
     context <- paste("plan", target_plan_id, "file", plan$file_key[[1L]])
     if (nrow(file) != 1L) {
         source_recovery__error("insufficient catalogue lineage", context)
     }
+    art_pos <- collapse::fmatch(results$artifact_id, artifacts$artifact_id)
     for (index in seq_len(nrow(results))) {
-        artifact <- artifacts[
-            artifacts[["artifact_id"]] == results$artifact_id[[index]]
-        ]
+        pos <- art_pos[[index]]
+        artifact <- if (is.na(pos)) {
+            artifacts[0L]
+        } else {
+            collapse::ss(artifacts, pos, check = FALSE)
+        }
         location <- paste(
             context,
             "artifact",
@@ -1636,13 +1708,39 @@ store_extract__write_partitions <- function(
         as.integer(format(dt$time, "%Y", tz = "UTC"))
     }
     data.table::set(dt, j = "year", value = partition_year)
-    years <- sort(unique(dt$year))
-    results <- vector("list", length(years))
-    for (i in seq_along(years)) {
+    if (!nrow(dt)) {
+        return(data.table::data.table())
+    }
+    g_year <- collapse::GRP(dt$year, sort = TRUE)
+    years <- g_year$groups[[1L]]
+    year_splits <- collapse::gsplit(
+        seq_len(nrow(dt)),
+        g_year,
+        use.g.names = FALSE
+    )
+    if (anyNA(years)) {
+        valid_g <- collapse::whichNA(years, invert = TRUE)
+        years <- years[valid_g]
+        year_splits <- year_splits[valid_g]
+    }
+    n_years <- length(years)
+    if (!n_years) {
+        return(data.table::data.table())
+    }
+
+    dt_names <- names(dt)
+    has_derived_from <- "derived_from" %in% dt_names
+    has_derivation <- "derivation" %in% dt_names
+    has_source_plan_ids <- "source_plan_ids" %in% dt_names
+    plan_id <- plan$plan_id[[1L]]
+    query_id <- plan$query_id[[1L]]
+    file_key <- plan$file_key[[1L]]
+
+    results <- vector("list", n_years)
+    artifact_specs <- vector("list", n_years)
+    for (i in seq_len(n_years)) {
         target_year <- years[[i]]
-        # Use a non-column variable name so data.table does not resolve
-        # both sides of the predicate to `dt$year`.
-        chunk <- dt[dt[["year"]] == target_year]
+        chunk <- collapse::ss(dt, year_splits[[i]], check = FALSE)
         output_path <- store_extract__output_path(
             private,
             plan,
@@ -1651,32 +1749,41 @@ store_extract__write_partitions <- function(
             project = project
         )
         private$write_parquet(chunk, output_path, overwrite = overwrite)
-        artifact_id <- self$register_artifact(
+        artifact_specs[[i]] <- list(
             kind = "extract",
             path = output_path,
             role = "derived",
             project = project,
-            query_id = plan$query_id[[1L]],
-            file_key = plan$file_key[[1L]],
+            query_id = query_id,
+            file_key = file_key,
             metadata = list(
-                plan_id = plan$plan_id[[1L]],
+                plan_id = plan_id,
                 year = as.integer(target_year),
                 source_lineage = source_lineage,
                 # Derived-variable rows carry their scientific lineage
                 # in both the Parquet data and artifact manifest. Raw
                 # extraction chunks simply record null provenance.
-                derived_from = if ("derived_from" %in% names(chunk)) {
-                    unique(as.character(chunk$derived_from))
+                derived_from = if (has_derived_from) {
+                    collapse::funique(
+                        as.character(chunk$derived_from),
+                        sort = FALSE
+                    )
                 } else {
                     NULL
                 },
-                derivation = if ("derivation" %in% names(chunk)) {
-                    unique(as.character(chunk$derivation))
+                derivation = if (has_derivation) {
+                    collapse::funique(
+                        as.character(chunk$derivation),
+                        sort = FALSE
+                    )
                 } else {
                     NULL
                 },
-                source_plan_ids = if ("source_plan_ids" %in% names(chunk)) {
-                    unique(as.character(chunk$source_plan_ids))
+                source_plan_ids = if (has_source_plan_ids) {
+                    collapse::funique(
+                        as.character(chunk$source_plan_ids),
+                        sort = FALSE
+                    )
                 } else {
                     NULL
                 }
@@ -1688,11 +1795,20 @@ store_extract__write_partitions <- function(
             chunk,
             output_path,
             target_year,
-            artifact_id
+            NA_character_
         )
     }
 
-    data.table::rbindlist(results, use.names = TRUE, fill = TRUE)
+    artifact_ids <- store_catalog__register_artifacts(
+        self,
+        private,
+        artifact_specs
+    )
+    out <- data.table::rbindlist(results, use.names = TRUE, fill = TRUE)
+    if (nrow(out)) {
+        data.table::set(out, j = "artifact_id", value = artifact_ids)
+    }
+    out
 }
 # }}}
 

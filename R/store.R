@@ -2336,6 +2336,14 @@ store__delete_by_key <- function(store, table, key, values) {
 }
 # }}}
 
+# Register multiple file artifacts in the store manifest in a single batch.
+# store__register_artifacts {{{
+store__register_artifacts <- function(store, specs) {
+    private <- store__private(store)
+    store_catalog__register_artifacts(store, private, specs)
+}
+# }}}
+
 # Write extraction output partitions through an open EsgStore.
 # store__write_extract_partitions {{{
 store__write_extract_partitions <- function(

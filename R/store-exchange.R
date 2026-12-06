@@ -74,52 +74,6 @@ store_exchange__assert_no_local_cache <- function(dt, message) {
     invisible(NULL)
 }
 
-# Select exact identifiers through bound SQL literals, preserving empty schemas.
-store_exchange__rows <- function(conn, table, column, ids) {
-    q_table <- ddb_ident(conn, table)
-    q_col <- ddb_ident(conn, column)
-    ids <- collapse::funique(ids[!is.na(ids)], sort = FALSE)
-    n <- length(ids)
-    if (!n) {
-        return(data.table::as.data.table(ddb_query(
-            conn,
-            paste0("SELECT * FROM ", q_table, " WHERE FALSE")
-        )))
-    }
-    chunk_size <- 2000L
-    if (n <= chunk_size) {
-        return(data.table::as.data.table(ddb_query(
-            conn,
-            paste0(
-                "SELECT * FROM ",
-                q_table,
-                " WHERE ",
-                q_col,
-                " IN (",
-                paste(ddb_literal(conn, ids), collapse = ","),
-                ")"
-            )
-        )))
-    }
-    starts <- seq.int(1L, n, by = chunk_size)
-    chunks <- lapply(starts, function(s) {
-        e <- min(s + chunk_size - 1L, n)
-        ddb_query(
-            conn,
-            paste0(
-                "SELECT * FROM ",
-                q_table,
-                " WHERE ",
-                q_col,
-                " IN (",
-                paste(ddb_literal(conn, ids[s:e]), collapse = ","),
-                ")"
-            )
-        )
-    })
-    data.table::rbindlist(chunks, use.names = TRUE)
-}
-
 # Encode timestamps as numeric seconds explicitly. The destination's own schema,
 # rather than classes supplied by a receipt, controls safe reconstruction.
 store_exchange__encode <- function(rows) {
@@ -268,7 +222,7 @@ store_exchange__export <- function(store, private, plan_id, path) {
     checkmate::assert_string(path, min.chars = 1L)
     private$with_store_lock({
         fetch <- function(tbl, col, ids) {
-            store_exchange__rows(private$conn, tbl, col, ids)
+            store_catalog__read_in(private$conn, tbl, col, ids)
         }
         plans <- fetch("extraction_plan", "plan_id", plan_id)
         if (
@@ -393,7 +347,7 @@ store_exchange__import <- function(
         plans <- data$extraction_plan
         results <- data$extraction_result
         artifacts <- data$artifact
-        local <- store_exchange__rows(
+        local <- store_catalog__read_in(
             private$conn,
             "extraction_plan",
             "plan_id",
@@ -406,7 +360,7 @@ store_exchange__import <- function(
             "plan_id"
         )
         files <- data$file_catalog
-        local_files <- store_exchange__rows(
+        local_files <- store_catalog__read_in(
             private$conn,
             "file_catalog",
             "file_key",
@@ -503,88 +457,35 @@ store_exchange__import <- function(
             }
 
             # Batch Parquet coverage verification across unique artifact paths
-            # using DuckDB filename = true, falling back if any Parquet already
-            # declares a user column named `filename`.
+            # through the shared chunked reader using named filename tagging so
+            # user columns named `filename` never collide.
             unique_paths <- collapse::funique(
                 unname(artifact_paths),
                 sort = FALSE
             )
-            scan_parquet_batch <- function(paths_chunk) {
-                path_lits <- paste(
-                    ddb_literal(private$conn, paths_chunk),
-                    collapse = ","
+            q_source <- ddb_ident(private$conn, "__source_file")
+            summaries <- store_parquet__read_chunks(
+                private$conn,
+                paths = unique_paths,
+                chunk_size = 1000L,
+                include_source_file = TRUE,
+                source_file_col = "__source_file",
+                union_by_name = TRUE,
+                select_sql = paste0(
+                    q_source,
+                    ", plan_id, file_key, query_id, site_id, variable_id,",
+                    " COUNT(*) AS row_count,",
+                    " COUNT(DISTINCT time) AS unique_time_count,",
+                    " MIN(time) AS time_min,",
+                    " MAX(time) AS time_max,",
+                    " MIN(year) AS first_year,",
+                    " MAX(year) AS last_year"
+                ),
+                group_by = paste0(
+                    q_source,
+                    ", plan_id, file_key, query_id, site_id, variable_id"
                 )
-                has_filename_col <- tryCatch(
-                    {
-                        sc <- ddb_query(
-                            private$conn,
-                            sprintf(
-                                "SELECT name FROM parquet_schema([%s]) WHERE name = 'filename' LIMIT 1",
-                                path_lits
-                            )
-                        )
-                        nrow(sc) > 0L
-                    },
-                    error = function(e) TRUE
-                )
-                if (has_filename_col) {
-                    parts <- lapply(paths_chunk, function(p) {
-                        df <- ddb_query(
-                            private$conn,
-                            paste0(
-                                "SELECT plan_id,file_key,query_id,site_id,variable_id,",
-                                "COUNT(*) AS row_count,",
-                                "COUNT(DISTINCT time) AS unique_time_count,",
-                                "MIN(time) AS time_min,",
-                                "MAX(time) AS time_max,",
-                                "MIN(year) AS first_year,",
-                                "MAX(year) AS last_year ",
-                                "FROM read_parquet(",
-                                ddb_literal(private$conn, p),
-                                ") GROUP BY plan_id,file_key,query_id,site_id,variable_id"
-                            )
-                        )
-                        df[["__source_file"]] <- rep(p, nrow(df))
-                        df
-                    })
-                    return(data.table::rbindlist(
-                        parts,
-                        use.names = TRUE,
-                        fill = TRUE
-                    ))
-                }
-                data.table::as.data.table(ddb_query(
-                    private$conn,
-                    paste0(
-                        "SELECT filename AS __source_file,",
-                        "plan_id,file_key,query_id,site_id,variable_id,",
-                        "COUNT(*) AS row_count,",
-                        "COUNT(DISTINCT time) AS unique_time_count,",
-                        "MIN(time) AS time_min,",
-                        "MAX(time) AS time_max,",
-                        "MIN(year) AS first_year,",
-                        "MAX(year) AS last_year ",
-                        "FROM read_parquet([",
-                        path_lits,
-                        "], filename = true, union_by_name = true) ",
-                        "GROUP BY filename,plan_id,file_key,query_id,site_id,variable_id"
-                    )
-                ))
-            }
-            n_up <- length(unique_paths)
-            summaries <- if (n_up <= 1000L) {
-                scan_parquet_batch(unique_paths)
-            } else {
-                data.table::rbindlist(
-                    lapply(seq.int(1L, n_up, by = 1000L), function(s) {
-                        scan_parquet_batch(unique_paths[
-                            s:min(s + 999L, n_up)
-                        ])
-                    }),
-                    use.names = TRUE,
-                    fill = TRUE
-                )
-            }
+            )
             sum_splits <- list()
             sum_pos <- rep(NA_integer_, n_art)
             if (nrow(summaries)) {
@@ -676,7 +577,7 @@ store_exchange__import <- function(
             }
         }
         fetch <- function(tbl, col, ids) {
-            store_exchange__rows(private$conn, tbl, col, ids)
+            store_catalog__read_in(private$conn, tbl, col, ids)
         }
         reused <- local$plan_id[local$status %in% c("done", "empty")]
         if (length(reused)) {
@@ -925,7 +826,7 @@ store_exchange__export_plans <- function(private, plan_id, path) {
     )
     checkmate::assert_string(path, min.chars = 1L)
     private$with_store_lock({
-        plans <- store_exchange__rows(
+        plans <- store_catalog__read_in(
             private$conn,
             "extraction_plan",
             "plan_id",
@@ -940,7 +841,7 @@ store_exchange__export_plans <- function(private, plan_id, path) {
             )
         }
         plans <- plans[match(plan_id, plans$plan_id)]
-        files <- store_exchange__rows(
+        files <- store_catalog__read_in(
             private$conn,
             "file_catalog",
             "file_key",
@@ -948,13 +849,13 @@ store_exchange__export_plans <- function(private, plan_id, path) {
         )
         cache_msg <- "Plans with registered local file caches must stay in their original store."
         store_exchange__assert_no_local_cache(files, cache_msg)
-        queries <- store_exchange__rows(
+        queries <- store_catalog__read_in(
             private$conn,
             "query_run",
             "query_id",
             unique(plans$query_id)
         )
-        links <- store_exchange__rows(
+        links <- store_catalog__read_in(
             private$conn,
             "esg_query_file",
             "file_key",
@@ -963,7 +864,7 @@ store_exchange__export_plans <- function(private, plan_id, path) {
         links <- links[links$query_id %in% queries$query_id]
         metadata <- list(
             query_run = queries,
-            esg_file = store_exchange__rows(
+            esg_file = store_catalog__read_in(
                 private$conn,
                 "esg_file",
                 "file_key",
@@ -1154,7 +1055,7 @@ store_exchange__import_plans <- function(
         for (table in tables) {
             key <- keys[[table]]
             incoming <- data[[table]]
-            existing[[table]] <- store_exchange__rows(
+            existing[[table]] <- store_catalog__read_in(
                 private$conn,
                 table,
                 key,

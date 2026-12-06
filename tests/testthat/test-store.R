@@ -5125,4 +5125,580 @@ test_that("store_catalog__delete_in still errors on a closed EsgStore when value
 })
 # }}}
 
+# store_parquet__read_chunks {{{
+test_that("store_parquet__read_chunks handles multi-file, heterogeneous schemas, filename columns, projection, where, limits, and empty paths", {
+    s <- store_test__new()
+    conn <- store__conn(s)
+    p_dir <- withr::local_tempdir()
+
+    p1 <- normalizePath(
+        file.path(p_dir, "part1.parquet"),
+        winslash = "/",
+        mustWork = FALSE
+    )
+    p2 <- normalizePath(
+        file.path(p_dir, "part2.parquet"),
+        winslash = "/",
+        mustWork = FALSE
+    )
+    p3 <- normalizePath(
+        file.path(p_dir, "part3.parquet"),
+        winslash = "/",
+        mustWork = FALSE
+    )
+
+    dt1 <- data.table::data.table(
+        id = 1:3,
+        filename = c("user-a.nc", "user-b.nc", "user-c.nc"),
+        val = c(10.0, 20.0, 30.0)
+    )
+    dt2 <- data.table::data.table(
+        id = 4:6,
+        filename = c("user-d.nc", "user-e.nc", "user-f.nc"),
+        extra = c("x", "y", "z")
+    )
+    dt3 <- data.table::data.table(
+        id = 7:9,
+        val = c(70.0, 80.0, 90.0)
+    )
+
+    store_catalog__write_parquet(dt1, p1, conn = conn)
+    store_catalog__write_parquet(dt2, p2, conn = conn)
+    store_catalog__write_parquet(dt3, p3, conn = conn)
+    paths <- c(p1, p2, p3)
+
+    # Empty paths returns empty data.table
+    empty_dt <- store_parquet__read_chunks(s, character())
+    expect_s3_class(empty_dt, "data.table")
+    expect_identical(nrow(empty_dt), 0L)
+
+    # Multi-file heterogeneous schemas + collision-free __source_file with user filename column
+    all_rows <- store_parquet__read_chunks(
+        s,
+        paths,
+        chunk_size = 2L,
+        include_source_file = TRUE
+    )
+    expect_identical(nrow(all_rows), 9L)
+    expect_true(all(
+        c("id", "filename", "val", "extra", "__source_file") %in%
+            names(all_rows)
+    ))
+    expect_identical(
+        all_rows$filename[all_rows$id <= 3L],
+        c("user-a.nc", "user-b.nc", "user-c.nc")
+    )
+    expect_identical(
+        all_rows[["__source_file"]][all_rows$id <= 3L],
+        rep(p1, 3L)
+    )
+    expect_identical(
+        all_rows[["__source_file"]][all_rows$id >= 4L & all_rows$id <= 6L],
+        rep(p2, 3L)
+    )
+    expect_identical(
+        all_rows[["__source_file"]][all_rows$id >= 7L],
+        rep(p3, 3L)
+    )
+    expect_true(all(is.na(all_rows$extra[all_rows$id <= 3L])))
+    expect_true(all(is.na(all_rows$val[all_rows$id >= 4L & all_rows$id <= 6L])))
+
+    # Column projection with and without include_source_file (accepts raw conn too)
+    proj_only <- store_parquet__read_chunks(
+        conn,
+        c(p1, p2),
+        columns = c("id", "filename")
+    )
+    expect_identical(names(proj_only), c("id", "filename"))
+    expect_identical(nrow(proj_only), 6L)
+
+    proj_with_src <- store_parquet__read_chunks(
+        conn,
+        c(p1, p2),
+        columns = c("id", "filename"),
+        include_source_file = TRUE,
+        source_file_col = "__src"
+    )
+    expect_identical(names(proj_with_src), c("__src", "id", "filename"))
+    expect_setequal(unique(proj_with_src[["__src"]]), c(p1, p2))
+
+    # WHERE pushdown including 0-row match preserving schema
+    filtered <- store_parquet__read_chunks(
+        s,
+        paths,
+        where = "id >= 3 AND id <= 7",
+        chunk_size = 2L
+    )
+    expect_identical(sort(filtered$id), 3:7)
+
+    zero_match <- store_parquet__read_chunks(
+        s,
+        paths,
+        columns = c("id", "val"),
+        where = "id > 999",
+        chunk_size = 2L
+    )
+    expect_identical(nrow(zero_match), 0L)
+    expect_identical(names(zero_match), c("id", "val"))
+
+    # Finite limit stops early before reading later chunks; limit = Inf reads all; limit = 0 keeps schema
+    queries_run <- 0L
+    orig_ddb_query <- ddb_query
+    testthat::local_mocked_bindings(
+        ddb_query = function(conn, sql, ...) {
+            queries_run <<- queries_run + 1L
+            orig_ddb_query(conn, sql, ...)
+        }
+    )
+
+    lim4 <- store_parquet__read_chunks(
+        s,
+        paths,
+        limit = 4L,
+        chunk_size = 1L
+    )
+    expect_identical(nrow(lim4), 4L)
+    expect_identical(lim4$id, 1:4)
+    expect_identical(queries_run, 2L)
+
+    queries_run <- 0L
+    lim3 <- store_parquet__read_chunks(
+        s,
+        paths,
+        limit = 3L,
+        chunk_size = 1L
+    )
+    expect_identical(nrow(lim3), 3L)
+    expect_identical(queries_run, 1L)
+
+    queries_run <- 0L
+    lim0 <- store_parquet__read_chunks(
+        s,
+        paths,
+        columns = c("id", "val"),
+        limit = 0L,
+        chunk_size = 1L
+    )
+    expect_identical(nrow(lim0), 0L)
+    expect_identical(names(lim0), c("id", "val"))
+    expect_identical(queries_run, 1L)
+
+    queries_run <- 0L
+    lim_inf <- store_parquet__read_chunks(
+        s,
+        paths,
+        limit = Inf,
+        chunk_size = 1L
+    )
+    expect_identical(nrow(lim_inf), 9L)
+    expect_identical(queries_run, 3L)
+
+    # Closed store fails even on empty paths
+    s$close()
+    expect_error(
+        store_parquet__read_chunks(s, character()),
+        "closed"
+    )
+})
+# }}}
+
+# store_catalog__register_artifacts {{{
+test_that("store_catalog__register_artifacts matches single registration with one lock and write batch", {
+    s_single <- store_test__new()
+    s_batch <- store_test__new()
+    s_df <- store_test__new()
+
+    files <- c("a.txt", "b.txt", "c.txt")
+    for (st in list(s_single, s_batch, s_df)) {
+        for (idx in seq_along(files)) {
+            target <- file.path(st$path, "outputs", files[[idx]])
+            writeLines(paste("payload", idx), target)
+        }
+    }
+
+    # Empty specs return character() without touching the manifest
+    expect_identical(store__register_artifacts(s_batch, list()), character())
+    expect_identical(
+        store__register_artifacts(
+            s_batch,
+            data.frame(
+                kind = character(),
+                path = character(),
+                stringsAsFactors = FALSE
+            )
+        ),
+        character()
+    )
+
+    # Register individually in s_single
+    single_ids <- c(
+        s_single$register_artifact(
+            kind = "output",
+            path = file.path("outputs", "a.txt"),
+            project = "CMIP6",
+            file_key = "fk-1",
+            metadata = list(year = 2050L, tag = "first")
+        ),
+        s_single$register_artifact(
+            kind = "extract",
+            path = file.path("outputs", "b.txt"),
+            status = "planned",
+            metadata = list()
+        ),
+        s_single$register_artifact(
+            kind = "output",
+            path = file.path("outputs", "c.txt"),
+            checksum_type = "md5",
+            dict_id = "dict-1",
+            source_commit = "abc123",
+            metadata = list(year = 2052L)
+        )
+    )
+
+    # Count lock and replace_rows calls for batch registration in s_batch
+    p_batch <- priv(s_batch)
+    lock_calls <- 0L
+    replace_calls <- 0L
+    unlockBinding("with_store_lock", p_batch)
+    orig_lock <- p_batch$with_store_lock
+    p_batch$with_store_lock <- function(expr) {
+        lock_calls <<- lock_calls + 1L
+        orig_lock(expr)
+    }
+    lockBinding("with_store_lock", p_batch)
+
+    unlockBinding("replace_rows", p_batch)
+    orig_replace <- p_batch$replace_rows
+    p_batch$replace_rows <- function(table, rows, key) {
+        replace_calls <<- replace_calls + 1L
+        orig_replace(table, rows, key)
+    }
+    lockBinding("replace_rows", p_batch)
+
+    batch_specs <- list(
+        list(
+            kind = "output",
+            path = file.path("outputs", "a.txt"),
+            project = "CMIP6",
+            file_key = "fk-1",
+            metadata = list(year = 2050L, tag = "first")
+        ),
+        list(
+            kind = "extract",
+            path = file.path("outputs", "b.txt"),
+            status = "planned"
+        ),
+        list(
+            kind = "output",
+            path = file.path("outputs", "c.txt"),
+            checksum_type = "md5",
+            dict_id = "dict-1",
+            source_commit = "abc123",
+            metadata = list(year = 2052L)
+        )
+    )
+    batch_ids <- store__register_artifacts(s_batch, batch_specs)
+    expect_identical(batch_ids, single_ids)
+    expect_identical(lock_calls, 1L)
+    expect_identical(replace_calls, 1L)
+
+    cols_cmp <- setdiff(
+        names(store__read_table(s_single, "artifact")),
+        c("created_at", "updated_at")
+    )
+    t_single <- store__read_table(s_single, "artifact")[order(artifact_id)]
+    t_batch <- store__read_table(s_batch, "artifact")[order(artifact_id)]
+    expect_equal(
+        t_batch[, cols_cmp, with = FALSE],
+        t_single[, cols_cmp, with = FALSE]
+    )
+
+    # Data-frame input parity
+    df_specs <- data.frame(
+        kind = c("output", "extract", "output"),
+        path = file.path("outputs", files),
+        project = c("CMIP6", NA_character_, NA_character_),
+        status = c("available", "planned", "available"),
+        checksum_type = c("sha256", "sha256", "md5"),
+        file_key = c("fk-1", NA_character_, NA_character_),
+        dict_id = c(NA_character_, NA_character_, "dict-1"),
+        source_commit = c(NA_character_, NA_character_, "abc123"),
+        stringsAsFactors = FALSE
+    )
+    df_specs$metadata <- I(list(
+        list(year = 2050L, tag = "first"),
+        list(),
+        list(year = 2052L)
+    ))
+    df_ids <- store__register_artifacts(s_df, df_specs)
+    expect_identical(df_ids, single_ids)
+    t_df <- store__read_table(s_df, "artifact")[order(artifact_id)]
+    expect_equal(
+        t_df[, cols_cmp, with = FALSE],
+        t_single[, cols_cmp, with = FALSE]
+    )
+
+    # Duplicate artifact_id within one batch keeps last and returns full ID vector
+    dup_ids <- store__register_artifacts(
+        s_batch,
+        list(
+            list(
+                kind = "output",
+                path = file.path("outputs", "a.txt"),
+                file_key = "fk-1",
+                metadata = list(version = 1L)
+            ),
+            list(
+                kind = "output",
+                path = file.path("outputs", "a.txt"),
+                file_key = "fk-1",
+                metadata = list(version = 2L)
+            )
+        )
+    )
+    expect_identical(length(dup_ids), 2L)
+    expect_identical(dup_ids[[1L]], dup_ids[[2L]])
+    dup_row <- store_catalog__read_where(
+        s_batch,
+        "artifact",
+        list(artifact_id = dup_ids[[1L]])
+    )
+    expect_identical(nrow(dup_row), 1L)
+    expect_match(dup_row$metadata_json[[1L]], "\"version\":2")
+
+    # All-or-nothing error leaves manifest untouched on bad spec / outside-root path
+    s_err <- store_test__new()
+    good_file <- file.path(s_err$path, "outputs", "ok.txt")
+    writeLines("ok", good_file)
+    outside_file <- tempfile("outside-", fileext = ".txt")
+    writeLines("nope", outside_file)
+    withr::defer(unlink(outside_file))
+
+    expect_error(
+        store__register_artifacts(
+            s_err,
+            list(
+                list(kind = "output", path = good_file),
+                list(kind = "invalid_kind", path = good_file)
+            )
+        )
+    )
+    expect_identical(nrow(store__read_table(s_err, "artifact")), 0L)
+
+    expect_error(
+        store__register_artifacts(
+            s_err,
+            list(
+                list(kind = "output", path = good_file),
+                list(kind = "output", path = outside_file)
+            )
+        ),
+        "outside"
+    )
+    expect_identical(nrow(store__read_table(s_err, "artifact")), 0L)
+
+    # Closed store errors even on empty specs
+    s_err$close()
+    expect_error(store__register_artifacts(s_err, list()), "closed")
+})
+# }}}
+
+# store_extract__write_partitions multi-year batching and resume batching {{{
+test_that("store_extract__write_partitions splits years in one pass and registers artifacts in one batch", {
+    s <- store_test__new()
+    query_id <- s$add_files(
+        store_test__result(docs = store_test__file_docs()),
+        label = "multi-year-part"
+    )
+    file <- store_catalog__read_where(
+        s,
+        "file_catalog",
+        list(query_id = query_id)
+    )[1L]
+    plan <- data.table::data.table(
+        plan_id = "plan-multi-yr",
+        query_id = query_id,
+        file_key = file$file_key[[1L]],
+        site_id = "site-1",
+        variable_id = "tas",
+        lon = 100.0,
+        lat = 1.0,
+        method = "nearest",
+        time_start = as.POSIXct("2060-01-01 00:00:00", tz = "UTC"),
+        time_stop = as.POSIXct("2062-12-31 00:00:00", tz = "UTC")
+    )
+    # Deliberately unsorted years to confirm sorted output parity with sort(unique(year))
+    dt <- data.table::data.table(
+        plan_id = "plan-multi-yr",
+        file_key = file$file_key[[1L]],
+        query_id = query_id,
+        site_id = "site-1",
+        variable_id = "tas",
+        time = as.POSIXct(
+            c(
+                "2062-01-01 00:00:00",
+                "2060-01-01 00:00:00",
+                "2061-06-15 00:00:00",
+                "2060-07-01 00:00:00",
+                "2062-12-31 00:00:00"
+            ),
+            tz = "UTC"
+        ),
+        cf_year = c(2062L, 2060L, 2061L, 2060L, 2062L),
+        lon = rep(100.0, 5L),
+        lat = rep(1.0, 5L),
+        value = c(301, 299, 300, 299.5, 301.5),
+        derived_from = rep("tas", 5L)
+    )
+
+    p <- priv(s)
+    art_replace_calls <- 0L
+    unlockBinding("replace_rows", p)
+    orig_replace <- p$replace_rows
+    p$replace_rows <- function(table, rows, key) {
+        if (identical(table, "artifact")) {
+            art_replace_calls <<- art_replace_calls + 1L
+        }
+        orig_replace(table, rows, key)
+    }
+    lockBinding("replace_rows", p)
+
+    res <- store__write_extract_partitions(
+        s,
+        dt = dt,
+        plan = plan,
+        file = file,
+        overwrite = TRUE,
+        project = "CMIP6"
+    )
+    expect_identical(res$year, c(2060L, 2061L, 2062L))
+    expect_identical(res$row_count, c(2L, 1L, 2L))
+    expect_identical(art_replace_calls, 1L)
+
+    arts <- store_catalog__read_in(
+        s,
+        "artifact",
+        "artifact_id",
+        res$artifact_id
+    )
+    expect_identical(nrow(arts), 3L)
+    expect_true(all(arts$status == "available"))
+    expect_true(all(arts$role == "derived"))
+
+    # Read written Parquet partitions back via shared chunked reader
+    abs_paths <- vapply(
+        res$output_path,
+        store_abs_path,
+        character(1L),
+        root = s$path
+    )
+    roundtrip <- store_parquet__read_chunks(s, abs_paths)
+    expect_identical(nrow(roundtrip), 5L)
+    expect_identical(sort(roundtrip$value), sort(dt$value))
+})
+
+test_that("store_extract__run batches extraction_result reads across multiple done plans", {
+    s <- store_test__new()
+    docs <- data.table::rbindlist(list(
+        store_test__file_docs(
+            path = "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20600101-20601231.nc",
+            variable_id = "tas"
+        ),
+        store_test__file_docs(
+            path = "hurs_day_EC-Earth3_ssp585_r1i1p1f1_gr_20600101-20601231.nc",
+            variable_id = "hurs"
+        ),
+        store_test__file_docs(
+            path = "rsds_day_EC-Earth3_ssp585_r1i1p1f1_gr_20600101-20601231.nc",
+            variable_id = "rsds"
+        )
+    ))
+    query_id <- s$add_files(
+        store_test__result(docs = docs),
+        label = "batch-resume"
+    )
+    files <- store_catalog__read_where(
+        s,
+        "file_catalog",
+        list(query_id = query_id)
+    )
+    expect_identical(nrow(files), 3L)
+
+    now <- state__now_utc()
+    plans <- data.table::data.table(
+        plan_id = paste0("plan-done-", seq_len(3L)),
+        query_id = rep(query_id, 3L),
+        file_key = files$file_key,
+        site_id = rep("site-1", 3L),
+        variable_id = files$variable_id,
+        lon = rep(100.0, 3L),
+        lat = rep(1.0, 3L),
+        method = rep("nearest", 3L),
+        time_start = rep(as.POSIXct("2060-01-01 00:00:00", tz = "UTC"), 3L),
+        time_stop = rep(as.POSIXct("2060-12-31 00:00:00", tz = "UTC"), 3L),
+        status = rep("done", 3L),
+        available_time_count = rep(2L, 3L),
+        attempt_count = rep(1L, 3L),
+        last_error = rep(NA_character_, 3L),
+        created_at = rep(now, 3L),
+        updated_at = rep(now, 3L)
+    )
+    priv(s)$append_rows("extraction_plan", as.data.frame(plans))
+
+    for (i in seq_len(3L)) {
+        dt <- data.table::data.table(
+            plan_id = plans$plan_id[[i]],
+            file_key = files$file_key[[i]],
+            query_id = query_id,
+            site_id = "site-1",
+            variable_id = files$variable_id[[i]],
+            time = as.POSIXct(
+                c("2060-01-01 00:00:00", "2060-06-01 00:00:00"),
+                tz = "UTC"
+            ),
+            cf_year = c(2060L, 2060L),
+            lon = c(100.0, 100.0),
+            lat = c(1.0, 1.0),
+            value = c(290.0 + i, 295.0 + i)
+        )
+        res_rows <- store__write_extract_partitions(
+            s,
+            dt = dt,
+            plan = plans[i],
+            file = files[i],
+            overwrite = TRUE,
+            source_lineage = list(
+                schema = "epwshiftr-source-lineage-v1",
+                request = source_recovery__describe(files[i]),
+                access_method = "OPeNDAP",
+                target = files$url_opendap[[i]]
+            )
+        )
+        priv(s)$append_rows("extraction_result", as.data.frame(res_rows))
+    }
+
+    read_in_tables <- character()
+    orig_read_in <- store_catalog__read_in
+    testthat::local_mocked_bindings(
+        store_catalog__read_in = function(
+            conn,
+            table,
+            column,
+            values,
+            extra_where = NULL
+        ) {
+            read_in_tables <<- c(read_in_tables, table)
+            orig_read_in(conn, table, column, values, extra_where = extra_where)
+        }
+    )
+
+    out <- s$extract(plan_id = plans$plan_id, resume = TRUE, overwrite = FALSE)
+    expect_identical(nrow(out), 3L)
+    expect_true(all(out$status == "done"))
+    expect_identical(sum(read_in_tables == "extraction_result"), 1L)
+    expect_identical(sum(read_in_tables == "artifact"), 1L)
+    expect_identical(sum(read_in_tables == "file_catalog"), 1L)
+})
+# }}}
+
 # vim: fdm=marker :
