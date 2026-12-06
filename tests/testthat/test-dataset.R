@@ -236,12 +236,23 @@ dataset_test__mock_progress <- function(env = parent.frame()) {
 }
 
 mirai_dataset_symbols <- c(
+    "DATASET_WORKER_HANDLE_OPTION",
+    "DATASET_WORKER_HANDLE_CACHE_LIMIT",
     "EsgDataset",
     "DatasetAsyncTask",
     "dataset__async_condition",
     "dataset__async_unavailable",
     "dataset__async_error",
+    "dataset__private",
     "dataset__validate_runtime_pool",
+    "dataset__runtime_pool",
+    "dataset__with_async_pool",
+    "dataset__open_async_pool",
+    "dataset__close_worker_handles",
+    "dataset__close_async_pool",
+    "dataset__with_session_async_pool",
+    "dataset__ensure_owned_async_pool",
+    "dataset__close_owned_async_pool",
     "dataset__progress_bar",
     "dataset__progress_update",
     "dataset__progress_done"
@@ -3432,6 +3443,466 @@ test_that("dataset__prime_time_bounds() caches selected bounds for reuse without
     expect_identical(reads, 0L)
     expect_equal(reused$start, primed$start[c(1L, 3L)])
     expect_equal(reused$end, primed$end[c(1L, 3L)])
+})
+# }}}
+
+# Async session pool reuse & worker-local NetCDF handle cache {{{
+# Instrument RNetCDF::open.nc and RNetCDF::close.nc inside every worker of
+# `pool` so tests can verify exact cross-process open/close counts per URL.
+dataset_test__trace_worker_nc <- function(pool, log_path) {
+    log_norm <- normalizePath(log_path, winslash = "/", mustWork = FALSE)
+    mirai_runtime__await(
+        mirai::everywhere(
+            {
+                loadNamespace("RNetCDF")
+                open_tracer <- bquote({
+                    cat(
+                        paste0(
+                            "open\t",
+                            normalizePath(
+                                con,
+                                winslash = "/",
+                                mustWork = FALSE
+                            ),
+                            "\n"
+                        ),
+                        file = .(log_norm),
+                        append = TRUE
+                    )
+                })
+                close_tracer <- bquote({
+                    cat("close\n", file = .(log_norm), append = TRUE)
+                })
+                suppressMessages(base::trace(
+                    RNetCDF::open.nc,
+                    tracer = open_tracer,
+                    print = FALSE
+                ))
+                suppressMessages(base::trace(
+                    RNetCDF::close.nc,
+                    tracer = close_tracer,
+                    print = FALSE
+                ))
+                TRUE
+            },
+            log_norm = log_norm,
+            .compute = pool$profile
+        ),
+        timeout = dataset_async_timeout
+    )
+    invisible(log_norm)
+}
+
+# Parse open/close trace records produced by dataset_test__trace_worker_nc().
+dataset_test__read_nc_trace <- function(log_path) {
+    if (!file.exists(log_path)) {
+        return(list(opens = character(), closes = 0L))
+    }
+    lines <- readLines(log_path, warn = FALSE)
+    open_lines <- lines[startsWith(lines, "open\t")]
+    list(
+        opens = sub("^open\t", "", open_lines),
+        closes = sum(lines == "close")
+    )
+}
+
+test_that("EsgDataset$read_region(async = TRUE) reuses one session pool and caches worker NetCDF handles", {
+    skip_on_cran()
+    path1 <- withr::local_tempfile(fileext = ".nc")
+    path2 <- withr::local_tempfile(fileext = ".nc")
+    tas1 <- array(seq_len(12L) + 270.25, c(3L, 2L, 2L))
+    hurs1 <- array(seq_len(12L) + 50.5, c(3L, 2L, 2L))
+    tas2 <- array(seq_len(12L) + 280.75, c(3L, 2L, 2L))
+    hurs2 <- array(seq_len(12L) + 60.5, c(3L, 2L, 2L))
+    dataset_test__write_nc(
+        time_values = c(0, 1, 2),
+        units = "days since 2050-01-01 00:00:00",
+        tas = tas1,
+        extra_vars = list(hurs = list(values = hurs1)),
+        path = path1
+    )
+    dataset_test__write_nc(
+        time_values = c(3, 4, 5),
+        units = "days since 2050-01-01 00:00:00",
+        tas = tas2,
+        extra_vars = list(hurs = list(values = hurs2)),
+        path = path2
+    )
+    ds <- EsgDataset$new(c(path1, path2))
+    ds$open()
+    on.exit(ds$close(), add = TRUE)
+
+    trace_log <- withr::local_tempfile(fileext = ".log")
+    pool_opens <- 0L
+    opened_pools <- list()
+    original_open <- mirai_runtime__open_pool
+    testthat::local_mocked_bindings(
+        mirai_runtime__open_pool = function(...) {
+            pool_opens <<- pool_opens + 1L
+            pool <- original_open(...)
+            opened_pools[[length(opened_pools) + 1L]] <<- pool
+            dataset_test__trace_worker_nc(pool, trace_log)
+            pool
+        }
+    )
+
+    res_sync <- ds$read_region(
+        variable = c("tas", "hurs"),
+        lon = 10.2,
+        lat = 0.2,
+        time = NULL,
+        async = FALSE
+    )
+    res_async <- ds$read_region(
+        variable = c("tas", "hurs"),
+        lon = 10.2,
+        lat = 0.2,
+        time = NULL,
+        async = TRUE,
+        timeout = dataset_async_timeout
+    )
+
+    expect_equal(res_async, res_sync, tolerance = 0)
+    expect_identical(pool_opens, 1L)
+    expect_length(opened_pools, 1L)
+    expect_true(isTRUE(opened_pools[[1L]]$closed))
+    expect_false(ps::ps_is_running(opened_pools[[1L]]$workers[[1L]]$handle))
+    expect_null(dataset__runtime_pool(ds))
+    expect_null(getOption(DATASET_WORKER_HANDLE_OPTION))
+
+    trace <- dataset_test__read_nc_trace(trace_log)
+    expected_urls <- normalizePath(
+        c(path1, path2),
+        winslash = "/",
+        mustWork = FALSE
+    )
+    expect_identical(sort(trace$opens), sort(expected_urls))
+    expect_identical(trace$closes, 2L)
+})
+
+test_that("dataset__read_regions(async = TRUE) reuses one session pool and worker handle across multi-slice reads", {
+    skip_on_cran()
+    path <- withr::local_tempfile(fileext = ".nc")
+    lat <- seq(0, 50, by = 10)
+    lon <- seq(10, 310, by = 60)
+    time_vals <- 0:9
+    n_vals <- length(time_vals) * length(lat) * length(lon)
+    tas <- array(
+        270 + seq_len(n_vals) * 0.125,
+        c(length(time_vals), length(lat), length(lon))
+    )
+    hurs <- array(
+        40 + seq_len(n_vals) * 0.25,
+        c(length(time_vals), length(lat), length(lon))
+    )
+    dataset_test__write_nc(
+        time_values = time_vals,
+        units = "days since 2050-01-01 00:00:00",
+        lat = lat,
+        lon = lon,
+        tas = tas,
+        extra_vars = list(hurs = list(values = hurs)),
+        path = path
+    )
+    ds <- EsgDataset$new(path)
+    ds$open()
+    on.exit(ds$close(), add = TRUE)
+
+    sites <- data.table::data.table(
+        site_id = c("west", "east"),
+        lon = c(10.1, 309.9),
+        lat = c(0.1, 49.9),
+        method = c("nearest", "nearest"),
+        time_start = as.POSIXct(
+            c("2050-01-01 00:00:00", "2050-01-08 00:00:00"),
+            tz = "UTC"
+        ),
+        time_stop = as.POSIXct(
+            c("2050-01-03 00:00:00", "2050-01-10 00:00:00"),
+            tz = "UTC"
+        )
+    )
+
+    trace_log <- withr::local_tempfile(fileext = ".log")
+    pool_opens <- 0L
+    opened_pools <- list()
+    original_open <- mirai_runtime__open_pool
+    testthat::local_mocked_bindings(
+        mirai_runtime__open_pool = function(...) {
+            pool_opens <<- pool_opens + 1L
+            pool <- original_open(...)
+            opened_pools[[length(opened_pools) + 1L]] <<- pool
+            dataset_test__trace_worker_nc(pool, trace_log)
+            pool
+        }
+    )
+
+    res_sync <- dataset__read_regions(
+        ds,
+        variable = c("tas", "hurs"),
+        sites = sites,
+        time = NULL,
+        async = FALSE
+    )
+    res_async <- dataset__read_regions(
+        ds,
+        variable = c("tas", "hurs"),
+        sites = sites,
+        time = NULL,
+        async = TRUE,
+        timeout = dataset_async_timeout
+    )
+
+    expect_gte(nrow(attr(res_async, "read_slices", exact = TRUE)), 4L)
+    expect_equal(res_async, res_sync, tolerance = 0)
+    expect_identical(pool_opens, 1L)
+    expect_length(opened_pools, 1L)
+    expect_true(isTRUE(opened_pools[[1L]]$closed))
+    expect_false(ps::ps_is_running(opened_pools[[1L]]$workers[[1L]]$handle))
+    expect_null(dataset__runtime_pool(ds))
+
+    trace <- dataset_test__read_nc_trace(trace_log)
+    expected_url <- normalizePath(path, winslash = "/", mustWork = FALSE)
+    expect_identical(trace$opens, expected_url)
+    expect_identical(trace$closes, 1L)
+})
+
+test_that("worker-local NetCDF handle cache recovers stale handles, closes cleanly, and preserves unborrowed immediate closure", {
+    skip_on_cran()
+    path <- dataset_test__shared_table_pair()[[1L]]
+    ds <- EsgDataset$new(path)
+    ds$open()
+    on.exit(ds$close(), add = TRUE)
+
+    # 1. Single-slice unborrowed call closes its handle immediately and does not
+    # populate the worker-local handle cache option.
+    single_log <- withr::local_tempfile(fileext = ".log")
+    original_open <- mirai_runtime__open_pool
+    testthat::with_mocked_bindings(
+        {
+            vals_single <- as.numeric(ds$var_get(
+                "tas",
+                start = c(1L, 1L, 1L),
+                count = c(2L, 1L, 1L),
+                collapse = TRUE,
+                async = TRUE,
+                timeout = dataset_async_timeout
+            ))
+            expect_equal(vals_single, c(11, 12), tolerance = 0)
+        },
+        mirai_runtime__open_pool = function(...) {
+            pool <- original_open(...)
+            dataset_test__trace_worker_nc(pool, single_log)
+            pool
+        }
+    )
+    single_trace <- dataset_test__read_nc_trace(single_log)
+    expect_length(single_trace$opens, 1L)
+    expect_identical(single_trace$closes, 1L)
+
+    # 2. Borrowed pool caches the worker handle across slices, recovers if the
+    # cached handle becomes stale, and releases cleanly via dataset__close_worker_handles().
+    pool <- mirai_runtime__open_pool(
+        n = 1L,
+        dispatcher = TRUE,
+        prefix = "epwshiftr-worker-cache",
+        bootstrap = FALSE,
+        output = FALSE
+    )
+    on.exit(
+        dataset__close_async_pool(pool, force = TRUE, quiet = TRUE),
+        add = TRUE
+    )
+    borrowed_log <- withr::local_tempfile(fileext = ".log")
+    dataset_test__trace_worker_nc(pool, borrowed_log)
+
+    vals <- dataset__with_async_pool(ds, pool, {
+        first <- as.numeric(ds$var_get(
+            "tas",
+            start = c(1L, 1L, 1L),
+            count = c(2L, 1L, 1L),
+            collapse = TRUE,
+            async = TRUE,
+            timeout = dataset_async_timeout
+        ))
+        second <- as.numeric(ds$var_get(
+            "tas",
+            start = c(2L, 1L, 1L),
+            count = c(2L, 1L, 1L),
+            collapse = TRUE,
+            async = TRUE,
+            timeout = dataset_async_timeout
+        ))
+        list(first = first, second = second)
+    })
+    expect_equal(vals$first, c(11, 12), tolerance = 0)
+    expect_equal(vals$second, c(12, 13), tolerance = 0)
+    trace_mid <- dataset_test__read_nc_trace(borrowed_log)
+    expect_length(trace_mid$opens, 1L)
+    expect_identical(trace_mid$closes, 0L)
+
+    # Simulate a stale cached handle by closing the underlying RNetCDF handle
+    # directly inside the worker without evicting the cache entry.
+    cache_opt <- DATASET_WORKER_HANDLE_OPTION
+    mirai_runtime__await(
+        mirai::everywhere(
+            {
+                cache <- getOption(cache_opt)
+                h <- get(target_url, envir = cache$handles, inherits = FALSE)
+                RNetCDF::close.nc(h)
+                TRUE
+            },
+            cache_opt = cache_opt,
+            target_url = path,
+            .compute = pool$profile
+        ),
+        timeout = dataset_async_timeout
+    )
+
+    recovered <- dataset__with_async_pool(ds, pool, {
+        third <- as.numeric(ds$var_get(
+            "tas",
+            start = c(1L, 1L, 1L),
+            count = c(3L, 1L, 1L),
+            collapse = TRUE,
+            async = TRUE,
+            timeout = dataset_async_timeout
+        ))
+        fourth <- as.numeric(ds$var_get(
+            "tas",
+            start = c(2L, 1L, 1L),
+            count = c(2L, 1L, 1L),
+            collapse = TRUE,
+            async = TRUE,
+            timeout = dataset_async_timeout
+        ))
+        list(third = third, fourth = fourth)
+    })
+    expect_equal(recovered$third, c(11, 12, 13), tolerance = 0)
+    expect_equal(recovered$fourth, c(12, 13), tolerance = 0)
+    trace_after_recover <- dataset_test__read_nc_trace(borrowed_log)
+    # 1 initial open + 1 reopen after stale handle; 4th slice reused reopened handle.
+    expect_length(trace_after_recover$opens, 2L)
+
+    closed_count <- dataset__close_worker_handles(pool)
+    expect_identical(closed_count, 1L)
+    expect_identical(dataset__close_worker_handles(pool), 0L)
+    worker_opt <- mirai_runtime__await(
+        mirai::everywhere(
+            list(
+                opt = getOption(cache_opt),
+                has_global = exists(
+                    cache_opt,
+                    envir = .GlobalEnv,
+                    inherits = FALSE
+                )
+            ),
+            cache_opt = cache_opt,
+            .compute = pool$profile
+        ),
+        timeout = dataset_async_timeout
+    )
+    expect_null(worker_opt[[1L]]$opt)
+    expect_false(isTRUE(worker_opt[[1L]]$has_global))
+    expect_null(getOption(DATASET_WORKER_HANDLE_OPTION))
+    mirai_runtime__close_pool(pool, quiet = TRUE)
+    expect_true(isTRUE(pool$closed))
+})
+
+test_that("session async pools close worker handles and pools cleanly on errors and preserve async_unavailable", {
+    skip_on_cran()
+    path <- withr::local_tempfile(fileext = ".nc")
+    tas <- array(seq_len(12L) + 270, c(3L, 2L, 2L))
+    hurs <- array(seq_len(12L) + 50, c(3L, 2L, 2L))
+    dataset_test__write_nc(
+        time_values = c(0, 1, 2),
+        units = "days since 2050-01-01 00:00:00",
+        tas = tas,
+        extra_vars = list(hurs = list(values = hurs)),
+        path = path
+    )
+    ds <- EsgDataset$new(path)
+    ds$open()
+    on.exit(ds$close(), add = TRUE)
+
+    # 1. Error mid-session still closes cached handles and the session pool.
+    trace_log <- withr::local_tempfile(fileext = ".log")
+    opened_pools <- list()
+    original_open <- mirai_runtime__open_pool
+    original_read_slice <- dataset__read_slice
+    slice_calls <- 0L
+    sites <- data.table::data.table(
+        site_id = "s1",
+        lon = 10.2,
+        lat = 0.2,
+        method = "nearest"
+    )
+    testthat::with_mocked_bindings(
+        {
+            expect_error(
+                dataset__read_regions(
+                    ds,
+                    variable = c("tas", "hurs"),
+                    sites = sites,
+                    time = NULL,
+                    async = TRUE,
+                    timeout = dataset_async_timeout
+                ),
+                "simulated slice failure"
+            )
+        },
+        mirai_runtime__open_pool = function(...) {
+            pool <- original_open(...)
+            opened_pools[[length(opened_pools) + 1L]] <<- pool
+            dataset_test__trace_worker_nc(pool, trace_log)
+            pool
+        },
+        dataset__read_slice = function(...) {
+            slice_calls <<- slice_calls + 1L
+            if (slice_calls == 2L) {
+                stop("simulated slice failure", call. = FALSE)
+            }
+            original_read_slice(...)
+        }
+    )
+    expect_length(opened_pools, 1L)
+    expect_true(isTRUE(opened_pools[[1L]]$closed))
+    expect_false(ps::ps_is_running(opened_pools[[1L]]$workers[[1L]]$handle))
+    expect_null(dataset__runtime_pool(ds))
+    err_trace <- dataset_test__read_nc_trace(trace_log)
+    expect_length(err_trace$opens, 1L)
+    expect_identical(err_trace$closes, 1L)
+
+    # 2. Pool launch failure raises epwshiftr_async_unavailable on both entrypoints.
+    testthat::with_mocked_bindings(
+        {
+            expect_error(
+                ds$read_region(
+                    variable = c("tas", "hurs"),
+                    lon = 10.2,
+                    lat = 0.2,
+                    time = NULL,
+                    async = TRUE,
+                    timeout = dataset_async_timeout
+                ),
+                class = "epwshiftr_async_unavailable"
+            )
+            expect_error(
+                dataset__read_regions(
+                    ds,
+                    variable = "tas",
+                    sites = sites,
+                    time = NULL,
+                    async = TRUE,
+                    timeout = dataset_async_timeout
+                ),
+                class = "epwshiftr_async_unavailable"
+            )
+        },
+        mirai_runtime__open_pool = function(...) {
+            stop("worker launch denied", call. = FALSE)
+        }
+    )
 })
 # }}}
 

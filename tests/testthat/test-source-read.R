@@ -289,4 +289,250 @@ test_that("file isolation callbacks allow independent sources to finish", {
     }
 })
 
+test_that("store__read_source reuses one source-scoped async pool and closes cleanly on close or error", {
+    skip_on_cran()
+    withr::local_options(epwshiftr.cache = FALSE)
+    path <- withr::local_tempfile(fileext = ".nc")
+    write_local_cmip6_netcdf_fixture(path, 2060L, calendar = "360_day")
+
+    file_row <- data.table::data.table(
+        file_key = basename(path),
+        filename = basename(path),
+        url_opendap = path,
+        variable_id = "tas",
+        experiment_id = "ssp245"
+    )
+    plans <- data.table::data.table(
+        variable_id = c("tas", "tas"),
+        lon = c(103.98, -106),
+        lat = c(1.37, 41),
+        method = c("nearest", "nearest"),
+        time_start = as.POSIXct(
+            c("2060-01-02 00:00:00", "2060-01-03 00:00:00"),
+            tz = "UTC"
+        ),
+        time_stop = as.POSIXct(
+            c("2060-01-03 23:59:59", "2060-01-04 23:59:59"),
+            tz = "UTC"
+        )
+    )
+
+    make_reporter <- function() {
+        env <- new.env(parent = emptyenv())
+        env$heartbeats <- 0L
+        env$notices <- list()
+        list(
+            heartbeat = function(...) {
+                env$heartbeats <- env$heartbeats + 1L
+                invisible(TRUE)
+            },
+            notice = function(message, outcome = NULL, details = NULL) {
+                env$notices[[length(env$notices) + 1L]] <- list(
+                    message = message,
+                    outcome = outcome,
+                    details = details
+                )
+                invisible(TRUE)
+            },
+            state = env
+        )
+    }
+
+    # Synchronous reference payloads for both plans.
+    sync_source <- new.env(parent = emptyenv())
+    sync_source$target <- path
+    sync_source$service <- "OPeNDAP"
+    sync_ds <- EsgDataset$new(path)
+    sync_ds$open()
+    sync_source$opened <- list(
+        dataset = sync_ds,
+        target = path,
+        access_method = "OPeNDAP"
+    )
+    on.exit(source__close_opened(sync_source), add = TRUE)
+    expected_1 <- store__read_source(
+        plans[1L],
+        file_row,
+        sync_source,
+        reporter = NULL
+    )
+    expected_2 <- store__read_source(
+        plans[2L],
+        file_row,
+        sync_source,
+        reporter = NULL
+    )
+    source__close_opened(sync_source)
+
+    # Async multi-plan OPeNDAP read with reporter: lazy-open ONE pool, reuse
+    # across plans with 1 worker open.nc, and close cleanly on source__close_opened().
+    trace_log <- withr::local_tempfile(fileext = ".log")
+    log_norm <- normalizePath(trace_log, winslash = "/", mustWork = FALSE)
+    pool_opens <- 0L
+    opened_pools <- list()
+    original_open <- mirai_runtime__open_pool
+
+    source <- new.env(parent = emptyenv())
+    source$target <- path
+    source$service <- "OPeNDAP"
+    ds <- EsgDataset$new(path)
+    ds$open()
+    source$opened <- list(
+        dataset = ds,
+        target = path,
+        access_method = "OPeNDAP"
+    )
+    on.exit(source__close_opened(source), add = TRUE)
+    reporter <- make_reporter()
+
+    testthat::with_mocked_bindings(
+        {
+            res_1 <- store__read_source(
+                plans[1L],
+                file_row,
+                source,
+                reporter = reporter
+            )
+            expect_identical(pool_opens, 1L)
+            expect_false(isTRUE(opened_pools[[1L]]$closed))
+            expect_null(res_1$opened$dataset)
+
+            res_2 <- store__read_source(
+                plans[2L],
+                file_row,
+                source,
+                reporter = reporter
+            )
+            expect_identical(pool_opens, 1L)
+            expect_false(isTRUE(opened_pools[[1L]]$closed))
+            expect_equal(res_1$payload, expected_1$payload, tolerance = 0)
+            expect_equal(res_2$payload, expected_2$payload, tolerance = 0)
+        },
+        mirai_runtime__open_pool = function(...) {
+            pool_opens <<- pool_opens + 1L
+            pool <- original_open(...)
+            opened_pools[[length(opened_pools) + 1L]] <<- pool
+            mirai_runtime__await(
+                mirai::everywhere(
+                    {
+                        loadNamespace("RNetCDF")
+                        open_tracer <- bquote({
+                            cat(
+                                paste0(
+                                    "open\t",
+                                    normalizePath(
+                                        con,
+                                        winslash = "/",
+                                        mustWork = FALSE
+                                    ),
+                                    "\n"
+                                ),
+                                file = .(log_norm),
+                                append = TRUE
+                            )
+                        })
+                        close_tracer <- bquote({
+                            cat("close\n", file = .(log_norm), append = TRUE)
+                        })
+                        suppressMessages(base::trace(
+                            RNetCDF::open.nc,
+                            tracer = open_tracer,
+                            print = FALSE
+                        ))
+                        suppressMessages(base::trace(
+                            RNetCDF::close.nc,
+                            tracer = close_tracer,
+                            print = FALSE
+                        ))
+                        TRUE
+                    },
+                    log_norm = log_norm,
+                    .compute = pool$profile
+                ),
+                timeout = 60
+            )
+            pool
+        }
+    )
+
+    source__close_opened(source)
+    expect_true(isTRUE(opened_pools[[1L]]$closed))
+    expect_false(ps::ps_is_running(opened_pools[[1L]]$workers[[1L]]$handle))
+    lines <- readLines(trace_log, warn = FALSE)
+    expect_identical(
+        sub("^open\t", "", lines[startsWith(lines, "open\t")]),
+        normalizePath(path, winslash = "/", mustWork = FALSE)
+    )
+    expect_identical(sum(lines == "close"), 1L)
+
+    # Error during read releases the owned pool immediately before ds$close().
+    err_ds <- EsgDataset$new(path)
+    err_ds$open()
+    on.exit(err_ds$close(), add = TRUE)
+    err_opened <- list(
+        dataset = err_ds,
+        target = path,
+        access_method = "OPeNDAP"
+    )
+    err_pools <- list()
+    bad_plan <- data.table::copy(plans[1L])
+    data.table::set(bad_plan, j = "variable_id", value = "missing_var")
+    testthat::with_mocked_bindings(
+        {
+            expect_error(
+                store__read_extract_dataset(
+                    err_ds,
+                    bad_plan,
+                    file_row,
+                    err_opened,
+                    reporter = reporter
+                ),
+                class = "epwshiftr_store_access_error"
+            )
+        },
+        mirai_runtime__open_pool = function(...) {
+            pool <- original_open(...)
+            err_pools[[length(err_pools) + 1L]] <<- pool
+            pool
+        }
+    )
+    expect_length(err_pools, 1L)
+    expect_true(isTRUE(err_pools[[1L]]$closed))
+    expect_false(ps::ps_is_running(err_pools[[1L]]$workers[[1L]]$handle))
+    err_ds$close()
+
+    # Worker launch failure falls back cleanly to synchronous OPeNDAP read.
+    fb_ds <- EsgDataset$new(path)
+    fb_ds$open()
+    on.exit(fb_ds$close(), add = TRUE)
+    fb_opened <- list(
+        dataset = fb_ds,
+        target = path,
+        access_method = "OPeNDAP"
+    )
+    fb_reporter <- make_reporter()
+    testthat::with_mocked_bindings(
+        {
+            fb_payload <- store__read_extract_dataset(
+                fb_ds,
+                plans[1L],
+                file_row,
+                fb_opened,
+                reporter = fb_reporter
+            )
+            expect_equal(
+                fb_payload,
+                expected_1$payload[names(fb_payload)],
+                tolerance = 0
+            )
+        },
+        mirai_runtime__open_pool = function(...) {
+            stop("worker launch blocked", call. = FALSE)
+        }
+    )
+    expect_length(fb_reporter$state$notices, 1L)
+    expect_identical(fb_reporter$state$notices[[1L]]$outcome, "fallback")
+    fb_ds$close()
+})
+
 # vim: fdm=marker :

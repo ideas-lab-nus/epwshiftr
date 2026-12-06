@@ -589,34 +589,55 @@ dataset__read_regions <- function(
     dataset__check_open(dataset)
     time <- dataset__normalize_region_time(dataset, time)
     file_count <- dataset$file_count
-    pieces <- vector("list", file_count * length(variable))
-    piece_index <- 0L
-    output_rows <- 0L
-    found <- stats::setNames(rep.int(FALSE, length(variable)), variable)
-    for (index in seq_len(file_count)) {
-        for (name in intersect(variable, dataset$get_variables(index))) {
-            piece <- dataset__read_regions_one(
-                dataset,
-                name,
-                sites,
-                time,
-                index,
-                async,
-                timeout
-            )
-            output_rows <- output_rows + nrow(piece)
-            if (output_rows > 250000L) {
-                stop(
-                    "The combined region read exceeds 250000 output rows; split the acquisition into time windows.",
-                    call. = FALSE
+    file_vars <- lapply(seq_len(file_count), function(index) {
+        intersect(variable, dataset$get_variables(index))
+    })
+    total_pairs <- sum(lengths(file_vars))
+    run_reads <- function() {
+        pieces <- vector("list", total_pairs)
+        piece_index <- 0L
+        output_rows <- 0L
+        found <- stats::setNames(rep.int(FALSE, length(variable)), variable)
+        for (index in seq_len(file_count)) {
+            for (name in file_vars[[index]]) {
+                piece <- dataset__read_regions_one(
+                    dataset,
+                    name,
+                    sites,
+                    time,
+                    index,
+                    async,
+                    timeout
                 )
+                output_rows <- output_rows + nrow(piece)
+                if (output_rows > 250000L) {
+                    stop(
+                        "The combined region read exceeds 250000 output rows; split the acquisition into time windows.",
+                        call. = FALSE
+                    )
+                }
+                found[[name]] <- TRUE
+                piece_index <- piece_index + 1L
+                pieces[[piece_index]] <- piece
             }
-            found[[name]] <- TRUE
-            piece_index <- piece_index + 1L
-            pieces[[piece_index]] <- piece
         }
+        list(pieces = pieces[seq_len(piece_index)], found = found)
     }
-    pieces <- pieces[seq_len(piece_index)]
+    read_result <- if (
+        isTRUE(async) &&
+            is.null(dataset__runtime_pool(dataset)) &&
+            total_pairs > 0L
+    ) {
+        dataset__with_session_async_pool(
+            dataset,
+            run_reads(),
+            operation = "read variable data"
+        )
+    } else {
+        run_reads()
+    }
+    pieces <- read_result$pieces
+    found <- read_result$found
     missing <- names(found)[!found]
     if (length(missing) == length(found)) {
         stop(
