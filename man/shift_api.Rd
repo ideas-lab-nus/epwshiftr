@@ -21,6 +21,7 @@
 \alias{shift_api}
 \alias{shift_request}
 \alias{shift_site}
+\alias{shift_sites}
 \alias{shift_cmip6}
 \alias{shift_control}
 \alias{shift_epw_future}
@@ -61,6 +62,7 @@ shift_extract(
   fallback = c("auto", "error"),
   overwrite = FALSE,
   resume = TRUE,
+  store = NULL,
   ui = shift_ui()
 )
 
@@ -163,6 +165,8 @@ shift_site(
   metadata = list()
 )
 
+shift_sites(x = NULL, ..., timezone_resolver = c("strict", "lutz"))
+
 shift_cmip6(
   model = 3L,
   scenarios,
@@ -258,10 +262,11 @@ morphing results, or EPW outputs.}
 
 \item{session_label}{Optional download session label.}
 
-\item{sites}{A \code{\link[=shift_site]{shift_site()}} object or, in \code{\link[=shift_epw_future]{shift_epw_future()}}, a non-empty
-list of them, each with a baseline EPW. The constructor derives omitted
-coordinates and labels from the EPW header. Time zone and elevation remain
-those of the baseline. \code{\link[=shift_epw_future]{shift_epw_future()}} always returns a \code{ShiftBatch},
+\item{sites}{A \code{\link[=shift_site]{shift_site()}} object, a \code{\link[=shift_sites]{shift_sites()}} collection, or in
+\code{\link[=shift_epw_future]{shift_epw_future()}} a non-empty list of \code{\link[=shift_site]{shift_site()}} objects, each with
+a baseline EPW. The constructor derives omitted coordinates, labels, and
+location metadata from the EPW header. Time zone and elevation remain those
+of the baseline. \code{\link[=shift_epw_future]{shift_epw_future()}} always returns a \code{ShiftBatch},
 ordered by site ID, with separate output and store directories per
 location, method, and model. Candidate discovery and bounded native reads
 are shared; each child owns its persisted outputs. Use declarative
@@ -416,6 +421,13 @@ from the EPW LOCATION header when \code{epw} is supplied.}
 inheriting from \code{"Epw"} in site and task APIs.}
 
 \item{metadata}{Optional site metadata.}
+
+\item{timezone_resolver}{Administrative timezone resolution policy for
+\code{\link[=shift_sites]{shift_sites()}}: \code{"strict"} (default) keeps only explicit or EPW-inherited
+timezones and never fabricates missing values; \code{"lutz"} resolves missing
+timezones for coordinate-only sites via optional \code{lutz::tz_lookup_coords()}
+and records the standard (non-DST) UTC offset, \code{iana_timezone}, and
+\code{timezone_source = "lutz"} in each site's metadata.}
 
 \item{grid}{Optional single CMIP6 grid label.}
 

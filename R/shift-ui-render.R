@@ -517,6 +517,19 @@ shift_print__print_climate <- function(
     })
     cov <- read$data
     site <- tryCatch(shift_inspect__target(x), error = function(e) NULL)
+    site_display <- if (!is.null(site)) {
+        shift_stage__coalesce(site@label, site@id)
+    } else if (S7::S7_inherits(x@meta$site, ShiftSites)) {
+        shift_print__display_values(names(x@meta$site))
+    } else if (is.list(x@meta$sites) && length(x@meta$sites)) {
+        shift_print__display_values(vapply(
+            x@meta$sites,
+            function(s) s@id,
+            character(1L)
+        ))
+    } else {
+        NULL
+    }
     done <- if (nrow(cov) && "complete" %in% names(cov)) {
         sum(cov$complete %in% TRUE)
     } else {
@@ -527,9 +540,7 @@ shift_print__print_climate <- function(
         x,
         title = "Extracted Climate",
         facts = list(
-            "Site" = if (!is.null(site)) {
-                shift_stage__coalesce(site@label, site@id)
-            },
+            "Site" = site_display,
             "Periods" = shift_print__format_periods(x@meta$periods),
             "Coverage" = sprintf("%d/%d complete", done, nrow(cov)),
             "Variables" = if ("variable_id" %in% names(cov)) {
@@ -803,6 +814,52 @@ shift_print__print_run <- function(x, n = 10L, width = NULL, verbose = FALSE) {
 }
 # }}}
 
+# Print a ShiftSites collection with a bounded preview table.
+# shift_print__print_sites {{{
+shift_print__print_sites <- function(
+    x,
+    n = 10L,
+    width = NULL,
+    verbose = FALSE
+) {
+    tbl <- shift_inspect__sites_as_data_table(x)
+    n_sites <- nrow(tbl)
+    has_epw <- !is.na(tbl$epw) & nzchar(tbl$epw)
+    n_epw <- sum(has_epw)
+    n_tz <- sum(is.finite(tbl$timezone))
+    if (!isTRUE(verbose)) {
+        epw_disp <- rep(NA_character_, n_sites)
+        epw_disp[has_epw] <- basename(tbl$epw[has_epw])
+        data.table::set(tbl, j = "epw", value = epw_disp)
+    }
+    esg__print_header("EPW Sites")
+    esg__print_facts(list(
+        "Sites" = n_sites,
+        "With EPW" = sprintf("%d/%d", n_epw, n_sites),
+        "With timezone" = sprintf("%d/%d", n_tz, n_sites)
+    ))
+    shift_print__print_table(
+        tbl,
+        "Sites",
+        columns = c(
+            "id",
+            "label",
+            "lon",
+            "lat",
+            "timezone",
+            "elevation",
+            "epw"
+        ),
+        n = n,
+        total_rows = n_sites,
+        empty = "No sites.",
+        more_hint = "use `as.data.table()` or increase `n` to show all sites.",
+        hidden_hint = "Use `as.data.table()` for all columns."
+    )
+    invisible(x)
+}
+# }}}
+
 # Construct an S7 print method forwarding validated print options and width.
 # shift_print__method {{{
 shift_print__method <- function(printer, with_n = TRUE) {
@@ -937,6 +994,8 @@ S7::method(print, ShiftSite) <- shift_print__method(
     },
     with_n = FALSE
 )
+# Register the bounded-width S7 print method for ShiftSites collections.
+S7::method(print, ShiftSites) <- shift_print__method(shift_print__print_sites)
 S7::method(print, ShiftStage) <- shift_print__method(
     function(x, width = NULL, verbose = FALSE) {
         shift_print__print_stage_intro(

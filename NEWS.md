@@ -60,6 +60,13 @@
   standard `EsgResultFile$fetch_subset()` acquisition, removing the exported
   `resume_subsets()` function and local study-harness configuration (#335).
 
+* Changed the default `shift_epw_reanalysis()` `precipitation` policy from
+  `"missing"` to `"total_water_equivalent"`, writing ERA5 total precipitation
+  into EPW liquid precipitation depth (with provenance recording unresolved
+  rain/snow phase) so generated ERA5 EPWs work out-of-the-box with default
+  `monthly_transform()` workflows. Pass `precipitation = "missing"` to keep EPW
+  liquid precipitation missing (#339).
+
 * Removed the dev-only dictionary `build(dreq_tag)` parameter alias (use
   `request_tag` instead) and consolidated internal morphing, UI, and solar
   geometry helpers without changing published APIs (#335).
@@ -87,6 +94,15 @@
   `shift_inspect()`, `shift_outputs()`, `shift_data()`, `shift_history()`,
   `shift_summary()`, and `shift_check()` (#255, #288, #334).
 
+* Added `shift_sites()` to construct validated multi-city `ShiftSites`
+  collections from a `data.frame`/`data.table`, character vector of local EPW
+  paths, list of `shift_site()` objects, or `...`, with optional administrative
+  timezone lookup via `timezone_resolver = "lutz"` (standard non-DST UTC offset
+  without longitude approximation). `shift_site()` now also automatically
+  inherits `timezone`, `elevation`, `state`, `country`, and `wmo_number` from
+  local EPW `LOCATION` headers while preserving caller `metadata` overrides
+  (#339).
+
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
   transform specification without downloading NetCDF payloads (#133, #242,
@@ -100,6 +116,25 @@
   radiation and total cloud cover, fractional fixed UTC offsets,
   multi-site/multi-year requests, and durable resumable downloads (#283, #319,
   #334, #335).
+
+* Added a unified, incrementally extensible ERA5 store (`<store>/reanalysis/`,
+  backed by DuckDB metadata, content-addressed raw NetCDF assets, and
+  normalized hourly UTC Parquet partitions) and `shift_extract(shift_era5(...),
+  sites = ..., store = ...)` returning a `ShiftClimate` stage inspectable with
+  `shift_data()` and `shift_status()`. `shift_epw_reanalysis()` now accepts a
+  shared `store`, unlocks the ERA5 ARCO time-series fast path as the default
+  for `extraction_method = "nearest"`, and falls back to cached static ERA5
+  `geopotential` (`z / 9.80665`) when site elevation is omitted, reusing
+  acquired ERA5 slices across `shift_extract()`, `shift_epw_reanalysis()`, and
+  `shift_epw_future(..., calibration = shift_era5(...))` with zero duplicate
+  downloads (#339).
+
+* Added `epw_aggregate()` and `shift_epw_aggregate()` to synthesize 8760-hour
+  Typical Meteorological Year (TMY) EPW files from multi-year annual EPWs using
+  ISO 15927-4 (`"tmy"`) or Sandia / Wilcox & Marion 2008 (`"tmy3"`)
+  Finkelstein-Schafer ranking, smooth cosine month-boundary blending, ASHRAE
+  physical closure, recalculated EPW headers, and content-addressed receipt
+  caching (#339).
 
 ### Weather generation methods & physical closure
 

@@ -37,20 +37,47 @@ era_epw__json <- function(value, path) {
 
 # Accept explicit metadata without requiring a baseline weather file.
 # Fractional standard offsets use the explicit local-hour alignment contract.
-era_epw__site <- function(site) {
+# Timezone is never guessed from longitude; elevation may optionally defer to
+# static ERA5 geopotential fallback when `allow_missing_elevation = TRUE`.
+era_epw__site <- function(site, allow_missing_elevation = FALSE) {
     if (!S7::S7_inherits(site, ShiftSite)) {
         cli::cli_abort("Each site must be constructed with {.fn shift_site}.")
     }
     metadata <- site@metadata
     timezone <- metadata$timezone
     elevation <- metadata$elevation
+    if ((is.null(timezone) || is.null(elevation)) && !is.null(site@epw)) {
+        epw_loc <- shift_spec__epw_location(site@epw)
+        if (is.null(timezone)) {
+            timezone <- shift_spec__location_value(
+                epw_loc,
+                c("time_zone", "timezone")
+            )
+        }
+        if (is.null(elevation)) {
+            elevation <- shift_spec__location_value(epw_loc, "elevation")
+        }
+    }
     checkmate::assert_number(timezone, lower = -12, upper = 14, finite = TRUE)
-    checkmate::assert_number(
-        elevation,
-        lower = -500,
-        upper = 9000,
-        finite = TRUE
-    )
+    if (is.null(elevation)) {
+        if (!isTRUE(allow_missing_elevation)) {
+            checkmate::assert_number(
+                elevation,
+                lower = -500,
+                upper = 9000,
+                finite = TRUE
+            )
+        }
+        elevation_source <- NA_character_
+    } else {
+        checkmate::assert_number(
+            elevation,
+            lower = -500,
+            upper = 9000,
+            finite = TRUE
+        )
+        elevation_source <- "explicit"
+    }
     label <- shift_stage__coalesce(site@label, site@id)
     fields <- c(
         label,
@@ -69,6 +96,7 @@ era_epw__site <- function(site) {
         longitude = reanalysis__longitude(site@lon),
         timezone = timezone,
         elevation = elevation,
+        elevation_source = elevation_source,
         state = fields[[2L]],
         country = fields[[3L]]
     )
@@ -567,26 +595,41 @@ era_epw__retrieve <- function(request, source, directory) {
     target
 }
 
-# Use the existing CDS transport with separate reference-weather receipts.
+# Acquire ERA5 source data through the unified incrementally extensible store,
+# unlocking the fast ARCO time-series path for nearest-point requests and
+# keeping gridded CDS for spatial interpolation or explicit access = "cds".
 # Explicit local inputs never read credentials or submit a provider request.
-era_epw__download <- function(source, site, directory) {
-    if (identical(source@access, "arco")) {
-        cli::cli_abort(
-            "The configured CDS point time-series API lacks required FDIR/cloud fields; use access = 'cds' or provide local data."
-        )
+era_epw__download <- function(
+    source,
+    site,
+    directory,
+    store = NULL,
+    extraction_method = "nearest",
+    overwrite = FALSE,
+    resume = TRUE
+) {
+    target_store <- if (!is.null(store)) {
+        store
+    } else {
+        file.path(dirname(directory), "reanalysis-store")
     }
-    requests <- era_epw__requests(source, site)
-    vapply(
-        requests,
-        function(request) {
-            era_epw__retrieve(
-                request,
-                source,
-                file.path(directory, era_epw__hash(request))
-            )
-        },
-        character(1L),
-        USE.NAMES = FALSE
+    acquired <- reanalysis_store__acquire(
+        source = source,
+        sites = site,
+        store = target_store,
+        variables = ERA_EPW_VARIABLES,
+        extraction_method = extraction_method,
+        overwrite = overwrite,
+        resume = resume
+    )
+    reanalysis_store__read_epw_bundle(
+        store = target_store,
+        site = site,
+        years = source@years,
+        product = source@product,
+        extraction_method = extraction_method,
+        access = acquired$access,
+        dataset_id = acquired$dataset_id
     )
 }
 
@@ -1122,13 +1165,21 @@ era_epw__job <- function(
         cli::cli_abort("Cannot create a new reference-weather attempt.")
     }
     started <- state__now_utc()
+    elev_src <- state__coalesce(metadata$elevation_source, "explicit")
+    provenance <- if (is.list(input$provenance)) {
+        input$provenance
+    } else {
+        list()
+    }
+    provenance$elevation_source <- elev_src
     receipt <- c(
         specification,
         list(
             key = key,
             status = "running",
             started_at = format(started, tz = "UTC", usetz = TRUE),
-            provenance = input$provenance,
+            elevation_source = elev_src,
+            provenance = provenance,
             grid = input$grid,
             native_units = input$native_units,
             R_version = as.character(getRversion()),
@@ -1229,9 +1280,14 @@ era_epw__job <- function(
 #'
 #' @param source A [shift_era5()] specification for `product = "single_levels"`.
 #'   Leave `variables` and `frequency` unset. Its years select local calendar years.
-#' @param sites One [shift_site()] or a list of sites. Each site's `metadata`
-#'   must provide `timezone` (standard UTC offset in hours) and `elevation`
-#'   (metres). Optional `state` and `country` appear in the EPW header.
+#' @param sites One [shift_site()], a list of sites, or a `ShiftSites`
+#'   collection. Each site's `metadata` (or attached EPW header) must provide
+#'   `timezone` (standard UTC offset in hours). `elevation` (metres) is used
+#'   when supplied (`elevation_source = "explicit"`); when omitted during
+#'   remote/store acquisition, static ERA5 `geopotential` (`z / 9.80665`) is
+#'   cached once per grid cell and recorded with
+#'   `elevation_source = "era5_geopotential"`. Optional `state` and `country`
+#'   appear in the EPW header.
 #' @param dir Directory for source caches, immutable conversion attempts and receipts.
 #' @param data Optional local NetCDF path(s), an explicit data bundle, or a named
 #'   list of those inputs keyed by site ID. Local input never contacts CDS.
@@ -1242,31 +1298,36 @@ era_epw__job <- function(
 #'   `clt`, and `pr`. NetCDF input must already use the hourly ERA5
 #'   single-level validity-time convention; forecast-step/ensemble dimensions
 #'   must be resolved before calling. No implicit accumulation reset is inferred.
-#'   With `NULL`, the existing CDS transport retrieves small monthly requests;
-#'   this is not a bulk-download accelerator.
+#'   With `NULL`, `extraction_method = "nearest"` with `access = "auto"` or
+#'   `"arco"` uses the ARCO time-series path persisted into `store`; gridded
+#'   spatial interpolation (`"idw"`, `"bilinear"`, `"mean"`) or explicit
+#'   `access = "cds"` uses gridded CDS.
 #' @param leap_day Keep February 29 (8784 hours in leap years), or drop it for
 #'   a 8760-hour calendar. The omitted source hours remain in an artifact.
 #' @param start_day `"calendar"` uses the actual January 1 weekday. Alternatively
 #'   supply an English weekday, e.g. `"Monday"`, for a fixed simulation schedule.
-#' @param precipitation Default `"missing"` leaves EPW liquid precipitation
-#'   missing because ERA5 total precipitation does not resolve its phase.
-#'   `"total_water_equivalent"` explicitly writes that total into the liquid
-#'   precipitation field, with a provenance warning.
+#' @param precipitation Default `"total_water_equivalent"` writes ERA5 total
+#'   precipitation into EPW liquid precipitation depth (with provenance noting
+#'   unresolved precipitation phase). `"missing"` leaves EPW liquid
+#'   precipitation missing.
 #' @param resume Reuse successful results only when inputs, implementation,
 #'   options and all output hashes match.
-#' @param extraction_method Spatial method for local NetCDF input. Default
-#'   `"nearest"` preserves coordinate-wise nearest selection. `"idw"` uses
-#'   inverse squared spatial distance to the four nearest available points;
-#'   `"bilinear"` interpolates the enclosing cell; `"mean"` averages its four
-#'   corners. These three methods require an enclosing 0.25-degree ERA5 cell
-#'   and local NetCDF paths for every site. They reject scalar point files,
-#'   pre-extracted bundles and automatic downloads. Source domain coverage
-#'   determines the available IDW neighbours; retain adequate surrounding data.
-#'   Native fields share source coordinates and weights, including zero-weight
-#'   points; a missing selected value is not silently omitted or reweighted.
-#'   Wind and humidity are derived after extraction. Receipts record the method,
-#'   points, distances and weights; interpolated `grid` denotes the target,
-#'   with actual source points in `provenance$spatial$sources`.
+#' @param extraction_method Spatial extraction method. Default
+#'   `"nearest"` preserves coordinate-wise nearest selection and unlocks the
+#'   fast ARCO time-series route. `"idw"`, `"bilinear"`, and `"mean"` require an
+#'   enclosing 0.25-degree ERA5 cell (local NetCDF paths or gridded CDS; never
+#'   pre-extracted bundles or ARCO point time series).
+#' @param store Optional [esg_store()] or directory path for the unified
+#'   incrementally extensible ERA5 store. Defaults to `<dir>/reanalysis-store`
+#'   so isolated runs remain self-contained, while passing a shared store reuses
+#'   ERA5 downloads across [shift_extract()], [shift_epw_reanalysis()], and
+#'   [shift_epw_future()] with zero duplicate downloads.
+#' @param elevation_source Policy for resolving site elevation when omitted from
+#'   `site@metadata` and any attached EPW header. Default `"era5_geopotential"`
+#'   falls back to static ERA5 `geopotential` (`z / 9.80665`) cached per grid
+#'   cell in `store`; `"explicit"` strictly requires explicit or EPW-derived
+#'   elevation without consulting ERA5 geopotential. The resolved source is
+#'   recorded in `receipt$provenance$elevation_source`.
 #'
 #' @details
 #' Instantaneous variables are assigned at hour end. Radiation and precipitation
@@ -1310,9 +1371,11 @@ shift_epw_reanalysis <- function(
     data = NULL,
     leap_day = c("drop", "keep"),
     start_day = "calendar",
-    precipitation = c("missing", "total_water_equivalent"),
+    precipitation = c("total_water_equivalent", "missing"),
     resume = TRUE,
-    extraction_method = c("nearest", "idw", "bilinear", "mean")
+    extraction_method = c("nearest", "idw", "bilinear", "mean"),
+    store = NULL,
+    elevation_source = c("era5_geopotential", "explicit")
 ) {
     if (
         !S7::S7_inherits(source, ShiftReanalysisSpec) ||
@@ -1331,6 +1394,7 @@ shift_epw_reanalysis <- function(
     leap_day <- match.arg(leap_day)
     precipitation <- match.arg(precipitation)
     extraction_method <- match.arg(extraction_method)
+    elevation_source <- match.arg(elevation_source)
     checkmate::assert_choice(
         start_day,
         c(
@@ -1346,11 +1410,15 @@ shift_epw_reanalysis <- function(
     )
     checkmate::assert_flag(resume)
     checkmate::assert_string(dir, min.chars = 1L)
-    if (S7::S7_inherits(sites, ShiftSite)) {
-        sites <- list(sites)
-    }
-    checkmate::assert_list(sites, min.len = 1L)
-    metadata <- lapply(sites, era_epw__site)
+    sites <- reanalysis_store__normalize_sites(sites)
+    metadata <- lapply(
+        sites,
+        era_epw__site,
+        allow_missing_elevation = identical(
+            elevation_source,
+            "era5_geopotential"
+        )
+    )
     ids <- vapply(metadata, "[[", character(1L), "id")
     if (anyDuplicated(ids)) {
         cli::cli_abort("Reference sites must have unique IDs.")
@@ -1367,24 +1435,35 @@ shift_epw_reanalysis <- function(
         )
     }
     if (extraction_method != "nearest") {
-        local_paths <- function(x) {
-            is.character(x) && length(x) > 0L && !anyNA(x)
-        }
-        valid <- if (is.character(data)) {
-            local_paths(data)
-        } else if (is.list(data) && !is_bundle) {
-            all(vapply(data[ids], local_paths, logical(1L)))
-        } else {
-            FALSE
-        }
-        if (!valid) {
+        if (!is.null(data)) {
+            local_paths <- function(x) {
+                is.character(x) && length(x) > 0L && !anyNA(x)
+            }
+            valid <- if (is.character(data)) {
+                local_paths(data)
+            } else if (is.list(data) && !is_bundle) {
+                all(vapply(data[ids], local_paths, logical(1L)))
+            } else {
+                FALSE
+            }
+            if (!valid) {
+                cli::cli_abort(
+                    "Interpolated extraction requires local NetCDF paths for every site; pre-extracted bundles are not supported."
+                )
+            }
+        } else if (identical(source@access, "arco")) {
             cli::cli_abort(
-                "Interpolated extraction requires local NetCDF paths for every site; no automatic download or pre-extracted bundle is supported."
+                "Interpolated extraction requires gridded CDS access (`access = 'cds'` or `'auto'`) or local NetCDF paths, not ARCO point time series."
             )
         }
     }
     dir.create(dir, recursive = TRUE, showWarnings = FALSE)
     directory <- normalizePath(dir, winslash = "/", mustWork = TRUE)
+    target_store <- if (is.null(store)) {
+        file.path(directory, "reanalysis-store")
+    } else {
+        reanalysis_store__base_dir(store)
+    }
     state__with_lock(
         file.path(directory, ".reference"),
         {
@@ -1396,7 +1475,31 @@ shift_epw_reanalysis <- function(
             )
             rows <- vector("list", length(sites) * length(source@years))
             row_index <- 0L
+            resolve_elevation <- function(idx, allow_network) {
+                geo <- reanalysis_store__geopotential(
+                    store = target_store,
+                    lat = sites[[idx]]@lat,
+                    lon = sites[[idx]]@lon,
+                    product = source@product,
+                    source = source,
+                    allow_network = allow_network
+                )
+                checkmate::assert_number(
+                    geo$elevation_m,
+                    lower = -500,
+                    upper = 9000,
+                    finite = TRUE
+                )
+                geo
+            }
             for (i in seq_along(sites)) {
+                if (is.null(metadata[[i]]$elevation) && !is.null(data)) {
+                    # Offline local inputs require explicit site elevation (or a
+                    # cached geopotential entry in `store`) up front.
+                    geo <- resolve_elevation(i, allow_network = FALSE)
+                    metadata[[i]]$elevation <- geo$elevation_m
+                    metadata[[i]]$elevation_source <- geo$elevation_source
+                }
                 selected <- if (is.null(data)) {
                     NULL
                 } else if (is.character(data) || is_bundle) {
@@ -1406,6 +1509,16 @@ shift_epw_reanalysis <- function(
                 }
                 input <- tryCatch(
                     {
+                        if (is.null(metadata[[i]]$elevation)) {
+                            # Keep network geopotential fallback inside the
+                            # per-site boundary so one failing site produces a
+                            # failed row/receipt without aborting sibling sites.
+                            geo <- resolve_elevation(i, allow_network = TRUE)
+                            metadata[[i]]$elevation <- geo$elevation_m
+                            metadata[[
+                                i
+                            ]]$elevation_source <- geo$elevation_source
+                        }
                         if (is.null(selected) && !is.null(data)) {
                             cli::cli_abort(
                                 "Local input is missing for site {.val {ids[[i]]}}."
@@ -1415,7 +1528,10 @@ shift_epw_reanalysis <- function(
                             selected <- era_epw__download(
                                 source,
                                 sites[[i]],
-                                file.path(directory, "source")
+                                file.path(directory, "source"),
+                                store = target_store,
+                                extraction_method = extraction_method,
+                                resume = resume
                             )
                         }
                         if (is.character(selected)) {

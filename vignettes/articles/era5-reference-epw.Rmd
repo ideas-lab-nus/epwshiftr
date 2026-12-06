@@ -9,8 +9,9 @@ vignette: >
     %\VignetteEngine{knitr::rmarkdown}
     %\VignetteEncoding{UTF-8}
 description: >
-    Convert hourly ERA5 data into annual reference weather files with explicit
-    input requirements, conversion assumptions, and source records.
+    Acquire and cache multi-city hourly ERA5 data in a shared store, convert it
+    into annual reference EPW files, and aggregate multi-year series into TMY
+    or TMY3 weather files.
 ---
 
 <!--
@@ -23,16 +24,148 @@ description: >
 
 `shift_epw_reanalysis()` converts hourly ERA5 single-level data into annual EPW
 files. It accepts multiple sites and years and does not require a baseline EPW.
-Use already downloaded input when available; the optional CDS path submits
-bounded monthly requests and is not a bulk-download accelerator.
+Together with `shift_sites()`, `shift_extract(shift_era5(...))`, and
+`shift_epw_aggregate()`, you can build an end-to-end multi-city reference
+weather pipeline backed by a shared incremental store.
 
-The example below uses local NetCDF files that you supply. Replace the file
-paths and site metadata before running it; it is not executed when building
-this article.
+The examples below illustrate both shared-store acquisition and local NetCDF
+conversion; they are not executed when building this article.
+
+## Define multiple sites with `shift_sites()`
+
+Use `shift_site()` for a single location or `shift_sites()` to construct a
+validated multi-city `ShiftSites` collection from a `data.frame`/`data.table`,
+a character vector of local EPW paths, a list of `shift_site()` objects, or
+individual site arguments.
+
+When a local EPW is supplied, `shift_site()` automatically inherits `timezone`,
+`elevation`, `state`, `country`, and `wmo_number` from the EPW `LOCATION`
+header while preserving any explicit overrides passed in `metadata = list(...)`.
+For coordinate-only tables without an explicit `timezone` column, set
+`timezone_resolver = "lutz"` to look up each site's standard (non-DST) UTC
+offset from administrative timezone boundaries via the optional `lutz` package
+(recording `iana_timezone` and `timezone_source = "lutz"`). The default
+`timezone_resolver = "strict"` never approximates timezone from longitude.
 
 ```r
 library(epwshiftr)
 
+cities <- data.frame(
+    id = c("Guangzhou", "Singapore"),
+    lon = c(113.3333, 103.9833),
+    lat = c(23.16667, 1.3667),
+    timezone = c(8, 8),
+    elevation = c(41, 16),
+    country = c("China", "Singapore")
+)
+sites <- shift_sites(cities)
+
+# Or build directly from existing EPWs (inheriting coordinates and metadata):
+# sites <- shift_sites(c("Guangzhou.epw", "Singapore.epw"))
+# Or resolve standard UTC offsets from coordinates with the optional lutz package:
+# sites <- shift_sites(cities[, c("id", "lon", "lat")], timezone_resolver = "lutz")
+```
+
+## Shared incremental ERA5 store and `shift_extract()`
+
+Passing a `store` directory (or `esg_store()` object) lets `shift_extract()`,
+`shift_epw_reanalysis()`, and `shift_epw_future(..., calibration = shift_era5(...))`
+share one incremental ERA5 cache under `<store>/reanalysis/` (DuckDB metadata in
+`reanalysis.duckdb`, content-addressed raw NetCDF assets, and normalized hourly
+UTC Parquet partitions). Only missing site/variable/year slices are downloaded,
+so later stages reuse already acquired series with zero duplicate downloads.
+
+For `extraction_method = "nearest"` with `access = "auto"` (default) or
+`"arco"`, remote acquisition uses the fast ERA5 ARCO time-series route. Spatial
+interpolation (`"idw"`, `"bilinear"`, `"mean"`) or explicit `access = "cds"`
+uses gridded CDS requests or local NetCDF files.
+
+```r
+# Stage 1: acquire and cache multi-city hourly ERA5 data once
+era5_climate <- shift_extract(
+    shift_era5(2005:2024),
+    sites = sites,
+    store = "store"
+)
+shift_status(era5_climate)
+hourly <- shift_data(era5_climate, variables = c("tas", "rsds"), n = 24)
+
+# Stage 2: generate annual reference EPWs reusing the shared store (0 extra downloads)
+annual <- shift_epw_reanalysis(
+    shift_era5(2005:2024),
+    sites = sites,
+    dir = "reference-weather",
+    store = "store",
+    leap_day = "drop",
+    start_day = "Monday"
+)
+annual[, c("site", "year", "status", "reused", "epw", "error")]
+```
+
+When `store` is omitted in `shift_epw_reanalysis()`, an isolated store is
+created at `<dir>/reanalysis-store`.
+
+Each site must provide its fixed standard UTC offset (`timezone`) explicitly,
+through an attached EPW header, or via `shift_sites(..., timezone_resolver = "lutz")`.
+When `elevation` is supplied, it is recorded with `elevation_source = "explicit"`.
+When `elevation` is omitted during remote/store acquisition, `shift_epw_reanalysis()`
+automatically falls back to static ERA5 `geopotential` (`z / 9.80665`), caches
+it once per grid cell in the store, and records `elevation_source = "era5_geopotential"`
+in each receipt. Weather values are never lapse-rate adjusted for the difference
+between grid and site elevation.
+
+## Aggregate multi-year EPWs into TMY / TMY3 files
+
+`shift_epw_aggregate()` synthesizes a single 8760-hour Typical Meteorological
+Year (TMY) EPW per site from multiple annual EPW files—accepting the table
+returned by `shift_epw_reanalysis()`, a `ShiftOutputs`/`ShiftBatch`/`ShiftRun`
+object, a character vector of local `.epw` paths, or a named list of path
+vectors.
+
+Two standard selection methods are configured through `epw_aggregate()`:
+
+- `epw_aggregate("tmy")` (default): ISO 15927-4 Finkelstein-Schafer ranking
+  using equally weighted daily mean dry-bulb temperature, daily mean relative
+  humidity, and daily total global horizontal radiation, breaking ties among the
+  top 3 candidates by monthly mean wind speed deviation.
+- `epw_aggregate("tmy3")`: Sandia / Wilcox & Marion (2008) 10-index
+  Finkelstein-Schafer ranking with dry-bulb and GHI persistence screening among
+  the top 5 candidates (reweighting automatically with a diagnostic if DNI is
+  entirely missing).
+
+Both methods accept custom named `weights`, normalize leap-year inputs from
+8784 to 8760 hours, apply smooth cosine blending across every month boundary
+including December 31 to January 1 (`boundary_smoothing_hours = 6L` by default;
+set to `0L` to disable), enforce ASHRAE psychrometric closure, recalculate EPW
+headers (`GROUND TEMPERATURES`, `TYPICAL/EXTREME PERIODS`, and `COMMENTS 2`),
+and persist content-addressed `<site>-<method>.receipt.json` files for verified
+`resume = TRUE` reuse.
+
+```r
+tmy <- shift_epw_aggregate(
+    annual,
+    method = epw_aggregate("tmy"),
+    dir = "reference-tmy"
+)
+tmy[, c("site", "method", "n_years", "status", "reused", "epw")]
+
+# Or synthesize Sandia TMY3 files with custom smoothing:
+tmy3 <- shift_epw_aggregate(
+    annual,
+    method = epw_aggregate("tmy3", boundary_smoothing_hours = 6L),
+    dir = "reference-tmy3"
+)
+
+# Pass synthesized TMY EPWs straight into future-weather morphing:
+baseline_sites <- shift_sites(tmy$epw)
+```
+
+## Using local NetCDF files or data bundles
+
+Use already downloaded input when available; supplying `data` never contacts
+CDS or ARCO. Replace the file paths and site metadata below before running.
+
+```r
 site <- shift_site(
     "Guangzhou", lon = 113.3333, lat = 23.16667,
     metadata = list(timezone = 8, elevation = 41, country = "China")
@@ -48,15 +181,12 @@ result <- shift_epw_reanalysis(
 result[, c("site", "year", "status", "reused", "epw", "error")]
 ```
 
-The coordinates, standard UTC offset and elevation must come from the study's
-site metadata. The selected source grid is recorded separately. Values are not
-adjusted for the difference between grid and site elevation.
-
-For a batch, pass a list of `shift_site()` objects. `data` may be a named list,
-keyed by site ID, with a file vector or data bundle for each site. A common file
-vector can also contain a larger rectilinear domain: only the nearest point of
-each variable is read into memory. Temporal, member or forecast dimensions
-must not be silently combined.
+For a batch, pass a `shift_sites()` collection or a list of `shift_site()`
+objects. `data` may be a named list, keyed by site ID, with a file vector or
+data bundle for each site. A common file vector can also contain a larger
+rectilinear domain: only the nearest point (or enclosing 4-corner neighborhood
+for `"idw"`, `"bilinear"`, or `"mean"`) of each variable is read into memory.
+Temporal, member or forecast dimensions must not be silently combined.
 
 A data bundle contains:
 
@@ -74,11 +204,15 @@ A data bundle contains:
 Wh/m2. Cloud percent and preceding-hour precipitation depth in mm are accepted.
 Precipitation rates must be converted explicitly before constructing a bundle.
 
+## Conversion conventions, moisture, and precipitation
+
 The UTC validity time becomes the local **hour ending** at that time.
 Instantaneous variables remain at that endpoint. Accumulated radiation and
 precipitation cover its preceding hour. Supply boundary hours around the local
 year; the converter checks the full year before applying the leap-day policy.
-No daylight saving time or fractional-offset interpolation is inferred.
+No daylight saving time is inferred; fractional fixed standard UTC offsets use
+explicit interval-overlap and endpoint interpolation recorded in
+`time-alignment.csv`.
 
 FDIR is direct horizontal radiation. Diffuse horizontal radiation is
 `rsds - fdir`. DNI uses the shared hourly solar projection, including partially
@@ -104,11 +238,16 @@ it to the field limit: doing so changes the represented moisture content.
 
 Unsupported fields use explicit EPW missing codes. Design conditions, ground
 temperatures, holidays, snow information and typical/extreme periods are not
-invented. By default liquid precipitation remains missing because ERA5 total
-precipitation does not resolve phase. Setting
-`precipitation = "total_water_equivalent"` explicitly accepts that approximation.
-The original total precipitation is always retained in the diagnostics.
+invented in annual reanalysis files. By default
+`precipitation = "total_water_equivalent"` writes ERA5 total precipitation into
+EPW liquid precipitation depth (with provenance recording that ERA5 total
+precipitation does not resolve rain/snow phase), making generated ERA5 EPWs
+compatible out-of-the-box with default `monthly_transform()` workflows. Pass
+`precipitation = "missing"` to leave EPW liquid precipitation as missing; the
+original total precipitation is always retained in `diagnostics.csv`.
 Simulation models must supply appropriate ground and rain/snow assumptions.
+
+## Receipts, locks, and resumable runs
 
 The result has one row for every requested site/year, including failures.
 Each conversion attempt retains its receipt and artifacts. Resume accepts only
@@ -127,9 +266,11 @@ EnergyPlus or a particular building model has been validated.
 
 `shift_era5()` also supports `rsdsdiff` for hourly transformation reference
 inputs. It derives diffuse horizontal radiation from matched SSRD and FDIR
-fields and requires the full CDS single-level product. Hour-ending radiation
-is aligned to interval starts before combining it with instantaneous fields;
-energy and hourly-mean flux representations use the same time convention.
+fields and is available through both single-level CDS and its ARCO-backed
+time-series service (reusing the same unified ERA5 store when configured).
+Hour-ending radiation is aligned to interval starts before combining it with
+instantaneous fields; energy and hourly-mean flux representations use the same
+time convention.
 
 For hourly kernel QDM, longwave correction is an explicit extension:
 

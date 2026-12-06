@@ -356,17 +356,31 @@ shift_batch_get <- function(batch_id, store = NULL) {
             "No readable batch receipt for {.val {batch_id}} in {.path {root}}."
         )
     }
+    reanalysis_root <- if (
+        identical(basename(dirname(batch_root)), "batches")
+    ) {
+        dirname(dirname(batch_root))
+    } else {
+        NULL
+    }
     children <- lapply(receipt$children, function(child) {
         if (!is.na(state__chr1(child$run_id))) {
             run <- shift_run_get(child$run_id, store = child$store_path)
             run@meta$shared_inputs <- child$shared_inputs
+            if (!is.null(reanalysis_root)) {
+                run@meta$reanalysis_store <- reanalysis_root
+            }
             return(run)
         }
         if (!is.null(child$plan)) {
-            return(shift_persist__plan_from_spec(
+            plan <- shift_persist__plan_from_spec(
                 child$plan,
                 store = child$store_path
-            ))
+            )
+            if (!is.null(reanalysis_root)) {
+                plan@meta$reanalysis_store <- reanalysis_root
+            }
+            return(plan)
         }
         cli::cli_abort(
             "The batch receipt contains a child without a plan or run ID."
@@ -1406,36 +1420,11 @@ shift_batch__references <- function(
 # Defaults belong to shift_site(); this layer owns ordering and durable identity.
 # shift_batch__sites {{{
 shift_batch__sites <- function(sites) {
-    if (S7::S7_inherits(sites, ShiftSite)) {
-        sites <- list(sites)
-    }
-    if (
-        !is.list(sites) ||
-            !length(sites) ||
-            !all(vapply(sites, S7::S7_inherits, logical(1L), class = ShiftSite))
-    ) {
-        cli::cli_abort(
-            "`sites` must be a shift_site() object or a non-empty list of shift_site() objects."
-        )
-    }
+    sites <- shift_spec__normalize_sites(sites, require_epw = TRUE)
     ids <- vapply(sites, function(site) site@id, character(1L))
-    checkmate::assert_character(
-        ids,
-        any.missing = FALSE,
-        unique = TRUE,
-        min.chars = 1L
-    )
-    if (any(!nzchar(trimws(ids)))) {
-        cli::cli_abort("Every site ID must contain a non-whitespace character.")
-    }
     paths <- vapply(
         sites,
         function(site) {
-            if (is.null(site@epw)) {
-                cli::cli_abort(
-                    "Site {.val {site@id}} needs a baseline EPW for future-weather generation."
-                )
-            }
             path <- if (shift_spec__is_epw_object(site@epw)) {
                 epw_file_coerce(site@epw)$path()
             } else {
@@ -1730,6 +1719,7 @@ shift_batch__future_epw <- function(
             )
         )
         child@meta$climate <- climates[[mi]]
+        child@meta$reanalysis_store <- store_root
         child@meta$epw_identity <- list(
             path = if (shift_spec__is_epw_object(child@meta$site@epw)) {
                 child@meta$site@epw$path()

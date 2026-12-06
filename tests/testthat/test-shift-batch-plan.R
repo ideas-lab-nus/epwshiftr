@@ -517,4 +517,74 @@ test_that("empty child collection creates an empty local plan", {
     expect_equal(nrow(plan$unmatched), 0L)
 })
 
+test_that("shared batch plan preserves ISO-8601 UTC end-of-day timestamps", {
+    catalog <- data.table::data.table(
+        file_key = "file-day-2060",
+        filename = "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20600101-20601231.nc",
+        title = "tas_day_2060.nc",
+        master_id = "ms-day-2060",
+        dataset_id = "ds-day-2060",
+        source_id = "EC-Earth3",
+        experiment_id = "ssp585",
+        variant_label = "r1i1p1f1",
+        grid_label = "gr",
+        variable_id = "tas",
+        frequency = "day",
+        table_id = "day",
+        version = "20260101",
+        tracking_id = "hdl:test/day-2060",
+        checksum = "chk-2060",
+        checksum_type = "SHA256",
+        size = 1000,
+        latest = TRUE,
+        retracted = FALSE,
+        deprecated = FALSE,
+        datetime_start = "2060-01-01T00:00:00Z",
+        datetime_end = "2060-12-31T23:59:59Z",
+        url_opendap = "https://example.org/dap/tas_day_2060.nc",
+        url_download = "https://example.org/http/tas_day_2060.nc",
+        data_node = "example.org"
+    )
+    consumers <- data.table::data.table(
+        demand_id = "d1",
+        child_key = "c1",
+        site_id = "Singapore",
+        method = "qm_morphing",
+        role = "future",
+        source_id = "EC-Earth3",
+        experiment_id = "ssp585",
+        variant_label = "r1i1p1f1",
+        grid_label = "gr",
+        variable_id = "tas",
+        frequency = "day",
+        table_id = "day",
+        time_start = as.POSIXct("2060-01-01 00:00:00", tz = "UTC"),
+        time_stop = as.POSIXct("2060-12-31 23:59:59", tz = "UTC"),
+        lon = 103.98,
+        lat = 1.37,
+        spatial_method = "nearest"
+    )
+
+    plan <- shift_batch_plan__shared_plan(catalog, consumers)
+    expect_identical(nrow(plan$acquisitions), 1L)
+    expect_identical(
+        format(
+            plan$acquisitions$time_stop[[1L]],
+            "%Y-%m-%d %H:%M:%S",
+            tz = "UTC"
+        ),
+        "2060-12-31 23:59:59"
+    )
+    # Mixed-format vector in eligibility__parse_utc() must also retain T23:59:59Z.
+    parsed <- eligibility__parse_utc(c(
+        "2060-01-01",
+        "2060-12-31T23:59:59Z",
+        "2020-12-31 23:59:59"
+    ))
+    expect_identical(
+        format(parsed, "%Y-%m-%d %H:%M:%S", tz = "UTC"),
+        c("2060-01-01 00:00:00", "2060-12-31 23:59:59", "2020-12-31 23:59:59")
+    )
+})
+
 # vim: fdm=marker :

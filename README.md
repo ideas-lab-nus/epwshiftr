@@ -22,10 +22,15 @@ building simulation.
 - **Discover climate data** from ESGF for the variables, models and
   periods your method needs.
 - **Extract site data** through OPeNDAP where available, without
-  downloading whole climate files.
+  downloading whole climate files, or cache multi-city hourly ERA5 data
+  once in a shared incremental store with ARCO fast-path access.
+- **Build reference and TMY EPWs** from ERA5 reanalysis
+  (`shift_epw_reanalysis()`) and aggregate multi-year EPWs into ISO
+  15927-4 TMY or Sandia TMY3 files (`shift_epw_aggregate()`).
 - **Choose weather-generation methods** at monthly, daily and hourly
   scales.
-- **Run batches** across locations, models, scenarios and methods.
+- **Run batches** across locations (`shift_sites()`), models, scenarios
+  and methods.
 - **Reuse and inspect work** with local caches, resumable workflows and
   source tracking, through R or the CLI.
 
@@ -124,6 +129,7 @@ shift_inspect(batch, "diagnostics")[, .N, by = severity]
 | Task | Guide |
 |----|----|
 | Plan, run, inspect, or resume a workflow | [Future EPW workflow](https://ideas-lab-nus.github.io/epwshiftr/articles/future-epw-workflow.html) |
+| Build ERA5 reference and TMY/TMY3 EPW files | [ERA5 reference EPWs](https://ideas-lab-nus.github.io/epwshiftr/articles/era5-reference-epw.html) |
 | Acquire native four-corner climate values and resume | [Raw OPeNDAP neighborhoods](https://ideas-lab-nus.github.io/epwshiftr/articles/opendap-acquisition.html) |
 | Choose methods, settings, and required inputs | [Weather transformations](https://ideas-lab-nus.github.io/epwshiftr/articles/epw-morpher.html) |
 | Configure terminal output and background jobs | [Live feedback](https://ideas-lab-nus.github.io/epwshiftr/articles/future-epw-workflow.html#live-feedback-and-background-runs) |

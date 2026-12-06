@@ -233,6 +233,132 @@ ShiftSite <- S7::new_class(
 )
 # }}}
 
+# Validated container holding a non-empty list of unique-ID ShiftSite objects
+# shared across extraction, reference EPW, aggregation, and morphing stages.
+# ShiftSites {{{
+ShiftSites <- S7::new_class(
+    "ShiftSites",
+    parent = S7::S7_object,
+    properties = list(
+        sites = S7::new_property(S7::class_list, default = list())
+    ),
+    # validator {{{
+    validator = function(self) {
+        sites <- self@sites
+        if (!is.list(sites) || !length(sites)) {
+            return("`sites` must be a non-empty list of ShiftSite objects.")
+        }
+        if (
+            !all(vapply(
+                sites,
+                S7::S7_inherits,
+                logical(1L),
+                class = ShiftSite
+            ))
+        ) {
+            return("Every element of `sites` must be a ShiftSite object.")
+        }
+        ids <- vapply(sites, function(site) site@id, character(1L))
+        if (anyNA(ids) || any(!nzchar(trimws(ids)))) {
+            return(
+                "Every site ID must be a non-empty, non-whitespace string."
+            )
+        }
+        if (anyDuplicated(ids)) {
+            dups <- unique(ids[duplicated(ids)])
+            return(sprintf(
+                "Site IDs must be unique; duplicated: %s.",
+                paste(dups, collapse = ", ")
+            ))
+        }
+        NULL
+    }
+    # }}}
+)
+# }}}
+
+# Return the number of sites stored in a ShiftSites collection.
+# Registered via registerS3method() in .onLoad() so base primitives are never
+# shadowed inside the package namespace.
+# shift_sites__length {{{
+shift_sites__length <- function(x) {
+    length(x@sites)
+}
+# }}}
+
+# Return the character vector of site IDs in collection order.
+# shift_sites__names {{{
+shift_sites__names <- function(x) {
+    vapply(x@sites, function(site) site@id, character(1L))
+}
+# }}}
+
+# Subset a ShiftSites collection by ID, position, or logical mask, always
+# returning a non-empty ShiftSites container.
+# shift_sites__subset {{{
+shift_sites__subset <- function(x, i, ...) {
+    if (missing(i)) {
+        return(x)
+    }
+    sites <- x@sites
+    if (is.character(i)) {
+        ids <- vapply(sites, function(site) site@id, character(1L))
+        idx <- match(i, ids)
+        if (anyNA(idx)) {
+            unknown <- unique(i[collapse::whichNA(idx)])
+            cli::cli_abort("Unknown site ID(s): {.val {unknown}}.")
+        }
+        selected <- sites[idx]
+    } else if (is.numeric(i) || is.logical(i)) {
+        if (anyNA(i)) {
+            cli::cli_abort("Site subsetting indices cannot contain `NA`.")
+        }
+        selected <- sites[i]
+        if (any(vapply(selected, is.null, logical(1L)))) {
+            cli::cli_abort("Site subsetting index is out of bounds.")
+        }
+    } else {
+        cli::cli_abort(
+            "Site subsetting index must be numeric, logical, or character."
+        )
+    }
+    if (!length(selected)) {
+        cli::cli_abort(
+            "Subsetting a {.cls ShiftSites} object must select at least one site."
+        )
+    }
+    ShiftSites(sites = unname(selected))
+}
+# }}}
+
+# Extract a single ShiftSite from a ShiftSites collection by ID or position.
+# shift_sites__extract {{{
+shift_sites__extract <- function(x, i, ...) {
+    sites <- x@sites
+    if (is.character(i)) {
+        checkmate::assert_string(i, min.chars = 1L)
+        ids <- vapply(sites, function(site) site@id, character(1L))
+        idx <- match(i, ids)
+        if (is.na(idx)) {
+            cli::cli_abort("Unknown site ID: {.val {i}}.")
+        }
+        return(sites[[idx]])
+    }
+    if (is.numeric(i)) {
+        checkmate::assert_count(i, positive = TRUE)
+        if (i > length(sites)) {
+            cli::cli_abort(
+                "Site index {i} is out of bounds for {length(sites)} site(s)."
+            )
+        }
+        return(sites[[as.integer(i)]])
+    }
+    cli::cli_abort(
+        "Site index must be a positive integer or a single site ID."
+    )
+}
+# }}}
+
 # Validate a normalized scalar or fully named variable mapping without coercion.
 # Constructors handle list input; the same invariant also protects S7 mutation.
 # shift_stage__check_mapping {{{
@@ -655,6 +781,7 @@ shift_extract <- S7::new_generic(
         fallback = c("auto", "error"),
         overwrite = FALSE,
         resume = TRUE,
+        store = NULL,
         ui = shift_ui()
     ) {
         if (S7::S7_inherits(x, ShiftRun)) {
@@ -672,13 +799,20 @@ shift_extract <- S7::new_generic(
                 overwrite = overwrite,
                 resume = resume
             )
+            is_reanalysis <- S7::S7_inherits(x, ShiftReanalysisSpec)
             return(shift_stage__run_if_top(
                 "extract",
                 x,
                 shift_extract,
                 args = args,
+                store = store,
                 ui = ui,
-                spec = shift_persist__extract_spec(args)
+                spec = shift_persist__extract_spec(args),
+                resumable = !is_reanalysis,
+                nonresumable_reason = if (is_reanalysis) {
+                    "Reanalysis extraction resumes incrementally when shift_extract() is called again on the same store."
+                },
+                pass_store = TRUE
             ))
         }
         S7::S7_dispatch()

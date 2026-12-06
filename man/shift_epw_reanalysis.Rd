@@ -11,18 +11,25 @@ shift_epw_reanalysis(
   data = NULL,
   leap_day = c("drop", "keep"),
   start_day = "calendar",
-  precipitation = c("missing", "total_water_equivalent"),
+  precipitation = c("total_water_equivalent", "missing"),
   resume = TRUE,
-  extraction_method = c("nearest", "idw", "bilinear", "mean")
+  extraction_method = c("nearest", "idw", "bilinear", "mean"),
+  store = NULL,
+  elevation_source = c("era5_geopotential", "explicit")
 )
 }
 \arguments{
 \item{source}{A \code{\link[=shift_era5]{shift_era5()}} specification for \code{product = "single_levels"}.
 Leave \code{variables} and \code{frequency} unset. Its years select local calendar years.}
 
-\item{sites}{One \code{\link[=shift_site]{shift_site()}} or a list of sites. Each site's \code{metadata}
-must provide \code{timezone} (standard UTC offset in hours) and \code{elevation}
-(metres). Optional \code{state} and \code{country} appear in the EPW header.}
+\item{sites}{One \code{\link[=shift_site]{shift_site()}}, a list of sites, or a \code{ShiftSites}
+collection. Each site's \code{metadata} (or attached EPW header) must provide
+\code{timezone} (standard UTC offset in hours). \code{elevation} (metres) is used
+when supplied (\code{elevation_source = "explicit"}); when omitted during
+remote/store acquisition, static ERA5 \code{geopotential} (\code{z / 9.80665}) is
+cached once per grid cell and recorded with
+\code{elevation_source = "era5_geopotential"}. Optional \code{state} and \code{country}
+appear in the EPW header.}
 
 \item{dir}{Directory for source caches, immutable conversion attempts and receipts.}
 
@@ -35,8 +42,10 @@ A bundle contains \code{data} (a data.frame), \code{units} (a named character ve
 \code{clt}, and \code{pr}. NetCDF input must already use the hourly ERA5
 single-level validity-time convention; forecast-step/ensemble dimensions
 must be resolved before calling. No implicit accumulation reset is inferred.
-With \code{NULL}, the existing CDS transport retrieves small monthly requests;
-this is not a bulk-download accelerator.}
+With \code{NULL}, \code{extraction_method = "nearest"} with \code{access = "auto"} or
+\code{"arco"} uses the ARCO time-series path persisted into \code{store}; gridded
+spatial interpolation (\code{"idw"}, \code{"bilinear"}, \code{"mean"}) or explicit
+\code{access = "cds"} uses gridded CDS.}
 
 \item{leap_day}{Keep February 29 (8784 hours in leap years), or drop it for
 a 8760-hour calendar. The omitted source hours remain in an artifact.}
@@ -44,27 +53,32 @@ a 8760-hour calendar. The omitted source hours remain in an artifact.}
 \item{start_day}{\code{"calendar"} uses the actual January 1 weekday. Alternatively
 supply an English weekday, e.g. \code{"Monday"}, for a fixed simulation schedule.}
 
-\item{precipitation}{Default \code{"missing"} leaves EPW liquid precipitation
-missing because ERA5 total precipitation does not resolve its phase.
-\code{"total_water_equivalent"} explicitly writes that total into the liquid
-precipitation field, with a provenance warning.}
+\item{precipitation}{Default \code{"total_water_equivalent"} writes ERA5 total
+precipitation into EPW liquid precipitation depth (with provenance noting
+unresolved precipitation phase). \code{"missing"} leaves EPW liquid
+precipitation missing.}
 
 \item{resume}{Reuse successful results only when inputs, implementation,
 options and all output hashes match.}
 
-\item{extraction_method}{Spatial method for local NetCDF input. Default
-\code{"nearest"} preserves coordinate-wise nearest selection. \code{"idw"} uses
-inverse squared spatial distance to the four nearest available points;
-\code{"bilinear"} interpolates the enclosing cell; \code{"mean"} averages its four
-corners. These three methods require an enclosing 0.25-degree ERA5 cell
-and local NetCDF paths for every site. They reject scalar point files,
-pre-extracted bundles and automatic downloads. Source domain coverage
-determines the available IDW neighbours; retain adequate surrounding data.
-Native fields share source coordinates and weights, including zero-weight
-points; a missing selected value is not silently omitted or reweighted.
-Wind and humidity are derived after extraction. Receipts record the method,
-points, distances and weights; interpolated \code{grid} denotes the target,
-with actual source points in \code{provenance$spatial$sources}.}
+\item{extraction_method}{Spatial extraction method. Default
+\code{"nearest"} preserves coordinate-wise nearest selection and unlocks the
+fast ARCO time-series route. \code{"idw"}, \code{"bilinear"}, and \code{"mean"} require an
+enclosing 0.25-degree ERA5 cell (local NetCDF paths or gridded CDS; never
+pre-extracted bundles or ARCO point time series).}
+
+\item{store}{Optional \code{\link[=esg_store]{esg_store()}} or directory path for the unified
+incrementally extensible ERA5 store. Defaults to \verb{<dir>/reanalysis-store}
+so isolated runs remain self-contained, while passing a shared store reuses
+ERA5 downloads across \code{\link[=shift_extract]{shift_extract()}}, \code{\link[=shift_epw_reanalysis]{shift_epw_reanalysis()}}, and
+\code{\link[=shift_epw_future]{shift_epw_future()}} with zero duplicate downloads.}
+
+\item{elevation_source}{Policy for resolving site elevation when omitted from
+\code{site@metadata} and any attached EPW header. Default \code{"era5_geopotential"}
+falls back to static ERA5 \code{geopotential} (\code{z / 9.80665}) cached per grid
+cell in \code{store}; \code{"explicit"} strictly requires explicit or EPW-derived
+elevation without consulting ERA5 geopotential. The resolved source is
+recorded in \code{receipt$provenance$elevation_source}.}
 }
 \value{
 A data.table with one row per site/year, status, reuse flag, EPW and

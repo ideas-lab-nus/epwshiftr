@@ -2454,6 +2454,99 @@ shift_inspect__site_as_data_table <- function(x, ...) {
 }
 # }}}
 
+# Convert a ShiftSites collection into a tabular summary of all sites.
+# shift_inspect__sites_as_data_table {{{
+shift_inspect__sites_as_data_table <- function(x, ...) {
+    sites <- x@sites
+    n <- length(sites)
+    id <- character(n)
+    label <- rep(NA_character_, n)
+    lon <- rep(NA_real_, n)
+    lat <- rep(NA_real_, n)
+    timezone <- rep(NA_real_, n)
+    elevation <- rep(NA_real_, n)
+    state <- rep(NA_character_, n)
+    country <- rep(NA_character_, n)
+    epw <- rep(NA_character_, n)
+
+    for (i in seq_len(n)) {
+        site <- sites[[i]]
+        meta <- site@metadata
+        id[[i]] <- site@id
+        if (!is.null(site@label) && nzchar(site@label)) {
+            label[[i]] <- site@label
+        }
+        lon[[i]] <- as.numeric(site@lon)
+        lat[[i]] <- as.numeric(site@lat)
+        tz_val <- meta$timezone
+        if (
+            is.numeric(tz_val) &&
+                length(tz_val) == 1L &&
+                is.finite(tz_val)
+        ) {
+            timezone[[i]] <- as.numeric(tz_val)
+        }
+        elev_val <- meta$elevation
+        if (
+            is.numeric(elev_val) &&
+                length(elev_val) == 1L &&
+                is.finite(elev_val)
+        ) {
+            elevation[[i]] <- as.numeric(elev_val)
+        }
+        state_val <- meta$state
+        if (
+            is.character(state_val) &&
+                length(state_val) == 1L &&
+                !is.na(state_val) &&
+                nzchar(state_val)
+        ) {
+            state[[i]] <- state_val
+        }
+        country_val <- meta$country
+        if (
+            is.character(country_val) &&
+                length(country_val) == 1L &&
+                !is.na(country_val) &&
+                nzchar(country_val)
+        ) {
+            country[[i]] <- country_val
+        }
+        if (!is.null(site@epw)) {
+            epw_val <- if (is.character(site@epw) && length(site@epw) == 1L) {
+                site@epw
+            } else if (shift_spec__is_epw_object(site@epw)) {
+                tryCatch(
+                    epw_file_coerce(site@epw)$path(),
+                    error = function(e) NA_character_
+                )
+            } else {
+                NA_character_
+            }
+            if (
+                is.character(epw_val) &&
+                    length(epw_val) == 1L &&
+                    !is.na(epw_val)
+            ) {
+                epw[[i]] <- epw_val
+            }
+        }
+    }
+
+    data.table::data.table(
+        id = id,
+        label = label,
+        lon = lon,
+        lat = lat,
+        timezone = timezone,
+        elevation = elevation,
+        state = state,
+        country = country,
+        epw = epw
+    )
+}
+# }}}
+
 # shift_inspect__stage_as_data_table {{{
 shift_inspect__stage_as_data_table <- function(x, ...) {
     if (S7::S7_inherits(x, ShiftRequest)) {

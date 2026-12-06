@@ -1662,11 +1662,14 @@ shift_run__extract_stage <- function(
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
+    store = NULL,
     reporter = NULL
 ) {
     checkmate::assert_choice(upstream_name, c("files", "download"))
     site <- if (S7::S7_inherits(sites, ShiftSite)) {
         sites
+    } else if (S7::S7_inherits(sites, ShiftSites) && length(sites) == 1L) {
+        sites[[1L]]
     } else if (
         is.list(sites) &&
             length(sites) == 1L &&
@@ -1685,8 +1688,18 @@ shift_run__extract_stage <- function(
     checkmate::assert_flag(resume)
     fallback <- match.arg(fallback)
 
-    store <- shift_inspect__store(x)
-    on.exit(try(store$close(), silent = TRUE), add = TRUE)
+    # Reuse an already-open store passed by the top-level task boundary, or
+    # open the stage's own store_path when store = NULL.
+    if (is.null(store)) {
+        store <- shift_inspect__store(x)
+        on.exit(try(store$close(), silent = TRUE), add = TRUE)
+    } else {
+        own_store <- !inherits(store, "EsgStore")
+        store <- shift_inspect__store(store, create = FALSE)
+        if (isTRUE(own_store)) {
+            on.exit(try(store$close(), silent = TRUE), add = TRUE)
+        }
+    }
     ids <- shift_inspect__ids(x)
     variables <- shift_stage__coalesce(variables, shift_stage__variables(x))
     time <- shift_spec__time_window(shift_stage__coalesce(
@@ -1863,6 +1876,7 @@ S7::method(shift_extract, ShiftFiles) <- function(
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
+    store = NULL,
     ui = shift_ui()
 ) {
     shift_run__extract_stage(
@@ -1877,6 +1891,7 @@ S7::method(shift_extract, ShiftFiles) <- function(
         fallback = fallback,
         overwrite = overwrite,
         resume = resume,
+        store = store,
         reporter = shift_run__current_reporter()
     )
 }
@@ -1894,6 +1909,7 @@ S7::method(shift_extract, ShiftDownload) <- function(
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
+    store = NULL,
     ui = shift_ui()
 ) {
     shift_run__extract_stage(
@@ -1908,6 +1924,292 @@ S7::method(shift_extract, ShiftDownload) <- function(
         fallback = fallback,
         overwrite = overwrite,
         resume = resume,
+        store = store,
+        reporter = shift_run__current_reporter()
+    )
+}
+# }}}
+
+# Acquire and expose ERA5 reanalysis data through the unified incremental store
+# as a standard ShiftClimate stage compatible with shift_data()/shift_status().
+# shift_run__extract_reanalysis {{{
+shift_run__extract_reanalysis <- function(
+    x,
+    sites = NULL,
+    periods = NULL,
+    variables = NULL,
+    time = NULL,
+    filters = list(),
+    extraction_method = "nearest",
+    fallback = c("auto", "error"),
+    overwrite = FALSE,
+    resume = TRUE,
+    store = NULL,
+    reporter = NULL
+) {
+    if (!S7::S7_inherits(x, ShiftReanalysisSpec)) {
+        cli::cli_abort("`x` must be a {.cls ShiftReanalysisSpec}.")
+    }
+    if (!identical(x@dataset, "era5")) {
+        cli::cli_abort(
+            "Reanalysis dataset {.val {x@dataset}} is not available."
+        )
+    }
+    checkmate::assert_list(filters, names = "unique")
+    extraction_method <- match.arg(
+        extraction_method,
+        c("nearest", "idw", "bilinear", "mean")
+    )
+    fallback <- match.arg(fallback)
+    checkmate::assert_flag(overwrite)
+    checkmate::assert_flag(resume)
+
+    sites_list <- reanalysis_store__normalize_sites(sites)
+    variables <- shift_stage__coalesce(
+        shift_stage__coalesce(variables, x@variables),
+        REANALYSIS_STORE_DEFAULT_VARIABLES
+    )
+    checkmate::assert_character(
+        variables,
+        any.missing = FALSE,
+        min.len = 1L,
+        min.chars = 1L
+    )
+    variables <- unique(variables)
+    raw_variables <- era5__source_variables(variables, x@product)
+
+    if (!is.null(periods)) {
+        periods <- shift_spec__periods_from_input(periods)
+        years <- sort(unique(as.integer(periods$year)))
+    } else {
+        years <- sort(unique(as.integer(x@years)))
+        periods <- shift_spec__periods_from_years(
+            years,
+            period = "observed",
+            arg = "x@years"
+        )
+    }
+
+    effective_source <- do.call(
+        shift_era5,
+        c(
+            list(
+                years = years,
+                product = x@product,
+                variables = variables,
+                frequency = x@frequency,
+                access = x@access
+            ),
+            x@options
+        )
+    )
+
+    frequencies <- if (!is.null(x@frequency)) {
+        supplied <- unlist(x@frequency, use.names = TRUE)
+        if (is.null(names(supplied))) {
+            stats::setNames(
+                rep(as.character(supplied[[1L]]), length(variables)),
+                variables
+            )
+        } else {
+            missing_freq <- setdiff(variables, names(supplied))
+            if (length(missing_freq)) {
+                cli::cli_abort(
+                    "Variable-specific ERA5 frequencies are missing {.val {missing_freq}}."
+                )
+            }
+            as.character(supplied[variables]) |> stats::setNames(variables)
+        }
+    } else {
+        stats::setNames(rep("hour", length(variables)), variables)
+    }
+
+    store_target <- shift_stage__coalesce(store, esg_store_dir())
+    own_store <- !inherits(store_target, "EsgStore")
+    store <- shift_inspect__store(store_target, create = TRUE)
+    if (isTRUE(own_store)) {
+        on.exit(try(store$close(), silent = TRUE), add = TRUE)
+    }
+
+    acquired <- reanalysis_store__acquire(
+        source = effective_source,
+        sites = sites_list,
+        store = store,
+        variables = variables,
+        extraction_method = extraction_method,
+        overwrite = overwrite,
+        resume = resume,
+        reporter = reporter
+    )
+
+    n_sites <- length(sites_list)
+    plan_id_list <- vector("list", n_sites)
+    query_ids <- character(n_sites)
+    diagnostics_list <- vector("list", n_sites)
+
+    for (s_idx in seq_len(n_sites)) {
+        site <- sites_list[[s_idx]]
+        tz_val <- if (!is.null(site@metadata$timezone)) {
+            site@metadata$timezone
+        } else if (!is.null(site@epw)) {
+            era__site_timezone(site)
+        } else {
+            0
+        }
+        checkmate::assert_number(
+            tz_val,
+            lower = -12,
+            upper = 14,
+            finite = TRUE,
+            .var.name = sprintf("timezone for '%s'", site@id)
+        )
+        timezone <- as.numeric(tz_val)
+        identities <- reanalysis__identities(
+            effective_source,
+            site,
+            variables,
+            frequencies,
+            acquired$access,
+            timezone = timezone,
+            extraction_method = extraction_method
+        )
+        query_ids[[s_idx]] <- identities$query_id
+        if (isTRUE(resume) && !isTRUE(overwrite)) {
+            existing <- reanalysis__existing_climate(
+                store = store,
+                spec = effective_source,
+                site = site,
+                periods = periods,
+                variables = variables,
+                frequencies = frequencies,
+                access = acquired$access,
+                identities = identities
+            )
+            if (!is.null(existing)) {
+                plan_id_list[[s_idx]] <- as.character(existing@ids$plan_id)
+                diagnostics_list[[s_idx]] <- existing@diagnostics
+                next
+            }
+        }
+        raw <- stats::setNames(
+            vector("list", length(raw_variables)),
+            raw_variables
+        )
+        for (rv in raw_variables) {
+            raw[[rv]] <- reanalysis_store__read_cf_raw(
+                store = store,
+                site = site,
+                source_variable = rv,
+                years = years,
+                product = effective_source@product,
+                extraction_method = extraction_method
+            )
+        }
+        hourly <- era__canonical_hourly(raw, variables)
+        rows <- lapply(variables, function(variable) {
+            era__aggregate_variable(
+                hourly$data,
+                variable = variable,
+                frequency = frequencies[[variable]],
+                timezone = timezone,
+                years = years,
+                lon = site@lon,
+                lat = site@lat
+            )
+        })
+        normalized <- list(
+            data = data.table::rbindlist(rows, use.names = TRUE, fill = TRUE),
+            grid = hourly$grid,
+            timezone = timezone
+        )
+        persisted <- reanalysis__persist(
+            store = store,
+            spec = effective_source,
+            site = site,
+            periods = periods,
+            normalized = normalized,
+            variables = variables,
+            frequencies = frequencies,
+            access = acquired$access,
+            dataset_id = acquired$dataset_id,
+            raw = raw,
+            identities = identities,
+            overwrite = overwrite,
+            extraction_method = extraction_method
+        )
+        plan_id_list[[s_idx]] <- as.character(persisted@ids$plan_id)
+        diagnostics_list[[s_idx]] <- persisted@diagnostics
+    }
+
+    all_plan_ids <- unique(unlist(plan_id_list, use.names = FALSE))
+    coverage <- store$coverage(plan_id = all_plan_ids)
+    diagnostics <- do.call(
+        shift_stage__bind_diagnostics,
+        c(
+            list(shift_stage__diagnostics_from_coverage(coverage)),
+            diagnostics_list
+        )
+    )
+    shift_stage__new(
+        ShiftClimate,
+        "climate",
+        store_path = store$path,
+        ids = list(
+            query_id = query_ids[[1L]],
+            plan_id = all_plan_ids
+        ),
+        meta = list(
+            site = if (n_sites == 1L) {
+                sites_list[[1L]]
+            } else {
+                ShiftSites(sites = sites_list)
+            },
+            sites = sites_list,
+            periods = data.table::as.data.table(periods),
+            variables = variables,
+            frequencies = frequencies,
+            coverage = coverage,
+            source = effective_source,
+            access = acquired$access,
+            dataset_id = acquired$dataset_id,
+            extraction_method = extraction_method,
+            reanalysis_store = acquired,
+            reused = identical(acquired$acquired_series, 0L)
+        ),
+        diagnostics = diagnostics
+    )
+}
+# }}}
+
+# Dispatch reanalysis extraction for a ShiftReanalysisSpec into the unified
+# reanalysis store and return a ShiftClimate stage.
+# S7::method(shift_extract, ShiftReanalysisSpec) {{{
+S7::method(shift_extract, ShiftReanalysisSpec) <- function(
+    x,
+    sites = NULL,
+    periods = NULL,
+    variables = NULL,
+    time = NULL,
+    filters = list(),
+    extraction_method = "nearest",
+    fallback = c("auto", "error"),
+    overwrite = FALSE,
+    resume = TRUE,
+    store = NULL,
+    ui = shift_ui()
+) {
+    shift_run__extract_reanalysis(
+        x = x,
+        sites = sites,
+        periods = periods,
+        variables = variables,
+        time = time,
+        filters = filters,
+        extraction_method = extraction_method,
+        fallback = fallback,
+        overwrite = overwrite,
+        resume = resume,
+        store = store,
         reporter = shift_run__current_reporter()
     )
 }
@@ -2764,10 +3066,14 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
         ),
         ctx$meta$morph
     )
+    climate_input <- checked$climate
+    if (!is.null(ctx$meta$reanalysis_store)) {
+        climate_input@meta$reanalysis_store <- ctx$meta$reanalysis_store
+    }
     morphed <- shift_run__do_call_with_reporter(
         ctx$reporter,
         shift_morph,
-        c(list(checked$climate), morph_args)
+        c(list(climate_input), morph_args)
     )
     shift_run_store__run_update(
         ctx$store,
@@ -3325,6 +3631,7 @@ S7::method(shift_extract, ShiftRun) <- function(
     fallback = c("auto", "error"),
     overwrite = FALSE,
     resume = TRUE,
+    store = NULL,
     ui = shift_ui()
 ) {
     stage <- shift_run__unwrap_stage(
@@ -3343,6 +3650,7 @@ S7::method(shift_extract, ShiftRun) <- function(
         fallback = fallback,
         overwrite = overwrite,
         resume = resume,
+        store = store,
         ui = ui
     )
 }

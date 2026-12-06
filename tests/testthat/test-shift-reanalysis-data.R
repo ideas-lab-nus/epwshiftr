@@ -594,14 +594,27 @@ test_that("CDS point plans preserve exact days and raw dependencies", {
         plan,
         shift_plan_reanalysis(source, site, dates = plan$source$dates)
     ))
-    expect_error(
-        shift_plan_reanalysis(
-            source,
-            shift_site("b", lat = 1.3, lon = 104),
-            dates
-        ),
-        "native 0.25"
+    non_grid_plan <- shift_plan_reanalysis(
+        source,
+        shift_site("b", lat = 1.3, lon = 104),
+        dates
     )
+    expect_equal(
+        non_grid_plan$requests$request[[1L]]$area,
+        c(1.425, 103.875, 1.175, 104.125)
+    )
+    interp_plan <- shift_plan_reanalysis(
+        source,
+        shift_site("b", lat = 1.3, lon = 104),
+        dates,
+        extraction_method = "bilinear"
+    )
+    expect_equal(
+        interp_plan$requests$request[[1L]]$area,
+        c(1.55, 103.75, 1.05, 104.25)
+    )
+    expect_identical(interp_plan$source$extraction_method, "bilinear")
+    expect_null(reanalysis_plan__validate(interp_plan))
     for (bad in list(
         character(),
         "2000-02-30",

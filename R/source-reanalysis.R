@@ -418,6 +418,7 @@ era5__source_variables <- function(variables, product = "single_levels") {
         vas = "vas",
         sfcWind = c("uas", "vas"),
         rsds = "rsds",
+        fdir = "fdir",
         rsdsdiff = c("rsds", "fdir"),
         rlds = "rlds",
         clt = "clt",
