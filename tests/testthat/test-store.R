@@ -5074,7 +5074,8 @@ test_that("store_catalog keyed helpers accept EsgStore or conn and push filters 
             "subset_neighborhoods",
             "subset_verified_replicas",
             "subset_runs",
-            "subset_schema"
+            "subset_schema",
+            "subset_sources"
         ) %in%
             names(reg)
     ))
@@ -5090,7 +5091,8 @@ test_that("store_catalog keyed helpers accept EsgStore or conn and push filters 
             "subset_neighborhoods",
             "subset_links",
             "subset_attempts",
-            "subset_jobs"
+            "subset_jobs",
+            "subset_sources"
         )
     )
     expect_identical(import_keys$subset_links, c("request_id", "source_key"))

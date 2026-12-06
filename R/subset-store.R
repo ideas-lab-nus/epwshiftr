@@ -175,6 +175,23 @@ subset_store__schema_registry <- function() {
             importable = FALSE,
             import_required = FALSE,
             import_order = NA_integer_
+        ),
+        subset_sources = list(
+            ddl = paste(
+                "source_key VARCHAR PRIMARY KEY, logical_id VARCHAR,",
+                "source_id VARCHAR, experiment_id VARCHAR,",
+                "variant_label VARCHAR, grid_label VARCHAR,",
+                "table_id VARCHAR, frequency VARCHAR, variable_id VARCHAR,",
+                "activity_id VARCHAR, institution_id VARCHAR,",
+                "version VARCHAR, filename VARCHAR,",
+                "datetime_start VARCHAR, datetime_end VARCHAR,",
+                "url_download VARCHAR, acquisition_method VARCHAR"
+            ),
+            primary_key = "source_key",
+            merge_keys = "source_key",
+            importable = TRUE,
+            import_required = FALSE,
+            import_order = 10L
         )
     )
 }
@@ -1591,6 +1608,126 @@ opendap__update_run_status <- function(
         )
     })
     invisible(NULL)
+}
+# }}}
+
+# Upsert CMIP6 DRS source metadata and HTTP download provenance for subset
+# source keys while preserving existing non-empty fields on incremental runs.
+# subset_store__record_sources {{{
+subset_store__record_sources <- function(conn, sources, store = NULL) {
+    if (is.null(sources) || !nrow(sources)) {
+        return(invisible(NULL))
+    }
+    subset_store__ensure_table(conn, "subset_sources")
+    cols <- c(
+        "source_key",
+        "logical_id",
+        "source_id",
+        "experiment_id",
+        "variant_label",
+        "grid_label",
+        "table_id",
+        "frequency",
+        "variable_id",
+        "activity_id",
+        "institution_id",
+        "version",
+        "filename",
+        "datetime_start",
+        "datetime_end",
+        "url_download",
+        "acquisition_method"
+    )
+    dt <- data.table::as.data.table(data.table::copy(sources))
+    for (col in cols) {
+        if (!col %in% names(dt)) {
+            data.table::set(dt, j = col, value = NA_character_)
+        } else {
+            data.table::set(dt, j = col, value = as.character(dt[[col]]))
+        }
+    }
+    dt <- unique(dt[, cols, with = FALSE], by = "source_key")
+    dt <- dt[!is.na(dt$source_key) & nzchar(dt$source_key)]
+    if (!nrow(dt)) {
+        return(invisible(NULL))
+    }
+    existing <- subset_store__read_sources(conn, dt$source_key)
+    if (nrow(existing)) {
+        pos <- collapse::fmatch(dt$source_key, existing$source_key)
+        matched <- collapse::whichNA(pos, invert = TRUE)
+        if (length(matched)) {
+            for (col in setdiff(cols, "source_key")) {
+                inc_val <- dt[[col]][matched]
+                old_val <- existing[[col]][pos[matched]]
+                fill <- (is.na(inc_val) | !nzchar(inc_val)) &
+                    !is.na(old_val) &
+                    nzchar(old_val)
+                if (any(fill)) {
+                    data.table::set(
+                        dt,
+                        i = matched[fill],
+                        j = col,
+                        value = old_val[fill]
+                    )
+                }
+            }
+        }
+    }
+    store_catalog__replace_rows_tx(
+        conn,
+        list(list(
+            table = "subset_sources",
+            column = "source_key",
+            keys = dt$source_key,
+            rows = as.data.frame(dt, stringsAsFactors = FALSE)
+        )),
+        store = store
+    )
+    invisible(NULL)
+}
+# }}}
+
+# Read subset_sources DRS metadata rows safely, returning an empty typed
+# data.table when reading older stores that predate subset_sources.
+# subset_store__read_sources {{{
+subset_store__read_sources <- function(conn, source_keys = NULL) {
+    empty <- data.table::data.table(
+        source_key = character(),
+        logical_id = character(),
+        source_id = character(),
+        experiment_id = character(),
+        variant_label = character(),
+        grid_label = character(),
+        table_id = character(),
+        frequency = character(),
+        variable_id = character(),
+        activity_id = character(),
+        institution_id = character(),
+        version = character(),
+        filename = character(),
+        datetime_start = character(),
+        datetime_end = character(),
+        url_download = character(),
+        acquisition_method = character()
+    )
+    if (!"subset_sources" %in% ddb_list_tables(conn)) {
+        return(empty)
+    }
+    if (is.null(source_keys)) {
+        out <- data.table::as.data.table(
+            ddb_query(conn, "SELECT * FROM subset_sources")
+        )
+        return(if (nrow(out)) out else empty)
+    }
+    keys <- collapse::funique(
+        collapse::na_rm(as.character(source_keys)),
+        sort = FALSE
+    )
+    if (!length(keys)) {
+        return(empty)
+    }
+    out <- store_catalog__read_in(conn, "subset_sources", "source_key", keys)
+    if (nrow(out)) out else empty
 }
 # }}}
 

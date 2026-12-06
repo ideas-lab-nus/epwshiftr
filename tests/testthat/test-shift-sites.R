@@ -702,4 +702,45 @@ test_that("shift_spec__sites_from_table() handles integerish wmo_number and NULL
     expect_error(shift_sites(bad_tbl), "scalar values")
 })
 
+test_that("S7 external-generic registrations leave no non-function placeholders in epwshiftr namespace", {
+    ns <- asNamespace("epwshiftr")
+    external_generics <- c(
+        "[",
+        "[[",
+        "length",
+        "names",
+        "print",
+        "format",
+        "summary",
+        "as.character",
+        "as.POSIXct",
+        "as.list",
+        "convert"
+    )
+    for (nm in external_generics) {
+        obj <- get(nm, envir = ns, inherits = TRUE)
+        expect_true(
+            is.function(obj),
+            info = sprintf(
+                "Namespace lookup for external generic `%s` must resolve to a function, not %s.",
+                nm,
+                paste(class(obj), collapse = "/")
+            )
+        )
+    }
+    expect_identical(
+        do.call("[", list(1:3, 2L), envir = ns),
+        2L
+    )
+    # Verify S7 dispatch for ShiftSites base methods remains intact.
+    sites <- shift_sites(
+        shift_site("A", 113.3, 23.1),
+        shift_site("B", 103.8, 1.35)
+    )
+    expect_identical(length(sites), 2L)
+    expect_identical(names(sites), c("A", "B"))
+    expect_identical(names(sites["B"]), "B")
+    expect_identical(sites[["A"]]@id, "A")
+})
+
 # vim: fdm=marker :

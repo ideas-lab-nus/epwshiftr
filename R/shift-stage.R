@@ -278,25 +278,23 @@ ShiftSites <- S7::new_class(
 # }}}
 
 # Return the number of sites stored in a ShiftSites collection.
-# Registered via registerS3method() in .onLoad() so base primitives are never
-# shadowed inside the package namespace.
-# shift_sites__length {{{
-shift_sites__length <- function(x) {
+# S7::method(length, ShiftSites) {{{
+S7::method(length, ShiftSites) <- function(x) {
     length(x@sites)
 }
 # }}}
 
 # Return the character vector of site IDs in collection order.
-# shift_sites__names {{{
-shift_sites__names <- function(x) {
+# S7::method(names, ShiftSites) {{{
+S7::method(names, ShiftSites) <- function(x) {
     vapply(x@sites, function(site) site@id, character(1L))
 }
 # }}}
 
 # Subset a ShiftSites collection by ID, position, or logical mask, always
 # returning a non-empty ShiftSites container.
-# shift_sites__subset {{{
-shift_sites__subset <- function(x, i, ...) {
+# S7::method(`[`, ShiftSites) {{{
+S7::method(`[`, ShiftSites) <- function(x, i, ...) {
     if (missing(i)) {
         return(x)
     }
@@ -332,8 +330,8 @@ shift_sites__subset <- function(x, i, ...) {
 # }}}
 
 # Extract a single ShiftSite from a ShiftSites collection by ID or position.
-# shift_sites__extract {{{
-shift_sites__extract <- function(x, i, ...) {
+# S7::method(`[[`, ShiftSites) {{{
+S7::method(`[[`, ShiftSites) <- function(x, i, ...) {
     sites <- x@sites
     if (is.character(i)) {
         checkmate::assert_string(i, min.chars = 1L)
@@ -765,6 +763,11 @@ shift_download <- S7::new_generic(
 #' @param periods A period table or named list of target years.
 #'   [shift_epw_future()] also accepts a numeric vector of
 #'   target years; each year becomes an independently named output period.
+#' @param acquisition Acquisition transport for independent CMIP6 subset
+#'   extraction: `"opendap"` (OPeNDAP multi-replica subsetting only), `"auto"`
+#'   (OPeNDAP first with per-file HTTP download fallback into the same 2x2
+#'   neighborhood store), or `"http"` (HTTP download sliced into 2x2
+#'   neighborhoods).
 #' @param fallback Extraction fallback policy.
 #' @export
 shift_extract <- S7::new_generic(
@@ -782,7 +785,10 @@ shift_extract <- S7::new_generic(
         overwrite = FALSE,
         resume = TRUE,
         store = NULL,
-        ui = shift_ui()
+        ui = shift_ui(),
+        years = NULL,
+        transform = NULL,
+        acquisition = c("opendap", "auto", "http")
     ) {
         if (S7::S7_inherits(x, ShiftRun)) {
             return(S7::S7_dispatch())
@@ -797,9 +803,13 @@ shift_extract <- S7::new_generic(
                 extraction_method = extraction_method,
                 fallback = fallback,
                 overwrite = overwrite,
-                resume = resume
+                resume = resume,
+                years = years,
+                transform = transform,
+                acquisition = acquisition
             )
-            is_reanalysis <- S7::S7_inherits(x, ShiftReanalysisSpec)
+            is_incremental_spec <- S7::S7_inherits(x, ShiftReanalysisSpec) ||
+                S7::S7_inherits(x, ShiftCmip6Spec)
             return(shift_stage__run_if_top(
                 "extract",
                 x,
@@ -808,9 +818,9 @@ shift_extract <- S7::new_generic(
                 store = store,
                 ui = ui,
                 spec = shift_persist__extract_spec(args),
-                resumable = !is_reanalysis,
-                nonresumable_reason = if (is_reanalysis) {
-                    "Reanalysis extraction resumes incrementally when shift_extract() is called again on the same store."
+                resumable = !is_incremental_spec,
+                nonresumable_reason = if (is_incremental_spec) {
+                    "Incremental climate extraction resumes automatically when shift_extract() is called again on the same store."
                 },
                 pass_store = TRUE
             ))

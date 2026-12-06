@@ -108,6 +108,20 @@
   transform specification without downloading NetCDF payloads (#133, #242,
   #269).
 
+* Extended `shift_extract()` to accept `shift_cmip6()` specifications directly
+  for independent multi-city CMIP6 acquisition without requiring baseline EPWs,
+  supporting separate historical and scenario year ranges (`years = list(
+  historical = ..., future = ...)`), `transform`- or `variables`-driven
+  selection, and `acquisition = c("opendap", "auto", "http")` (OPeNDAP
+  multi-replica failover with optional per-file HTTP fallback into the unified
+  2x2 native grid `subset_blocks` store). Added a spatial resampling and
+  materialization adapter (`nearest`, `bilinear`, `idw`, `mean`) bridging
+  stored `subset_blocks` directly into `shift_morph()`, `shift_epw_future()`
+  (with zero duplicate remote calls and coordinate-matched reuse across
+  renamed sites), and `shift_data()` (`spatial = "raw_neighborhood"` or point
+  resampling), while enforcing strict frequency matching with no silent
+  cross-frequency resampling.
+
 ### ERA5 reference weather & reanalysis EPW workflows
 
 * Added `shift_epw_reanalysis()` and `shift_era5()` to acquire, validate, and
@@ -219,6 +233,12 @@
   resumable HTTP GET/Range handling across ordinary and pooled store
   extraction, enabling verified offline reuse and explicit detection of missing
   evidence or changed payloads (#330, #334).
+
+* Adopted S7 package lifecycle hooks (`S7_on_build()`, `S7_on_load()`, and
+  `S7_on_unload()`, with fallback to `S7::methods_register()` on older S7
+  releases) and restored idiomatic `S7::method()` registrations for `ShiftSites`
+  base generics (`[`, `[[`, `length`, `names`), ensuring external-generic
+  placeholders are stripped cleanly at package build time.
 
 * Standardized local `mirai` worker pools on loopback TCP across platforms and
   hardened async worker retirement and Store transaction publishing (#285, #324,

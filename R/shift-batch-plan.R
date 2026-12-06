@@ -478,6 +478,9 @@ shift_batch_plan__plan_from_discovery <- function(children, manifest, path) {
 # pins the same immutable File snapshots for every linked child and resume.
 # shift_batch_plan__resolve_inputs {{{
 shift_batch_plan__resolve_inputs <- function(batch, reporter = NULL) {
+    if (isTRUE(batch@meta$discovery$from_subset_store)) {
+        return(batch)
+    }
     children <- batch@meta$children
     plans <- lapply(children, shift_batch_plan__child_plan)
     pending <- which(vapply(

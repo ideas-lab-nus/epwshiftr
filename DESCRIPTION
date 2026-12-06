@@ -163,6 +163,7 @@ Collate:
     'store-download.R'
     'store-exchange.R'
     'store-extract.R'
+    'subset-adapter.R'
     'subset-read.R'
     'subset-store.R'
     'zzz.R'

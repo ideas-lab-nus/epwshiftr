@@ -96,6 +96,15 @@ opendap__access_plan <- function(files, expand = TRUE) {
         matches <- service$url[service$service == "OPENDAP"]
         if (!length(matches)) NA_character_ else sub("[.]html$", "", matches)
     })
+    http_urls <- vapply(
+        seq_len(nrow(docs)),
+        function(i) {
+            service <- services[[i]]
+            matches <- service$url[service$service == "HTTPServer"]
+            if (!length(matches)) NA_character_ else as.character(matches[[1L]])
+        },
+        character(1L)
+    )
     groups <- query_result__compatible_file_groups(docs)
     logical <- query_result__file_key(data.table::as.data.table(docs))
     fields <- c(
@@ -115,6 +124,21 @@ opendap__access_plan <- function(files, expand = TRUE) {
         as.character(query_result__col(docs, field))
     }))
     data.table::setnames(out, fields)
+    # ESGF CMIP6 File records often expose `variant_label` without `member_id`;
+    # fill absent `member_id` values so selector matching works on both forms.
+    missing_member <- is.na(out$member_id) | !nzchar(out$member_id)
+    if (any(missing_member)) {
+        vl_col <- as.character(query_result__col(docs, "variant_label"))
+        fill_vl <- missing_member & !is.na(vl_col) & nzchar(vl_col)
+        if (any(fill_vl)) {
+            data.table::set(
+                out,
+                i = which(fill_vl),
+                j = "member_id",
+                value = vl_col[fill_vl]
+            )
+        }
+    }
     periods <- opendap__file_periods(query_result__drs_labels(docs)$value)
     # Use the strongest available version within an already compatible group.
     # Known contradictory groups are not silently merged into a source.
@@ -153,6 +177,69 @@ opendap__access_plan <- function(files, expand = TRUE) {
             call. = FALSE
         )
     }
+    # Capture one deduplicated CMIP6 DRS metadata row per source_key (including
+    # HTTPServer download URLs for acquisition = "auto"/"http") without changing
+    # the candidate table schema expected by existing OPeNDAP callers.
+    raw_freq <- as.character(query_result__col(docs, "frequency"))
+    raw_tbl <- as.character(query_result__col(docs, "table_id"))
+    missing_freq <- is.na(raw_freq) | !nzchar(raw_freq)
+    if (any(missing_freq)) {
+        raw_freq[missing_freq] <- data.table::fcase(
+            grepl("mon", raw_tbl[missing_freq], ignore.case = TRUE)    ,
+            "mon"                                                      ,
+            grepl("day", raw_tbl[missing_freq], ignore.case = TRUE)    ,
+            "day"                                                      ,
+            grepl("3hr", raw_tbl[missing_freq], ignore.case = TRUE)    ,
+            "3hr"                                                      ,
+            grepl("6hr", raw_tbl[missing_freq], ignore.case = TRUE)    ,
+            "6hr"                                                      ,
+            grepl("1hr|hr", raw_tbl[missing_freq], ignore.case = TRUE) ,
+            "1hr"                                                      ,
+            default = NA_character_
+        )
+    }
+    raw_var_label <- as.character(query_result__col(docs, "variant_label"))
+    raw_mem_label <- as.character(query_result__col(docs, "member_id"))
+    missing_vl <- is.na(raw_var_label) | !nzchar(raw_var_label)
+    raw_var_label[missing_vl] <- raw_mem_label[missing_vl]
+    raw_title <- as.character(query_result__col(docs, "title"))
+    drs_labels <- query_result__drs_labels(docs)$value
+    missing_title <- is.na(raw_title) | !nzchar(raw_title)
+    raw_title[missing_title] <- basename(drs_labels[missing_title])
+    source_meta_all <- data.table::data.table(
+        source_key = keys,
+        logical_id = logical,
+        source_id = as.character(query_result__col(docs, "source_id")),
+        experiment_id = as.character(query_result__col(docs, "experiment_id")),
+        variant_label = raw_var_label,
+        grid_label = as.character(query_result__col(docs, "grid_label")),
+        table_id = raw_tbl,
+        frequency = raw_freq,
+        variable_id = as.character(query_result__col(docs, "variable_id")),
+        activity_id = as.character(query_result__col(docs, "activity_id")),
+        institution_id = as.character(query_result__col(
+            docs,
+            "institution_id"
+        )),
+        version = as.character(query_result__col(docs, "version")),
+        filename = raw_title,
+        datetime_start = as.character(query_result__col(
+            docs,
+            "datetime_start"
+        )),
+        datetime_end = as.character(query_result__col(docs, "datetime_end")),
+        url_download = http_urls,
+        acquisition_method = NA_character_
+    )
+    # Prefer a row with a non-NA HTTP download URL when deduplicating replicas.
+    data.table::setorderv(
+        source_meta_all,
+        cols = c("source_key", "url_download"),
+        order = c(1L, 1L),
+        na.last = TRUE
+    )
+    source_meta <- unique(source_meta_all, by = "source_key")
+
     # Flatten once after content checks, preserving each originating File row.
     # A missing service keeps one NA candidate so its demand remains an explicit
     # gap. Repeated normalized addresses are deduplicated by candidate identity.
@@ -198,8 +285,16 @@ opendap__access_plan <- function(files, expand = TRUE) {
             "record_index"
         )
     )
+    # Preserve all unique HTTPServer replica URLs per source_key so HTTP
+    # fallback can fail over across mirrors when replica 1 fails.
+    http_by_key <- split(http_urls, keys)
+    http_by_key <- lapply(http_by_key, function(u) {
+        unique(u[!is.na(u) & nzchar(u)])
+    })
     attr(out, "selection") <- files$selection()
     attr(out, "directory_complete") <- directory$directory_complete
+    attr(out, "source_metadata") <- source_meta
+    attr(out, "http_replicas") <- http_by_key
     out[]
 }
 
@@ -605,10 +700,15 @@ opendap__commit <- function(store, job, path, progress, received = NULL) {
 opendap__read_source <- function(job) {
     began <- proc.time()[["elapsed"]]
     # netCDF-C otherwise prefetches small variables during nc_open(), before
-    # any requested hyperslab. These client options affect only this new path:
-    # https://docs.unidata.ucar.edu/nug/current/dap2.html
-    separator <- if (grepl("#", job$url, fixed = TRUE)) "&" else "#"
-    ds <- EsgDataset$new(paste0(job$url, separator, "noprefetch&nocache"))
+    # any requested hyperslab. Only append DAP2 client flags to HTTP(S) URLs so
+    # local NetCDF files (HTTP fallback or offline tests) open natively.
+    open_target <- if (grepl("^https?://", job$url, ignore.case = TRUE)) {
+        separator <- if (grepl("#", job$url, fixed = TRUE)) "&" else "#"
+        paste0(job$url, separator, "noprefetch&nocache")
+    } else {
+        job$url
+    }
+    ds <- EsgDataset$new(open_target)
     on.exit(ds$close(), add = TRUE)
     ds$open(progress = FALSE)
     if (!is.null(job$replica_identity)) {
@@ -1075,10 +1175,15 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
         keys
     )
 
-    valid_url_idx <- collapse::whichv(
-        !is.na(ctx$candidates$url) & grepl("^https?://", ctx$candidates$url),
-        TRUE
-    )
+    cand_urls <- ctx$candidates$url
+    non_na <- !is.na(cand_urls) & nzchar(cand_urls)
+    is_valid_url <- rep(FALSE, length(cand_urls))
+    if (any(non_na)) {
+        u <- cand_urls[non_na]
+        is_valid_url[non_na] <- grepl("^https?://", u, ignore.case = TRUE) |
+            file.exists(u)
+    }
+    valid_url_idx <- collapse::whichv(is_valid_url, TRUE)
     valid_cands <- if (length(valid_url_idx)) {
         collapse::ss(ctx$candidates, valid_url_idx, check = FALSE)
     } else {
@@ -1464,6 +1569,11 @@ opendap__submit_job <- function(ctx, pool, state, choice) {
     kind <- choice$kind
     row <- choice$row
     has_row <- nrow(row) > 0L
+    dir.create(
+        file.path(ctx$dest, "tmp"),
+        recursive = TRUE,
+        showWarnings = FALSE
+    )
     inbox <- tempfile(pattern = "attempt-", tmpdir = file.path(ctx$dest, "tmp"))
     dir.create(inbox)
     identity <- opendap__saved_identity(ctx$conn, state$key)
@@ -1668,6 +1778,316 @@ opendap__validate_fetch_args <- function(
     invisible(NULL)
 }
 
+# Download one HTTPServer source (or resolve a local file in offline tests)
+# with optional checksum verification for subset_blocks HTTP acquisition.
+# opendap__http_download_source {{{
+opendap__http_download_source <- function(
+    url,
+    dest_dir,
+    filename = NULL,
+    checksum = NULL,
+    checksum_type = NULL,
+    timeout = 180
+) {
+    checkmate::assert_string(url, min.chars = 1L)
+    if (!grepl("^https?://", url, ignore.case = TRUE) && file.exists(url)) {
+        local_path <- store_normalize_path(url)
+        owned <- FALSE
+    } else {
+        dir.create(dest_dir, recursive = TRUE, showWarnings = FALSE)
+        fname <- if (
+            !is.null(filename) &&
+                length(filename) == 1L &&
+                !is.na(filename) &&
+                nzchar(filename)
+        ) {
+            basename(filename)
+        } else {
+            paste0(state__hash(url), ".nc")
+        }
+        target_name <- sprintf(
+            "%s-%s",
+            substr(state__hash(url), 1L, 12L),
+            fname
+        )
+        owned <- TRUE
+        # Use synchronous workers = 0L with explicit dest directory and handle
+        # cleanup so real HTTP(S) fallback transfers cannot leak worker pools.
+        dl <- Downloader$new(
+            dest = dest_dir,
+            workers = 0L,
+            timeout = max(30, as.numeric(timeout)),
+            retries = 2L
+        )
+        on.exit(try(dl$close(), silent = TRUE), add = TRUE)
+        local_path <- dl$download(
+            url = url,
+            filename = target_name,
+            progress = FALSE,
+            overwrite = TRUE,
+            resume = FALSE,
+            block = TRUE
+        )
+        if (
+            !is.character(local_path) ||
+                length(local_path) != 1L ||
+                !file.exists(local_path)
+        ) {
+            cli::cli_abort("HTTP download failed for {.val {url}}.")
+        }
+    }
+    if (
+        !is.null(checksum) &&
+            length(checksum) == 1L &&
+            !is.na(checksum) &&
+            nzchar(checksum) &&
+            !is.null(checksum_type) &&
+            length(checksum_type) == 1L &&
+            !is.na(checksum_type)
+    ) {
+        algo <- gsub("-", "", tolower(checksum_type), fixed = TRUE)
+        if (algo %in% c("sha256", "md5")) {
+            actual <- checksum_file(local_path, algo = algo)
+            if (!identical(tolower(actual), tolower(checksum))) {
+                if (isTRUE(owned) && file.exists(local_path)) {
+                    unlink(local_path)
+                }
+                cli::cli_abort(
+                    "HTTP downloaded file checksum mismatch for {.val {url}}."
+                )
+            }
+        }
+    }
+    list(path = local_path, owned = owned)
+}
+# }}}
+
+# Acquire one source_key via HTTP download (failing over across all available
+# HTTPServer replica URLs) and slice its exact 2x2 native neighborhoods into
+# subset_blocks using the same reader/commit pipeline as OPeNDAP.
+# opendap__http_acquire_state {{{
+opendap__http_acquire_state <- function(
+    ctx,
+    state,
+    source_row,
+    http_urls = NULL,
+    keep_downloads = FALSE
+) {
+    urls <- unique(c(
+        as.character(http_urls),
+        as.character(source_row$url_download)
+    ))
+    urls <- urls[!is.na(urls) & nzchar(urls)]
+    if (!length(urls)) {
+        opendap__job_state(
+            ctx$store,
+            state$key,
+            state$signature,
+            "failed",
+            "No HTTPServer download URL available."
+        )
+        state$finished <- TRUE
+        return(FALSE)
+    }
+    content_rows <- subset_store__read_source_rows(
+        ctx$conn,
+        "subset_content",
+        state$key
+    )
+    chk <- if (nrow(content_rows)) {
+        content_rows$checksum[[1L]]
+    } else {
+        NA_character_
+    }
+    chk_type <- if (nrow(content_rows)) {
+        content_rows$checksum_type[[1L]]
+    } else {
+        NA_character_
+    }
+    dl_dir <- if (isTRUE(keep_downloads)) {
+        file.path(ctx$dest, "downloads", "subsets")
+    } else {
+        file.path(ctx$dest, "tmp", "http-fallback")
+    }
+    last_error <- NULL
+    for (url in urls) {
+        ok <- local({
+            downloaded <- tryCatch(
+                opendap__http_download_source(
+                    url = url,
+                    dest_dir = dl_dir,
+                    filename = source_row$filename[[1L]],
+                    checksum = chk,
+                    checksum_type = chk_type,
+                    timeout = ctx$timeout
+                ),
+                error = identity
+            )
+            if (inherits(downloaded, "error")) {
+                last_error <<- downloaded
+                return(FALSE)
+            }
+            on.exit(
+                if (
+                    !isTRUE(keep_downloads) &&
+                        isTRUE(downloaded$owned) &&
+                        file.exists(downloaded$path)
+                ) {
+                    unlink(downloaded$path)
+                },
+                add = TRUE
+            )
+            dir.create(
+                file.path(ctx$dest, "tmp"),
+                recursive = TRUE,
+                showWarnings = FALSE
+            )
+            inbox <- tempfile(
+                pattern = "http-attempt-",
+                tmpdir = file.path(ctx$dest, "tmp")
+            )
+            dir.create(inbox, recursive = TRUE, showWarnings = FALSE)
+            on.exit(unlink(inbox, recursive = TRUE, force = TRUE), add = TRUE)
+
+            identity <- opendap__saved_identity(ctx$conn, state$key)
+            var_id <- if (
+                !is.na(source_row$variable_id[[1L]]) &&
+                    nzchar(source_row$variable_id[[1L]])
+            ) {
+                source_row$variable_id[[1L]]
+            } else if (nrow(state$candidates)) {
+                state$candidates$variable_id[[1L]]
+            } else {
+                NA_character_
+            }
+            data_node <- if (grepl("^https?://", url, ignore.case = TRUE)) {
+                sub("^https?://([^/]+).*$", "\\1", url)
+            } else {
+                "local-http"
+            }
+            job <- list(
+                source_key = state$key,
+                publish_metadata = ctx$resume ||
+                    !nrow(subset_store__read_source_rows(
+                        ctx$conn,
+                        "subset_blocks",
+                        state$key
+                    )),
+                kind = "read",
+                dest = ctx$dest,
+                url = downloaded$path,
+                data_node = data_node,
+                variable_id = var_id,
+                links = state$links,
+                completed = ctx$reusable(
+                    opendap__valid_blocks(ctx$store, state$key)
+                ),
+                max_values = ctx$max_values,
+                expected_bounds = identity$bounds,
+                contract = identity$contract,
+                inbox = inbox,
+                subset_progress = file.path(inbox, "progress.json"),
+                began = as.double(Sys.time()),
+                files = NULL
+            )
+            state$job <- job
+            state$coverage_changed <- FALSE
+            res <- tryCatch(opendap__read_source(job), error = identity)
+            opendap__drain(ctx$store, state, ctx$client)
+            if (inherits(res, "error")) {
+                last_error <<- res
+                opendap__attempt(
+                    ctx$store,
+                    job,
+                    ctx$client,
+                    FALSE,
+                    conditionMessage(res),
+                    NULL,
+                    ledger = ctx$ledger
+                )
+                return(FALSE)
+            }
+            state$result <- res
+            state$error <- NULL
+            opendap__attempt(
+                ctx$store,
+                job,
+                ctx$client,
+                TRUE,
+                NA_character_,
+                res,
+                ledger = ctx$ledger
+            )
+            opendap__save_demands(ctx$conn, res$demands, ctx$dest)
+            opendap__save_membership(ctx$conn, state$key, res$neighborhoods)
+            blocks <- ctx$reusable(opendap__valid_blocks(ctx$store, state$key))
+            state$complete <- opendap__source_complete(
+                ctx$conn,
+                state$links,
+                state$key,
+                blocks
+            )
+            if (!state$complete) {
+                last_error <<- simpleError(
+                    "No native values in the requested windows."
+                )
+                return(FALSE)
+            }
+            contract <- if (nrow(blocks)) {
+                unique(blocks$contract)[[1L]]
+            } else {
+                NA_character_
+            }
+            store__extract_cache_write(
+                file.path(
+                    ctx$dest,
+                    "subsets",
+                    paste0("sites-", state$signature, ".rds")
+                ),
+                list(neighborhoods = res$neighborhoods)
+            )
+            opendap__job_state(
+                ctx$store,
+                state$key,
+                state$signature,
+                "done",
+                contract = contract
+            )
+            updated_meta <- data.table::copy(source_row)
+            data.table::set(
+                updated_meta,
+                j = "acquisition_method",
+                value = "http"
+            )
+            subset_store__record_sources(
+                ctx$conn,
+                updated_meta,
+                store = ctx$store
+            )
+            state$finished <- TRUE
+            TRUE
+        })
+        if (isTRUE(ok)) {
+            return(TRUE)
+        }
+    }
+    state$error <- last_error
+    opendap__job_state(
+        ctx$store,
+        state$key,
+        state$signature,
+        "failed",
+        if (inherits(last_error, "condition")) {
+            conditionMessage(last_error)
+        } else {
+            "HTTP fallback acquisition failed."
+        }
+    )
+    state$finished <- TRUE
+    FALSE
+}
+# }}}
+
 # Keep the public orchestration small by reusing Store writes and source__pool.
 opendap__fetch <- function(
     files,
@@ -1684,8 +2104,12 @@ opendap__fetch <- function(
     max_values = DATASET_REQUEST_MAX_VALUES,
     replica_cooldown = 0,
     session = NULL,
-    verified_replicas = NULL
+    verified_replicas = NULL,
+    acquisition = c("opendap", "auto", "http"),
+    keep_downloads = FALSE
 ) {
+    acquisition <- match.arg(acquisition)
+    checkmate::assert_flag(keep_downloads)
     opendap__validate_fetch_args(
         workers = workers,
         resume = resume,
@@ -1728,7 +2152,9 @@ opendap__fetch <- function(
                 max_values = max_values,
                 replica_cooldown = replica_cooldown,
                 session = session,
-                verified_replicas = verified_replicas
+                verified_replicas = verified_replicas,
+                acquisition = acquisition,
+                keep_downloads = keep_downloads
             )
         })
     )
@@ -1754,8 +2180,12 @@ opendap__fetch_locked <- function(
     max_values = DATASET_REQUEST_MAX_VALUES,
     replica_cooldown = 0,
     session = NULL,
-    verified_replicas = NULL
+    verified_replicas = NULL,
+    acquisition = c("opendap", "auto", "http"),
+    keep_downloads = FALSE
 ) {
+    acquisition <- match.arg(acquisition)
+    checkmate::assert_flag(keep_downloads)
     # With resume=FALSE, a new public invocation ignores earlier coverage.
     # Its own committed block identities survive endpoint retries and
     # directory-completion phases.
@@ -1926,6 +2356,14 @@ opendap__fetch_locked <- function(
         }
         links <- opendap__requests(requests, candidates)
         opendap__record_content(conn, candidates)
+        source_meta <- if (!is.null(files)) {
+            attr(base_candidates, "source_metadata", exact = TRUE)
+        } else {
+            NULL
+        }
+        if (!is.null(source_meta) && nrow(source_meta)) {
+            subset_store__record_sources(conn, source_meta, store = store)
+        }
         opendap_recovery__record_replicas(conn, effective_replicas)
         if (!is.null(files)) {
             directory <- opendap__directory(files$selection())
@@ -2074,15 +2512,102 @@ opendap__fetch_locked <- function(
             silent_rollback = TRUE
         )
         states <- opendap__init_states(ctx, keys, links, prior_candidates)
-        pool_out <- opendap__run_pool(
-            ctx,
-            states,
-            resolved,
-            files,
-            workers,
-            timeout,
-            session
-        )
+        pool_out <- if (identical(acquisition, "http")) {
+            list(directory_result = NULL, directory_error = NULL)
+        } else {
+            opendap__run_pool(
+                ctx,
+                states,
+                resolved,
+                files,
+                workers,
+                timeout,
+                session
+            )
+        }
+        # Record "opendap" acquisition method on sources completed via OPeNDAP.
+        if (!identical(acquisition, "http") && length(states)) {
+            dap_done <- vapply(
+                states,
+                function(s) isTRUE(s$complete),
+                logical(1L)
+            )
+            if (any(dap_done)) {
+                done_keys <- vapply(
+                    states[dap_done],
+                    function(s) s$key,
+                    character(1L)
+                )
+                done_meta <- subset_store__read_sources(conn, done_keys)
+                if (nrow(done_meta)) {
+                    need_tag <- is.na(done_meta$acquisition_method) |
+                        !nzchar(done_meta$acquisition_method)
+                    if (any(need_tag)) {
+                        data.table::set(
+                            done_meta,
+                            i = which(need_tag),
+                            j = "acquisition_method",
+                            value = "opendap"
+                        )
+                        subset_store__record_sources(
+                            conn,
+                            done_meta[need_tag],
+                            store = store
+                        )
+                    }
+                }
+            }
+        }
+        # Optional HTTP acquisition/fallback into the exact same subset_blocks
+        # store for incomplete sources when acquisition is "auto" or "http".
+        if (acquisition %in% c("auto", "http") && length(states)) {
+            pending_idx <- which(
+                !vapply(
+                    states,
+                    function(s) isTRUE(s$complete),
+                    logical(1L)
+                )
+            )
+            if (length(pending_idx)) {
+                pending_keys <- vapply(
+                    states[pending_idx],
+                    function(s) s$key,
+                    character(1L)
+                )
+                saved_sources <- subset_store__read_sources(conn, pending_keys)
+                http_map <- if (!is.null(files)) {
+                    attr(base_candidates, "http_replicas", exact = TRUE)
+                } else {
+                    NULL
+                }
+                for (idx in pending_idx) {
+                    st <- states[[idx]]
+                    src_rows <- saved_sources[
+                        saved_sources$source_key == st$key
+                    ]
+                    if (nrow(src_rows)) {
+                        opendap__http_acquire_state(
+                            ctx = ctx,
+                            state = st,
+                            source_row = src_rows[1L],
+                            http_urls = if (!is.null(http_map)) {
+                                http_map[[st$key]]
+                            },
+                            keep_downloads = keep_downloads
+                        )
+                    } else if (identical(acquisition, "http")) {
+                        opendap__job_state(
+                            ctx$store,
+                            st$key,
+                            st$signature,
+                            "failed",
+                            "No HTTPServer download URL available."
+                        )
+                        st$finished <- TRUE
+                    }
+                }
+            }
+        }
         # Only index transport failures remain directory gaps. Invalid metadata,
         # implementation errors and caller-owned publication errors stay explicit.
         if (

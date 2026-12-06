@@ -63,7 +63,10 @@ shift_extract(
   overwrite = FALSE,
   resume = TRUE,
   store = NULL,
-  ui = shift_ui()
+  ui = shift_ui(),
+  years = NULL,
+  transform = NULL,
+  acquisition = c("opendap", "auto", "http")
 )
 
 shift_morph(
@@ -117,6 +120,9 @@ shift_data(
   x,
   n = 100L,
   variables = NULL,
+  sites = NULL,
+  experiments = NULL,
+  spatial = c("raw_neighborhood", "nearest", "bilinear", "idw", "mean"),
   case_id = NULL,
   columns = NULL,
   store = NULL,
@@ -262,7 +268,9 @@ morphing results, or EPW outputs.}
 
 \item{session_label}{Optional download session label.}
 
-\item{sites}{A \code{\link[=shift_site]{shift_site()}} object, a \code{\link[=shift_sites]{shift_sites()}} collection, or in
+\item{sites}{A \code{\link[=shift_site]{shift_site()}} object, a \code{\link[=shift_sites]{shift_sites()}} collection, a
+\code{data.frame} of coordinates (for \code{shift_extract()} / \code{\link[=shift_data]{shift_data()}}), a
+character vector of site IDs (for \code{\link[=shift_data]{shift_data()}} filtering), or in
 \code{\link[=shift_epw_future]{shift_epw_future()}} a non-empty list of \code{\link[=shift_site]{shift_site()}} objects, each with
 a baseline EPW. The constructor derives omitted coordinates, labels, and
 location metadata from the EPW header. Time zone and elevation remain those
@@ -293,13 +301,27 @@ extraction filters in \code{\link[=shift_extract]{shift_extract()}}.}
 
 \item{fallback}{Extraction fallback policy.}
 
-\item{baseline}{Optional baseline EPW path or
-\code{shift_site()} object containing \code{epw}.}
+\item{years}{Reference years used by \code{\link[=shift_reference]{shift_reference()}} when \code{plan_id} is
+\code{NULL}, or target years for independent CMIP6 acquisition in
+\code{shift_extract(shift_cmip6(...), ...)} (an integer vector applied to
+\code{scenarios}, or a named list separating \code{"historical"} and \code{"future"} or
+per-scenario year vectors).}
 
 \item{transform}{A reusable specification from \code{\link[=monthly_transform]{monthly_transform()}},
-\code{\link[=daily_transform]{daily_transform()}}, or \code{\link[=hourly_transform]{hourly_transform()}}. In \code{\link[=shift_epw_future]{shift_epw_future()}}, may
-also be a list of \code{WeatherTransformSpec} objects or a character vector of
-unambiguous method keys from \code{\link[=weather_transforms]{weather_transforms()}}.}
+\code{\link[=daily_transform]{daily_transform()}}, or \code{\link[=hourly_transform]{hourly_transform()}}. In \code{\link[=shift_epw_future]{shift_epw_future()}} and
+\code{shift_extract(shift_cmip6(...), ...)}, may also be a list of
+\code{WeatherTransformSpec} objects or a character vector of unambiguous method
+keys from \code{\link[=weather_transforms]{weather_transforms()}} (used by \code{shift_extract()} to resolve
+required CMIP6 variables and enforce strict frequency matching).}
+
+\item{acquisition}{Acquisition transport for independent CMIP6 subset
+extraction: \code{"opendap"} (OPeNDAP multi-replica subsetting only), \code{"auto"}
+(OPeNDAP first with per-file HTTP download fallback into the same 2x2
+neighborhood store), or \code{"http"} (HTTP download sliced into 2x2
+neighborhoods).}
+
+\item{baseline}{Optional baseline EPW path or
+\code{shift_site()} object containing \code{epw}.}
 
 \item{reference}{Optional \code{ShiftReferenceSpec} or \code{ShiftClimate} stage
 containing historical model climate when required by \code{transform}.}
@@ -367,6 +389,14 @@ ID in \code{\link[=shift_get]{shift_get()}}.}
 \code{what = "logs"}.}
 
 \item{n}{Maximum number of data rows to read. Use \code{Inf} to read all rows.}
+
+\item{experiments}{Optional experiment ID filter (e.g., \code{"historical"},
+\code{"ssp585"}) when reading CMIP6 subset data via \code{\link[=shift_data]{shift_data()}}.}
+
+\item{spatial}{Spatial representation when reading CMIP6 \code{subset_blocks}
+data via \code{\link[=shift_data]{shift_data()}}: \code{"raw_neighborhood"} returns raw 2x2 native GCM
+grid corner values, while \code{"nearest"}, \code{"bilinear"}, \code{"idw"}, and \code{"mean"}
+resample stored neighborhoods into point time series.}
 
 \item{case_id}{Optional morphing case IDs to read from morphed or EPW output
 stages.}
@@ -467,9 +497,6 @@ combined with \code{background = TRUE}.}
 \item{control}{Workflow controls from \code{\link[=shift_control]{shift_control()}}. Use
 \code{shift_control(dry_run = TRUE)} or \code{shift_control(background = TRUE)} to
 control execution mode.}
-
-\item{years}{Reference years used by \code{\link[=shift_reference]{shift_reference()}} when \code{plan_id} is
-\code{NULL}.}
 
 \item{period}{Reference period name used when constructing periods from
 \code{years}.}

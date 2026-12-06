@@ -401,6 +401,13 @@ shift_persist__sites_ref <- function(sites) {
             sites = lapply(sites@sites, shift_persist__site_ref)
         ))
     }
+    if (is.data.frame(sites)) {
+        site_list <- reanalysis_store__normalize_sites(sites)
+        return(list(
+            type = "sites",
+            sites = lapply(site_list, shift_persist__site_ref)
+        ))
+    }
     if (
         is.list(sites) &&
             length(sites) == 1L &&
@@ -494,6 +501,21 @@ shift_persist__extract_spec <- function(args) {
         shift_persist__sites_ref(args$sites),
         shift_persist__periods_value(args$periods)
     )
+    if (!is.null(args$transform)) {
+        args$transform <- if (is.list(args$transform)) {
+            lapply(args$transform, function(tr) {
+                if (S7::S7_inherits(tr, WeatherTransformSpec)) {
+                    transform__spec_value(tr)
+                } else {
+                    tr
+                }
+            })
+        } else if (S7::S7_inherits(args$transform, WeatherTransformSpec)) {
+            transform__spec_value(args$transform)
+        } else {
+            args$transform
+        }
+    }
     args
 }
 # }}}
@@ -628,6 +650,15 @@ shift_persist__stage_ref <- function(x) {
         )
         if (S7::S7_inherits(x@meta$source, ShiftReanalysisSpec)) {
             climate_meta$source <- reanalysis__spec_value(x@meta$source)
+        }
+        if (identical(x@meta$storage, "subset_blocks")) {
+            climate_meta$storage <- "subset_blocks"
+            climate_meta$sites <- shift_persist__sites_ref(x@meta$sites)
+            climate_meta$acquisition <- x@meta$acquisition
+            climate_meta$extraction_method <- x@meta$extraction_method
+            climate_meta$years <- x@meta$years
+            climate_meta$frequencies <- x@meta$frequencies
+            climate_meta$complete <- isTRUE(x@meta$complete)
         }
         climate_meta
     } else if (S7::S7_inherits(x, ShiftMorphed)) {
@@ -784,12 +815,18 @@ shift_persist__stage_from_ref <- function(ref) {
         climate = {
             upstream <- shift_persist__stage_from_ref(meta$upstream)
             # Coverage is a computed store view rather than a persisted table.
-            # Use the public store boundary so stage restoration stays aligned
-            # with the extraction schema.
-            coverage <- shift_inspect__with_store(
-                env$store_path,
-                function(store) store$coverage(plan_id = env$ids$plan_id)
-            )
+            # Subset-block stages have empty plan_id until materialized for morphing.
+            coverage <- if (
+                identical(meta$storage, "subset_blocks") &&
+                    !length(env$ids$plan_id)
+            ) {
+                data.table::data.table()
+            } else {
+                shift_inspect__with_store(
+                    env$store_path,
+                    function(store) store$coverage(plan_id = env$ids$plan_id)
+                )
+            }
             site_val <- shift_persist__sites_from_ref(meta$site)
             source_val <- if (!is.null(meta$source)) {
                 reanalysis__from_spec(meta$source)
@@ -798,7 +835,11 @@ shift_persist__stage_from_ref <- function(ref) {
             }
             upstream_part <- if (S7::S7_inherits(upstream, ShiftDownload)) {
                 list(download = upstream)
-            } else if (!is.null(upstream) || is.null(source_val)) {
+            } else if (
+                !is.null(upstream) ||
+                    (is.null(source_val) &&
+                        !identical(meta$storage, "subset_blocks"))
+            ) {
                 list(files = upstream)
             } else {
                 list()
@@ -812,6 +853,15 @@ shift_persist__stage_from_ref <- function(ref) {
                     coverage = coverage
                 )
             )
+            if (identical(meta$storage, "subset_blocks")) {
+                stage_meta$storage <- "subset_blocks"
+                stage_meta$sites <- shift_persist__sites_from_ref(meta$sites)
+                stage_meta$acquisition <- meta$acquisition
+                stage_meta$extraction_method <- meta$extraction_method
+                stage_meta$years <- meta$years
+                stage_meta$frequencies <- meta$frequencies
+                stage_meta$complete <- isTRUE(meta$complete)
+            }
             if (!is.null(source_val)) {
                 stage_meta$sites <- if (S7::S7_inherits(site_val, ShiftSites)) {
                     site_val@sites

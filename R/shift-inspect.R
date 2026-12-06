@@ -1869,24 +1869,35 @@ shift_files <- function(x) {
 #'   service addresses instead of resuming persisted inputs. In [shift_ui()],
 #'   minimum seconds between visual animation frames. In `ShiftRun` inspectors,
 #'   whether to reload persisted state first.
+#' @param experiments Optional experiment ID filter (e.g., `"historical"`,
+#'   `"ssp585"`) when reading CMIP6 subset data via [shift_data()].
+#' @param spatial Spatial representation when reading CMIP6 `subset_blocks`
+#'   data via [shift_data()]: `"raw_neighborhood"` returns raw 2x2 native GCM
+#'   grid corner values, while `"nearest"`, `"bilinear"`, `"idw"`, and `"mean"`
+#'   resample stored neighborhoods into point time series.
 #' @export
 # shift_data {{{
 shift_data <- function(
     x,
     n = 100L,
     variables = NULL,
+    sites = NULL,
+    experiments = NULL,
+    spatial = c("raw_neighborhood", "nearest", "bilinear", "idw", "mean"),
     case_id = NULL,
     columns = NULL,
     store = NULL,
     refresh = TRUE
 ) {
-    resolved_from_id <- is.character(x)
-    x <- shift_inspect__resolve_target(x, store = store)
-    shift_stage__assert_stage(x)
-    checkmate::assert_flag(refresh)
-    n <- shift_inspect__data_limit(n)
+    spatial <- match.arg(spatial)
     checkmate::assert_character(
         variables,
+        any.missing = FALSE,
+        min.len = 1L,
+        null.ok = TRUE
+    )
+    checkmate::assert_character(
+        experiments,
         any.missing = FALSE,
         min.len = 1L,
         null.ok = TRUE
@@ -1904,6 +1915,31 @@ shift_data <- function(
         unique = TRUE,
         null.ok = TRUE
     )
+    n <- shift_inspect__data_limit(n)
+    if (inherits(x, "EsgStore")) {
+        if (identical(n, 0L)) {
+            return(data.table::data.table())
+        }
+        dt <- subset_adapter__read_table(
+            store = x,
+            sites = sites,
+            variables = variables,
+            experiments = experiments,
+            spatial = spatial,
+            case_id = case_id,
+            n = n
+        )
+        if (nrow(dt) && !is.null(columns)) {
+            keep <- intersect(columns, names(dt))
+            dt <- dt[, keep, with = FALSE]
+        }
+        return(dt[])
+    }
+
+    resolved_from_id <- is.character(x)
+    x <- shift_inspect__resolve_target(x, store = store)
+    shift_stage__assert_stage(x)
+    checkmate::assert_flag(refresh)
     x <- shift_inspect__refresh_if_needed(
         x,
         if (resolved_from_id) FALSE else refresh
@@ -1986,6 +2022,9 @@ shift_data <- function(
                 stage,
                 n = n,
                 variables = variables,
+                sites = sites,
+                experiments = experiments,
+                spatial = spatial,
                 case_id = case_id,
                 columns = columns,
                 refresh = FALSE
@@ -2030,6 +2069,23 @@ shift_data <- function(
     ids <- shift_inspect__ids(x)
     shift_run_store__with_store(x, function(store) {
         if (S7::S7_inherits(x, ShiftClimate)) {
+            if (identical(x@meta$storage, "subset_blocks")) {
+                dt <- subset_adapter__read_table(
+                    store = store,
+                    sites = sites,
+                    variables = variables,
+                    experiments = experiments,
+                    source_keys = ids$source_keys,
+                    spatial = spatial,
+                    case_id = case_id,
+                    n = n
+                )
+                if (nrow(dt) && !is.null(columns)) {
+                    keep <- intersect(columns, names(dt))
+                    dt <- dt[, keep, with = FALSE]
+                }
+                return(dt[])
+            }
             if (!is.null(case_id)) {
                 cli::cli_abort(
                     "`case_id` is only supported for morphed and EPW output stages."
@@ -2041,6 +2097,13 @@ shift_data <- function(
             results <- shift_inspect__extraction_result_rows(store, ids$plan_id)
             if (!is.null(variables)) {
                 results <- results[results[["variable_id"]] %in% variables]
+            }
+            if (!is.null(experiments) && "experiment_id" %in% names(results)) {
+                results <- results[results[["experiment_id"]] %in% experiments]
+            }
+            if (!is.null(sites) && "site_id" %in% names(results)) {
+                sf <- subset_adapter__normalize_site_filter(sites)
+                results <- results[results[["site_id"]] %in% sf$site_id]
             }
             if (!nrow(results)) {
                 return(data.table::data.table())
@@ -2363,6 +2426,54 @@ shift_status <- function(x, store = NULL, refresh = TRUE) {
             }
 
             if (S7::S7_inherits(x, ShiftClimate)) {
+                if (identical(x@meta$storage, "subset_blocks")) {
+                    conn <- store__conn(store)
+                    if ("subset_jobs" %in% ddb_list_tables(conn)) {
+                        sk <- ids$source_keys
+                        jobs <- if (length(sk)) {
+                            subset_store__read_source_rows(
+                                conn,
+                                "subset_jobs",
+                                sk
+                            )
+                        } else {
+                            data.table::as.data.table(ddb_query(
+                                conn,
+                                "SELECT * FROM subset_jobs"
+                            ))
+                        }
+                        if (nrow(jobs) && "status" %in% names(jobs)) {
+                            if (all(jobs$status %in% "done")) {
+                                unmatched <- x@meta$unmatched_requests
+                                if (
+                                    is.null(unmatched) ||
+                                        !is.data.frame(unmatched) ||
+                                        !nrow(unmatched)
+                                ) {
+                                    return("extracted")
+                                }
+                                return("partial")
+                            }
+                            if (all(jobs$status %in% "failed")) {
+                                return("failed")
+                            }
+                            return("partial")
+                        }
+                    }
+                    if (isTRUE(x@meta$complete)) {
+                        return("extracted")
+                    }
+                    jobs <- x@meta$jobs
+                    if (
+                        is.data.frame(jobs) &&
+                            nrow(jobs) &&
+                            "status" %in% names(jobs) &&
+                            all(jobs$status %in% "failed")
+                    ) {
+                        return("failed")
+                    }
+                    return("partial")
+                }
                 coverage <- tryCatch(
                     store$coverage(plan_id = ids$plan_id),
                     error = function(e) data.table::data.table()

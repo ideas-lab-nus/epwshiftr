@@ -2,7 +2,13 @@
 # reference: https://github.com/Rdatatable/data.table/blob/master/R/onLoad.R
 # .onLoad {{{
 .onLoad <- function(libname, pkgname) {
-    S7::methods_register()
+    # Use S7_on_load() on S7 >= 1.0.0 and fall back to methods_register() on
+    # older S7 releases; lookup avoids codetools NOTEs when built on S7 0.2.x.
+    if (exists("S7_on_load", envir = asNamespace("S7"), inherits = FALSE)) {
+        getExportedValue("S7", "S7_on_load")()
+    } else {
+        S7::methods_register()
+    }
     registerS3method(
         "as.data.table",
         "epwshiftr::ShiftStage",
@@ -20,33 +26,6 @@
         "epwshiftr::ShiftSites",
         shift_inspect__sites_as_data_table,
         envir = asNamespace("data.table")
-    )
-    # Register base primitive methods on ShiftSites directly in base so S7
-    # never creates non-function `[` / `[[` / `length` / `names` bindings
-    # inside the epwshiftr namespace.
-    registerS3method(
-        "length",
-        "epwshiftr::ShiftSites",
-        shift_sites__length,
-        envir = asNamespace("base")
-    )
-    registerS3method(
-        "names",
-        "epwshiftr::ShiftSites",
-        shift_sites__names,
-        envir = asNamespace("base")
-    )
-    registerS3method(
-        "[",
-        "epwshiftr::ShiftSites",
-        shift_sites__subset,
-        envir = asNamespace("base")
-    )
-    registerS3method(
-        "[[",
-        "epwshiftr::ShiftSites",
-        shift_sites__extract,
-        envir = asNamespace("base")
     )
     # S7 refreshes the package method table during load. Re-register the
     # dependency-free byte vector methods afterwards so base format()/print()
@@ -121,6 +100,22 @@
     invisible()
 }
 # }}}
+
+# Clean up dynamically registered S7 methods when the package is unloaded.
+# .onUnload {{{
+.onUnload <- function(libpath) {
+    if (exists("S7_on_unload", envir = asNamespace("S7"), inherits = FALSE)) {
+        getExportedValue("S7", "S7_on_unload")()
+    }
+    invisible()
+}
+# }}}
+
+# Strip temporary external-generic placeholders created by S7::method()<- at
+# package build/install time (R/zzz.R is last in DESCRIPTION Collate).
+if (exists("S7_on_build", envir = asNamespace("S7"), inherits = FALSE)) {
+    getExportedValue("S7", "S7_on_build")()
+}
 # nocov end
 
 # vim: fdm=marker :
