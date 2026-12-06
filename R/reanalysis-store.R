@@ -165,6 +165,7 @@ reanalysis_store__site_key <- function(lat, lon) {
 }
 # }}}
 
+# Build a deterministic product-scoped grid-cell key for reanalysis_geopotential.
 # reanalysis_store__grid_key {{{
 reanalysis_store__grid_key <- function(
     grid_lat,
@@ -228,6 +229,7 @@ reanalysis_store__infer_batch_root <- function(path) {
 }
 # }}}
 
+# Build a content-addressed primary key for a raw asset row in reanalysis_assets.
 # reanalysis_store__asset_id {{{
 reanalysis_store__asset_id <- function(
     product,
@@ -245,6 +247,8 @@ reanalysis_store__asset_id <- function(
 }
 # }}}
 
+# Build a deterministic primary key for one (site, product, extraction_method,
+# variable, year) partition row in reanalysis_series.
 # reanalysis_store__series_id {{{
 reanalysis_store__series_id <- function(
     site_id,
@@ -267,30 +271,7 @@ reanalysis_store__series_id <- function(
 # Normalize a single ShiftSite, list of ShiftSite, or ShiftSites collection.
 # reanalysis_store__normalize_sites {{{
 reanalysis_store__normalize_sites <- function(sites) {
-    if (
-        S7::S7_inherits(sites, ShiftSites) ||
-            inherits(sites, "epwshiftr::ShiftSites")
-    ) {
-        sites <- sites@sites
-    } else if (S7::S7_inherits(sites, ShiftSite)) {
-        sites <- list(sites)
-    }
-    checkmate::assert_list(sites, min.len = 1L)
-    n <- length(sites)
-    ids <- character(n)
-    for (i in seq_len(n)) {
-        site <- sites[[i]]
-        if (!S7::S7_inherits(site, ShiftSite)) {
-            cli::cli_abort(
-                "Each site must be a {.cls ShiftSite} constructed with {.fn shift_site}."
-            )
-        }
-        ids[[i]] <- site@id
-    }
-    if (anyDuplicated(ids)) {
-        cli::cli_abort("Sites must have unique IDs.")
-    }
-    sites
+    shift_spec__normalize_sites(sites, require_epw = FALSE)
 }
 # }}}
 
@@ -648,6 +629,8 @@ reanalysis_store__query_series <- function(
 # Resolve complete verified reanalysis_series rows for one site/variable/years,
 # matching exact site_id first and falling back to an equivalent coordinate
 # (within 1e-6 deg latitude and circular longitude) when lat/lon are supplied.
+# When `complete_only = TRUE`, returns NULL unless a complete verified set of
+# existing Parquet partitions is found.
 # reanalysis_store__resolve_series_rows {{{
 reanalysis_store__resolve_series_rows <- function(
     conn,
@@ -658,13 +641,22 @@ reanalysis_store__resolve_series_rows <- function(
     product = "single_levels",
     extraction_method = "nearest",
     lat = NULL,
-    lon = NULL
+    lon = NULL,
+    complete_only = FALSE
 ) {
+    empty_result <- if (isTRUE(complete_only)) {
+        NULL
+    } else {
+        data.table::data.table()
+    }
     if (is.null(conn) || !"reanalysis_series" %in% ddb_list_tables(conn)) {
-        return(data.table::data.table())
+        return(empty_result)
     }
     years <- sort(unique(as.integer(years)))
     n_years <- length(years)
+    if (!n_years) {
+        return(empty_result)
+    }
 
     is_valid_set <- function(dt, check_coords = FALSE) {
         if (!nrow(dt) || nrow(dt) != n_years || !all(years %in% dt$year)) {
@@ -706,11 +698,18 @@ reanalysis_store__resolve_series_rows <- function(
         return(exact)
     }
 
-    if (is.null(lat) || is.null(lon)) {
+    fallback_miss <- function() {
+        if (isTRUE(complete_only)) {
+            return(NULL)
+        }
         if (nrow(exact)) {
             data.table::setorderv(exact, "year")
         }
-        return(exact)
+        exact
+    }
+
+    if (is.null(lat) || is.null(lon)) {
+        return(fallback_miss())
     }
 
     # Coordinate fallback: allow a different site_id (for example,
@@ -727,12 +726,12 @@ reanalysis_store__resolve_series_rows <- function(
         )
     ))
     if (!nrow(cand)) {
-        return(exact)
+        return(fallback_miss())
     }
     coord_hit <- reanalysis_store__coords_equal(cand$lat, cand$lon, lat, lon)
     cand <- cand[coord_hit]
     if (!nrow(cand)) {
-        return(exact)
+        return(fallback_miss())
     }
 
     cand_sites <- sort(unique(as.character(cand$site_id)))
@@ -758,7 +757,7 @@ reanalysis_store__resolve_series_rows <- function(
             return(cand)
         }
     }
-    exact
+    fallback_miss()
 }
 # }}}
 
@@ -775,14 +774,13 @@ reanalysis_store__has_series <- function(
     product = "single_levels",
     extraction_method = "nearest"
 ) {
-    years <- sort(unique(as.integer(years)))
     reanalysis_store__with_db(
         store,
         read_only = TRUE,
         create = FALSE,
         lock = FALSE,
         fn = function(conn, root) {
-            rows <- reanalysis_store__resolve_series_rows(
+            !is.null(reanalysis_store__resolve_series_rows(
                 conn = conn,
                 root = root,
                 site_id = site@id,
@@ -791,27 +789,9 @@ reanalysis_store__has_series <- function(
                 product = product,
                 extraction_method = extraction_method,
                 lat = site@lat,
-                lon = site@lon
-            )
-            if (nrow(rows) != length(years) || !all(years %in% rows$year)) {
-                return(FALSE)
-            }
-            if (
-                !all(reanalysis_store__coords_equal(
-                    rows$lat,
-                    rows$lon,
-                    site@lat,
-                    site@lon
-                ))
-            ) {
-                return(FALSE)
-            }
-            paths <- vapply(
-                rows$parquet_path,
-                function(rel) store_abs_path(rel, root = root),
-                character(1L)
-            )
-            all(file.exists(paths))
+                lon = site@lon,
+                complete_only = TRUE
+            ))
         }
     )
 }
@@ -1351,6 +1331,39 @@ reanalysis_store__acquire <- function(
             unit_idx <- unit_idx + 1L
             slice_keys <- paste(site@id, variable, years, sep = "\r")
             is_present <- slice_keys %in% present_keys
+            # Coordinate fallback: when exact site_id rows are absent, reuse
+            # verified Parquet partitions stored under another site_id at
+            # identical coordinates (within 1e-6 deg circular longitude).
+            if (isTRUE(resume) && !isTRUE(overwrite) && any(!is_present)) {
+                missing_idx <- which(!is_present)
+                if (
+                    reanalysis_store__has_series(
+                        store = store,
+                        site = site,
+                        variable_id = variable,
+                        years = years[missing_idx],
+                        product = source@product,
+                        extraction_method = extraction_method
+                    )
+                ) {
+                    is_present[missing_idx] <- TRUE
+                } else if (length(missing_idx) > 1L) {
+                    for (mi in missing_idx) {
+                        if (
+                            reanalysis_store__has_series(
+                                store = store,
+                                site = site,
+                                variable_id = variable,
+                                years = years[[mi]],
+                                product = source@product,
+                                extraction_method = extraction_method
+                            )
+                        ) {
+                            is_present[[mi]] <- TRUE
+                        }
+                    }
+                }
+            }
             reused_series <- reused_series + sum(is_present)
             missing_years <- years[!is_present]
             if (!length(missing_years)) {

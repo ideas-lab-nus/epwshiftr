@@ -233,6 +233,8 @@ ShiftSite <- S7::new_class(
 )
 # }}}
 
+# Validated container holding a non-empty list of unique-ID ShiftSite objects
+# shared across extraction, reference EPW, aggregation, and morphing stages.
 # ShiftSites {{{
 ShiftSites <- S7::new_class(
     "ShiftSites",
@@ -275,18 +277,22 @@ ShiftSites <- S7::new_class(
 )
 # }}}
 
+# Return the number of sites stored in a ShiftSites collection.
 # S7::method(length, ShiftSites) {{{
 S7::method(length, ShiftSites) <- function(x) {
     length(x@sites)
 }
 # }}}
 
+# Return the character vector of site IDs in collection order.
 # S7::method(names, ShiftSites) {{{
 S7::method(names, ShiftSites) <- function(x) {
     vapply(x@sites, function(site) site@id, character(1L))
 }
 # }}}
 
+# Subset a ShiftSites collection by ID, position, or logical mask, always
+# returning a non-empty ShiftSites container.
 # S7::method(`[`, ShiftSites) {{{
 S7::method(`[`, ShiftSites) <- function(x, i, ...) {
     if (missing(i)) {
@@ -323,6 +329,7 @@ S7::method(`[`, ShiftSites) <- function(x, i, ...) {
 }
 # }}}
 
+# Extract a single ShiftSite from a ShiftSites collection by ID or position.
 # S7::method(`[[`, ShiftSites) {{{
 S7::method(`[[`, ShiftSites) <- function(x, i, ...) {
     sites <- x@sites

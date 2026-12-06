@@ -1165,17 +1165,21 @@ era_epw__job <- function(
         cli::cli_abort("Cannot create a new reference-weather attempt.")
     }
     started <- state__now_utc()
+    elev_src <- state__coalesce(metadata$elevation_source, "explicit")
+    provenance <- if (is.list(input$provenance)) {
+        input$provenance
+    } else {
+        list()
+    }
+    provenance$elevation_source <- elev_src
     receipt <- c(
         specification,
         list(
             key = key,
             status = "running",
             started_at = format(started, tz = "UTC", usetz = TRUE),
-            elevation_source = state__coalesce(
-                metadata$elevation_source,
-                "explicit"
-            ),
-            provenance = input$provenance,
+            elevation_source = elev_src,
+            provenance = provenance,
             grid = input$grid,
             native_units = input$native_units,
             R_version = as.character(getRversion()),
@@ -1318,6 +1322,12 @@ era_epw__job <- function(
 #'   so isolated runs remain self-contained, while passing a shared store reuses
 #'   ERA5 downloads across [shift_extract()], [shift_epw_reanalysis()], and
 #'   [shift_epw_future()] with zero duplicate downloads.
+#' @param elevation_source Policy for resolving site elevation when omitted from
+#'   `site@metadata` and any attached EPW header. Default `"era5_geopotential"`
+#'   falls back to static ERA5 `geopotential` (`z / 9.80665`) cached per grid
+#'   cell in `store`; `"explicit"` strictly requires explicit or EPW-derived
+#'   elevation without consulting ERA5 geopotential. The resolved source is
+#'   recorded in `receipt$provenance$elevation_source`.
 #'
 #' @details
 #' Instantaneous variables are assigned at hour end. Radiation and precipitation
@@ -1364,7 +1374,8 @@ shift_epw_reanalysis <- function(
     precipitation = c("total_water_equivalent", "missing"),
     resume = TRUE,
     extraction_method = c("nearest", "idw", "bilinear", "mean"),
-    store = NULL
+    store = NULL,
+    elevation_source = c("era5_geopotential", "explicit")
 ) {
     if (
         !S7::S7_inherits(source, ShiftReanalysisSpec) ||
@@ -1383,6 +1394,7 @@ shift_epw_reanalysis <- function(
     leap_day <- match.arg(leap_day)
     precipitation <- match.arg(precipitation)
     extraction_method <- match.arg(extraction_method)
+    elevation_source <- match.arg(elevation_source)
     checkmate::assert_choice(
         start_day,
         c(
@@ -1399,7 +1411,14 @@ shift_epw_reanalysis <- function(
     checkmate::assert_flag(resume)
     checkmate::assert_string(dir, min.chars = 1L)
     sites <- reanalysis_store__normalize_sites(sites)
-    metadata <- lapply(sites, era_epw__site, allow_missing_elevation = TRUE)
+    metadata <- lapply(
+        sites,
+        era_epw__site,
+        allow_missing_elevation = identical(
+            elevation_source,
+            "era5_geopotential"
+        )
+    )
     ids <- vapply(metadata, "[[", character(1L), "id")
     if (anyDuplicated(ids)) {
         cli::cli_abort("Reference sites must have unique IDs.")

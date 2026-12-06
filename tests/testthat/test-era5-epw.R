@@ -1239,4 +1239,42 @@ test_that("era_epw__normalize keeps sha256 invariant to extra columns and align_
     expect_identical(norm_a$data, src_copy)
 })
 
+test_that("shift_epw_reanalysis() records provenance$elevation_source and enforces elevation_source = 'explicit'", {
+    bundle <- reference_test__bundle(2020L)
+    site_exp <- shift_site(
+        "exp_site",
+        lon = 113.3,
+        lat = 23.2,
+        metadata = list(timezone = 8, elevation = 41, country = "China")
+    )
+    out_dir <- withr::local_tempdir()
+    res <- shift_epw_reanalysis(
+        shift_era5(2020L),
+        sites = site_exp,
+        dir = out_dir,
+        data = bundle,
+        elevation_source = "explicit"
+    )
+    expect_identical(res$status, "complete")
+    receipt <- jsonlite::read_json(res$receipt, simplifyVector = TRUE)
+    expect_identical(receipt$provenance$elevation_source, "explicit")
+
+    site_missing_elev <- shift_site(
+        "no_elev",
+        lon = 113.3,
+        lat = 23.2,
+        metadata = list(timezone = 8, country = "China")
+    )
+    expect_error(
+        shift_epw_reanalysis(
+            shift_era5(2020L),
+            sites = site_missing_elev,
+            dir = withr::local_tempdir(),
+            data = bundle,
+            elevation_source = "explicit"
+        ),
+        "elevation"
+    )
+})
+
 # vim: fdm=marker :

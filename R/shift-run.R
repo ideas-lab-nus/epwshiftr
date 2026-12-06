@@ -403,14 +403,6 @@ shift_run__task_execute <- function(
     checkmate::assert_flag(resumable)
     checkmate::assert_flag(auto_complete)
     ui <- shift_run__task_ui(ui)
-    if (
-        is.null(store) &&
-            S7::S7_inherits(x, ShiftReanalysisSpec) &&
-            is.list(spec$filters) &&
-            !is.null(spec$filters$store)
-    ) {
-        store <- spec$filters$store
-    }
     store_value <- shift_run__task_store_value(x, store)
     opened <- shift_inspect__store(store_value, create = TRUE)
     own_store <- !inherits(store_value, "EsgStore")
@@ -2032,10 +2024,7 @@ shift_run__extract_reanalysis <- function(
         stats::setNames(rep("hour", length(variables)), variables)
     }
 
-    store_target <- shift_stage__coalesce(
-        store,
-        shift_stage__coalesce(filters$store, esg_store_dir())
-    )
+    store_target <- shift_stage__coalesce(store, esg_store_dir())
     own_store <- !inherits(store_target, "EsgStore")
     store <- shift_inspect__store(store_target, create = TRUE)
     if (isTRUE(own_store)) {
@@ -2060,29 +2049,21 @@ shift_run__extract_reanalysis <- function(
 
     for (s_idx in seq_len(n_sites)) {
         site <- sites_list[[s_idx]]
-        timezone <- if (!is.null(site@metadata$timezone)) {
-            tz_val <- site@metadata$timezone
-            checkmate::assert_number(
-                tz_val,
-                lower = -12,
-                upper = 14,
-                finite = TRUE,
-                .var.name = sprintf("site@metadata$timezone for '%s'", site@id)
-            )
-            as.numeric(tz_val)
+        tz_val <- if (!is.null(site@metadata$timezone)) {
+            site@metadata$timezone
         } else if (!is.null(site@epw)) {
-            tz_val <- era__site_timezone(site)
-            checkmate::assert_number(
-                tz_val,
-                lower = -12,
-                upper = 14,
-                finite = TRUE,
-                .var.name = sprintf("timezone for '%s'", site@id)
-            )
-            as.numeric(tz_val)
+            era__site_timezone(site)
         } else {
             0
         }
+        checkmate::assert_number(
+            tz_val,
+            lower = -12,
+            upper = 14,
+            finite = TRUE,
+            .var.name = sprintf("timezone for '%s'", site@id)
+        )
+        timezone <- as.numeric(tz_val)
         identities <- reanalysis__identities(
             effective_source,
             site,
@@ -2200,6 +2181,8 @@ shift_run__extract_reanalysis <- function(
 }
 # }}}
 
+# Dispatch reanalysis extraction for a ShiftReanalysisSpec into the unified
+# reanalysis store and return a ShiftClimate stage.
 # S7::method(shift_extract, ShiftReanalysisSpec) {{{
 S7::method(shift_extract, ShiftReanalysisSpec) <- function(
     x,

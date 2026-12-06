@@ -994,6 +994,7 @@ S7::method(print, ShiftSite) <- shift_print__method(
     },
     with_n = FALSE
 )
+# Register the bounded-width S7 print method for ShiftSites collections.
 S7::method(print, ShiftSites) <- shift_print__method(shift_print__print_sites)
 S7::method(print, ShiftStage) <- shift_print__method(
     function(x, width = NULL, verbose = FALSE) {

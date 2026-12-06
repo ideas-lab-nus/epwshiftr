@@ -37,6 +37,7 @@ Imports:
     rlang,
     S7
 Suggests:
+    lutz,
     processx,
     testthat (>= 3.0.0),
     webfakes,

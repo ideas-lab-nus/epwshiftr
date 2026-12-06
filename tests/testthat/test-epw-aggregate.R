@@ -1148,4 +1148,162 @@ test_that("epw_agg__assemble_and_smooth preserves sub-freezing RH when temperatu
     expect_lt(jump_sm, jump_raw * 0.25)
 })
 
+test_that("shift_epw_aggregate() groups 4-digit annual periods together while keeping named multi-year periods distinct", {
+    tmp <- withr::local_tempdir("epw-agg-annual-period-")
+
+    # Simulate shift_epw_future(..., periods = 2041:2043) outputs: each row has
+    # a 4-digit annual `period` label ("2041", "2042", "2043") and no `year`
+    # column, while the underlying EPWs may all share a template year (2000).
+    make_annual_set <- function(prefix, base_offset) {
+        vapply(
+            seq_len(3L),
+            function(k) {
+                epw_agg_test__write_year_epw(
+                    file.path(tmp, "in", sprintf("%s_%d.epw", prefix, k)),
+                    year = 2000L,
+                    city = prefix,
+                    temp_month_offset = rep(base_offset + (k - 2) * 1.5, 12L)
+                )
+            },
+            character(1L)
+        )
+    }
+    ec_paths <- make_annual_set("ec", 0)
+    mpi_paths <- make_annual_set("mpi", 2)
+
+    future_annual_tbl <- data.table::rbindlist(list(
+        data.table::data.table(
+            site = "alpha",
+            source_id = "EC-Earth3",
+            experiment_id = "ssp585",
+            variant_label = "r1i1p1f1",
+            grid_label = "gr",
+            period = c("2041", "2042", "2043"),
+            transform_method = "epwshiftr",
+            export_path = ec_paths
+        ),
+        data.table::data.table(
+            site = "alpha",
+            source_id = "MPI-ESM1-2-HR",
+            experiment_id = "ssp585",
+            variant_label = "r1i1p1f1",
+            grid_label = "gn",
+            period = c("2041", "2042", "2043"),
+            transform_method = "epwshiftr",
+            export_path = mpi_paths
+        )
+    ))
+
+    res_annual <- suppressWarnings(shift_epw_aggregate(
+        future_annual_tbl,
+        method = epw_aggregate("tmy"),
+        dir = file.path(tmp, "out_annual")
+    ))
+    expect_identical(nrow(res_annual), 2L)
+    expect_setequal(res_annual$source_id, c("EC-Earth3", "MPI-ESM1-2-HR"))
+    expect_identical(res_annual$n_years, c(3L, 3L))
+    expect_true(all(res_annual$selected_years[[1L]] %in% 2041:2043))
+    expect_true(all(res_annual$selected_years[[2L]] %in% 2041:2043))
+
+    # Named multi-year periods ("2050s" vs "2080s") MUST remain distinct groups.
+    named_tbl <- data.table::rbindlist(list(
+        data.table::data.table(
+            site = "alpha",
+            source_id = "EC-Earth3",
+            experiment_id = "ssp585",
+            variant_label = "r1i1p1f1",
+            grid_label = "gr",
+            period = "2050s",
+            transform_method = "epwshiftr",
+            year = 2041:2043,
+            export_path = ec_paths
+        ),
+        data.table::data.table(
+            site = "alpha",
+            source_id = "EC-Earth3",
+            experiment_id = "ssp585",
+            variant_label = "r1i1p1f1",
+            grid_label = "gr",
+            period = "2080s",
+            transform_method = "epwshiftr",
+            year = 2071:2073,
+            export_path = mpi_paths
+        )
+    ))
+    res_named <- suppressWarnings(shift_epw_aggregate(
+        named_tbl,
+        method = epw_aggregate("tmy"),
+        dir = file.path(tmp, "out_named")
+    ))
+    expect_identical(nrow(res_named), 2L)
+    expect_setequal(res_named$period, c("2050s", "2080s"))
+})
+
+test_that("epw_agg__tmy3_persistence_select() computes rule maxima over surviving alive candidates only", {
+    # 31-day month, 3 candidates (columns 1..3).
+    # Baseline values sit inside the middle tertile [q33, q67] = [20, 20].
+    # Use extreme values (30 for hot Tdb, 10 for cold Tdb, 100 for low GHI,
+    # 500 for normal GHI) so thresholds are unambiguous:
+    # - Candidate 1 (best WS = 0.01): longest Tdb run (10 days) AND global
+    #   longest GHI run (9 days). Eliminated by Rule 1 (Tdb max run).
+    # - Candidate 2 (second WS = 0.02): short Tdb run (2 days), longest GHI run
+    #   AMONG SURVIVORS (6 days). Must be eliminated by Rule 2 (GHI max run)
+    #   when fmax() runs on alive candidates only!
+    # - Candidate 3 (third WS = 0.03): short Tdb run (2 days), short GHI run
+    #   (2 days). Must survive and be selected.
+    n_days <- 31L
+    tdb_mat <- matrix(20, nrow = n_days, ncol = 3L)
+    tdb_mat[1:10, 1L] <- 30
+    tdb_mat[1:2, 2L] <- 30
+    tdb_mat[1:2, 3L] <- 30
+    # Add symmetric cold days at the end so 33% and 67% quantiles sit strictly
+    # between 10 and 30 across the pooled distribution.
+    tdb_mat[22:31, 1L] <- 10
+    tdb_mat[29:30, 2L] <- 10
+    tdb_mat[29:30, 3L] <- 10
+
+    ghi_mat <- matrix(500, nrow = n_days, ncol = 3L)
+    ghi_mat[1:9, 1L] <- 100
+    ghi_mat[1:6, 2L] <- 100
+    ghi_mat[1:2, 3L] <- 100
+
+    res <- epw_agg__tmy3_persistence_select(
+        cand_idx = 1:3,
+        ws_scores = c(0.01, 0.02, 0.03),
+        years = c(2001L, 2002L, 2003L),
+        tdb_mat = tdb_mat,
+        ghi_mat = ghi_mat
+    )
+    expect_identical(res$chosen, 3L)
+
+    # Second check: count rule (max Tdb runs) after Rule 1 removes the global
+    # max-run-count candidate.
+    # - Cand 1: Tdb max_run = 8 (1 run of 8) + 4 isolated runs -> 5 runs total.
+    #   Eliminated by Rule 1 (longest Tdb run).
+    # - Cand 2 (WS = 0.02): Tdb max_run = 1, 3 isolated runs (days 1, 3, 5).
+    #   Eliminated by Rule 5 (most Tdb runs among survivors: 3 > 1).
+    # - Cand 3 (WS = 0.03): Tdb max_run = 1, 1 isolated run (day 1). Selected.
+    tdb_cnt <- matrix(20, nrow = n_days, ncol = 3L)
+    tdb_cnt[1:8, 1L] <- 30
+    tdb_cnt[c(10L, 12L, 14L, 16L), 1L] <- 30
+    tdb_cnt[20:26, 1L] <- 10
+    tdb_cnt[c(1L, 3L, 5L), 2L] <- 30
+    tdb_cnt[c(20L, 22L), 2L] <- 10
+    tdb_cnt[1L, 3L] <- 30
+    tdb_cnt[20L, 3L] <- 10
+
+    # Equal GHI runs across all 3 so GHI rules are ties (no-op).
+    ghi_tie <- matrix(500, nrow = n_days, ncol = 3L)
+    ghi_tie[1:2, ] <- 100
+
+    res_cnt <- epw_agg__tmy3_persistence_select(
+        cand_idx = 1:3,
+        ws_scores = c(0.01, 0.02, 0.03),
+        years = c(2001L, 2002L, 2003L),
+        tdb_mat = tdb_cnt,
+        ghi_mat = ghi_tie
+    )
+    expect_identical(res_cnt$chosen, 3L)
+})
+
 # vim: fdm=marker :

@@ -14,7 +14,8 @@ shift_epw_reanalysis(
   precipitation = c("total_water_equivalent", "missing"),
   resume = TRUE,
   extraction_method = c("nearest", "idw", "bilinear", "mean"),
-  store = NULL
+  store = NULL,
+  elevation_source = c("era5_geopotential", "explicit")
 )
 }
 \arguments{
@@ -71,6 +72,13 @@ incrementally extensible ERA5 store. Defaults to \verb{<dir>/reanalysis-store}
 so isolated runs remain self-contained, while passing a shared store reuses
 ERA5 downloads across \code{\link[=shift_extract]{shift_extract()}}, \code{\link[=shift_epw_reanalysis]{shift_epw_reanalysis()}}, and
 \code{\link[=shift_epw_future]{shift_epw_future()}} with zero duplicate downloads.}
+
+\item{elevation_source}{Policy for resolving site elevation when omitted from
+\code{site@metadata} and any attached EPW header. Default \code{"era5_geopotential"}
+falls back to static ERA5 \code{geopotential} (\code{z / 9.80665}) cached per grid
+cell in \code{store}; \code{"explicit"} strictly requires explicit or EPW-derived
+elevation without consulting ERA5 geopotential. The resolved source is
+recorded in \code{receipt$provenance$elevation_source}.}
 }
 \value{
 A data.table with one row per site/year, status, reuse flag, EPW and

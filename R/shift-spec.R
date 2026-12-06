@@ -651,7 +651,7 @@ shift_spec__merge_metadata <- function(defaults, overrides) {
 # administrative timezone resolution without longitude approximation.
 # Uses exact polygon boundaries ("accurate") when sf is installed and falls
 # back to lutz's built-in administrative lookup ("fast", zero sf dependency)
-# otherwise; getExportedValue() avoids undeclared :: R CMD check NOTEs.
+# otherwise.
 # shift_spec__lutz_lookup {{{
 shift_spec__lutz_lookup <- function(lat, lon) {
     if (!rlang::is_installed("lutz")) {
@@ -659,12 +659,16 @@ shift_spec__lutz_lookup <- function(lat, lon) {
             "Install the optional {.pkg lutz} package or supply {.field timezone} explicitly."
         )
     }
-    lookup_fn <- getExportedValue("lutz", "tz_lookup_coords")
     method <- if (rlang::is_installed("sf")) "accurate" else "fast"
-    if (identical(method, "fast") && "warn" %in% names(formals(lookup_fn))) {
-        lookup_fn(lat = lat, lon = lon, method = method, warn = FALSE)
+    if (identical(method, "fast")) {
+        lutz::tz_lookup_coords(
+            lat = lat,
+            lon = lon,
+            method = method,
+            warn = FALSE
+        )
     } else {
-        lookup_fn(lat = lat, lon = lon, method = method)
+        lutz::tz_lookup_coords(lat = lat, lon = lon, method = method)
     }
 }
 # }}}
@@ -731,6 +735,15 @@ shift_spec__resolve_timezone_lutz <- function(lat, lon) {
         ))
     }
     iana_tz <- trimws(as.character(iana_tz[[1L]]))
+    if (
+        grepl("^Etc/(GMT|UTC)", iana_tz, ignore.case = TRUE) ||
+            toupper(iana_tz) %in% c("UTC", "GMT")
+    ) {
+        cli::cli_abort(c(
+            "Coordinates ({lat}, {lon}) resolved to open-ocean or non-administrative timezone {.val {iana_tz}}.",
+            "i" = "Longitude-band offsets are never accepted automatically; supply {.field timezone} explicitly in site metadata or the sites table."
+        ))
+    }
     offset <- shift_spec__iana_standard_offset(iana_tz)
     list(
         timezone = offset,
@@ -766,7 +779,7 @@ shift_spec__sites_from_table <- function(df) {
     col_country <- col_or_null("country")
     col_wmo <- col_or_null("wmo_number")
 
-    chr_cell <- function(col, i, name, allow_integerish = FALSE) {
+    scalar_cell <- function(col, i, name) {
         if (is.null(col)) {
             return(NULL)
         }
@@ -780,6 +793,13 @@ shift_spec__sites_from_table <- function(df) {
             )
         }
         if (is.na(v)) {
+            return(NULL)
+        }
+        v
+    }
+    chr_cell <- function(col, i, name, allow_integerish = FALSE) {
+        v <- scalar_cell(col, i, name)
+        if (is.null(v)) {
             return(NULL)
         }
         if (
@@ -797,19 +817,8 @@ shift_spec__sites_from_table <- function(df) {
         if (!nzchar(trimws(txt))) NULL else txt
     }
     num_cell <- function(col, i, name) {
-        if (is.null(col)) {
-            return(NULL)
-        }
-        v <- col[[i]]
-        if (is.null(v) || !length(v)) {
-            return(NULL)
-        }
-        if (length(v) != 1L) {
-            cli::cli_abort(
-                "Column {.field {name}} must contain scalar values (row {i} has length {length(v)})."
-            )
-        }
-        if (is.na(v)) {
+        v <- scalar_cell(col, i, name)
+        if (is.null(v)) {
             return(NULL)
         }
         if (!is.numeric(v)) {

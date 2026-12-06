@@ -476,35 +476,67 @@ test_that("shift_spec__lutz_lookup() aborts clearly when lutz is not installed a
     }
 
     # Without sf installed, lutz uses method = "fast" with warn = FALSE.
-    testthat::local_mocked_bindings(
-        is_installed = function(pkg, ...) identical(pkg, "lutz"),
-        .package = "rlang"
-    )
-    testthat::local_mocked_bindings(
-        getExportedValue = function(ns, name) {
-            expect_identical(ns, "lutz")
-            expect_identical(name, "tz_lookup_coords")
-            fake_lutz
-        },
-        .package = "base"
-    )
-    expect_identical(
-        shift_spec__lutz_lookup(lat = 39.9042, lon = 116.4074),
-        "Asia/Shanghai"
-    )
-    expect_identical(seen_methods, "fast")
-    expect_identical(seen_warns[[1L]], FALSE)
+    if (rlang::is_installed("lutz")) {
+        testthat::local_mocked_bindings(
+            is_installed = function(pkg, ...) identical(pkg, "lutz"),
+            .package = "rlang"
+        )
+        testthat::local_mocked_bindings(
+            tz_lookup_coords = fake_lutz,
+            .package = "lutz"
+        )
+        expect_identical(
+            shift_spec__lutz_lookup(lat = 39.9042, lon = 116.4074),
+            "Asia/Shanghai"
+        )
+        expect_identical(seen_methods, "fast")
+        expect_identical(seen_warns[[1L]], FALSE)
 
-    # With sf installed, lutz uses method = "accurate".
-    testthat::local_mocked_bindings(
-        is_installed = function(pkg, ...) pkg %in% c("lutz", "sf"),
-        .package = "rlang"
+        # With sf installed, lutz uses method = "accurate".
+        testthat::local_mocked_bindings(
+            is_installed = function(pkg, ...) pkg %in% c("lutz", "sf"),
+            .package = "rlang"
+        )
+        expect_identical(
+            shift_spec__lutz_lookup(lat = 39.9042, lon = 116.4074),
+            "Asia/Shanghai"
+        )
+        expect_identical(seen_methods, c("fast", "accurate"))
+    }
+})
+
+test_that("shift_spec__resolve_timezone_lutz() rejects open-ocean longitude-band and UTC/GMT timezones", {
+    rejected_tzs <- c(
+        "Etc/GMT+2",
+        "Etc/GMT-8",
+        "Etc/GMT",
+        "Etc/UTC",
+        "UTC",
+        "GMT"
     )
-    expect_identical(
-        shift_spec__lutz_lookup(lat = 39.9042, lon = 116.4074),
-        "Asia/Shanghai"
-    )
-    expect_identical(seen_methods, c("fast", "accurate"))
+    for (tz_name in rejected_tzs) {
+        testthat::local_mocked_bindings(
+            shift_spec__lutz_lookup = function(lat, lon) tz_name
+        )
+        expect_error(
+            shift_sites(
+                shift_site("ocean_site", lon = -30, lat = 0),
+                timezone_resolver = "lutz"
+            ),
+            "supply .*timezone.* explicitly"
+        )
+    }
+
+    # Verify live lutz lookup also rejects an open-ocean Atlantic coordinate.
+    if (rlang::is_installed("lutz")) {
+        expect_error(
+            shift_sites(
+                shift_site("mid_atlantic", lon = -30, lat = 0),
+                timezone_resolver = "lutz"
+            ),
+            "supply .*timezone.* explicitly"
+        )
+    }
 })
 
 test_that("ShiftSites print() renders bounded semantic tables and returns invisibly", {

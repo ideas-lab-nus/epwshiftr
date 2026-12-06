@@ -191,6 +191,8 @@ EpwAggregateSpec <- S7::new_class(
 )
 # }}}
 
+# Print a concise summary of an EPW aggregation specification (method,
+# boundary smoothing width, normalized weights, and optional parameters).
 # S7::method(print, EpwAggregateSpec) {{{
 S7::method(print, EpwAggregateSpec) <- function(x, ...) {
     method_label <- switch(
@@ -568,6 +570,32 @@ epw_agg__resolve_groups <- function(x, sites = NULL) {
         if (all(c("transform_method", "method") %in% id_cols)) {
             id_cols <- setdiff(id_cols, "method")
         }
+        # When `period` holds 4-digit annual labels (such as "2041", "2042", ...
+        # from `shift_epw_future(..., periods = 2041:2060)`) with at most one
+        # row per (site, model, scenario, member, grid_label, transform_method,
+        # period), treat `period` as the annual-year axis rather than a
+        # separate aggregation group so those annual EPWs aggregate together.
+        # Named multi-year periods (e.g. "2050s" vs "2080s") stay distinct.
+        is_annual_period <- FALSE
+        if ("period" %in% id_cols) {
+            p_chr <- trimws(as.character(tbl[["period"]]))
+            non_empty_p <- p_chr[!is.na(p_chr) & nzchar(p_chr)]
+            if (
+                length(non_empty_p) &&
+                    all(grepl("^[0-9]{4}$", non_empty_p))
+            ) {
+                g_period <- collapse::GRP(
+                    collapse::get_vars(tbl, c(".site", id_cols)),
+                    sort = FALSE,
+                    return.groups = FALSE,
+                    return.order = FALSE
+                )
+                if (all(g_period$group.sizes <= 1L)) {
+                    id_cols <- setdiff(id_cols, "period")
+                    is_annual_period <- TRUE
+                }
+            }
+        }
         group_cols <- c(".site", id_cols)
 
         g <- collapse::GRP(
@@ -603,6 +631,13 @@ epw_agg__resolve_groups <- function(x, sites = NULL) {
                 suppressWarnings(as.integer(rows[["year"]]))
             } else {
                 rep.int(NA_integer_, nrow(rows))
+            }
+            if (isTRUE(is_annual_period) && anyNA(years_i)) {
+                p_years <- suppressWarnings(as.integer(trimws(as.character(
+                    rows[["period"]]
+                ))))
+                fill_yr <- is.na(years_i) & !is.na(p_years)
+                years_i[fill_yr] <- p_years[fill_yr]
             }
             groups[[i]] <- list(
                 site = site_i,
@@ -993,6 +1028,8 @@ epw_agg__tmy3_persistence_select <- function(
     }
 
     # Evaluate exclusion rules sequentially while ensuring >= 1 survivor.
+    # Always compute maxima over surviving `alive` candidates only so earlier
+    # eliminations do not mask the remaining worst candidate.
     # Zero-run exclusion runs before most-runs exclusion so a candidate with
     # zero runs cannot outlast a normal candidate with typical run frequency.
     alive <- rep.int(TRUE, k)
@@ -1002,18 +1039,18 @@ epw_agg__tmy3_persistence_select <- function(
             alive <<- remaining
         }
     }
-
-    if (has_tdb) {
-        max_tdb_len <- collapse::fmax(tdb_max_run)
-        if (max_tdb_len > 0L) {
-            apply_rule(tdb_max_run == max_tdb_len)
+    apply_max_rule <- function(metric) {
+        max_val <- collapse::fmax(metric[alive])
+        if (is.finite(max_val) && max_val > 0L) {
+            apply_rule(metric == max_val)
         }
     }
+
+    if (has_tdb) {
+        apply_max_rule(tdb_max_run)
+    }
     if (has_ghi) {
-        max_ghi_len <- collapse::fmax(ghi_max_run)
-        if (max_ghi_len > 0L) {
-            apply_rule(ghi_max_run == max_ghi_len)
-        }
+        apply_max_rule(ghi_max_run)
     }
     if (has_tdb) {
         apply_rule(tdb_n_runs == 0L)
@@ -1022,16 +1059,10 @@ epw_agg__tmy3_persistence_select <- function(
         apply_rule(ghi_n_runs == 0L)
     }
     if (has_tdb) {
-        max_tdb_cnt <- collapse::fmax(tdb_n_runs)
-        if (max_tdb_cnt > 0L) {
-            apply_rule(tdb_n_runs == max_tdb_cnt)
-        }
+        apply_max_rule(tdb_n_runs)
     }
     if (has_ghi) {
-        max_ghi_cnt <- collapse::fmax(ghi_n_runs)
-        if (max_ghi_cnt > 0L) {
-            apply_rule(ghi_n_runs == max_ghi_cnt)
-        }
+        apply_max_rule(ghi_n_runs)
     }
 
     surv <- which(alive)

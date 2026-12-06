@@ -384,7 +384,7 @@ test_that("shift_epw_reanalysis uses ARCO fast path, ZIP extraction, default pre
     expect_equal(epw1$total_sky_cover, rep(4L, 8760L))
 
     receipt1 <- jsonlite::read_json(res1$receipt, simplifyVector = TRUE)
-    expect_identical(receipt1$elevation_source, "explicit")
+    expect_identical(receipt1$provenance$elevation_source, "explicit")
     expect_identical(receipt1$provenance$access, "arco")
 
     # Second run in a separate output dir sharing the same store makes 0 network calls
@@ -432,7 +432,7 @@ test_that("static ERA5 geopotential fallback computes z / 9.80665, caches once, 
     expect_match(readLines(res1$epw, n = 1L), ",8,100$")
 
     receipt1 <- jsonlite::read_json(res1$receipt, simplifyVector = TRUE)
-    expect_identical(receipt1$elevation_source, "era5_geopotential")
+    expect_identical(receipt1$provenance$elevation_source, "era5_geopotential")
     expect_equal(receipt1$site$elevation, 100, tolerance = 1e-12)
 
     # Second site on the same 0.25-deg grid cell reuses cached geopotential (0 new geo requests)
@@ -474,8 +474,21 @@ test_that("static ERA5 geopotential fallback computes z / 9.80665, caches once, 
         jsonlite::read_json(
             res_exp$receipt,
             simplifyVector = TRUE
-        )$elevation_source,
+        )$provenance$elevation_source,
         "explicit"
+    )
+
+    # elevation_source = "explicit" strictly rejects missing elevation even when
+    # geopotential is already cached in `store` for that grid cell.
+    expect_error(
+        shift_epw_reanalysis(
+            source = shift_era5(2020),
+            sites = site_no_elev,
+            dir = withr::local_tempdir(),
+            store = store_dir,
+            elevation_source = "explicit"
+        ),
+        "elevation"
     )
 
     # Missing timezone must ALWAYS abort (never guess from longitude)
@@ -1454,6 +1467,84 @@ test_that("Stage 1 -> Stage 3 shift_epw_future(calibration = shift_era5(), store
     outs <- shift_outputs(batch)
     expect_identical(nrow(outs), 1L)
     expect_true(file.exists(outs$export_path[[1L]]))
+})
+
+test_that("reanalysis_store__acquire() reuses cached Parquet via coordinate fallback for renamed sites with 0 downloads", {
+    store_dir <- withr::local_tempdir()
+    out_epw <- withr::local_tempdir()
+    mock <- reanalysis_store_test__mock_cds()
+
+    orig_site <- shift_site(
+        "gz_orig",
+        lon = 113.2644,
+        lat = 23.1291,
+        metadata = list(timezone = 8, elevation = 41, country = "China")
+    )
+    climate1 <- shift_extract(
+        shift_era5(2020L),
+        sites = orig_site,
+        store = store_dir,
+        ui = shift_ui(progress = "none")
+    )
+    expect_true(S7::S7_inherits(climate1, ShiftClimate))
+    expect_identical(mock$counter, 10L)
+
+    # Renamed site at identical coordinates reuses cached Parquet in both
+    # shift_epw_reanalysis() and shift_extract(shift_era5(...)) with 0 downloads.
+    renamed_site <- shift_site(
+        "gz_renamed",
+        lon = 113.2644,
+        lat = 23.1291,
+        metadata = list(timezone = 8, elevation = 41, country = "China")
+    )
+    res_epw <- shift_epw_reanalysis(
+        source = shift_era5(2020L),
+        sites = renamed_site,
+        dir = out_epw,
+        store = store_dir
+    )
+    expect_identical(res_epw$status, "complete")
+    expect_identical(mock$counter, 10L)
+
+    climate2 <- shift_extract(
+        shift_era5(2020L, variables = c("tas", "ps")),
+        sites = renamed_site,
+        store = store_dir,
+        ui = shift_ui(progress = "none")
+    )
+    expect_true(S7::S7_inherits(climate2, ShiftClimate))
+    expect_identical(mock$counter, 10L)
+    expect_identical(climate2@meta$reanalysis_store$downloaded_requests, 0L)
+    expect_identical(climate2@meta$reanalysis_store$reused_series, 2L)
+
+    # Circular longitude match across antimeridian (180 vs -180) also reuses cache.
+    dl_east <- shift_site(
+        "fiji_pos180",
+        lon = 180,
+        lat = -16.5,
+        metadata = list(timezone = 12, elevation = 5)
+    )
+    dl_west <- shift_site(
+        "fiji_neg180",
+        lon = -180,
+        lat = -16.5,
+        metadata = list(timezone = 12, elevation = 5)
+    )
+    acq1 <- reanalysis_store__acquire(
+        shift_era5(2020L, variables = "tas"),
+        sites = dl_east,
+        store = store_dir
+    )
+    expect_identical(acq1$downloaded_requests, 1L)
+    count_after_dl <- mock$counter
+    acq2 <- reanalysis_store__acquire(
+        shift_era5(2020L, variables = "tas"),
+        sites = dl_west,
+        store = store_dir
+    )
+    expect_identical(acq2$downloaded_requests, 0L)
+    expect_identical(acq2$reused_series, 1L)
+    expect_identical(mock$counter, count_after_dl)
 })
 
 # vim: fdm=marker :
