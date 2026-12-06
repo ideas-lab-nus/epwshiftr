@@ -914,9 +914,10 @@ shift_run__datasets_stage <- function(result, request, store) {
             "A Dataset task must retain its originating {.cls ShiftRequest}."
         )
     }
+    result_state <- query_result__state(result)
     payload <- list(
-        index_node = query_result__index_node(result),
-        parameter = query_result__parameter(result)$serialize(null = TRUE),
+        index_node = result_state$index_node,
+        parameter = result_state$parameter$serialize(null = TRUE),
         records = result$to_data_table()
     )
     result_id <- state__hash(payload)
@@ -1133,7 +1134,7 @@ S7::method(shift_collect, ShiftRequest) <- function(
         2L,
         shift_datasets(x, all = all, limit = limit, store = store)
     )
-    node <- query_result__index_node(datasets)
+    node <- query_result__state(datasets)$index_node
     if (!is.null(reporter)) {
         reporter$unit_started(
             "Querying File catalog",

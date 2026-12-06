@@ -185,7 +185,7 @@ shift_batch__transforms <- function(methods = NULL, transform = NULL) {
                 "`methods` must contain unique, non-empty method keys."
             )
         }
-        records <- transform__records()
+        records <- weather_method__transform_records()
         values <- lapply(values, function(method) {
             shift_batch__transform_from_method(method, records)
         })

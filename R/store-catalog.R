@@ -2285,8 +2285,9 @@ store_catalog__add_files <- function(self, private, files, label = NULL) {
     private$with_store_lock({
         result_type <- store__result_type(files)
         dt <- store__file_table(files)
-        files_node <- query_result__index_node(files)
-        files_param <- query_result__parameter(files)
+        files_state <- query_result__state(files)
+        files_node <- files_state$index_node
+        files_param <- files_state$parameter
         query_id <- state__hash(
             result_type,
             files_node,

@@ -259,13 +259,6 @@ WeatherTransformSpec <- S7::new_class(
 )
 # }}}
 
-# Compatibility alias for external callers (R/shift-batch.R).
-# transform__records {{{
-transform__records <- function() {
-    weather_method__transform_records()
-}
-# }}}
-
 # Resolve one public scale/method/reconstruction tuple and reject fixed-method
 # reconstruction arguments before constructing any internal recipe.
 # transform__record {{{

@@ -4158,42 +4158,39 @@ test_that("store__*, query_result__*, and query__* internal accessors seal priv(
     expect_error(store__check_open(store), "closed")
 
     files <- store_test__result("File", store_test__file_docs())
-    expect_identical(query_result__result_type(files), "File")
-    expect_true(is.character(query_result__index_node(files)))
-    expect_true(inherits(query_result__parameter(files), "QueryParamStore"))
-    expect_true(is.list(query_result__raw_context(files)))
-    expect_identical(nrow(query_result__docs(files)), 1L)
+    files_state <- query_result__state(files)
+    expect_identical(files_state$result_type, "File")
+    expect_true(is.character(files_state$index_node))
+    expect_true(inherits(files_state$parameter, "QueryParamStore"))
+    expect_true(is.list(files_state$context))
+    expect_identical(nrow(files_state$docs()), 1L)
     expect_identical(
-        length(query_result__service_url(files, "OPENDAP")),
+        length(files_state$service_url("OPENDAP")),
         1L
     )
-    expect_true(is.character(query_result__query_url_context(files)))
-    expect_match(query_result__record_labels(files, 1L), "^record 1")
-    expect_true(is.list(query_result__update_selection_context(files, 1L)))
+    expect_true(is.character(files_state$query_url_context()))
+    expect_match(files_state$record_labels(1L), "^record 1")
+    expect_true(is.list(files_state$update_selection_context(1L)))
 
-    empty_copy <- query_result__with_docs(
-        files,
-        query_result__docs(files)[0L, ]
-    )
+    empty_copy <- files_state$with_docs(files_state$docs()[0L, ])
     expect_identical(empty_copy$count(), 0L)
     expect_identical(
-        query_result__raw_context(empty_copy),
-        query_result__raw_context(files)
+        query_result__state(empty_copy)$context,
+        files_state$context
     )
-    custom_copy <- query_result__with_docs(
-        files,
-        query_result__docs(files),
+    custom_copy <- files_state$with_docs(
+        files_state$docs(),
         context = list(custom_tag = TRUE)
     )
     expect_identical(
-        query_result__raw_context(custom_copy),
+        query_result__state(custom_copy)$context,
         list(custom_tag = TRUE)
     )
 
     ds <- esg_result("dataset")
     cb <- function(p) NULL
     query_result__set_progress_callback(ds, cb)
-    expect_identical(query_result__get_progress_callback(ds), cb)
+    expect_identical(query_result__state(ds)$progress_callback, cb)
 
     q <- esg_query()
     expect_true(inherits(query__parameter(q), "QueryParamStore"))

@@ -16,7 +16,7 @@ Hongyuan Jia
 }
 \keyword{internal}
 \section{Super classes}{
-\code{\link[epwshiftr:EsgResult]{EsgResult}} -> \code{EsgResultService} -> \code{EsgResultAggregation}
+\code{\link[epwshiftr:EsgResult]{EsgResult}} -> \code{\link[epwshiftr:EsgResultService]{EsgResultService}} -> \code{EsgResultAggregation}
 }
 \section{Methods}{
 \subsection{Public methods}{
@@ -36,13 +36,13 @@ Hongyuan Jia
   <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="selection"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-selection'><code>EsgResult$selection()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="slice"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-slice'><code>EsgResult$slice()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResult" data-id="to_dt"><a href='../../epwshiftr/html/EsgResult.html#method-EsgResult-to_dt'><code>EsgResult$to_dt()</code></a></span></li>
-  <li><code>EsgResultService$download()</code></li>
-  <li><code>EsgResultService$download_plan()</code></li>
-  <li><code>EsgResultService$filter_time()</code></li>
-  <li><code>EsgResultService$open_dataset()</code></li>
-  <li><code>EsgResultService$print()</code></li>
-  <li><code>EsgResultService$repair_urls()</code></li>
-  <li><code>EsgResultService$to_data_table()</code></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResultService" data-id="download"><a href='../../epwshiftr/html/EsgResultService.html#method-EsgResultService-download'><code>EsgResultService$download()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResultService" data-id="download_plan"><a href='../../epwshiftr/html/EsgResultService.html#method-EsgResultService-download_plan'><code>EsgResultService$download_plan()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResultService" data-id="filter_time"><a href='../../epwshiftr/html/EsgResultService.html#method-EsgResultService-filter_time'><code>EsgResultService$filter_time()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResultService" data-id="open_dataset"><a href='../../epwshiftr/html/EsgResultService.html#method-EsgResultService-open_dataset'><code>EsgResultService$open_dataset()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResultService" data-id="print"><a href='../../epwshiftr/html/EsgResultService.html#method-EsgResultService-print'><code>EsgResultService$print()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResultService" data-id="repair_urls"><a href='../../epwshiftr/html/EsgResultService.html#method-EsgResultService-repair_urls'><code>EsgResultService$repair_urls()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="epwshiftr" data-topic="EsgResultService" data-id="to_data_table"><a href='../../epwshiftr/html/EsgResultService.html#method-EsgResultService-to_data_table'><code>EsgResultService$to_data_table()</code></a></span></li>
 </ul>
 </details>}}
 \if{html}{\out{<hr>}}
