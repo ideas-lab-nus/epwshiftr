@@ -123,7 +123,7 @@ ShiftStage <- S7::new_class(
         meta = S7::new_property(S7::class_list, default = list()),
         diagnostics = S7::new_property(
             ShiftDiagnostics,
-            default = shift_stage__diagnostics_empty()
+            default = quote(shift_stage__diagnostics_empty())
         )
     )
 )

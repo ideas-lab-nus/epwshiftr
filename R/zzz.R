@@ -2,13 +2,7 @@
 # reference: https://github.com/Rdatatable/data.table/blob/master/R/onLoad.R
 # .onLoad {{{
 .onLoad <- function(libname, pkgname) {
-    # Use S7_on_load() on S7 >= 1.0.0 and fall back to methods_register() on
-    # older S7 releases; lookup avoids codetools NOTEs when built on S7 0.2.x.
-    if (exists("S7_on_load", envir = asNamespace("S7"), inherits = FALSE)) {
-        getExportedValue("S7", "S7_on_load")()
-    } else {
-        S7::methods_register()
-    }
+    S7::S7_on_load()
     registerS3method(
         "as.data.table",
         "epwshiftr::ShiftStage",
@@ -104,18 +98,17 @@
 # Clean up dynamically registered S7 methods when the package is unloaded.
 # .onUnload {{{
 .onUnload <- function(libpath) {
-    if (exists("S7_on_unload", envir = asNamespace("S7"), inherits = FALSE)) {
-        getExportedValue("S7", "S7_on_unload")()
-    }
+    S7::S7_on_unload()
     invisible()
 }
 # }}}
 
 # Strip temporary external-generic placeholders created by S7::method()<- at
 # package build/install time (R/zzz.R is last in DESCRIPTION Collate).
-if (exists("S7_on_build", envir = asNamespace("S7"), inherits = FALSE)) {
-    getExportedValue("S7", "S7_on_build")()
-}
+S7::S7_on_build()
+# Register lazy SchemaDoc promises AFTER S7_on_build() so its get0() pass never
+# forces system.file() during staged installation.
+schema__register_lazy()
 # nocov end
 
 # vim: fdm=marker :

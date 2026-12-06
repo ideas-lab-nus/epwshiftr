@@ -29,14 +29,36 @@ schema__load_lazy <- function(name, file, env = parent.frame()) {
 }
 # }}}
 
-schema__load_lazy("SCHEMA_QUERY", "query.json")
-schema__load_lazy("SCHEMA_RESPONSE", "response.json")
-schema__load_lazy("SCHEMA_RESULT_DATASET", "result-dataset.json")
-schema__load_lazy("SCHEMA_RESULT_FILE", "result-file.json")
-schema__load_lazy("SCHEMA_RESULT_AGGREGATION", "result-aggregation.json")
-schema__load_lazy("SCHEMA_ESG_DICT", "esg-dict.json")
-schema__load_lazy("SCHEMA_DOWNLOADER_CONFIG", "downloader-config.json")
-schema__load_lazy("SCHEMA_SHIFT_WORKFLOW_CONFIG", "shift-workflow-config.json")
+# Register the 8 lazy SchemaDoc promises in the package namespace.
+# Called from R/zzz.R AFTER S7::S7_on_build() because S7_on_build() inspects
+# every namespace binding with get0(), which would otherwise force these
+# delayedAssign() promises during staged installation and embed temporary
+# staging paths inside SchemaDoc@source.
+# schema__register_lazy {{{
+schema__register_lazy <- function(env = parent.frame()) {
+    schema__load_lazy("SCHEMA_QUERY", "query.json", env = env)
+    schema__load_lazy("SCHEMA_RESPONSE", "response.json", env = env)
+    schema__load_lazy("SCHEMA_RESULT_DATASET", "result-dataset.json", env = env)
+    schema__load_lazy("SCHEMA_RESULT_FILE", "result-file.json", env = env)
+    schema__load_lazy(
+        "SCHEMA_RESULT_AGGREGATION",
+        "result-aggregation.json",
+        env = env
+    )
+    schema__load_lazy("SCHEMA_ESG_DICT", "esg-dict.json", env = env)
+    schema__load_lazy(
+        "SCHEMA_DOWNLOADER_CONFIG",
+        "downloader-config.json",
+        env = env
+    )
+    schema__load_lazy(
+        "SCHEMA_SHIFT_WORKFLOW_CONFIG",
+        "shift-workflow-config.json",
+        env = env
+    )
+    invisible(TRUE)
+}
+# }}}
 
 # Map each short schema name to the lazy document constant it compiles. The
 # SchemaDoc constants stay available for inspection; only the validation path

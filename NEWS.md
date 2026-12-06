@@ -120,7 +120,7 @@
   (with zero duplicate remote calls and coordinate-matched reuse across
   renamed sites), and `shift_data()` (`spatial = "raw_neighborhood"` or point
   resampling), while enforcing strict frequency matching with no silent
-  cross-frequency resampling.
+  cross-frequency resampling (#340).
 
 ### ERA5 reference weather & reanalysis EPW workflows
 
@@ -234,11 +234,11 @@
   extraction, enabling verified offline reuse and explicit detection of missing
   evidence or changed payloads (#330, #334).
 
-* Adopted S7 package lifecycle hooks (`S7_on_build()`, `S7_on_load()`, and
-  `S7_on_unload()`, with fallback to `S7::methods_register()` on older S7
-  releases) and restored idiomatic `S7::method()` registrations for `ShiftSites`
-  base generics (`[`, `[[`, `length`, `names`), ensuring external-generic
-  placeholders are stripped cleanly at package build time.
+* Required `S7 (>= 1.0.0)`, adopted S7 package lifecycle hooks
+  (`S7::S7_on_build()`, `S7::S7_on_load()`, and `S7::S7_on_unload()`), and
+  restored idiomatic `S7::method()` registrations for `ShiftSites` base
+  generics (`[`, `[[`, `length`, `names`), ensuring external-generic
+  placeholders are stripped cleanly at package build time (#340).
 
 * Standardized local `mirai` worker pools on loopback TCP across platforms and
   hardened async worker retirement and Store transaction publishing (#285, #324,

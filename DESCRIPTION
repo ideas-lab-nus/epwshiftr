@@ -35,7 +35,7 @@ Imports:
     R6,
     RNetCDF,
     rlang,
-    S7
+    S7 (>= 1.0.0)
 Suggests:
     lutz,
     processx,

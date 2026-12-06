@@ -718,6 +718,13 @@ test_that("S7 external-generic registrations leave no non-function placeholders 
         "convert"
     )
     for (nm in external_generics) {
+        expect_false(
+            exists(nm, envir = ns, inherits = FALSE),
+            info = sprintf(
+                "S7_on_build() must strip temporary placeholder `%s` from epwshiftr namespace.",
+                nm
+            )
+        )
         obj <- get(nm, envir = ns, inherits = TRUE)
         expect_true(
             is.function(obj),
