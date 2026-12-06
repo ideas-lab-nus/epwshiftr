@@ -55,14 +55,17 @@ navbar:
 
 reference:
   - title: Future and reanalysis EPW workflows
-    desc: One-call workflows and typed specifications for sites, climate sources, references, and runtime controls.
+    desc: One-call workflows and typed specifications for sites, climate sources, references, TMY aggregation, and runtime controls.
     contents:
       - shift_epw_future
       - shift_epw_reanalysis
+      - shift_epw_aggregate
       - shift_site
+      - shift_sites
       - shift_cmip6
       - shift_era5
       - shift_reference
+      - epw_aggregate
       - shift_control
       - shift_ui
 
