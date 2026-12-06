@@ -357,11 +357,11 @@ reanalysis_plan__identical <- function(plan, canonical) {
 
 #' Download planned ERA5 raw assets with durable submission records
 #'
-#' Execute an independent [shift_plan_reanalysis()] plan serially, retaining a
+#' Execute an independent `shift_plan_reanalysis()` plan serially, retaining a
 #' submission ledger and raw assets. This transport stage does not validate
-#' weather; use [shift_read_reanalysis()] after acquiring all required files.
+#' weather; use `shift_read_reanalysis()` after acquiring all required files.
 #'
-#' @param plan An unchanged [shift_plan_reanalysis()] result.
+#' @param plan An unchanged `shift_plan_reanalysis()` result.
 #' @param dir Directory dedicated to this plan and provider origin.
 #' @param limits Named list: `max_submissions`, `max_file_bytes` and
 #'   `max_total_bytes` default to `Inf`; `wait_timeout` defaults to 3600 seconds,

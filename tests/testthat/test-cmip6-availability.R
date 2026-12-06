@@ -1351,12 +1351,12 @@ test_that("empty catalogs and malformed inputs have explicit contracts", {
         common = "unknown"
     ))
     expect_error(
-        eligibility_test__evaluate(
-            catalog,
-            methods = "qdm",
-            transform = daily_transform("qdm")
-        ),
-        "either"
+        eligibility_test__evaluate(catalog),
+        "transform"
+    )
+    expect_error(
+        eligibility_test__evaluate(catalog, transform = c("qdm", "qdm")),
+        "unique"
     )
     expect_error(
         eligibility_test__evaluate(catalog, methods = "missing"),

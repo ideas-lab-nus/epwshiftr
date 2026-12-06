@@ -8,27 +8,26 @@ shift_cmip6_avail(
   variables = NULL,
   scenarios = c("ssp245", "ssp585"),
   include_historical = TRUE,
-  source = NULL,
+  model = NULL,
   member = NULL,
   grid = NULL,
   frequency = "day",
   table = NULL,
   activity = "ScenarioMIP",
   historical_activity = "CMIP",
-  index_node = NULL,
+  index_nodes = NULL,
   data_node = NULL,
   filters = list(),
   store = NULL,
-  ui = NULL,
-  methods = NULL,
+  ui = shift_ui(),
   transform = NULL,
-  common = FALSE,
+  common = TRUE,
   include_optional_historical = FALSE
 )
 }
 \arguments{
-\item{variables}{CMIP6 variable IDs that must all be present. Supply these,
-\code{methods}, or \code{transform}.}
+\item{variables}{CMIP6 variable IDs that must all be present. Supply either
+\code{variables} or \code{transform}, not both.}
 
 \item{scenarios}{Future CMIP6 experiment IDs.}
 
@@ -36,7 +35,7 @@ shift_cmip6_avail(
 for the \code{"historical"} experiment. For method queries, historical inputs
 come from the method contract; leave this argument unspecified.}
 
-\item{source}{Optional CMIP6 source/model IDs. \code{NULL} discovers all models.}
+\item{model}{Optional CMIP6 source/model IDs. \code{NULL} discovers all models.}
 
 \item{member}{Optional CMIP6 variant labels. \code{NULL} discovers all members.}
 
@@ -54,28 +53,27 @@ at the frequencies declared by their contracts; leave this unspecified.}
 
 \item{historical_activity}{Historical CMIP6 activity ID.}
 
-\item{index_node}{ESGF index-node name or URL. \code{NULL} uses DKRZ;
-\code{"ORNL"} and \code{"LLNL"} use the ORNL ESGF 1.5 Bridge endpoint.}
+\item{index_nodes}{One or more ESGF index-node names or URLs tried in order
+on failover. \code{NULL} uses DKRZ; \code{"ORNL"} and \code{"LLNL"} use the ORNL ESGF 1.5
+Bridge endpoint.}
 
 \item{data_node}{Optional ESGF data-node filter.}
 
 \item{filters}{Additional named ESGF filters. Core availability arguments
 take precedence when names overlap.}
 
-\item{store}{Optional \link{EsgStore} or store path forwarded to \code{\link[=shift_datasets]{shift_datasets()}}.}
+\item{store}{Optional \code{\link[=esg_store]{esg_store()}} or store path used for query caching.}
 
-\item{ui}{Optional shift UI configuration forwarded to \code{\link[=shift_datasets]{shift_datasets()}}.}
+\item{ui}{Shift UI configuration from \code{\link[=shift_ui]{shift_ui()}}.}
 
-\item{methods}{Unique weather-method keys, such as \code{c("qdm", "sobie_curry")}.
-Ambiguous keys require an explicit \code{transform}.}
+\item{transform}{One \code{WeatherTransformSpec}, a list of them (created by
+\code{\link[=monthly_transform]{monthly_transform()}}, \code{\link[=daily_transform]{daily_transform()}}, or \code{\link[=hourly_transform]{hourly_transform()}}), or a
+character vector of unambiguous method keys such as
+\code{c("qdm", "sobie_curry")}. Mutually exclusive with \code{variables}.}
 
-\item{transform}{One \code{WeatherTransformSpec} or a list of them, created by
-\code{\link[=monthly_transform]{monthly_transform()}}, \code{\link[=daily_transform]{daily_transform()}}, or \code{\link[=hourly_transform]{hourly_transform()}}. Use
-this to specify method options, such as the variables adjusted by morphing.}
-
-\item{common}{For method queries, a logical flag. \code{FALSE} (default)
-selects candidates separately for each method; \code{TRUE} requires eligibility
-for every selected method.}
+\item{common}{For method queries, a logical flag. \code{TRUE} (default, matching
+\code{\link[=shift_cmip6]{shift_cmip6()}}) requires eligibility for every selected method; \code{FALSE}
+selects candidates separately for each method.}
 
 \item{include_optional_historical}{For method queries, include historical
 model inputs that the method declares optional. Mandatory inputs are always
@@ -114,7 +112,7 @@ matching the requirements of the execution resolver.
 \examples{
 \dontrun{
 models <- shift_cmip6_avail(
-    methods = c("qdm", "sobie_curry"),
+    transform = c("qdm", "sobie_curry"),
     scenarios = c("ssp245", "ssp585")
 )
 models[selected == TRUE]

@@ -13,7 +13,7 @@ epw_morpher(
 )
 }
 \arguments{
-\item{store}{An \link{EsgStore} object.}
+\item{store}{An \code{EsgStore} object.}
 
 \item{epw}{Baseline EPW path, internal \code{EpwFile}, or an external object
 inheriting from \code{"Epw"}.}
@@ -26,8 +26,9 @@ inheriting from \code{"Epw"}.}
 \item{label}{Optional source label.}
 }
 \value{
-An \link{EpwMorpher} object.
+An \code{EpwMorpher} object.
 }
 \description{
 Create an EPW morpher
 }
+\keyword{internal}

@@ -1819,26 +1819,6 @@ shift_reference <- function(
 }
 # }}}
 
-#' @keywords internal
-#' @noRd
-# shift_reference_from_plan {{{
-shift_reference_from_plan <- function(
-    plan_id,
-    periods,
-    role = c("model_historical", "observed_reference")
-) {
-    shift_reference(plan_id = plan_id, periods = periods, role = role)
-}
-# }}}
-
-#' @keywords internal
-#' @noRd
-# historical_reference {{{
-historical_reference <- function(years = 1995:2014, period = "reference", ...) {
-    shift_reference(years = years, period = period, ...)
-}
-# }}}
-
 # shift_reference__historical {{{
 shift_reference__historical <- function(
     periods,

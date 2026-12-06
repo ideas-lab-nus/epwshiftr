@@ -165,6 +165,7 @@ dt <- ds$read_region(
 \author{
 Hongyuan Jia
 }
+\keyword{internal}
 \section{Active bindings}{
   \if{html}{\out{<div class="r6-active-bindings">}}
   \describe{

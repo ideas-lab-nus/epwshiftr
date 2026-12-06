@@ -35,3 +35,4 @@ Backend runner functions return \code{epw_morph_result} objects. Use
 \code{epw_morph_result()} in custom backends after producing complete hourly EPW
 weather data.
 }
+\keyword{internal}

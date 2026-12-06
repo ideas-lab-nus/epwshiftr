@@ -211,7 +211,7 @@ and all query parameters.
 ## ------------------------------------------------
 
 \dontrun{
-q <- EsgQuery$new(index_node = "https://esgf-node.ornl.gov")
+q <- esg_query(index_node = "https://esgf-node.ornl.gov")
 q
 }
 
@@ -445,7 +445,7 @@ Index Node. Current possible values could be:
   }
   \subsection{Examples}{
     \if{html}{\out{<div class="r example copy">}}
-    \preformatted{q <- EsgQuery$new(index_node = "https://esgf-node.ornl.gov")
+    \preformatted{q <- esg_query(index_node = "https://esgf-node.ornl.gov")
 q
 }
     \if{html}{\out{</div>}}

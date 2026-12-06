@@ -13,9 +13,10 @@ shift_summary(
 )
 }
 \arguments{
-\item{x}{A \code{ShiftBatch}, \code{ShiftRun}, or \code{ShiftPlan}; a run ID is also accepted.}
+\item{x}{A \code{ShiftBatch}, \code{ShiftRun}, or \code{ShiftPlan}; a saved run or batch ID
+is also accepted.}
 
-\item{store}{Store used when \code{x} is a run ID.}
+\item{store}{Store used when \code{x} is a run or batch ID.}
 
 \item{refresh}{Whether to reload saved workflow state before inspection.}
 

@@ -4,12 +4,13 @@
 \alias{EpwMorpher}
 \title{Store-native EPW morpher}
 \description{
-\code{EpwMorpher} consumes completed \link{EsgStore} extraction outputs and creates
+\code{EpwMorpher} consumes completed \code{EsgStore} extraction outputs and creates
 future EPW files through a store-backed morphing workflow.
 }
 \author{
 Hongyuan Jia
 }
+\keyword{internal}
 \section{Methods}{
 \subsection{Public methods}{
   \itemize{
@@ -51,7 +52,7 @@ Hongyuan Jia
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{store}}{An \link{EsgStore} object.}
+      \item{\code{store}}{An \code{EsgStore} object.}
       \item{\code{epw}}{Baseline EPW path, internal \code{EpwFile}, or an external
 object inheriting from \code{"Epw"}.}
       \item{\code{site_id}}{Optional site identifier.}
@@ -102,11 +103,11 @@ scale-specific transform constructor.}
     \if{html}{\out{<div class="arguments">}}
     \describe{
       \item{\code{plan_id}}{Optional extraction plan IDs.}
-      \item{\code{periods}}{Optional period table from \code{\link[=epw_morph_periods]{epw_morph_periods()}}.}
+      \item{\code{periods}}{Optional period table from \code{epw_morph_periods()}.}
       \item{\code{reference_plan_id}}{Optional reference extraction plan IDs for
 change-factor backends.}
       \item{\code{reference_periods}}{Optional reference period table from
-\code{\link[=epw_morph_periods]{epw_morph_periods()}}.}
+\code{epw_morph_periods()}.}
       \item{\code{summary_id}}{Optional climate summary ID.}
       \item{\code{reference_summary_id}}{Optional reference climate summary ID for
 change-factor backends.}
@@ -142,7 +143,7 @@ IDs.}
     \if{html}{\out{<div class="arguments">}}
     \describe{
       \item{\code{plan_id}}{Extraction plan IDs.}
-      \item{\code{periods}}{Period table from \code{\link[=epw_morph_periods]{epw_morph_periods()}}.}
+      \item{\code{periods}}{Period table from \code{epw_morph_periods()}.}
       \item{\code{strict}}{Whether incomplete extraction coverage is an error.}
       \item{\code{overwrite}}{Whether to replace existing rows for this summary.}
       \item{\code{input_role}}{Source role used to validate raw variables and
@@ -361,11 +362,11 @@ outputs.}
     \if{html}{\out{<div class="arguments">}}
     \describe{
       \item{\code{plan_id}}{Extraction plan IDs.}
-      \item{\code{periods}}{Period table from \code{\link[=epw_morph_periods]{epw_morph_periods()}}.}
+      \item{\code{periods}}{Period table from \code{epw_morph_periods()}.}
       \item{\code{reference_plan_id}}{Optional reference extraction plan IDs for
 change-factor backends.}
       \item{\code{reference_periods}}{Optional reference period table from
-\code{\link[=epw_morph_periods]{epw_morph_periods()}}.}
+\code{epw_morph_periods()}.}
       \item{\code{observed_plan_id}}{Optional observed-weather extraction plan
 IDs.}
       \item{\code{observed_periods}}{Optional observed-weather period table.}

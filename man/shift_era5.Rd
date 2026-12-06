@@ -50,8 +50,8 @@ when retrieval begins and are never accepted by the package.
 cover (\code{clt}) are available through both single-level CDS and its ARCO-backed
 time-series service; automatic access prefers the time-series service.
 \code{skt} requests skin temperature in kelvin and is available through both
-full CDS and the hourly point time-series service. For independent local
-point-file validation, use \code{\link[=shift_read_reanalysis]{shift_read_reanalysis()}}.
+full CDS and the hourly point time-series service. For full-workflow hourly
+ERA5 EPW generation, use \code{\link[=shift_epw_reanalysis]{shift_epw_reanalysis()}}.
 }
 \references{
 \href{https://cds.climate.copernicus.eu/datasets/reanalysis-era5-single-levels-timeseries}{Copernicus Climate Data Store ERA5 hourly time-series data}

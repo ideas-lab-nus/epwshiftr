@@ -6,33 +6,25 @@
 \alias{shift_download}
 \alias{shift_extract}
 \alias{shift_morph}
-\alias{shift_epw_write}
+\alias{shift_write}
 \alias{shift_check}
 \alias{shift_ui}
-\alias{shift_explain}
-\alias{shift_cases}
-\alias{shift_missing}
-\alias{shift_run_get}
-\alias{shift_logs}
-\alias{shift_files}
+\alias{shift_get}
+\alias{shift_inspect}
 \alias{shift_data}
-\alias{shift_diagnostics}
-\alias{shift_coverage}
 \alias{shift_outputs}
 \alias{shift_status}
 \alias{shift_resume}
 \alias{shift_watch}
 \alias{shift_cancel}
 \alias{shift_run}
-\alias{shift_datasets}
 \alias{shift_api}
 \alias{shift_request}
 \alias{shift_site}
 \alias{shift_cmip6}
 \alias{shift_control}
 \alias{shift_epw_future}
-\alias{shift_reference_from_plan}
-\alias{historical_reference}
+\alias{shift_reference}
 \title{Store-native shift workflow API}
 \usage{
 shift_collect(
@@ -42,7 +34,7 @@ shift_collect(
   all = TRUE,
   limit = FALSE,
   label = NULL,
-  ui = NULL,
+  ui = shift_ui(),
   ...
 )
 
@@ -54,22 +46,22 @@ shift_download(
   resume = TRUE,
   overwrite = FALSE,
   session_label = NULL,
-  ui = NULL,
+  ui = shift_ui(),
   ...
 )
 
 shift_extract(
   x,
-  site = NULL,
+  sites = NULL,
   periods = NULL,
   variables = NULL,
   time = NULL,
   filters = list(),
-  method = "nearest",
+  extraction_method = "nearest",
   fallback = c("auto", "error"),
   overwrite = FALSE,
   resume = TRUE,
-  ui = NULL
+  ui = shift_ui()
 )
 
 shift_morph(
@@ -77,23 +69,23 @@ shift_morph(
   baseline = NULL,
   transform,
   reference = NULL,
-  observed_reference = NULL,
+  calibration = NULL,
   strict = TRUE,
   complete_only = TRUE,
   by = c("source_id", "experiment_id", "variant_label", "period"),
   overwrite = FALSE,
   resume = TRUE,
-  ui = NULL
+  ui = shift_ui()
 )
 
-shift_epw_write(
+shift_write(
   x,
   dir = NULL,
   separate = TRUE,
   export_dir = NULL,
   overwrite = FALSE,
   resume = TRUE,
-  ui = NULL
+  ui = shift_ui()
 )
 
 shift_check(x, strict = FALSE, network = FALSE, ...)
@@ -106,17 +98,18 @@ shift_ui(
   heartbeat = 10
 )
 
-shift_explain(x, ...)
+shift_get(id, store = NULL)
 
-shift_cases(x, refresh = TRUE)
-
-shift_missing(x)
-
-shift_run_get(run_id, store = NULL)
-
-shift_logs(x, store = NULL, tail = 100L)
-
-shift_files(x)
+shift_inspect(
+  x,
+  what = c("diagnostics", "cases", "missing", "coverage", "selection", "explain", "logs",
+    "files"),
+  store = NULL,
+  refresh = TRUE,
+  severity = NULL,
+  tail = 100L,
+  ...
+)
 
 shift_data(
   x,
@@ -124,16 +117,13 @@ shift_data(
   variables = NULL,
   case_id = NULL,
   columns = NULL,
+  store = NULL,
   refresh = TRUE
 )
 
-shift_diagnostics(x, severity = NULL, refresh = TRUE)
+shift_outputs(x, store = NULL, refresh = TRUE)
 
-shift_coverage(x)
-
-shift_outputs(x, refresh = TRUE)
-
-shift_status(x, refresh = TRUE)
+shift_status(x, store = NULL, refresh = TRUE)
 
 shift_resume(x, store = NULL, background = FALSE, ui = shift_ui())
 
@@ -150,14 +140,12 @@ shift_cancel(x, store = NULL, force = FALSE)
 
 shift_run(x, background = FALSE, ui = shift_ui(), ...)
 
-shift_datasets(x, all = TRUE, limit = FALSE, store = NULL, ui = NULL)
-
 shift_request(
   provider = "esgf",
   project = NULL,
-  source = NULL,
-  experiment = NULL,
-  variant = NULL,
+  model = NULL,
+  scenarios = NULL,
+  member = NULL,
   variables = NULL,
   frequency = NULL,
   time = NULL,
@@ -197,57 +185,56 @@ shift_control(
   overwrite = FALSE,
   refresh = FALSE,
   extraction_method = "nearest",
-  output_layout = c("nested", "flat")
+  output_layout = c("nested", "flat"),
+  dry_run = FALSE,
+  background = FALSE
 )
 
 shift_epw_future(
   sites,
   climate,
   periods,
-  transform = NULL,
+  transform = monthly_transform("epwshiftr"),
   dir,
   reference = NULL,
-  observed_reference = NULL,
-  control = shift_control(),
-  ui = shift_ui(),
+  calibration = NULL,
   store = NULL,
-  dry_run = FALSE,
-  background = FALSE,
-  methods = NULL,
-  calibration = NULL
+  control = shift_control(),
+  ui = shift_ui()
 )
 
-shift_reference_from_plan(
-  plan_id,
-  periods,
-  role = c("model_historical", "observed_reference")
+shift_reference(
+  years = 1995:2014,
+  period = "reference",
+  plan_id = NULL,
+  periods = NULL,
+  role = c("model_historical", "observed_reference"),
+  ...
 )
-
-historical_reference(years = 1995:2014, period = "reference", ...)
 }
 \arguments{
 \item{x}{A shift stage object.}
 
-\item{store}{An \link{EsgStore}, store path, or \code{NULL}.}
+\item{store}{An \code{\link[=esg_store]{esg_store()}} object, store path, or \code{NULL}.}
 
 \item{fields}{File fields collected from Dataset records. The default
 requests all fields and lets the result/store layers preserve and validate
 provider response metadata.}
 
-\item{all, limit}{Collection controls passed to \link{EsgQuery} /
-\link{EsgResultDataset}. If a numeric \code{limit} is supplied without explicitly
-setting \code{all}, it caps the Dataset result count. With \code{all = TRUE}, a
-numeric \code{limit} retains the low-level meaning of pagination page size.}
+\item{all, limit}{Collection controls passed to the ESGF query layer. If a
+numeric \code{limit} is supplied without explicitly setting \code{all}, it caps the
+Dataset result count. With \code{all = TRUE}, a numeric \code{limit} retains the
+low-level meaning of pagination page size.}
 
 \item{label}{Optional label recorded with collected File records.}
 
 \item{ui}{Runtime presentation options from \code{\link[=shift_ui]{shift_ui()}}.}
 
 \item{...}{Additional provider-specific filters or workflow options. In
-\code{\link[=historical_reference]{historical_reference()}}, forwarded options include \code{experiment},
+\code{\link[=shift_reference]{shift_reference()}}, forwarded historical options include \code{experiment},
 \code{activity}, \code{match}, \code{filters}, \code{options}, \code{collect}, and \code{extract}.}
 
-\item{downloader}{Optional \link{Downloader} instance.}
+\item{downloader}{Optional \code{Downloader} instance.}
 
 \item{run}{Whether to run queued downloads immediately. Downloading full
 NetCDF files is optional for the normal workflow because \code{\link[=shift_extract]{shift_extract()}}
@@ -269,15 +256,23 @@ morphing results, or EPW outputs.}
 
 \item{session_label}{Optional download session label.}
 
-\item{site}{A \code{shift_site()} object.}
+\item{sites}{A \code{\link[=shift_site]{shift_site()}} object or, in \code{\link[=shift_epw_future]{shift_epw_future()}}, a non-empty
+list of them, each with a baseline EPW. The constructor derives omitted
+coordinates and labels from the EPW header. Time zone and elevation remain
+those of the baseline. \code{\link[=shift_epw_future]{shift_epw_future()}} always returns a \code{ShiftBatch},
+ordered by site ID, with separate output and store directories per
+location, method, and model. Candidate discovery and bounded native reads
+are shared; each child owns its persisted outputs. Use declarative
+historical/reanalysis references. For previously extracted site-specific
+references, use \code{\link[=shift_reference]{shift_reference()}} with \code{plan_id} and \code{\link[=shift_morph]{shift_morph()}}.}
 
-\item{periods}{A period table, usually from \code{\link[=epw_morph_periods]{epw_morph_periods()}}.
+\item{periods}{A period table or named list of target years.
 \code{\link[=shift_epw_future]{shift_epw_future()}} also accepts a numeric vector of
 target years; each year becomes an independently named output period.}
 
 \item{variables}{Provider-neutral request alias in \code{\link[=shift_request]{shift_request()}}, optional
 extraction variables in \code{\link[=shift_extract]{shift_extract()}}, or optional variables to read in
-\code{shift_data()}.}
+\code{\link[=shift_data]{shift_data()}}.}
 
 \item{time}{Optional request or extraction time filter. Numeric years such as
 \code{2060L} are expanded to the full UTC year; otherwise supply one or two
@@ -286,7 +281,8 @@ date-time values accepted by the provider/store.}
 \item{filters}{Provider-specific query filters in \code{\link[=shift_request]{shift_request()}}, or
 extraction filters in \code{\link[=shift_extract]{shift_extract()}}.}
 
-\item{method}{Grid extraction method used by \code{\link[=shift_extract]{shift_extract()}}.}
+\item{extraction_method}{Grid extraction method used by \code{\link[=shift_control]{shift_control()}} and
+\code{\link[=shift_extract]{shift_extract()}}.}
 
 \item{fallback}{Extraction fallback policy.}
 
@@ -294,14 +290,17 @@ extraction filters in \code{\link[=shift_extract]{shift_extract()}}.}
 \code{shift_site()} object containing \code{epw}.}
 
 \item{transform}{A reusable specification from \code{\link[=monthly_transform]{monthly_transform()}},
-\code{\link[=daily_transform]{daily_transform()}}, or \code{\link[=hourly_transform]{hourly_transform()}}.}
+\code{\link[=daily_transform]{daily_transform()}}, or \code{\link[=hourly_transform]{hourly_transform()}}. In \code{\link[=shift_epw_future]{shift_epw_future()}}, may
+also be a list of \code{WeatherTransformSpec} objects or a character vector of
+unambiguous method keys from \code{\link[=weather_transforms]{weather_transforms()}}.}
 
 \item{reference}{Optional \code{ShiftReferenceSpec} or \code{ShiftClimate} stage
 containing historical model climate when required by \code{transform}.}
 
-\item{observed_reference}{Optional plan-backed \code{ShiftReferenceSpec} or
-\code{ShiftClimate} stage containing observed weather when required by
-\code{transform}.}
+\item{calibration}{Optional observational reference (\code{ShiftReanalysisSpec},
+plan-backed \code{ShiftReferenceSpec}, or \code{ShiftClimate} stage) containing
+observed weather when required by \code{transform}. In \code{\link[=shift_epw_future]{shift_epw_future()}}, it
+is routed only to methods that accept observational input.}
 
 \item{strict}{If \code{TRUE}, abort when diagnostics contain errors.}
 
@@ -312,7 +311,7 @@ plans.}
 \item{by}{Grouping columns used to create morphing cases.}
 
 \item{dir}{In \code{\link[=shift_epw_future]{shift_epw_future()}}, the user-facing delivery directory. In
-\code{\link[=shift_epw_write]{shift_epw_write()}}, an output directory inside the store root when writing
+\code{\link[=shift_write]{shift_write()}}, an output directory inside the store root when writing
 from a \code{ShiftMorphed} stage (relative paths are resolved under the store
 root), or the user-facing export directory when exporting an existing
 \code{ShiftOutputs} stage.}
@@ -346,9 +345,19 @@ writes are always throttled to at least one second.
 Use \code{progress = "log"} for screen readers, reduced-motion use, redirected
 output, and stable captured logs.}
 
-\item{run_id}{Persisted workflow run ID.}
+\item{id}{Optional site identifier in \code{\link[=shift_site]{shift_site()}} (if \code{id} is an EPW file
+path and \code{epw} is \code{NULL}, it is treated as \code{epw}), or a persisted run/batch
+ID in \code{\link[=shift_get]{shift_get()}}.}
 
-\item{tail}{Maximum number of trailing execution log lines to return.}
+\item{what}{Diagnostic or troubleshooting view to inspect in
+\code{\link[=shift_inspect]{shift_inspect()}}: \code{"diagnostics"}, \code{"cases"}, \code{"missing"}, \code{"coverage"},
+\code{"selection"}, \code{"explain"}, \code{"logs"}, or \code{"files"}.}
+
+\item{severity}{Optional diagnostic severities to keep when
+\code{what = "diagnostics"}.}
+
+\item{tail}{Maximum number of trailing execution log lines to return when
+\code{what = "logs"}.}
 
 \item{n}{Maximum number of data rows to read. Use \code{Inf} to read all rows.}
 
@@ -356,8 +365,6 @@ output, and stable captured logs.}
 stages.}
 
 \item{columns}{Optional data columns to keep.}
-
-\item{severity}{Optional diagnostic severities to keep.}
 
 \item{follow}{Whether to continue watching until the run reaches a terminal
 status.}
@@ -377,29 +384,6 @@ cancellation remains requested if the platform cannot deliver the interrupt.}
 
 \item{project}{Optional provider project, for example \code{"CMIP6"}.}
 
-\item{source, experiment, variant, frequency}{Provider-neutral request fields.
-Values must use the selected provider's controlled vocabulary.
-In \code{shift_cmip6()}, an unnamed scalar \code{frequency} applies to every transform
-input, while a named character vector assigns one frequency to every
-source variable so \verb{3hrPt}, \verb{3hr}, and \code{day} data can be collected together.
-In \code{\link[=historical_reference]{historical_reference()}}, \code{experiment} (passed via \code{...}) is the
-historical reference experiment filter. Values are not translated; for ESGF,
-use exact facet values such as \code{project = "CMIP6"} and \code{frequency = "mon"}.}
-
-\item{options}{Provider-specific request options. For ESGF, \code{index_node} and
-\code{time_filter_method} are recognized.}
-
-\item{id}{Optional site identifier. If \code{id} is an EPW file path and \code{epw}
-is \code{NULL}, it is treated as \code{epw}.}
-
-\item{lon, lat}{Optional site longitude and latitude. Missing values are read
-from the EPW LOCATION header when \code{epw} is supplied.}
-
-\item{epw}{A baseline EPW path, internal \code{EpwFile}, or external object
-inheriting from \code{"Epw"} in site and task APIs.}
-
-\item{metadata}{Optional site metadata.}
-
 \item{model}{CMIP6 model selection. A positive whole number selects that
 many compatible models after complete File-year coverage is verified,
 preferring candidates that require fewer source files and then sorting by
@@ -411,6 +395,25 @@ selects three models.}
 
 \item{member}{Optional CMIP6 variant labels. In high-level automatic model
 discovery, \code{NULL} uses the required default \code{"r1i1p1f1"}.}
+
+\item{frequency}{Provider-neutral frequency field.
+Values must use the selected provider's controlled vocabulary.
+In \code{\link[=shift_cmip6]{shift_cmip6()}}, an unnamed scalar \code{frequency} applies to every transform
+input, while a named character vector assigns one frequency to every
+source variable so \verb{3hrPt}, \verb{3hr}, and \code{day} data can be collected together.
+Values are not translated; for ESGF, use exact facet values such as
+\code{project = "CMIP6"} and \code{frequency = "mon"}.}
+
+\item{options}{Provider-specific request options. For ESGF, \code{index_node} and
+\code{time_filter_method} are recognized.}
+
+\item{lon, lat}{Optional site longitude and latitude. Missing values are read
+from the EPW LOCATION header when \code{epw} is supplied.}
+
+\item{epw}{A baseline EPW path, internal \code{EpwFile}, or external object
+inheriting from \code{"Epw"} in site and task APIs.}
+
+\item{metadata}{Optional site metadata.}
 
 \item{grid}{Optional single CMIP6 grid label.}
 
@@ -439,55 +442,41 @@ before either selection policy is applied.}
 \item{download}{Source-data policy in \code{\link[=shift_control]{shift_control()}} (\code{"auto"},
 \code{"always"}, or \code{"never"}).}
 
-\item{extraction_method}{Grid extraction method.}
-
 \item{output_layout}{Output directory layout.}
 
-\item{sites}{A \code{\link[=shift_site]{shift_site()}} object or a non-empty list of them, each with
-a baseline EPW. The constructor derives omitted coordinates and labels
-from the EPW header. Time zone and elevation remain those of the baseline.
-Always returns a \code{ShiftBatch}, ordered by site ID, with separate output
-and store directories per location, method, and model. Candidate discovery
-and bounded native reads are shared; each child owns its persisted outputs.
-Use declarative
-historical/reanalysis references. For previously extracted site-specific
-references, use \code{\link[=shift_reference_from_plan]{shift_reference_from_plan()}} with \code{\link[=shift_morph]{shift_morph()}}.}
+\item{dry_run}{If \code{TRUE}, discover eligible datasets and return a planned
+batch without extracting climate values or generating EPWs. Cannot be
+combined with \code{background = TRUE}.}
 
 \item{climate}{A complete future-climate specification from \code{\link[=shift_cmip6]{shift_cmip6()}}.}
 
-\item{control}{Workflow controls from \code{\link[=shift_control]{shift_control()}}.}
+\item{control}{Workflow controls from \code{\link[=shift_control]{shift_control()}}. Use
+\code{shift_control(dry_run = TRUE)} or \code{shift_control(background = TRUE)} to
+control execution mode.}
 
-\item{dry_run}{If \code{TRUE}, discover eligible datasets and return a planned
-batch without extracting climate values or generating EPWs.}
-
-\item{methods}{One or more unambiguous method keys from
-\code{\link[=weather_transforms]{weather_transforms()}}. This high-level form creates a \code{ShiftBatch} across
-every selected method and model.}
-
-\item{calibration}{Alias for \code{observed_reference} in high-level multi-method
-workflows. It is routed only to methods that accept observational input.}
-
-\item{plan_id}{Store extraction plan IDs for manually selected reference
-climate data.}
-
-\item{role}{Semantic role of the plan-backed climate. Use
-\code{"observed_reference"} only for an observational extraction plan.}
-
-\item{years}{Reference years used by \code{\link[=historical_reference]{historical_reference()}}.}
+\item{years}{Reference years used by \code{\link[=shift_reference]{shift_reference()}} when \code{plan_id} is
+\code{NULL}.}
 
 \item{period}{Reference period name used when constructing periods from
 \code{years}.}
+
+\item{plan_id}{Store extraction plan IDs for manually selected reference
+climate data in \code{\link[=shift_reference]{shift_reference()}}.}
+
+\item{role}{Semantic role of the reference climate. Use \code{"observed_reference"}
+only for an observational plan-backed reference.}
 }
 \value{
-A shift stage object.
+A shift stage or specification object.
 }
 \description{
-\verb{shift_*()} functions provide a stage-oriented workflow facade over
-\link{EsgQuery}, \link{EsgStore}, \link{Downloader}, and \link{EpwMorpher}. Each step returns a
-small S7 stage object that can be printed, inspected, saved, and passed to the
-next step without manually passing manifest IDs.
-Method/model batches can be reopened with \code{\link[=shift_batch_get]{shift_batch_get()}} and inspected
-with the same status, case, output, diagnostic, and explanation functions.
+\verb{shift_*()} functions provide a stage-oriented workflow facade over the
+package's query, store, download, and morphing infrastructure. Each step
+returns a small S7 stage object that can be printed, inspected, saved, and
+passed to the next step without manually passing manifest IDs.
+Saved runs and method/model batches can be reopened with \code{\link[=shift_get]{shift_get()}} and
+inspected with \code{\link[=shift_status]{shift_status()}}, \code{\link[=shift_summary]{shift_summary()}}, \code{\link[=shift_outputs]{shift_outputs()}},
+\code{\link[=shift_data]{shift_data()}}, and \code{\link[=shift_inspect]{shift_inspect()}}.
 \code{\link[=shift_watch]{shift_watch()}} follows all active children; \code{\link[=shift_resume]{shift_resume()}} starts saved
 child plans or resumes interrupted runs independently.
 }

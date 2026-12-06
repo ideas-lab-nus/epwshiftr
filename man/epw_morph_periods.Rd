@@ -15,3 +15,4 @@ A data.table with columns \code{period} and \code{year}.
 \description{
 EPW morphing periods
 }
+\keyword{internal}

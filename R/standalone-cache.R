@@ -759,7 +759,6 @@ DiskCache <- R6::R6Class(
 )
 # }}}
 
-#' @noRd
 # as.character.DiskCache {{{
 as.character.DiskCache <- function(x, ...) {
     x$info()$dir

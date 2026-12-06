@@ -32,7 +32,7 @@ dl <- Downloader$new(dest = "~/data")
 dl <- Downloader$new(
     dest = "~/data",
     temp = "~/data/.tmp",
-    n_workers = 8
+    workers = 8
 )
 }
 
@@ -124,6 +124,7 @@ valid <- downloader$verify_checksum("data.nc", "abc123", "sha256")
 \author{
 Hongyuan Jia
 }
+\keyword{internal}
 \section{Active bindings}{
   \if{html}{\out{<div class="r6-active-bindings">}}
   \describe{
@@ -143,7 +144,7 @@ Hongyuan Jia
 
     \item{\code{resource_policy}}{Local resource and scheduling policy.}
 
-    \item{\code{n_workers}}{Number of parallel workers}
+    \item{\code{workers}}{Number of parallel workers}
 
     \item{\code{manifest}}{Persistent download manifest path, or \code{NULL}.}
 
@@ -212,7 +213,7 @@ manifest's \code{download_config} table.}
   connect_timeout = NULL,
   useragent = NULL,
   cleanup = TRUE,
-  n_workers = 4L,
+  workers = 4L,
   node_policy = NULL,
   transfer_policy = NULL,
   resource_policy = NULL,
@@ -242,7 +243,7 @@ to libcurl. Default: \code{NULL}.}
 Default: \code{NULL}.}
       \item{\code{cleanup}}{A logical value specifying whether to automatically clean up failed temporary
 files. Default: \code{TRUE}.}
-      \item{\code{n_workers}}{A non-negative integer specifying the number of parallel workers
+      \item{\code{workers}}{A non-negative integer specifying the number of parallel workers
 for async downloads. If \code{0}, async downloads will fallback to synchronous mode.
 Default: \code{4L}.}
       \item{\code{node_policy}}{A list controlling historical data-node cooldown
@@ -275,7 +276,7 @@ dl <- Downloader$new(dest = "~/data")
 dl <- Downloader$new(
     dest = "~/data",
     temp = "~/data/.tmp",
-    n_workers = 8
+    workers = 8
 )
 }
     \if{html}{\out{</div>}}
