@@ -149,6 +149,7 @@ child plans or resumes interrupted runs independently.</p>
 <span>  fallback <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"error"</span><span class="op">)</span>,</span>
 <span>  overwrite <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  resume <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  store <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  ui <span class="op">=</span> <span class="fu">shift_ui</span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span></span>
@@ -250,6 +251,8 @@ child plans or resumes interrupted runs independently.</p>
 <span>  epw <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  metadata <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
+<span></span>
+<span><span class="fu">shift_sites</span><span class="op">(</span>x <span class="op">=</span> <span class="cn">NULL</span>, <span class="va">...</span>, timezone_resolver <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"strict"</span>, <span class="st">"lutz"</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_cmip6</span><span class="op">(</span></span>
 <span>  model <span class="op">=</span> <span class="fl">3L</span>,</span>
@@ -377,10 +380,11 @@ morphing results, or EPW outputs.</p></dd>
 
 
 <dt id="arg-sites">sites<a class="anchor" aria-label="anchor" href="#arg-sites"></a></dt>
-<dd><p>A <code>shift_site()</code> object or, in <code>shift_epw_future()</code>, a non-empty
-list of them, each with a baseline EPW. The constructor derives omitted
-coordinates and labels from the EPW header. Time zone and elevation remain
-those of the baseline. <code>shift_epw_future()</code> always returns a <code>ShiftBatch</code>,
+<dd><p>A <code>shift_site()</code> object, a <code>shift_sites()</code> collection, or in
+<code>shift_epw_future()</code> a non-empty list of <code>shift_site()</code> objects, each with
+a baseline EPW. The constructor derives omitted coordinates, labels, and
+location metadata from the EPW header. Time zone and elevation remain those
+of the baseline. <code>shift_epw_future()</code> always returns a <code>ShiftBatch</code>,
 ordered by site ID, with separate output and store directories per
 location, method, and model. Candidate discovery and bounded native reads
 are shared; each child owns its persisted outputs. Use declarative
@@ -621,6 +625,15 @@ inheriting from <code>"Epw"</code> in site and task APIs.</p></dd>
 
 <dt id="arg-metadata">metadata<a class="anchor" aria-label="anchor" href="#arg-metadata"></a></dt>
 <dd><p>Optional site metadata.</p></dd>
+
+
+<dt id="arg-timezone-resolver">timezone_resolver<a class="anchor" aria-label="anchor" href="#arg-timezone-resolver"></a></dt>
+<dd><p>Administrative timezone resolution policy for
+<code>shift_sites()</code>: <code>"strict"</code> (default) keeps only explicit or EPW-inherited
+timezones and never fabricates missing values; <code>"lutz"</code> resolves missing
+timezones for coordinate-only sites via optional <code><a href="http://andyteucher.ca/lutz/reference/tz_lookup_coords.html" class="external-link">lutz::tz_lookup_coords()</a></code>
+and records the standard (non-DST) UTC offset, <code>iana_timezone</code>, and
+<code>timezone_source = "lutz"</code> in each site's metadata.</p></dd>
 
 
 <dt id="arg-grid">grid<a class="anchor" aria-label="anchor" href="#arg-grid"></a></dt>

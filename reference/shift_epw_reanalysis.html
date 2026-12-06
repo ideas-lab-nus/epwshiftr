@@ -120,9 +120,11 @@ must both satisfy physical constraints; no saturation clipping is performed.</p>
 <span>  data <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  leap_day <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"drop"</span>, <span class="st">"keep"</span><span class="op">)</span>,</span>
 <span>  start_day <span class="op">=</span> <span class="st">"calendar"</span>,</span>
-<span>  precipitation <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"missing"</span>, <span class="st">"total_water_equivalent"</span><span class="op">)</span>,</span>
+<span>  precipitation <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"total_water_equivalent"</span>, <span class="st">"missing"</span><span class="op">)</span>,</span>
 <span>  resume <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  extraction_method <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"nearest"</span>, <span class="st">"idw"</span>, <span class="st">"bilinear"</span>, <span class="st">"mean"</span><span class="op">)</span></span>
+<span>  extraction_method <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"nearest"</span>, <span class="st">"idw"</span>, <span class="st">"bilinear"</span>, <span class="st">"mean"</span><span class="op">)</span>,</span>
+<span>  store <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  elevation_source <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"era5_geopotential"</span>, <span class="st">"explicit"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -136,9 +138,14 @@ Leave <code>variables</code> and <code>frequency</code> unset. Its years select 
 
 
 <dt id="arg-sites">sites<a class="anchor" aria-label="anchor" href="#arg-sites"></a></dt>
-<dd><p>One <code><a href="shift_api.html">shift_site()</a></code> or a list of sites. Each site's <code>metadata</code>
-must provide <code>timezone</code> (standard UTC offset in hours) and <code>elevation</code>
-(metres). Optional <code>state</code> and <code>country</code> appear in the EPW header.</p></dd>
+<dd><p>One <code><a href="shift_api.html">shift_site()</a></code>, a list of sites, or a <code>ShiftSites</code>
+collection. Each site's <code>metadata</code> (or attached EPW header) must provide
+<code>timezone</code> (standard UTC offset in hours). <code>elevation</code> (metres) is used
+when supplied (<code>elevation_source = "explicit"</code>); when omitted during
+remote/store acquisition, static ERA5 <code>geopotential</code> (<code>z / 9.80665</code>) is
+cached once per grid cell and recorded with
+<code>elevation_source = "era5_geopotential"</code>. Optional <code>state</code> and <code>country</code>
+appear in the EPW header.</p></dd>
 
 
 <dt id="arg-dir">dir<a class="anchor" aria-label="anchor" href="#arg-dir"></a></dt>
@@ -155,8 +162,10 @@ A bundle contains <code>data</code> (a data.frame), <code>units</code> (a named 
 <code>clt</code>, and <code>pr</code>. NetCDF input must already use the hourly ERA5
 single-level validity-time convention; forecast-step/ensemble dimensions
 must be resolved before calling. No implicit accumulation reset is inferred.
-With <code>NULL</code>, the existing CDS transport retrieves small monthly requests;
-this is not a bulk-download accelerator.</p></dd>
+With <code>NULL</code>, <code>extraction_method = "nearest"</code> with <code>access = "auto"</code> or
+<code>"arco"</code> uses the ARCO time-series path persisted into <code>store</code>; gridded
+spatial interpolation (<code>"idw"</code>, <code>"bilinear"</code>, <code>"mean"</code>) or explicit
+<code>access = "cds"</code> uses gridded CDS.</p></dd>
 
 
 <dt id="arg-leap-day">leap_day<a class="anchor" aria-label="anchor" href="#arg-leap-day"></a></dt>
@@ -170,10 +179,10 @@ supply an English weekday, e.g. <code>"Monday"</code>, for a fixed simulation sc
 
 
 <dt id="arg-precipitation">precipitation<a class="anchor" aria-label="anchor" href="#arg-precipitation"></a></dt>
-<dd><p>Default <code>"missing"</code> leaves EPW liquid precipitation
-missing because ERA5 total precipitation does not resolve its phase.
-<code>"total_water_equivalent"</code> explicitly writes that total into the liquid
-precipitation field, with a provenance warning.</p></dd>
+<dd><p>Default <code>"total_water_equivalent"</code> writes ERA5 total
+precipitation into EPW liquid precipitation depth (with provenance noting
+unresolved precipitation phase). <code>"missing"</code> leaves EPW liquid
+precipitation missing.</p></dd>
 
 
 <dt id="arg-resume">resume<a class="anchor" aria-label="anchor" href="#arg-resume"></a></dt>
@@ -182,19 +191,28 @@ options and all output hashes match.</p></dd>
 
 
 <dt id="arg-extraction-method">extraction_method<a class="anchor" aria-label="anchor" href="#arg-extraction-method"></a></dt>
-<dd><p>Spatial method for local NetCDF input. Default
-<code>"nearest"</code> preserves coordinate-wise nearest selection. <code>"idw"</code> uses
-inverse squared spatial distance to the four nearest available points;
-<code>"bilinear"</code> interpolates the enclosing cell; <code>"mean"</code> averages its four
-corners. These three methods require an enclosing 0.25-degree ERA5 cell
-and local NetCDF paths for every site. They reject scalar point files,
-pre-extracted bundles and automatic downloads. Source domain coverage
-determines the available IDW neighbours; retain adequate surrounding data.
-Native fields share source coordinates and weights, including zero-weight
-points; a missing selected value is not silently omitted or reweighted.
-Wind and humidity are derived after extraction. Receipts record the method,
-points, distances and weights; interpolated <code>grid</code> denotes the target,
-with actual source points in <code>provenance$spatial$sources</code>.</p></dd>
+<dd><p>Spatial extraction method. Default
+<code>"nearest"</code> preserves coordinate-wise nearest selection and unlocks the
+fast ARCO time-series route. <code>"idw"</code>, <code>"bilinear"</code>, and <code>"mean"</code> require an
+enclosing 0.25-degree ERA5 cell (local NetCDF paths or gridded CDS; never
+pre-extracted bundles or ARCO point time series).</p></dd>
+
+
+<dt id="arg-store">store<a class="anchor" aria-label="anchor" href="#arg-store"></a></dt>
+<dd><p>Optional <code><a href="EsgStore.html">esg_store()</a></code> or directory path for the unified
+incrementally extensible ERA5 store. Defaults to <code>&lt;dir&gt;/reanalysis-store</code>
+so isolated runs remain self-contained, while passing a shared store reuses
+ERA5 downloads across <code><a href="shift_api.html">shift_extract()</a></code>, <code>shift_epw_reanalysis()</code>, and
+<code><a href="shift_api.html">shift_epw_future()</a></code> with zero duplicate downloads.</p></dd>
+
+
+<dt id="arg-elevation-source">elevation_source<a class="anchor" aria-label="anchor" href="#arg-elevation-source"></a></dt>
+<dd><p>Policy for resolving site elevation when omitted from
+<code>site@metadata</code> and any attached EPW header. Default <code>"era5_geopotential"</code>
+falls back to static ERA5 <code>geopotential</code> (<code>z / 9.80665</code>) cached per grid
+cell in <code>store</code>; <code>"explicit"</code> strictly requires explicit or EPW-derived
+elevation without consulting ERA5 geopotential. The resolved source is
+recorded in <code>receipt$provenance$elevation_source</code>.</p></dd>
 
 </dl></div>
     <div id="value">

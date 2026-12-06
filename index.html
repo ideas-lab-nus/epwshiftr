@@ -126,11 +126,13 @@
 <li>
 <strong>Discover climate data</strong> from ESGF for the variables, models and periods your method needs.</li>
 <li>
-<strong>Extract site data</strong> through OPeNDAP where available, without downloading whole climate files.</li>
+<strong>Extract site data</strong> through OPeNDAP where available, without downloading whole climate files, or cache multi-city hourly ERA5 data once in a shared incremental store with ARCO fast-path access.</li>
+<li>
+<strong>Build reference and TMY EPWs</strong> from ERA5 reanalysis (<code><a href="reference/shift_epw_reanalysis.html">shift_epw_reanalysis()</a></code>) and aggregate multi-year EPWs into ISO 15927-4 TMY or Sandia TMY3 files (<code><a href="reference/shift_epw_aggregate.html">shift_epw_aggregate()</a></code>).</li>
 <li>
 <strong>Choose weather-generation methods</strong> at monthly, daily and hourly scales.</li>
 <li>
-<strong>Run batches</strong> across locations, models, scenarios and methods.</li>
+<strong>Run batches</strong> across locations (<code><a href="reference/shift_api.html">shift_sites()</a></code>), models, scenarios and methods.</li>
 <li>
 <strong>Reuse and inspect work</strong> with local caches, resumable workflows and source tracking, through R or the CLI.</li>
 </ul>
@@ -222,6 +224,10 @@
 <tr>
 <td>Plan, run, inspect, or resume a workflow</td>
 <td><a href="https://ideas-lab-nus.github.io/epwshiftr/articles/future-epw-workflow.html">Future EPW workflow</a></td>
+</tr>
+<tr>
+<td>Build ERA5 reference and TMY/TMY3 EPW files</td>
+<td><a href="https://ideas-lab-nus.github.io/epwshiftr/articles/era5-reference-epw.html">ERA5 reference EPWs</a></td>
 </tr>
 <tr>
 <td>Acquire native four-corner climate values and resume</td>

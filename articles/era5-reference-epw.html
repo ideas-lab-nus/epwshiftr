@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.12.1/css/v4-shims.min.css" integrity="sha256-wZjR52fzng1pJHwx4aV2AO3yyTOXrcDW7jBpJtTwVxw=" crossorigin="anonymous">
 <!-- clipboard.js --><script src="https://cdnjs.cloudflare.com/ajax/libs/clipboard.js/2.0.6/clipboard.min.js" integrity="sha256-inc5kl9MA1hkeYUt+EC3BhlIgyp/2jDIyBLS6k3UxPI=" crossorigin="anonymous"></script><!-- headroom.js --><script src="https://cdnjs.cloudflare.com/ajax/libs/headroom/0.11.0/headroom.min.js" integrity="sha256-AsUX4SJE1+yuDu5+mAVzJbuYNPHj/WroHuZ8Ir/CkE0=" crossorigin="anonymous"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/headroom/0.11.0/jQuery.headroom.min.js" integrity="sha256-ZX/yNShbjqsohH1k95liqY9Gd8uOiE1S4vZc+9KQ1K4=" crossorigin="anonymous"></script><!-- pkgdown --><link href="../pkgdown.css" rel="stylesheet">
 <script src="../pkgdown.js"></script><meta property="og:title" content="Create ERA5 Reference EPW Files">
-<meta property="og:description" content="Convert hourly ERA5 data into annual reference weather files with explicit input requirements, conversion assumptions, and source records.">
+<meta property="og:description" content="Acquire and cache multi-city hourly ERA5 data in a shared store, convert it into annual reference EPW files, and aggregate multi-year series into TMY or TMY3 weather files.">
 <meta property="og:image" content="https://ideas-lab-nus.github.io/epwshiftr/logo.svg">
 <!-- mathjax --><script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/MathJax.js" integrity="sha256-nvJJv9wWKEm88qvoQl9ekL2J+k/RWIsaSScxxlsrv8k=" crossorigin="anonymous"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/config/TeX-AMS-MML_HTMLorMML.js" integrity="sha256-84DKXVJXs0/F8OTMzX4UR909+jtl4G7SPypPavF+GfA=" crossorigin="anonymous"></script><!--[if lt IE 9]>
 <script src="https://oss.maxcdn.com/html5shiv/3.7.3/html5shiv.min.js"></script>
@@ -135,16 +135,167 @@ Jia</h4>
 -->
 <p><code><a href="../reference/shift_epw_reanalysis.html">shift_epw_reanalysis()</a></code> converts hourly ERA5 single-level
 data into annual EPW files. It accepts multiple sites and years and does
-not require a baseline EPW. Use already downloaded input when available;
-the optional CDS path submits bounded monthly requests and is not a
-bulk-download accelerator.</p>
-<p>The example below uses local NetCDF files that you supply. Replace
-the file paths and site metadata before running it; it is not executed
-when building this article.</p>
+not require a baseline EPW. Together with <code><a href="../reference/shift_api.html">shift_sites()</a></code>,
+<code>shift_extract(shift_era5(...))</code>, and
+<code><a href="../reference/shift_epw_aggregate.html">shift_epw_aggregate()</a></code>, you can build an end-to-end
+multi-city reference weather pipeline backed by a shared incremental
+store.</p>
+<p>The examples below illustrate both shared-store acquisition and local
+NetCDF conversion; they are not executed when building this article.</p>
+<div class="section level2">
+<h2 id="define-multiple-sites-with-shift_sites">Define multiple sites with <code>shift_sites()</code><a class="anchor" aria-label="anchor" href="#define-multiple-sites-with-shift_sites"></a>
+</h2>
+<p>Use <code><a href="../reference/shift_api.html">shift_site()</a></code> for a single location or
+<code><a href="../reference/shift_api.html">shift_sites()</a></code> to construct a validated multi-city
+<code>ShiftSites</code> collection from a
+<code>data.frame</code>/<code>data.table</code>, a character vector of
+local EPW paths, a list of <code><a href="../reference/shift_api.html">shift_site()</a></code> objects, or
+individual site arguments.</p>
+<p>When a local EPW is supplied, <code><a href="../reference/shift_api.html">shift_site()</a></code> automatically
+inherits <code>timezone</code>, <code>elevation</code>,
+<code>state</code>, <code>country</code>, and <code>wmo_number</code>
+from the EPW <code>LOCATION</code> header while preserving any explicit
+overrides passed in <code>metadata = list(...)</code>. For
+coordinate-only tables without an explicit <code>timezone</code> column,
+set <code>timezone_resolver = "lutz"</code> to look up each site’s
+standard (non-DST) UTC offset from administrative timezone boundaries
+via the optional <code>lutz</code> package (recording
+<code>iana_timezone</code> and <code>timezone_source = "lutz"</code>).
+The default <code>timezone_resolver = "strict"</code> never approximates
+timezone from longitude.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://ideas-lab-nus.github.io/epwshiftr/">epwshiftr</a></span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">site</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_site</a></span><span class="op">(</span></span>
+<span><span class="va">cities</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
+<span>    id <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"Guangzhou"</span>, <span class="st">"Singapore"</span><span class="op">)</span>,</span>
+<span>    lon <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">113.3333</span>, <span class="fl">103.9833</span><span class="op">)</span>,</span>
+<span>    lat <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">23.16667</span>, <span class="fl">1.3667</span><span class="op">)</span>,</span>
+<span>    timezone <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">8</span>, <span class="fl">8</span><span class="op">)</span>,</span>
+<span>    elevation <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">41</span>, <span class="fl">16</span><span class="op">)</span>,</span>
+<span>    country <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"China"</span>, <span class="st">"Singapore"</span><span class="op">)</span></span>
+<span><span class="op">)</span></span>
+<span><span class="va">sites</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_sites</a></span><span class="op">(</span><span class="va">cities</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># Or build directly from existing EPWs (inheriting coordinates and metadata):</span></span>
+<span><span class="co"># sites &lt;- shift_sites(c("Guangzhou.epw", "Singapore.epw"))</span></span>
+<span><span class="co"># Or resolve standard UTC offsets from coordinates with the optional lutz package:</span></span>
+<span><span class="co"># sites &lt;- shift_sites(cities[, c("id", "lon", "lat")], timezone_resolver = "lutz")</span></span></code></pre></div>
+</div>
+<div class="section level2">
+<h2 id="shared-incremental-era5-store-and-shift_extract">Shared incremental ERA5 store and <code>shift_extract()</code><a class="anchor" aria-label="anchor" href="#shared-incremental-era5-store-and-shift_extract"></a>
+</h2>
+<p>Passing a <code>store</code> directory (or <code><a href="../reference/EsgStore.html">esg_store()</a></code>
+object) lets <code><a href="../reference/shift_api.html">shift_extract()</a></code>,
+<code><a href="../reference/shift_epw_reanalysis.html">shift_epw_reanalysis()</a></code>, and
+<code>shift_epw_future(..., calibration = shift_era5(...))</code> share
+one incremental ERA5 cache under <code>&lt;store&gt;/reanalysis/</code>
+(DuckDB metadata in <code>reanalysis.duckdb</code>, content-addressed
+raw NetCDF assets, and normalized hourly UTC Parquet partitions). Only
+missing site/variable/year slices are downloaded, so later stages reuse
+already acquired series with zero duplicate downloads.</p>
+<p>For <code>extraction_method = "nearest"</code> with
+<code>access = "auto"</code> (default) or <code>"arco"</code>, remote
+acquisition uses the fast ERA5 ARCO time-series route. Spatial
+interpolation (<code>"idw"</code>, <code>"bilinear"</code>,
+<code>"mean"</code>) or explicit <code>access = "cds"</code> uses
+gridded CDS requests or local NetCDF files.</p>
+<div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Stage 1: acquire and cache multi-city hourly ERA5 data once</span></span>
+<span><span class="va">era5_climate</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_extract</a></span><span class="op">(</span></span>
+<span>    <span class="fu"><a href="../reference/shift_era5.html">shift_era5</a></span><span class="op">(</span><span class="fl">2005</span><span class="op">:</span><span class="fl">2024</span><span class="op">)</span>,</span>
+<span>    sites <span class="op">=</span> <span class="va">sites</span>,</span>
+<span>    store <span class="op">=</span> <span class="st">"store"</span></span>
+<span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/shift_api.html">shift_status</a></span><span class="op">(</span><span class="va">era5_climate</span><span class="op">)</span></span>
+<span><span class="va">hourly</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_data</a></span><span class="op">(</span><span class="va">era5_climate</span>, variables <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"tas"</span>, <span class="st">"rsds"</span><span class="op">)</span>, n <span class="op">=</span> <span class="fl">24</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># Stage 2: generate annual reference EPWs reusing the shared store (0 extra downloads)</span></span>
+<span><span class="va">annual</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_epw_reanalysis.html">shift_epw_reanalysis</a></span><span class="op">(</span></span>
+<span>    <span class="fu"><a href="../reference/shift_era5.html">shift_era5</a></span><span class="op">(</span><span class="fl">2005</span><span class="op">:</span><span class="fl">2024</span><span class="op">)</span>,</span>
+<span>    sites <span class="op">=</span> <span class="va">sites</span>,</span>
+<span>    dir <span class="op">=</span> <span class="st">"reference-weather"</span>,</span>
+<span>    store <span class="op">=</span> <span class="st">"store"</span>,</span>
+<span>    leap_day <span class="op">=</span> <span class="st">"drop"</span>,</span>
+<span>    start_day <span class="op">=</span> <span class="st">"Monday"</span></span>
+<span><span class="op">)</span></span>
+<span><span class="va">annual</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"site"</span>, <span class="st">"year"</span>, <span class="st">"status"</span>, <span class="st">"reused"</span>, <span class="st">"epw"</span>, <span class="st">"error"</span><span class="op">)</span><span class="op">]</span></span></code></pre></div>
+<p>When <code>store</code> is omitted in
+<code><a href="../reference/shift_epw_reanalysis.html">shift_epw_reanalysis()</a></code>, an isolated store is created at
+<code>&lt;dir&gt;/reanalysis-store</code>.</p>
+<p>Each site must provide its fixed standard UTC offset
+(<code>timezone</code>) explicitly, through an attached EPW header, or
+via <code>shift_sites(..., timezone_resolver = "lutz")</code>. When
+<code>elevation</code> is supplied, it is recorded with
+<code>elevation_source = "explicit"</code>. When <code>elevation</code>
+is omitted during remote/store acquisition,
+<code><a href="../reference/shift_epw_reanalysis.html">shift_epw_reanalysis()</a></code> automatically falls back to static
+ERA5 <code>geopotential</code> (<code>z / 9.80665</code>), caches it
+once per grid cell in the store, and records
+<code>elevation_source = "era5_geopotential"</code> in each receipt.
+Weather values are never lapse-rate adjusted for the difference between
+grid and site elevation.</p>
+</div>
+<div class="section level2">
+<h2 id="aggregate-multi-year-epws-into-tmy-tmy3-files">Aggregate multi-year EPWs into TMY / TMY3 files<a class="anchor" aria-label="anchor" href="#aggregate-multi-year-epws-into-tmy-tmy3-files"></a>
+</h2>
+<p><code><a href="../reference/shift_epw_aggregate.html">shift_epw_aggregate()</a></code> synthesizes a single 8760-hour
+Typical Meteorological Year (TMY) EPW per site from multiple annual EPW
+files—accepting the table returned by
+<code><a href="../reference/shift_epw_reanalysis.html">shift_epw_reanalysis()</a></code>, a
+<code>ShiftOutputs</code>/<code>ShiftBatch</code>/<code>ShiftRun</code>
+object, a character vector of local <code>.epw</code> paths, or a named
+list of path vectors.</p>
+<p>Two standard selection methods are configured through
+<code><a href="../reference/epw_aggregate.html">epw_aggregate()</a></code>:</p>
+<ul>
+<li>
+<code>epw_aggregate("tmy")</code> (default): ISO 15927-4
+Finkelstein-Schafer ranking using equally weighted daily mean dry-bulb
+temperature, daily mean relative humidity, and daily total global
+horizontal radiation, breaking ties among the top 3 candidates by
+monthly mean wind speed deviation.</li>
+<li>
+<code>epw_aggregate("tmy3")</code>: Sandia / Wilcox &amp; Marion
+(2008) 10-index Finkelstein-Schafer ranking with dry-bulb and GHI
+persistence screening among the top 5 candidates (reweighting
+automatically with a diagnostic if DNI is entirely missing).</li>
+</ul>
+<p>Both methods accept custom named <code>weights</code>, normalize
+leap-year inputs from 8784 to 8760 hours, apply smooth cosine blending
+across every month boundary including December 31 to January 1
+(<code>boundary_smoothing_hours = 6L</code> by default; set to
+<code>0L</code> to disable), enforce ASHRAE psychrometric closure,
+recalculate EPW headers (<code>GROUND TEMPERATURES</code>,
+<code>TYPICAL/EXTREME PERIODS</code>, and <code>COMMENTS 2</code>), and
+persist content-addressed
+<code>&lt;site&gt;-&lt;method&gt;.receipt.json</code> files for verified
+<code>resume = TRUE</code> reuse.</p>
+<div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">tmy</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_epw_aggregate.html">shift_epw_aggregate</a></span><span class="op">(</span></span>
+<span>    <span class="va">annual</span>,</span>
+<span>    method <span class="op">=</span> <span class="fu"><a href="../reference/epw_aggregate.html">epw_aggregate</a></span><span class="op">(</span><span class="st">"tmy"</span><span class="op">)</span>,</span>
+<span>    dir <span class="op">=</span> <span class="st">"reference-tmy"</span></span>
+<span><span class="op">)</span></span>
+<span><span class="va">tmy</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"site"</span>, <span class="st">"method"</span>, <span class="st">"n_years"</span>, <span class="st">"status"</span>, <span class="st">"reused"</span>, <span class="st">"epw"</span><span class="op">)</span><span class="op">]</span></span>
+<span></span>
+<span><span class="co"># Or synthesize Sandia TMY3 files with custom smoothing:</span></span>
+<span><span class="va">tmy3</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_epw_aggregate.html">shift_epw_aggregate</a></span><span class="op">(</span></span>
+<span>    <span class="va">annual</span>,</span>
+<span>    method <span class="op">=</span> <span class="fu"><a href="../reference/epw_aggregate.html">epw_aggregate</a></span><span class="op">(</span><span class="st">"tmy3"</span>, boundary_smoothing_hours <span class="op">=</span> <span class="fl">6L</span><span class="op">)</span>,</span>
+<span>    dir <span class="op">=</span> <span class="st">"reference-tmy3"</span></span>
+<span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># Pass synthesized TMY EPWs straight into future-weather morphing:</span></span>
+<span><span class="va">baseline_sites</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_sites</a></span><span class="op">(</span><span class="va">tmy</span><span class="op">$</span><span class="va">epw</span><span class="op">)</span></span></code></pre></div>
+</div>
+<div class="section level2">
+<h2 id="using-local-netcdf-files-or-data-bundles">Using local NetCDF files or data bundles<a class="anchor" aria-label="anchor" href="#using-local-netcdf-files-or-data-bundles"></a>
+</h2>
+<p>Use already downloaded input when available; supplying
+<code>data</code> never contacts CDS or ARCO. Replace the file paths and
+site metadata below before running.</p>
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">site</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_site</a></span><span class="op">(</span></span>
 <span>    <span class="st">"Guangzhou"</span>, lon <span class="op">=</span> <span class="fl">113.3333</span>, lat <span class="op">=</span> <span class="fl">23.16667</span>,</span>
 <span>    metadata <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>timezone <span class="op">=</span> <span class="fl">8</span>, elevation <span class="op">=</span> <span class="fl">41</span>, country <span class="op">=</span> <span class="st">"China"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
@@ -157,16 +308,14 @@ when building this article.</p>
 <span>    start_day <span class="op">=</span> <span class="st">"Monday"</span></span>
 <span><span class="op">)</span></span>
 <span><span class="va">result</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"site"</span>, <span class="st">"year"</span>, <span class="st">"status"</span>, <span class="st">"reused"</span>, <span class="st">"epw"</span>, <span class="st">"error"</span><span class="op">)</span><span class="op">]</span></span></code></pre></div>
-<p>The coordinates, standard UTC offset and elevation must come from the
-study’s site metadata. The selected source grid is recorded separately.
-Values are not adjusted for the difference between grid and site
-elevation.</p>
-<p>For a batch, pass a list of <code><a href="../reference/shift_api.html">shift_site()</a></code> objects.
-<code>data</code> may be a named list, keyed by site ID, with a file
-vector or data bundle for each site. A common file vector can also
-contain a larger rectilinear domain: only the nearest point of each
-variable is read into memory. Temporal, member or forecast dimensions
-must not be silently combined.</p>
+<p>For a batch, pass a <code><a href="../reference/shift_api.html">shift_sites()</a></code> collection or a list
+of <code><a href="../reference/shift_api.html">shift_site()</a></code> objects. <code>data</code> may be a named
+list, keyed by site ID, with a file vector or data bundle for each site.
+A common file vector can also contain a larger rectilinear domain: only
+the nearest point (or enclosing 4-corner neighborhood for
+<code>"idw"</code>, <code>"bilinear"</code>, or <code>"mean"</code>) of
+each variable is read into memory. Temporal, member or forecast
+dimensions must not be silently combined.</p>
 <p>A data bundle contains:</p>
 <ul>
 <li>
@@ -192,12 +341,18 @@ the caller’s data.</li>
 alternatively use hourly mean W/m2 or hourly Wh/m2. Cloud percent and
 preceding-hour precipitation depth in mm are accepted. Precipitation
 rates must be converted explicitly before constructing a bundle.</p>
+</div>
+<div class="section level2">
+<h2 id="conversion-conventions-moisture-and-precipitation">Conversion conventions, moisture, and precipitation<a class="anchor" aria-label="anchor" href="#conversion-conventions-moisture-and-precipitation"></a>
+</h2>
 <p>The UTC validity time becomes the local <strong>hour ending</strong>
 at that time. Instantaneous variables remain at that endpoint.
 Accumulated radiation and precipitation cover its preceding hour. Supply
 boundary hours around the local year; the converter checks the full year
-before applying the leap-day policy. No daylight saving time or
-fractional-offset interpolation is inferred.</p>
+before applying the leap-day policy. No daylight saving time is
+inferred; fractional fixed standard UTC offsets use explicit
+interval-overlap and endpoint interpolation recorded in
+<code>time-alignment.csv</code>.</p>
 <p>FDIR is direct horizontal radiation. Diffuse horizontal radiation is
 <code>rsds - fdir</code>. DNI uses the shared hourly solar projection,
 including partially sunlit hours. The converter rejects negative energy,
@@ -222,12 +377,20 @@ the EPW. Do not convert the EPW RH to an ice-based value and clip it to
 the field limit: doing so changes the represented moisture content.</p>
 <p>Unsupported fields use explicit EPW missing codes. Design conditions,
 ground temperatures, holidays, snow information and typical/extreme
-periods are not invented. By default liquid precipitation remains
-missing because ERA5 total precipitation does not resolve phase. Setting
-<code>precipitation = "total_water_equivalent"</code> explicitly accepts
-that approximation. The original total precipitation is always retained
-in the diagnostics. Simulation models must supply appropriate ground and
-rain/snow assumptions.</p>
+periods are not invented in annual reanalysis files. By default
+<code>precipitation = "total_water_equivalent"</code> writes ERA5 total
+precipitation into EPW liquid precipitation depth (with provenance
+recording that ERA5 total precipitation does not resolve rain/snow
+phase), making generated ERA5 EPWs compatible out-of-the-box with
+default <code><a href="../reference/monthly_transform.html">monthly_transform()</a></code> workflows. Pass
+<code>precipitation = "missing"</code> to leave EPW liquid precipitation
+as missing; the original total precipitation is always retained in
+<code>diagnostics.csv</code>. Simulation models must supply appropriate
+ground and rain/snow assumptions.</p>
+</div>
+<div class="section level2">
+<h2 id="receipts-locks-and-resumable-runs">Receipts, locks, and resumable runs<a class="anchor" aria-label="anchor" href="#receipts-locks-and-resumable-runs"></a>
+</h2>
 <p>The result has one row for every requested site/year, including
 failures. Each conversion attempt retains its receipt and artifacts.
 Resume accepts only complete, hash-matching results; damaged outputs
@@ -242,18 +405,21 @@ blindly resubmitted.</p>
 the latest call. Output success means conversion and field readback
 passed; it does not mean that EnergyPlus or a particular building model
 has been validated.</p>
+</div>
 <div class="section level2">
 <h2 id="era5-reference-inputs-for-hourly-transformations">ERA5 reference inputs for hourly transformations<a class="anchor" aria-label="anchor" href="#era5-reference-inputs-for-hourly-transformations"></a>
 </h2>
 <p><code><a href="../reference/shift_era5.html">shift_era5()</a></code> also supports <code>rsdsdiff</code> for
 hourly transformation reference inputs. It derives diffuse horizontal
-radiation from matched SSRD and FDIR fields and requires the full CDS
-single-level product. Hour-ending radiation is aligned to interval
-starts before combining it with instantaneous fields; energy and
-hourly-mean flux representations use the same time convention.</p>
+radiation from matched SSRD and FDIR fields and is available through
+both single-level CDS and its ARCO-backed time-series service (reusing
+the same unified ERA5 store when configured). Hour-ending radiation is
+aligned to interval starts before combining it with instantaneous
+fields; energy and hourly-mean flux representations use the same time
+convention.</p>
 <p>For hourly kernel QDM, longwave correction is an explicit
 extension:</p>
-<div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">transform</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/monthly_transform.html">hourly_transform</a></span><span class="op">(</span></span>
 <span>    <span class="st">"kernel_qdm"</span>,</span>
 <span>    include_longwave <span class="op">=</span> <span class="cn">TRUE</span>,</span>
