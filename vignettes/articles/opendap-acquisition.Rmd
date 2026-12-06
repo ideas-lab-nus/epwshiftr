@@ -108,7 +108,8 @@ result <- files$fetch_subset(
 )
 result$directory_complete
 result$complete
-subset_status(dest, "nodes")
+store <- esg_store(dest, create = FALSE)
+store$subset_status("nodes")
 ```
 
 The package switches to another compatible Replica after a read failure and
@@ -187,8 +188,8 @@ After the acquisition writer closes, inspect checked physical coverage:
 
 
 ``` r
-coverage <- subset_status(dest, "coverage")
-timing <- subset_status(dest, "timing", source_key = unique(coverage$source_key))
+coverage <- store$subset_status("coverage")
+timing <- store$subset_status("timing", source_key = unique(coverage$source_key))
 ```
 
 `complete` requires every requested native time at all four original corners.
@@ -218,9 +219,9 @@ After an acquisition call returns, inspect its local results:
 
 
 ``` r
-subset_status(dest)
-subset_status(dest, "attempts")
-raw <- read_subset(dest, case_id = "example-case")
+store$subset_status()
+store$subset_status("attempts")
+raw <- store$read_subset(case_id = "example-case")
 head(raw$values)
 head(raw$neighborhoods)
 raw$gaps$directory
@@ -234,7 +235,7 @@ CF time information. `raw$neighborhoods` relates them to each location's corners
 and requested window; `raw$links` retains the case/request associations. Keep
 these together when comparing interpolation algorithms.
 
-`subset_status()` and `read_subset()` use local data only. Directory gaps,
+`store$subset_status()` and `store$read_subset()` use local data only. Directory gaps,
 unmatched requests, missing native coverage and invalid saved blocks remain
 explicit; the reader does not fill them through hidden network access.
 
@@ -244,6 +245,7 @@ Repeat the acquisition with the same requests and destination:
 
 
 ``` r
+store$close()
 resumed <- files$fetch_subset(
     requests,
     dest,
@@ -251,7 +253,8 @@ resumed <- files$fetch_subset(
     workers = 4L,
     network_id = "single-machine"
 )
-raw <- read_subset(dest, case_id = "example-case")
+store <- esg_store(dest, create = FALSE)
+raw <- store$read_subset(case_id = "example-case")
 raw$gaps$incomplete_requests
 ```
 
