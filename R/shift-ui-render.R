@@ -803,6 +803,52 @@ shift_print__print_run <- function(x, n = 10L, width = NULL, verbose = FALSE) {
 }
 # }}}
 
+# Print a ShiftSites collection with a bounded preview table.
+# shift_print__print_sites {{{
+shift_print__print_sites <- function(
+    x,
+    n = 10L,
+    width = NULL,
+    verbose = FALSE
+) {
+    tbl <- shift_inspect__sites_as_data_table(x)
+    n_sites <- nrow(tbl)
+    has_epw <- !is.na(tbl$epw) & nzchar(tbl$epw)
+    n_epw <- sum(has_epw)
+    n_tz <- sum(is.finite(tbl$timezone))
+    if (!isTRUE(verbose)) {
+        epw_disp <- rep(NA_character_, n_sites)
+        epw_disp[has_epw] <- basename(tbl$epw[has_epw])
+        data.table::set(tbl, j = "epw", value = epw_disp)
+    }
+    esg__print_header("EPW Sites")
+    esg__print_facts(list(
+        "Sites" = n_sites,
+        "With EPW" = sprintf("%d/%d", n_epw, n_sites),
+        "With timezone" = sprintf("%d/%d", n_tz, n_sites)
+    ))
+    shift_print__print_table(
+        tbl,
+        "Sites",
+        columns = c(
+            "id",
+            "label",
+            "lon",
+            "lat",
+            "timezone",
+            "elevation",
+            "epw"
+        ),
+        n = n,
+        total_rows = n_sites,
+        empty = "No sites.",
+        more_hint = "use `as.data.table()` or increase `n` to show all sites.",
+        hidden_hint = "Use `as.data.table()` for all columns."
+    )
+    invisible(x)
+}
+# }}}
+
 # Construct an S7 print method forwarding validated print options and width.
 # shift_print__method {{{
 shift_print__method <- function(printer, with_n = TRUE) {
@@ -937,6 +983,7 @@ S7::method(print, ShiftSite) <- shift_print__method(
     },
     with_n = FALSE
 )
+S7::method(print, ShiftSites) <- shift_print__method(shift_print__print_sites)
 S7::method(print, ShiftStage) <- shift_print__method(
     function(x, width = NULL, verbose = FALSE) {
         shift_print__print_stage_intro(

@@ -233,6 +233,123 @@ ShiftSite <- S7::new_class(
 )
 # }}}
 
+# ShiftSites {{{
+ShiftSites <- S7::new_class(
+    "ShiftSites",
+    parent = S7::S7_object,
+    properties = list(
+        sites = S7::new_property(S7::class_list, default = list())
+    ),
+    # validator {{{
+    validator = function(self) {
+        sites <- self@sites
+        if (!is.list(sites) || !length(sites)) {
+            return("`sites` must be a non-empty list of ShiftSite objects.")
+        }
+        if (
+            !all(vapply(
+                sites,
+                S7::S7_inherits,
+                logical(1L),
+                class = ShiftSite
+            ))
+        ) {
+            return("Every element of `sites` must be a ShiftSite object.")
+        }
+        ids <- vapply(sites, function(site) site@id, character(1L))
+        if (anyNA(ids) || any(!nzchar(trimws(ids)))) {
+            return(
+                "Every site ID must be a non-empty, non-whitespace string."
+            )
+        }
+        if (anyDuplicated(ids)) {
+            dups <- unique(ids[duplicated(ids)])
+            return(sprintf(
+                "Site IDs must be unique; duplicated: %s.",
+                paste(dups, collapse = ", ")
+            ))
+        }
+        NULL
+    }
+    # }}}
+)
+# }}}
+
+# S7::method(length, ShiftSites) {{{
+S7::method(length, ShiftSites) <- function(x) {
+    length(x@sites)
+}
+# }}}
+
+# S7::method(names, ShiftSites) {{{
+S7::method(names, ShiftSites) <- function(x) {
+    vapply(x@sites, function(site) site@id, character(1L))
+}
+# }}}
+
+# S7::method(`[`, ShiftSites) {{{
+S7::method(`[`, ShiftSites) <- function(x, i, ...) {
+    if (missing(i)) {
+        return(x)
+    }
+    sites <- x@sites
+    if (is.character(i)) {
+        ids <- vapply(sites, function(site) site@id, character(1L))
+        idx <- match(i, ids)
+        if (anyNA(idx)) {
+            unknown <- unique(i[collapse::whichNA(idx)])
+            cli::cli_abort("Unknown site ID(s): {.val {unknown}}.")
+        }
+        selected <- sites[idx]
+    } else if (is.numeric(i) || is.logical(i)) {
+        if (anyNA(i)) {
+            cli::cli_abort("Site subsetting indices cannot contain `NA`.")
+        }
+        selected <- sites[i]
+        if (any(vapply(selected, is.null, logical(1L)))) {
+            cli::cli_abort("Site subsetting index is out of bounds.")
+        }
+    } else {
+        cli::cli_abort(
+            "Site subsetting index must be numeric, logical, or character."
+        )
+    }
+    if (!length(selected)) {
+        cli::cli_abort(
+            "Subsetting a {.cls ShiftSites} object must select at least one site."
+        )
+    }
+    ShiftSites(sites = unname(selected))
+}
+# }}}
+
+# S7::method(`[[`, ShiftSites) {{{
+S7::method(`[[`, ShiftSites) <- function(x, i, ...) {
+    sites <- x@sites
+    if (is.character(i)) {
+        checkmate::assert_string(i, min.chars = 1L)
+        ids <- vapply(sites, function(site) site@id, character(1L))
+        idx <- match(i, ids)
+        if (is.na(idx)) {
+            cli::cli_abort("Unknown site ID: {.val {i}}.")
+        }
+        return(sites[[idx]])
+    }
+    if (is.numeric(i)) {
+        checkmate::assert_count(i, positive = TRUE)
+        if (i > length(sites)) {
+            cli::cli_abort(
+                "Site index {i} is out of bounds for {length(sites)} site(s)."
+            )
+        }
+        return(sites[[as.integer(i)]])
+    }
+    cli::cli_abort(
+        "Site index must be a positive integer or a single site ID."
+    )
+}
+# }}}
+
 # Validate a normalized scalar or fully named variable mapping without coercion.
 # Constructors handle list input; the same invariant also protects S7 mutation.
 # shift_stage__check_mapping {{{
