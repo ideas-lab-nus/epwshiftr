@@ -1728,6 +1728,9 @@ downloader__range_check_url <- function(
     if (grepl("^file://", url, ignore.case = TRUE)) {
         path <- sub("^file://", "", url, ignore.case = TRUE)
         path <- utils::URLdecode(path)
+        if (.Platform$OS.type == "windows") {
+            path <- sub("^/([A-Za-z]:/)", "\\1", path)
+        }
         exists <- file.exists(path)
         return(list(
             range_supported = exists,
@@ -2784,6 +2787,9 @@ downloader__worker_copy_file_range <- function(
 ) {
     src <- sub("^file://", "", url, ignore.case = TRUE)
     src <- utils::URLdecode(src)
+    if (.Platform$OS.type == "windows") {
+        src <- sub("^/([A-Za-z]:/)", "\\1", src)
+    }
     if (!file.exists(src)) {
         stop(
             sprintf("Local source file does not exist: %s", src),

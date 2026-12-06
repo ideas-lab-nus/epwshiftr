@@ -135,7 +135,14 @@ test_that("morph_writer__target(), metadata helpers, and save_epw() work without
         "ssp370 | r1i1p1f1 | 2050s | realization/1 | 2061"
     )
     expect_match(sep_target$output_path, "realization-1")
-    expect_identical(dirname(flat_target$output_path), root)
+    expect_identical(
+        normalizePath(
+            dirname(flat_target$output_path),
+            winslash = "/",
+            mustWork = FALSE
+        ),
+        normalizePath(root, winslash = "/", mustWork = FALSE)
+    )
     expect_identical(
         basename(flat_target$output_path),
         "SGP_Singapore.EC-Earth3.ssp370.r1i1p1f1.2050s.epw"

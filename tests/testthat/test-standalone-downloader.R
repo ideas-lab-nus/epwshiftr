@@ -2944,10 +2944,9 @@ test_that("internal downloader sub-modules and 3-stage segmented worker bind cle
     src <- file.path(root, "payload.bin")
     writeBin(as.raw(rep(0:63, 4L)), src)
     checksum <- unname(tools::md5sum(src))
-    prefix <- if (.Platform$OS.type == "windows") "file:///" else "file://"
     cand <- data.frame(
         candidate_id = "cand-1",
-        url = paste0(prefix, normalizePath(src, winslash = "/")),
+        url = paste0("file://", normalizePath(src, winslash = "/")),
         stringsAsFactors = FALSE
     )
     pieces <- downloader_pieces__plan_rows(
