@@ -944,9 +944,19 @@ era__normalize <- function(raw, variables, frequencies, site, years) {
 # Build stable provider, file, and plan IDs before network access so complete
 # observed references can be resumed without submitting another CDS job.
 # reanalysis__identities {{{
-reanalysis__identities <- function(spec, site, variables, frequencies, access) {
-    timezone <- era__site_timezone(site)
-    request_id <- state__hash(
+reanalysis__identities <- function(
+    spec,
+    site,
+    variables,
+    frequencies,
+    access,
+    timezone = NULL,
+    extraction_method = "nearest"
+) {
+    if (is.null(timezone)) {
+        timezone <- era__site_timezone(site)
+    }
+    hash_args <- list(
         "reanalysis-v2-interval-start",
         spec@dataset,
         spec@product,
@@ -958,6 +968,10 @@ reanalysis__identities <- function(spec, site, variables, frequencies, access) {
         paste(names(frequencies), frequencies, sep = "=", collapse = ";"),
         access
     )
+    if (!identical(extraction_method, "nearest")) {
+        hash_args <- c(hash_args, list(extraction_method))
+    }
+    request_id <- do.call(state__hash, hash_args)
     file_keys <- stats::setNames(
         vapply(
             variables,
@@ -1107,7 +1121,8 @@ reanalysis__persist <- function(
     dataset_id,
     raw,
     identities,
-    overwrite = FALSE
+    overwrite = FALSE,
+    extraction_method = "nearest"
 ) {
     store__check_open(store)
     n_vars <- length(variables)
@@ -1123,10 +1138,11 @@ reanalysis__persist <- function(
         source_variable <- source_variables[[1L]]
         source <- raw[[source_variable]]
         file_key <- identities$file_keys[[variable]]
+        is_parquet <- grepl("[.]parquet$", source$path, ignore.case = TRUE)
         artifact_id <- store$register_artifact(
-            kind = "netcdf",
+            kind = if (isTRUE(is_parquet)) "extract" else "netcdf",
             path = source$path,
-            role = "download",
+            role = if (isTRUE(is_parquet)) "source" else "download",
             project = toupper(spec@dataset),
             query_id = identities$query_id,
             file_key = file_key,
@@ -1175,7 +1191,7 @@ reanalysis__persist <- function(
             variable_id = variable,
             lon = site@lon,
             lat = site@lat,
-            method = "nearest",
+            method = extraction_method,
             time_start = min(rows$time),
             time_stop = max(rows$time),
             status = "done",
@@ -1197,7 +1213,7 @@ reanalysis__persist <- function(
             table_id = dataset_id,
             variable = variable,
             grid_label = file$grid_label[[1L]],
-            method = "nearest"
+            method = extraction_method
         )
         for (col in names(row_meta)) {
             data.table::set(rows, j = col, value = row_meta[[col]])
@@ -1216,9 +1232,9 @@ reanalysis__persist <- function(
             file_key = file_key,
             query_id = identities$query_id,
             variable_id = variable,
-            method = "nearest",
+            method = extraction_method,
             source_index = 1L,
-            role = "nearest",
+            role = extraction_method,
             grid_lon = normalized$grid$lon,
             grid_lat = normalized$grid$lat,
             grid_elevation_m = normalized$grid$elevation_m,
@@ -1564,6 +1580,39 @@ reanalysis__materialize <- function(
                 )
             )
         }
+        # Cross-stage reuse: hydrate directly from verified hourly UTC Parquet
+        # partitions in the unified reanalysis store with zero network calls.
+        if (
+            isTRUE(resume) &&
+                !isTRUE(overwrite) &&
+                reanalysis_store__has_series(
+                    store = store,
+                    site = site,
+                    variable_id = source_variable,
+                    years = spec@years,
+                    product = spec@product,
+                    extraction_method = "nearest"
+                )
+        ) {
+            read <- reanalysis_store__read_cf_raw(
+                store = store,
+                site = site,
+                source_variable = source_variable,
+                years = spec@years,
+                product = spec@product,
+                extraction_method = "nearest"
+            )
+            raw[[source_variable]] <- read
+            if (!is.null(reporter)) {
+                reporter$unit_completed(
+                    sprintf("Prepared ERA5 %s", source_variable),
+                    current = index,
+                    total = length(source_variables),
+                    outcome = "skipped"
+                )
+            }
+            next
+        }
         retrieved <- reanalysis__retrieve_cached(
             retrieve,
             dataset_id,
@@ -1589,6 +1638,26 @@ reanalysis__materialize <- function(
         ][[1L]]
         read$requested_years <- requested_years
         raw[[source_variable]] <- read
+        # Persist newly read hourly UTC data into the unified reanalysis store
+        # so downstream stages on the same store reuse it without re-downloading.
+        if (source_variable %in% names(REANALYSIS_STORE_CANONICAL_UNITS)) {
+            tryCatch(
+                reanalysis_store__ingest_series(
+                    store = store,
+                    site = site,
+                    variable_id = source_variable,
+                    years = spec@years,
+                    field_data = read$data,
+                    units = read$units,
+                    product = spec@product,
+                    access = access,
+                    extraction_method = "nearest",
+                    asset_sha256 = checksum_file(retrieved$path),
+                    overwrite = TRUE
+                ),
+                error = function(e) NULL
+            )
+        }
         if (!is.null(reporter)) {
             reporter$unit_completed(
                 sprintf("Prepared ERA5 %s", source_variable),

@@ -10,15 +10,21 @@ NULL
 #'
 #' @param source A [shift_era5()] specification with explicit `variables`,
 #'   `frequency = "hour"`, and `access = "arco"` or `"cds"`.
-#' @param sites One [shift_site()] or a non-empty list of uniquely named sites
-#'   (unique site IDs; list names are optional). Coordinates describe requested
-#'   points; a plan cannot establish the coordinates actually returned by CDS.
-#'   CDS sites must explicitly identify native 0.25-degree grid points.
+#' @param sites One [shift_site()], a `ShiftSites` collection, or a non-empty
+#'   list of uniquely named sites (unique site IDs; list names are optional).
+#'   Coordinates describe requested points; a plan cannot establish the
+#'   coordinates actually returned by CDS. Arbitrary CDS coordinates are enclosed
+#'   by the minimal 0.25-degree bounding box (`+-0.125` deg for `"nearest"`,
+#'   `+-0.25` deg for spatial interpolation).
 #' @param dates Optional vector of UTC dates (Date or ISO YYYY-MM-DD strings).
 #'   Request exactly these full days, without additional padding. Dates must be
 #'   within `source` years or their immediately adjacent boundary days. `NULL`
 #'   retains complete years plus one UTC boundary day on each side. Callers
 #'   selecting local source months must include their own UTC boundary coverage.
+#' @param extraction_method Spatial extraction method controlling CDS bounding
+#'   box sizing (`"nearest"` uses exact grid point for native 0.25-degree centres
+#'   or `+-0.125` deg for arbitrary coordinates; `"idw"`, `"bilinear"`, and
+#'   `"mean"` use `+-0.25` deg to enclose a complete 4-corner cell).
 #' @return A list with `schema_version`, `status = "planned"`, `source`,
 #'   `sites`, `variables`, `requests`, and `submitted = 0L`. `requests` is a
 #'   data.table containing stable SHA-256 request IDs, dataset, raw variable,
@@ -51,7 +57,12 @@ NULL
 #' @keywords internal
 #' @noRd
 # shift_plan_reanalysis {{{
-shift_plan_reanalysis <- function(source, sites, dates = NULL) {
+shift_plan_reanalysis <- function(
+    source,
+    sites,
+    dates = NULL,
+    extraction_method = c("nearest", "idw", "bilinear", "mean")
+) {
     if (
         !S7::S7_inherits(source, ShiftReanalysisSpec) ||
             !identical(source@provider, "copernicus") ||
@@ -63,10 +74,13 @@ shift_plan_reanalysis <- function(source, sites, dates = NULL) {
             "Independent planning requires ERA5 single_levels with explicit access = 'arco' or 'cds'."
         )
     }
+    extraction_method <- match.arg(extraction_method)
     if (is.null(source@variables) || !identical(source@frequency, "hour")) {
         cli::cli_abort("Supply explicit variables and frequency = 'hour'.")
     }
-    if (S7::S7_inherits(sites, ShiftSite)) {
+    if (inherits(sites, "epwshiftr::ShiftSites")) {
+        sites <- sites@sites
+    } else if (S7::S7_inherits(sites, ShiftSite)) {
         sites <- list(sites)
     }
     checkmate::assert_list(sites, min.len = 1L)
@@ -115,21 +129,6 @@ shift_plan_reanalysis <- function(source, sites, dates = NULL) {
     if (source@access == "arco" && length(setdiff(raw_variables, supported))) {
         cli::cli_abort(
             "Requested variables are not available through ARCO; no CDS fallback is performed."
-        )
-    }
-    if (
-        source@access == "cds" &&
-            any(
-                abs(
-                    c(site_table$latitude, site_table$longitude) *
-                        4 -
-                        round(c(site_table$latitude, site_table$longitude) * 4)
-                ) >
-                    1e-8
-            )
-    ) {
-        cli::cli_abort(
-            "CDS point planning requires explicit native 0.25-degree grid coordinates."
         )
     }
     dataset <- era5__dataset_id(source@product, source@access)
@@ -196,11 +195,37 @@ shift_plan_reanalysis <- function(source, sites, dates = NULL) {
                     request$year <- format(period_values[1L], "%Y")
                     request$month <- format(period_values[1L], "%m")
                     request$day <- format(period_values, "%d")
-                    # Explicit grid centres avoid a hidden nearest-point choice.
-                    request$area <- rep(
-                        c(site_table$latitude[i], site_table$longitude[i]),
-                        2L
-                    )
+                    # Preserve exact point boxes for native 0.25-degree centres
+                    # under nearest extraction; enclose arbitrary coordinates
+                    # with minimal +-0.125 (nearest) or +-0.25 (interpolated).
+                    is_native_grid <- abs(
+                        site_table$latitude[[i]] *
+                            4 -
+                            round(site_table$latitude[[i]] * 4)
+                    ) <=
+                        1e-8 &&
+                        abs(
+                            site_table$longitude[[i]] *
+                                4 -
+                                round(site_table$longitude[[i]] * 4)
+                        ) <=
+                            1e-8
+                    request$area <- if (
+                        identical(extraction_method, "nearest") &&
+                            isTRUE(is_native_grid)
+                    ) {
+                        rep(
+                            c(site_table$latitude[i], site_table$longitude[i]),
+                            2L
+                        )
+                    } else {
+                        reanalysis_store__cds_area(
+                            lat = site_table$latitude[[i]],
+                            lon = site_table$longitude[[i]],
+                            product = source@product,
+                            extraction_method = extraction_method
+                        )
+                    }
                     bounds <- range(period_values)
                 }
                 identity <- jsonlite::toJSON(
@@ -255,6 +280,9 @@ shift_plan_reanalysis <- function(source, sites, dates = NULL) {
     )
     if (explicit_dates) {
         result$source$dates <- as.character(days)
+    }
+    if (!identical(extraction_method, "nearest")) {
+        result$source$extraction_method <- extraction_method
     }
     result
 }
@@ -327,7 +355,12 @@ reanalysis_plan__validate <- function(plan) {
                 lon = plan$sites$longitude[[i]]
             )
         }),
-        dates = plan$source$dates
+        dates = plan$source$dates,
+        extraction_method = if (is.null(plan$source$extraction_method)) {
+            "nearest"
+        } else {
+            plan$source$extraction_method
+        }
     )
     if (!reanalysis_plan__identical(plan, canonical)) {
         cli::cli_abort("Supply an unchanged reanalysis plan.")
