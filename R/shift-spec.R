@@ -681,7 +681,7 @@ shift_spec__iana_standard_offset <- function(iana_tz) {
         )
     }
     utc_ref <- as.POSIXct(
-        c("2020-01-15 12:00:00", "2020-07-15 12:00:00"),
+        c("2025-01-15 12:00:00", "2025-07-15 12:00:00"),
         tz = "UTC"
     )
     lt <- as.POSIXlt(utc_ref, tz = iana_tz)
@@ -766,13 +766,29 @@ shift_spec__sites_from_table <- function(df) {
     col_country <- col_or_null("country")
     col_wmo <- col_or_null("wmo_number")
 
-    chr_cell <- function(col, i, name) {
+    chr_cell <- function(col, i, name, allow_integerish = FALSE) {
         if (is.null(col)) {
             return(NULL)
         }
         v <- col[[i]]
+        if (is.null(v) || !length(v)) {
+            return(NULL)
+        }
+        if (length(v) != 1L) {
+            cli::cli_abort(
+                "Column {.field {name}} must contain scalar values (row {i} has length {length(v)})."
+            )
+        }
         if (is.na(v)) {
             return(NULL)
+        }
+        if (
+            isTRUE(allow_integerish) &&
+                is.numeric(v) &&
+                is.finite(v) &&
+                abs(v - round(v)) <= sqrt(.Machine$double.eps)
+        ) {
+            return(format(round(v), scientific = FALSE, trim = TRUE))
         }
         if (!is.character(v) && !is.factor(v)) {
             cli::cli_abort("Column {.field {name}} must be character.")
@@ -785,6 +801,14 @@ shift_spec__sites_from_table <- function(df) {
             return(NULL)
         }
         v <- col[[i]]
+        if (is.null(v) || !length(v)) {
+            return(NULL)
+        }
+        if (length(v) != 1L) {
+            cli::cli_abort(
+                "Column {.field {name}} must contain scalar values (row {i} has length {length(v)})."
+            )
+        }
         if (is.na(v)) {
             return(NULL)
         }
@@ -807,7 +831,12 @@ shift_spec__sites_from_table <- function(df) {
             elevation = num_cell(col_elev, i, "elevation"),
             state = chr_cell(col_state, i, "state"),
             country = chr_cell(col_country, i, "country"),
-            wmo_number = chr_cell(col_wmo, i, "wmo_number")
+            wmo_number = chr_cell(
+                col_wmo,
+                i,
+                "wmo_number",
+                allow_integerish = TRUE
+            )
         ))
         sites[[i]] <- shift_site(
             id = chr_cell(col_id, i, "id"),
@@ -2403,6 +2432,11 @@ shift_reference__observed_reference_resolve <- function(
     reporter = NULL
 ) {
     if (S7::S7_inherits(observed_reference, ShiftReanalysisSpec)) {
+        reanalysis_store <- if (S7::S7_inherits(x, ShiftStage)) {
+            x@meta$reanalysis_store
+        } else {
+            NULL
+        }
         climate <- reanalysis__materialize(
             x = x,
             recipe = recipe,
@@ -2410,7 +2444,8 @@ shift_reference__observed_reference_resolve <- function(
             spec = observed_reference,
             overwrite = overwrite,
             resume = resume,
-            reporter = reporter
+            reporter = reporter,
+            reanalysis_store = reanalysis_store
         )
         climate_ids <- shift_inspect__ids(climate)
         return(list(

@@ -85,12 +85,17 @@ reanalysis_store__lock_path <- function(store) {
 }
 # }}}
 
-# Produce a filesystem-safe path segment while preserving readable IDs.
+# Produce a filesystem-safe path segment while preserving readable IDs and
+# disambiguating sanitized values with a deterministic hash suffix.
 # reanalysis_store__safe_slug {{{
 reanalysis_store__safe_slug <- function(value) {
-    slug <- gsub("[^A-Za-z0-9_-]", "_", as.character(value)[[1L]])
+    raw <- as.character(value)[[1L]]
+    slug <- gsub("[^A-Za-z0-9_-]", "_", raw)
     if (!nzchar(slug)) {
-        slug <- substr(state__hash(value), 1L, 12L)
+        return(substr(state__hash(raw), 1L, 12L))
+    }
+    if (!identical(slug, raw)) {
+        slug <- paste0(slug, "_", substr(state__hash(raw), 1L, 8L))
     }
     slug
 }
@@ -161,8 +166,65 @@ reanalysis_store__site_key <- function(lat, lon) {
 # }}}
 
 # reanalysis_store__grid_key {{{
-reanalysis_store__grid_key <- function(grid_lat, grid_lon) {
-    sprintf("%.4f_%.4f", as.numeric(grid_lat), reanalysis__longitude(grid_lon))
+reanalysis_store__grid_key <- function(
+    grid_lat,
+    grid_lon,
+    product = "single_levels"
+) {
+    sprintf(
+        "%s:%.4f_%.4f",
+        as.character(product)[[1L]],
+        as.numeric(grid_lat),
+        reanalysis__longitude(grid_lon)
+    )
+}
+# }}}
+
+# Compare coordinates using circular longitude distance in degrees.
+# reanalysis_store__coords_equal {{{
+reanalysis_store__coords_equal <- function(
+    lat1,
+    lon1,
+    lat2,
+    lon2,
+    tol = 1e-6
+) {
+    d_lat <- abs(as.numeric(lat1) - as.numeric(lat2))
+    d_lon <- abs(
+        ((reanalysis__longitude(lon1) - reanalysis__longitude(lon2) + 180) %%
+            360) -
+            180
+    )
+    is.finite(d_lat) & is.finite(d_lon) & d_lat <= tol & d_lon <= tol
+}
+# }}}
+
+# Infer the shared root store directory when a child store lives beneath
+# <root>/batches/<batch_id>/... created by shift_epw_future().
+# reanalysis_store__infer_batch_root {{{
+reanalysis_store__infer_batch_root <- function(path) {
+    if (!checkmate::test_string(path, min.chars = 1L)) {
+        return(NULL)
+    }
+    cur <- normalizePath(path.expand(path), winslash = "/", mustWork = FALSE)
+    prev <- NULL
+    for (depth in seq_len(5L)) {
+        parent <- dirname(cur)
+        if (identical(parent, cur)) {
+            break
+        }
+        if (
+            identical(basename(cur), "batches") &&
+                !is.null(prev) &&
+                (file.exists(file.path(prev, "batch-receipt.rds")) ||
+                    dir.exists(file.path(parent, "reanalysis")))
+        ) {
+            return(normalizePath(parent, winslash = "/", mustWork = FALSE))
+        }
+        prev <- cur
+        cur <- parent
+    }
+    NULL
 }
 # }}}
 
@@ -310,6 +372,7 @@ reanalysis_store__init_schema <- function(conn) {
     exec(
         "CREATE TABLE IF NOT EXISTS reanalysis_geopotential (
             grid_key VARCHAR PRIMARY KEY,
+            product VARCHAR,
             grid_lat DOUBLE,
             grid_lon DOUBLE,
             geopotential_m2_s2 DOUBLE,
@@ -461,7 +524,7 @@ reanalysis_store__read_raw_netcdf <- function(
         netcdf <- cds__extract_netcdf_archive(path, tmp_dir)
     }
     handle <- RNetCDF::open.nc(netcdf)
-    on.exit(RNetCDF::close.nc(handle), add = TRUE)
+    on.exit(RNetCDF::close.nc(handle), add = TRUE, after = FALSE)
     field <- era__read_field(
         handle = handle,
         variable = variable_id,
@@ -582,8 +645,127 @@ reanalysis_store__query_series <- function(
 }
 # }}}
 
+# Resolve complete verified reanalysis_series rows for one site/variable/years,
+# matching exact site_id first and falling back to an equivalent coordinate
+# (within 1e-6 deg latitude and circular longitude) when lat/lon are supplied.
+# reanalysis_store__resolve_series_rows {{{
+reanalysis_store__resolve_series_rows <- function(
+    conn,
+    root,
+    site_id,
+    variable_id,
+    years,
+    product = "single_levels",
+    extraction_method = "nearest",
+    lat = NULL,
+    lon = NULL
+) {
+    if (is.null(conn) || !"reanalysis_series" %in% ddb_list_tables(conn)) {
+        return(data.table::data.table())
+    }
+    years <- sort(unique(as.integer(years)))
+    n_years <- length(years)
+
+    is_valid_set <- function(dt, check_coords = FALSE) {
+        if (!nrow(dt) || nrow(dt) != n_years || !all(years %in% dt$year)) {
+            return(FALSE)
+        }
+        if (isTRUE(check_coords) && !is.null(lat) && !is.null(lon)) {
+            if (
+                !all(reanalysis_store__coords_equal(
+                    dt$lat,
+                    dt$lon,
+                    lat,
+                    lon
+                ))
+            ) {
+                return(FALSE)
+            }
+        }
+        paths <- vapply(
+            dt$parquet_path,
+            function(rel) store_abs_path(rel, root = root),
+            character(1L)
+        )
+        all(file.exists(paths))
+    }
+
+    exact <- data.table::as.data.table(store_catalog__read_where(
+        conn,
+        "reanalysis_series",
+        list(
+            site_id = as.character(site_id),
+            variable_id = as.character(variable_id),
+            year = years,
+            product = as.character(product),
+            extraction_method = as.character(extraction_method)
+        )
+    ))
+    if (is_valid_set(exact, check_coords = TRUE)) {
+        data.table::setorderv(exact, "year")
+        return(exact)
+    }
+
+    if (is.null(lat) || is.null(lon)) {
+        if (nrow(exact)) {
+            data.table::setorderv(exact, "year")
+        }
+        return(exact)
+    }
+
+    # Coordinate fallback: allow a different site_id (for example,
+    # "Guangzhou-tmy" reusing Stage 1 "Guangzhou") at the same coordinates to
+    # reuse verified hourly UTC partitions with zero network calls.
+    cand <- data.table::as.data.table(store_catalog__read_where(
+        conn,
+        "reanalysis_series",
+        list(
+            variable_id = as.character(variable_id),
+            year = years,
+            product = as.character(product),
+            extraction_method = as.character(extraction_method)
+        )
+    ))
+    if (!nrow(cand)) {
+        return(exact)
+    }
+    coord_hit <- reanalysis_store__coords_equal(cand$lat, cand$lon, lat, lon)
+    cand <- cand[coord_hit]
+    if (!nrow(cand)) {
+        return(exact)
+    }
+
+    cand_sites <- sort(unique(as.character(cand$site_id)))
+    for (cand_site in cand_sites) {
+        sub <- cand[cand$site_id == cand_site]
+        if (is_valid_set(sub, check_coords = FALSE)) {
+            data.table::setorderv(sub, "year")
+            return(sub)
+        }
+    }
+
+    data.table::setorderv(cand, c("year", "site_id"))
+    paths_cand <- vapply(
+        cand$parquet_path,
+        function(rel) store_abs_path(rel, root = root),
+        character(1L)
+    )
+    cand <- cand[file.exists(paths_cand)]
+    if (nrow(cand)) {
+        cand <- cand[!duplicated(cand$year)]
+        if (is_valid_set(cand, check_coords = FALSE)) {
+            data.table::setorderv(cand, "year")
+            return(cand)
+        }
+    }
+    exact
+}
+# }}}
+
 # Check whether all requested (site, variable, years) hourly Parquet partitions
 # exist in reanalysis_series with matching coordinates and files on disk.
+# Falls back to another site_id at matching coordinates (<= 1e-6 deg) when the
+# exact site_id is absent.
 # reanalysis_store__has_series {{{
 reanalysis_store__has_series <- function(
     store,
@@ -594,35 +776,44 @@ reanalysis_store__has_series <- function(
     extraction_method = "nearest"
 ) {
     years <- sort(unique(as.integer(years)))
-    rows <- reanalysis_store__query_series(
+    reanalysis_store__with_db(
         store,
-        site_ids = site@id,
-        variable_ids = variable_id,
-        years = years,
-        product = product,
-        extraction_method = extraction_method
+        read_only = TRUE,
+        create = FALSE,
+        lock = FALSE,
+        fn = function(conn, root) {
+            rows <- reanalysis_store__resolve_series_rows(
+                conn = conn,
+                root = root,
+                site_id = site@id,
+                variable_id = variable_id,
+                years = years,
+                product = product,
+                extraction_method = extraction_method,
+                lat = site@lat,
+                lon = site@lon
+            )
+            if (nrow(rows) != length(years) || !all(years %in% rows$year)) {
+                return(FALSE)
+            }
+            if (
+                !all(reanalysis_store__coords_equal(
+                    rows$lat,
+                    rows$lon,
+                    site@lat,
+                    site@lon
+                ))
+            ) {
+                return(FALSE)
+            }
+            paths <- vapply(
+                rows$parquet_path,
+                function(rel) store_abs_path(rel, root = root),
+                character(1L)
+            )
+            all(file.exists(paths))
+        }
     )
-    if (nrow(rows) != length(years)) {
-        return(FALSE)
-    }
-    site_lon <- reanalysis__longitude(site@lon)
-    coord_ok <- all(
-        abs(rows$lat - site@lat) <= 1e-6 &
-            abs(
-                vapply(rows$lon, reanalysis__longitude, numeric(1L)) - site_lon
-            ) <=
-                1e-6
-    )
-    if (!isTRUE(coord_ok)) {
-        return(FALSE)
-    }
-    root <- reanalysis_store__root(store)
-    paths <- vapply(
-        rows$parquet_path,
-        function(rel) store_abs_path(rel, root = root),
-        character(1L)
-    )
-    all(file.exists(paths))
 }
 # }}}
 
@@ -688,10 +879,18 @@ reanalysis_store__ingest_series <- function(
         fn = function(conn, root) {
             now <- state__now_utc()
             n_years <- length(years)
-            series_list <- vector("list", n_years)
             utc_num <- as.numeric(dt$utc_time)
+            keep_list <- vector("list", n_years)
             for (idx in seq_len(n_years)) {
                 yr <- years[[idx]]
+                year_start <- as.numeric(as.POSIXct(
+                    sprintf("%04d-01-01 00:00:00", yr),
+                    tz = "UTC"
+                ))
+                year_end <- as.numeric(as.POSIXct(
+                    sprintf("%04d-12-31 23:00:00", yr),
+                    tz = "UTC"
+                ))
                 pad_start <- as.numeric(as.POSIXct(
                     sprintf("%04d-12-31 00:00:00", yr - 1L),
                     tz = "UTC"
@@ -700,13 +899,21 @@ reanalysis_store__ingest_series <- function(
                     sprintf("%04d-01-01 23:00:00", yr + 1L),
                     tz = "UTC"
                 ))
+                has_in_year <- any(
+                    utc_num >= year_start & utc_num <= year_end
+                )
                 keep <- which(utc_num >= pad_start & utc_num <= pad_end)
-                if (!length(keep)) {
+                if (!isTRUE(has_in_year) || !length(keep)) {
                     cli::cli_abort(
-                        "No hourly ERA5 records found for {.val {site@id}} {.val {variable_id}} year {.val {yr}}."
+                        "No in-year hourly ERA5 records found for {.val {site@id}} {.val {variable_id}} year {.val {yr}}."
                     )
                 }
-                sub_dt <- collapse::ss(dt, keep, check = FALSE)
+                keep_list[[idx]] <- keep
+            }
+            series_list <- vector("list", n_years)
+            for (idx in seq_len(n_years)) {
+                yr <- years[[idx]]
+                sub_dt <- collapse::ss(dt, keep_list[[idx]], check = FALSE)
                 pq_abs <- reanalysis_store__parquet_path(
                     root = root,
                     site_id = site@id,
@@ -719,7 +926,7 @@ reanalysis_store__ingest_series <- function(
                     sub_dt,
                     pq_abs,
                     conn = conn,
-                    overwrite = TRUE
+                    overwrite = isTRUE(overwrite)
                 )
                 pq_rel <- store_rel_path(pq_abs, root = root)
                 series_list[[idx]] <- data.frame(
@@ -781,6 +988,8 @@ reanalysis_store__ingest_series <- function(
 
 # Read one site's hourly UTC series for a raw variable across years via
 # store_parquet__read_chunks(), deduplicating overlapping boundary days.
+# When `lat` and `lon` are supplied and the exact `site_id` is absent, falls
+# back to a verified matching coordinate in `reanalysis_series`.
 # reanalysis_store__read_series {{{
 reanalysis_store__read_series <- function(
     store,
@@ -788,7 +997,9 @@ reanalysis_store__read_series <- function(
     variable_id,
     years,
     product = "single_levels",
-    extraction_method = "nearest"
+    extraction_method = "nearest",
+    lat = NULL,
+    lon = NULL
 ) {
     years <- sort(unique(as.integer(years)))
     reanalysis_store__with_db(
@@ -797,22 +1008,25 @@ reanalysis_store__read_series <- function(
         create = FALSE,
         lock = FALSE,
         fn = function(conn, root) {
-            if (is.null(conn)) {
+            if (
+                is.null(conn) ||
+                    !"reanalysis_series" %in% ddb_list_tables(conn)
+            ) {
                 cli::cli_abort(
-                    "Reanalysis store does not exist at {.path {root}}."
+                    "Reanalysis store does not exist or has no indexed series at {.path {root}}."
                 )
             }
-            rows <- data.table::as.data.table(store_catalog__read_where(
-                conn,
-                "reanalysis_series",
-                list(
-                    site_id = as.character(site_id),
-                    variable_id = as.character(variable_id),
-                    year = years,
-                    product = as.character(product),
-                    extraction_method = as.character(extraction_method)
-                )
-            ))
+            rows <- reanalysis_store__resolve_series_rows(
+                conn = conn,
+                root = root,
+                site_id = site_id,
+                variable_id = variable_id,
+                years = years,
+                product = product,
+                extraction_method = extraction_method,
+                lat = lat,
+                lon = lon
+            )
             if (nrow(rows) != length(years)) {
                 missing_years <- setdiff(years, rows$year)
                 cli::cli_abort(
@@ -854,8 +1068,12 @@ reanalysis_store__read_series <- function(
             grid_dist_km <- rows$grid_dist_km[[1L]]
             units <- rows$units[[1L]]
             if (
-                any(abs(rows$grid_lat - grid_lat) > 1e-6) ||
-                    any(abs(rows$grid_lon - grid_lon) > 1e-6)
+                !all(reanalysis_store__coords_equal(
+                    rows$grid_lat,
+                    rows$grid_lon,
+                    grid_lat,
+                    grid_lon
+                ))
             ) {
                 cli::cli_abort(
                     "Reanalysis store partitions for {.val {site_id}} {.val {variable_id}} have inconsistent grid coordinates."
@@ -1097,12 +1315,12 @@ reanalysis_store__acquire <- function(
             if (is.null(s)) {
                 next
             }
-            coord_ok <- abs(existing$lat[[i]] - s@lat) <= 1e-6 &&
-                abs(
-                    reanalysis__longitude(existing$lon[[i]]) -
-                        reanalysis__longitude(s@lon)
-                ) <=
-                    1e-6
+            coord_ok <- reanalysis_store__coords_equal(
+                existing$lat[[i]],
+                existing$lon[[i]],
+                s@lat,
+                s@lon
+            )
             pq_abs <- store_abs_path(existing$parquet_path[[i]], root = root)
             if (isTRUE(coord_ok) && file.exists(pq_abs)) {
                 valid_ex[[i]] <- TRUE
@@ -1295,6 +1513,30 @@ reanalysis_store__acquire <- function(
                             "Split CDS assets changed units for {.val {variable}}."
                         )
                     }
+                    month_lats <- vapply(
+                        month_reads,
+                        `[[`,
+                        numeric(1L),
+                        "grid_lat"
+                    )
+                    month_lons <- vapply(
+                        month_reads,
+                        `[[`,
+                        numeric(1L),
+                        "grid_lon"
+                    )
+                    if (
+                        !all(reanalysis_store__coords_equal(
+                            month_lats,
+                            month_lons,
+                            month_lats[[1L]],
+                            month_lons[[1L]]
+                        ))
+                    ) {
+                        cli::cli_abort(
+                            "Split CDS assets changed extraction grid coordinates for {.val {variable}}."
+                        )
+                    }
                     combined_dt <- data.table::rbindlist(
                         lapply(month_reads, `[[`, "data"),
                         use.names = TRUE
@@ -1382,7 +1624,7 @@ reanalysis_store__read_geopotential_nc <- function(path, lat, lon) {
         netcdf <- cds__extract_netcdf_archive(path, tmp_dir)
     }
     handle <- RNetCDF::open.nc(netcdf)
-    on.exit(RNetCDF::close.nc(handle), add = TRUE)
+    on.exit(RNetCDF::close.nc(handle), add = TRUE, after = FALSE)
     vars <- era__netcdf_variables(handle)
     found <- intersect(c("z", "geopotential"), vars)
     if (length(found) != 1L) {
@@ -1446,11 +1688,46 @@ reanalysis_store__read_geopotential_nc <- function(path, lat, lon) {
             "ERA5 geopotential value must be a single finite number."
         )
     }
+    units_attr <- era__netcdf_attribute(handle, found, "units")
+    units_clean <- if (
+        is.null(units_attr) || !length(units_attr) || is.na(units_attr[[1L]])
+    ) {
+        ""
+    } else {
+        gsub("\\s+", " ", trimws(as.character(units_attr[[1L]])))
+    }
+    if (
+        !nzchar(units_clean) ||
+            units_clean %in%
+                c(
+                    "m**2 s**-2",
+                    "m2 s-2",
+                    "m2/s2",
+                    "m^2 s^-2",
+                    "m^2/s^2",
+                    "m2 s^-2",
+                    "J kg-1",
+                    "J kg**-1",
+                    "J/kg"
+                )
+    ) {
+        geopotential_val <- raw_val
+        elevation_val <- raw_val / REANALYSIS_STORE_GRAVITY
+    } else if (
+        tolower(units_clean) %in% c("m", "meter", "meters", "metre", "metres")
+    ) {
+        elevation_val <- raw_val
+        geopotential_val <- raw_val * REANALYSIS_STORE_GRAVITY
+    } else {
+        cli::cli_abort(
+            "Unsupported ERA5 geopotential units {.val {units_clean}}; expected geopotential (`m**2 s**-2`, `m2 s-2`, `m2/s2`) or elevation (`m`)."
+        )
+    }
     list(
         grid_lat = as.numeric(latitude[[yi]]),
         grid_lon = reanalysis__longitude(longitude[[xi]]),
-        geopotential_m2_s2 = raw_val,
-        elevation_m = raw_val / REANALYSIS_STORE_GRAVITY
+        geopotential_m2_s2 = geopotential_val,
+        elevation_m = elevation_val
     )
 }
 # }}}
@@ -1477,7 +1754,8 @@ reanalysis_store__geopotential <- function(
     snapped <- reanalysis_store__snap_grid(lat, lon, product = product)
     snapped_key <- reanalysis_store__grid_key(
         snapped[["grid_lat"]],
-        snapped[["grid_lon"]]
+        snapped[["grid_lon"]],
+        product = product
     )
 
     if (!isTRUE(overwrite)) {
@@ -1501,9 +1779,10 @@ reanalysis_store__geopotential <- function(
                 if (nrow(row)) {
                     return(row)
                 }
-                all_rows <- data.table::as.data.table(ddb_read_table(
+                all_rows <- data.table::as.data.table(store_catalog__read_where(
                     conn,
-                    "reanalysis_geopotential"
+                    "reanalysis_geopotential",
+                    list(product = as.character(product))
                 ))
                 if (!nrow(all_rows)) {
                     return(all_rows)
@@ -1579,9 +1858,14 @@ reanalysis_store__geopotential <- function(
         reporter = reporter
     )
     parsed <- reanalysis_store__read_geopotential_nc(fetched$path, lat, lon)
-    actual_key <- reanalysis_store__grid_key(parsed$grid_lat, parsed$grid_lon)
+    actual_key <- reanalysis_store__grid_key(
+        parsed$grid_lat,
+        parsed$grid_lon,
+        product = product
+    )
     geo_row <- data.frame(
         grid_key = actual_key,
+        product = as.character(product),
         grid_lat = parsed$grid_lat,
         grid_lon = parsed$grid_lon,
         geopotential_m2_s2 = parsed$geopotential_m2_s2,
@@ -1663,14 +1947,20 @@ reanalysis_store__read_epw_bundle <- function(
             variable_id = v,
             years = years,
             product = product,
-            extraction_method = extraction_method
+            extraction_method = extraction_method,
+            lat = site@lat,
+            lon = site@lon
         )
         entry_grid <- c(latitude = entry$grid_lat, longitude = entry$grid_lon)
         if (is.null(grid)) {
             grid <- entry_grid
         } else if (
-            abs(grid[["latitude"]] - entry_grid[["latitude"]]) > 1e-6 ||
-                abs(grid[["longitude"]] - entry_grid[["longitude"]]) > 1e-6
+            !reanalysis_store__coords_equal(
+                grid[["latitude"]],
+                grid[["longitude"]],
+                entry_grid[["latitude"]],
+                entry_grid[["longitude"]]
+            )
         ) {
             cli::cli_abort(
                 "ERA5 store variables use different extraction coordinates for {.val {site@id}}."
@@ -1777,7 +2067,9 @@ reanalysis_store__read_cf_raw <- function(
         variable_id = source_variable,
         years = years,
         product = product,
-        extraction_method = extraction_method
+        extraction_method = extraction_method,
+        lat = site@lat,
+        lon = site@lon
     )
     manifest <- era5__variable_manifest()
     era_var <- manifest[

@@ -2061,9 +2061,25 @@ shift_run__extract_reanalysis <- function(
     for (s_idx in seq_len(n_sites)) {
         site <- sites_list[[s_idx]]
         timezone <- if (!is.null(site@metadata$timezone)) {
-            as.numeric(site@metadata$timezone)
+            tz_val <- site@metadata$timezone
+            checkmate::assert_number(
+                tz_val,
+                lower = -12,
+                upper = 14,
+                finite = TRUE,
+                .var.name = sprintf("site@metadata$timezone for '%s'", site@id)
+            )
+            as.numeric(tz_val)
         } else if (!is.null(site@epw)) {
-            era__site_timezone(site)
+            tz_val <- era__site_timezone(site)
+            checkmate::assert_number(
+                tz_val,
+                lower = -12,
+                upper = 14,
+                finite = TRUE,
+                .var.name = sprintf("timezone for '%s'", site@id)
+            )
+            as.numeric(tz_val)
         } else {
             0
         }
@@ -3067,10 +3083,14 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
         ),
         ctx$meta$morph
     )
+    climate_input <- checked$climate
+    if (!is.null(ctx$meta$reanalysis_store)) {
+        climate_input@meta$reanalysis_store <- ctx$meta$reanalysis_store
+    }
     morphed <- shift_run__do_call_with_reporter(
         ctx$reporter,
         shift_morph,
-        c(list(checked$climate), morph_args)
+        c(list(climate_input), morph_args)
     )
     shift_run_store__run_update(
         ctx$store,

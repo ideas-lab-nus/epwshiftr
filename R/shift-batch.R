@@ -356,17 +356,31 @@ shift_batch_get <- function(batch_id, store = NULL) {
             "No readable batch receipt for {.val {batch_id}} in {.path {root}}."
         )
     }
+    reanalysis_root <- if (
+        identical(basename(dirname(batch_root)), "batches")
+    ) {
+        dirname(dirname(batch_root))
+    } else {
+        NULL
+    }
     children <- lapply(receipt$children, function(child) {
         if (!is.na(state__chr1(child$run_id))) {
             run <- shift_run_get(child$run_id, store = child$store_path)
             run@meta$shared_inputs <- child$shared_inputs
+            if (!is.null(reanalysis_root)) {
+                run@meta$reanalysis_store <- reanalysis_root
+            }
             return(run)
         }
         if (!is.null(child$plan)) {
-            return(shift_persist__plan_from_spec(
+            plan <- shift_persist__plan_from_spec(
                 child$plan,
                 store = child$store_path
-            ))
+            )
+            if (!is.null(reanalysis_root)) {
+                plan@meta$reanalysis_store <- reanalysis_root
+            }
+            return(plan)
         }
         cli::cli_abort(
             "The batch receipt contains a child without a plan or run ID."
@@ -1705,6 +1719,7 @@ shift_batch__future_epw <- function(
             )
         )
         child@meta$climate <- climates[[mi]]
+        child@meta$reanalysis_store <- store_root
         child@meta$epw_identity <- list(
             path = if (shift_spec__is_epw_object(child@meta$site@epw)) {
                 child@meta$site@epw$path()

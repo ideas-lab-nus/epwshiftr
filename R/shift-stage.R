@@ -790,6 +790,7 @@ shift_extract <- S7::new_generic(
                 overwrite = overwrite,
                 resume = resume
             )
+            is_reanalysis <- S7::S7_inherits(x, ShiftReanalysisSpec)
             return(shift_stage__run_if_top(
                 "extract",
                 x,
@@ -798,6 +799,10 @@ shift_extract <- S7::new_generic(
                 store = store,
                 ui = ui,
                 spec = shift_persist__extract_spec(args),
+                resumable = !is_reanalysis,
+                nonresumable_reason = if (is_reanalysis) {
+                    "Reanalysis extraction resumes incrementally when shift_extract() is called again on the same store."
+                },
                 pass_store = TRUE
             ))
         }

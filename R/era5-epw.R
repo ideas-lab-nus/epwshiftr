@@ -1456,22 +1456,28 @@ shift_epw_reanalysis <- function(
             )
             rows <- vector("list", length(sites) * length(source@years))
             row_index <- 0L
+            resolve_elevation <- function(idx, allow_network) {
+                geo <- reanalysis_store__geopotential(
+                    store = target_store,
+                    lat = sites[[idx]]@lat,
+                    lon = sites[[idx]]@lon,
+                    product = source@product,
+                    source = source,
+                    allow_network = allow_network
+                )
+                checkmate::assert_number(
+                    geo$elevation_m,
+                    lower = -500,
+                    upper = 9000,
+                    finite = TRUE
+                )
+                geo
+            }
             for (i in seq_along(sites)) {
-                if (is.null(metadata[[i]]$elevation)) {
-                    geo <- reanalysis_store__geopotential(
-                        store = target_store,
-                        lat = sites[[i]]@lat,
-                        lon = sites[[i]]@lon,
-                        product = source@product,
-                        source = source,
-                        allow_network = is.null(data)
-                    )
-                    checkmate::assert_number(
-                        geo$elevation_m,
-                        lower = -500,
-                        upper = 9000,
-                        finite = TRUE
-                    )
+                if (is.null(metadata[[i]]$elevation) && !is.null(data)) {
+                    # Offline local inputs require explicit site elevation (or a
+                    # cached geopotential entry in `store`) up front.
+                    geo <- resolve_elevation(i, allow_network = FALSE)
                     metadata[[i]]$elevation <- geo$elevation_m
                     metadata[[i]]$elevation_source <- geo$elevation_source
                 }
@@ -1484,6 +1490,16 @@ shift_epw_reanalysis <- function(
                 }
                 input <- tryCatch(
                     {
+                        if (is.null(metadata[[i]]$elevation)) {
+                            # Keep network geopotential fallback inside the
+                            # per-site boundary so one failing site produces a
+                            # failed row/receipt without aborting sibling sites.
+                            geo <- resolve_elevation(i, allow_network = TRUE)
+                            metadata[[i]]$elevation <- geo$elevation_m
+                            metadata[[
+                                i
+                            ]]$elevation_source <- geo$elevation_source
+                        }
                         if (is.null(selected) && !is.null(data)) {
                             cli::cli_abort(
                                 "Local input is missing for site {.val {ids[[i]]}}."

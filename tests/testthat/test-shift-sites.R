@@ -638,4 +638,36 @@ test_that("shift_batch__sites() and shift_epw_future() accept ShiftSites collect
     expect_setequal(batch_obj@meta$manifest$site_id, c("North", "South"))
 })
 
+test_that("shift_spec__sites_from_table() handles integerish wmo_number and NULL/empty list-column cells", {
+    tbl <- data.frame(
+        id = c("gz", "sg"),
+        lon = c(113.3, 103.8),
+        lat = c(23.1, 1.35),
+        wmo_number = c(592870, 486980L),
+        stringsAsFactors = FALSE
+    )
+    tbl$timezone <- list(8, NULL)
+    tbl$elevation <- list(41, numeric(0))
+    tbl$country <- list("China", character(0))
+
+    sites <- shift_sites(tbl)
+    expect_identical(sites@sites[[1L]]@metadata$wmo_number, "592870")
+    expect_identical(sites@sites[[2L]]@metadata$wmo_number, "486980")
+    expect_equal(sites@sites[[1L]]@metadata$timezone, 8)
+    expect_null(sites@sites[[2L]]@metadata$timezone)
+    expect_equal(sites@sites[[1L]]@metadata$elevation, 41)
+    expect_null(sites@sites[[2L]]@metadata$elevation)
+    expect_identical(sites@sites[[1L]]@metadata$country, "China")
+    expect_null(sites@sites[[2L]]@metadata$country)
+
+    bad_tbl <- data.frame(
+        id = "x",
+        lon = 10,
+        lat = 20,
+        stringsAsFactors = FALSE
+    )
+    bad_tbl$timezone <- list(c(8, 9))
+    expect_error(shift_sites(bad_tbl), "scalar values")
+})
+
 # vim: fdm=marker :

@@ -371,7 +371,37 @@ epw_agg__resolve_groups <- function(x, sites = NULL) {
         if (!nrow(tbl)) {
             cli::cli_abort("No EPW outputs were found in `x`.")
         }
-        store_path <- if (S7::S7_inherits(x, ShiftStage)) {
+        is_batch <- S7::S7_inherits(x, ShiftBatch)
+        child_store_paths <- NULL
+        if (is_batch) {
+            child_map <- vapply(
+                x@meta$children,
+                function(ch) ch@store_path,
+                character(1L)
+            )
+            if (
+                "child_key" %in%
+                    names(tbl) &&
+                    length(child_map) &&
+                    all(as.character(tbl$child_key) %in% names(child_map))
+            ) {
+                child_store_paths <- unname(child_map[as.character(
+                    tbl$child_key
+                )])
+            } else if (
+                !is.null(x@meta$manifest) &&
+                    "store" %in% names(x@meta$manifest) &&
+                    "child_key" %in% names(tbl) &&
+                    "child_key" %in% names(x@meta$manifest)
+            ) {
+                m_idx <- match(
+                    as.character(tbl$child_key),
+                    as.character(x@meta$manifest$child_key)
+                )
+                child_store_paths <- as.character(x@meta$manifest$store[m_idx])
+            }
+        }
+        store_path <- if (!is_batch && S7::S7_inherits(x, ShiftStage)) {
             x@store_path
         } else {
             NULL
@@ -386,12 +416,30 @@ epw_agg__resolve_groups <- function(x, sites = NULL) {
             fill <- is.na(path_vec) & !is.na(cand) & nzchar(cand)
             if (any(fill)) {
                 resolved <- cand[fill]
-                if (!is.null(store_path) && identical(col, "path")) {
-                    resolved <- vapply(
-                        resolved,
-                        function(p) store_abs_path(p, root = store_path),
-                        character(1L)
-                    )
+                if (identical(col, "path")) {
+                    if (!is.null(child_store_paths)) {
+                        roots <- child_store_paths[fill]
+                        resolved <- vapply(
+                            seq_along(resolved),
+                            function(k) {
+                                if (!is.na(roots[[k]]) && nzchar(roots[[k]])) {
+                                    store_abs_path(
+                                        resolved[[k]],
+                                        root = roots[[k]]
+                                    )
+                                } else {
+                                    resolved[[k]]
+                                }
+                            },
+                            character(1L)
+                        )
+                    } else if (!is.null(store_path)) {
+                        resolved <- vapply(
+                            resolved,
+                            function(p) store_abs_path(p, root = store_path),
+                            character(1L)
+                        )
+                    }
                 }
                 path_vec[fill] <- resolved
             }
@@ -498,7 +546,17 @@ epw_agg__resolve_groups <- function(x, sites = NULL) {
             }
         }
 
-        id_candidates <- c("source_id", "experiment_id", "variant_label")
+        id_candidates <- c(
+            "source_id",
+            "experiment_id",
+            "variant_label",
+            "grid_label",
+            "period",
+            "transform_method",
+            "method",
+            "scale",
+            "reconstruction"
+        )
         id_cols <- intersect(id_candidates, names(tbl))
         id_cols <- id_cols[vapply(
             id_cols,
@@ -507,6 +565,9 @@ epw_agg__resolve_groups <- function(x, sites = NULL) {
             },
             logical(1L)
         )]
+        if (all(c("transform_method", "method") %in% id_cols)) {
+            id_cols <- setdiff(id_cols, "method")
+        }
         group_cols <- c(".site", id_cols)
 
         g <- collapse::GRP(
@@ -521,14 +582,23 @@ epw_agg__resolve_groups <- function(x, sites = NULL) {
             rows <- collapse::ss(tbl, idx_list[[i]], check = FALSE)
             site_i <- as.character(rows[[".site"]][[1L]])
             identity <- list()
-            key_parts <- site_i
+            key_parts <- character(1L + length(id_cols))
+            key_parts[[1L]] <- site_i
+            kp_len <- 1L
             for (col in id_cols) {
                 val <- state__chr1(rows[[col]][[1L]], default = NA_character_)
-                identity[[col]] <- val
+                id_name <- if (identical(col, "method")) {
+                    "transform_method"
+                } else {
+                    col
+                }
+                identity[[id_name]] <- val
                 if (!is.na(val) && nzchar(val)) {
-                    key_parts <- c(key_parts, val)
+                    kp_len <- kp_len + 1L
+                    key_parts[[kp_len]] <- val
                 }
             }
+            key_parts <- key_parts[seq_len(kp_len)]
             years_i <- if ("year" %in% names(rows)) {
                 suppressWarnings(as.integer(rows[["year"]]))
             } else {
@@ -1017,7 +1087,8 @@ epw_agg__select_months <- function(records, spec, cal) {
 
     # Check globally all-missing weighted indices (e.g. DNI all-missing) and
     # renormalize remaining weights cleanly with a diagnostic note.
-    diagnostics <- list()
+    diagnostics <- vector("list", 13L)
+    n_diag <- 0L
     active_mask <- vapply(
         index_names,
         function(k) {
@@ -1034,7 +1105,8 @@ epw_agg__select_months <- function(records, spec, cal) {
         }
         eff_weights <- req_weights[active_mask]
         eff_weights <- eff_weights / collapse::fsum(eff_weights)
-        diagnostics[[length(diagnostics) + 1L]] <- list(
+        n_diag <- n_diag + 1L
+        diagnostics[[n_diag]] <- list(
             severity = "info",
             code = "missing_index_reweighted",
             message = sprintf(
@@ -1087,7 +1159,8 @@ epw_agg__select_months <- function(records, spec, cal) {
             dropped <- month_keys[!valid_key]
             month_weights <- month_weights[valid_key]
             month_weights <- month_weights / collapse::fsum(month_weights)
-            diagnostics[[length(diagnostics) + 1L]] <- list(
+            n_diag <- n_diag + 1L
+            diagnostics[[n_diag]] <- list(
                 severity = "info",
                 code = "month_missing_index_reweighted",
                 message = sprintf(
@@ -1153,7 +1226,7 @@ epw_agg__select_months <- function(records, spec, cal) {
         record_idx = sel_record_idx,
         selected_months = selected_months,
         effective_weights = eff_weights,
-        diagnostics = diagnostics
+        diagnostics = diagnostics[seq_len(n_diag)]
     )
 }
 # }}}
@@ -1179,6 +1252,7 @@ epw_agg__assemble_and_smooth <- function(records, selection, spec, cal) {
     n_total <- 8760L
     selected_years <- selection$selected_months[["source_year"]]
     smoothed_hours <- rep.int(FALSE, n_total)
+    temp_smoothed_hours <- rep.int(FALSE, n_total)
     boundaries_smoothed <- 0L
 
     if (h > 0L) {
@@ -1190,8 +1264,17 @@ epw_agg__assemble_and_smooth <- function(records, selection, spec, cal) {
 
         for (m in seq_len(12L)) {
             # Consecutive months from the same calendar year are already
-            # naturally continuous; Dec 31 -> Jan 1 always wraps across a year.
-            if (m < 12L && selected_years[[m]] == selected_years[[m + 1L]]) {
+            # naturally continuous except when February dropped a leap day
+            # (creating a 24-hour Feb 28 -> Mar 1 gap); Dec 31 -> Jan 1 always
+            # wraps across a year.
+            if (
+                m < 12L &&
+                    selected_years[[m]] == selected_years[[m + 1L]] &&
+                    !(m == 2L &&
+                        isTRUE(
+                            records[[selection$record_idx[[2L]]]]$dropped_leap
+                        ))
+            ) {
                 next
             }
             e_idx <- month_ends[[m]]
@@ -1229,6 +1312,12 @@ epw_agg__assemble_and_smooth <- function(records, selection, spec, cal) {
                 )
                 data.table::set(calc, j = field, value = vals)
                 smoothed_hours[touched_idx] <- TRUE
+                if (
+                    field %in%
+                        c("dry_bulb_temperature", "dew_point_temperature")
+                ) {
+                    temp_smoothed_hours[touched_idx] <- TRUE
+                }
                 boundary_touched <- TRUE
             }
             if (isTRUE(boundary_touched)) {
@@ -1238,8 +1327,8 @@ epw_agg__assemble_and_smooth <- function(records, selection, spec, cal) {
     }
 
     # Thermodynamic closure: enforce Tdp <= Tdb and recompute RH consistently
-    # via ASHRAE saturation vapour pressure where smoothing or clipping altered
-    # dry-bulb or dew-point temperatures, then enforce 0 <= RH <= 100 globally.
+    # via ASHRAE saturation vapour pressure only where smoothing or clipping
+    # altered dry-bulb or dew-point temperatures, then enforce 0 <= RH <= 100.
     tdb <- as.numeric(calc[["dry_bulb_temperature"]])
     tdp <- as.numeric(calc[["dew_point_temperature"]])
     rh <- as.numeric(calc[["relative_humidity"]])
@@ -1256,7 +1345,7 @@ epw_agg__assemble_and_smooth <- function(records, selection, spec, cal) {
         tdp[tdp_exceed] <- tdb[tdp_exceed]
     }
 
-    recompute_rh <- both_temp & (smoothed_hours | tdp_exceed)
+    recompute_rh <- both_temp & (temp_smoothed_hours | tdp_exceed)
     if (any(recompute_rh)) {
         rh_calc <- 100 *
             exp(
@@ -1604,6 +1693,40 @@ shift_epw_aggregate <- function(
     n_groups <- length(groups)
     rows <- vector("list", n_groups)
 
+    # Disambiguate output stems deterministically when group keys contain
+    # sanitized characters or would collide across groups (including case-
+    # insensitive filesystems).
+    safe_keys <- character(n_groups)
+    for (gi in seq_len(n_groups)) {
+        raw_key <- groups[[gi]]$group_key
+        sanitized <- morpher__safe_path(raw_key)
+        safe_keys[[gi]] <- if (!identical(sanitized, raw_key)) {
+            paste0(sanitized, "-", substr(state__hash(raw_key), 1L, 8L))
+        } else {
+            sanitized
+        }
+    }
+    lower_keys <- tolower(safe_keys)
+    dup_keys <- duplicated(lower_keys) | duplicated(lower_keys, fromLast = TRUE)
+    if (any(dup_keys)) {
+        for (gi in which(dup_keys)) {
+            grp_i <- groups[[gi]]
+            safe_keys[[gi]] <- paste0(
+                safe_keys[[gi]],
+                "-",
+                substr(
+                    state__hash(list(
+                        site = grp_i$site,
+                        group_key = grp_i$group_key,
+                        identity = grp_i$identity
+                    )),
+                    1L,
+                    8L
+                )
+            )
+        }
+    }
+
     for (gi in seq_len(n_groups)) {
         grp <- groups[[gi]]
         n_paths <- length(grp$paths)
@@ -1613,7 +1736,7 @@ shift_epw_aggregate <- function(
             )
         }
 
-        stem <- paste0(morpher__safe_path(grp$group_key), "-", method@method)
+        stem <- paste0(safe_keys[[gi]], "-", method@method)
         epw_path <- normalizePath(
             file.path(out_dir, paste0(stem, ".epw")),
             winslash = "/",
@@ -1690,14 +1813,16 @@ shift_epw_aggregate <- function(
                 selected_months = list(reused_info$selected_months)
             )
         } else {
-            diagnostics <- list()
+            base_diags <- vector("list", 2L)
+            n_base_diags <- 0L
             if (n_years < 10L) {
                 msg <- sprintf(
                     "Site '%s' has only %d input year(s); at least 10 years are recommended for stable TMY selection.",
                     grp$site,
                     n_years
                 )
-                diagnostics[[length(diagnostics) + 1L]] <- list(
+                n_base_diags <- n_base_diags + 1L
+                base_diags[[n_base_diags]] <- list(
                     severity = "warning",
                     code = "few_input_years",
                     message = msg
@@ -1707,7 +1832,8 @@ shift_epw_aggregate <- function(
 
             n_leap <- sum(vapply(records, `[[`, logical(1L), "dropped_leap"))
             if (n_leap > 0L) {
-                diagnostics[[length(diagnostics) + 1L]] <- list(
+                n_base_diags <- n_base_diags + 1L
+                base_diags[[n_base_diags]] <- list(
                     severity = "info",
                     code = "leap_days_dropped",
                     message = sprintf(
@@ -1718,9 +1844,10 @@ shift_epw_aggregate <- function(
             }
 
             selection <- epw_agg__select_months(records, method, cal)
-            if (length(selection$diagnostics)) {
-                diagnostics <- c(diagnostics, selection$diagnostics)
-            }
+            diagnostics <- c(
+                base_diags[seq_len(n_base_diags)],
+                selection$diagnostics
+            )
 
             assembled <- epw_agg__assemble_and_smooth(
                 records,

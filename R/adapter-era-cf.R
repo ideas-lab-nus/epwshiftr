@@ -1498,7 +1498,8 @@ reanalysis__materialize <- function(
     spec,
     overwrite = FALSE,
     resume = TRUE,
-    reporter = NULL
+    reporter = NULL,
+    reanalysis_store = NULL
 ) {
     if (!S7::S7_inherits(spec, ShiftReanalysisSpec)) {
         cli::cli_abort("`spec` must be a {.cls ShiftReanalysisSpec}.")
@@ -1518,6 +1519,24 @@ reanalysis__materialize <- function(
         arg = "calibration$years"
     )
     store <- shift_inspect__store(x)
+    explicit_reanalysis_store <- shift_stage__coalesce(
+        reanalysis_store,
+        if (S7::S7_inherits(x, ShiftStage)) x@meta$reanalysis_store else NULL
+    )
+    inferred_root <- reanalysis_store__infer_batch_root(store$path)
+    read_stores <- unique(unlist(
+        lapply(
+            list(store$path, explicit_reanalysis_store, inferred_root),
+            function(s) {
+                if (is.null(s)) NULL else reanalysis_store__base_dir(s)
+            }
+        ),
+        use.names = FALSE
+    ))
+    write_store <- shift_stage__coalesce(
+        explicit_reanalysis_store,
+        shift_stage__coalesce(inferred_root, store$path)
+    )
     identities <- reanalysis__identities(
         spec,
         site,
@@ -1581,21 +1600,29 @@ reanalysis__materialize <- function(
             )
         }
         # Cross-stage reuse: hydrate directly from verified hourly UTC Parquet
-        # partitions in the unified reanalysis store with zero network calls.
-        if (
-            isTRUE(resume) &&
-                !isTRUE(overwrite) &&
-                reanalysis_store__has_series(
-                    store = store,
-                    site = site,
-                    variable_id = source_variable,
-                    years = spec@years,
-                    product = spec@product,
-                    extraction_method = "nearest"
-                )
-        ) {
+        # partitions in the child store or shared root reanalysis store with
+        # zero network calls (including coordinate-matched site aliases).
+        hit_store <- NULL
+        if (isTRUE(resume) && !isTRUE(overwrite)) {
+            for (cand_store in read_stores) {
+                if (
+                    reanalysis_store__has_series(
+                        store = cand_store,
+                        site = site,
+                        variable_id = source_variable,
+                        years = spec@years,
+                        product = spec@product,
+                        extraction_method = "nearest"
+                    )
+                ) {
+                    hit_store <- cand_store
+                    break
+                }
+            }
+        }
+        if (!is.null(hit_store)) {
             read <- reanalysis_store__read_cf_raw(
-                store = store,
+                store = hit_store,
                 site = site,
                 source_variable = source_variable,
                 years = spec@years,
@@ -1639,11 +1666,12 @@ reanalysis__materialize <- function(
         read$requested_years <- requested_years
         raw[[source_variable]] <- read
         # Persist newly read hourly UTC data into the unified reanalysis store
-        # so downstream stages on the same store reuse it without re-downloading.
+        # (shared root store when running inside a batch) so sibling children
+        # and downstream stages reuse it without re-downloading.
         if (source_variable %in% names(REANALYSIS_STORE_CANONICAL_UNITS)) {
             tryCatch(
                 reanalysis_store__ingest_series(
-                    store = store,
+                    store = write_store,
                     site = site,
                     variable_id = source_variable,
                     years = spec@years,

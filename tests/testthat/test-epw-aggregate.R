@@ -873,4 +873,279 @@ test_that("multi-city inputs, leap normalization, ShiftOutputs, caching, and err
     ))
 })
 
+test_that("shift_epw_aggregate() disambiguates colliding stems, resolves ShiftBatch relative paths, and preserves transform_method/period groups", {
+    tmp <- tempfile("epw-agg-polish-")
+    on.exit(unlink(tmp, recursive = TRUE, force = TRUE), add = TRUE)
+
+    city_a <- vapply(
+        2015:2017,
+        function(yr) {
+            epw_agg_test__write_year_epw(
+                file.path(tmp, "inputs", sprintf("a_%d.epw", yr)),
+                year = yr,
+                city = "CityA",
+                temp_month_offset = rep((yr - 2016) * 0.5, 12L)
+            )
+        },
+        character(1L)
+    )
+    city_b <- vapply(
+        2015:2017,
+        function(yr) {
+            epw_agg_test__write_year_epw(
+                file.path(tmp, "inputs", sprintf("b_%d.epw", yr)),
+                year = yr,
+                city = "CityB",
+                temp_month_offset = rep((yr - 2016) * 1.0, 12L)
+            )
+        },
+        character(1L)
+    )
+
+    # 1) Stem collision: "city/a", "city-a", and "city:a" all sanitize to
+    #    "city-a" under morpher__safe_path() and must never collide on disk.
+    res_slug <- suppressWarnings(shift_epw_aggregate(
+        list("city/a" = city_a, "city-a" = city_b, "city:a" = city_a),
+        method = epw_aggregate("tmy"),
+        dir = file.path(tmp, "out_slug")
+    ))
+    expect_identical(nrow(res_slug), 3L)
+    expect_identical(length(unique(res_slug$epw)), 3L)
+    expect_identical(length(unique(res_slug$receipt)), 3L)
+    expect_true(all(file.exists(res_slug$epw)))
+    expect_true(grepl("city-a-tmy\\.epw$", res_slug[site == "city-a", epw]))
+    expect_true(grepl(
+        "city-a-[0-9a-f]{8}-tmy\\.epw$",
+        res_slug[site == "city/a", epw]
+    ))
+    expect_true(grepl(
+        "city-a-[0-9a-f]{8}-tmy\\.epw$",
+        res_slug[site == "city:a", epw]
+    ))
+
+    # 2) Multi-method / multi-period grouping preserves aggregation method and
+    #    renames transform `method` to `transform_method`.
+    multi_tbl <- data.table::rbindlist(list(
+        data.table::data.table(
+            site = "alpha",
+            source_id = "EC-Earth3",
+            experiment_id = "ssp245",
+            variant_label = "r1i1p1f1",
+            grid_label = "gr",
+            period = "2050s",
+            method = "epwshiftr",
+            scale = "monthly",
+            reconstruction = "additive",
+            year = 2015:2017,
+            epw = city_a
+        ),
+        data.table::data.table(
+            site = "alpha",
+            source_id = "EC-Earth3",
+            experiment_id = "ssp245",
+            variant_label = "r1i1p1f1",
+            grid_label = "gr",
+            period = "2080s",
+            method = "quantile_mapping",
+            scale = "daily",
+            reconstruction = "empirical",
+            year = 2015:2017,
+            epw = city_b
+        )
+    ))
+    res_multi <- suppressWarnings(shift_epw_aggregate(
+        multi_tbl,
+        method = epw_aggregate("tmy"),
+        dir = file.path(tmp, "out_multi")
+    ))
+    expect_identical(nrow(res_multi), 2L)
+    expect_identical(unique(res_multi$method), "tmy")
+    expect_setequal(
+        res_multi$transform_method,
+        c("epwshiftr", "quantile_mapping")
+    )
+    expect_setequal(res_multi$period, c("2050s", "2080s"))
+    expect_setequal(res_multi$scale, c("monthly", "daily"))
+    expect_setequal(res_multi$grid_label, "gr")
+    expect_identical(length(unique(res_multi$epw)), 2L)
+
+    # 3) ShiftBatch relative `path` resolution against each child's own store_path
+    batch_root <- file.path(tmp, "batch_root")
+    child1_store <- file.path(batch_root, "siteA", "child1")
+    child2_store <- file.path(batch_root, "siteB", "child2")
+    dir.create(file.path(child1_store, "outputs"), recursive = TRUE)
+    dir.create(file.path(child2_store, "outputs"), recursive = TRUE)
+    c1_rel <- sprintf("outputs/a_%d.epw", 2015:2017)
+    c2_rel <- sprintf("outputs/b_%d.epw", 2015:2017)
+    file.copy(city_a, file.path(child1_store, c1_rel))
+    file.copy(city_b, file.path(child2_store, c2_rel))
+
+    ch1 <- shift_stage__new(
+        ShiftOutputs,
+        stage = "outputs",
+        store_path = child1_store,
+        meta = list(
+            site_id = "siteA",
+            outputs = data.table::data.table(
+                year = 2015:2017,
+                path = c1_rel
+            )
+        )
+    )
+    ch2 <- shift_stage__new(
+        ShiftOutputs,
+        stage = "outputs",
+        store_path = child2_store,
+        meta = list(
+            site_id = "siteB",
+            outputs = data.table::data.table(
+                year = 2015:2017,
+                path = c2_rel
+            )
+        )
+    )
+    manifest <- data.table::data.table(
+        site_id = c("siteA", "siteB"),
+        child_key = c("k1", "k2"),
+        method = c("epwshiftr", "epwshiftr"),
+        scale = c("monthly", "monthly"),
+        reconstruction = c("default", "default"),
+        model = c("EC-Earth3", "EC-Earth3"),
+        member = c("r1i1p1f1", "r1i1p1f1"),
+        grid = c("gr", "gr"),
+        store = c(child1_store, child2_store)
+    )
+    batch <- shift_stage__new(
+        ShiftBatch,
+        stage = "batch",
+        store_path = batch_root,
+        ids = list(batch_id = "mock-batch"),
+        meta = list(
+            children = list(k1 = ch1, k2 = ch2),
+            manifest = manifest
+        )
+    )
+    res_batch <- suppressWarnings(shift_epw_aggregate(
+        batch,
+        method = epw_aggregate("tmy"),
+        dir = file.path(tmp, "out_batch")
+    ))
+    expect_identical(nrow(res_batch), 2L)
+    expect_setequal(res_batch$site, c("siteA", "siteB"))
+    expect_true(all(file.exists(res_batch$epw)))
+})
+
+test_that("epw_agg__assemble_and_smooth preserves sub-freezing RH when temperatures are untouched and smooths leap-year Feb 28 -> Mar 1", {
+    tmp <- tempfile("epw-agg-smooth-edge-")
+    on.exit(unlink(tmp, recursive = TRUE, force = TRUE), add = TRUE)
+    cal <- epw_agg__canonical_calendar()
+
+    # 1) Sub-freezing RH preservation: zero Tdb/Tdp jump across Jan 31 -> Feb 1,
+    #    nonzero pressure jump -> pressure is smoothed, sub-freezing RH untouched.
+    f1 <- epw_agg_test__write_year_epw(
+        file.path(tmp, "cold_2019.epw"),
+        year = 2019L,
+        temp_month_offset = rep(-30, 12L),
+        pressure_month_offset = rep(0, 12L)
+    )
+    f2 <- epw_agg_test__write_year_epw(
+        file.path(tmp, "cold_2020.epw"),
+        year = 2020L,
+        temp_month_offset = rep(-30, 12L),
+        pressure_month_offset = rep(1500, 12L)
+    )
+    rec1 <- epw_agg__read_annual_epw(f1, 2019L, cal)
+    rec2 <- epw_agg__read_annual_epw(f2, 2020L, cal)
+    # Pin Tdb/Tdp constant sub-freezing across boundary with custom valid RH = 82
+    for (nm in c("calc", "raw")) {
+        data.table::set(
+            rec1[[nm]],
+            j = "dry_bulb_temperature",
+            value = rep(-10, 8760L)
+        )
+        data.table::set(
+            rec1[[nm]],
+            j = "dew_point_temperature",
+            value = rep(-12, 8760L)
+        )
+        data.table::set(
+            rec1[[nm]],
+            j = "relative_humidity",
+            value = rep(82, 8760L)
+        )
+        data.table::set(
+            rec2[[nm]],
+            j = "dry_bulb_temperature",
+            value = rep(-10, 8760L)
+        )
+        data.table::set(
+            rec2[[nm]],
+            j = "dew_point_temperature",
+            value = rep(-12, 8760L)
+        )
+        data.table::set(
+            rec2[[nm]],
+            j = "relative_humidity",
+            value = rep(82, 8760L)
+        )
+    }
+    sel_cold <- list(
+        record_idx = c(1L, rep(2L, 11L)),
+        selected_months = data.table::data.table(
+            month = 1:12,
+            source_year = c(2019L, rep(2020L, 11L))
+        )
+    )
+    res_cold <- epw_agg__assemble_and_smooth(
+        list(rec1, rec2),
+        sel_cold,
+        epw_aggregate("tmy", boundary_smoothing_hours = 6L),
+        cal
+    )
+    # Jan 31 24:00 (hour 744) & Feb 1 01:00 (hour 745): pressure smoothed, RH stays 82
+    expect_gt(res_cold$corrections$boundaries_smoothed, 0L)
+    expect_equal(res_cold$weather$relative_humidity[740:750], rep(82, 11L))
+
+    # 2) Leap-year Feb 28 -> Mar 1 smoothing is NOT skipped when both Feb and Mar
+    #    come from the same leap year (where Feb 29 was dropped).
+    f_leap <- epw_agg_test__write_year_epw(
+        file.path(tmp, "leap_2020.epw"),
+        year = 2020L,
+        leap = TRUE,
+        temp_month_offset = c(0, 0, 12, rep(0, 9L))
+    )
+    rec_leap <- epw_agg__read_annual_epw(f_leap, 2020L, cal)
+    expect_true(isTRUE(rec_leap$dropped_leap))
+    sel_leap <- list(
+        record_idx = rep(1L, 12L),
+        selected_months = data.table::data.table(
+            month = 1:12,
+            source_year = rep(2020L, 12L)
+        )
+    )
+    res_leap_raw <- epw_agg__assemble_and_smooth(
+        list(rec_leap),
+        sel_leap,
+        epw_aggregate("tmy", boundary_smoothing_hours = 0L),
+        cal
+    )
+    res_leap_sm <- epw_agg__assemble_and_smooth(
+        list(rec_leap),
+        sel_leap,
+        epw_aggregate("tmy", boundary_smoothing_hours = 6L),
+        cal
+    )
+    feb_end <- sum(EPW_AGG__MONTH_HOURS[1:2])
+    jump_raw <- abs(
+        res_leap_raw$weather$dry_bulb_temperature[[feb_end + 1L]] -
+            res_leap_raw$weather$dry_bulb_temperature[[feb_end]]
+    )
+    jump_sm <- abs(
+        res_leap_sm$weather$dry_bulb_temperature[[feb_end + 1L]] -
+            res_leap_sm$weather$dry_bulb_temperature[[feb_end]]
+    )
+    expect_gt(jump_raw, 5)
+    expect_lt(jump_sm, jump_raw * 0.25)
+})
+
 # vim: fdm=marker :

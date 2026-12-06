@@ -844,4 +844,616 @@ test_that("Phase 1 end-to-end chain: shift_sites -> shift_extract(store) -> shif
     expect_true(all(nzchar(preflight$checksum)))
 })
 
+test_that("in-year timestamp guard rejects padding-only years without committing", {
+    tmp <- tempfile("reanalysis-inyear-guard-")
+    on.exit(unlink(tmp, recursive = TRUE, force = TRUE), add = TRUE)
+
+    site <- shift_site(
+        "gz",
+        lon = 113.3,
+        lat = 23.1,
+        metadata = list(timezone = 8, elevation = 41)
+    )
+    utc_2020 <- seq(
+        as.POSIXct("2020-01-01 00:00:00", tz = "UTC"),
+        as.POSIXct("2020-12-31 23:00:00", tz = "UTC"),
+        by = "hour"
+    )
+    field_2020 <- data.table::data.table(
+        utc_time = utc_2020,
+        value = rep(295, length(utc_2020)),
+        grid_lat = 23.0,
+        grid_lon = 113.25,
+        grid_dist_km = 0
+    )
+
+    expect_error(
+        reanalysis_store__ingest_series(
+            store = tmp,
+            site = site,
+            variable_id = "tas",
+            years = c(2020L, 2021L),
+            field_data = field_2020,
+            units = "K",
+            product = "single_levels",
+            access = "arco",
+            extraction_method = "nearest"
+        ),
+        "No in-year hourly ERA5 records"
+    )
+
+    # Neither 2021.parquet nor 2020.parquet should be committed on failure.
+    pq_2021 <- reanalysis_store__parquet_path(
+        reanalysis_store__root(tmp),
+        "gz",
+        "tas",
+        2021L
+    )
+    expect_false(file.exists(pq_2021))
+    rows <- reanalysis_store__query_series(tmp, site_ids = "gz")
+    expect_identical(nrow(rows), 0L)
+
+    # Valid single-year ingest succeeds and respects overwrite = FALSE.
+    ingested <- reanalysis_store__ingest_series(
+        store = tmp,
+        site = site,
+        variable_id = "tas",
+        years = 2020L,
+        field_data = field_2020,
+        units = "K",
+        overwrite = FALSE
+    )
+    expect_identical(nrow(ingested), 1L)
+    expect_error(
+        reanalysis_store__ingest_series(
+            store = tmp,
+            site = site,
+            variable_id = "tas",
+            years = 2020L,
+            field_data = field_2020,
+            units = "K",
+            overwrite = FALSE
+        )
+    )
+})
+
+test_that("reanalysis_store__safe_slug disambiguates sanitized site IDs without disk collisions", {
+    tmp <- tempfile("reanalysis-slug-collision-")
+    on.exit(unlink(tmp, recursive = TRUE, force = TRUE), add = TRUE)
+
+    expect_identical(reanalysis_store__safe_slug("city_a"), "city_a")
+    expect_false(identical(
+        reanalysis_store__safe_slug("city.a"),
+        reanalysis_store__safe_slug("city_a")
+    ))
+    expect_match(reanalysis_store__safe_slug("city.a"), "^city_a_[0-9a-f]{8}$")
+
+    s_dot <- shift_site(
+        "city.a",
+        lon = 113.3,
+        lat = 23.1,
+        metadata = list(timezone = 8, elevation = 10)
+    )
+    s_und <- shift_site(
+        "city_a",
+        lon = 121.5,
+        lat = 31.2,
+        metadata = list(timezone = 8, elevation = 20)
+    )
+    utc <- seq(
+        as.POSIXct("2020-01-01 00:00:00", tz = "UTC"),
+        as.POSIXct("2020-01-02 23:00:00", tz = "UTC"),
+        by = "hour"
+    )
+    reanalysis_store__ingest_series(
+        store = tmp,
+        site = s_dot,
+        variable_id = "tas",
+        years = 2020L,
+        field_data = data.table::data.table(
+            utc_time = utc,
+            value = rep(290, length(utc)),
+            grid_lat = 23.0,
+            grid_lon = 113.25,
+            grid_dist_km = 0
+        ),
+        units = "K"
+    )
+    reanalysis_store__ingest_series(
+        store = tmp,
+        site = s_und,
+        variable_id = "tas",
+        years = 2020L,
+        field_data = data.table::data.table(
+            utc_time = utc,
+            value = rep(305, length(utc)),
+            grid_lat = 31.25,
+            grid_lon = 121.5,
+            grid_dist_km = 0
+        ),
+        units = "K"
+    )
+
+    r_dot <- reanalysis_store__read_series(tmp, "city.a", "tas", 2020L)
+    r_und <- reanalysis_store__read_series(tmp, "city_a", "tas", 2020L)
+    expect_false(identical(r_dot$path, r_und$path))
+    expect_equal(unique(r_dot$data$value), 290)
+    expect_equal(unique(r_und$data$value), 305)
+})
+
+test_that("shift_extract(shift_era5(...)) records non-resumable step so shift_resume() fails cleanly", {
+    tmp <- tempfile("reanalysis-nonresumable-")
+    on.exit(unlink(tmp, recursive = TRUE, force = TRUE), add = TRUE)
+    reanalysis_store_test__mock_cds()
+
+    site <- shift_site(
+        "gz",
+        lon = 113.3,
+        lat = 23.1,
+        metadata = list(timezone = 8, elevation = 41)
+    )
+    climate <- shift_extract(
+        shift_era5(2020L, variables = "tas"),
+        sites = site,
+        store = tmp,
+        ui = shift_ui(progress = "none")
+    )
+    run_id <- climate@ids$run_id
+    run_store <- shift_inspect__store(tmp, create = FALSE)
+    on.exit(try(run_store$close(), silent = TRUE), add = TRUE)
+
+    step <- shift_run_store__latest_step(run_store, run_id)
+    expect_false(isTRUE(step$resumable[[1L]]))
+    expect_match(
+        step$nonresumable_reason[[1L]],
+        "shift_extract\\(\\) is called again"
+    )
+
+    # Simulate an interrupted run and verify shift_resume() gives a clear
+    # non-resumable message rather than crashing on NULL input.
+    shift_run_store__run_update(run_store, run_id, status = "failed")
+    run_store$close()
+    failed_run <- shift_get(run_id, store = tmp)
+    expect_error(
+        shift_resume(failed_run, ui = shift_ui(progress = "none")),
+        "cannot be resumed across sessions"
+    )
+})
+
+test_that("reanalysis_store__geopotential keys by product, validates units, and isolates per-site failures", {
+    tmp <- tempfile("reanalysis-geopot-units-")
+    on.exit(unlink(tmp, recursive = TRUE, force = TRUE), add = TRUE)
+
+    # Direct unit handling in reanalysis_store__read_geopotential_nc()
+    write_geo <- function(path, val, units_attr = "m**2 s**-2") {
+        nc <- RNetCDF::create.nc(path)
+        on.exit(RNetCDF::close.nc(nc), add = TRUE)
+        RNetCDF::dim.def.nc(nc, "latitude", 1L)
+        RNetCDF::dim.def.nc(nc, "longitude", 1L)
+        RNetCDF::var.def.nc(nc, "latitude", "NC_DOUBLE", "latitude")
+        RNetCDF::var.def.nc(nc, "longitude", "NC_DOUBLE", "longitude")
+        RNetCDF::var.put.nc(nc, "latitude", 23.0)
+        RNetCDF::var.put.nc(nc, "longitude", 113.25)
+        RNetCDF::var.def.nc(nc, "z", "NC_DOUBLE", c("longitude", "latitude"))
+        if (!is.null(units_attr)) {
+            RNetCDF::att.put.nc(nc, "z", "units", "NC_CHAR", units_attr)
+        }
+        RNetCDF::var.put.nc(nc, "z", array(val, dim = c(1L, 1L)))
+        path
+    }
+    dir.create(tmp, recursive = TRUE, showWarnings = FALSE)
+    g_m2s2 <- write_geo(file.path(tmp, "g1.nc"), 980.665, "m2/s2")
+    g_m <- write_geo(file.path(tmp, "g2.nc"), 125.0, "m")
+    g_bad <- write_geo(file.path(tmp, "g3.nc"), 500.0, "Pa")
+
+    p1 <- reanalysis_store__read_geopotential_nc(g_m2s2, 23.1, 113.3)
+    expect_equal(p1$elevation_m, 100.0, tolerance = 1e-12)
+    p2 <- reanalysis_store__read_geopotential_nc(g_m, 23.1, 113.3)
+    expect_equal(p2$elevation_m, 125.0, tolerance = 1e-12)
+    expect_equal(p2$geopotential_m2_s2, 125.0 * 9.80665, tolerance = 1e-12)
+    expect_error(
+        reanalysis_store__read_geopotential_nc(g_bad, 23.1, 113.3),
+        "Unsupported ERA5 geopotential units"
+    )
+
+    # Product-keyed geopotential cache separates single_levels and land.
+    store_prod <- file.path(tmp, "store_prod")
+    mock <- reanalysis_store_test__mock_cds(z_value = 980.665)
+    geo_sl <- reanalysis_store__geopotential(
+        store_prod,
+        lat = 23.1,
+        lon = 113.3,
+        product = "single_levels"
+    )
+    expect_match(geo_sl$grid_key, "^single_levels:")
+    n_after_sl <- mock$counter
+    geo_land <- reanalysis_store__geopotential(
+        store_prod,
+        lat = 23.1,
+        lon = 113.3,
+        product = "land"
+    )
+    expect_match(geo_land$grid_key, "^land:")
+    expect_identical(mock$counter, n_after_sl + 1L)
+    expect_false(isTRUE(geo_land$reused))
+
+    # Per-site error boundary for geopotential in shift_epw_reanalysis()
+    store_err <- file.path(tmp, "store_err")
+    out_err <- file.path(tmp, "out_err")
+    testthat::local_mocked_bindings(
+        reanalysis_store__geopotential = function(store, lat, lon, ...) {
+            if (lat > 30) {
+                cli::cli_abort("Simulated geopotential CDS failure")
+            }
+            list(
+                grid_key = "single_levels:23.0000_113.2500",
+                grid_lat = 23.0,
+                grid_lon = 113.25,
+                geopotential_m2_s2 = 402.07265,
+                elevation_m = 41.0,
+                asset_sha256 = "mock",
+                elevation_source = "era5_geopotential",
+                reused = FALSE
+            )
+        }
+    )
+    sites_mix <- shift_sites(
+        shift_site(
+            "fail_north",
+            lon = 116.4,
+            lat = 39.9,
+            metadata = list(timezone = 8)
+        ),
+        shift_site(
+            "ok_south",
+            lon = 113.3,
+            lat = 23.1,
+            metadata = list(timezone = 8)
+        )
+    )
+    res_mix <- suppressWarnings(shift_epw_reanalysis(
+        shift_era5(2020L),
+        sites = sites_mix,
+        dir = out_err,
+        store = store_err
+    ))
+    expect_identical(nrow(res_mix), 2L)
+    expect_identical(res_mix[site == "fail_north", status][[1L]], "failed")
+    expect_match(
+        res_mix[site == "fail_north", error][[1L]],
+        "Simulated geopotential CDS failure"
+    )
+    expect_true(file.exists(res_mix[site == "fail_north", receipt][[1L]]))
+    expect_identical(res_mix[site == "ok_south", status][[1L]], "complete")
+    expect_true(file.exists(res_mix[site == "ok_south", epw][[1L]]))
+})
+
+test_that("split monthly CDS reads abort when extraction grid coordinates shift across months", {
+    tmp <- tempfile("reanalysis-cds-grid-shift-")
+    on.exit(unlink(tmp, recursive = TRUE, force = TRUE), add = TRUE)
+
+    site <- shift_site(
+        "gz",
+        lon = 113.3,
+        lat = 23.1,
+        metadata = list(timezone = 8, elevation = 41)
+    )
+    read_call <- 0L
+    testthat::local_mocked_bindings(
+        reanalysis_store__fetch_raw_asset = function(
+            store,
+            dataset_id,
+            request,
+            ...
+        ) {
+            list(
+                path = file.path(tmp, "dummy.nc"),
+                sha256 = state__hash(request),
+                bytes = 100,
+                asset_row = data.frame(
+                    asset_id = state__hash(request),
+                    product = "single_levels",
+                    access = "cds",
+                    variable_id = "tas",
+                    site_key = "23.100000_113.300000",
+                    year_start = 2020L,
+                    year_end = 2020L,
+                    request_hash = state__hash(request),
+                    path = "dummy.nc",
+                    sha256 = state__hash(request),
+                    bytes = 100,
+                    created_at = state__now_utc(),
+                    stringsAsFactors = FALSE
+                ),
+                reused = FALSE
+            )
+        },
+        reanalysis_store__read_raw_netcdf = function(...) {
+            read_call <<- read_call + 1L
+            glat <- if (read_call == 1L) 23.0 else 23.25
+            t0 <- as.POSIXct("2020-01-01 00:00:00", tz = "UTC") +
+                (read_call - 1L) * 3600
+            list(
+                data = data.table::data.table(
+                    utc_time = t0,
+                    value = 295,
+                    grid_lat = glat,
+                    grid_lon = 113.25,
+                    grid_dist_km = 0
+                ),
+                units = "K",
+                variable = "tas",
+                grid_lat = glat,
+                grid_lon = 113.25,
+                grid_dist_km = 0
+            )
+        }
+    )
+
+    expect_error(
+        reanalysis_store__acquire(
+            shift_era5(2020L, variables = "tas", access = "cds"),
+            sites = site,
+            store = tmp,
+            extraction_method = "nearest"
+        ),
+        "changed extraction grid coordinates"
+    )
+})
+
+test_that("reanalysis store validates timezone, circular longitude, and missing table guard", {
+    tmp <- tempfile("reanalysis-nits-")
+    on.exit(unlink(tmp, recursive = TRUE, force = TRUE), add = TRUE)
+
+    # Circular longitude equality across the antimeridian
+    expect_true(reanalysis_store__coords_equal(23.1, 180, 23.1, -180))
+    expect_true(reanalysis_store__coords_equal(
+        23.1,
+        179.9999999,
+        23.1,
+        -179.9999999
+    ))
+    expect_false(reanalysis_store__coords_equal(23.1, 179.9, 23.1, -179.9))
+
+    # Missing reanalysis_series table in an existing DuckDB file aborts cleanly
+    empty_store <- file.path(tmp, "empty_db")
+    dir.create(reanalysis_store__root(empty_store), recursive = TRUE)
+    conn <- ddb_connect(
+        reanalysis_store__db_path(empty_store),
+        read_only = FALSE
+    )
+    ddb_disconnect(conn)
+    expect_error(
+        reanalysis_store__read_series(empty_store, "gz", "tas", 2020L),
+        "no indexed series"
+    )
+
+    # Invalid site@metadata$timezone is rejected in shift_extract(shift_era5(...))
+    reanalysis_store_test__mock_cds()
+    bad_site <- shift_site(
+        "bad_tz",
+        lon = 113.3,
+        lat = 23.1,
+        metadata = list(timezone = "UTC+8")
+    )
+    expect_error(
+        shift_extract(
+            shift_era5(2020L, variables = "tas"),
+            sites = bad_site,
+            store = file.path(tmp, "tz_store"),
+            ui = shift_ui(progress = "none")
+        ),
+        "timezone"
+    )
+})
+
+test_that("Stage 1 -> Stage 3 shift_epw_future(calibration = shift_era5(), store = shared_store) achieves 0 CDS calls via root store and coordinate fallback", {
+    skip_on_cran()
+    local_test_cache()
+
+    tmp <- tempfile("reanalysis-stage1-to-stage3-")
+    on.exit(unlink(tmp, recursive = TRUE, force = TRUE), add = TRUE)
+    shared_store <- file.path(tmp, "shared_store")
+    epw_dir <- file.path(tmp, "annual_epws")
+    tmy_dir <- file.path(tmp, "tmy_epws")
+    future_dir <- file.path(tmp, "future_epws")
+    nc_dir <- file.path(tmp, "cmip6_nc")
+    dir.create(nc_dir, recursive = TRUE, showWarnings = FALSE)
+
+    mock_cds <- reanalysis_store_test__mock_cds()
+
+    # Stage 1: populate shared_store with ERA5 2019:2020 under site_id = "Guangzhou"
+    stage1_site <- shift_site(
+        id = "Guangzhou",
+        lon = 113.3,
+        lat = 23.1,
+        metadata = list(timezone = 8, elevation = 41, country = "China")
+    )
+    climate <- shift_extract(
+        shift_era5(2019:2020),
+        sites = stage1_site,
+        store = shared_store,
+        ui = shift_ui(progress = "none")
+    )
+    expect_true(S7::S7_inherits(climate, ShiftClimate))
+    expect_identical(mock_cds$counter, 10L)
+
+    # Stage 2: synthesize reference EPWs + TMY EPW from shared_store (0 CDS calls).
+    # Loading baseline_sites from TMY EPW assigns id = "Guangzhou-tmy" at the
+    # exact same coordinates (113.3, 23.1) as Stage 1 "Guangzhou".
+    annual_epws <- shift_epw_reanalysis(
+        shift_era5(2019:2020),
+        sites = stage1_site,
+        dir = epw_dir,
+        store = shared_store
+    )
+    tmy <- suppressWarnings(shift_epw_aggregate(
+        annual_epws,
+        method = epw_aggregate("tmy"),
+        dir = tmy_dir
+    ))
+    expect_identical(mock_cds$counter, 10L)
+
+    baseline_sites <- shift_sites(tmy$epw)
+    expect_false(identical(baseline_sites@sites[[1L]]@id, stage1_site@id))
+    expect_equal(
+        baseline_sites@sites[[1L]]@lat,
+        stage1_site@lat,
+        tolerance = 1e-6
+    )
+    expect_equal(
+        baseline_sites@sites[[1L]]@lon,
+        stage1_site@lon,
+        tolerance = 1e-6
+    )
+
+    # Build minimal local daily CMIP6 NetCDF fixtures for daily_transform("qm_morphing")
+    # (which requires daily `tas` for model_future, model_historical, and observed_reference).
+    fut_nc <- file.path(nc_dir, "tas_day_2060.nc")
+    hist_nc <- file.path(nc_dir, "tas_day_2019_2020.nc")
+    write_local_cmip6_netcdf_fixture(
+        fut_nc,
+        year = 2060L,
+        variable_id = "tas",
+        n_years = 1L,
+        frequency = "day"
+    )
+    write_local_cmip6_netcdf_fixture(
+        hist_nc,
+        year = 2019L,
+        variable_id = "tas",
+        n_years = 2L,
+        frequency = "day"
+    )
+
+    make_cmip_doc <- function(path, exp_id, act_id, dt_start, dt_end) {
+        doc <- esgf_test__file_docs(
+            basename(path),
+            opendap_url = path,
+            download_url = path,
+            variable_id = "tas",
+            datetime_start = dt_start,
+            datetime_end = dt_end
+        )
+        doc$checksum <- checksum_file(path)
+        doc$activity_id <- act_id
+        doc$source_id <- "BCC-CSM2-MR"
+        doc$experiment_id <- exp_id
+        doc$variant_label <- "r1i1p1f1"
+        doc$grid_label <- "gn"
+        doc$frequency <- "day"
+        doc$table_id <- "day"
+        doc$dataset_id <- sprintf("ds-%s-tas", exp_id)
+        doc$master_id <- sprintf("ms-%s-tas", exp_id)
+        doc$instance_id <- sprintf("inst-%s-tas.v1", exp_id)
+        doc$tracking_id <- sprintf("hdl:test/%s-tas", exp_id)
+        doc$id <- sprintf("%s-tas|%s", exp_id, doc$dataset_id)
+        doc
+    }
+    fut_doc <- make_cmip_doc(
+        fut_nc,
+        "ssp585",
+        "ScenarioMIP",
+        "2060-01-01T00:00:00Z",
+        "2060-12-31T23:59:59Z"
+    )
+    hist_doc <- make_cmip_doc(
+        hist_nc,
+        "historical",
+        "CMIP",
+        "2019-01-01T00:00:00Z",
+        "2020-12-31T23:59:59Z"
+    )
+
+    ds_exps <- character()
+    testthat::local_mocked_bindings(
+        query__collect = function(
+            index_node,
+            params,
+            required_fields = NULL,
+            ...
+        ) {
+            type <- query_param__value(params$type())
+            exps <- as.character(shift_test__param_value(
+                params,
+                "experiment_id"
+            ))
+            exps <- exps[!is.na(exps) & nzchar(exps)]
+            if (identical(type, "Dataset")) {
+                ds_exps <<- exps
+                docs <- data.table::rbindlist(
+                    lapply(
+                        if (length(exps)) exps else c("ssp585", "historical"),
+                        function(ex) {
+                            d <- esgf_test__dataset_docs("tas")
+                            d$source_id <- "BCC-CSM2-MR"
+                            d$experiment_id <- ex
+                            d$variant_label <- "r1i1p1f1"
+                            d$grid_label <- "gn"
+                            d$frequency <- "day"
+                            d$table_id <- "day"
+                            d$activity_id <- if (identical(ex, "historical")) {
+                                "CMIP"
+                            } else {
+                                "ScenarioMIP"
+                            }
+                            d
+                        }
+                    ),
+                    fill = TRUE
+                )
+            } else {
+                req_exps <- if (length(exps)) exps else ds_exps
+                docs <- if ("historical" %in% req_exps) {
+                    as.data.frame(hist_doc)
+                } else {
+                    as.data.frame(fut_doc)
+                }
+            }
+            fields <- query_param__value(params$fields())
+            if (is.null(fields) || identical(fields, "*")) {
+                fields <- names(docs)
+            }
+            params$fields(unique(c(fields, required_fields)))
+            response <- esgf_test__response(docs)
+            list(
+                response = response,
+                docs = response$response$docs,
+                parameter = params
+            )
+        }
+    )
+
+    # Stage 3: shift_epw_future(..., calibration = shift_era5(2019:2020), store = shared_store)
+    # MUST make 0 CDS network calls despite running in a child store beneath
+    # <shared_store>/batches/<batch_id>/... AND using a different site_id!
+    cds_before_stage3 <- mock_cds$counter
+    batch <- shift_epw_future(
+        sites = baseline_sites,
+        climate = shift_cmip6(
+            model = "BCC-CSM2-MR",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gn",
+            frequency = "day",
+            table = "day",
+            index_nodes = "https://example.org"
+        ),
+        periods = list(`2060s` = 2060L),
+        transform = daily_transform("qm_morphing"),
+        reference = shift_reference(2019:2020),
+        calibration = shift_era5(2019:2020),
+        dir = future_dir,
+        store = shared_store,
+        control = shift_control(strict = FALSE),
+        ui = shift_ui(progress = "none")
+    )
+
+    expect_identical(mock_cds$counter, cds_before_stage3)
+    expect_identical(shift_status(batch), "completed")
+    outs <- shift_outputs(batch)
+    expect_identical(nrow(outs), 1L)
+    expect_true(file.exists(outs$export_path[[1L]]))
+})
+
 # vim: fdm=marker :
