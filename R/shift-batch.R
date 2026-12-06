@@ -1406,36 +1406,11 @@ shift_batch__references <- function(
 # Defaults belong to shift_site(); this layer owns ordering and durable identity.
 # shift_batch__sites {{{
 shift_batch__sites <- function(sites) {
-    if (S7::S7_inherits(sites, ShiftSite)) {
-        sites <- list(sites)
-    }
-    if (
-        !is.list(sites) ||
-            !length(sites) ||
-            !all(vapply(sites, S7::S7_inherits, logical(1L), class = ShiftSite))
-    ) {
-        cli::cli_abort(
-            "`sites` must be a shift_site() object or a non-empty list of shift_site() objects."
-        )
-    }
+    sites <- shift_spec__normalize_sites(sites, require_epw = TRUE)
     ids <- vapply(sites, function(site) site@id, character(1L))
-    checkmate::assert_character(
-        ids,
-        any.missing = FALSE,
-        unique = TRUE,
-        min.chars = 1L
-    )
-    if (any(!nzchar(trimws(ids)))) {
-        cli::cli_abort("Every site ID must contain a non-whitespace character.")
-    }
     paths <- vapply(
         sites,
         function(site) {
-            if (is.null(site@epw)) {
-                cli::cli_abort(
-                    "Site {.val {site@id}} needs a baseline EPW for future-weather generation."
-                )
-            }
             path <- if (shift_spec__is_epw_object(site@epw)) {
                 epw_file_coerce(site@epw)$path()
             } else {

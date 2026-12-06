@@ -2254,12 +2254,21 @@ test_that("site objects preserve coordinates, metadata and EPW identities", {
         2L
     )
     child <- batch@meta$children[[3L]]
-    expect_identical(child@meta$site@metadata, list(note = "target"))
+    expected_meta <- list(
+        timezone = 8,
+        elevation = 15,
+        state = "NA",
+        country = "Singapore",
+        wmo_number = "486980",
+        metadata_source = "epw",
+        note = "target"
+    )
+    expect_identical(child@meta$site@metadata, expected_meta)
     expect_identical(
         shift_persist__plan_from_spec(shift_persist__plan_spec(
             child
         ))@meta$site@metadata,
-        list(note = "target")
+        expected_meta
     )
     original <- batch@ids$batch_id
     sites[[1L]]@lon <- 111

@@ -237,6 +237,19 @@ test_that("public reference conversion is offline, resumable and failure preserv
     expect_false(one$reused)
     expect_true(file.exists(one$epw))
     expect_equal(EpwFile$new(one$epw)$header("GROUND TEMPERATURES"), "0")
+    expect_equal(
+        EpwFile$new(one$epw)$data()$liquid_precip_depth,
+        rep(1, 8760)
+    )
+    one_missing <- reference_test__run(
+        dir,
+        data = input,
+        precipitation = "missing"
+    )
+    expect_equal(
+        EpwFile$new(one_missing$epw)$data()$liquid_precip_depth,
+        rep(999, 8760)
+    )
     two <- reference_test__run(dir, data = input)
     expect_true(two$reused)
     expect_identical(two$epw, one$epw)
@@ -926,8 +939,13 @@ test_that("ERA5 interpolation cannot silently drop missing sources or fetch poin
     expect_identical(result$status, "failed")
     expect_match(result$error, "finite")
     expect_error(
-        era_spatial_test__run(withr::local_tempdir(), NULL),
-        "local NetCDF"
+        shift_epw_reanalysis(
+            shift_era5(2001, access = "arco"),
+            era_spatial_test__site(),
+            withr::local_tempdir(),
+            extraction_method = "bilinear"
+        ),
+        "gridded CDS"
     )
     expect_error(
         era_spatial_test__run(

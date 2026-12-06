@@ -596,6 +596,372 @@ shift_spec__site_default_id <- function(epw, location) {
 }
 # }}}
 
+# Extract canonical site metadata fields from a parsed EPW LOCATION record.
+# shift_spec__epw_metadata {{{
+shift_spec__epw_metadata <- function(location) {
+    if (is.null(location)) {
+        return(list())
+    }
+    num_val <- function(keys) {
+        val <- shift_spec__location_value(location, keys)
+        if (is.null(val)) {
+            return(NULL)
+        }
+        num <- suppressWarnings(as.numeric(val[[1L]]))
+        if (length(num) == 1L && is.finite(num)) num else NULL
+    }
+    chr_val <- function(keys) {
+        val <- shift_spec__location_value(location, keys)
+        if (is.null(val)) {
+            return(NULL)
+        }
+        txt <- trimws(as.character(val[[1L]]))
+        if (length(txt) == 1L && !is.na(txt) && nzchar(txt)) txt else NULL
+    }
+    derived <- compact_list(list(
+        timezone = num_val(c("time_zone", "timezone")),
+        elevation = num_val("elevation"),
+        state = chr_val(c("state_province", "state")),
+        country = chr_val("country"),
+        wmo_number = chr_val("wmo_number")
+    ))
+    derived$metadata_source <- "epw"
+    derived
+}
+# }}}
+
+# Merge EPW-derived metadata defaults with explicit caller overrides without
+# mutating the caller's metadata list.
+# shift_spec__merge_metadata {{{
+shift_spec__merge_metadata <- function(defaults, overrides) {
+    if (!length(defaults)) {
+        return(if (length(overrides)) as.list(overrides) else list())
+    }
+    merged <- defaults
+    if (length(overrides)) {
+        for (nm in names(overrides)) {
+            merged[nm] <- list(overrides[[nm]])
+        }
+    }
+    merged
+}
+# }}}
+
+# Injectable wrapper around lutz::tz_lookup_coords() for administrative
+# timezone resolution without longitude approximation.
+# shift_spec__lutz_lookup {{{
+shift_spec__lutz_lookup <- function(lat, lon) {
+    if (!rlang::is_installed("lutz")) {
+        cli::cli_abort(
+            "Install the optional {.pkg lutz} package or supply {.field timezone} explicitly."
+        )
+    }
+    lutz::tz_lookup_coords(lat = lat, lon = lon, method = "accurate")
+}
+# }}}
+
+# Convert an IANA timezone name to its standard (non-DST) UTC offset in hours
+# across both Northern and Southern hemispheres.
+# shift_spec__iana_standard_offset {{{
+shift_spec__iana_standard_offset <- function(iana_tz) {
+    checkmate::assert_string(iana_tz, min.chars = 1L)
+    known <- OlsonNames()
+    if (length(known) && !(iana_tz %in% known)) {
+        cli::cli_abort(
+            "Unrecognized IANA timezone {.val {iana_tz}}; supply {.field timezone} explicitly."
+        )
+    }
+    utc_ref <- as.POSIXct(
+        c("2020-01-15 12:00:00", "2020-07-15 12:00:00"),
+        tz = "UTC"
+    )
+    lt <- as.POSIXlt(utc_ref, tz = iana_tz)
+    gmtoff <- lt$gmtoff
+    if (
+        !is.null(gmtoff) &&
+            length(gmtoff) == 2L &&
+            all(is.finite(gmtoff))
+    ) {
+        offsets <- as.numeric(gmtoff) / 3600
+    } else {
+        local_as_utc <- as.POSIXct(
+            format(utc_ref, "%Y-%m-%d %H:%M:%S", tz = iana_tz),
+            tz = "UTC"
+        )
+        offsets <- as.numeric(difftime(local_as_utc, utc_ref, units = "hours"))
+    }
+    if (!all(is.finite(offsets))) {
+        cli::cli_abort(
+            "Could not compute a standard UTC offset for IANA timezone {.val {iana_tz}}."
+        )
+    }
+    # DST always advances local clocks ahead of standard time in both
+    # hemispheres, so the lower of the January and July offsets is the standard
+    # non-DST UTC offset.
+    min(offsets)
+}
+# }}}
+
+# Resolve a coordinate pair's standard UTC offset via optional lutz boundaries.
+# Never approximate timezone from longitude.
+# shift_spec__resolve_timezone_lutz {{{
+shift_spec__resolve_timezone_lutz <- function(lat, lon) {
+    checkmate::assert_number(lat, lower = -90, upper = 90, finite = TRUE)
+    checkmate::assert_number(lon, lower = -180, upper = 360, finite = TRUE)
+    lon_norm <- if (lon > 180) lon - 360 else lon
+    iana_tz <- shift_spec__lutz_lookup(lat = lat, lon = lon_norm)
+    if (
+        is.null(iana_tz) ||
+            !length(iana_tz) ||
+            is.na(iana_tz[[1L]]) ||
+            !nzchar(trimws(as.character(iana_tz[[1L]])))
+    ) {
+        cli::cli_abort(c(
+            "Could not resolve an administrative timezone for coordinates ({lat}, {lon}).",
+            "i" = "Supply {.field timezone} explicitly in site metadata or the sites table."
+        ))
+    }
+    iana_tz <- trimws(as.character(iana_tz[[1L]]))
+    offset <- shift_spec__iana_standard_offset(iana_tz)
+    list(
+        timezone = offset,
+        iana_timezone = iana_tz,
+        timezone_source = "lutz"
+    )
+}
+# }}}
+
+# Build a list of ShiftSite objects from a tabular sites specification.
+# shift_spec__sites_from_table {{{
+shift_spec__sites_from_table <- function(df) {
+    checkmate::assert_data_frame(df, min.rows = 1L)
+    cols <- names(df)
+    has_epw <- "epw" %in% cols
+    has_coords <- all(c("id", "lon", "lat") %in% cols)
+    if (!has_epw && !has_coords) {
+        cli::cli_abort(
+            "A sites table must contain columns {.field id}, {.field lon}, and {.field lat} (or an {.field epw} column)."
+        )
+    }
+    col_or_null <- function(name) {
+        if (name %in% cols) df[[name]] else NULL
+    }
+    col_id <- col_or_null("id")
+    col_lon <- col_or_null("lon")
+    col_lat <- col_or_null("lat")
+    col_label <- col_or_null("label")
+    col_epw <- col_or_null("epw")
+    col_tz <- col_or_null("timezone")
+    col_elev <- col_or_null("elevation")
+    col_state <- col_or_null("state")
+    col_country <- col_or_null("country")
+    col_wmo <- col_or_null("wmo_number")
+
+    chr_cell <- function(col, i, name) {
+        if (is.null(col)) {
+            return(NULL)
+        }
+        v <- col[[i]]
+        if (is.na(v)) {
+            return(NULL)
+        }
+        if (!is.character(v) && !is.factor(v)) {
+            cli::cli_abort("Column {.field {name}} must be character.")
+        }
+        txt <- as.character(v)
+        if (!nzchar(trimws(txt))) NULL else txt
+    }
+    num_cell <- function(col, i, name) {
+        if (is.null(col)) {
+            return(NULL)
+        }
+        v <- col[[i]]
+        if (is.na(v)) {
+            return(NULL)
+        }
+        if (!is.numeric(v)) {
+            cli::cli_abort("Column {.field {name}} must be numeric.")
+        }
+        if (!is.finite(v)) {
+            cli::cli_abort(
+                "Column {.field {name}} contains a non-finite value at row {i}."
+            )
+        }
+        as.numeric(v)
+    }
+
+    n <- nrow(df)
+    sites <- vector("list", n)
+    for (i in seq_len(n)) {
+        meta_i <- compact_list(list(
+            timezone = num_cell(col_tz, i, "timezone"),
+            elevation = num_cell(col_elev, i, "elevation"),
+            state = chr_cell(col_state, i, "state"),
+            country = chr_cell(col_country, i, "country"),
+            wmo_number = chr_cell(col_wmo, i, "wmo_number")
+        ))
+        sites[[i]] <- shift_site(
+            id = chr_cell(col_id, i, "id"),
+            lon = num_cell(col_lon, i, "lon"),
+            lat = num_cell(col_lat, i, "lat"),
+            label = chr_cell(col_label, i, "label"),
+            epw = chr_cell(col_epw, i, "epw"),
+            metadata = meta_i
+        )
+    }
+    sites
+}
+# }}}
+
+# Flatten heterogeneous site inputs into a plain list of ShiftSite objects.
+# shift_spec__sites_collect {{{
+shift_spec__sites_collect <- function(x, dots) {
+    if (length(dots)) {
+        nms <- names(dots)
+        if (!is.null(nms) && any(nzchar(nms))) {
+            bad <- nms[nzchar(nms)]
+            cli::cli_abort(
+                "Unexpected named argument(s) in `...`: {.arg {bad}}."
+            )
+        }
+    }
+    if (is.null(x) && !length(dots)) {
+        cli::cli_abort(
+            "Supply at least one site, a sites data.frame, or EPW path(s)."
+        )
+    }
+    if (is.data.frame(x)) {
+        if (length(dots)) {
+            cli::cli_abort(
+                "Cannot combine a sites data.frame with additional `...` arguments."
+            )
+        }
+        return(shift_spec__sites_from_table(x))
+    }
+
+    is_plain_list <- function(obj) {
+        is.list(obj) &&
+            !is.data.frame(obj) &&
+            !S7::S7_inherits(obj, S7::S7_object) &&
+            !shift_spec__is_epw_object(obj)
+    }
+
+    raw_items <- c(if (!is.null(x)) list(x), dots)
+    pieces <- vector("list", length(raw_items))
+    for (i in seq_along(raw_items)) {
+        item <- raw_items[[i]]
+        if (is_plain_list(item)) {
+            if (!length(item)) {
+                cli::cli_abort("Site list input must not be empty.")
+            }
+            sub_pieces <- vector("list", length(item))
+            for (j in seq_along(item)) {
+                el <- item[[j]]
+                sub_pieces[[j]] <- if (S7::S7_inherits(el, ShiftSite)) {
+                    list(el)
+                } else if (S7::S7_inherits(el, ShiftSites)) {
+                    el@sites
+                } else if (shift_spec__is_epw_object(el)) {
+                    list(shift_site(el))
+                } else if (is.character(el)) {
+                    if (
+                        !length(el) ||
+                            anyNA(el) ||
+                            any(!nzchar(trimws(el)))
+                    ) {
+                        cli::cli_abort(
+                            "EPW paths must be non-empty character strings."
+                        )
+                    }
+                    lapply(el, shift_site)
+                } else {
+                    cli::cli_abort(
+                        "Each element of a sites list must be a {.cls ShiftSite}, {.cls ShiftSites}, EPW path, or EPW object."
+                    )
+                }
+            }
+            pieces[[i]] <- unlist(
+                sub_pieces,
+                recursive = FALSE,
+                use.names = FALSE
+            )
+        } else if (S7::S7_inherits(item, ShiftSite)) {
+            pieces[[i]] <- list(item)
+        } else if (S7::S7_inherits(item, ShiftSites)) {
+            pieces[[i]] <- item@sites
+        } else if (shift_spec__is_epw_object(item)) {
+            pieces[[i]] <- list(shift_site(item))
+        } else if (is.character(item)) {
+            if (
+                !length(item) ||
+                    anyNA(item) ||
+                    any(!nzchar(trimws(item)))
+            ) {
+                cli::cli_abort(
+                    "EPW paths must be non-empty character strings."
+                )
+            }
+            out_chr <- vector("list", length(item))
+            for (k in seq_along(item)) {
+                out_chr[[k]] <- shift_site(item[[k]])
+            }
+            pieces[[i]] <- out_chr
+        } else {
+            cli::cli_abort(
+                "Unsupported input for {.fn shift_sites}; supply a data.frame, EPW path(s), {.cls ShiftSite}, {.cls ShiftSites}, or a list of sites."
+            )
+        }
+    }
+    sites <- unlist(pieces, recursive = FALSE, use.names = FALSE)
+    if (!length(sites)) {
+        cli::cli_abort("Supply at least one site.")
+    }
+    sites
+}
+# }}}
+
+# Normalize ShiftSite, ShiftSites, or a list of ShiftSite objects to a
+# validated plain list of ShiftSite objects with unique IDs.
+# shift_spec__normalize_sites {{{
+shift_spec__normalize_sites <- function(sites, require_epw = FALSE) {
+    checkmate::assert_flag(require_epw)
+    if (S7::S7_inherits(sites, ShiftSite)) {
+        sites <- list(sites)
+    } else if (S7::S7_inherits(sites, ShiftSites)) {
+        sites <- sites@sites
+    }
+    if (
+        !is.list(sites) ||
+            !length(sites) ||
+            !all(vapply(sites, S7::S7_inherits, logical(1L), class = ShiftSite))
+    ) {
+        cli::cli_abort(
+            "`sites` must be a shift_site() object, a shift_sites() collection, or a non-empty list of shift_site() objects."
+        )
+    }
+    ids <- vapply(sites, function(site) site@id, character(1L))
+    checkmate::assert_character(
+        ids,
+        any.missing = FALSE,
+        unique = TRUE,
+        min.chars = 1L
+    )
+    if (any(!nzchar(trimws(ids)))) {
+        cli::cli_abort("Every site ID must contain a non-whitespace character.")
+    }
+    if (isTRUE(require_epw)) {
+        for (site in sites) {
+            if (is.null(site@epw)) {
+                cli::cli_abort(
+                    "Site {.val {site@id}} needs a baseline EPW for future-weather generation."
+                )
+            }
+        }
+    }
+    unname(sites)
+}
+# }}}
+
 # shift_spec__resolve_epw {{{
 shift_spec__resolve_epw <- function(x) {
     if (S7::S7_inherits(x, ShiftSite)) {
@@ -784,7 +1150,14 @@ shift_site <- function(
         is.null(lon) ||
         is.null(lat) ||
         is.null(label)
-    location <- if (needs_location) shift_spec__epw_location(epw) else NULL
+    can_read_epw <- !is.null(epw) &&
+        (shift_spec__is_epw_object(epw) ||
+            (shift_spec__is_epw_path(epw) && file.exists(epw)))
+    location <- if (needs_location || can_read_epw) {
+        shift_spec__epw_location(epw)
+    } else {
+        NULL
+    }
     if (is.null(lon)) {
         lon <- shift_spec__location_value(location, c("longitude", "lon"))
     }
@@ -804,14 +1177,56 @@ shift_site <- function(
     checkmate::assert_string(label, min.chars = 1L, null.ok = TRUE)
     checkmate::assert_list(metadata, names = "unique")
 
+    epw_meta <- shift_spec__epw_metadata(location)
+    merged_metadata <- shift_spec__merge_metadata(epw_meta, metadata)
+
     ShiftSite(
         id = id,
         lon = lon,
         lat = lat,
         label = label,
         epw = epw,
-        metadata = metadata
+        metadata = merged_metadata
     )
+}
+# }}}
+
+#' @rdname shift_api
+#' @param timezone_resolver Administrative timezone resolution policy for
+#'   [shift_sites()]: `"strict"` (default) keeps only explicit or EPW-inherited
+#'   timezones and never fabricates missing values; `"lutz"` resolves missing
+#'   timezones for coordinate-only sites via optional `lutz::tz_lookup_coords()`
+#'   and records the standard (non-DST) UTC offset, `iana_timezone`, and
+#'   `timezone_source = "lutz"` in each site's metadata.
+#' @export
+# shift_sites {{{
+shift_sites <- function(
+    x = NULL,
+    ...,
+    timezone_resolver = c("strict", "lutz")
+) {
+    timezone_resolver <- match.arg(timezone_resolver)
+    site_list <- shift_spec__sites_collect(x, list(...))
+    if (identical(timezone_resolver, "lutz")) {
+        for (i in seq_along(site_list)) {
+            site <- site_list[[i]]
+            tz <- site@metadata$timezone
+            has_tz <- is.numeric(tz) && length(tz) == 1L && is.finite(tz)
+            if (!has_tz && is.null(site@epw)) {
+                resolved <- shift_spec__resolve_timezone_lutz(
+                    lat = site@lat,
+                    lon = site@lon
+                )
+                meta <- site@metadata
+                meta$timezone <- resolved$timezone
+                meta$iana_timezone <- resolved$iana_timezone
+                meta$timezone_source <- resolved$timezone_source
+                site@metadata <- meta
+                site_list[[i]] <- site
+            }
+        }
+    }
+    ShiftSites(sites = unname(site_list))
 }
 # }}}
 
@@ -1317,10 +1732,11 @@ shift_spec__plan <- function(
 #'   [daily_transform()], or [hourly_transform()]. In [shift_epw_future()], may
 #'   also be a list of `WeatherTransformSpec` objects or a character vector of
 #'   unambiguous method keys from [weather_transforms()].
-#' @param sites A [shift_site()] object or, in [shift_epw_future()], a non-empty
-#'   list of them, each with a baseline EPW. The constructor derives omitted
-#'   coordinates and labels from the EPW header. Time zone and elevation remain
-#'   those of the baseline. [shift_epw_future()] always returns a `ShiftBatch`,
+#' @param sites A [shift_site()] object, a [shift_sites()] collection, or in
+#'   [shift_epw_future()] a non-empty list of [shift_site()] objects, each with
+#'   a baseline EPW. The constructor derives omitted coordinates, labels, and
+#'   location metadata from the EPW header. Time zone and elevation remain those
+#'   of the baseline. [shift_epw_future()] always returns a `ShiftBatch`,
 #'   ordered by site ID, with separate output and store directories per
 #'   location, method, and model. Candidate discovery and bounded native reads
 #'   are shared; each child owns its persisted outputs. Use declarative
