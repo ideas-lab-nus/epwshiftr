@@ -138,7 +138,8 @@
     `"isimip3basd"`) supporting both representative-year (`output =
     "representative_year"`) and year-by-year multi-year (`output =
     "multi_year"`, preserving day-to-day sequence and event persistence across
-    360-, 365-, and 366-day CF calendars) EPW generation (#137–#177, #341).
+    360-, 365-, and 366-day CF calendars) EPW generation (#137–#177, #341,
+    #342).
   - `hourly_transform()`: experimental `"kernel_qdm"` supporting three- and
     six-hourly point-state, solar-radiation, and longwave temporal
     interpolation, optional daily `tasmin`/`tasmax` anchors, native CF-calendar
