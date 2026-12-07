@@ -35,7 +35,7 @@ Imports:
     R6,
     RNetCDF,
     rlang,
-    S7
+    S7 (>= 1.0.0)
 Suggests:
     lutz,
     processx,
@@ -163,6 +163,7 @@ Collate:
     'store-download.R'
     'store-exchange.R'
     'store-extract.R'
+    'subset-adapter.R'
     'subset-read.R'
     'subset-store.R'
     'zzz.R'

@@ -1776,10 +1776,14 @@ shift_spec__plan <- function(
 #' @rdname shift_api
 #' @param climate A complete future-climate specification from [shift_cmip6()].
 #' @param transform A reusable specification from [monthly_transform()],
-#'   [daily_transform()], or [hourly_transform()]. In [shift_epw_future()], may
-#'   also be a list of `WeatherTransformSpec` objects or a character vector of
-#'   unambiguous method keys from [weather_transforms()].
-#' @param sites A [shift_site()] object, a [shift_sites()] collection, or in
+#'   [daily_transform()], or [hourly_transform()]. In [shift_epw_future()] and
+#'   `shift_extract(shift_cmip6(...), ...)`, may also be a list of
+#'   `WeatherTransformSpec` objects or a character vector of unambiguous method
+#'   keys from [weather_transforms()] (used by `shift_extract()` to resolve
+#'   required CMIP6 variables and enforce strict frequency matching).
+#' @param sites A [shift_site()] object, a [shift_sites()] collection, a
+#'   `data.frame` of coordinates (for `shift_extract()` / [shift_data()]), a
+#'   character vector of site IDs (for [shift_data()] filtering), or in
 #'   [shift_epw_future()] a non-empty list of [shift_site()] objects, each with
 #'   a baseline EPW. The constructor derives omitted coordinates, labels, and
 #'   location metadata from the EPW header. Time zone and elevation remain those
@@ -2205,7 +2209,10 @@ shift_climate__derive_hurs_climate <- function(
 
 #' @rdname shift_api
 #' @param years Reference years used by [shift_reference()] when `plan_id` is
-#'   `NULL`.
+#'   `NULL`, or target years for independent CMIP6 acquisition in
+#'   `shift_extract(shift_cmip6(...), ...)` (an integer vector applied to
+#'   `scenarios`, or a named list separating `"historical"` and `"future"` or
+#'   per-scenario year vectors).
 #' @param period Reference period name used when constructing periods from
 #'   `years`.
 #' @param plan_id Store extraction plan IDs for manually selected reference

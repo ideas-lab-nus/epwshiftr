@@ -1,0 +1,1474 @@
+# Write a deterministic rectilinear multi-city CMIP6 NetCDF fixture spanning a
+# broad lat/lon grid so 10-city multi-scenario tests cover distinct 2x2 cells.
+# cmip6_opendap_test__write_nc {{{
+cmip6_opendap_test__write_nc <- function(
+    path,
+    year,
+    variable_id = "tas",
+    experiment_id = "ssp585",
+    activity_id = if (identical(experiment_id, "historical")) {
+        "CMIP"
+    } else {
+        "ScenarioMIP"
+    },
+    calendar = "proleptic_gregorian",
+    n_years = 1L,
+    frequency = "day",
+    na_corner = FALSE
+) {
+    lat <- seq(0, 50, by = 5)
+    lon <- seq(100, 145, by = 5)
+    calendar <- normalize_cf_calendar(calendar)
+    calendar <- cf_time_check_calendar(calendar)
+    fixture_years <- as.integer(year) + seq_len(as.integer(n_years)) - 1L
+    if (identical(frequency, "day")) {
+        n_days <- sum(cf_time__year_days(fixture_years, calendar))
+        time <- seq_len(n_days) - 0.5
+        time_bnds <- rbind(time - 0.5, time + 0.5)
+    } else {
+        years <- rep(fixture_years, each = 12L)
+        months <- rep(seq_len(12L), times = as.integer(n_years))
+        month_days <- cf_time_month_days(years, months, calendar)
+        month_end <- cumsum(month_days)
+        month_start <- c(0, head(month_end, -1L))
+        time <- month_start + month_days / 2
+        time_bnds <- rbind(month_start, month_end)
+    }
+    lat_bnds <- rbind(lat - 2.5, lat + 2.5)
+    lon_bnds <- rbind(lon - 2.5, lon + 2.5)
+
+    # Distinct smooth spatial + temporal signal so bilinear/idw/mean/nearest
+    # produce measurably different values and catch any corner/weight mismatch.
+    n_lon <- length(lon)
+    n_lat <- length(lat)
+    n_t <- length(time)
+    base_val <- if (identical(variable_id, "tas")) {
+        if (identical(experiment_id, "historical")) 293.0 else 296.5
+    } else if (identical(variable_id, "tasmax")) {
+        if (identical(experiment_id, "historical")) 298.0 else 301.8
+    } else if (identical(variable_id, "tasmin")) {
+        if (identical(experiment_id, "historical")) 288.0 else 291.2
+    } else {
+        if (identical(experiment_id, "historical")) 70.0 else 72.0
+    }
+    values <- array(0, dim = c(n_lon, n_lat, n_t))
+    for (ti in seq_len(n_t)) {
+        season <- 3.0 * sin(2 * pi * (ti - 1) / max(n_t, 1))
+        for (li in seq_len(n_lat)) {
+            for (lo in seq_len(n_lon)) {
+                values[lo, li, ti] <- base_val +
+                    0.12 * lon[[lo]] -
+                    0.25 * lat[[li]] +
+                    season +
+                    0.01 * ti / max(n_t, 1)
+            }
+        }
+    }
+    if (isTRUE(na_corner)) {
+        values[2L, 2L, 1L] <- NA_real_
+    }
+
+    units_str <- if (variable_id %in% c("tas", "tasmax", "tasmin")) {
+        "K"
+    } else {
+        "%"
+    }
+    table_id <- if (identical(frequency, "mon")) "Amon" else "day"
+
+    nc <- RNetCDF::create.nc(path)
+    on.exit(RNetCDF::close.nc(nc), add = TRUE)
+
+    RNetCDF::dim.def.nc(nc, "time", n_t)
+    RNetCDF::dim.def.nc(nc, "lat", n_lat)
+    RNetCDF::dim.def.nc(nc, "lon", n_lon)
+    RNetCDF::dim.def.nc(nc, "bnds", 2L)
+    RNetCDF::var.def.nc(nc, "time", "NC_DOUBLE", "time")
+    RNetCDF::var.def.nc(nc, "time_bnds", "NC_DOUBLE", c("bnds", "time"))
+    RNetCDF::var.def.nc(nc, "lat", "NC_DOUBLE", "lat")
+    RNetCDF::var.def.nc(nc, "lat_bnds", "NC_DOUBLE", c("bnds", "lat"))
+    RNetCDF::var.def.nc(nc, "lon", "NC_DOUBLE", "lon")
+    RNetCDF::var.def.nc(nc, "lon_bnds", "NC_DOUBLE", c("bnds", "lon"))
+    RNetCDF::var.def.nc(nc, variable_id, "NC_DOUBLE", c("lon", "lat", "time"))
+
+    RNetCDF::att.put.nc(nc, "NC_GLOBAL", "mip_era", "NC_CHAR", "CMIP6")
+    RNetCDF::att.put.nc(nc, "NC_GLOBAL", "activity_id", "NC_CHAR", activity_id)
+    RNetCDF::att.put.nc(
+        nc,
+        "NC_GLOBAL",
+        "institution_id",
+        "NC_CHAR",
+        "EC-Earth-Consortium"
+    )
+    RNetCDF::att.put.nc(nc, "NC_GLOBAL", "source_id", "NC_CHAR", "EC-Earth3")
+    RNetCDF::att.put.nc(
+        nc,
+        "NC_GLOBAL",
+        "experiment_id",
+        "NC_CHAR",
+        experiment_id
+    )
+    RNetCDF::att.put.nc(nc, "NC_GLOBAL", "variant_label", "NC_CHAR", "r1i1p1f1")
+    RNetCDF::att.put.nc(nc, "NC_GLOBAL", "table_id", "NC_CHAR", table_id)
+    RNetCDF::att.put.nc(nc, "NC_GLOBAL", "frequency", "NC_CHAR", frequency)
+    RNetCDF::att.put.nc(nc, "NC_GLOBAL", "grid_label", "NC_CHAR", "gr")
+    RNetCDF::att.put.nc(nc, "NC_GLOBAL", "variable_id", "NC_CHAR", variable_id)
+
+    RNetCDF::att.put.nc(
+        nc,
+        "time",
+        "units",
+        "NC_CHAR",
+        sprintf("days since %04d-01-01 00:00:00", as.integer(year))
+    )
+    RNetCDF::att.put.nc(nc, "time", "calendar", "NC_CHAR", calendar)
+    RNetCDF::att.put.nc(nc, "time", "axis", "NC_CHAR", "T")
+    RNetCDF::att.put.nc(nc, "time", "bounds", "NC_CHAR", "time_bnds")
+    RNetCDF::att.put.nc(nc, "lat", "units", "NC_CHAR", "degrees_north")
+    RNetCDF::att.put.nc(nc, "lat", "axis", "NC_CHAR", "Y")
+    RNetCDF::att.put.nc(nc, "lat", "bounds", "NC_CHAR", "lat_bnds")
+    RNetCDF::att.put.nc(nc, "lon", "units", "NC_CHAR", "degrees_east")
+    RNetCDF::att.put.nc(nc, "lon", "axis", "NC_CHAR", "X")
+    RNetCDF::att.put.nc(nc, "lon", "bounds", "NC_CHAR", "lon_bnds")
+    RNetCDF::att.put.nc(nc, variable_id, "units", "NC_CHAR", units_str)
+    RNetCDF::att.put.nc(nc, variable_id, "_FillValue", "NC_DOUBLE", 1e20)
+
+    RNetCDF::var.put.nc(nc, "time", time)
+    RNetCDF::var.put.nc(nc, "time_bnds", time_bnds)
+    RNetCDF::var.put.nc(nc, "lat", lat)
+    RNetCDF::var.put.nc(nc, "lat_bnds", lat_bnds)
+    RNetCDF::var.put.nc(nc, "lon", lon)
+    RNetCDF::var.put.nc(nc, "lon_bnds", lon_bnds)
+    RNetCDF::var.put.nc(nc, variable_id, values)
+    invisible(path)
+}
+# }}}
+
+# Build a File catalog row pointing at a local NetCDF fixture with explicit
+# OPeNDAP and/or HTTPServer service entries.
+# cmip6_opendap_test__file_doc {{{
+cmip6_opendap_test__file_doc <- function(
+    path,
+    variable_id = "tas",
+    experiment_id = "ssp585",
+    frequency = "day",
+    dt_start = "2060-01-01T00:00:00Z",
+    dt_end = "2060-12-31T23:59:59Z",
+    opendap_url = path,
+    download_url = path,
+    include_opendap = TRUE,
+    include_download = TRUE,
+    data_node = "example.org",
+    replica = FALSE,
+    suffix = "",
+    same_logical = FALSE
+) {
+    logical_suffix <- if (isTRUE(same_logical)) "" else suffix
+    table_id <- if (identical(frequency, "mon")) "Amon" else "day"
+    act_id <- if (identical(experiment_id, "historical")) {
+        "CMIP"
+    } else {
+        "ScenarioMIP"
+    }
+    doc <- esgf_test__file_docs(
+        basename(path),
+        opendap_url = opendap_url,
+        download_url = download_url,
+        variable_id = variable_id,
+        include_opendap = include_opendap,
+        include_download = include_download,
+        datetime_start = dt_start,
+        datetime_end = dt_end,
+        frequency = frequency,
+        table_id = table_id
+    )
+    doc$checksum <- checksum_file(path)
+    doc$size <- file.size(path)
+    doc$activity_id <- act_id
+    doc$experiment_id <- experiment_id
+    doc$data_node <- data_node
+    doc$replica <- replica
+    doc$dataset_id <- sprintf(
+        "ds-%s-%s-%s",
+        experiment_id,
+        frequency,
+        variable_id
+    )
+    doc$master_id <- sprintf(
+        "ms-%s-%s-%s%s",
+        experiment_id,
+        frequency,
+        variable_id,
+        logical_suffix
+    )
+    doc$instance_id <- sprintf(
+        "inst-%s-%s-%s%s.v1",
+        experiment_id,
+        frequency,
+        variable_id,
+        logical_suffix
+    )
+    doc$tracking_id <- sprintf(
+        "hdl:test/%s-%s-%s%s",
+        experiment_id,
+        frequency,
+        variable_id,
+        logical_suffix
+    )
+    doc$id <- sprintf(
+        "%s-%s-%s%s|%s",
+        experiment_id,
+        frequency,
+        variable_id,
+        suffix,
+        doc$dataset_id
+    )
+    doc
+}
+# }}}
+
+# Mock query__collect to serve a supplied list of File catalog data.tables,
+# filtering by experiment_id, variable_id, and frequency.
+# cmip6_opendap_test__mock_catalog {{{
+cmip6_opendap_test__mock_catalog <- function(file_docs_dt) {
+    counter <- new.env(parent = emptyenv())
+    counter$n <- 0L
+    testthat::local_mocked_bindings(
+        query__collect = function(
+            index_node,
+            params,
+            required_fields = NULL,
+            ...
+        ) {
+            counter$n <- counter$n + 1L
+            exps <- as.character(shift_test__param_value(
+                params,
+                "experiment_id"
+            ))
+            vars <- as.character(shift_test__param_value(params, "variable_id"))
+            freqs <- as.character(shift_test__param_value(params, "frequency"))
+            docs <- data.table::copy(file_docs_dt)
+            if (length(exps)) {
+                docs <- docs[docs$experiment_id %in% exps]
+            }
+            if (length(vars)) {
+                docs <- docs[docs$variable_id %in% vars]
+            }
+            if (length(freqs)) {
+                docs <- docs[docs$frequency %in% freqs]
+            }
+            fields <- query_param__value(params$fields())
+            if (is.null(fields) || identical(fields, "*")) {
+                fields <- names(docs)
+            }
+            params$fields(unique(c(fields, required_fields)))
+            response <- esgf_test__response(as.data.frame(docs))
+            list(
+                response = response,
+                docs = response$response$docs,
+                parameter = params
+            )
+        },
+        .env = parent.frame()
+    )
+    counter
+}
+# }}}
+
+test_that("subset_adapter__corner_weights and interpolation match dataset$read_region bit-for-bit across all 4 methods and CF calendars", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    withr::local_options(epwshiftr.subset_workers = 1L)
+
+    for (cal in c("proleptic_gregorian", "365_day", "360_day")) {
+        nc_path <- file.path(tmp, sprintf("tas_day_%s_2060.nc", cal))
+        cmip6_opendap_test__write_nc(
+            nc_path,
+            year = 2060L,
+            variable_id = "tas",
+            experiment_id = "ssp585",
+            calendar = cal,
+            n_years = 1L,
+            frequency = "day"
+        )
+        doc <- cmip6_opendap_test__file_doc(
+            nc_path,
+            variable_id = "tas",
+            experiment_id = "ssp585",
+            frequency = "day",
+            dt_start = "2060-01-01T00:00:00Z",
+            dt_end = "2060-12-31T23:59:59Z"
+        )
+        cmip6_opendap_test__mock_catalog(doc)
+
+        store_dir <- file.path(tmp, paste0("store-", cal))
+        site <- shift_site("TestCity", lon = 113.2644, lat = 23.1291)
+        gcm <- shift_extract(
+            shift_cmip6(
+                model = "EC-Earth3",
+                scenarios = "ssp585",
+                member = "r1i1p1f1",
+                grid = "gr",
+                frequency = "day",
+                index_nodes = "https://example.org"
+            ),
+            sites = site,
+            years = 2060L,
+            variables = "tas",
+            store = store_dir,
+            ui = shift_ui(progress = "none")
+        )
+        expect_identical(shift_status(gcm), "extracted")
+
+        local({
+            ds <- EsgDataset$new(nc_path)
+            ds$open(progress = FALSE)
+            on.exit(ds$close(), add = TRUE)
+            time_win <- as.POSIXct(
+                c("2060-01-01 00:00:00", "2060-12-31 23:59:59"),
+                tz = "UTC"
+            )
+            for (m in c("nearest", "bilinear", "idw", "mean")) {
+                ref_dt <- ds$read_region(
+                    "tas",
+                    lon = 113.2644,
+                    lat = 23.1291,
+                    time = time_win,
+                    method = m
+                )
+                sub_dt <- shift_data(
+                    gcm,
+                    n = Inf,
+                    spatial = m
+                )
+                expect_identical(nrow(sub_dt), nrow(ref_dt))
+                expect_equal(
+                    sub_dt$value,
+                    ref_dt$value,
+                    tolerance = 1e-12,
+                    info = sprintf("calendar=%s method=%s", cal, m)
+                )
+                expect_identical(sub_dt$cf_calendar, ref_dt$cf_calendar)
+                expect_identical(sub_dt$cf_day_of_year, ref_dt$cf_day_of_year)
+            }
+        })
+    }
+})
+
+test_that("subset_adapter propagates NA strictly matching dataset$read_region when a corner is NA", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    withr::local_options(epwshiftr.subset_workers = 1L)
+
+    nc_path <- file.path(tmp, "tas_day_na_2060.nc")
+    cmip6_opendap_test__write_nc(
+        nc_path,
+        year = 2060L,
+        variable_id = "tas",
+        experiment_id = "ssp585",
+        frequency = "day",
+        na_corner = TRUE
+    )
+    doc <- cmip6_opendap_test__file_doc(nc_path)
+    cmip6_opendap_test__mock_catalog(doc)
+
+    # Target inside cell (lon [100, 105], lat [0, 5]) where corner (105, 5) = [2, 2] is NA on day 1.
+    store_dir <- file.path(tmp, "store-na")
+    gcm <- shift_extract(
+        shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            index_nodes = "https://example.org"
+        ),
+        sites = shift_site("CornerCity", lon = 102.0, lat = 2.0),
+        years = 2060L,
+        variables = "tas",
+        store = store_dir,
+        ui = shift_ui(progress = "none")
+    )
+    bilin <- shift_data(gcm, n = Inf, spatial = "bilinear")
+    expect_true(is.na(bilin$value[[1L]]))
+    expect_false(anyNA(bilin$value[-1L]))
+    mean_dt <- shift_data(gcm, n = Inf, spatial = "mean")
+    expect_true(is.na(mean_dt$value[[1L]]))
+    near_dt <- shift_data(gcm, n = Inf, spatial = "nearest")
+    # Nearest corner to (102, 2) is (100, 0) = [1, 1], which is non-NA.
+    expect_false(is.na(near_dt$value[[1L]]))
+})
+
+test_that("shift_extract(shift_cmip6()) acquires 10 cities x 2 SSPs + historical without EPWs, supports incremental append, and exposes shift_data()", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    withr::local_options(epwshiftr.subset_workers = 1L)
+
+    nc_dir <- file.path(tmp, "nc")
+    dir.create(nc_dir)
+    f_hist <- file.path(
+        nc_dir,
+        "tas_day_EC-Earth3_historical_r1i1p1f1_gr_20190101-20201231.nc"
+    )
+    f_126 <- file.path(
+        nc_dir,
+        "tas_day_EC-Earth3_ssp126_r1i1p1f1_gr_20600101-20601231.nc"
+    )
+    f_585 <- file.path(
+        nc_dir,
+        "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20600101-20601231.nc"
+    )
+
+    cmip6_opendap_test__write_nc(
+        f_hist,
+        2019L,
+        "tas",
+        "historical",
+        n_years = 2L,
+        frequency = "day"
+    )
+    cmip6_opendap_test__write_nc(
+        f_126,
+        2060L,
+        "tas",
+        "ssp126",
+        n_years = 1L,
+        frequency = "day"
+    )
+    cmip6_opendap_test__write_nc(
+        f_585,
+        2060L,
+        "tas",
+        "ssp585",
+        n_years = 1L,
+        frequency = "day"
+    )
+
+    catalog <- data.table::rbindlist(list(
+        cmip6_opendap_test__file_doc(
+            f_hist,
+            "tas",
+            "historical",
+            "day",
+            "2019-01-01T00:00:00Z",
+            "2020-12-31T23:59:59Z"
+        ),
+        cmip6_opendap_test__file_doc(
+            f_126,
+            "tas",
+            "ssp126",
+            "day",
+            "2060-01-01T00:00:00Z",
+            "2060-12-31T23:59:59Z"
+        ),
+        cmip6_opendap_test__file_doc(
+            f_585,
+            "tas",
+            "ssp585",
+            "day",
+            "2060-01-01T00:00:00Z",
+            "2060-12-31T23:59:59Z"
+        )
+    ))
+    cmip6_opendap_test__mock_catalog(catalog)
+
+    cities_df <- data.frame(
+        id = paste0("City", sprintf("%02d", 1:10)),
+        lon = seq(102.5, 138.5, length.out = 10L),
+        lat = seq(2.5, 42.5, length.out = 10L),
+        stringsAsFactors = FALSE
+    )
+    sites10 <- shift_sites(cities_df)
+    store_dir <- file.path(tmp, "shared-store")
+
+    gcm <- shift_extract(
+        shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = c("ssp126", "ssp585"),
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            index_nodes = "https://example.org"
+        ),
+        sites = sites10,
+        years = list(historical = 2019:2020, future = 2060L),
+        variables = "tas",
+        store = store_dir,
+        ui = shift_ui(progress = "none")
+    )
+
+    expect_true(S7::S7_inherits(gcm, ShiftClimate))
+    expect_identical(gcm@meta$storage, "subset_blocks")
+    expect_identical(shift_status(gcm), "extracted")
+    expect_true(isTRUE(gcm@meta$complete))
+
+    # Inspect raw 2x2 neighborhood and interpolated tables via shift_data().
+    raw_city1 <- shift_data(
+        gcm,
+        sites = "City01",
+        experiments = "ssp585",
+        variables = "tas",
+        spatial = "raw_neighborhood",
+        n = Inf
+    )
+    expect_identical(nrow(raw_city1), 366L * 4L)
+    expect_true(all(
+        c(
+            "ind_lat",
+            "ind_lon",
+            "grid_lat",
+            "grid_lon",
+            "corner_role",
+            "experiment_id",
+            "frequency"
+        ) %in%
+            names(raw_city1)
+    ))
+    expect_identical(unique(raw_city1$experiment_id), "ssp585")
+    expect_identical(unique(raw_city1$frequency), "day")
+
+    pt_city1 <- shift_data(
+        gcm,
+        sites = "City01",
+        experiments = c("historical", "ssp126", "ssp585"),
+        spatial = "bilinear",
+        n = Inf
+    )
+    expect_identical(nrow(pt_city1), 731L + 366L + 366L)
+    expect_setequal(
+        unique(pt_city1$experiment_id),
+        c("historical", "ssp126", "ssp585")
+    )
+
+    # Also verify shift_data() works directly on an EsgStore handle + coordinate matching.
+    st <- esg_store(store_dir, create = FALSE)
+    on.exit(st$close(), add = TRUE)
+    renamed <- shift_site(
+        "AliasCity01",
+        lon = cities_df$lon[[1L]],
+        lat = cities_df$lat[[1L]]
+    )
+    from_store <- shift_data(
+        st,
+        sites = renamed,
+        experiments = "ssp126",
+        spatial = "nearest",
+        n = Inf
+    )
+    expect_identical(nrow(from_store), 366L)
+    expect_identical(unique(from_store$site_id), "AliasCity01")
+    st$close()
+
+    # Incremental re-run: adding an 11th city preserves all prior block hashes
+    # and does not re-download existing 10 cities.
+    blocks_before <- subset_status(store_dir, "blocks")
+    cities11 <- rbind(
+        cities_df,
+        data.frame(
+            id = "City11",
+            lon = 141.5,
+            lat = 47.5,
+            stringsAsFactors = FALSE
+        )
+    )
+    gcm11 <- shift_extract(
+        shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = c("ssp126", "ssp585"),
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            index_nodes = "https://example.org"
+        ),
+        sites = shift_sites(cities11),
+        years = list(historical = 2019:2020, future = 2060L),
+        variables = "tas",
+        store = store_dir,
+        ui = shift_ui(progress = "none")
+    )
+    expect_identical(shift_status(gcm11), "extracted")
+    blocks_after <- subset_status(store_dir, "blocks")
+    expect_true(all(blocks_before$block_id %in% blocks_after$block_id))
+    city11_dt <- shift_data(
+        gcm11,
+        sites = "City11",
+        experiments = "ssp585",
+        spatial = "nearest",
+        n = Inf
+    )
+    expect_identical(nrow(city11_dt), 366L)
+})
+
+test_that("shift_extract(shift_cmip6()) supports acquisition = 'auto' HTTP fallback and acquisition = 'http' into subset_blocks", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    withr::local_options(epwshiftr.subset_workers = 1L)
+
+    nc_path <- file.path(
+        tmp,
+        "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20600101-20601231.nc"
+    )
+    cmip6_opendap_test__write_nc(
+        nc_path,
+        2060L,
+        "tas",
+        "ssp585",
+        frequency = "day"
+    )
+
+    # Case 1: acquisition = "auto" when file exposes HTTPServer only (no OPeNDAP).
+    doc_http_only <- cmip6_opendap_test__file_doc(
+        nc_path,
+        variable_id = "tas",
+        experiment_id = "ssp585",
+        frequency = "day",
+        include_opendap = FALSE,
+        include_download = TRUE,
+        download_url = nc_path
+    )
+    cmip6_opendap_test__mock_catalog(doc_http_only)
+
+    store_auto <- file.path(tmp, "store-auto")
+    site <- shift_site("Guangzhou", lon = 113.2644, lat = 23.1291)
+    gcm_auto <- shift_extract(
+        shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            index_nodes = "https://example.org"
+        ),
+        sites = site,
+        years = 2060L,
+        variables = "tas",
+        acquisition = "auto",
+        store = store_auto,
+        ui = shift_ui(progress = "none")
+    )
+    expect_identical(shift_status(gcm_auto), "extracted")
+    expect_true(isTRUE(gcm_auto@meta$complete))
+    dt_auto <- shift_data(gcm_auto, n = Inf, spatial = "bilinear")
+    expect_identical(nrow(dt_auto), 366L)
+
+    st_auto <- esg_store(store_auto, create = FALSE)
+    on.exit(st_auto$close(), add = TRUE)
+    src_auto <- subset_store__read_sources(store__conn(st_auto))
+    expect_identical(src_auto$acquisition_method, "http")
+    st_auto$close()
+
+    # Case 2: acquisition = "http" bypasses OPeNDAP directly and slices 2x2 into subset_blocks.
+    doc_both <- cmip6_opendap_test__file_doc(
+        nc_path,
+        variable_id = "tas",
+        experiment_id = "ssp585",
+        frequency = "day",
+        opendap_url = "https://unreachable.invalid/thredds/dodsC/tas.nc",
+        download_url = nc_path,
+        include_opendap = TRUE,
+        include_download = TRUE
+    )
+    cmip6_opendap_test__mock_catalog(doc_both)
+
+    store_http <- file.path(tmp, "store-http")
+    gcm_http <- shift_extract(
+        shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            index_nodes = "https://example.org"
+        ),
+        sites = site,
+        years = 2060L,
+        variables = "tas",
+        acquisition = "http",
+        store = store_http,
+        ui = shift_ui(progress = "none")
+    )
+    expect_identical(shift_status(gcm_http), "extracted")
+    dt_http <- shift_data(gcm_http, n = Inf, spatial = "bilinear")
+    expect_equal(dt_http$value, dt_auto$value, tolerance = 0)
+})
+
+test_that("strict frequency matching rejects day <-> mon mismatches across shift_extract, shift_morph, and shift_epw_future", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    withr::local_options(epwshiftr.subset_workers = 1L)
+
+    # 1. Conflicting frequency in shift_extract(shift_cmip6(frequency = "day"), transform = monthly_transform(...))
+    expect_error(
+        shift_extract(
+            shift_cmip6(
+                model = "EC-Earth3",
+                scenarios = "ssp585",
+                frequency = "day",
+                index_nodes = "https://example.org"
+            ),
+            sites = shift_site("Guangzhou", lon = 113.2644, lat = 23.1291),
+            years = 2060L,
+            transform = monthly_transform("epwshiftr"),
+            store = file.path(tmp, "store-mismatch-1"),
+            ui = shift_ui(progress = "none")
+        ),
+        class = "epwshiftr_frequency_mismatch"
+    )
+
+    # 2. Daily data stored in subset_blocks cannot be silently fed to monthly_transform() in shift_morph() or shift_epw_future().
+    nc_day <- file.path(tmp, "tas_day_2060.nc")
+    nc_hist <- file.path(tmp, "tas_day_2019.nc")
+    cmip6_opendap_test__write_nc(
+        nc_day,
+        2060L,
+        "tas",
+        "ssp585",
+        frequency = "day"
+    )
+    cmip6_opendap_test__write_nc(
+        nc_hist,
+        2019L,
+        "tas",
+        "historical",
+        frequency = "day"
+    )
+    catalog <- data.table::rbindlist(list(
+        cmip6_opendap_test__file_doc(
+            nc_day,
+            "tas",
+            "ssp585",
+            "day",
+            "2060-01-01T00:00:00Z",
+            "2060-12-31T23:59:59Z"
+        ),
+        cmip6_opendap_test__file_doc(
+            nc_hist,
+            "tas",
+            "historical",
+            "day",
+            "2019-01-01T00:00:00Z",
+            "2019-12-31T23:59:59Z"
+        )
+    ))
+    cmip6_opendap_test__mock_catalog(catalog)
+
+    store_day <- file.path(tmp, "store-day")
+    epw <- get_cache_epw()
+    epw_site <- shift_site(
+        "Guangzhou",
+        lon = 113.2644,
+        lat = 23.1291,
+        epw = epw
+    )
+    gcm_day <- shift_extract(
+        shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            index_nodes = "https://example.org"
+        ),
+        sites = shift_site("Guangzhou", lon = 113.2644, lat = 23.1291),
+        years = list(historical = 2019L, ssp585 = 2060L),
+        variables = "tas",
+        store = store_day,
+        ui = shift_ui(progress = "none")
+    )
+
+    expect_error(
+        shift_morph(
+            gcm_day,
+            baseline = epw_site,
+            transform = monthly_transform("epwshiftr"),
+            reference = shift_reference(2019L),
+            ui = shift_ui(progress = "none")
+        ),
+        class = "epwshiftr_frequency_mismatch"
+    )
+    expect_error(
+        shift_epw_future(
+            sites = epw_site,
+            climate = shift_cmip6(
+                model = "EC-Earth3",
+                scenarios = "ssp585",
+                member = "r1i1p1f1",
+                grid = "gr",
+                index_nodes = "https://example.org"
+            ),
+            periods = list(`2060s` = 2060L),
+            transform = monthly_transform("epwshiftr"),
+            reference = shift_reference(2019L),
+            dir = file.path(tmp, "out-mismatch"),
+            store = store_day,
+            ui = shift_ui(progress = "none")
+        ),
+        class = "epwshiftr_frequency_mismatch"
+    )
+})
+
+test_that("Stage 2 subset_blocks feeds shift_morph() and Stage 3 shift_epw_future() with 0 remote calls and max |diff| == 0 vs legacy extraction_result", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    withr::local_options(
+        epwshiftr.subset_workers = 1L,
+        epwshiftr.dir_cache = file.path(tmp, "cache")
+    )
+
+    nc_dir <- file.path(tmp, "nc")
+    dir.create(nc_dir)
+    f_fut_tas <- file.path(
+        nc_dir,
+        "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20600101-20601231.nc"
+    )
+    f_hist_tas <- file.path(
+        nc_dir,
+        "tas_day_EC-Earth3_historical_r1i1p1f1_gr_20190101-20201231.nc"
+    )
+    cmip6_opendap_test__write_nc(
+        f_fut_tas,
+        2060L,
+        "tas",
+        "ssp585",
+        n_years = 1L,
+        frequency = "day"
+    )
+    cmip6_opendap_test__write_nc(
+        f_hist_tas,
+        2019L,
+        "tas",
+        "historical",
+        n_years = 2L,
+        frequency = "day"
+    )
+
+    catalog <- data.table::rbindlist(list(
+        cmip6_opendap_test__file_doc(
+            f_fut_tas,
+            "tas",
+            "ssp585",
+            "day",
+            "2060-01-01T00:00:00Z",
+            "2060-12-31T23:59:59Z"
+        ),
+        cmip6_opendap_test__file_doc(
+            f_hist_tas,
+            "tas",
+            "historical",
+            "day",
+            "2019-01-01T00:00:00Z",
+            "2020-12-31T23:59:59Z"
+        )
+    ))
+    mock_cnt <- cmip6_opendap_test__mock_catalog(catalog)
+
+    shared_store <- file.path(tmp, "shared-store")
+    stage2_site <- shift_site("Guangzhou", lon = 113.2644, lat = 23.1291)
+    tr <- daily_transform("epwshiftr")
+
+    # Stage 2: acquire raw 2x2 neighborhoods into shared_store (no baseline EPW!).
+    gcm <- shift_extract(
+        shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            index_nodes = "https://example.org"
+        ),
+        sites = stage2_site,
+        years = list(historical = 2019:2020, ssp585 = 2060L),
+        variables = "tas",
+        extraction_method = "bilinear",
+        store = shared_store,
+        ui = shift_ui(progress = "none")
+    )
+    expect_identical(shift_status(gcm), "extracted")
+
+    # Direct shift_morph() on subset_blocks ShiftClimate -> zero network calls.
+    epw <- get_cache_epw()
+    renamed_site <- shift_site(
+        "Guangzhou-tmy",
+        lon = 113.2644,
+        lat = 23.1291,
+        epw = epw
+    )
+    calls_before <- mock_cnt$n
+    morphed_sub <- suppressWarnings(shift_morph(
+        gcm,
+        baseline = renamed_site,
+        transform = tr,
+        reference = shift_reference(2019:2020),
+        strict = FALSE,
+        ui = shift_ui(progress = "none")
+    ))
+    expect_identical(mock_cnt$n, calls_before)
+    expect_identical(shift_status(morphed_sub), "morphed")
+    data_sub <- shift_data(morphed_sub, n = Inf)
+    expect_true(nrow(data_sub) == 8760L)
+
+    # Stage 3: shift_epw_future(..., store = shared_store) with renamed site_id
+    # MUST make 0 remote ESGF/OPeNDAP calls!
+    testthat::local_mocked_bindings(
+        query__collect = function(...) {
+            stop(
+                "Remote ESGF query should not be called when subset_blocks satisfies demand."
+            )
+        }
+    )
+    out_sub <- file.path(tmp, "out-stage3")
+    batch_sub <- suppressWarnings(shift_epw_future(
+        sites = renamed_site,
+        climate = shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            index_nodes = "https://example.org"
+        ),
+        periods = list(`2060s` = 2060L),
+        transform = tr,
+        reference = shift_reference(2019:2020),
+        dir = out_sub,
+        store = shared_store,
+        control = shift_control(extraction_method = "bilinear", strict = FALSE),
+        ui = shift_ui(progress = "none")
+    ))
+    expect_identical(shift_status(batch_sub), "completed")
+    outs_sub <- shift_outputs(batch_sub)
+    expect_identical(nrow(outs_sub), 1L)
+    expect_true(file.exists(outs_sub$export_path[[1L]]))
+    epw_from_subset <- EpwFile$new(outs_sub$export_path[[1L]])$data()
+
+    # Compare against legacy extraction_result path in a fresh store (with catalog restored).
+    cmip6_opendap_test__mock_catalog(catalog)
+    legacy_store <- file.path(tmp, "legacy-store")
+    out_leg <- file.path(tmp, "out-legacy")
+    # Also mock Dataset catalog for legacy discovery.
+    testthat::local_mocked_bindings(
+        query__collect = function(
+            index_node,
+            params,
+            required_fields = NULL,
+            ...
+        ) {
+            type <- query_param__value(params$type())
+            exps <- as.character(shift_test__param_value(
+                params,
+                "experiment_id"
+            ))
+            if (identical(type, "Dataset")) {
+                docs <- data.table::rbindlist(
+                    lapply(
+                        if (length(exps)) exps else c("ssp585", "historical"),
+                        function(ex) {
+                            d <- esgf_test__dataset_docs(
+                                "tas",
+                                frequency = "day"
+                            )
+                            d$grid_label <- "gr"
+                            d$table_id <- "day"
+                            d$experiment_id <- ex
+                            d$activity_id <- if (identical(ex, "historical")) {
+                                "CMIP"
+                            } else {
+                                "ScenarioMIP"
+                            }
+                            d
+                        }
+                    ),
+                    fill = TRUE
+                )
+            } else {
+                docs <- if (length(exps)) {
+                    catalog[catalog$experiment_id %in% exps]
+                } else {
+                    catalog
+                }
+            }
+            fields <- query_param__value(params$fields())
+            if (is.null(fields) || identical(fields, "*")) {
+                fields <- names(docs)
+            }
+            params$fields(unique(c(fields, required_fields)))
+            response <- esgf_test__response(as.data.frame(docs))
+            list(
+                response = response,
+                docs = response$response$docs,
+                parameter = params
+            )
+        }
+    )
+    batch_leg <- suppressWarnings(shift_epw_future(
+        sites = renamed_site,
+        climate = shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            table = "day",
+            index_nodes = "https://example.org"
+        ),
+        periods = list(`2060s` = 2060L),
+        transform = tr,
+        reference = shift_reference(2019:2020),
+        dir = out_leg,
+        store = legacy_store,
+        control = shift_control(extraction_method = "bilinear", strict = FALSE),
+        ui = shift_ui(progress = "none")
+    ))
+    expect_identical(shift_status(batch_leg), "completed")
+    epw_from_legacy <- EpwFile$new(shift_outputs(batch_leg)$export_path[[
+        1L
+    ]])$data()
+
+    expect_equal(
+        epw_from_subset$dry_bulb_temperature,
+        epw_from_legacy$dry_bulb_temperature,
+        tolerance = 1e-12
+    )
+    expect_equal(
+        max(abs(
+            epw_from_subset$dry_bulb_temperature -
+                epw_from_legacy$dry_bulb_temperature
+        )),
+        0,
+        tolerance = 1e-12
+    )
+})
+
+test_that("shift_extract(shift_cmip6()) fails over across OPeNDAP replicas when the first replica errors", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    withr::local_options(epwshiftr.subset_workers = 1L)
+
+    good_nc <- file.path(
+        tmp,
+        "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20600101-20601231.nc"
+    )
+    bad_nc <- file.path(tmp, "corrupt_replica.nc")
+    cmip6_opendap_test__write_nc(
+        good_nc,
+        2060L,
+        "tas",
+        "ssp585",
+        frequency = "day"
+    )
+    writeBin(raw(16L), bad_nc)
+
+    # Replica 1 points to a corrupt/unreadable NetCDF on node A; Replica 2 points
+    # to the valid NetCDF on node B with identical checksum/version/logical_id.
+    doc_bad <- cmip6_opendap_test__file_doc(
+        good_nc,
+        variable_id = "tas",
+        experiment_id = "ssp585",
+        frequency = "day",
+        opendap_url = bad_nc,
+        include_download = FALSE,
+        data_node = "broken-node.example.org",
+        replica = FALSE,
+        suffix = "-r1",
+        same_logical = TRUE
+    )
+    doc_good <- cmip6_opendap_test__file_doc(
+        good_nc,
+        variable_id = "tas",
+        experiment_id = "ssp585",
+        frequency = "day",
+        opendap_url = good_nc,
+        include_download = FALSE,
+        data_node = "healthy-node.example.org",
+        replica = TRUE,
+        suffix = "-r2",
+        same_logical = TRUE
+    )
+    cmip6_opendap_test__mock_catalog(data.table::rbindlist(list(
+        doc_bad,
+        doc_good
+    )))
+
+    store_dir <- file.path(tmp, "store-failover")
+    gcm <- shift_extract(
+        shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            index_nodes = "https://example.org"
+        ),
+        sites = shift_site("Guangzhou", lon = 113.2644, lat = 23.1291),
+        years = 2060L,
+        variables = "tas",
+        acquisition = "opendap",
+        store = store_dir,
+        ui = shift_ui(progress = "none")
+    )
+    expect_identical(shift_status(gcm), "extracted")
+    expect_true(isTRUE(gcm@meta$complete))
+    att <- subset_status(store_dir, "attempts")
+    expect_true(any(!att$success & att$data_node == "broken-node.example.org"))
+    expect_true(any(att$success & att$data_node == "healthy-node.example.org"))
+    dt <- shift_data(gcm, n = Inf, spatial = "nearest")
+    expect_identical(nrow(dt), 366L)
+})
+
+test_that("bilinear weights clamp safely on cell west boundary (x1 - 5e-7 and 0 - 5e-7) and dateline wrap", {
+    # Cell [110, 115] x [20, 25], coordinate-matched target sitting 5e-7 deg west of 110.
+    corners <- data.table::data.table(
+        ind_lat = c(5L, 5L, 6L, 6L),
+        ind_lon = c(3L, 4L, 3L, 4L),
+        grid_lat = c(20, 20, 25, 25),
+        grid_lon = c(110, 115, 110, 115),
+        role = c("lower_left", "lower_right", "upper_left", "upper_right")
+    )
+    w_west <- subset_adapter__corner_weights(
+        corners,
+        lat = 22.5,
+        lon = 110 - 5e-7,
+        method = "bilinear"
+    )
+    expect_true(all(w_west$weight >= 0 & w_west$weight <= 1))
+    expect_equal(sum(w_west$weight), 1, tolerance = 1e-12)
+    expect_equal(w_west$weight, c(0.5, 0, 0.5, 0), tolerance = 1e-12)
+
+    # Cell [0, 5] x [10, 15], target at -5e-7 deg (wraps to 359.9999995 in 0..360).
+    corners_zero <- data.table::data.table(
+        ind_lat = c(1L, 1L, 2L, 2L),
+        ind_lon = c(1L, 2L, 1L, 2L),
+        grid_lat = c(10, 10, 15, 15),
+        grid_lon = c(0, 5, 0, 5),
+        role = c("lower_left", "lower_right", "upper_left", "upper_right")
+    )
+    w_zero <- subset_adapter__corner_weights(
+        corners_zero,
+        lat = 12.5,
+        lon = -5e-7,
+        method = "bilinear"
+    )
+    expect_true(all(w_zero$weight >= 0 & w_zero$weight <= 1))
+    expect_equal(sum(w_zero$weight), 1, tolerance = 1e-12)
+
+    # Dateline-crossing cell [358, 2] x [10, 15], target at -1 deg (= 359 deg).
+    corners_dl <- data.table::data.table(
+        ind_lat = c(1L, 1L, 2L, 2L),
+        ind_lon = c(1L, 2L, 1L, 2L),
+        grid_lat = c(10, 10, 15, 15),
+        grid_lon = c(358, 2, 358, 2),
+        role = c("lower_left", "lower_right", "upper_left", "upper_right")
+    )
+    w_dl <- subset_adapter__corner_weights(
+        corners_dl,
+        lat = 12.5,
+        lon = -1.0,
+        method = "bilinear"
+    )
+    expect_true(all(w_dl$weight >= 0 & w_dl$weight <= 1))
+    expect_equal(sum(w_dl$weight), 1, tolerance = 1e-12)
+    expect_equal(w_dl$weight, c(0.375, 0.125, 0.375, 0.125), tolerance = 1e-12)
+
+    # Target genuinely outside cell must abort rather than extrapolate.
+    expect_error(
+        subset_adapter__corner_weights(
+            corners,
+            lat = 22.5,
+            lon = 109.5,
+            method = "bilinear"
+        ),
+        "outside"
+    )
+})
+
+test_that("shift_extract() accepts data.frame sites directly, splits non-contiguous year runs, and shift_status() persists cleanly", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    withr::local_options(epwshiftr.subset_workers = 1L)
+
+    f1 <- file.path(
+        tmp,
+        "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20410101-20411231.nc"
+    )
+    f2 <- file.path(
+        tmp,
+        "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20810101-20811231.nc"
+    )
+    cmip6_opendap_test__write_nc(f1, 2041L, "tas", "ssp585", frequency = "day")
+    cmip6_opendap_test__write_nc(f2, 2081L, "tas", "ssp585", frequency = "day")
+    catalog <- data.table::rbindlist(list(
+        cmip6_opendap_test__file_doc(
+            f1,
+            "tas",
+            "ssp585",
+            "day",
+            "2041-01-01T00:00:00Z",
+            "2041-12-31T23:59:59Z",
+            suffix = "-2041"
+        ),
+        cmip6_opendap_test__file_doc(
+            f2,
+            "tas",
+            "ssp585",
+            "day",
+            "2081-01-01T00:00:00Z",
+            "2081-12-31T23:59:59Z",
+            suffix = "-2081"
+        )
+    ))
+    cmip6_opendap_test__mock_catalog(catalog)
+
+    store_dir <- file.path(tmp, "store-df")
+    df_sites <- data.frame(
+        id = "Guangzhou",
+        lon = 113.2644,
+        lat = 23.1291,
+        stringsAsFactors = FALSE
+    )
+    gcm <- shift_extract(
+        shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            index_nodes = "https://example.org"
+        ),
+        sites = df_sites,
+        years = list(mid = 2041L, late = 2081L),
+        variables = "tas",
+        store = store_dir,
+        ui = shift_ui(progress = "none")
+    )
+    expect_identical(shift_status(gcm), "extracted")
+    # Non-contiguous years must create 2 tight request windows (not 2041..2081).
+    expect_identical(length(gcm@ids$request_id), 2L)
+
+    # Round-trip via stage ref must preserve shift_status() == "extracted" from live DuckDB.
+    ref <- shift_persist__stage_ref(gcm)
+    restored <- shift_persist__stage_from_ref(ref)
+    expect_identical(shift_status(restored), "extracted")
+})
+
+test_that("partial-coverage root store falls back cleanly to remote ESGF without truncating years or aborting on missing models", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    withr::local_options(
+        epwshiftr.subset_workers = 1L,
+        epwshiftr.dir_cache = file.path(tmp, "cache")
+    )
+
+    # Store ONLY year 2060 in shared_store; Stage 3 requests 2060:2061.
+    f_2060 <- file.path(
+        tmp,
+        "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20600101-20601231.nc"
+    )
+    f_2061 <- file.path(
+        tmp,
+        "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20610101-20611231.nc"
+    )
+    f_hist <- file.path(
+        tmp,
+        "tas_day_EC-Earth3_historical_r1i1p1f1_gr_20190101-20201231.nc"
+    )
+    cmip6_opendap_test__write_nc(
+        f_2060,
+        2060L,
+        "tas",
+        "ssp585",
+        frequency = "day"
+    )
+    cmip6_opendap_test__write_nc(
+        f_2061,
+        2061L,
+        "tas",
+        "ssp585",
+        frequency = "day"
+    )
+    cmip6_opendap_test__write_nc(
+        f_hist,
+        2019L,
+        "tas",
+        "historical",
+        n_years = 2L,
+        frequency = "day"
+    )
+
+    cat_partial <- data.table::rbindlist(list(
+        cmip6_opendap_test__file_doc(
+            f_2060,
+            "tas",
+            "ssp585",
+            "day",
+            "2060-01-01T00:00:00Z",
+            "2060-12-31T23:59:59Z",
+            suffix = "-2060"
+        ),
+        cmip6_opendap_test__file_doc(
+            f_hist,
+            "tas",
+            "historical",
+            "day",
+            "2019-01-01T00:00:00Z",
+            "2020-12-31T23:59:59Z",
+            suffix = "-hist"
+        )
+    ))
+    cmip6_opendap_test__mock_catalog(cat_partial)
+
+    shared_store <- file.path(tmp, "shared-partial")
+    site <- shift_site(
+        "Guangzhou",
+        lon = 113.2644,
+        lat = 23.1291,
+        epw = get_cache_epw()
+    )
+    gcm <- shift_extract(
+        shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            index_nodes = "https://example.org"
+        ),
+        sites = site,
+        years = list(historical = 2019:2020, ssp585 = 2060L),
+        variables = "tas",
+        store = shared_store,
+        ui = shift_ui(progress = "none")
+    )
+    expect_identical(shift_status(gcm), "extracted")
+
+    # Requesting 2060:2061 must NOT falsely certify from 2060-only root store.
+    disc_missing_yr <- subset_adapter__batch_discovery(
+        store_root = shared_store,
+        climate = shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day"
+        ),
+        transforms = shift_batch__transforms(daily_transform("epwshiftr")),
+        periods = shift_spec__periods_from_input(list(`2060s` = 2060:2061)),
+        references = list(list(
+            reference = shift_reference(2019:2020),
+            observed_reference = NULL
+        )),
+        sites = data.table::data.table(site_id = "Guangzhou", site = list(site))
+    )
+    expect_null(disc_missing_yr)
+
+    # Requesting 2 models when root store only holds 1 must return NULL (clean ESGF fallback), not abort.
+    disc_missing_mdl <- subset_adapter__batch_discovery(
+        store_root = shared_store,
+        climate = shift_cmip6(
+            model = c("EC-Earth3", "MPI-ESM1-2-HR"),
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day"
+        ),
+        transforms = shift_batch__transforms(daily_transform("epwshiftr")),
+        periods = shift_spec__periods_from_input(list(`2060s` = 2060L)),
+        references = list(list(
+            reference = shift_reference(2019:2020),
+            observed_reference = NULL
+        )),
+        sites = data.table::data.table(site_id = "Guangzhou", site = list(site))
+    )
+    expect_null(disc_missing_mdl)
+
+    # Full remote fallback on 2060:2061 must query remote ESGF instead of hijacking via 2060-only subset_blocks.
+    remote_hits <- 0L
+    cat_full <- data.table::rbindlist(list(
+        cat_partial,
+        cmip6_opendap_test__file_doc(
+            f_2061,
+            "tas",
+            "ssp585",
+            "day",
+            "2061-01-01T00:00:00Z",
+            "2061-12-31T23:59:59Z",
+            suffix = "-2061"
+        )
+    ))
+    testthat::local_mocked_bindings(
+        query__collect = function(
+            index_node,
+            params,
+            required_fields = NULL,
+            ...
+        ) {
+            remote_hits <<- remote_hits + 1L
+            type <- query_param__value(params$type())
+            exps <- as.character(shift_test__param_value(
+                params,
+                "experiment_id"
+            ))
+            if (identical(type, "Dataset")) {
+                docs <- data.table::rbindlist(
+                    lapply(
+                        if (length(exps)) exps else c("ssp585", "historical"),
+                        function(ex) {
+                            d <- esgf_test__dataset_docs(
+                                "tas",
+                                frequency = "day"
+                            )
+                            d$grid_label <- "gr"
+                            d$table_id <- "day"
+                            d$experiment_id <- ex
+                            d$activity_id <- if (identical(ex, "historical")) {
+                                "CMIP"
+                            } else {
+                                "ScenarioMIP"
+                            }
+                            d
+                        }
+                    ),
+                    fill = TRUE
+                )
+            } else {
+                docs <- if (length(exps)) {
+                    cat_full[cat_full$experiment_id %in% exps]
+                } else {
+                    cat_full
+                }
+            }
+            fields <- query_param__value(params$fields())
+            if (is.null(fields) || identical(fields, "*")) {
+                fields <- names(docs)
+            }
+            params$fields(unique(c(fields, required_fields)))
+            response <- esgf_test__response(as.data.frame(docs))
+            list(
+                response = response,
+                docs = response$response$docs,
+                parameter = params
+            )
+        }
+    )
+    batch <- suppressWarnings(shift_epw_future(
+        sites = site,
+        climate = shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            table = "day",
+            index_nodes = "https://example.org"
+        ),
+        periods = list(`2060s` = 2060:2061),
+        transform = daily_transform("epwshiftr"),
+        reference = shift_reference(2019:2020),
+        dir = file.path(tmp, "out-partial-fallback"),
+        store = shared_store,
+        control = shift_control(strict = FALSE),
+        ui = shift_ui(progress = "none")
+    ))
+    expect_true(remote_hits > 0L)
+    expect_identical(shift_status(batch), "completed")
+})
+
+# vim: fdm=marker :

@@ -1587,8 +1587,22 @@ shift_batch__future_epw <- function(
             ))
         }
     }
+    subset_discovery <- if (is.null(receipt) && is.null(catalog_reader)) {
+        subset_adapter__batch_discovery(
+            store_root = store_root,
+            climate = climate,
+            transforms = transforms,
+            periods = periods,
+            references = references,
+            sites = sites
+        )
+    } else {
+        NULL
+    }
     discovery <- if (!is.null(receipt)) {
         receipt$discovery
+    } else if (!is.null(subset_discovery)) {
+        subset_discovery
     } else if (!is.null(catalog_reader)) {
         shift_batch__discover_candidates(
             climate,
@@ -1720,6 +1734,9 @@ shift_batch__future_epw <- function(
         )
         child@meta$climate <- climates[[mi]]
         child@meta$reanalysis_store <- store_root
+        if (isTRUE(discovery$from_subset_store)) {
+            child@meta$subset_store <- store_root
+        }
         child@meta$epw_identity <- list(
             path = if (shift_spec__is_epw_object(child@meta$site@epw)) {
                 child@meta$site@epw$path()

@@ -1877,7 +1877,10 @@ S7::method(shift_extract, ShiftFiles) <- function(
     overwrite = FALSE,
     resume = TRUE,
     store = NULL,
-    ui = shift_ui()
+    ui = shift_ui(),
+    years = NULL,
+    transform = NULL,
+    acquisition = c("opendap", "auto", "http")
 ) {
     shift_run__extract_stage(
         x,
@@ -1910,7 +1913,10 @@ S7::method(shift_extract, ShiftDownload) <- function(
     overwrite = FALSE,
     resume = TRUE,
     store = NULL,
-    ui = shift_ui()
+    ui = shift_ui(),
+    years = NULL,
+    transform = NULL,
+    acquisition = c("opendap", "auto", "http")
 ) {
     shift_run__extract_stage(
         x,
@@ -2196,7 +2202,10 @@ S7::method(shift_extract, ShiftReanalysisSpec) <- function(
     overwrite = FALSE,
     resume = TRUE,
     store = NULL,
-    ui = shift_ui()
+    ui = shift_ui(),
+    years = NULL,
+    transform = NULL,
+    acquisition = c("opendap", "auto", "http")
 ) {
     shift_run__extract_reanalysis(
         x = x,
@@ -2210,6 +2219,853 @@ S7::method(shift_extract, ShiftReanalysisSpec) <- function(
         overwrite = overwrite,
         resume = resume,
         store = store,
+        reporter = shift_run__current_reporter()
+    )
+}
+# }}}
+
+# Resolve per-experiment year vectors for independent multi-city CMIP6
+# acquisition. Supports an integer vector (applied to x@scenarios), a named
+# list separating "historical" and "future" or per-scenario experiment IDs, or
+# a period table/list passed via `periods`.
+# shift_run__cmip6_years_by_experiment {{{
+shift_run__cmip6_years_by_experiment <- function(
+    climate,
+    years = NULL,
+    periods = NULL,
+    time = NULL
+) {
+    scenarios <- as.character(climate@scenarios)
+    out <- list()
+    add_exp_years <- function(exp_id, yrs) {
+        yrs <- sort(unique(shift_spec__years_value(yrs, arg = "years")))
+        if (!length(yrs)) {
+            cli::cli_abort("Year range for {.val {exp_id}} cannot be empty.")
+        }
+        out[[exp_id]] <<- sort(unique(c(out[[exp_id]], yrs)))
+    }
+
+    spec <- if (!is.null(years)) years else periods
+    if (is.null(spec)) {
+        if (!is.null(time)) {
+            tr <- store__time_range(shift_spec__time_window(time))
+            yrs <- seq.int(
+                as.integer(format(tr$start, "%Y", tz = "UTC")),
+                as.integer(format(tr$stop, "%Y", tz = "UTC"))
+            )
+            for (sc in scenarios) {
+                add_exp_years(sc, yrs)
+            }
+            return(out)
+        }
+        cli::cli_abort(
+            "Provide `years` (or `periods`) when extracting a {.cls ShiftCmip6Spec}."
+        )
+    }
+
+    if (is.data.frame(spec)) {
+        ptbl <- shift_spec__periods_from_input(spec)
+        yrs <- sort(unique(as.integer(ptbl$year)))
+        for (sc in scenarios) {
+            add_exp_years(sc, yrs)
+        }
+        return(out)
+    }
+
+    if (is.numeric(spec) || is.character(spec)) {
+        yrs <- shift_spec__years_value(spec, arg = "years")
+        for (sc in scenarios) {
+            add_exp_years(sc, yrs)
+        }
+        return(out)
+    }
+
+    if (!is.list(spec) || !length(spec)) {
+        cli::cli_abort(
+            "`years` must be an integer vector or a named list of year vectors."
+        )
+    }
+    nms <- names(spec)
+    if (is.null(nms) || any(!nzchar(nms))) {
+        cli::cli_abort(
+            "When `years` is a list, every element must be named (e.g. `historical`, `future`, or scenario IDs)."
+        )
+    }
+    for (i in seq_along(spec)) {
+        nm <- nms[[i]]
+        val <- spec[[i]]
+        if (identical(nm, "historical")) {
+            add_exp_years("historical", val)
+        } else if (identical(nm, "future")) {
+            for (sc in scenarios) {
+                add_exp_years(sc, val)
+            }
+        } else if (nm %in% scenarios) {
+            add_exp_years(nm, val)
+        } else {
+            # Named period label (e.g. list(mid = 2041:2060, late = 2081:2100))
+            for (sc in scenarios) {
+                add_exp_years(sc, val)
+            }
+        }
+    }
+    if (!length(out)) {
+        cli::cli_abort("No target experiments or years resolved from `years`.")
+    }
+    out
+}
+# }}}
+
+# Resolve variables and strict frequency mapping for independent CMIP6
+# acquisition from `transform` and/or explicit `variables` + `climate@frequency`.
+# shift_run__cmip6_extract_contract {{{
+shift_run__cmip6_extract_contract <- function(
+    climate,
+    variables = NULL,
+    transform = NULL
+) {
+    if (is.null(transform) && is.null(variables)) {
+        cli::cli_abort(
+            "Provide `transform` and/or `variables` when calling `shift_extract(shift_cmip6(...), ...)`."
+        )
+    }
+    if (!is.null(variables)) {
+        checkmate::assert_character(
+            variables,
+            any.missing = FALSE,
+            min.len = 1L,
+            unique = TRUE
+        )
+    }
+
+    transform_freqs <- NULL
+    transform_vars <- character()
+    if (!is.null(transform)) {
+        transforms <- shift_batch__transforms(transform = transform)
+        freq_list <- lapply(transforms, function(tr) {
+            recipe <- transform__recipe(tr)
+            vars <- morpher__input_variables(recipe)
+            shift_spec__transform_cmip6_frequencies(tr, vars)
+        })
+        all_var_names <- unique(unlist(
+            lapply(freq_list, names),
+            use.names = FALSE
+        ))
+        transform_freqs <- stats::setNames(
+            character(length(all_var_names)),
+            all_var_names
+        )
+        for (v in all_var_names) {
+            vals <- unique(unlist(
+                lapply(freq_list, function(fl) {
+                    if (v %in% names(fl)) unname(fl[[v]]) else character()
+                }),
+                use.names = FALSE
+            ))
+            if (length(vals) > 1L) {
+                cli::cli_abort(
+                    c(
+                        "Multiple transforms require incompatible CMIP6 frequencies for variable {.val {v}} ({.val {vals}}).",
+                        "i" = "Extract monthly and daily CMIP6 frequencies in separate `shift_extract()` calls."
+                    ),
+                    class = "epwshiftr_frequency_mismatch"
+                )
+            }
+            transform_freqs[[v]] <- vals[[1L]]
+        }
+        transform_vars <- all_var_names
+    }
+
+    resolved_vars <- if (!is.null(variables)) {
+        as.character(variables)
+    } else {
+        transform_vars
+    }
+
+    # Resolve explicit climate@frequency (or table-implied frequency when
+    # climate@frequency is NULL) and enforce strict agreement with transform.
+    clim_freq <- climate@frequency
+    if (is.null(clim_freq) && !is.null(climate@table)) {
+        tbl_val <- climate@table
+        if (length(tbl_val) == 1L && is.null(names(tbl_val))) {
+            inferred_tbl_freq <- data.table::fcase(
+                grepl("mon", tbl_val, ignore.case = TRUE) , "mon" ,
+                grepl("day", tbl_val, ignore.case = TRUE) , "day" ,
+                grepl("3hr", tbl_val, ignore.case = TRUE) , "3hr" ,
+                grepl("6hr", tbl_val, ignore.case = TRUE) , "6hr" ,
+                grepl("hr", tbl_val, ignore.case = TRUE)  , "1hr" ,
+                default = NA_character_
+            )
+            if (!is.na(inferred_tbl_freq)) {
+                clim_freq <- inferred_tbl_freq
+            }
+        }
+    }
+    if (!is.null(clim_freq) && !is.null(transform_freqs)) {
+        if (length(clim_freq) == 1L && is.null(names(clim_freq))) {
+            bad <- names(transform_freqs)[
+                names(transform_freqs) %in%
+                    resolved_vars &
+                    unname(transform_freqs) != unname(clim_freq)
+            ]
+            if (length(bad)) {
+                cli::cli_abort(
+                    c(
+                        "Requested `shift_cmip6(frequency = {.val {clim_freq}})` conflicts with the selected transform frequency.",
+                        "x" = sprintf(
+                            "Mismatch for %s (requested: %s; required by transform: %s).",
+                            paste(bad, collapse = ", "),
+                            clim_freq,
+                            paste(unique(transform_freqs[bad]), collapse = "/")
+                        ),
+                        "i" = "epwshiftr never silently resamples between frequencies. Match `frequency` to `transform` or omit `frequency` to use the transform default."
+                    ),
+                    class = "epwshiftr_frequency_mismatch"
+                )
+            }
+        } else if (!is.null(names(clim_freq))) {
+            overlap <- intersect(
+                names(clim_freq),
+                intersect(names(transform_freqs), resolved_vars)
+            )
+            bad <- overlap[
+                unname(clim_freq[overlap]) != unname(transform_freqs[overlap])
+            ]
+            if (length(bad)) {
+                cli::cli_abort(
+                    c(
+                        "Requested `shift_cmip6(frequency = ...)` conflicts with the selected transform frequency.",
+                        "x" = sprintf(
+                            "Mismatch for variable(s): %s.",
+                            paste(bad, collapse = ", ")
+                        ),
+                        "i" = "epwshiftr never silently resamples between frequencies."
+                    ),
+                    class = "epwshiftr_frequency_mismatch"
+                )
+            }
+        }
+    }
+
+    # Build named per-variable frequency vector.
+    freqs <- stats::setNames(
+        rep(NA_character_, length(resolved_vars)),
+        resolved_vars
+    )
+    if (!is.null(transform_freqs)) {
+        hit <- intersect(resolved_vars, names(transform_freqs))
+        freqs[hit] <- unname(transform_freqs[hit])
+    }
+    if (!is.null(clim_freq)) {
+        if (length(clim_freq) == 1L && is.null(names(clim_freq))) {
+            miss <- is.na(freqs)
+            freqs[miss] <- unname(clim_freq)
+        } else if (!is.null(names(clim_freq))) {
+            hit <- intersect(resolved_vars, names(clim_freq))
+            freqs[hit] <- unname(clim_freq[hit])
+        }
+    }
+    if (anyNA(freqs)) {
+        if (!is.null(climate@table)) {
+            tbl_val <- climate@table
+            inferred <- if (length(tbl_val) == 1L && is.null(names(tbl_val))) {
+                data.table::fcase(
+                    grepl("mon", tbl_val, ignore.case = TRUE) , "mon" ,
+                    grepl("day", tbl_val, ignore.case = TRUE) , "day" ,
+                    grepl("3hr", tbl_val, ignore.case = TRUE) , "3hr" ,
+                    grepl("6hr", tbl_val, ignore.case = TRUE) , "6hr" ,
+                    grepl("hr", tbl_val, ignore.case = TRUE)  , "1hr" ,
+                    default = NA_character_
+                )
+            } else {
+                NA_character_
+            }
+            if (!is.na(inferred)) {
+                freqs[is.na(freqs)] <- inferred
+            }
+        }
+    }
+    if (anyNA(freqs)) {
+        cli::cli_abort(
+            c(
+                "CMIP6 frequency is unspecified for variable(s): {.val {names(freqs)[is.na(freqs)]}}.",
+                "i" = "Specify `frequency` in `shift_cmip6(..., frequency = \"day\")` or pass `transform`."
+            )
+        )
+    }
+
+    list(variables = resolved_vars, frequencies = freqs)
+}
+# }}}
+
+# Collect ESGF File catalog across historical (CMIP) and ScenarioMIP experiments
+# for independent multi-city CMIP6 subset acquisition, combining all file rows
+# into a single EsgResultFile so opendap__fetch() opens each NetCDF once.
+# shift_run__cmip6_collect_files {{{
+shift_run__cmip6_collect_files <- function(
+    climate,
+    exp_years,
+    variables,
+    frequencies,
+    extra_filters = list()
+) {
+    # Group experiments by activity_id so historical queries CMIP while
+    # ScenarioMIP scenarios query climate@activity.
+    exp_names <- names(exp_years)
+    hist_exps <- intersect("historical", exp_names)
+    fut_exps <- setdiff(exp_names, "historical")
+    groups <- list()
+    if (length(fut_exps)) {
+        groups$future <- list(
+            activity = climate@activity,
+            experiments = fut_exps,
+            years = sort(unique(unlist(exp_years[fut_exps], use.names = FALSE)))
+        )
+    }
+    if (length(hist_exps)) {
+        groups$historical <- list(
+            activity = "CMIP",
+            experiments = hist_exps,
+            years = sort(unique(unlist(
+                exp_years[hist_exps],
+                use.names = FALSE
+            )))
+        )
+    }
+
+    freq_groups <- split(variables, unname(frequencies[variables]))
+    docs_list <- vector("list", length(groups) * length(freq_groups))
+    first_result <- NULL
+    n_collected <- 0L
+    errors <- character(
+        length(groups) * length(freq_groups) * length(climate@index_nodes)
+    )
+    n_errors <- 0L
+
+    for (g_name in names(groups)) {
+        grp <- groups[[g_name]]
+        dt_start <- sprintf("%04d-01-01T00:00:00Z", min(grp$years))
+        dt_stop <- sprintf("%04d-12-31T23:59:59Z", max(grp$years))
+        for (freq_val in names(freq_groups)) {
+            vars_f <- freq_groups[[freq_val]]
+            tbl_val <- NULL
+            if (!is.null(climate@table)) {
+                if (
+                    length(climate@table) == 1L && is.null(names(climate@table))
+                ) {
+                    tbl_val <- unname(climate@table)
+                } else if (!is.null(names(climate@table))) {
+                    hit <- intersect(vars_f, names(climate@table))
+                    if (length(hit)) {
+                        tbl_val <- unique(unname(climate@table[hit]))
+                    }
+                }
+            }
+            collected_one <- NULL
+            for (node in climate@index_nodes) {
+                q <- esg_query(index_node = node)
+                shift_resolve__query_set(q, "latest", TRUE)
+                shift_resolve__query_set(q, "distrib", TRUE)
+                shift_resolve__query_set(q, "project", "CMIP6")
+                if (!is.null(grp$activity) && nzchar(grp$activity)) {
+                    shift_resolve__query_set(q, "activity_id", grp$activity)
+                }
+                if (length(climate@model)) {
+                    shift_resolve__query_set(q, "source_id", climate@model)
+                }
+                shift_resolve__query_set(q, "experiment_id", grp$experiments)
+                if (length(climate@member)) {
+                    shift_resolve__query_set(q, "variant_label", climate@member)
+                }
+                if (length(climate@grid)) {
+                    shift_resolve__query_set(q, "grid_label", climate@grid)
+                }
+                shift_resolve__query_set(q, "variable_id", vars_f)
+                shift_resolve__query_set(q, "frequency", freq_val)
+                if (!is.null(tbl_val) && length(tbl_val)) {
+                    shift_resolve__query_set(q, "table_id", tbl_val)
+                }
+                if (length(climate@data_node)) {
+                    shift_resolve__query_set(q, "data_node", climate@data_node)
+                }
+                q$datetime_range(start = dt_start, stop = dt_stop)
+                all_filters <- utils::modifyList(climate@filters, extra_filters)
+                if (length(all_filters)) {
+                    for (fname in names(all_filters)) {
+                        shift_resolve__query_set(
+                            q,
+                            fname,
+                            all_filters[[fname]]
+                        )
+                    }
+                }
+                res <- tryCatch(
+                    q$collect(type = "File", all = TRUE, progress = FALSE),
+                    error = identity
+                )
+                if (!inherits(res, "error")) {
+                    collected_one <- res
+                    break
+                }
+                n_errors <- n_errors + 1L
+                errors[[n_errors]] <- paste0(
+                    node,
+                    ": ",
+                    conditionMessage(res)
+                )
+            }
+            if (is.null(collected_one)) {
+                err_slice <- errors[seq_len(n_errors)]
+                cli::cli_abort(c(
+                    "Failed to collect CMIP6 File catalog from all configured index nodes.",
+                    stats::setNames(err_slice, rep("x", length(err_slice)))
+                ))
+            }
+            if (is.null(first_result)) {
+                first_result <- collected_one
+            }
+            st_docs <- query_result__state(collected_one)$docs()
+            if (nrow(st_docs)) {
+                n_collected <- n_collected + 1L
+                docs_list[[n_collected]] <- data.table::as.data.table(st_docs)
+            }
+        }
+    }
+
+    if (!n_collected) {
+        return(first_result)
+    }
+    if (n_collected == 1L) {
+        return(first_result)
+    }
+    merged_docs <- data.table::rbindlist(
+        docs_list[seq_len(n_collected)],
+        use.names = TRUE,
+        fill = TRUE
+    )
+    if ("id" %in% names(merged_docs)) {
+        merged_docs <- unique(merged_docs, by = "id")
+    }
+    st <- query_result__state(first_result)
+    resp <- shift_run__solr_response_envelope(merged_docs)
+    query_result__new(
+        EsgResultFile,
+        index_node = st$index_node,
+        params = st$parameter,
+        result = resp
+    )
+}
+# }}}
+
+# Minimal Solr response envelope builder for combining multi-experiment File
+# catalog tables into one EsgResultFile without test-only helpers.
+# shift_run__solr_response_envelope {{{
+shift_run__solr_response_envelope <- function(docs) {
+    list(
+        responseHeader = list(
+            status = 0L,
+            QTime = 0L,
+            params = stats::setNames(list(), character())
+        ),
+        response = list(
+            numFound = as.integer(nrow(docs)),
+            start = 0L,
+            docs = as.data.frame(docs, stringsAsFactors = FALSE),
+            maxScore = 1
+        ),
+        facet_counts = list(
+            facet_queries = stats::setNames(list(), character()),
+            facet_fields = stats::setNames(list(), character()),
+            facet_ranges = stats::setNames(list(), character()),
+            facet_intervals = stats::setNames(list(), character()),
+            facet_heatmaps = stats::setNames(list(), character())
+        ),
+        timestamp = Sys.time()
+    )
+}
+# }}}
+
+# Acquire raw 2x2 native GCM grid neighborhoods across multiple cities,
+# scenarios, and historical reference years directly into EsgStore subset_blocks
+# without requiring baseline EPWs.
+# shift_run__extract_cmip6 {{{
+shift_run__extract_cmip6 <- function(
+    x,
+    sites = NULL,
+    periods = NULL,
+    variables = NULL,
+    time = NULL,
+    filters = list(),
+    extraction_method = "nearest",
+    fallback = c("auto", "error"),
+    overwrite = FALSE,
+    resume = TRUE,
+    store = NULL,
+    years = NULL,
+    transform = NULL,
+    acquisition = c("opendap", "auto", "http"),
+    reporter = NULL
+) {
+    if (!S7::S7_inherits(x, ShiftCmip6Spec)) {
+        cli::cli_abort("`x` must be a {.cls ShiftCmip6Spec}.")
+    }
+    if (is.null(sites)) {
+        cli::cli_abort(
+            "`sites` is required when extracting a {.cls ShiftCmip6Spec}."
+        )
+    }
+    checkmate::assert_list(filters, names = "unique")
+    extraction_method <- match.arg(
+        extraction_method,
+        c("nearest", "idw", "bilinear", "mean")
+    )
+    fallback <- match.arg(fallback)
+    acquisition <- match.arg(acquisition)
+    checkmate::assert_flag(overwrite)
+    checkmate::assert_flag(resume)
+
+    sites_list <- reanalysis_store__normalize_sites(sites)
+    exp_years <- shift_run__cmip6_years_by_experiment(
+        climate = x,
+        years = years,
+        periods = periods,
+        time = time
+    )
+    contract <- shift_run__cmip6_extract_contract(
+        climate = x,
+        variables = variables,
+        transform = transform
+    )
+    resolved_vars <- contract$variables
+    resolved_freqs <- contract$frequencies
+
+    store_path <- if (is.null(store)) {
+        esg_store_dir(init = TRUE)
+    } else if (inherits(store, "EsgStore")) {
+        store$path
+    } else {
+        store_abs_path(path.expand(as.character(store[[1L]])), getwd())
+    }
+    dir.create(store_path, recursive = TRUE, showWarnings = FALSE)
+
+    # Resolve automatic model selection when shift_cmip6(model = <integer>) was
+    # used without naming explicit source_id values. Branch cleanly between
+    # transform-driven and variable-driven shift_cmip6_avail() contracts.
+    effective_climate <- x
+    if (!length(effective_climate@model)) {
+        if (!is.null(transform)) {
+            avail <- shift_cmip6_avail(
+                scenarios = effective_climate@scenarios,
+                transform = transform,
+                index_nodes = effective_climate@index_nodes,
+                filters = effective_climate@filters
+            )
+            avail_dt <- data.table::as.data.table(avail)
+            if ("selected" %in% names(avail_dt)) {
+                avail_dt <- avail_dt[avail_dt$selected %in% TRUE]
+            } else if ("complete" %in% names(avail_dt)) {
+                avail_dt <- avail_dt[avail_dt$complete %in% TRUE]
+            }
+        } else {
+            freq_arg <- unique(unname(resolved_freqs))
+            avail <- shift_cmip6_avail(
+                scenarios = effective_climate@scenarios,
+                include_historical = "historical" %in% names(exp_years),
+                variables = resolved_vars,
+                frequency = if (length(freq_arg) == 1L) {
+                    freq_arg[[1L]]
+                } else {
+                    resolved_freqs
+                },
+                index_nodes = effective_climate@index_nodes,
+                filters = effective_climate@filters
+            )
+            avail_dt <- data.table::as.data.table(avail)
+            if ("complete" %in% names(avail_dt)) {
+                avail_dt <- avail_dt[avail_dt$complete %in% TRUE]
+            }
+        }
+        if (!nrow(avail_dt)) {
+            cli::cli_abort(
+                "No CMIP6 models matched the requested scenarios, variables, and frequency."
+            )
+        }
+        unique_models <- collapse::funique(
+            as.character(avail_dt$source_id),
+            sort = FALSE
+        )
+        n_pick <- min(
+            length(unique_models),
+            shift_stage__coalesce(effective_climate@n_models, 1L)
+        )
+        effective_climate@model <- unique_models[seq_len(n_pick)]
+    }
+
+    files <- shift_run__cmip6_collect_files(
+        climate = effective_climate,
+        exp_years = exp_years,
+        variables = resolved_vars,
+        frequencies = resolved_freqs,
+        extra_filters = filters
+    )
+
+    # When `transform` drove variable selection (no explicit `variables`),
+    # restrict requested variables to those present in the collected catalog
+    # so alternative/optional variables (e.g., huss/ps when hurs is provided)
+    # do not produce false unmatched requests.
+    request_vars <- resolved_vars
+    if (!is.null(transform) && is.null(variables) && !is.null(files)) {
+        cat_docs <- query_result__state(files)$docs()
+        if (nrow(cat_docs) && "variable_id" %in% names(cat_docs)) {
+            present_vars <- intersect(
+                resolved_vars,
+                unique(as.character(cat_docs$variable_id))
+            )
+            if (length(present_vars)) {
+                request_vars <- present_vars
+            }
+        }
+    }
+
+    # Split non-contiguous year vectors into contiguous runs so multi-period
+    # requests (e.g., 2041:2050 and 2081:2090) never over-fetch gap years.
+    split_year_runs <- function(yrs) {
+        yrs <- sort(unique(as.integer(yrs)))
+        if (length(yrs) <= 1L) {
+            return(list(yrs))
+        }
+        breaks <- which(diff(yrs) > 1L)
+        starts <- c(1L, breaks + 1L)
+        ends <- c(breaks, length(yrs))
+        lapply(seq_along(starts), function(idx) yrs[starts[[idx]]:ends[[idx]]])
+    }
+    exp_year_runs <- lapply(exp_years, split_year_runs)
+    n_runs_total <- sum(lengths(exp_year_runs))
+    model_list <- if (length(effective_climate@model) > 1L) {
+        as.character(effective_climate@model)
+    } else {
+        NA_character_
+    }
+
+    # Build unified multi-city, multi-experiment, multi-variable demand table.
+    req_parts <- vector(
+        "list",
+        length(sites_list) *
+            n_runs_total *
+            length(request_vars) *
+            length(model_list)
+    )
+    k <- 0L
+    for (s in sites_list) {
+        for (ex in names(exp_year_runs)) {
+            for (run_yrs in exp_year_runs[[ex]]) {
+                t_start <- sprintf("%04d-01-01T00:00:00Z", min(run_yrs))
+                t_stop <- sprintf("%04d-12-31T23:59:59Z", max(run_yrs))
+                for (v in request_vars) {
+                    for (mdl in model_list) {
+                        k <- k + 1L
+                        req_id <- state__hash(
+                            "cmip6-subset-req-v1",
+                            s@id,
+                            as.numeric(s@lon),
+                            as.numeric(s@lat),
+                            ex,
+                            v,
+                            resolved_freqs[[v]],
+                            if (is.na(mdl)) "" else mdl,
+                            t_start,
+                            t_stop
+                        )
+                        row_dt <- data.table::data.table(
+                            request_id = req_id,
+                            case_id = paste(s@id, ex, v, sep = "__"),
+                            site_id = s@id,
+                            lon = as.numeric(s@lon),
+                            lat = as.numeric(s@lat),
+                            time_start = t_start,
+                            time_stop = t_stop,
+                            experiment_id = ex,
+                            variable_id = v
+                        )
+                        if (!is.na(mdl)) {
+                            data.table::set(
+                                row_dt,
+                                j = "source_id",
+                                value = mdl
+                            )
+                        }
+                        req_parts[[k]] <- row_dt
+                    }
+                }
+            }
+        }
+    }
+    requests <- data.table::rbindlist(req_parts[seq_len(k)], use.names = TRUE)
+    if (length(effective_climate@model) == 1L) {
+        data.table::set(
+            requests,
+            j = "source_id",
+            value = rep(effective_climate@model[[1L]], nrow(requests))
+        )
+    }
+    if (length(effective_climate@member) == 1L) {
+        data.table::set(
+            requests,
+            j = "member_id",
+            value = rep(effective_climate@member[[1L]], nrow(requests))
+        )
+    }
+    if (length(effective_climate@grid) == 1L) {
+        data.table::set(
+            requests,
+            j = "grid_label",
+            value = rep(effective_climate@grid[[1L]], nrow(requests))
+        )
+    }
+
+    # Enable remote replica discovery automatically only when catalog URLs are
+    # remote HTTP(S) endpoints; local NetCDF paths skip remote Solr expansion.
+    all_urls <- unlist(
+        lapply(files$url, function(u) {
+            if (is.data.frame(u) && "url" %in% names(u)) u$url else character()
+        }),
+        use.names = FALSE
+    )
+    has_remote <- any(grepl("^https?://", all_urls, ignore.case = TRUE))
+    workers_val <- as.integer(getOption(
+        "epwshiftr.subset_workers",
+        if (has_remote) 4L else 1L
+    ))
+    retries_val <- if (has_remote) 2L else 0L
+
+    fetch_res <- opendap__fetch(
+        files = files,
+        requests = requests,
+        dest = store_path,
+        workers = workers_val,
+        resume = isTRUE(resume) && !isTRUE(overwrite),
+        retries = retries_val,
+        discover = has_remote,
+        acquisition = acquisition
+    )
+
+    source_keys <- if (
+        is.data.frame(fetch_res$jobs) && "source_key" %in% names(fetch_res$jobs)
+    ) {
+        unique(as.character(fetch_res$jobs$source_key))
+    } else {
+        character()
+    }
+    diagnostics <- shift_stage__diagnostics_empty()
+    if (nrow(fetch_res$unmatched_requests)) {
+        diagnostics <- shift_stage__bind_diagnostics(
+            diagnostics,
+            shift_stage__diagnostic(
+                "extract",
+                "warning",
+                "subset_unmatched_requests",
+                sprintf(
+                    "%d CMIP6 request(s) had no matching catalog files.",
+                    nrow(fetch_res$unmatched_requests)
+                ),
+                action = "Check model, scenarios, frequency, and year coverage with `shift_cmip6_avail()`."
+            )
+        )
+    }
+    if (!isTRUE(fetch_res$complete)) {
+        diagnostics <- shift_stage__bind_diagnostics(
+            diagnostics,
+            shift_stage__diagnostic(
+                "extract",
+                "warning",
+                "subset_incomplete_acquisition",
+                "Not all requested CMIP6 2x2 neighborhoods completed.",
+                action = "Re-run `shift_extract()` on the same store to resume, or pass `acquisition = \"auto\"` for HTTP fallback."
+            )
+        )
+    }
+
+    # Build period table for non-historical scenarios so downstream shift_morph()
+    # can infer default periods when called directly on this ShiftClimate.
+    fut_exp_names <- setdiff(names(exp_years), "historical")
+    default_periods <- if (length(fut_exp_names)) {
+        yrs_fut <- sort(unique(unlist(
+            exp_years[fut_exp_names],
+            use.names = FALSE
+        )))
+        shift_spec__periods_from_input(stats::setNames(
+            list(yrs_fut),
+            sprintf("%d-%d", min(yrs_fut), max(yrs_fut))
+        ))
+    } else {
+        NULL
+    }
+
+    shift_stage__new(
+        ShiftClimate,
+        "climate",
+        store_path = store_path,
+        ids = list(
+            request_id = requests$request_id,
+            source_keys = source_keys,
+            plan_id = character()
+        ),
+        meta = list(
+            storage = "subset_blocks",
+            site = if (length(sites_list) == 1L) sites_list[[1L]] else NULL,
+            sites = sites_list,
+            climate = effective_climate,
+            years = exp_years,
+            periods = default_periods,
+            variables = resolved_vars,
+            frequencies = resolved_freqs,
+            acquisition = acquisition,
+            extraction_method = extraction_method,
+            jobs = fetch_res$jobs,
+            unmatched_requests = fetch_res$unmatched_requests,
+            complete = isTRUE(fetch_res$complete),
+            directory_complete = fetch_res$directory_complete
+        ),
+        diagnostics = diagnostics
+    )
+}
+# }}}
+
+# Dispatch independent multi-city CMIP6 OPeNDAP / HTTP subset acquisition for a
+# ShiftCmip6Spec into EsgStore subset_blocks and return a ShiftClimate stage.
+# S7::method(shift_extract, ShiftCmip6Spec) {{{
+S7::method(shift_extract, ShiftCmip6Spec) <- function(
+    x,
+    sites = NULL,
+    periods = NULL,
+    variables = NULL,
+    time = NULL,
+    filters = list(),
+    extraction_method = "nearest",
+    fallback = c("auto", "error"),
+    overwrite = FALSE,
+    resume = TRUE,
+    store = NULL,
+    ui = shift_ui(),
+    years = NULL,
+    transform = NULL,
+    acquisition = c("opendap", "auto", "http")
+) {
+    shift_run__extract_cmip6(
+        x = x,
+        sites = sites,
+        periods = periods,
+        variables = variables,
+        time = time,
+        filters = filters,
+        extraction_method = extraction_method,
+        fallback = fallback,
+        overwrite = overwrite,
+        resume = resume,
+        store = store,
+        years = years,
+        transform = transform,
+        acquisition = acquisition,
         reporter = shift_run__current_reporter()
     )
 }
@@ -3230,6 +4086,23 @@ shift_run__plan_run <- function(
 
     tryCatch(
         {
+            # Fast path: reuse verified Stage 2 subset_blocks from the shared
+            # root store (or child store) with zero remote ESGF/OPeNDAP calls.
+            subset_hit <- subset_adapter__child_extract(ctx)
+            if (!is.null(subset_hit)) {
+                ctx$enter_stage(
+                    "coverage",
+                    "Checking requested case and reference coverage."
+                )
+                checked <- shift_run__plan_phase_coverage(
+                    ctx,
+                    subset_hit$cases,
+                    subset_hit$extracted,
+                    subset_hit$reference_stage
+                )
+                return(shift_run__plan_phase_morph_export(ctx, checked))
+            }
+
             ctx$enter_stage(
                 "resolve",
                 "Resolving complete CMIP6 workflow inputs."
@@ -3310,7 +4183,170 @@ S7::method(shift_morph, ShiftClimate) <- function(
     site <- shift_inspect__target(x)
     baseline <- shift_stage__coalesce(baseline, site)
     epw <- shift_spec__resolve_epw(baseline)
+    if (is.null(site)) {
+        site <- if (S7::S7_inherits(baseline, ShiftSite)) {
+            baseline
+        } else {
+            shift_site(epw)
+        }
+    }
     periods <- x@meta$periods
+
+    # Subset-blocks adapter bridge: materialize stored 2x2 native GCM
+    # neighborhoods for `site` into standard extraction_plan/result tables
+    # (strict frequency check, zero remote I/O) before handing off to EpwMorpher.
+    if (identical(x@meta$storage, "subset_blocks")) {
+        spatial_method <- shift_stage__coalesce(
+            x@meta$extraction_method,
+            "nearest"
+        )
+        req_vars <- morpher__input_variables(recipe)
+        exp_freqs <- shift_spec__transform_cmip6_frequencies(
+            transform,
+            req_vars
+        )
+        fut_exps <- if (
+            !is.null(x@meta$climate) &&
+                S7::S7_inherits(x@meta$climate, ShiftCmip6Spec)
+        ) {
+            x@meta$climate@scenarios
+        } else {
+            setdiff(names(x@meta$years), "historical")
+        }
+        fut_years <- if (!is.null(periods) && is.data.frame(periods)) {
+            sort(unique(as.integer(periods$year)))
+        } else if (length(fut_exps) && !is.null(x@meta$years)) {
+            sort(unique(unlist(x@meta$years[fut_exps], use.names = FALSE)))
+        } else {
+            NULL
+        }
+        fut_mat <- subset_adapter__materialize_to_store(
+            source_store = store,
+            target_store = store,
+            site = site,
+            experiments = fut_exps,
+            variables = req_vars,
+            expected_frequencies = exp_freqs,
+            years = fut_years,
+            source_keys = ids$source_keys,
+            spatial_method = spatial_method,
+            overwrite = overwrite
+        )
+        if (!isTRUE(fut_mat$complete) || !length(fut_mat$plan_ids)) {
+            cli::cli_abort(
+                "No complete stored CMIP6 subset neighborhoods match site {.val {site@id}} and the requested transform."
+            )
+        }
+        ids$plan_id <- fut_mat$plan_ids
+        mat_climate <- shift_stage__new(
+            ShiftClimate,
+            "climate",
+            store_path = store$path,
+            ids = list(query_id = fut_mat$query_id, plan_id = fut_mat$plan_ids),
+            meta = list(site = site, periods = periods)
+        )
+        mat_climate <- shift_climate__derive_hurs_climate(
+            mat_climate,
+            recipe,
+            overwrite = overwrite,
+            resume = resume,
+            reporter = reporter
+        )
+        ids$plan_id <- mat_climate@ids$plan_id
+
+        # Materialize stored historical subset neighborhoods when:
+        # (a) reference is a ShiftReferenceSpec(mode = "historical") and the
+        #     recipe accepts model_historical (required OR optional),
+        # (b) reference is NULL and the recipe requires model_historical, or
+        # (c) reference is a ShiftClimate stage backed by subset_blocks.
+        accepts_hist <- isTRUE(morpher__recipe_accepts_reference(recipe))
+        requires_hist <- isTRUE(morpher__recipe_requires_reference(recipe))
+        ref_is_subset_climate <- S7::S7_inherits(reference, ShiftClimate) &&
+            identical(reference@meta$storage, "subset_blocks")
+        ref_is_hist_spec <- S7::S7_inherits(reference, ShiftReferenceSpec) &&
+            identical(reference@mode, "historical")
+        if (
+            ref_is_subset_climate ||
+                (accepts_hist && ref_is_hist_spec) ||
+                (requires_hist && is.null(reference))
+        ) {
+            ref_src_store <- if (ref_is_subset_climate) {
+                reference@store_path
+            } else {
+                store
+            }
+            ref_src_keys <- if (ref_is_subset_climate) {
+                reference@ids$source_keys
+            } else {
+                ids$source_keys
+            }
+            hist_exp <- if (ref_is_hist_spec) {
+                reference@experiment
+            } else {
+                "historical"
+            }
+            hist_periods <- if (ref_is_hist_spec) {
+                reference@periods
+            } else if (
+                ref_is_subset_climate &&
+                    !is.null(reference@meta$years$historical)
+            ) {
+                yrs_h <- sort(unique(as.integer(
+                    reference@meta$years$historical
+                )))
+                shift_spec__periods_from_input(stats::setNames(
+                    list(yrs_h),
+                    sprintf("%d-%d", min(yrs_h), max(yrs_h))
+                ))
+            } else if (!is.null(x@meta$years$historical)) {
+                yrs_h <- sort(unique(as.integer(x@meta$years$historical)))
+                shift_spec__periods_from_input(stats::setNames(
+                    list(yrs_h),
+                    sprintf("%d-%d", min(yrs_h), max(yrs_h))
+                ))
+            } else {
+                NULL
+            }
+            hist_years <- if (!is.null(hist_periods)) {
+                sort(unique(as.integer(hist_periods$year)))
+            } else {
+                NULL
+            }
+            ref_mat <- subset_adapter__materialize_to_store(
+                source_store = ref_src_store,
+                target_store = store,
+                site = site,
+                experiments = hist_exp,
+                variables = req_vars,
+                expected_frequencies = exp_freqs,
+                years = hist_years,
+                source_keys = ref_src_keys,
+                spatial_method = spatial_method,
+                overwrite = overwrite
+            )
+            if (isTRUE(ref_mat$complete) && length(ref_mat$plan_ids)) {
+                ref_climate <- shift_stage__new(
+                    ShiftClimate,
+                    "climate",
+                    store_path = store$path,
+                    ids = list(
+                        query_id = ref_mat$query_id,
+                        plan_id = ref_mat$plan_ids
+                    ),
+                    meta = list(site = site, periods = hist_periods)
+                )
+                ref_climate <- shift_climate__derive_hurs_climate(
+                    ref_climate,
+                    recipe,
+                    overwrite = overwrite,
+                    resume = resume,
+                    reporter = reporter
+                )
+                reference <- ref_climate
+            }
+        }
+    }
+
     reference_resolved <- shift_reference__resolve(
         x = x,
         recipe = recipe,
@@ -3632,7 +4668,10 @@ S7::method(shift_extract, ShiftRun) <- function(
     overwrite = FALSE,
     resume = TRUE,
     store = NULL,
-    ui = shift_ui()
+    ui = shift_ui(),
+    years = NULL,
+    transform = NULL,
+    acquisition = c("opendap", "auto", "http")
 ) {
     stage <- shift_run__unwrap_stage(
         x,
@@ -3651,7 +4690,10 @@ S7::method(shift_extract, ShiftRun) <- function(
         overwrite = overwrite,
         resume = resume,
         store = store,
-        ui = ui
+        ui = ui,
+        years = years,
+        transform = transform,
+        acquisition = acquisition
     )
 }
 # }}}

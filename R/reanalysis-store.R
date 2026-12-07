@@ -268,9 +268,13 @@ reanalysis_store__series_id <- function(
 }
 # }}}
 
-# Normalize a single ShiftSite, list of ShiftSite, or ShiftSites collection.
+# Normalize a single ShiftSite, list of ShiftSite, ShiftSites collection, or
+# tabular data.frame of site coordinates.
 # reanalysis_store__normalize_sites {{{
 reanalysis_store__normalize_sites <- function(sites) {
+    if (is.data.frame(sites)) {
+        sites <- shift_sites(sites)@sites
+    }
     shift_spec__normalize_sites(sites, require_epw = FALSE)
 }
 # }}}

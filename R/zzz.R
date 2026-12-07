@@ -2,7 +2,7 @@
 # reference: https://github.com/Rdatatable/data.table/blob/master/R/onLoad.R
 # .onLoad {{{
 .onLoad <- function(libname, pkgname) {
-    S7::methods_register()
+    S7::S7_on_load()
     registerS3method(
         "as.data.table",
         "epwshiftr::ShiftStage",
@@ -20,33 +20,6 @@
         "epwshiftr::ShiftSites",
         shift_inspect__sites_as_data_table,
         envir = asNamespace("data.table")
-    )
-    # Register base primitive methods on ShiftSites directly in base so S7
-    # never creates non-function `[` / `[[` / `length` / `names` bindings
-    # inside the epwshiftr namespace.
-    registerS3method(
-        "length",
-        "epwshiftr::ShiftSites",
-        shift_sites__length,
-        envir = asNamespace("base")
-    )
-    registerS3method(
-        "names",
-        "epwshiftr::ShiftSites",
-        shift_sites__names,
-        envir = asNamespace("base")
-    )
-    registerS3method(
-        "[",
-        "epwshiftr::ShiftSites",
-        shift_sites__subset,
-        envir = asNamespace("base")
-    )
-    registerS3method(
-        "[[",
-        "epwshiftr::ShiftSites",
-        shift_sites__extract,
-        envir = asNamespace("base")
     )
     # S7 refreshes the package method table during load. Re-register the
     # dependency-free byte vector methods afterwards so base format()/print()
@@ -121,6 +94,21 @@
     invisible()
 }
 # }}}
+
+# Clean up dynamically registered S7 methods when the package is unloaded.
+# .onUnload {{{
+.onUnload <- function(libpath) {
+    S7::S7_on_unload()
+    invisible()
+}
+# }}}
+
+# Strip temporary external-generic placeholders created by S7::method()<- at
+# package build/install time (R/zzz.R is last in DESCRIPTION Collate).
+S7::S7_on_build()
+# Register lazy SchemaDoc promises AFTER S7_on_build() so its get0() pass never
+# forces system.file() during staged installation.
+schema__register_lazy()
 # nocov end
 
 # vim: fdm=marker :

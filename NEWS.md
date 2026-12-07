@@ -2,42 +2,20 @@
 
 ## Breaking changes
 
-* Replaced the legacy `data.table`-oriented workflow with a store-native,
-  manifest-backed architecture built on `duckdb`, `mirai`, `S7`, and `collapse`.
-  Legacy functions (`init_cmip6_index()`, `summary_database()`, `match_coord()`,
-  `extract_data()`, `morphing_epw()`, `future_epw()`, `EsgfQuery`,
-  `esgf_query()`, and related helpers) have been removed; use `shift_*()`,
-  `esg_store()`, `esg_query()`, `esg_dict()`, and `esg_node_status()` instead.
-  Users who require `v0.1.4` behavior can install `v0.1.4` or use the `legacy`
-  branch on GitHub. See the legacy migration vignette for a step-by-step mapping
-  (#103, #107, #110, #334).
-
-* Consolidated the public API surface from 77 exports down to 42 pure
-  `snake_case` functions with zero exported R6 or S7 class constructors:
-  - Unified prefixes across namespaces: `esg_store()`, `esg_store_dir()`,
-    `esg_store_reset()`, `esg_query()`, `esg_dict()`, `esg_dict_option()`,
-    `esg_dict_check()`, `esg_node_status()`, `epwshiftr_cli_install()`, and
-    `epwshiftr_cli_uninstall()`.
-  - Consolidated workflow helpers into `shift_reference()` (replacing
-    `historical_reference()` and `shift_reference_from_plan()`), `shift_get()`
-    (replacing `shift_run_get()` and `shift_batch_get()`), `shift_inspect()`
-    with `what = ...` (replacing `shift_diagnostics()`, `shift_cases()`,
-    `shift_missing()`, `shift_coverage()`, `shift_selection()`,
-    `shift_explain()`, `shift_logs()`, and `shift_files()`), and `shift_write()`
-    (renamed from `shift_epw_write()`).
-  - Narrowed `shift_epw_future()` to 10 core arguments (moving `dry_run` and
-    `background` into `shift_control()`, removing `methods` and
-    `observed_reference`), aligned parameter names across `shift_cmip6_avail()`,
-    `shift_request()`, `shift_extract()`, `shift_morph()`, and the store
-    downloader (`workers`), and detached `ShiftSite` from `ShiftStage` so it
-    inherits directly from `S7::S7_object`.
-  - Internalized low-level R6/S7 classes and helper constructors (`EsgStore`,
-    `EsgQuery`, `EsgDict`, `EsgDataset`, `Downloader`, `EpwMorpher`,
-    `EpwMorphBackend`, `epw_morph_*()`, `esg_result()`, `esgdict_*_default()`,
-    `solr_date()`, `source_pool()`, `shift_datasets()`, and low-level reanalysis
-    stage helpers), while exposing `store$read_subset()`,
-    `store$subset_status()`, `store$import_subsets()`, and `store$downloader()`
-    directly on stores returned by `esg_store()` (#338).
+* Replaced the legacy `data.table`-oriented workflow (`init_cmip6_index()`,
+  `summary_database()`, `match_coord()`, `extract_data()`, `morphing_epw()`,
+  `future_epw()`, `EsgfQuery`, `esgf_query()`, and related helpers) with a
+  store-native, manifest-backed architecture built on `duckdb`, `mirai`,
+  `S7 (>= 1.0.0)`, and `collapse`. The public API is organized into pure
+  `snake_case` function families (`shift_*()`, `esg_*()`,
+  `weather_transforms()` / `monthly_transform()` / `daily_transform()` /
+  `hourly_transform()`, `epw_aggregate()`, and `epwshiftr_cli*()`), with no
+  exported R6 or S7 class constructors; low-level store operations
+  (`read_subset()`, `subset_status()`, `import_subsets()`, `resume_subset()`,
+  `downloader()`) are methods on stores returned by `esg_store()`. Users who
+  require `v0.1.4` behavior can install `v0.1.4` or use the `legacy` branch on
+  GitHub. See the legacy migration vignette for a step-by-step mapping (#103,
+  #107, #110, #334, #338).
 
 * Removed the `eplusr`, `psychrolib`, `units`, `fst`, `future.apply`,
   `progressr`, `pingr`, `PCICt`, and `rappdirs` runtime dependencies. EPW files
@@ -56,52 +34,46 @@
 * Replaced the grid-extraction `nearest` count option with explicit spatial
   extraction methods: `"nearest"`, `"idw"`, `"bilinear"`, and `"mean"` (#123).
 
-* Folded dev-only `resume_subsets()` into `store$resume_subset()` and
-  standard `EsgResultFile$fetch_subset()` acquisition, removing the exported
-  `resume_subsets()` function and local study-harness configuration (#335).
-
-* Changed the default `shift_epw_reanalysis()` `precipitation` policy from
-  `"missing"` to `"total_water_equivalent"`, writing ERA5 total precipitation
-  into EPW liquid precipitation depth (with provenance recording unresolved
-  rain/snow phase) so generated ERA5 EPWs work out-of-the-box with default
-  `monthly_transform()` workflows. Pass `precipitation = "missing"` to keep EPW
-  liquid precipitation missing (#339).
-
-* Removed the dev-only dictionary `build(dreq_tag)` parameter alias (use
-  `request_tag` instead) and consolidated internal morphing, UI, and solar
-  geometry helpers without changing published APIs (#335).
-
 ## New features
 
 ### High-level & staged future EPW workflows
 
-* Added `shift_epw_future()` with `shift_site()`, `shift_cmip6()`,
-  `shift_reference()`, `shift_control()`, and `shift_ui()` for reproducible
-  multi-site, multi-model, and multi-method future EPW generation. Identical
-  calls automatically detect and reuse persisted selections, extractions, and
-  EPW outputs unless `shift_control(refresh = TRUE)` is requested (#254, #271,
-  #273).
+* Added `shift_epw_future()` with `shift_site()`, `shift_sites()`,
+  `shift_cmip6()`, `shift_reference()`, `shift_control()`, and `shift_ui()` for
+  reproducible multi-site, multi-model, and multi-method future EPW generation.
+  `shift_site()` automatically inherits `timezone`, `elevation`, `state`,
+  `country`, and `wmo_number` from local EPW `LOCATION` headers while preserving
+  caller `metadata` overrides, and `shift_sites()` builds validated multi-city
+  collections from tables, local EPW paths, or `shift_site()` objects with
+  optional administrative timezone lookup (`timezone_resolver = "lutz"`).
+  Identical workflow calls automatically detect and reuse persisted selections,
+  extractions, stored 2x2 `subset_blocks` neighborhoods (including
+  coordinate-matched reuse across renamed sites), and EPW outputs unless
+  `shift_control(refresh = TRUE)` is requested (#254, #271, #273, #338, #339,
+  #340).
 
 * Added composable standalone stages—`shift_request()`, `shift_collect()`,
   `shift_download()`, `shift_extract()`, `shift_morph()`, and `shift_write()`—
-  that carry persisted run and step lineage automatically. `ShiftRun` handles
-  can be piped directly across stages, and `shift_write()` exports existing
-  `ShiftOutputs` directly (#107, #126, #334).
+  that carry persisted run and step lineage automatically and accept piped
+  `ShiftRun` handles. `shift_extract()` supports both catalog-backed extraction
+  and direct independent multi-city CMIP6 acquisition from `shift_cmip6()`
+  without requiring baseline EPWs, including separate historical and scenario
+  year ranges (`years = list(historical = ..., future = ...)`), `transform`- or
+  `variables`-driven selection, `acquisition = c("opendap", "auto", "http")`
+  (OPeNDAP multi-replica failover with optional per-file HTTP fallback into the
+  unified 2x2 native grid `subset_blocks` store), strict frequency matching
+  with no silent cross-frequency resampling, and direct spatial resampling
+  (`"nearest"`, `"bilinear"`, `"idw"`, `"mean"`) into `shift_morph()` and
+  `shift_epw_future()` with zero duplicate remote calls (#107, #126, #334,
+  #340).
 
 * Added detached background execution, live terminal dashboards, and durable
   cross-session inspection and recovery via `shift_run()`, `shift_get()`,
   `shift_watch()`, `shift_resume()`, `shift_cancel()`, `shift_status()`,
-  `shift_inspect()`, `shift_outputs()`, `shift_data()`, `shift_history()`,
-  `shift_summary()`, and `shift_check()` (#255, #288, #334).
-
-* Added `shift_sites()` to construct validated multi-city `ShiftSites`
-  collections from a `data.frame`/`data.table`, character vector of local EPW
-  paths, list of `shift_site()` objects, or `...`, with optional administrative
-  timezone lookup via `timezone_resolver = "lutz"` (standard non-DST UTC offset
-  without longitude approximation). `shift_site()` now also automatically
-  inherits `timezone`, `elevation`, `state`, `country`, and `wmo_number` from
-  local EPW `LOCATION` headers while preserving caller `metadata` overrides
-  (#339).
+  `shift_inspect()`, `shift_outputs()`, `shift_data()` (supporting raw 2x2
+  native neighborhoods as well as `"nearest"`, `"bilinear"`, `"idw"`, and
+  `"mean"` point resampling), `shift_history()`, `shift_summary()`, and
+  `shift_check()` (#255, #288, #334, #338, #340).
 
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
@@ -110,24 +82,20 @@
 
 ### ERA5 reference weather & reanalysis EPW workflows
 
-* Added `shift_epw_reanalysis()` and `shift_era5()` to acquire, validate, and
-  convert ERA5 reanalysis data into annual reference EPW files without a
-  baseline EPW. Supports both CDS and ERA5 ARCO sources, diffuse shortwave
-  radiation and total cloud cover, fractional fixed UTC offsets,
-  multi-site/multi-year requests, and durable resumable downloads (#283, #319,
-  #334, #335).
-
-* Added a unified, incrementally extensible ERA5 store (`<store>/reanalysis/`,
-  backed by DuckDB metadata, content-addressed raw NetCDF assets, and
-  normalized hourly UTC Parquet partitions) and `shift_extract(shift_era5(...),
-  sites = ..., store = ...)` returning a `ShiftClimate` stage inspectable with
-  `shift_data()` and `shift_status()`. `shift_epw_reanalysis()` now accepts a
-  shared `store`, unlocks the ERA5 ARCO time-series fast path as the default
-  for `extraction_method = "nearest"`, and falls back to cached static ERA5
-  `geopotential` (`z / 9.80665`) when site elevation is omitted, reusing
-  acquired ERA5 slices across `shift_extract()`, `shift_epw_reanalysis()`, and
+* Added `shift_era5()`, `shift_extract(shift_era5(...))`, and
+  `shift_epw_reanalysis()` to acquire, validate, and convert ERA5 reanalysis
+  data into annual reference EPW files without a baseline EPW, backed by an
+  incrementally extensible `<store>/reanalysis/` store (DuckDB metadata,
+  content-addressed raw NetCDF assets, and normalized hourly UTC Parquet
+  partitions) shared across `shift_extract()`, `shift_epw_reanalysis()`, and
   `shift_epw_future(..., calibration = shift_era5(...))` with zero duplicate
-  downloads (#339).
+  downloads. Supports both CDS and ERA5 ARCO sources (with the ARCO time-series
+  fast path enabled by default for `extraction_method = "nearest"`), diffuse
+  shortwave radiation and total cloud cover, cached static ERA5 `geopotential`
+  (`z / 9.80665`) elevation fallback, default `precipitation =
+  "total_water_equivalent"` (with `"missing"` available to leave EPW liquid
+  precipitation unset), fractional fixed UTC offsets, multi-site/multi-year
+  requests, and durable resumable downloads (#283, #319, #334, #335, #339).
 
 * Added `epw_aggregate()` and `shift_epw_aggregate()` to synthesize 8760-hour
   Typical Meteorological Year (TMY) EPW files from multi-year annual EPWs using
@@ -171,11 +139,11 @@
   persistent store managing query snapshots, dictionaries, file catalogs,
   downloads, Parquet extractions, and EPW outputs, with multi-site planning
   (`plan_regions()`, `plan_sources()`) and cross-store artifact/plan exchange
-  (#103, #316, #318).
+  (#103, #316, #318, #338).
 
 * Reworked ESGF discovery and dictionaries around `esg_query()`, typed ESGF
   result objects (`[.EsgResult`), project-aware `esg_dict()` (`esg_dict_check()`,
-  `esg_dict_option()`), and `esg_node_status()` (#100, #102).
+  `esg_dict_option()`), and `esg_node_status()` (#100, #102, #338).
 
 * Added remote OPeNDAP NetCDF access and pooled multi-site reading without
   downloading complete files, with full CF-calendar support (`standard`,
@@ -188,12 +156,12 @@
   structured for standalone reuse via `standalone-downloader.R`) with resumable
   HTTP transfers, checksum verification, node health tracking, background jobs,
   daemon mode, event logs, and manifest inspection/lifecycle methods
-  (`candidates()`, `close()`) (#103, #278, #315, #336).
+  (`candidates()`, `close()`) (#103, #278, #315, #336, #338).
 
 * Added raw native 2x2 neighborhood subset acquisition and recovery tools via
   `EsgResultFile$access_plan()`, `fetch_subset()`, `store$subset_status()`,
   `store$read_subset()`, `store$import_subsets()`, and `store$resume_subset()`
-  (#297, #299, #305, #312, #321, #335).
+  (#297, #299, #305, #312, #321, #335, #338, #340).
 
 ### Command-line interface
 
@@ -201,54 +169,26 @@
   `epwshiftr_cli_uninstall()`) with `shift`, `query`, `download`, `extract`,
   `morph`, `storage`, `esgf`, and `doctor` command groups, supporting
   interactive dashboards, quiet/log modes, and machine-readable JSON/JSONL
-  output (#104, #114, #255).
+  output (#104, #114, #255, #338).
 
 ## Performance & reliability
 
-* Adopted `collapse` utilities across core hourly weather interpolation, daily
-  temperature projection, Sobie-Curry alignment, CMIP6 availability/resolution,
-  store catalog aggregation, and sparse region slicing, alongside vectorized
-  QDM/QM, solar-geometry, replica/OPeNDAP/exchange, and batched SQL kernels
-  with compiled schema reuse (#295, #334, #335).
+* Vectorized core weather interpolation, morphing, bias-adjustment, catalog,
+  and extraction hot paths using `collapse` and `data.table`, alongside keyed
+  DuckDB SQL pushdown, chunked multi-file Parquet reads, batched manifest
+  updates, and compiled schema reuse (#295, #334, #335, #336, #337).
 
-* Shared physical NetCDF reads across sites in bounded native-time windows and
-  added locked, content-addressed extraction and ERA5 caches across child
-  stores (#254, #278).
+* Shared physical NetCDF reads across sites in bounded native-time windows,
+  standardized session-scoped local `mirai` worker pools on loopback TCP with
+  worker-local NetCDF handle caching and hardened async shutdown, and added
+  locked, content-addressed extraction and ERA5 caches across child stores
+  (#254, #278, #285, #324, #326, #331, #334, #335, #337).
 
-* Strengthened source ownership, immutable acquisition lineage, and safe
-  resumable HTTP GET/Range handling across ordinary and pooled store
-  extraction, enabling verified offline reuse and explicit detection of missing
-  evidence or changed payloads (#330, #334).
-
-* Standardized local `mirai` worker pools on loopback TCP across platforms and
-  hardened async worker retirement and Store transaction publishing (#285, #324,
-  #326, #331, #334, #335).
-
-* Unified ESGF replica and data-node ranking across download plans, catalog
-  candidate selection, and OPeNDAP subsetting (`"fastest"`, `"first"`, and
-  `"stable"`), recording real HTTP transfer latency and throughput in the
-  downloader manifest (`download_node` schema `1.3.0`) and renaming dev-only
-  check parameters, methods (`record_checks()`), columns (`check_*`), and CLI
-  flags (`--check`/`--no-check`, `--check-concurrency`,
-  `--check-cache-seconds`) consistently (#335).
-
-* Pushed keyed DuckDB `WHERE`/`IN` filtering into store metadata, catalog
-  queries, download sync and plans, extraction resume, subset reads, and
-  morph diagnostic updates; unified vectorized CMIP6 availability/resolution
-  matching; replaced recursive OPeNDAP subset fetching with an iterative phase
-  loop; and decomposed internal morphing, subset-store, CF-time, CDS
-  transport, `shift_run` persistence, and terminal rendering boundaries into
-  acyclic modules with copy-safe preflight and sealed R6 seams (#336).
-
-* Reused session-scoped `mirai` pools and worker-local NetCDF handle caches
-  across multi-slice OPeNDAP and store extraction reads; unified chunked
-  multi-file Parquet reads (`store$read_subset()`, `shift_data()`, store
-  exchange, and morphing); batched bulk artifact registration, run-event
-  appends, derived `hurs` commits, and pending subset adoption; added
-  pre-indexed morphing case lookups, single-pass workflow caching, and an
-  incremental OPeNDAP attempt ledger; and consolidated `EsgResultService`,
-  weather-method metadata/bias-correction factories, hyperslab ERA5/CDS
-  retrieval, and standalone downloader internals (#337).
+* Unified ESGF replica and data-node ranking (`"fastest"`, `"first"`,
+  `"stable"`) using recorded HTTP transfer latency and throughput, strengthened
+  source ownership and immutable acquisition lineage, and added safe resumable
+  HTTP GET/Range handling for verified offline reuse (#330, #334, #335, #336,
+  #340).
 
 ## Documentation
 
@@ -258,7 +198,7 @@
 * Added a dedicated `v0.1.4` migration guide and split vignettes covering ESGF
   queries, dictionaries, stores, downloader usage, OPeNDAP acquisition, ERA5
   reference EPWs, EPW morphing, future EPW workflows, troubleshooting, and the
-  CLI (#108, #121, #286, #335).
+  CLI (#108, #121, #286, #335, #338).
 
 # epwshiftr 0.1.4
 
