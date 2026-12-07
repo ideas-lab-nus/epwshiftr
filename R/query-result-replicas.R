@@ -312,15 +312,204 @@ query_result__collect_stores <- function(
 }
 # }}}
 
+# Build bridge-compatible DRS facet query stores for replica discovery.
+# ORNL/LLNL ESGF 1.5 bridge nodes reject `instance_id` and `master_id` query
+# parameters with HTTP 422 (`extra_forbidden`), whereas standard DRS facets
+# return all matching replicas across data nodes so callers can filter by
+# exact file identity and compatibility locally.
+# query_result__bridge_drs_from_id {{{
+query_result__bridge_drs_from_id <- function(id, include_version = TRUE) {
+    id <- as.character(id)
+    if (length(id) != 1L || is.na(id) || !nzchar(id)) {
+        return(list())
+    }
+    id <- sub("\\|.*$", "", id)
+    parts <- strsplit(id, ".", fixed = TRUE)[[1L]]
+    if (length(parts) < 9L || !identical(parts[[1L]], "CMIP6")) {
+        return(list())
+    }
+    out <- list(
+        project = parts[[1L]],
+        activity_id = parts[[2L]],
+        institution_id = parts[[3L]],
+        source_id = parts[[4L]],
+        experiment_id = parts[[5L]],
+        variant_label = parts[[6L]],
+        table_id = parts[[7L]],
+        variable_id = parts[[8L]],
+        grid_label = parts[[9L]]
+    )
+    if (
+        isTRUE(include_version) &&
+            length(parts) >= 10L &&
+            grepl("^v[0-9]{8}$", parts[[10L]])
+    ) {
+        out$version <- sub("^v", "", parts[[10L]])
+    }
+    out
+}
+# }}}
+
+# query_result__bridge_replica_stores {{{
+query_result__bridge_replica_stores <- function(
+    docs,
+    type,
+    identity = NULL,
+    master_id = NULL,
+    include_version = TRUE
+) {
+    drs_facets <- c(
+        "project",
+        "activity_id",
+        "institution_id",
+        "source_id",
+        "experiment_id",
+        "variant_label",
+        "sub_experiment_id",
+        "table_id",
+        "variable_id",
+        "grid_label"
+    )
+    if (isTRUE(include_version)) {
+        drs_facets <- c(drs_facets, "version")
+    }
+
+    scalar_val <- function(x) {
+        if (is.null(x)) {
+            return(NA_character_)
+        }
+        v <- unlist(x, recursive = TRUE, use.names = FALSE)
+        v <- as.character(v)
+        v <- v[!is.na(v) & nzchar(v)]
+        if (length(v)) v[[1L]] else NA_character_
+    }
+
+    tuples <- list()
+    seen <- character()
+    add_tuple <- function(params) {
+        if (!length(params)) {
+            return(invisible(NULL))
+        }
+        nms <- sort(names(params))
+        key <- paste(
+            vapply(
+                nms,
+                function(nm) paste0(nm, "=", params[[nm]]),
+                character(1L)
+            ),
+            collapse = "&"
+        )
+        if (!key %in% seen) {
+            seen <<- c(seen, key)
+            tuples[[length(tuples) + 1L]] <<- params
+        }
+        invisible(NULL)
+    }
+
+    n_docs <- if (is.data.frame(docs)) nrow(docs) else 0L
+    if (n_docs > 0L) {
+        present <- intersect(drs_facets, names(docs))
+        for (i in seq_len(n_docs)) {
+            params <- list()
+            for (nm in present) {
+                val <- scalar_val(docs[[nm]][[i]])
+                if (!is.na(val)) {
+                    params[[nm]] <- val
+                }
+            }
+            if (length(params) < 3L) {
+                id_val <- scalar_val(
+                    if ("instance_id" %in% names(docs)) {
+                        docs[["instance_id"]][[i]]
+                    } else if ("master_id" %in% names(docs)) {
+                        docs[["master_id"]][[i]]
+                    } else if ("id" %in% names(docs)) {
+                        docs[["id"]][[i]]
+                    } else {
+                        NA_character_
+                    }
+                )
+                parsed <- query_result__bridge_drs_from_id(
+                    id_val,
+                    include_version = include_version
+                )
+                for (nm in names(parsed)) {
+                    if (is.null(params[[nm]])) {
+                        params[[nm]] <- parsed[[nm]]
+                    }
+                }
+            }
+            add_tuple(params)
+        }
+    }
+
+    if (!length(tuples) && !is.null(identity) && nrow(identity) > 0L) {
+        id_candidates <- c(identity$instance_id, identity$master_id)
+        id_candidates <- unique(id_candidates[
+            !is.na(id_candidates) & nzchar(id_candidates)
+        ])
+        for (cid in id_candidates) {
+            add_tuple(query_result__bridge_drs_from_id(
+                cid,
+                include_version = include_version
+            ))
+        }
+    }
+    if (!length(tuples) && length(master_id)) {
+        for (mid in unique(master_id)) {
+            add_tuple(query_result__bridge_drs_from_id(
+                mid,
+                include_version = include_version
+            ))
+        }
+    }
+
+    if (!length(tuples)) {
+        return(list(query_result__replica_store(type, list())))
+    }
+    lapply(tuples, function(params) {
+        query_result__replica_store(type, params)
+    })
+}
+# }}}
+
 # query_result__collect_identity {{{
 query_result__collect_identity <- function(
     result,
     identity,
     type,
     index_node = NULL,
-    all = TRUE
+    all = TRUE,
+    docs = NULL
 ) {
     type <- query_result__type(type)
+    target_node <- if (is.null(index_node)) {
+        query_result__state(result)$index_node
+    } else {
+        query__normalize_node(index_node)
+    }
+    if (query__is_bridge(target_node)) {
+        target_docs <- if (!is.null(docs)) {
+            docs
+        } else {
+            query_result__state(result)$docs()
+        }
+        stores <- query_result__bridge_replica_stores(
+            target_docs,
+            type = type,
+            identity = identity,
+            include_version = TRUE
+        )
+        return(query_result__collect_stores(
+            result,
+            stores,
+            type = type,
+            index_node = target_node,
+            all = all,
+            merge_params = list()
+        ))
+    }
+
     instance_id <- unique(identity$instance_id[identity$has_instance])
     instance_id <- instance_id[!is.na(instance_id) & nzchar(instance_id)]
     master_id <- unique(identity$master_id[identity$has_master_version])
@@ -373,6 +562,32 @@ query_result__collect_master <- function(
         min.len = 1L,
         unique = TRUE
     )
+    target_node <- if (is.null(index_node)) {
+        query_result__state(result)$index_node
+    } else {
+        query__normalize_node(index_node)
+    }
+    if (query__is_bridge(target_node)) {
+        all_docs <- query_result__state(result)$docs()
+        doc_master <- query_result__col(all_docs, "master_id")
+        hit <- !is.na(doc_master) & doc_master %in% master_id
+        target_docs <- if (any(hit)) all_docs[hit, , drop = FALSE] else NULL
+        stores <- query_result__bridge_replica_stores(
+            target_docs,
+            type = type,
+            master_id = master_id,
+            include_version = FALSE
+        )
+        return(query_result__collect_stores(
+            result,
+            stores,
+            type = type,
+            index_node = target_node,
+            all = all,
+            merge_params = list()
+        ))
+    }
+
     stores <- list(query_result__replica_store(
         type,
         list(master_id = master_id)
@@ -406,7 +621,8 @@ query_result__expand_by_identity <- function(
         identity,
         type = type,
         index_node = index_node,
-        all = all
+        all = all,
+        docs = docs
     )
     expanded_state <- query_result__state(expanded)
     expanded_docs <- expanded_state$docs()
@@ -767,7 +983,8 @@ query_result__repair_urls <- function(
             identity[external_targets, , drop = FALSE],
             type = type,
             index_node = index_node,
-            all = TRUE
+            all = TRUE,
+            docs = docs[external_targets, , drop = FALSE]
         )
         candidate_state <- query_result__state(candidates)
         candidate_docs <- candidate_state$docs()

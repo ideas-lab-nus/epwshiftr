@@ -62,4 +62,36 @@ allow_live_esgf_transient_warnings <- function(expr) {
 }
 # }}}
 
+# live_esgf_index_nodes {{{
+live_esgf_index_nodes <- function() {
+    unique(c(INDEX_NODES[["DKRZ"]], INDEX_NODES[["ORNL"]]))
+}
+# }}}
+
+# Locate a package R source file both in source checkouts (devtools::test) and
+# inside R CMD check's unpacked 00_pkg_src directory so source-introspection
+# tests do not skip during full R CMD check runs.
+# test__pkg_r_source {{{
+test__pkg_r_source <- function(filename) {
+    candidates <- c(
+        testthat::test_path("..", "..", "R", filename),
+        testthat::test_path(
+            "..",
+            "..",
+            "00_pkg_src",
+            "epwshiftr",
+            "R",
+            filename
+        ),
+        system.file("R", filename, package = "epwshiftr")
+    )
+    for (p in candidates) {
+        if (is.character(p) && length(p) == 1L && nzchar(p) && file.exists(p)) {
+            return(p)
+        }
+    }
+    ""
+}
+# }}}
+
 # vim: fdm=marker :

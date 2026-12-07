@@ -802,9 +802,9 @@ test_that("mirai runtime survives 20x repeated start/timeout/cancel/stop cycles"
 })
 
 test_that("standalone-downloader and mirai-runtime remain mutually decoupled", {
-    runtime_path <- testthat::test_path("../../R/mirai-runtime.R")
-    downloader_path <- testthat::test_path("../../R/standalone-downloader.R")
-    skip_if_not(file.exists(runtime_path) && file.exists(downloader_path))
+    runtime_path <- test__pkg_r_source("mirai-runtime.R")
+    downloader_path <- test__pkg_r_source("standalone-downloader.R")
+    skip_if_not(nzchar(runtime_path) && nzchar(downloader_path))
 
     runtime_lines <- readLines(runtime_path, warn = FALSE)
     downloader_lines <- readLines(downloader_path, warn = FALSE)

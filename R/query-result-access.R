@@ -353,11 +353,16 @@ query_result__run_url_checks <- function(
                 curl::multi_add(
                     handle,
                     done = function(response) {
-                        out[[j]] <<- done_result(
+                        res <- done_result(
                             response = response,
                             url = urls[[j]],
                             started_at = started_at
                         )
+                        # Avoid out[[j]] <<- NULL, which removes element j and
+                        # shifts subsequent list entries in R.
+                        if (!is.null(res)) {
+                            out[[j]] <<- res
+                        }
                     },
                     fail = function(error) {
                         failed[[j]] <<- TRUE
@@ -478,6 +483,13 @@ query_result__reach_urls <- function(
             }
         },
         done_result = function(response, url, started_at) {
+            if (!is_node && !query_result__head_has_content(response)) {
+                # Treat HTTP HEAD 2xx responses without a positive Content-Length
+                # as inconclusive so run_url_checks routes them to serial
+                # Range: bytes=0-0 verification (catches broken THREDDS nodes
+                # that return HEAD 200 for missing files).
+                return(NULL)
+            }
             res <- list(
                 reachable = TRUE,
                 latency_ms = (proc.time()[["elapsed"]] - started_at) * 1000,
@@ -596,6 +608,36 @@ query_result__reach_cache_set <- function(
 }
 # }}}
 
+# Confirm that a successful HTTP HEAD response advertises a positive payload
+# length in its final header block. Broken ESGF THREDDS nodes (for example
+# esgf-data04.diasjp.net) reply to HEAD with status 200 and no Content-Length
+# even when the backing file is missing and GET/Range returns 404; treating
+# such responses as inconclusive forces a 1-byte Range GET verification.
+# query_result__head_has_content {{{
+query_result__head_has_content <- function(response) {
+    if (is.null(response) || is.null(response$headers)) {
+        return(FALSE)
+    }
+    blocks <- tryCatch(
+        curl::parse_headers(response$headers, multiple = TRUE),
+        error = function(e) list()
+    )
+    if (!length(blocks)) {
+        return(FALSE)
+    }
+    headers <- tryCatch(
+        curl::parse_headers_list(blocks[[length(blocks)]]),
+        error = function(e) list()
+    )
+    cl <- headers[["content-length"]]
+    if (is.null(cl) || !length(cl)) {
+        return(FALSE)
+    }
+    len <- suppressWarnings(as.numeric(cl[[length(cl)]]))
+    is.finite(len) && len > 0
+}
+# }}}
+
 # query_result__url_try {{{
 query_result__url_try <- function(
     url,
@@ -615,15 +657,21 @@ query_result__url_try <- function(
                 failonerror = failonerror,
                 range = range
             )
-            curl::curl_fetch_memory(url, handle = handle)
+            response <- curl::curl_fetch_memory(url, handle = handle)
             list(
                 ok = TRUE,
                 latency_ms = (proc.time()[["elapsed"]] - start) * 1000,
-                error = NA_character_
+                error = NA_character_,
+                response = response
             )
         },
         error = function(e) {
-            list(ok = FALSE, latency_ms = NA_real_, error = conditionMessage(e))
+            list(
+                ok = FALSE,
+                latency_ms = NA_real_,
+                error = conditionMessage(e),
+                response = NULL
+            )
         }
     )
 }
@@ -649,7 +697,7 @@ query_result__reach_url <- function(url, timeout = 5, network_policy = NULL) {
         network_policy = network_policy,
         nobody = TRUE
     )
-    if (isTRUE(head$ok)) {
+    if (isTRUE(head$ok) && query_result__head_has_content(head$response)) {
         return(list(
             reachable = TRUE,
             latency_ms = head$latency_ms,
@@ -1740,9 +1788,22 @@ query_result__http_fallback <- function(
         drop = FALSE
     ]
     if (nrow(failed)) {
-        cli::cli_abort(
+        bullets <- c(
             "HTTP fallback download failed for {nrow(failed)} task(s). Inspect downloader$status(session_id = {.val {session_id}}) for details."
         )
+        bad_url <- if ("url" %in% names(failed)) failed[["url"]][[1L]] else NULL
+        detail <- if ("error" %in% names(failed)) {
+            failed[["error"]][[1L]]
+        } else {
+            NULL
+        }
+        if (!is.null(bad_url) && !is.na(bad_url) && nzchar(bad_url)) {
+            bullets <- c(bullets, "x" = "URL: {bad_url}")
+        }
+        if (!is.null(detail) && !is.na(detail) && nzchar(detail)) {
+            bullets <- c(bullets, "x" = "Reason: {detail}")
+        }
+        cli::cli_abort(bullets)
     }
 
     plan_pos <- collapse::fmatch(selected_indices, plan$record_index)

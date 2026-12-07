@@ -630,6 +630,206 @@ test_that("concurrent URL check wrappers preserve HTTP and OPeNDAP DDS semantics
     expect_false(query_result__valid_dds(charToRaw("<html>error</html>")))
 })
 
+test_that("HTTPServer URL checks verify HEAD responses without positive Content-Length via Range GET", {
+    skip_on_cran()
+    skip_if_not_installed("webfakes")
+
+    app <- webfakes::new_app()
+    # Broken THREDDS pattern (e.g. esgf-data04.diasjp.net): HEAD returns 200
+    # without a positive Content-Length, while GET/Range returns 404.
+    app$head("/thredds/ghost.nc", function(req, res) {
+        res$set_status(200L)$set_header(
+            "Last-Modified",
+            "Thu, 01 Jan 1970 00:00:00 GMT"
+        )$set_header("Content-Type", "application/x-netcdf")$send("")
+    })
+    app$get("/thredds/ghost.nc", function(req, res) {
+        res$set_status(404L)$set_header(
+            "Content-Type",
+            "text/plain"
+        )$send("FileNotFound: No such file or directory")
+    })
+    # Healthy endpoint without positive Content-Length on HEAD that serves Range GET.
+    app$head("/thredds/chunked.nc", function(req, res) {
+        res$set_status(200L)$set_header(
+            "Content-Type",
+            "application/octet-stream"
+        )$send("")
+    })
+    app$get("/thredds/chunked.nc", function(req, res) {
+        res$set_status(206L)$set_header(
+            "Content-Range",
+            "bytes 0-0/16"
+        )$set_header("Content-Length", 1L)$send(as.raw(1L))
+    })
+    # Healthy 302 redirect (Content-Length: 0) -> 200 (Content-Length: 16).
+    app$all("/thredds/redir.nc", function(req, res) {
+        res$set_status(302L)$set_header("Content-Length", 0L)$set_header(
+            "Location",
+            "/thredds/real.nc"
+        )$send("")
+    })
+    app$all("/thredds/real.nc", function(req, res) {
+        res$set_status(200L)$set_header(
+            "Content-Type",
+            "application/x-netcdf"
+        )$set_header("Content-Length", 16L)$send(as.raw(seq_len(16L)))
+    })
+
+    proc <- webfakes::new_app_process(app)
+    withr::defer(proc$stop())
+
+    ghost_url <- proc$url("/thredds/ghost.nc")
+    chunked_url <- proc$url("/thredds/chunked.nc")
+    redir_url <- proc$url("/thredds/redir.nc")
+
+    # Serial reachability check
+    ghost_serial <- query_result__reach_url(ghost_url, timeout = 5)
+    expect_false(ghost_serial$reachable)
+    expect_match(ghost_serial$error, "404")
+    expect_true(query_result__reach_url(chunked_url, timeout = 5)$reachable)
+    expect_true(query_result__reach_url(redir_url, timeout = 5)$reachable)
+
+    # Concurrent HTTP reachability check matches serial semantics
+    conc <- query_result__reach_urls(
+        c(ghost_url, chunked_url, redir_url),
+        mode = "http",
+        timeout = 5,
+        check_concurrency = 3L
+    )
+    expect_false(conc[[ghost_url]]$reachable)
+    expect_match(conc[[ghost_url]]$error, "404")
+    expect_true(conc[[chunked_url]]$reachable)
+    expect_true(conc[[redir_url]]$reachable)
+
+    # Data-node mode remains status-agnostic on HEAD
+    node_chk <- query_result__reach_urls(
+        c(ghost_url, redir_url),
+        mode = "node",
+        timeout = 5,
+        check_concurrency = 2L
+    )
+    expect_true(node_chk[[ghost_url]]$reachable)
+
+    # query_result__repair_urls() repairs a fake-HEAD-200 / GET-404 replica to
+    # a healthy sibling replica.
+    docs_bad <- qr_test__file_docs_rows(
+        list(paste0(ghost_url, "|application/netcdf|HTTPServer")),
+        id = "file-ghost",
+        instance_id = "inst-ghost",
+        master_id = "master-ghost",
+        data_node = "ghost.example.org"
+    )
+    docs_cand <- qr_test__file_docs_rows(
+        list(
+            paste0(ghost_url, "|application/netcdf|HTTPServer"),
+            paste0(redir_url, "|application/netcdf|HTTPServer")
+        ),
+        id = c("file-ghost", "file-healthy"),
+        instance_id = "inst-ghost",
+        master_id = "master-ghost",
+        data_node = c("ghost.example.org", "healthy.example.org")
+    )
+    res_bad <- qr_test__obj(
+        "File",
+        docs_bad,
+        transport = query__transport(
+            collect = qr_test__mock_collect(
+                docs_cand,
+                url = "https://example.org/ghost-replicas"
+            )
+        )
+    )
+    repaired <- query_result__repair_urls(
+        res_bad,
+        service = "HTTPServer",
+        check = list(
+            level = "url",
+            timeout = 5,
+            concurrency = 2L,
+            cache_seconds = 0L,
+            cache_failures_seconds = 0L
+        )
+    )
+    expect_identical(repaired$url_download, redir_url)
+})
+
+test_that("replica discovery on ESGF 1.5 bridge nodes queries DRS facets instead of instance_id or master_id", {
+    seen_params <- list()
+    bad_url <- "https://broken.example.org/file.nc"
+    ok_url <- "https://healthy.example.org/file.nc"
+    inst <- "CMIP6.ScenarioMIP.MPI-M.MPI-ESM1-2-LR.ssp585.r1i1p1f1.Amon.tas.gn.v20190710.tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_209501-210012.nc"
+    mid <- "CMIP6.ScenarioMIP.MPI-M.MPI-ESM1-2-LR.ssp585.r1i1p1f1.Amon.tas.gn.tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_209501-210012.nc"
+
+    docs_bad <- qr_test__file_docs_rows(
+        list(paste0(bad_url, "|application/netcdf|HTTPServer")),
+        id = paste0(inst, "|broken.example.org"),
+        instance_id = inst,
+        master_id = mid,
+        version = "20190710",
+        checksum = "abc123",
+        size = 1024,
+        data_node = "broken.example.org"
+    )
+    docs_cand <- qr_test__file_docs_rows(
+        list(
+            paste0(bad_url, "|application/netcdf|HTTPServer"),
+            paste0(ok_url, "|application/netcdf|HTTPServer")
+        ),
+        id = c(
+            paste0(inst, "|broken.example.org"),
+            paste0(inst, "|healthy.example.org")
+        ),
+        instance_id = inst,
+        master_id = mid,
+        version = "20190710",
+        checksum = "abc123",
+        size = 1024,
+        data_node = c("broken.example.org", "healthy.example.org")
+    )
+
+    bridge_collect <- function(index_node, params, ...) {
+        st <- query_param__as_store(params)$state()
+        seen_params[[length(seen_params) + 1L]] <<- names(st)
+        expect_false("instance_id" %in% names(st))
+        expect_false("master_id" %in% names(st))
+        expect_true(all(
+            c("project", "source_id", "experiment_id", "variable_id") %in%
+                names(st)
+        ))
+        qr_test__mock_collect(
+            docs_cand,
+            url = "https://esgf-node.ornl.gov/esgf-1-5-bridge?project=CMIP6"
+        )(index_node = index_node, params = params, ...)
+    }
+
+    res_bridge <- qr_test__obj(
+        "File",
+        docs_bad,
+        transport = query__transport(
+            reach_service_urls = qr_test__mock_reach_urls(function(u, s) {
+                u == ok_url
+            }),
+            collect = bridge_collect
+        )
+    )
+    repaired <- query_result__repair_urls(
+        res_bridge,
+        service = "HTTPServer",
+        index_node = "https://esgf-node.ornl.gov/esgf-1-5-bridge",
+        check = list(level = "url")
+    )
+    expect_identical(repaired$url_download, ok_url)
+    reps <- query_result__collect_master(
+        res_bridge,
+        master_id = mid,
+        type = "File",
+        index_node = "https://esgf-node.ornl.gov/esgf-1-5-bridge"
+    )
+    expect_identical(reps$count(), 2L)
+    expect_true(length(seen_params) >= 2L)
+})
+
 test_that("EsgResult$reachable() returns URL-level and default data-node diagnostics", {
     u_same <- qr_test__svc_url("same.example.org", "dods/file.nc")
     docs <- qr_test__file_docs_rows(
