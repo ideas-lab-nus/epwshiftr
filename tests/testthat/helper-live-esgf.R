@@ -62,4 +62,35 @@ allow_live_esgf_transient_warnings <- function(expr) {
 }
 # }}}
 
+# Return the ordered live ESGF index nodes used for smoke and recovery tests so
+# an outage on DKRZ falls back cleanly to ORNL without false skips.
+# live_esgf_index_nodes {{{
+live_esgf_index_nodes <- function() {
+    unique(c(INDEX_NODES[["DKRZ"]], INDEX_NODES[["ORNL"]]))
+}
+# }}}
+
+# Run a live ESGF query callback across live_esgf_index_nodes(), returning the
+# first successful result or skipping with per-node error diagnostics if every
+# configured index node fails.
+# live_esgf_try_nodes {{{
+live_esgf_try_nodes <- function(fn, label = "Live ESGF query") {
+    nodes <- live_esgf_index_nodes()
+    failures <- character(length(nodes))
+    n_fail <- 0L
+    for (node in nodes) {
+        out <- tryCatch(fn(node), error = identity)
+        if (!inherits(out, "error")) {
+            return(out)
+        }
+        n_fail <- n_fail + 1L
+        failures[[n_fail]] <- sprintf("%s: %s", node, conditionMessage(out))
+    }
+    testthat::skip(paste(
+        sprintf("%s failed across index nodes:", label),
+        paste(failures[seq_len(n_fail)], collapse = " | ")
+    ))
+}
+# }}}
+
 # vim: fdm=marker :

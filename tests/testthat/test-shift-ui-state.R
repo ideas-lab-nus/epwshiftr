@@ -5,8 +5,8 @@ test_local_dependencies(list(
 ))
 
 test_that("R/shift-ui-state.R and ViewModel outputs remain strictly zero-ANSI", {
-    state_file <- testthat::test_path("..", "..", "R", "shift-ui-state.R")
-    if (file.exists(state_file)) {
+    state_file <- test__pkg_r_source("shift-ui-state.R")
+    if (nzchar(state_file) && file.exists(state_file)) {
         src <- paste(readLines(state_file, warn = FALSE), collapse = "\n")
         expect_false(grepl("\\bcli::", src))
         expect_false(grepl("\\\\033|\\\\x1b|\033", src))

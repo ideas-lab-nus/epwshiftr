@@ -2043,41 +2043,49 @@ test_that("standalone worker startup has no host-package dependencies", {
 # Live ESGF downloader workflow {{{
 # live_esgf_files {{{
 live_esgf_files <- function() {
-    q <- esg_query(INDEX_NODES[["DKRZ"]])$source_id(
-        "CMCC-CM2-SR5"
-    )$experiment_id("dcppA-hindcast")$variable_id("sftgif")$frequency(
-        "fx"
-    )$nominal_resolution("100 km")$variant_label(c(
-        "r32i1p1f1",
-        "r34i1p1f1"
-    ))$params(institution_id = "CMCC", sub_experiment_id = "s2017")$limit(2L)
+    live_esgf_try_nodes(
+        function(node) {
+            q <- esg_query(node)$source_id(
+                "CMCC-CM2-SR5"
+            )$experiment_id("dcppA-hindcast")$variable_id(
+                "sftgif"
+            )$frequency("fx")$nominal_resolution("100 km")$variant_label(c(
+                "r32i1p1f1",
+                "r34i1p1f1"
+            ))$params(
+                institution_id = "CMCC",
+                sub_experiment_id = "s2017"
+            )$limit(2L)
 
-    datasets <- allow_live_esgf_dict_warnings(q$collect())
-    files <- datasets$collect(type = "File", limit = 2L)
-    if (files$count() < 2L) {
-        skip("Live ESGF query returned fewer than two file records.")
-    }
+            datasets <- allow_live_esgf_dict_warnings(q$collect())
+            files <- datasets$collect(type = "File", limit = 2L)
+            if (files$count() < 2L) {
+                stop("returned fewer than two file records", call. = FALSE)
+            }
 
-    plan <- files$download_plan(
-        replica = "current",
-        check = TRUE,
-        strategy = "fastest"
+            plan <- files$download_plan(
+                replica = "current",
+                check = TRUE,
+                strategy = "fastest"
+            )
+            plan <- plan[!is.na(url) & nzchar(url)]
+            if (nrow(plan) < 2L) {
+                stop("returned fewer than two HTTPServer URLs", call. = FALSE)
+            }
+            if (any(plan$size[seq_len(2L)] > 1024^2)) {
+                stop(
+                    "returned files larger than the live downloader budget",
+                    call. = FALSE
+                )
+            }
+            checksums <- plan$checksum[seq_len(2L)]
+            if (any(is.na(checksums) | !nzchar(checksums))) {
+                stop("returned files without checksums", call. = FALSE)
+            }
+            list(files = files, plan = plan[seq_len(2L)])
+        },
+        label = "Live ESGF downloader query"
     )
-    plan <- plan[!is.na(url) & nzchar(url)]
-    if (nrow(plan) < 2L) {
-        skip("Live ESGF query returned fewer than two HTTPServer URLs.")
-    }
-    if (any(plan$size[seq_len(2L)] > 1024^2)) {
-        skip(
-            "Live ESGF query returned files larger than the live downloader budget."
-        )
-    }
-    checksums <- plan$checksum[seq_len(2L)]
-    if (any(is.na(checksums) | !nzchar(checksums))) {
-        skip("Live ESGF query returned files without checksums.")
-    }
-
-    list(files = files, plan = plan[seq_len(2L)])
 }
 # }}}
 
@@ -2725,20 +2733,8 @@ test_that("Downloader$new() upgrades pre-policy download_config rows without NA 
 
 # Standalone isolation + >500L chunking and batched SQL edge cases {{{
 test_that("standalone-downloader remains strictly self-contained without collapse/data.table/DBI", {
-    src_path <- system.file(
-        "R",
-        "standalone-downloader.R",
-        package = "epwshiftr"
-    )
-    if (!nzchar(src_path)) {
-        src_path <- testthat::test_path(
-            "..",
-            "..",
-            "R",
-            "standalone-downloader.R"
-        )
-    }
-    skip_if_not(file.exists(src_path))
+    src_path <- test__pkg_r_source("standalone-downloader.R")
+    skip_if_not(nzchar(src_path) && file.exists(src_path))
     env <- new.env(parent = baseenv())
     sys.source(src_path, envir = env)
     expect_gt(length(ls(env)), 50L)
@@ -3053,20 +3049,8 @@ test_that("internal downloader sub-modules and 3-stage segmented worker bind cle
 
 # Lifted pure downloader_*__* helpers in baseenv() {{{
 test_that("lifted pure downloader_*__* helpers execute cleanly in baseenv()", {
-    src_path <- system.file(
-        "R",
-        "standalone-downloader.R",
-        package = "epwshiftr"
-    )
-    if (!nzchar(src_path)) {
-        src_path <- testthat::test_path(
-            "..",
-            "..",
-            "R",
-            "standalone-downloader.R"
-        )
-    }
-    skip_if_not(file.exists(src_path))
+    src_path <- test__pkg_r_source("standalone-downloader.R")
+    skip_if_not(nzchar(src_path) && file.exists(src_path))
 
     env <- new.env(parent = baseenv())
     expect_no_warning(expect_no_error(sys.source(src_path, envir = env)))
