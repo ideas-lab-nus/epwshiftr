@@ -312,11 +312,11 @@ query_result__collect_stores <- function(
 }
 # }}}
 
-# Build bridge-compatible DRS facet query stores for replica discovery.
-# ORNL/LLNL ESGF 1.5 bridge nodes reject `instance_id` and `master_id` query
-# parameters with HTTP 422 (`extra_forbidden`), whereas standard DRS facets
-# return all matching replicas across data nodes so callers can filter by
-# exact file identity and compatibility locally.
+# Parse standard CMIP6 DRS facet tokens from an ESGF instance_id, master_id, or
+# record id string. Returns a named list of bridge-accepted query parameters
+# (empty list if the ID is not a standard CMIP6 DRS identifier). Hyphenated
+# 6th tokens (e.g. DCPP `s2017-r32i1p1f1`) are emitted as `member_id` rather
+# than `variant_label` so ORNL/LLNL bridge queries match hindcast ensembles.
 # query_result__bridge_drs_from_id {{{
 query_result__bridge_drs_from_id <- function(id, include_version = TRUE) {
     id <- as.character(id)
@@ -334,11 +334,15 @@ query_result__bridge_drs_from_id <- function(id, include_version = TRUE) {
         institution_id = parts[[3L]],
         source_id = parts[[4L]],
         experiment_id = parts[[5L]],
-        variant_label = parts[[6L]],
         table_id = parts[[7L]],
         variable_id = parts[[8L]],
         grid_label = parts[[9L]]
     )
+    if (grepl("-", parts[[6L]], fixed = TRUE)) {
+        out$member_id <- parts[[6L]]
+    } else {
+        out$variant_label <- parts[[6L]]
+    }
     if (
         isTRUE(include_version) &&
             length(parts) >= 10L &&
@@ -350,6 +354,13 @@ query_result__bridge_drs_from_id <- function(id, include_version = TRUE) {
 }
 # }}}
 
+# Build deduplicated, bridge-compatible DRS facet query stores for replica
+# discovery on ESGF 1.5 bridge nodes (which reject `instance_id` and
+# `master_id` with HTTP 422 `extra_forbidden`). Extracts non-empty DRS columns
+# from `docs`, fills missing core facets from row-level non-NA identity strings
+# (`instance_id` -> `master_id` -> `id`), and also covers any explicit
+# `identity` or `master_id` values absent from `docs`. Returns an empty list
+# when no valid DRS constraints can be formed (never an unfiltered store).
 # query_result__bridge_replica_stores {{{
 query_result__bridge_replica_stores <- function(
     docs,
@@ -364,6 +375,7 @@ query_result__bridge_replica_stores <- function(
         "institution_id",
         "source_id",
         "experiment_id",
+        "member_id",
         "variant_label",
         "sub_experiment_id",
         "table_id",
@@ -384,8 +396,26 @@ query_result__bridge_replica_stores <- function(
         if (length(v)) v[[1L]] else NA_character_
     }
 
-    tuples <- list()
-    seen <- character()
+    n_docs <- if (is.data.frame(docs)) nrow(docs) else 0L
+    id_candidates <- if (!is.null(identity) && nrow(identity) > 0L) {
+        vals <- c(identity$instance_id, identity$master_id)
+        unique(vals[!is.na(vals) & nzchar(vals)])
+    } else {
+        character()
+    }
+    extra_masters <- if (length(master_id)) {
+        unique(master_id[!is.na(master_id) & nzchar(master_id)])
+    } else {
+        character()
+    }
+    max_tuples <- n_docs + length(id_candidates) + length(extra_masters)
+    if (max_tuples == 0L) {
+        return(list())
+    }
+
+    tuples <- vector("list", max_tuples)
+    n_tuples <- 0L
+    seen <- new.env(hash = TRUE, parent = emptyenv())
     add_tuple <- function(params) {
         if (!length(params)) {
             return(invisible(NULL))
@@ -399,38 +429,42 @@ query_result__bridge_replica_stores <- function(
             ),
             collapse = "&"
         )
-        if (!key %in% seen) {
-            seen <<- c(seen, key)
-            tuples[[length(tuples) + 1L]] <<- params
+        if (!exists(key, envir = seen, inherits = FALSE)) {
+            assign(key, TRUE, envir = seen)
+            n_tuples <<- n_tuples + 1L
+            tuples[[n_tuples]] <<- params
         }
         invisible(NULL)
     }
 
-    n_docs <- if (is.data.frame(docs)) nrow(docs) else 0L
     if (n_docs > 0L) {
         present <- intersect(drs_facets, names(docs))
+        id_cols <- intersect(c("instance_id", "master_id", "id"), names(docs))
         for (i in seq_len(n_docs)) {
             params <- list()
             for (nm in present) {
                 val <- scalar_val(docs[[nm]][[i]])
                 if (!is.na(val)) {
+                    if (identical(nm, "version")) {
+                        val <- sub("^v", "", val)
+                    }
                     params[[nm]] <- val
                 }
             }
-            if (length(params) < 3L) {
-                id_val <- scalar_val(
-                    if ("instance_id" %in% names(docs)) {
-                        docs[["instance_id"]][[i]]
-                    } else if ("master_id" %in% names(docs)) {
-                        docs[["master_id"]][[i]]
-                    } else if ("id" %in% names(docs)) {
-                        docs[["id"]][[i]]
-                    } else {
-                        NA_character_
-                    }
-                )
+            # Fill any missing DRS facets from the first non-NA row identifier
+            # (instance_id -> master_id -> id) so partial metadata rows never
+            # issue overbroad queries.
+            row_id <- NA_character_
+            for (col in id_cols) {
+                cand <- scalar_val(docs[[col]][[i]])
+                if (!is.na(cand)) {
+                    row_id <- cand
+                    break
+                }
+            }
+            if (!is.na(row_id)) {
                 parsed <- query_result__bridge_drs_from_id(
-                    id_val,
+                    row_id,
                     include_version = include_version
                 )
                 for (nm in names(parsed)) {
@@ -443,11 +477,7 @@ query_result__bridge_replica_stores <- function(
         }
     }
 
-    if (!length(tuples) && !is.null(identity) && nrow(identity) > 0L) {
-        id_candidates <- c(identity$instance_id, identity$master_id)
-        id_candidates <- unique(id_candidates[
-            !is.na(id_candidates) & nzchar(id_candidates)
-        ])
+    if (!n_tuples && length(id_candidates)) {
         for (cid in id_candidates) {
             add_tuple(query_result__bridge_drs_from_id(
                 cid,
@@ -455,8 +485,16 @@ query_result__bridge_replica_stores <- function(
             ))
         }
     }
-    if (!length(tuples) && length(master_id)) {
-        for (mid in unique(master_id)) {
+    # Always cover explicit master_ids not present in `docs` so partial
+    # overlap never drops requested master_ids.
+    if (length(extra_masters)) {
+        doc_masters <- if (n_docs > 0L) {
+            query_result__col(docs, "master_id")
+        } else {
+            character()
+        }
+        missing_masters <- setdiff(extra_masters, doc_masters)
+        for (mid in missing_masters) {
             add_tuple(query_result__bridge_drs_from_id(
                 mid,
                 include_version = include_version
@@ -464,12 +502,51 @@ query_result__bridge_replica_stores <- function(
         }
     }
 
-    if (!length(tuples)) {
-        return(list(query_result__replica_store(type, list())))
+    if (!n_tuples) {
+        return(list())
     }
-    lapply(tuples, function(params) {
+    lapply(tuples[seq_len(n_tuples)], function(params) {
         query_result__replica_store(type, params)
     })
+}
+# }}}
+
+# Execute a bridge-node replica lookup using DRS stores, returning an empty
+# typed EsgResult without issuing any remote request if no valid DRS query
+# stores could be constructed.
+# query_result__collect_bridge {{{
+query_result__collect_bridge <- function(
+    result,
+    stores,
+    type,
+    index_node,
+    all = TRUE
+) {
+    if (!length(stores)) {
+        state <- query_result__state(result)
+        empty_docs <- state$docs()[0L, , drop = FALSE]
+        response <- list(
+            responseHeader = list(status = 0L),
+            response = list(numFound = 0L, start = 0L, docs = empty_docs)
+        )
+        out <- query_result__new(
+            query_result__generator(type),
+            index_node,
+            query_result__replica_store(type, list()),
+            response,
+            context = state$context
+        )
+        query_result__set_transport(out, state$transport)
+        return(out)
+    }
+    query_result__collect_stores(
+        result,
+        stores,
+        type = type,
+        index_node = index_node,
+        all = all,
+        merge_params = list()
+    )
 }
 # }}}
 
@@ -500,13 +577,12 @@ query_result__collect_identity <- function(
             identity = identity,
             include_version = TRUE
         )
-        return(query_result__collect_stores(
+        return(query_result__collect_bridge(
             result,
             stores,
             type = type,
             index_node = target_node,
-            all = all,
-            merge_params = list()
+            all = all
         ))
     }
 
@@ -578,14 +654,29 @@ query_result__collect_master <- function(
             master_id = master_id,
             include_version = FALSE
         )
-        return(query_result__collect_stores(
+        collected <- query_result__collect_bridge(
             result,
             stores,
             type = type,
             index_node = target_node,
-            all = all,
-            merge_params = list()
-        ))
+            all = all
+        )
+        # DRS queries return all time-chunk files in a dataset; filter locally
+        # so collect_master() preserves its exact master_id contract.
+        coll_state <- query_result__state(collected)
+        coll_docs <- coll_state$docs()
+        if (nrow(coll_docs) > 0L) {
+            coll_master <- query_result__col(coll_docs, "master_id")
+            keep <- !is.na(coll_master) & coll_master %in% master_id
+            if (!all(keep)) {
+                collected <- coll_state$with_docs(coll_docs[
+                    keep,
+                    ,
+                    drop = FALSE
+                ])
+            }
+        }
+        return(collected)
     }
 
     stores <- list(query_result__replica_store(

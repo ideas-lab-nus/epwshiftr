@@ -460,7 +460,7 @@ query_result__reach_urls <- function(
     is_node <- identical(mode, "node")
     urls <- unique(urls[!is.na(urls) & nzchar(urls)])
     urls <- urls[query_result__url_http(urls)]
-    query_result__run_url_checks(
+    out <- query_result__run_url_checks(
         urls = urls,
         timeout = timeout,
         network_policy = network_policy,
@@ -484,11 +484,8 @@ query_result__reach_urls <- function(
         },
         done_result = function(response, url, started_at) {
             if (!is_node && !query_result__head_has_content(response)) {
-                # Treat HTTP HEAD 2xx responses without a positive Content-Length
-                # as inconclusive so run_url_checks routes them to serial
-                # Range: bytes=0-0 verification (catches broken THREDDS nodes
-                # that return HEAD 200 for missing files).
-                return(NULL)
+                # Defer to a direct 1-byte Range GET below without repeating HEAD.
+                return(list(.needs_range = TRUE))
             }
             res <- list(
                 reachable = TRUE,
@@ -502,6 +499,19 @@ query_result__reach_urls <- function(
         },
         failonerror = !is_node
     )
+    if (!is_node && length(out)) {
+        out_names <- names(out)
+        for (k in seq_along(out)) {
+            if (isTRUE(out[[k]]$.needs_range)) {
+                out[[k]] <- query_result__reach_url_range(
+                    out_names[[k]],
+                    timeout = timeout,
+                    network_policy = network_policy
+                )
+            }
+        }
+    }
+    out
 }
 # }}}
 
@@ -677,6 +687,36 @@ query_result__url_try <- function(
 }
 # }}}
 
+# Verify HTTP file availability using a 1-byte Range GET request when HEAD fails
+# or omits a positive Content-Length header.
+# query_result__reach_url_range {{{
+query_result__reach_url_range <- function(
+    url,
+    timeout = 5,
+    network_policy = NULL,
+    fallback_error = NULL
+) {
+    body <- query_result__url_try(
+        url,
+        timeout = timeout,
+        network_policy = network_policy,
+        nobody = FALSE,
+        range = TRUE
+    )
+    if (isTRUE(body$ok)) {
+        return(list(
+            reachable = TRUE,
+            latency_ms = body$latency_ms,
+            error = NA_character_
+        ))
+    }
+
+    errs <- c(body$error, fallback_error, "URL check failed.")
+    errs <- errs[!is.na(errs) & nzchar(errs)]
+    list(reachable = FALSE, latency_ms = NA_real_, error = errs[[1L]])
+}
+# }}}
+
 # query_result__reach_url {{{
 query_result__reach_url <- function(url, timeout = 5, network_policy = NULL) {
     query_result__reach_check(timeout, network_policy)
@@ -705,24 +745,12 @@ query_result__reach_url <- function(url, timeout = 5, network_policy = NULL) {
         ))
     }
 
-    body <- query_result__url_try(
+    query_result__reach_url_range(
         url,
         timeout = timeout,
         network_policy = network_policy,
-        nobody = FALSE,
-        range = TRUE
+        fallback_error = head$error
     )
-    if (isTRUE(body$ok)) {
-        return(list(
-            reachable = TRUE,
-            latency_ms = body$latency_ms,
-            error = NA_character_
-        ))
-    }
-
-    errs <- c(body$error, head$error, "URL check failed.")
-    errs <- errs[!is.na(errs) & nzchar(errs)]
-    list(reachable = FALSE, latency_ms = NA_real_, error = errs[[1L]])
 }
 # }}}
 

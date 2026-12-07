@@ -2043,66 +2043,49 @@ test_that("standalone worker startup has no host-package dependencies", {
 # Live ESGF downloader workflow {{{
 # live_esgf_files {{{
 live_esgf_files <- function() {
-    failures <- character()
-    for (node in live_esgf_index_nodes()) {
-        out <- tryCatch(
-            {
-                q <- esg_query(node)$source_id(
-                    "CMCC-CM2-SR5"
-                )$experiment_id("dcppA-hindcast")$variable_id(
-                    "sftgif"
-                )$frequency("fx")$nominal_resolution("100 km")$variant_label(c(
-                    "r32i1p1f1",
-                    "r34i1p1f1"
-                ))$params(
-                    institution_id = "CMCC",
-                    sub_experiment_id = "s2017"
-                )$limit(2L)
+    live_esgf_try_nodes(
+        function(node) {
+            q <- esg_query(node)$source_id(
+                "CMCC-CM2-SR5"
+            )$experiment_id("dcppA-hindcast")$variable_id(
+                "sftgif"
+            )$frequency("fx")$nominal_resolution("100 km")$variant_label(c(
+                "r32i1p1f1",
+                "r34i1p1f1"
+            ))$params(
+                institution_id = "CMCC",
+                sub_experiment_id = "s2017"
+            )$limit(2L)
 
-                datasets <- allow_live_esgf_dict_warnings(q$collect())
-                files <- datasets$collect(type = "File", limit = 2L)
-                if (files$count() < 2L) {
-                    stop("returned fewer than two file records", call. = FALSE)
-                }
+            datasets <- allow_live_esgf_dict_warnings(q$collect())
+            files <- datasets$collect(type = "File", limit = 2L)
+            if (files$count() < 2L) {
+                stop("returned fewer than two file records", call. = FALSE)
+            }
 
-                plan <- files$download_plan(
-                    replica = "current",
-                    check = TRUE,
-                    strategy = "fastest"
+            plan <- files$download_plan(
+                replica = "current",
+                check = TRUE,
+                strategy = "fastest"
+            )
+            plan <- plan[!is.na(url) & nzchar(url)]
+            if (nrow(plan) < 2L) {
+                stop("returned fewer than two HTTPServer URLs", call. = FALSE)
+            }
+            if (any(plan$size[seq_len(2L)] > 1024^2)) {
+                stop(
+                    "returned files larger than the live downloader budget",
+                    call. = FALSE
                 )
-                plan <- plan[!is.na(url) & nzchar(url)]
-                if (nrow(plan) < 2L) {
-                    stop(
-                        "returned fewer than two HTTPServer URLs",
-                        call. = FALSE
-                    )
-                }
-                if (any(plan$size[seq_len(2L)] > 1024^2)) {
-                    stop(
-                        "returned files larger than the live downloader budget",
-                        call. = FALSE
-                    )
-                }
-                checksums <- plan$checksum[seq_len(2L)]
-                if (any(is.na(checksums) | !nzchar(checksums))) {
-                    stop("returned files without checksums", call. = FALSE)
-                }
-                list(files = files, plan = plan[seq_len(2L)])
-            },
-            error = identity
-        )
-        if (!inherits(out, "error")) {
-            return(out)
-        }
-        failures <- c(
-            failures,
-            sprintf("%s: %s", node, conditionMessage(out))
-        )
-    }
-    skip(paste(
-        "Live ESGF downloader query failed across index nodes:",
-        paste(failures, collapse = " | ")
-    ))
+            }
+            checksums <- plan$checksum[seq_len(2L)]
+            if (any(is.na(checksums) | !nzchar(checksums))) {
+                stop("returned files without checksums", call. = FALSE)
+            }
+            list(files = files, plan = plan[seq_len(2L)])
+        },
+        label = "Live ESGF downloader query"
+    )
 }
 # }}}
 

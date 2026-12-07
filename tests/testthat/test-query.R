@@ -1792,100 +1792,52 @@ test_that("bridge batching preserves response metadata without sending fields", 
 test_that("esg_query() live smoke covers Dataset and File contracts", {
     skip_live_esgf()
 
-    failures <- character()
-    datasets <- NULL
-    files <- NULL
-    for (node in live_esgf_index_nodes()) {
-        q <- esg_query(node)$source_id(
-            "CMCC-CM2-SR5"
-        )$experiment_id("dcppA-hindcast")$variable_id("sftgif")$frequency(
-            "fx"
-        )$nominal_resolution("100 km")$params(
-            institution_id = "CMCC",
-            sub_experiment_id = "s2017"
-        )$limit(1L)
+    res <- live_esgf_try_nodes(
+        function(node) {
+            q <- esg_query(node)$source_id(
+                "CMCC-CM2-SR5"
+            )$experiment_id("dcppA-hindcast")$variable_id("sftgif")$frequency(
+                "fx"
+            )$nominal_resolution("100 km")$params(
+                institution_id = "CMCC",
+                sub_experiment_id = "s2017"
+            )$limit(1L)
 
-        ds <- tryCatch(
-            allow_live_esgf_dict_warnings(q$collect()),
-            error = identity
-        )
-        if (inherits(ds, "error")) {
-            failures <- c(
-                failures,
-                sprintf("%s (Dataset): %s", node, conditionMessage(ds))
-            )
-            next
-        }
-        if (!ds$count()) {
-            failures <- c(failures, sprintf("%s: no Dataset records", node))
-            next
-        }
+            datasets <- allow_live_esgf_dict_warnings(q$collect())
+            if (!datasets$count()) {
+                stop("no Dataset records", call. = FALSE)
+            }
+            files <- datasets$collect(type = "File", limit = 1L)
+            if (!files$count()) {
+                stop("no File records", call. = FALSE)
+            }
+            list(datasets = datasets, files = files)
+        },
+        label = "Live ESGF Dataset/File smoke query"
+    )
 
-        fl <- tryCatch(
-            ds$collect(type = "File", limit = 1L),
-            error = identity
-        )
-        if (inherits(fl, "error")) {
-            failures <- c(
-                failures,
-                sprintf("%s (File): %s", node, conditionMessage(fl))
-            )
-            next
-        }
-        if (!fl$count()) {
-            failures <- c(failures, sprintf("%s: no File records", node))
-            next
-        }
-        datasets <- ds
-        files <- fl
-        break
-    }
-    if (is.null(datasets) || is.null(files)) {
-        skip(paste(
-            "Live ESGF Dataset/File smoke query failed across index nodes:",
-            paste(failures, collapse = " | ")
-        ))
-    }
-
-    expect_s3_class(datasets, "EsgResultDataset")
+    expect_s3_class(res$datasets, "EsgResultDataset")
     expect_true(all(
         c("id", "source_id", "experiment_id", "variable_id", "data_node") %in%
-            names(datasets)
+            names(res$datasets)
     ))
-    expect_s3_class(files, "EsgResultFile")
+    expect_s3_class(res$files, "EsgResultFile")
     expect_true(all(
-        c("id", "dataset_id", "url", "tracking_id") %in% names(files)
+        c("id", "dataset_id", "url", "tracking_id") %in% names(res$files)
     ))
 })
 
 test_that("esg_query() live smoke keeps empty result behavior stable", {
     skip_live_esgf()
 
-    failures <- character()
-    empty <- NULL
-    for (node in live_esgf_index_nodes()) {
-        res <- tryCatch(
+    empty <- live_esgf_try_nodes(
+        function(node) {
             allow_live_esgf_dict_warnings(
                 esg_query(node)$source_id("NONSENSE")$limit(1L)$collect()
-            ),
-            error = identity
-        )
-        if (inherits(res, "error")) {
-            failures <- c(
-                failures,
-                sprintf("%s: %s", node, conditionMessage(res))
             )
-            next
-        }
-        empty <- res
-        break
-    }
-    if (is.null(empty)) {
-        skip(paste(
-            "Live ESGF empty query failed across index nodes:",
-            paste(failures, collapse = " | ")
-        ))
-    }
+        },
+        label = "Live ESGF empty query"
+    )
     expect_s3_class(empty, "EsgResultDataset")
     expect_identical(empty$count(), 0L)
 })

@@ -635,19 +635,29 @@ test_that("HTTPServer URL checks verify HEAD responses without positive Content-
     skip_if_not_installed("webfakes")
 
     app <- webfakes::new_app()
+    app$locals$ghost_head_hits <- 0L
+    app$locals$ghost_get_hits <- 0L
     # Broken THREDDS pattern (e.g. esgf-data04.diasjp.net): HEAD returns 200
     # without a positive Content-Length, while GET/Range returns 404.
-    app$head("/thredds/ghost.nc", function(req, res) {
+    app$head("/thredds/ghost.nc", function(req, res, locals) {
+        locals$ghost_head_hits <- locals$ghost_head_hits + 1L
         res$set_status(200L)$set_header(
             "Last-Modified",
             "Thu, 01 Jan 1970 00:00:00 GMT"
         )$set_header("Content-Type", "application/x-netcdf")$send("")
     })
-    app$get("/thredds/ghost.nc", function(req, res) {
+    app$get("/thredds/ghost.nc", function(req, res, locals) {
+        locals$ghost_get_hits <- locals$ghost_get_hits + 1L
         res$set_status(404L)$set_header(
             "Content-Type",
             "text/plain"
         )$send("FileNotFound: No such file or directory")
+    })
+    app$get("/stats", function(req, res, locals) {
+        res$send_json(list(
+            head = locals$ghost_head_hits,
+            get = locals$ghost_get_hits
+        ))
     })
     # Healthy endpoint without positive Content-Length on HEAD that serves Range GET.
     app$head("/thredds/chunked.nc", function(req, res) {
@@ -690,13 +700,18 @@ test_that("HTTPServer URL checks verify HEAD responses without positive Content-
     expect_true(query_result__reach_url(chunked_url, timeout = 5)$reachable)
     expect_true(query_result__reach_url(redir_url, timeout = 5)$reachable)
 
-    # Concurrent HTTP reachability check matches serial semantics
+    # Concurrent HTTP reachability check matches serial semantics and does not
+    # issue a duplicate HEAD request before Range GET verification.
+    before <- jsonlite::fromJSON(proc$url("/stats"))
     conc <- query_result__reach_urls(
         c(ghost_url, chunked_url, redir_url),
         mode = "http",
         timeout = 5,
         check_concurrency = 3L
     )
+    after <- jsonlite::fromJSON(proc$url("/stats"))
+    expect_identical(as.integer(after$head - before$head), 1L)
+    expect_identical(as.integer(after$get - before$get), 1L)
     expect_false(conc[[ghost_url]]$reachable)
     expect_match(conc[[ghost_url]]$error, "404")
     expect_true(conc[[chunked_url]]$reachable)
@@ -760,6 +775,8 @@ test_that("replica discovery on ESGF 1.5 bridge nodes queries DRS facets instead
     ok_url <- "https://healthy.example.org/file.nc"
     inst <- "CMIP6.ScenarioMIP.MPI-M.MPI-ESM1-2-LR.ssp585.r1i1p1f1.Amon.tas.gn.v20190710.tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_209501-210012.nc"
     mid <- "CMIP6.ScenarioMIP.MPI-M.MPI-ESM1-2-LR.ssp585.r1i1p1f1.Amon.tas.gn.tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_209501-210012.nc"
+    other_mid <- "CMIP6.ScenarioMIP.MPI-M.MPI-ESM1-2-LR.ssp585.r1i1p1f1.Amon.tas.gn.tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_201501-203412.nc"
+    other_inst <- "CMIP6.ScenarioMIP.MPI-M.MPI-ESM1-2-LR.ssp585.r1i1p1f1.Amon.tas.gn.v20190710.tas_Amon_MPI-ESM1-2-LR_ssp585_r1i1p1f1_gn_201501-203412.nc"
 
     docs_bad <- qr_test__file_docs_rows(
         list(paste0(bad_url, "|application/netcdf|HTTPServer")),
@@ -771,32 +788,46 @@ test_that("replica discovery on ESGF 1.5 bridge nodes queries DRS facets instead
         size = 1024,
         data_node = "broken.example.org"
     )
+    # Include a sibling time-chunk file from the same dataset to confirm
+    # collect_master() filters strictly to requested master_ids.
     docs_cand <- qr_test__file_docs_rows(
         list(
             paste0(bad_url, "|application/netcdf|HTTPServer"),
+            paste0(ok_url, "|application/netcdf|HTTPServer"),
             paste0(ok_url, "|application/netcdf|HTTPServer")
         ),
         id = c(
             paste0(inst, "|broken.example.org"),
-            paste0(inst, "|healthy.example.org")
+            paste0(inst, "|healthy.example.org"),
+            paste0(other_inst, "|healthy.example.org")
         ),
-        instance_id = inst,
-        master_id = mid,
+        instance_id = c(inst, inst, other_inst),
+        master_id = c(mid, mid, other_mid),
         version = "20190710",
         checksum = "abc123",
         size = 1024,
-        data_node = c("broken.example.org", "healthy.example.org")
+        data_node = c(
+            "broken.example.org",
+            "healthy.example.org",
+            "healthy.example.org"
+        )
     )
 
     bridge_collect <- function(index_node, params, ...) {
         st <- query_param__as_store(params)$state()
-        seen_params[[length(seen_params) + 1L]] <<- names(st)
+        seen_params[[length(seen_params) + 1L]] <<- st
         expect_false("instance_id" %in% names(st))
         expect_false("master_id" %in% names(st))
         expect_true(all(
             c("project", "source_id", "experiment_id", "variable_id") %in%
                 names(st)
         ))
+        if ("version" %in% names(st)) {
+            expect_false(startsWith(
+                as.character(query_param__value(st$version)),
+                "v"
+            ))
+        }
         qr_test__mock_collect(
             docs_cand,
             url = "https://esgf-node.ornl.gov/esgf-1-5-bridge?project=CMIP6"
@@ -820,6 +851,8 @@ test_that("replica discovery on ESGF 1.5 bridge nodes queries DRS facets instead
         check = list(level = "url")
     )
     expect_identical(repaired$url_download, ok_url)
+
+    # collect_master() filters out unrelated sibling files in the same dataset.
     reps <- query_result__collect_master(
         res_bridge,
         master_id = mid,
@@ -827,7 +860,73 @@ test_that("replica discovery on ESGF 1.5 bridge nodes queries DRS facets instead
         index_node = "https://esgf-node.ornl.gov/esgf-1-5-bridge"
     )
     expect_identical(reps$count(), 2L)
+    expect_true(all(reps$master_id == mid))
     expect_true(length(seen_params) >= 2L)
+
+    # Partial overlap in collect_master() still queries unmatched master_ids.
+    dcpp_mid <- "CMIP6.DCPP.CMCC.CMCC-CM2-SR5.dcppA-hindcast.s2017-r32i1p1f1.fx.sftgif.gn.sftgif_fx_CMCC-CM2-SR5_dcppA-hindcast_s2017-r32i1p1f1_gn.nc"
+    stores_mixed <- query_result__bridge_replica_stores(
+        docs_bad,
+        type = "File",
+        master_id = c(mid, dcpp_mid),
+        include_version = FALSE
+    )
+    expect_identical(length(stores_mixed), 2L)
+    dcpp_state <- stores_mixed[[2L]]$state()
+    expect_identical(
+        query_param__value(dcpp_state$member_id),
+        "s2017-r32i1p1f1"
+    )
+    expect_null(dcpp_state$variant_label)
+
+    # Row-level instance_id = NA falls back to master_id cleanly, and a leading
+    # "v" in docs$version is stripped before querying the bridge.
+    docs_na_inst <- docs_bad
+    docs_na_inst$instance_id <- NA_character_
+    docs_na_inst$version <- "v20190710"
+    stores_na <- query_result__bridge_replica_stores(
+        docs_na_inst,
+        type = "File",
+        include_version = TRUE
+    )
+    expect_identical(length(stores_na), 1L)
+    expect_identical(
+        query_param__value(stores_na[[1L]]$state()$source_id),
+        "MPI-ESM1-2-LR"
+    )
+    expect_identical(
+        query_param__value(stores_na[[1L]]$state()$version),
+        "20190710"
+    )
+
+    # Unparseable / non-CMIP6 ID on a bridge node returns 0 rows without
+    # issuing an unbounded full-catalog request.
+    collect_called <- FALSE
+    docs_non_cmip6 <- qr_test__file_docs_rows(
+        list(paste0(bad_url, "|application/netcdf|HTTPServer")),
+        id = "CORDEX.output.file|broken.example.org",
+        instance_id = "CORDEX.output.file",
+        master_id = "CORDEX.output.file",
+        data_node = "broken.example.org"
+    )
+    res_non_cmip6 <- qr_test__obj(
+        "File",
+        docs_non_cmip6,
+        transport = query__transport(
+            collect = function(...) {
+                collect_called <<- TRUE
+                stop("must not issue unbounded bridge query")
+            }
+        )
+    )
+    empty_bridge <- query_result__collect_master(
+        res_non_cmip6,
+        master_id = "CORDEX.output.file",
+        type = "File",
+        index_node = "https://esgf-node.ornl.gov/esgf-1-5-bridge"
+    )
+    expect_identical(empty_bridge$count(), 0L)
+    expect_false(collect_called)
 })
 
 test_that("EsgResult$reachable() returns URL-level and default data-node diagnostics", {
