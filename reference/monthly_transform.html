@@ -130,7 +130,15 @@ methods that list more than one permitted reconstruction.</p></dd>
 Climatology-based monthly and daily methods accept <code>climate_aggregate</code>
 (from <code><a href="climate_aggregate.html">climate_aggregate()</a></code>) to customize multi-year period summarization
 (<code>"mean"</code>, <code>"median"</code>, <code>"quantile"</code>, <code>"trimmed_mean"</code>, <code>"weighted_mean"</code>,
-or <code>"custom"</code>). Daily bias-adjustment methods (<code>"linear_scaling"</code>,
+or <code>"custom"</code>). For <code>daily_transform("epwshiftr")</code>, <code>variables = c("all", "temperature")</code> defaults to <code>"all"</code>, morphing temperature, humidity
+(<code>humidity_source = c("auto", "huss", "hurs")</code>), atmospheric pressure
+(<code>psl</code> or <code>ps</code>), sky longwave (<code>rlds</code>), solar radiation (<code>rsds</code> with
+<code>diffuse_model = c("rbl_2010", "preserve_fraction")</code> and
+<code>illuminance_model = c("perez_1990", "preserve")</code>), wind speed (<code>sfcWind</code>),
+sky cover (<code>clt</code>), and liquid precipitation (<code>precipitation = c("required", "off")</code>) with full ASHRAE thermodynamic and radiative closure; set
+<code>variables = "temperature"</code> to morph only dry-bulb temperature while
+preserving all other baseline EPW fields. Daily bias-adjustment methods
+(<code>"linear_scaling"</code>,
 <code>"delta_change"</code>, <code>"qm"</code>, <code>"qdm"</code>, <code>"sdm"</code>, <code>"cdf_t"</code>, <code>"edcdfm"</code>,
 <code>"isimip3basd"</code>) accept <code>output = c("representative_year", "multi_year")</code>
 to emit either a single representative year or one annual EPW per future
