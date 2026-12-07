@@ -425,7 +425,11 @@ test_that("shared File planning groups intervals, isolates versions, and preserv
 })
 
 test_that("child demands retain site and historical source roles", {
-    transform <- daily_transform("epwshiftr", reconstruction = "power")
+    transform <- daily_transform(
+        "epwshiftr",
+        reconstruction = "power",
+        variables = "temperature"
+    )
     climate <- shift_cmip6(
         model = "EC-Earth3",
         scenarios = "ssp585",

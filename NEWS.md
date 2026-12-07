@@ -124,8 +124,15 @@
     recalculated EPW headers) and `"original_morphing"` (Belcher et al.), plus
     experimental `"bws_btws"` (Eames et al. 2024) (#126, #252, #261).
   - `daily_transform()`: experimental `"epwshiftr"` (calendar-neutral circular
-    daily temperature projection with `"power"` or `"btws"` hourly
-    reconstruction), `"sobie_curry"`, `"ek"`, `"qm_morphing"` (Arima et al.),
+    daily morphing with `"power"` or `"btws"` hourly temperature
+    reconstruction, defaulting to `variables = "all"` to project all EPW
+    meteorological variables—dry-bulb temperature, `huss`/`hurs` humidity with
+    ASHRAE thermodynamic closure, `psl`/`ps` atmospheric pressure, sky longwave
+    `rlds`, shortwave `rsds` with RBL 2010/preserve diffuse splitting and Perez
+    1990/preserve illuminance, wind `sfcWind`, total/opaque sky cover `clt`, and
+    optional liquid precipitation `pr` via `precipitation = c("required",
+    "off")`—plus `variables = "temperature"` for lightweight temperature-only
+    projection), `"sobie_curry"`, `"ek"`, `"qm_morphing"` (Arima et al.),
     and eight native R daily bias-adjustment methods (`"linear_scaling"`,
     `"delta_change"`, `"qm"`, `"qdm"`, `"sdm"`, `"cdf_t"`, `"edcdfm"`, and
     `"isimip3basd"`) supporting both representative-year (`output =

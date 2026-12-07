@@ -863,7 +863,7 @@ test_that("Stage 2 subset_blocks feeds shift_morph() and Stage 3 shift_epw_futur
 
     shared_store <- file.path(tmp, "shared-store")
     stage2_site <- shift_site("Guangzhou", lon = 113.2644, lat = 23.1291)
-    tr <- daily_transform("epwshiftr")
+    tr <- daily_transform("epwshiftr", variables = "temperature")
 
     # Stage 2: acquire raw 2x2 neighborhoods into shared_store (no baseline EPW!).
     gcm <- shift_extract(
@@ -1349,7 +1349,10 @@ test_that("partial-coverage root store falls back cleanly to remote ESGF without
             grid = "gr",
             frequency = "day"
         ),
-        transforms = shift_batch__transforms(daily_transform("epwshiftr")),
+        transforms = shift_batch__transforms(daily_transform(
+            "epwshiftr",
+            variables = "temperature"
+        )),
         periods = shift_spec__periods_from_input(list(`2060s` = 2060:2061)),
         references = list(list(
             reference = shift_reference(2019:2020),
@@ -1369,7 +1372,10 @@ test_that("partial-coverage root store falls back cleanly to remote ESGF without
             grid = "gr",
             frequency = "day"
         ),
-        transforms = shift_batch__transforms(daily_transform("epwshiftr")),
+        transforms = shift_batch__transforms(daily_transform(
+            "epwshiftr",
+            variables = "temperature"
+        )),
         periods = shift_spec__periods_from_input(list(`2060s` = 2060L)),
         references = list(list(
             reference = shift_reference(2019:2020),
@@ -1460,7 +1466,7 @@ test_that("partial-coverage root store falls back cleanly to remote ESGF without
             index_nodes = "https://example.org"
         ),
         periods = list(`2060s` = 2060:2061),
-        transform = daily_transform("epwshiftr"),
+        transform = daily_transform("epwshiftr", variables = "temperature"),
         reference = shift_reference(2019:2020),
         dir = file.path(tmp, "out-partial-fallback"),
         store = shared_store,

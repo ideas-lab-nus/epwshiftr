@@ -172,6 +172,14 @@ EPW_PHYS_POLICY_SPECS <- list(
         missing_action = "preserve",
         diagnose_inconsistency = TRUE
     ),
+    daily_harmonized = list(
+        humidity = "independent_fields",
+        wind = "independent_fields",
+        shortwave = "independent_fields",
+        bounded_fields = character(),
+        missing_action = "preserve",
+        diagnose_inconsistency = TRUE
+    ),
     preserve_specific_humidity = list(
         humidity = "preserve_specific_humidity",
         wind = "preserve_fields",
@@ -929,18 +937,22 @@ epwphys__close_relative_humidity <- function(
 }
 # }}}
 
-# Enforce the EPW shortwave identity jointly. Optional night-time zeroing is
-# selected by policy because legacy Belcher behavior must remain reproducible.
+# Enforce the EPW shortwave identity jointly. Optional night-time zeroing and
+# extraterrestrial horizontal irradiance capping are selected by policy because
+# legacy Belcher behavior must remain reproducible.
 # epwphys__close_shortwave {{{
 epwphys__close_shortwave <- function(
     global_horizontal,
     diffuse_horizontal,
     geometry,
-    zero_night = FALSE
+    zero_night = FALSE,
+    cap_etr = FALSE
 ) {
     checkmate::assert_flag(zero_night)
+    checkmate::assert_flag(cap_etr)
     global_raw <- as.numeric(global_horizontal)
     diffuse_raw <- as.numeric(diffuse_horizontal)
+    missing_global <- is.na(global_raw)
     global <- pmax(0, global_raw)
     diffuse <- pmax(0, diffuse_raw)
     projection <- as.numeric(geometry[["effective_solar_projection"]])
@@ -948,15 +960,29 @@ epwphys__close_shortwave <- function(
         0,
         as.numeric(geometry[["extraterrestrial_direct_normal_radiation"]])
     )
+    ext_horizontal <- pmax(
+        0,
+        as.numeric(geometry[["extraterrestrial_horizontal_radiation"]])
+    )
     daylight <- is.finite(projection) & projection > 1e-8
     night_changed <- 0L
     if (isTRUE(zero_night)) {
         night_changed <- as.integer(sum(
-            !daylight & (global > 0 | diffuse > 0),
+            !missing_global & !daylight & (global > 0 | diffuse > 0),
             na.rm = TRUE
         ))
-        global[!daylight] <- 0
-        diffuse[!daylight] <- 0
+        global[!missing_global & !daylight] <- 0
+        diffuse[!missing_global & !daylight] <- 0
+    }
+    etr_clipped <- 0L
+    if (isTRUE(cap_etr)) {
+        over_etr <- !missing_global &
+            is.finite(ext_horizontal) &
+            global > ext_horizontal
+        etr_clipped <- as.integer(sum(over_etr))
+        if (any(over_etr)) {
+            global[over_etr] <- ext_horizontal[over_etr]
+        }
     }
     diffuse_above_global <- daylight & diffuse > global
     constrained_diffuse <- pmin(global, diffuse)
@@ -976,6 +1002,11 @@ epwphys__close_shortwave <- function(
         beam_horizontal / projection
     )
     direct <- pmin(ext_direct, pmax(0, direct))
+    if (any(missing_global)) {
+        global[missing_global] <- NA_real_
+        closed_diffuse[missing_global] <- NA_real_
+        direct[missing_global] <- NA_real_
+    }
     closure_error <- global - (closed_diffuse + direct * pmax(projection, 0))
     finite_error <- is.finite(closure_error)
     list(
@@ -983,6 +1014,7 @@ epwphys__close_shortwave <- function(
         dhi = closed_diffuse,
         dni = direct,
         night_values_zeroed = night_changed,
+        etr_global_clipped = etr_clipped,
         negative_global_clipped = as.integer(sum(global_raw < 0, na.rm = TRUE)),
         negative_diffuse_clipped = as.integer(sum(
             diffuse_raw < 0,
@@ -1840,8 +1872,9 @@ radiation__rbl_2010_diffuse <- function(
         return.order = FALSE
     )
     sum_ghi <- collapse::fsum(ghi, g_day, TRA = "fill", na.rm = TRUE)
+    ext_obs <- data.table::fifelse(is.na(ghi), NA_real_, ext_horizontal)
     sum_ext <- collapse::fsum(
-        ext_horizontal,
+        ext_obs,
         g_day,
         TRA = "fill",
         na.rm = TRUE
@@ -2039,7 +2072,9 @@ radiation__enhanced_chain <- function(
     epw,
     tdew,
     diffuse_model = "rbl_2010",
-    illuminance_model = "perez_1990"
+    illuminance_model = "perez_1990",
+    zero_night = FALSE,
+    cap_etr = FALSE
 ) {
     if (!nrow(glob_rad)) {
         empty <- data.table::data.table()
@@ -2090,7 +2125,13 @@ radiation__enhanced_chain <- function(
         )
         dhi <- radiation__preserved_diffuse(baseline_match, ghi)
     }
-    closed <- epwphys__close_shortwave(ghi, dhi, geometry)
+    closed <- epwphys__close_shortwave(
+        ghi,
+        dhi,
+        geometry,
+        zero_night = zero_night,
+        cap_etr = cap_etr
+    )
     data.table::set(
         glob_rad,
         j = "global_horizontal_radiation",

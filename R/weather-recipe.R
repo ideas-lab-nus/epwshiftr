@@ -495,6 +495,25 @@ recipe__monthly_inputs <- function(enhanced = FALSE) {
 }
 # }}}
 
+# Declare the full-variable daily morphing climate inputs once. Mirrors the
+# enhanced monthly variable set at CMIP6 daily frequency while accepting either
+# `psl` or `ps` for atmospheric pressure and either `huss` or `hurs` for
+# humidity.
+# recipe__daily_full_inputs {{{
+recipe__daily_full_inputs <- function(btws = FALSE) {
+    checkmate::assert_flag(btws)
+    temp_vars <- if (isTRUE(btws)) c("tas", "tasmin", "tasmax") else "tas"
+    core <- c(temp_vars, "rlds", "rsds", "sfcWind", "clt", "pr")
+    variables <- list(
+        c(core, "huss", "psl"),
+        c(core, "huss", "ps"),
+        c(core, "hurs", "psl"),
+        c(core, "hurs", "ps")
+    )
+    recipe__role_inputs("day", variables)
+}
+# }}}
+
 # Return the default capability flags applied to standard and custom backends.
 # Built-in method families override only the flags where their execution,
 # padding, pre-morph derivation, or physical-policy boundary differs.
@@ -1008,6 +1027,196 @@ weather_method__hourly_kqdm_family <- function() {
 }
 # }}}
 
+# Build shared contract hooks and capability flags for `daily_transform("epwshiftr")`
+# supporting both default full-variable daily morphing (`variables = "all"`)
+# and lightweight temperature-only mode (`variables = "temperature"`).
+# weather_method__daily_epwshiftr_family {{{
+weather_method__daily_epwshiftr_family <- function() {
+    utils::modifyList(
+        weather_method__standard_family(daily_morph__options),
+        list(
+            capabilities = weather_method__capabilities_spec(
+                supports_monthly_factors = FALSE,
+                dynamic_input_contracts = TRUE,
+                pre_morph_hurs = FALSE
+            ),
+            resolve_options = function(profile, options) {
+                daily_morph__options(options)
+            },
+            resolve_public_options = function(recipe_spec, profile, options) {
+                checkmate::assert_list(options, names = "unique")
+                daily_morph__options(options)
+            },
+            resolve_rules = function(rules, methods, options) {
+                out <- data.table::copy(rules)
+                if (identical(options$variables, "temperature")) {
+                    out <- collapse::ss(
+                        out,
+                        out[["step"]] %iin% c("tdb", "rh", "tdew"),
+                        check = FALSE
+                    ) |>
+                        data.table::copy() |>
+                        data.table::setDT()
+                    rh_rows <- collapse::whichv(out[["step"]], "rh")
+                    if (length(rh_rows)) {
+                        data.table::set(
+                            out,
+                            i = rh_rows,
+                            j = "variable_id",
+                            value = NA_character_
+                        )
+                        data.table::set(
+                            out,
+                            i = rh_rows,
+                            j = "required",
+                            value = FALSE
+                        )
+                        data.table::set(
+                            out,
+                            i = rh_rows,
+                            j = "derived",
+                            value = TRUE
+                        )
+                        data.table::set(
+                            out,
+                            i = rh_rows,
+                            j = "method",
+                            value = "derived"
+                        )
+                        if ("method_choices" %in% names(out)) {
+                            data.table::set(
+                                out,
+                                i = rh_rows,
+                                j = "method_choices",
+                                value = rep(list("derived"), length(rh_rows))
+                            )
+                        }
+                        if ("required_variables" %in% names(out)) {
+                            data.table::set(
+                                out,
+                                i = rh_rows,
+                                j = "required_variables",
+                                value = rep(list(character()), length(rh_rows))
+                            )
+                        }
+                        if ("optional_variables" %in% names(out)) {
+                            data.table::set(
+                                out,
+                                i = rh_rows,
+                                j = "optional_variables",
+                                value = rep(list(character()), length(rh_rows))
+                            )
+                        }
+                    }
+                    return(out)
+                }
+                if (identical(options$humidity_source, "huss")) {
+                    rh_rows <- collapse::whichv(out[["step"]], "rh")
+                    if (length(rh_rows)) {
+                        data.table::set(
+                            out,
+                            i = rh_rows,
+                            j = "variable_id",
+                            value = "huss"
+                        )
+                        if ("required_variables" %in% names(out)) {
+                            data.table::set(
+                                out,
+                                i = rh_rows,
+                                j = "required_variables",
+                                value = rep(list("huss"), length(rh_rows))
+                            )
+                        }
+                    }
+                }
+                if (identical(options$precipitation, "off")) {
+                    precip_rows <- collapse::whichv(out[["step"]], "precip")
+                    if (length(precip_rows)) {
+                        data.table::set(
+                            out,
+                            i = precip_rows,
+                            j = "required",
+                            value = FALSE
+                        )
+                    }
+                }
+                out
+            },
+            resolve_recipe_spec = function(spec, options) {
+                if (identical(options$variables, "temperature")) {
+                    spec@physical_policies <- c(
+                        harmonized = "preserve_specific_humidity"
+                    )
+                } else {
+                    spec@physical_policies <- c(
+                        harmonized = "daily_harmonized"
+                    )
+                }
+                spec
+            },
+            filter_optional_variables = function(optional, options) {
+                if (identical(options$variables, "temperature")) {
+                    return(intersect(optional, c("tasmin", "tasmax")))
+                }
+                if (identical(options$precipitation, "off")) {
+                    optional <- setdiff(optional, "pr")
+                }
+                optional
+            },
+            resolve_variable_requirements = function(
+                canonical,
+                profile,
+                methods,
+                options
+            ) {
+                requirements <- stats::setNames(
+                    lapply(canonical, function(variable) list(variable)),
+                    canonical
+                )
+                if (identical(options$variables, "temperature")) {
+                    return(requirements)
+                }
+                if ("psl" %in% canonical) {
+                    requirements[["psl"]] <- list("psl", "ps")
+                }
+                if ("hurs" %in% canonical) {
+                    source <- options$humidity_source
+                    requirements[["hurs"]] <- if (identical(source, "huss")) {
+                        list("huss")
+                    } else if (identical(source, "hurs")) {
+                        list("hurs")
+                    } else {
+                        list("huss", "hurs")
+                    }
+                }
+                requirements
+            },
+            resolve_input_variables = function(
+                required_inputs,
+                optional,
+                methods,
+                options
+            ) {
+                if (identical(options$variables, "temperature")) {
+                    optional <- intersect(optional, c("tasmin", "tasmax"))
+                } else {
+                    if (identical(options$precipitation, "off")) {
+                        optional <- setdiff(optional, "pr")
+                    }
+                    if (identical(options$humidity_source, "huss")) {
+                        optional <- setdiff(optional, "hurs")
+                    } else if (identical(options$humidity_source, "hurs")) {
+                        optional <- setdiff(optional, "huss")
+                    }
+                }
+                unique(c(required_inputs, optional))
+            }
+        ),
+        keep.null = TRUE
+    )
+}
+# }}}
+
 # Build the unified internal backend descriptor table pairing each built-in
 # backend with its lazy EpwMorphBackend constructor, contract hooks, and
 # capability flags.
@@ -1028,9 +1237,7 @@ weather_method__backend_descriptors <- function() {
     }
     belcher <- weather_method__belcher_family(absolute = FALSE)
     belcher_absolute <- weather_method__belcher_family(absolute = TRUE)
-    daily_temp <- weather_method__standard_family(
-        daily__temperature_backend_options
-    )
+    daily_epwshiftr <- weather_method__daily_epwshiftr_family()
     bws_btws <- weather_method__standard_family(bws_btws__options)
     ek <- weather_method__standard_family(ek__daily_temperature_options)
     qm_morph <- weather_method__standard_family(
@@ -1088,14 +1295,14 @@ weather_method__backend_descriptors <- function() {
         ),
         daily_temperature = make_descriptor(
             "daily_temperature",
-            daily_temp,
+            daily_epwshiftr,
             function() {
                 EpwMorphBackend$new(
                     name = "daily_temperature",
-                    label = "Calendar-neutral constrained daily temperature projection",
+                    label = "Calendar-neutral daily weather morphing (POWER)",
                     methods = EPW_MORPH_DAILY_TEMPERATURE_METHODS,
                     method_choices = "constrained",
-                    rules = EPW_MORPH_DAILY_TEMPERATURE_RULES,
+                    rules = EPW_MORPH_DAILY_FULL_RULES,
                     requires_reference = TRUE,
                     pipeline = daily__temperature_pipeline()
                 )
@@ -1103,14 +1310,14 @@ weather_method__backend_descriptors <- function() {
         ),
         daily_temperature_btws = make_descriptor(
             "daily_temperature_btws",
-            daily_temp,
+            daily_epwshiftr,
             function() {
                 EpwMorphBackend$new(
                     name = "daily_temperature_btws",
-                    label = "Daily temperature signal with BTWS hourly projection",
+                    label = "Calendar-neutral daily weather morphing (BTWS)",
                     methods = EPW_MORPH_DAILY_TEMPERATURE_BTWS_METHODS,
                     method_choices = "btws",
-                    rules = EPW_MORPH_DAILY_TEMPERATURE_BTWS_RULES,
+                    rules = EPW_MORPH_DAILY_FULL_BTWS_RULES,
                     requires_reference = TRUE,
                     pipeline = daily__temperature_pipeline("btws")
                 )
@@ -1692,30 +1899,34 @@ weather_method__catalog <- function() {
                 build_spec = function() {
                     recipe__spec(
                         name = "epwshiftr_daily_power",
-                        label = "Daily power-constrained temperature projection",
+                        label = "Daily full-variable morphing (POWER)",
                         method = "daily_temperature_delta",
+                        method_version = 2L,
                         signal_component = "daily_temperature_delta",
                         backend = "daily_temperature",
                         implementation = "pipeline",
                         source = list(
                             type = "package_method",
                             citation = paste(
-                                "Sobie-Curry-style daily climatological signals with",
-                                "a monotone bounded power transfer"
+                                "Calendar-neutral daily climatological morphing with",
+                                "a monotone bounded power temperature transfer and full",
+                                "EPW thermodynamic and radiative closure"
                             ),
                             references = c(
                                 "https://doi.org/10.1016/j.dib.2025.111667",
                                 "https://github.com/ideas-lab-nus/epwshiftr/pull/141"
                             )
                         ),
-                        required_inputs = recipe__role_inputs("day", "tas"),
+                        required_inputs = recipe__daily_full_inputs(
+                            btws = FALSE
+                        ),
                         calendar_policy = "cf_annual_phase_365",
                         components = pipeline__records(
                             daily__temperature_pipeline()
                         ),
                         policy_profiles = c(harmonized = "default"),
                         physical_policies = c(
-                            harmonized = "preserve_specific_humidity"
+                            harmonized = "daily_harmonized"
                         ),
                         default_policy = "harmonized",
                         diagnostics = c(
@@ -1748,17 +1959,18 @@ weather_method__catalog <- function() {
                 build_spec = function() {
                     recipe__spec(
                         name = "epwshiftr_daily_btws",
-                        label = "Daily CMIP6 signal with BTWS projection",
+                        label = "Daily full-variable morphing (BTWS)",
                         method = "daily_temperature_delta",
+                        method_version = 2L,
                         signal_component = "daily_temperature_delta",
                         backend = "daily_temperature_btws",
                         implementation = "pipeline",
                         source = list(
                             type = "package_method",
                             citation = paste(
-                                "epwshiftr daily CMIP6 temperature targets combined with",
-                                "the hourly bounded temperature weighted stretch from",
-                                "Eames et al. (2024)"
+                                "Calendar-neutral daily CMIP6 full-variable morphing",
+                                "combined with the hourly bounded temperature weighted",
+                                "stretch from Eames et al. (2024)"
                             ),
                             references = c(
                                 "https://github.com/ideas-lab-nus/epwshiftr/pull/141",
@@ -1776,9 +1988,8 @@ weather_method__catalog <- function() {
                                 "targets to the published hourly reconstruction component."
                             )
                         ),
-                        required_inputs = recipe__role_inputs(
-                            "day",
-                            c("tas", "tasmin", "tasmax")
+                        required_inputs = recipe__daily_full_inputs(
+                            btws = TRUE
                         ),
                         calendar_policy = "cf_annual_phase_365",
                         components = pipeline__records(
@@ -1786,7 +1997,7 @@ weather_method__catalog <- function() {
                         ),
                         policy_profiles = c(harmonized = "default"),
                         physical_policies = c(
-                            harmonized = "preserve_specific_humidity"
+                            harmonized = "daily_harmonized"
                         ),
                         default_policy = "harmonized",
                         diagnostics = c(

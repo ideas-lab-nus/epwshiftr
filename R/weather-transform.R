@@ -1146,7 +1146,17 @@ transform__validate_execution_inputs <- function(
 #'   Climatology-based monthly and daily methods accept `climate_aggregate`
 #'   (from [climate_aggregate()]) to customize multi-year period summarization
 #'   (`"mean"`, `"median"`, `"quantile"`, `"trimmed_mean"`, `"weighted_mean"`,
-#'   or `"custom"`). Daily bias-adjustment methods (`"linear_scaling"`,
+#'   or `"custom"`). For `daily_transform("epwshiftr")`, `variables = c("all",
+#'   "temperature")` defaults to `"all"`, morphing temperature, humidity
+#'   (`humidity_source = c("auto", "huss", "hurs")`), atmospheric pressure
+#'   (`psl` or `ps`), sky longwave (`rlds`), solar radiation (`rsds` with
+#'   `diffuse_model = c("rbl_2010", "preserve_fraction")` and
+#'   `illuminance_model = c("perez_1990", "preserve")`), wind speed (`sfcWind`),
+#'   sky cover (`clt`), and liquid precipitation (`precipitation = c("required",
+#'   "off")`) with full ASHRAE thermodynamic and radiative closure; set
+#'   `variables = "temperature"` to morph only dry-bulb temperature while
+#'   preserving all other baseline EPW fields. Daily bias-adjustment methods
+#'   (`"linear_scaling"`,
 #'   `"delta_change"`, `"qm"`, `"qdm"`, `"sdm"`, `"cdf_t"`, `"edcdfm"`,
 #'   `"isimip3basd"`) accept `output = c("representative_year", "multi_year")`
 #'   to emit either a single representative year or one annual EPW per future

@@ -77,7 +77,17 @@ test_that("registered recipe policies, versions, and backend contracts enforce c
     expect_identical(morpher__recipe_required_frequency(enhanced), "mon")
 
     expect_identical(daily$backend, "daily_temperature")
-    expect_identical(epw_morph_variables("epwshiftr_daily_power"), "tas")
+    expect_identical(
+        epw_morph_variables("epwshiftr_daily_power"),
+        c("tas", "hurs", "psl", "rlds", "rsds", "sfcWind", "clt", "pr")
+    )
+    expect_identical(
+        epw_morph_variables(epw_morph_recipe(
+            "epwshiftr_daily_power",
+            options = list(variables = "temperature")
+        )),
+        "tas"
+    )
     expect_identical(morpher__recipe_required_frequency(daily), "day")
     expect_identical(
         morpher__recipe_required_frequency(hourly),
@@ -100,7 +110,7 @@ test_that("registered recipe policies, versions, and backend contracts enforce c
         "uses backend"
     )
     expect_error(
-        epw_morph_recipe("epwshiftr_daily_power", version = 2L),
+        epw_morph_recipe("epwshiftr_daily_power", version = 99L),
         "persisted version"
     )
 

@@ -380,7 +380,10 @@ btws_test__context <- function(
             period = "reference",
             experiment = "historical"
         ),
-        recipe = epw_morph_recipe("epwshiftr_daily_btws")
+        recipe = epw_morph_recipe(
+            "epwshiftr_daily_btws",
+            options = list(variables = "temperature")
+        )
     )
 }
 # }}}
@@ -390,6 +393,24 @@ test_that("daily BTWS backend requires all three temperature extrema variables",
     expect_true(backend$requires_reference)
     expect_equal(
         backend$required_variables(),
+        c(
+            "tas",
+            "tasmin",
+            "tasmax",
+            "hurs",
+            "psl",
+            "rlds",
+            "rsds",
+            "sfcWind",
+            "clt",
+            "pr"
+        )
+    )
+    expect_equal(
+        epw_morph_variables(epw_morph_recipe(
+            "epwshiftr_daily_btws",
+            options = list(variables = "temperature")
+        )),
         c("tas", "tasmin", "tasmax")
     )
     expect_error(

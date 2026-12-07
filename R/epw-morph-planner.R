@@ -943,7 +943,15 @@ morph_planner__preflight_extraction_coverage <- function(
     strict = TRUE,
     input_role = "model_future"
 ) {
-    required_variables <- morpher__preflight_variables(recipe, input_role)
+    required_variables <- morpher__resolve_preflight_variables(
+        recipe,
+        present_variables = if (nrow(coverage)) {
+            coverage$variable_id
+        } else {
+            character()
+        },
+        input_role = input_role
+    )
     severity <- if (isTRUE(strict)) "error" else "warning"
     if (!nrow(coverage)) {
         return(list(
@@ -1033,7 +1041,15 @@ morph_planner__preflight_extraction_calendar <- function(
     strict = TRUE,
     input_role = "model_future"
 ) {
-    required_variables <- morpher__preflight_variables(recipe, input_role)
+    required_variables <- morpher__resolve_preflight_variables(
+        recipe,
+        present_variables = if (nrow(climate)) {
+            climate$variable_id
+        } else {
+            character()
+        },
+        input_role = input_role
+    )
     severity <- if (isTRUE(strict)) "error" else "warning"
     periods <- data.table::as.data.table(data.table::copy(periods))
     data.table::set(periods, j = "year", value = as.integer(periods[["year"]]))
@@ -1069,9 +1085,17 @@ morph_planner__preflight_summary <- function(
     strict = TRUE,
     input_role = "model_future"
 ) {
-    required_variables <- morpher__preflight_variables(recipe, input_role)
-    severity <- if (isTRUE(strict)) "error" else "warning"
     climate <- data.table::as.data.table(climate)
+    required_variables <- morpher__resolve_preflight_variables(
+        recipe,
+        present_variables = if (nrow(climate)) {
+            climate$variable_id
+        } else {
+            character()
+        },
+        input_role = input_role
+    )
+    severity <- if (isTRUE(strict)) "error" else "warning"
     if (!nrow(climate)) {
         return(morpher__diagnostic(
             stage = "climate_summary",

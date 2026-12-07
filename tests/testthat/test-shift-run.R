@@ -80,7 +80,7 @@ test_that("shift_* stages run through extract, relaxed morph, and EPW output", {
         periods = periods,
         time = time_window
     )
-    transform <- daily_transform("epwshiftr")
+    transform <- daily_transform("epwshiftr", variables = "temperature")
     expect_warning(
         morphed <- shift_morph(
             climate,
