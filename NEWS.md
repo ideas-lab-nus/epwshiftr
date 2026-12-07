@@ -179,7 +179,8 @@
   `julian`), explicit climatology/interval-bound handling, bounded multi-site
   sparse reads, and automatic HTTPServer fallback recovery (including Range-GET
   verification for ambiguous HTTP `HEAD` responses and DRS-facet replica
-  discovery on ESGF 1.5 bridge nodes) (#101, #278, #307, #309, #317, #330).
+  discovery on ESGF 1.5 bridge nodes) (#101, #278, #307, #309, #317, #330,
+  #343).
 
 * Added a persistent store-bound downloader (`store$downloader()`, also
   structured for standalone reuse via `standalone-downloader.R`) with resumable
