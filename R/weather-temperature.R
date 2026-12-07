@@ -30,13 +30,20 @@ temperature__backend_options <- function(
         ) {
             cli::cli_abort("{label} `options` must be a named list.")
         }
-        unknown <- setdiff(names(options), names(defaults))
+        allowed_names <- unique(c(names(defaults), "climate_aggregate"))
+        unknown <- setdiff(names(options), allowed_names)
         if (length(unknown)) {
             cli::cli_abort(
                 "Unknown {unknown_label} option(s): {.val {unknown}}."
             )
         }
-        options <- utils::modifyList(defaults, options)
+        agg_raw <- options[["climate_aggregate"]]
+        options_core <- options[setdiff(names(options), "climate_aggregate")]
+        options <- utils::modifyList(defaults, options_core)
+        agg_val <- climate_agg__option_value(agg_raw)
+        if (!is.null(agg_val)) {
+            options$climate_aggregate <- agg_val
+        }
     }
 
     # A backend opts into the common circular-window contract by declaring the

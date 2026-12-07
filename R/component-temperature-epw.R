@@ -313,6 +313,7 @@ temperature__physics_payload <- function(data, physical) {
 
 # Close a temperature-only projection through the shared physical policy while
 # preserving the existing POWER and BTWS diagnostic columns and messages.
+# Handles both representative-year payloads and multi-year year-by-year lists.
 # temperature__physics_apply {{{
 temperature__physics_apply <- function(
     data,
@@ -320,6 +321,34 @@ temperature__physics_apply <- function(
     context,
     options
 ) {
+    if (isTRUE(data$multi_year)) {
+        closed_items <- lapply(data$items, function(item) {
+            physical <- epwphys__apply_temperature(
+                template = item$baseline$weather,
+                temperature = item$hourly[["temperature_projected"]],
+                policy = epwphys__policy("preserve_specific_humidity"),
+                adapter = "daily_temperature"
+            )
+            payload <- temperature__physics_payload(item, physical)
+            data.table::set(
+                payload$weather,
+                j = "year",
+                value = rep.int(
+                    as.integer(item$weather_year),
+                    nrow(payload$weather)
+                )
+            )
+            payload$weather_year <- as.integer(item$weather_year)
+            payload
+        })
+        return(list(
+            multi_year = TRUE,
+            years = data$years,
+            items = closed_items,
+            baseline = data$baseline,
+            method_parts = data$method_parts
+        ))
+    }
     physical <- epwphys__apply_temperature(
         template = data$baseline$weather,
         temperature = data$hourly[["temperature_projected"]],
@@ -331,7 +360,8 @@ temperature__physics_apply <- function(
 # }}}
 
 # Assemble the shared physics-closed payload into the existing backend result
-# contract while leaving persistent file writes to EpwMorpher.
+# contract (epw_morph_result for representative-year, WeatherSequenceResult for
+# multi_year) while leaving persistent file writes to EpwMorpher.
 # temperature__output_write {{{
 temperature__output_write <- function(
     data,
@@ -340,6 +370,47 @@ temperature__output_write <- function(
     options,
     stages
 ) {
+    if (isTRUE(data$multi_year)) {
+        members <- lapply(data$items, function(item) {
+            sequence__member(
+                data = item$weather,
+                weather_year = item$weather_year,
+                sequence_id = sprintf("year_%d", as.integer(item$weather_year)),
+                calendar = "epw_365_day",
+                provenance = list(
+                    weather_year = as.integer(item$weather_year),
+                    n_days = as.integer(nrow(item$factors))
+                )
+            )
+        })
+        diags <- morpher__bind_diagnostics(lapply(
+            data$items,
+            `[[`,
+            "diagnostics"
+        ))
+        parts <- list(
+            daily_targets = stats::setNames(
+                lapply(data$items, `[[`, "factors"),
+                as.character(data$years)
+            ),
+            runtime_diagnostics = diags
+        )
+        if (!is.null(data$method_parts)) {
+            parts <- c(parts, data$method_parts)
+        }
+        return(sequence__result(
+            context,
+            members,
+            output_type = "multi_year",
+            parts = parts,
+            diagnostics = diags,
+            provenance = list(
+                method = "daily_temperature_epw_result",
+                target_calendar = "epw_365_day",
+                weather_years = as.integer(data$years)
+            )
+        ))
+    }
     parts <- list(
         temperature = data$projected,
         daily_targets = data$factors
@@ -358,6 +429,32 @@ temperature__output_write <- function(
 }
 # }}}
 
+# Pipeline stage wrapper for daily_temperature_epw_result that tags the exact
+# output kind ("epw_morph_result" vs "weather_sequence_result") in
+# WeatherStageResult.
+# temperature__output_stage_write {{{
+temperature__output_stage_write <- function(
+    data,
+    inputs,
+    context,
+    options,
+    stages
+) {
+    res <- temperature__output_write(data, inputs, context, options, stages)
+    kind <- if (S7::S7_inherits(res, WeatherSequenceResult)) {
+        "weather_sequence_result"
+    } else {
+        "epw_morph_result"
+    }
+    WeatherStageResult(
+        stage = "output",
+        component = "daily_temperature_epw_result",
+        kind = kind,
+        value = res
+    )
+}
+# }}}
+
 # Apply the constrained 24-hour projection to the preserved EPW sequence and
 # retain hourly and daily closure values for the later physics stage.
 # temperature__constrained_hourly_reconstruct {{{
@@ -367,6 +464,24 @@ temperature__constrained_hourly_reconstruct <- function(
     context,
     options
 ) {
+    if (isTRUE(data$multi_year)) {
+        hourly_items <- lapply(data$items, function(item) {
+            res <- temperature__hourly_result(
+                item,
+                options,
+                daily__project_temperature
+            )
+            res$weather_year <- as.integer(item$weather_year)
+            res
+        })
+        return(list(
+            multi_year = TRUE,
+            years = data$years,
+            items = hourly_items,
+            baseline = data$baseline,
+            method_parts = data$method_parts
+        ))
+    }
     temperature__hourly_result(
         data,
         options,
@@ -434,10 +549,10 @@ temperature__component_specs <- function() {
             label = "Daily temperature EPW result",
             required_inputs = list(weather_template = template),
             input_kinds = "hourly_weather_closed",
-            output_kinds = "epw_morph_result",
+            output_kinds = c("epw_morph_result", "weather_sequence_result"),
             scopes = "multivariate",
             operations = list(
-                write = temperature__output_write
+                write = temperature__output_stage_write
             ),
             metadata = list(
                 target_calendar = "epw_365_day"

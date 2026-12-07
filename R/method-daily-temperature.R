@@ -94,12 +94,15 @@ daily__temperature_source <- function(data, name, by) {
     )
 
     # Filter target temperature variables before copying so unrelated variables
-    # are never duplicated in memory.
+    # are never duplicated in memory. Retain optional year/time columns when
+    # present so weighted or custom multi-year climate aggregators can inspect
+    # calendar years.
     keep_idx <- data[["variable_id"]] %iin% c("tas", "tasmax", "tasmin")
+    extra_cols <- intersect(c("cf_year", "year", "time"), names(data))
     source <- data.table::as.data.table(collapse::ss(
         data,
         keep_idx,
-        c(by, "variable_id", "annual_phase", "value"),
+        unique(c(by, "variable_id", "annual_phase", "value", extra_cols)),
         check = FALSE
     ))
     data.table::set(source, j = "annual_phase", value = annual_phase[keep_idx])
@@ -118,15 +121,22 @@ daily__temperature_climatology <- function(
     data,
     by,
     window_days,
-    target_year_days
+    target_year_days,
+    climate_aggregate = NULL
 ) {
-    daily__climatology(
+    agg_spec <- climate_agg__normalize(climate_aggregate)
+    out <- daily__climatology(
         data,
         value = "value",
         by = c(by, "variable_id"),
         window_days = window_days,
-        target_year_days = target_year_days
+        target_year_days = target_year_days,
+        climate_aggregate = agg_spec
     )
+    if (!climate_agg__is_default_mean(agg_spec)) {
+        attr(out, "climate_aggregate_id") <- agg_spec@id
+    }
+    out
 }
 # }}}
 
@@ -199,6 +209,30 @@ daily__temperature_wide <- function(climatology, by, source) {
             count_name <- sprintf("n_%s_%s", source, spec[["metric"]])
             data.table::set(out, j = value_name, value = NA_real_)
             data.table::set(out, j = count_name, value = NA_integer_)
+        }
+    }
+    agg_id <- attr(climatology, "climate_aggregate_id")
+    if (!is.null(agg_id)) {
+        mean_col <- sprintf("%s_mean", source)
+        min_col <- sprintf("%s_minimum", source)
+        max_col <- sprintf("%s_maximum", source)
+        repaired <- climate_agg__repair_temp_order(
+            out[[mean_col]],
+            out[[min_col]],
+            out[[max_col]]
+        )
+        if (repaired$n_repaired > 0L) {
+            cli::cli_warn(
+                sprintf(
+                    "Non-linear climate aggregation (%s) inverted tasmin <= tas <= tasmax on %d %s daily climatology day(s); clamped inverted extrema to tas.",
+                    agg_id,
+                    repaired$n_repaired,
+                    source
+                ),
+                class = "epwshiftr_climate_aggregate_temp_order_repaired"
+            )
+            data.table::set(out, j = min_col, value = repaired$tasmin)
+            data.table::set(out, j = max_col, value = repaired$tasmax)
         }
     }
     out[]

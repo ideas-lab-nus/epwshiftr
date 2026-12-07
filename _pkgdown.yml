@@ -66,6 +66,7 @@ reference:
       - shift_era5
       - shift_reference
       - epw_aggregate
+      - climate_aggregate
       - shift_control
       - shift_ui
 

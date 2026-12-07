@@ -112,13 +112,23 @@ daily__temperature_calendar_apply <- function(
         future,
         character(),
         data$options$window_days,
-        365L
+        365L,
+        climate_aggregate = climate_agg__for_role(
+            data$options$climate_aggregate,
+            role = "model_future",
+            available_years = climate_agg__resolve_years(future)
+        )
     )
     historical_climatology <- daily__temperature_climatology(
         historical,
         character(),
         data$options$window_days,
-        365L
+        365L,
+        climate_aggregate = climate_agg__for_role(
+            data$options$climate_aggregate,
+            role = "model_historical",
+            available_years = climate_agg__resolve_years(historical)
+        )
     )
     list(signal__group(
         inputs = list(

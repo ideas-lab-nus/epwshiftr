@@ -1644,28 +1644,81 @@ shift_spec__validate_transform_frequency <- function(transform, frequency) {
 }
 # }}}
 
-# Reject a single-year case before store or network work when the selected
-# recipe promises an explicitly addressable multi-year result.
+# Reject periods that contain fewer unique weather years than required by the
+# selected transformation (for example Sobie-Curry interannual variance or
+# multi-year sequence outputs) before any store or network work starts.
 # shift_spec__validate_transform_periods {{{
-shift_spec__validate_transform_periods <- function(transform, periods) {
+shift_spec__validate_transform_periods <- function(
+    transform,
+    periods,
+    reference = NULL
+) {
     if (!S7::S7_inherits(transform, WeatherTransformSpec)) {
         cli::cli_abort("`transform` must be a {.cls WeatherTransformSpec}.")
     }
     recipe <- transform__recipe(transform)
     specification <- morpher__recipe_spec(recipe)
-    if (
-        is.null(specification) ||
-            !identical(specification@output_type, "multi_year")
-    ) {
+    base_min_years <- if (!is.null(specification)) {
+        as.integer(specification@min_period_years)
+    } else {
+        as.integer(transform@min_period_years)
+    }
+    min_years <- if (!is.null(specification)) {
+        max(
+            base_min_years,
+            if (identical(specification@output_type, "multi_year")) 2L else 1L
+        )
+    } else {
+        base_min_years
+    }
+    if (is.na(min_years) || min_years <= 1L) {
         return(invisible(TRUE))
     }
-    counts <- table(as.character(periods[["period"]]))
-    incomplete <- names(counts)[counts < 2L]
+    p_dt <- data.table::as.data.table(periods)
+    counts <- p_dt[,
+        list(n = collapse::fnunique(as.integer(.SD[["year"]]))),
+        by = "period",
+        .SDcols = "year"
+    ]
+    incomplete <- as.character(counts[["period"]][counts[["n"]] < min_years])
     if (length(incomplete)) {
+        min_label <- if (min_years == 2L) "two" else as.character(min_years)
         cli::cli_abort(c(
-            "Weather transformation {.val {transform@method}} requires at least two weather years in every period.",
-            "x" = "Period(s) with fewer than two years: {.val {incomplete}}."
+            "Weather transformation {.val {transform@method}} requires at least {min_label} weather years in every period.",
+            "x" = "Period(s) with fewer than {min_years} year(s): {.val {incomplete}}.",
+            "i" = "Supply a multi-year period window such as `periods = list(mid = 2041:2060)`."
         ))
+    }
+    if (
+        !is.na(base_min_years) &&
+            base_min_years >= 2L &&
+            !is.null(reference) &&
+            S7::S7_inherits(reference, ShiftReferenceSpec) &&
+            !is.null(reference@periods)
+    ) {
+        ref_dt <- data.table::as.data.table(shift_spec__periods_from_input(
+            reference@periods
+        ))
+        ref_counts <- ref_dt[,
+            list(n = collapse::fnunique(as.integer(.SD[["year"]]))),
+            by = "period",
+            .SDcols = "year"
+        ]
+        ref_bad <- as.character(ref_counts[["period"]][
+            ref_counts[["n"]] < base_min_years
+        ])
+        if (length(ref_bad)) {
+            ref_label <- if (base_min_years == 2L) {
+                "two"
+            } else {
+                as.character(base_min_years)
+            }
+            cli::cli_abort(c(
+                "Weather transformation {.val {transform@method}} requires at least {ref_label} weather years in every historical reference period.",
+                "x" = "Reference period(s) with fewer than {base_min_years} year(s): {.val {ref_bad}}.",
+                "i" = "Supply a multi-year reference period such as `shift_reference(years = 1995:2014)`."
+            ))
+        }
     }
     invisible(TRUE)
 }
@@ -1705,7 +1758,11 @@ shift_spec__plan <- function(
     }
     shift_spec__validate_transform_frequency(transform, request@meta$frequency)
     periods <- shift_spec__periods_from_input(periods)
-    shift_spec__validate_transform_periods(transform, periods)
+    shift_spec__validate_transform_periods(
+        transform,
+        periods,
+        reference = reference
+    )
     store_path <- shift_path__store_path_value(store)
     if (shift_spec__is_epw_object(site@epw)) {
         # Object-backed inputs may originate from unsaved external state or a
@@ -1796,6 +1853,13 @@ shift_spec__plan <- function(
 #' @param control Workflow controls from [shift_control()]. Use
 #'   `shift_control(dry_run = TRUE)` or `shift_control(background = TRUE)` to
 #'   control execution mode.
+#' @param aggregate Optional multi-year EPW aggregation specification created by
+#'   [epw_aggregate()] (or a built-in method string such as `"tmy"`, `"tmy3"`,
+#'   `"xmy"`, or `"select_year"`). When supplied and foreground execution
+#'   completes, [shift_epw_aggregate()] synthesizes the generated annual EPW
+#'   files into `file.path(dir, "aggregated")` and attaches the manifest to the
+#'   returned `ShiftBatch` (inspectable via
+#'   `shift_outputs(batch, aggregated = TRUE)`).
 #' @export
 # shift_epw_future {{{
 shift_epw_future <- function(
@@ -1808,7 +1872,8 @@ shift_epw_future <- function(
     calibration = NULL,
     store = NULL,
     control = shift_control(),
-    ui = shift_ui()
+    ui = shift_ui(),
+    aggregate = NULL
 ) {
     checkmate::assert_string(dir, min.chars = 1L)
     if (!S7::S7_inherits(climate, ShiftCmip6Spec)) {
@@ -1822,6 +1887,16 @@ shift_epw_future <- function(
     if (!S7::S7_inherits(ui, ShiftUiOptions)) {
         cli::cli_abort("`ui` must be created by {.fn shift_ui}.")
     }
+    if (!is.null(aggregate)) {
+        if (is.character(aggregate) && length(aggregate) == 1L) {
+            aggregate <- epw_aggregate(aggregate)
+        }
+        if (!S7::S7_inherits(aggregate, EpwAggregateSpec)) {
+            cli::cli_abort(
+                "`aggregate` must be NULL, a built-in method name, or created by {.fn epw_aggregate}."
+            )
+        }
+    }
     dry_run <- control@dry_run
     background <- control@background
     if (isTRUE(dry_run) && isTRUE(background)) {
@@ -1829,7 +1904,30 @@ shift_epw_future <- function(
             "`dry_run = TRUE` cannot be combined with `background = TRUE`."
         )
     }
+    if (isTRUE(background) && !is.null(aggregate)) {
+        cli::cli_abort(c(
+            "`aggregate` cannot be executed inside detached `background = TRUE` mode.",
+            "i" = "Run in the foreground, or call {.fn shift_epw_aggregate} on the finished batch after {.fn shift_get}."
+        ))
+    }
     transforms <- shift_batch__transforms(transform = transform)
+    if (isTRUE(background)) {
+        has_custom_agg <- any(vapply(
+            transforms,
+            function(tr) {
+                raw_agg <- tr@options[["climate_aggregate"]]
+                !is.null(raw_agg) &&
+                    identical(climate_agg__normalize(raw_agg)@method, "custom")
+            },
+            logical(1L)
+        ))
+        if (isTRUE(has_custom_agg)) {
+            cli::cli_abort(c(
+                '`climate_aggregate("custom")` cannot be executed inside detached `background = TRUE` mode.',
+                "i" = "Custom aggregation closures are process-local. Run in the foreground or use a built-in `climate_aggregate()` method."
+            ))
+        }
+    }
     locations <- shift_batch__sites(sites)
     shift_batch__future_epw(
         sites = locations,
@@ -1843,7 +1941,8 @@ shift_epw_future <- function(
         ui = ui,
         store = store,
         dry_run = dry_run,
-        background = background
+        background = background,
+        aggregate = aggregate
     )
 }
 # }}}

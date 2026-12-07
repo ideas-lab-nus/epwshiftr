@@ -171,7 +171,16 @@ daily__phase_window <- function(
 # Estimate one group's climatology over the complete target phase grid. Inputs
 # are prevalidated by daily__climatology() to keep the 365-window loop lean.
 # daily__climatology_group {{{
-daily__climatology_group <- function(annual_phase, value, target_phase, spec) {
+daily__climatology_group <- function(
+    annual_phase,
+    value,
+    target_phase,
+    spec,
+    years = NULL,
+    climate_aggregate = NULL
+) {
+    agg_spec <- climate_agg__normalize(climate_aggregate)
+    use_default <- climate_agg__is_default_mean(agg_spec)
     target_count <- length(target_phase)
     sample_count <- integer(target_count)
     climatology <- rep.int(NA_real_, target_count)
@@ -181,7 +190,15 @@ daily__climatology_group <- function(annual_phase, value, target_phase, spec) {
         # A full-cycle window has the same estimate at every target phase.
         n_valid <- sum(valid_value)
         if (n_valid) {
-            climatology[] <- mean(value[valid_value])
+            climatology[] <- if (use_default) {
+                mean(value[valid_value])
+            } else {
+                climate_agg__apply_vector(
+                    value[valid_value],
+                    years = if (!is.null(years)) years[valid_value] else NULL,
+                    spec = agg_spec
+                )
+            }
         }
         sample_count[] <- n_valid
     } else {
@@ -195,7 +212,15 @@ daily__climatology_group <- function(annual_phase, value, target_phase, spec) {
             keep <- in_window & valid_value
             sample_count[[i]] <- sum(keep)
             if (sample_count[[i]]) {
-                climatology[[i]] <- mean(value[keep])
+                climatology[[i]] <- if (use_default) {
+                    mean(value[keep])
+                } else {
+                    climate_agg__apply_vector(
+                        value[keep],
+                        years = if (!is.null(years)) years[keep] else NULL,
+                        spec = agg_spec
+                    )
+                }
             }
         }
     }
@@ -210,18 +235,20 @@ daily__climatology_group <- function(annual_phase, value, target_phase, spec) {
 # }}}
 
 # Estimate a grouped circular daily climatology on a common target grid. The
-# returned n column counts only finite, non-missing values used in each mean.
+# returned n column counts only finite, non-missing values used in each estimate.
 # daily__climatology {{{
 daily__climatology <- function(
     data,
     value = "value",
     by = character(),
     window_days = 31L,
-    target_year_days = 365L
+    target_year_days = 365L,
+    climate_aggregate = NULL
 ) {
     checkmate::assert_data_frame(data)
     checkmate::assert_string(value, min.chars = 1L)
     checkmate::assert_character(by, any.missing = FALSE, unique = TRUE)
+    agg_spec <- climate_agg__normalize(climate_aggregate)
 
     if (!nrow(data)) {
         cli::cli_abort("{.arg data} must contain at least one observation.")
@@ -246,7 +273,8 @@ daily__climatology <- function(
             "target_day",
             "climatology",
             "n",
-            ".daily_value"
+            ".daily_value",
+            ".daily_year"
         )
     )
     if (length(reserved_by)) {
@@ -270,28 +298,38 @@ daily__climatology <- function(
 
     # Work on a private data.table so callers can safely reuse their source data.
     source <- data.table::as.data.table(data.table::copy(data))
+    years_vec <- climate_agg__resolve_years(source)
     working <- source[, c(by, "annual_phase"), with = FALSE]
     data.table::set(working, j = "annual_phase", value = annual_phase)
     data.table::set(working, j = ".daily_value", value = climate_value)
+    has_years <- !is.null(years_vec)
+    if (has_years) {
+        data.table::set(working, j = ".daily_year", value = years_vec)
+    }
 
     if (!length(by)) {
         return(daily__climatology_group(
             working[["annual_phase"]],
             working[[".daily_value"]],
             target_phase,
-            spec
+            spec,
+            years = if (has_years) working[[".daily_year"]] else NULL,
+            climate_aggregate = agg_spec
         ))
     }
 
+    sd_cols <- c("annual_phase", ".daily_value", if (has_years) ".daily_year")
     working[,
         daily__climatology_group(
             .SD[["annual_phase"]],
             .SD[[".daily_value"]],
             target_phase,
-            spec
+            spec,
+            years = if (has_years) .SD[[".daily_year"]] else NULL,
+            climate_aggregate = agg_spec
         ),
         by = by,
-        .SDcols = c("annual_phase", ".daily_value")
+        .SDcols = sd_cols
     ][]
 }
 # }}}

@@ -138,6 +138,7 @@ WeatherRecipeSpec <- S7::new_class(
         physical_policies = S7::new_property(S7::class_character),
         default_policy = S7::new_property(S7::class_character),
         output_type = S7::new_property(S7::class_character),
+        min_period_years = S7::new_property(S7::class_integer, default = 1L),
         stochastic = S7::new_property(S7::class_logical),
         diagnostics = S7::new_property(
             S7::class_character,
@@ -273,6 +274,13 @@ WeatherRecipeSpec <- S7::new_class(
         if (!self@output_type %in% WEATHER_RECIPE_OUTPUT_TYPES) {
             return("`output_type` contains an unknown weather output type.")
         }
+        if (
+            length(self@min_period_years) != 1L ||
+                is.na(self@min_period_years) ||
+                self@min_period_years < 1L
+        ) {
+            return("`min_period_years` must be a positive integer.")
+        }
         if (!checkmate::test_flag(self@stochastic)) {
             return("`stochastic` must be one non-missing logical value.")
         }
@@ -345,6 +353,7 @@ recipe__spec <- function(
     physical_policies,
     default_policy,
     output_type = "representative_year",
+    min_period_years = if (identical(output_type, "multi_year")) 2L else 1L,
     stochastic = FALSE,
     diagnostics = character(),
     provenance = character(),
@@ -355,6 +364,7 @@ recipe__spec <- function(
 ) {
     checkmate::assert_count(version, positive = TRUE)
     checkmate::assert_count(method_version, positive = TRUE)
+    checkmate::assert_count(min_period_years, positive = TRUE)
     checkmate::assert_list(source, names = "unique")
     source <- lapply(source, function(value) {
         checkmate::assert_character(value, any.missing = FALSE)
@@ -410,6 +420,7 @@ recipe__spec <- function(
         physical_policies = physical_policies,
         default_policy = default_policy,
         output_type = output_type,
+        min_period_years = as.integer(min_period_years),
         stochastic = stochastic,
         diagnostics = weather__descriptor_values(diagnostics, "diagnostics"),
         provenance = weather__descriptor_values(provenance, "provenance"),
@@ -573,7 +584,8 @@ weather_method__resolve_standard_public_options <- function(
     validator
 ) {
     checkmate::assert_list(options, names = "unique")
-    unknown <- setdiff(names(options), names(defaults))
+    allowed <- unique(c(names(defaults), "climate_aggregate"))
+    unknown <- setdiff(names(options), allowed)
     if (length(unknown)) {
         cli::cli_abort(
             "Unknown transformation option(s): {.val {unknown}}."
@@ -582,7 +594,16 @@ weather_method__resolve_standard_public_options <- function(
     if (!length(options)) {
         return(defaults)
     }
-    validator(utils::modifyList(defaults, options))
+    core_options <- options[setdiff(names(options), "climate_aggregate")]
+    merged <- if (length(core_options)) {
+        utils::modifyList(defaults, core_options)
+    } else {
+        defaults
+    }
+    if ("climate_aggregate" %in% names(options)) {
+        merged$climate_aggregate <- options[["climate_aggregate"]]
+    }
+    validator(merged)
 }
 # }}}
 
@@ -831,7 +852,11 @@ weather_method__daily_adjustment_family <- function() {
     family$resolve_public_options <- function(recipe_spec, profile, options) {
         checkmate::assert_list(options, names = "unique")
         adapter_defaults <- daily_adjustment__options(NULL)
-        adapter_names <- setdiff(names(adapter_defaults), "signal_overrides")
+        adapter_names <- unique(c(
+            setdiff(names(adapter_defaults), "signal_overrides"),
+            "output",
+            "climate_aggregate"
+        ))
         signal <- component__get("signal", recipe_spec@signal_component)
         setting_names <- names(signal@metadata$signal_profiles$tas$settings)
         nested <- "tas" %in% names(options)
@@ -861,6 +886,13 @@ weather_method__daily_adjustment_family <- function() {
         adapter$signal_overrides <- signal_settings
         daily_adjustment__options(adapter)
     }
+    family$resolve_recipe_spec <- function(spec, options) {
+        if (identical(options$output, "multi_year")) {
+            spec@output_type <- "multi_year"
+            spec@min_period_years <- max(2L, as.integer(spec@min_period_years))
+        }
+        spec
+    }
     family
 }
 # }}}
@@ -881,6 +913,19 @@ weather_method__hourly_kqdm_family <- function() {
             ),
             resolve_public_options = function(recipe_spec, profile, options) {
                 checkmate::assert_list(options, names = "unique")
+                if (
+                    "climate_aggregate" %in%
+                        names(options) &&
+                        !climate_agg__is_default_mean(
+                            options[["climate_aggregate"]]
+                        )
+                ) {
+                    cli::cli_abort(c(
+                        "Hourly `kernel_qdm` outputs multi-year weather sequences directly rather than collapsing climate signals.",
+                        "i" = "Omit `climate_aggregate`, and aggregate the resulting annual EPW outputs with {.fn epw_aggregate} and {.fn shift_epw_aggregate}."
+                    ))
+                }
+                options$climate_aggregate <- NULL
                 include_longwave <- options$include_longwave
                 options$include_longwave <- NULL
                 model_utc_offset_hours <- options$model_utc_offset_hours
@@ -1966,6 +2011,7 @@ weather_method__catalog <- function() {
                             harmonized = "specific_humidity_delta"
                         ),
                         default_policy = "paper_faithful",
+                        min_period_years = 2L,
                         diagnostics = c(
                             "daily_mean_dtr_closure",
                             "dew_point_mean_closure",
@@ -2055,6 +2101,7 @@ weather_method__catalog <- function() {
                         ),
                         default_policy = "harmonized",
                         output_type = "multi_year",
+                        min_period_years = 2L,
                         diagnostics = c(
                             "hourly_interpolation",
                             "calendar_completeness",

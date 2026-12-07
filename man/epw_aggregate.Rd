@@ -5,9 +5,17 @@
 \title{Configure a multi-year EPW aggregation method}
 \usage{
 epw_aggregate(
-  method = c("tmy", "tmy3"),
+  method = c("tmy", "tmy3", "xmy", "select_year", "custom"),
   weights = NULL,
   boundary_smoothing_hours = 6L,
+  metric = c("cooling_degree_hours", "heating_degree_hours", "mean_dry_bulb",
+    "peak_dry_bulb", "solar_radiation"),
+  direction = c("high", "low"),
+  scope = c("year", "month"),
+  quantile = 0.5,
+  base_temperature = 18,
+  fn = NULL,
+  id = NULL,
   ...
 )
 }
@@ -21,15 +29,55 @@ as the secondary tie-breaker among the top 3 candidates per month.
 \item \code{"tmy3"}: Sandia / Wilcox & Marion (2008) TMY3 selection using the
 standard 10-index Finkelstein-Schafer weighting and dry-bulb / GHI
 persistence screening among the top 5 candidates per month.
+\item \code{"xmy"}: Extreme Meteorological Year selection choosing the highest or
+lowest candidate year (\code{scope = "year"}) or stitching the 12 extreme
+months (\code{scope = "month"}) according to \code{metric} and \code{direction}.
+\item \code{"select_year"}: selects the complete real calendar year whose \code{metric}
+score is closest to \code{quantile}, preserving full-year event persistence
+and multivariate joint dependence.
+\item \code{"custom"}: calls a user-supplied function \code{fn(years_dt, meta)} paired
+with a mandatory explicit \code{id}. \code{fn} may return either a 12-row
+month-selection table (\code{month}, \code{year}) or a complete 8760-row hourly
+weather table, which is always checked and closed with ASHRAE
+thermodynamic bounds before writing.
 }}
 
 \item{weights}{Optional named non-negative numeric vector of daily index
-weights summing to a strictly positive value (automatically normalized to
-sum to 1). Leave \code{NULL} to use the standard method defaults.}
+weights for \code{"tmy"} / \code{"tmy3"} summing to a strictly positive value
+(automatically normalized to sum to 1). Leave \code{NULL} to use defaults.}
 
 \item{boundary_smoothing_hours}{Number of hours on each side of every month
 boundary (including December 31 to January 1) blended with a smooth cosine
-taper (\code{0L:24L}, default \code{6L}). Set to \code{0L} to disable boundary smoothing.}
+taper (\code{0L:24L}). Defaults to \code{0L} for intact-year methods (\code{"select_year"}
+and \code{"xmy"} with \code{scope = "year"}) so real-year continuity is left
+untouched, and \code{6L} for month-stitching methods (\code{"tmy"}, \code{"tmy3"},
+\code{"xmy"} with \code{scope = "month"}, and \code{"custom"}). Set to \code{0L} to disable
+boundary smoothing.}
+
+\item{metric}{Ranking metric for \code{"xmy"} and \code{"select_year"}: one of
+\code{"cooling_degree_hours"}, \code{"heating_degree_hours"}, \code{"mean_dry_bulb"},
+\code{"peak_dry_bulb"}, or \code{"solar_radiation"}.}
+
+\item{direction}{Direction for \code{"xmy"}: \code{"high"} (maximum) or \code{"low"}
+(minimum).}
+
+\item{scope}{Selection granularity for \code{"xmy"}: \code{"year"} (one intact extreme
+calendar year, default) or \code{"month"} (12 extreme calendar months stitched
+with boundary smoothing).}
+
+\item{quantile}{Target probability in \verb{[0, 1]} for \code{"select_year"} (default
+\code{0.5}, selecting the median year).}
+
+\item{base_temperature}{Base dry-bulb temperature in degrees Celsius used for
+\code{"cooling_degree_hours"} and \code{"heating_degree_hours"} (default \code{18}).}
+
+\item{fn}{User-supplied function for \code{method = "custom"}. Receives
+\verb{(years_dt, meta)} (or \code{(years_dt)}) where \code{years_dt} is a standardized
+8760-row-per-year \code{data.table} with a \code{source_year} column.}
+
+\item{id}{Explicit identifier string required for \code{method = "custom"} (and
+optional output stem override for built-in methods). Must match
+\verb{^[A-Za-z0-9][A-Za-z0-9._-]*$}.}
 
 \item{...}{Optional named method extension parameters stored in the
 specification.}
@@ -38,7 +86,7 @@ specification.}
 An \code{EpwAggregateSpec} specification object.
 }
 \description{
-Construct a validated specification for \code{\link[=shift_epw_aggregate]{shift_epw_aggregate()}} describing
-how multiple annual EPW files are synthesized into a single Typical
-Meteorological Year (TMY) EPW file.
+Construct a validated specification for \code{\link[=shift_epw_aggregate]{shift_epw_aggregate()}} and
+\code{\link[=shift_epw_future]{shift_epw_future()}} describing how multiple annual EPW files are synthesized
+into a single 8760-hour EPW file.
 }

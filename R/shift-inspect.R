@@ -2269,12 +2269,26 @@ shift_coverage <- function(x, refresh = TRUE) {
 }
 # }}}
 
+#' @param aggregated Logical; when `TRUE` and `x` is a `ShiftBatch` run with
+#'   `shift_epw_future(..., aggregate = ...)`, return the aggregated EPW
+#'   manifest produced by [shift_epw_aggregate()] instead of individual annual
+#'   outputs.
 #' @rdname shift_api
 #' @export
 # shift_outputs {{{
-shift_outputs <- function(x, store = NULL, refresh = TRUE) {
+shift_outputs <- function(x, store = NULL, refresh = TRUE, aggregated = FALSE) {
+    checkmate::assert_flag(aggregated)
     resolved_from_id <- is.character(x)
     x <- shift_inspect__resolve_target(x, store = store)
+    if (isTRUE(aggregated)) {
+        if (S7::S7_inherits(x, ShiftBatch)) {
+            agg <- x@meta$aggregated
+            if (is.data.frame(agg)) {
+                return(data.table::as.data.table(data.table::copy(agg)))
+            }
+        }
+        return(data.table::data.table())
+    }
     shift_inspect__batch_or_stage(
         x,
         function(stage) {

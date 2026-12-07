@@ -301,6 +301,11 @@ shift_batch__receipt_write <- function(x) {
         status = shift_batch__status(x, refresh = FALSE),
         climate = shift_persist__climate_spec_value(x@meta$climate),
         periods = data.table::copy(x@meta$periods),
+        aggregated = if (is.data.frame(x@meta$aggregated)) {
+            data.table::copy(x@meta$aggregated)
+        } else {
+            NULL
+        },
         updated_at = Sys.time()
     )
     temporary <- tempfile(
@@ -396,7 +401,7 @@ shift_batch_get <- function(batch_id, store = NULL) {
         cli::cli_abort("The batch receipt contains no children.")
     }
     manifest <- data.table::as.data.table(data.table::copy(receipt$manifest))
-    shift_batch__new(
+    batch <- shift_batch__new(
         batch_id = batch_id,
         batch_root = batch_root,
         children = children,
@@ -416,6 +421,12 @@ shift_batch_get <- function(batch_id, store = NULL) {
             logical(1L)
         ))
     )
+    if (is.data.frame(receipt$aggregated)) {
+        batch@meta$aggregated <- data.table::as.data.table(
+            data.table::copy(receipt$aggregated)
+        )
+    }
+    batch
 }
 # }}}
 
@@ -506,7 +517,7 @@ shift_batch__restore <- function(
         "child_key"
     )
     manifest <- data.table::as.data.table(data.table::copy(receipt$manifest))
-    shift_batch__new(
+    batch <- shift_batch__new(
         batch_id = receipt$batch_id,
         batch_root = batch_root,
         children = children,
@@ -523,6 +534,12 @@ shift_batch__restore <- function(
         output_dir = output_dir,
         dry_run = FALSE
     )
+    if (is.data.frame(receipt$aggregated)) {
+        batch@meta$aggregated <- data.table::as.data.table(
+            data.table::copy(receipt$aggregated)
+        )
+    }
+    batch
 }
 # }}}
 
@@ -1489,7 +1506,8 @@ shift_batch__future_epw <- function(
     store,
     dry_run,
     background,
-    catalog_reader = NULL
+    catalog_reader = NULL,
+    aggregate = NULL
 ) {
     call_started <- Sys.time()
     if (!S7::S7_inherits(climate, ShiftCmip6Spec)) {
@@ -1511,8 +1529,43 @@ shift_batch__future_epw <- function(
                 climate@frequency
             )
         }
-        shift_batch__references(transform, reference, calibration)
+        resolved_ref <- shift_batch__references(
+            transform,
+            reference,
+            calibration
+        )
+        shift_spec__validate_transform_periods(
+            transform,
+            periods,
+            reference = resolved_ref$reference
+        )
+        resolved_ref
     })
+    if (!is.null(aggregate)) {
+        p_counts <- data.table::as.data.table(periods)[,
+            list(n = collapse::fnunique(as.integer(.SD[["year"]]))),
+            by = "period",
+            .SDcols = "year"
+        ]
+        p_labels <- trimws(as.character(p_counts[["period"]]))
+        n_annual_periods <- sum(
+            grepl("^[0-9]{4}$", p_labels) & p_counts[["n"]] == 1L
+        )
+        has_multi_year_output <- any(vapply(
+            transforms,
+            function(tr) {
+                spec <- morpher__recipe_spec(transform__recipe(tr))
+                !is.null(spec) && identical(spec@output_type, "multi_year")
+            },
+            logical(1L)
+        ))
+        if (n_annual_periods < 2L && !isTRUE(has_multi_year_output)) {
+            cli::cli_abort(c(
+                "`aggregate` requires at least 2 annual EPW outputs per site/scenario group.",
+                "i" = "Either pass annual periods (for example `periods = 2041:2060`) or use a multi-year transform (such as `daily_transform(..., output = \"multi_year\")` or `hourly_transform(\"kernel_qdm\")`)."
+            ))
+        }
+    }
     reference_intent <- lapply(references, function(value) {
         list(
             model_historical = shift_persist__reference_spec_value(
@@ -1577,6 +1630,25 @@ shift_batch__future_epw <- function(
                     call_started,
                     units = "secs"
                 ))
+                if (
+                    !is.null(aggregate) &&
+                        !isTRUE(background) &&
+                        identical(
+                            shift_status(restored, refresh = FALSE),
+                            "completed"
+                        )
+                ) {
+                    restored@meta$aggregate_spec <- aggregate
+                    restored@meta$aggregated <- shift_epw_aggregate(
+                        restored,
+                        method = aggregate,
+                        dir = file.path(output_root, "aggregated"),
+                        overwrite = isTRUE(control@refresh),
+                        resume = !isTRUE(control@refresh),
+                        ui = ui
+                    )
+                    shift_batch__receipt_write(restored)
+                }
                 shift_batch_ui__report(restored, ui)
                 return(restored)
             }
@@ -1766,11 +1838,28 @@ shift_batch__future_epw <- function(
         output_dir = output_root,
         dry_run = dry_run
     )
+    batch@meta$aggregate_spec <- aggregate
     shift_batch__receipt_write(batch)
     if (isTRUE(dry_run)) {
         return(batch)
     }
-    shift_batch__run(batch, background = background, ui = ui)
+    batch <- shift_batch__run(batch, background = background, ui = ui)
+    if (
+        !is.null(aggregate) &&
+            !isTRUE(background) &&
+            identical(shift_status(batch, refresh = FALSE), "completed")
+    ) {
+        batch@meta$aggregated <- shift_epw_aggregate(
+            batch,
+            method = aggregate,
+            dir = file.path(output_root, "aggregated"),
+            overwrite = isTRUE(control@refresh),
+            resume = !isTRUE(control@refresh),
+            ui = ui
+        )
+        shift_batch__receipt_write(batch)
+    }
+    batch
 }
 # }}}
 

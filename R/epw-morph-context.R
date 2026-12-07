@@ -867,7 +867,8 @@ morpher__monthly_climate <- function(
     data,
     years = NULL,
     labels = NULL,
-    warning = FALSE
+    warning = FALSE,
+    climate_aggregate = NULL
 ) {
     data <- data.table::as.data.table(data.table::copy(data))
     if (!nrow(data)) {
@@ -949,7 +950,10 @@ morpher__monthly_climate <- function(
         }
     }
     if (!nrow(data)) {
-        return(morpher__aggregate_monthly_identity(data))
+        return(morpher__aggregate_monthly_identity(
+            data,
+            climate_aggregate = climate_aggregate
+        ))
     }
 
     if (isTRUE(warning)) {
@@ -1010,7 +1014,10 @@ morpher__monthly_climate <- function(
         }
     }
 
-    morpher__aggregate_monthly_identity(data)
+    morpher__aggregate_monthly_identity(
+        data,
+        climate_aggregate = climate_aggregate
+    )
 }
 # }}}
 
@@ -1020,7 +1027,8 @@ morpher__monthly_climate <- function(
 morpher__aggregate_monthly_identity <- function(
     data,
     interval = data$interval,
-    return_groups = FALSE
+    return_groups = FALSE,
+    climate_aggregate = NULL
 ) {
     cols <- c(
         "activity_drs",
@@ -1083,12 +1091,33 @@ morpher__aggregate_monthly_identity <- function(
         return.groups = TRUE,
         return.order = FALSE
     )
-    agg <- collapse::fmean(
-        collapse::get_vars(agg_dt, c("lon", "lat", "value")),
-        g_out,
-        na.rm = TRUE,
-        use.g.names = FALSE
-    )
+    agg_spec <- climate_agg__normalize(climate_aggregate)
+    yrs <- climate_agg__resolve_years(data)
+    if (climate_agg__is_default_mean(agg_spec)) {
+        agg <- collapse::fmean(
+            collapse::get_vars(agg_dt, c("lon", "lat", "value")),
+            g_out,
+            na.rm = TRUE,
+            use.g.names = FALSE
+        )
+    } else {
+        coords <- collapse::fmean(
+            collapse::get_vars(agg_dt, c("lon", "lat")),
+            g_out,
+            na.rm = TRUE,
+            use.g.names = FALSE
+        )
+        agg <- list(
+            lon = coords$lon,
+            lat = coords$lat,
+            value = climate_agg__apply_grouped(
+                agg_dt$value,
+                g = g_out,
+                years = yrs,
+                spec = agg_spec
+            )
+        )
+    }
     out <- collapse::add_vars(g_out$groups, agg) |>
         data.table::copy() |>
         data.table::setDT()
@@ -1097,7 +1126,7 @@ morpher__aggregate_monthly_identity <- function(
         return(list(
             data = out,
             grp = g_out,
-            years = as.integer(data$year)
+            years = yrs
         ))
     }
     out[]

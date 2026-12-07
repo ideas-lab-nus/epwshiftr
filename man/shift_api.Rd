@@ -129,7 +129,7 @@ shift_data(
   refresh = TRUE
 )
 
-shift_outputs(x, store = NULL, refresh = TRUE)
+shift_outputs(x, store = NULL, refresh = TRUE, aggregated = FALSE)
 
 shift_status(x, store = NULL, refresh = TRUE)
 
@@ -210,7 +210,8 @@ shift_epw_future(
   calibration = NULL,
   store = NULL,
   control = shift_control(),
-  ui = shift_ui()
+  ui = shift_ui(),
+  aggregate = NULL
 )
 
 shift_reference(
@@ -403,6 +404,11 @@ stages.}
 
 \item{columns}{Optional data columns to keep.}
 
+\item{aggregated}{Logical; when \code{TRUE} and \code{x} is a \code{ShiftBatch} run with
+\code{shift_epw_future(..., aggregate = ...)}, return the aggregated EPW
+manifest produced by \code{\link[=shift_epw_aggregate]{shift_epw_aggregate()}} instead of individual annual
+outputs.}
+
 \item{follow}{Whether to continue watching until the run reaches a terminal
 status.}
 
@@ -497,6 +503,14 @@ combined with \code{background = TRUE}.}
 \item{control}{Workflow controls from \code{\link[=shift_control]{shift_control()}}. Use
 \code{shift_control(dry_run = TRUE)} or \code{shift_control(background = TRUE)} to
 control execution mode.}
+
+\item{aggregate}{Optional multi-year EPW aggregation specification created by
+\code{\link[=epw_aggregate]{epw_aggregate()}} (or a built-in method string such as \code{"tmy"}, \code{"tmy3"},
+\code{"xmy"}, or \code{"select_year"}). When supplied and foreground execution
+completes, \code{\link[=shift_epw_aggregate]{shift_epw_aggregate()}} synthesizes the generated annual EPW
+files into \code{file.path(dir, "aggregated")} and attaches the manifest to the
+returned \code{ShiftBatch} (inspectable via
+\code{shift_outputs(batch, aggregated = TRUE)}).}
 
 \item{period}{Reference period name used when constructing periods from
 \code{years}.}

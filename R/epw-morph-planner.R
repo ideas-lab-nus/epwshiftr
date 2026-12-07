@@ -394,7 +394,8 @@ morph_planner__assign_periods <- function(climate, periods) {
 
 # Aggregate extracted climate records into pooled monthly mean/min/max rows.
 # morph_planner__stat_rows {{{
-morph_planner__stat_rows <- function(dt) {
+morph_planner__stat_rows <- function(dt, climate_aggregate = NULL) {
+    agg_spec <- climate_agg__normalize(climate_aggregate)
     group_columns <- c(
         "site_id",
         "source_id",
@@ -418,17 +419,130 @@ morph_planner__stat_rows <- function(dt) {
         as.numeric(dt[["value"]]),
         value = NA_real_
     )
+    years_vec <- climate_agg__resolve_years(dt)
     wide <- data.table::as.data.table(data.table::copy(grp[["groups"]]))
     data.table::set(
         wide,
         j = "mean",
-        value = collapse::fmean(
+        value = climate_agg__apply_grouped(
             val_clean,
             g = grp,
-            na.rm = TRUE,
-            use.g.names = FALSE
+            years = years_vec,
+            spec = agg_spec
         )
     )
+    # Guard marginal temperature ordering (tasmin <= tas <= tasmax) when using
+    # non-linear multi-year aggregators so inverted extremes never propagate.
+    if (!climate_agg__is_default_mean(agg_spec)) {
+        temp_idx <- which(
+            wide[["variable_id"]] %in% c("tas", "tasmin", "tasmax")
+        )
+        if (length(temp_idx)) {
+            temp_keys <- setdiff(group_columns, "variable_id")
+            sub <- wide[temp_idx]
+            piv <- collapse::pivot(
+                sub,
+                ids = temp_keys,
+                values = "mean",
+                names = "variable_id",
+                how = "wider",
+                FUN = "first",
+                sort = FALSE
+            )
+            if (
+                "tas" %in%
+                    names(piv) &&
+                    ("tasmin" %in% names(piv) || "tasmax" %in% names(piv))
+            ) {
+                tas_v <- piv[["tas"]]
+                min_v <- if ("tasmin" %in% names(piv)) {
+                    piv[["tasmin"]]
+                } else {
+                    rep.int(NA_real_, nrow(piv))
+                }
+                max_v <- if ("tasmax" %in% names(piv)) {
+                    piv[["tasmax"]]
+                } else {
+                    rep.int(NA_real_, nrow(piv))
+                }
+                repaired <- climate_agg__repair_temp_order(tas_v, min_v, max_v)
+                if (repaired$n_repaired > 0L) {
+                    cli::cli_warn(
+                        sprintf(
+                            "Non-linear climate aggregation (%s) inverted tasmin <= tas <= tasmax in %d monthly group(s); clamped inverted extrema to tas.",
+                            agg_spec@id,
+                            repaired$n_repaired
+                        ),
+                        class = "epwshiftr_climate_aggregate_temp_order_repaired"
+                    )
+                    if ("tasmin" %in% names(piv)) {
+                        data.table::set(
+                            piv,
+                            j = "tasmin",
+                            value = repaired$tasmin
+                        )
+                    }
+                    if ("tasmax" %in% names(piv)) {
+                        data.table::set(
+                            piv,
+                            j = "tasmax",
+                            value = repaired$tasmax
+                        )
+                    }
+                    key_str <- function(df) {
+                        do.call(
+                            paste,
+                            c(
+                                lapply(temp_keys, function(k) df[[k]]),
+                                sep = "\r"
+                            )
+                        )
+                    }
+                    piv_keys <- key_str(piv)
+                    if ("tasmin" %in% names(piv)) {
+                        min_rows <- collapse::whichv(
+                            wide[["variable_id"]],
+                            "tasmin"
+                        )
+                        m_idx <- collapse::fmatch(
+                            key_str(wide[min_rows]),
+                            piv_keys,
+                            overid = 2L
+                        )
+                        ok <- collapse::whichNA(m_idx, invert = TRUE)
+                        if (length(ok)) {
+                            data.table::set(
+                                wide,
+                                i = min_rows[ok],
+                                j = "mean",
+                                value = piv[["tasmin"]][m_idx[ok]]
+                            )
+                        }
+                    }
+                    if ("tasmax" %in% names(piv)) {
+                        max_rows <- collapse::whichv(
+                            wide[["variable_id"]],
+                            "tasmax"
+                        )
+                        m_idx <- collapse::fmatch(
+                            key_str(wide[max_rows]),
+                            piv_keys,
+                            overid = 2L
+                        )
+                        ok <- collapse::whichNA(m_idx, invert = TRUE)
+                        if (length(ok)) {
+                            data.table::set(
+                                wide,
+                                i = max_rows[ok],
+                                j = "mean",
+                                value = piv[["tasmax"]][m_idx[ok]]
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
     data.table::set(
         wide,
         j = "min",

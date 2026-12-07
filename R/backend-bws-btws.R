@@ -96,7 +96,13 @@ bws_btws__monthly_climate <- function(data, name) {
 # used by the BWS/BTWS change factors. Native CF fields take precedence over
 # surrogate timestamps when resolving the calendar month.
 # bws_btws__monthly_climatology {{{
-bws_btws__monthly_climatology <- function(data, name) {
+bws_btws__monthly_climatology <- function(
+    data,
+    name,
+    climate_aggregate = NULL
+) {
+    agg_spec <- climate_agg__normalize(climate_aggregate)
+    use_default <- climate_agg__is_default_mean(agg_spec)
     checkmate::assert_data_frame(data)
     checkmate::assert_string(name, min.chars = 1L)
     required <- c("variable_id", "value")
@@ -145,12 +151,30 @@ bws_btws__monthly_climatology <- function(data, name) {
 
     # Monthly tasmin and tasmax retain the CMIP definitions of monthly averages
     # of daily extrema; pooling years forms the selected-period climatology.
+    years_vec <- climate_agg__resolve_years(source)
+    has_year <- !is.null(years_vec)
+    if (has_year) {
+        data.table::set(source, j = ".agg_year", value = years_vec)
+    }
+    sd_cols <- c("value", if (has_year) ".agg_year")
     monthly <- source[,
         {
             finite <- is.finite(.SD[["value"]])
             list(
                 climatology = if (any(finite)) {
-                    mean(as.numeric(.SD[["value"]][finite]))
+                    if (use_default) {
+                        mean(as.numeric(.SD[["value"]][finite]))
+                    } else {
+                        climate_agg__apply_vector(
+                            .SD[["value"]][finite],
+                            years = if (has_year) {
+                                as.integer(.SD[[".agg_year"]][finite])
+                            } else {
+                                NULL
+                            },
+                            spec = agg_spec
+                        )
+                    }
                 } else {
                     NA_real_
                 },
@@ -158,8 +182,61 @@ bws_btws__monthly_climatology <- function(data, name) {
             )
         },
         by = c("variable_id", "month"),
-        .SDcols = "value"
+        .SDcols = sd_cols
     ]
+    if (!use_default) {
+        piv <- collapse::pivot(
+            monthly[monthly[["variable_id"]] %in% c("tas", "tasmin", "tasmax")],
+            ids = "month",
+            values = "climatology",
+            names = "variable_id",
+            how = "wider",
+            FUN = "first",
+            sort = FALSE
+        )
+        if (all(c("tas", "tasmin", "tasmax") %in% names(piv))) {
+            repaired <- climate_agg__repair_temp_order(
+                piv[["tas"]],
+                piv[["tasmin"]],
+                piv[["tasmax"]]
+            )
+            if (repaired$n_repaired > 0L) {
+                cli::cli_warn(
+                    sprintf(
+                        "Non-linear climate aggregation (%s) inverted tasmin <= tas <= tasmax in %d %s monthly climatology month(s); clamped inverted extrema to tas.",
+                        agg_spec@id,
+                        repaired$n_repaired,
+                        name
+                    ),
+                    class = "epwshiftr_climate_aggregate_temp_order_repaired"
+                )
+                min_rows <- collapse::whichv(monthly[["variable_id"]], "tasmin")
+                m_idx <- collapse::fmatch(
+                    monthly[["month"]][min_rows],
+                    piv[["month"]],
+                    overid = 2L
+                )
+                data.table::set(
+                    monthly,
+                    i = min_rows,
+                    j = "climatology",
+                    value = repaired$tasmin[m_idx]
+                )
+                max_rows <- collapse::whichv(monthly[["variable_id"]], "tasmax")
+                m_idx <- collapse::fmatch(
+                    monthly[["month"]][max_rows],
+                    piv[["month"]],
+                    overid = 2L
+                )
+                data.table::set(
+                    monthly,
+                    i = max_rows,
+                    j = "climatology",
+                    value = repaired$tasmax[m_idx]
+                )
+            }
+        }
+    }
     expected <- data.table::CJ(
         variable_id = variables,
         month = seq_len(12L),
@@ -710,19 +787,31 @@ bws_btws__run <- function(context, backend = NULL) {
     baseline <- temperature__epw_template(
         weather__get_input(inputs, "weather_template")@source
     )
-    future <- bws_btws__monthly_climatology(
-        bws_btws__monthly_climate(
-            weather__get_input(inputs, "model_future")@source,
-            "future climate"
-        ),
+    future_src <- bws_btws__monthly_climate(
+        weather__get_input(inputs, "model_future")@source,
         "future climate"
     )
-    historical <- bws_btws__monthly_climatology(
-        bws_btws__monthly_climate(
-            weather__get_input(inputs, "model_historical")@source,
-            "historical climate"
-        ),
+    future <- bws_btws__monthly_climatology(
+        future_src,
+        "future climate",
+        climate_aggregate = climate_agg__for_role(
+            options$climate_aggregate,
+            role = "model_future",
+            available_years = climate_agg__resolve_years(future_src)
+        )
+    )
+    historical_src <- bws_btws__monthly_climate(
+        weather__get_input(inputs, "model_historical")@source,
         "historical climate"
+    )
+    historical <- bws_btws__monthly_climatology(
+        historical_src,
+        "historical climate",
+        climate_aggregate = climate_agg__for_role(
+            options$climate_aggregate,
+            role = "model_historical",
+            available_years = climate_agg__resolve_years(historical_src)
+        )
     )
     monthly <- bws_btws__monthly_changes(future, historical)
     signal_data <- list(

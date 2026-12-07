@@ -9,13 +9,14 @@
   `S7 (>= 1.0.0)`, and `collapse`. The public API is organized into pure
   `snake_case` function families (`shift_*()`, `esg_*()`,
   `weather_transforms()` / `monthly_transform()` / `daily_transform()` /
-  `hourly_transform()`, `epw_aggregate()`, and `epwshiftr_cli*()`), with no
+  `hourly_transform()`, `climate_aggregate()`, `epw_aggregate()`, and
+  `epwshiftr_cli*()`), with no
   exported R6 or S7 class constructors; low-level store operations
   (`read_subset()`, `subset_status()`, `import_subsets()`, `resume_subset()`,
   `downloader()`) are methods on stores returned by `esg_store()`. Users who
   require `v0.1.4` behavior can install `v0.1.4` or use the `legacy` branch on
   GitHub. See the legacy migration vignette for a step-by-step mapping (#103,
-  #107, #110, #334, #338).
+  #107, #110, #334, #338, #341).
 
 * Removed the `eplusr`, `psychrolib`, `units`, `fst`, `future.apply`,
   `progressr`, `pingr`, `PCICt`, and `rappdirs` runtime dependencies. EPW files
@@ -49,8 +50,11 @@
   Identical workflow calls automatically detect and reuse persisted selections,
   extractions, stored 2x2 `subset_blocks` neighborhoods (including
   coordinate-matched reuse across renamed sites), and EPW outputs unless
-  `shift_control(refresh = TRUE)` is requested (#254, #271, #273, #338, #339,
-  #340).
+  `shift_control(refresh = TRUE)` is requested. Passing `aggregate =
+  epw_aggregate(...)` chains multi-year EPW synthesis automatically after
+  foreground completion and exposes the persisted aggregated manifest via
+  `shift_outputs(batch, aggregated = TRUE)` (#254, #271, #273, #338, #339,
+  #340, #341).
 
 * Added composable standalone stages—`shift_request()`, `shift_collect()`,
   `shift_download()`, `shift_extract()`, `shift_morph()`, and `shift_write()`—
@@ -98,16 +102,21 @@
   requests, and durable resumable downloads (#283, #319, #334, #335, #339).
 
 * Added `epw_aggregate()` and `shift_epw_aggregate()` to synthesize 8760-hour
-  Typical Meteorological Year (TMY) EPW files from multi-year annual EPWs using
-  ISO 15927-4 (`"tmy"`) or Sandia / Wilcox & Marion 2008 (`"tmy3"`)
-  Finkelstein-Schafer ranking, smooth cosine month-boundary blending, ASHRAE
-  physical closure, recalculated EPW headers, and content-addressed receipt
-  caching (#339).
+  EPW files from multi-year annual EPWs using ISO 15927-4 (`"tmy"`), Sandia /
+  Wilcox & Marion 2008 (`"tmy3"`), Extreme Meteorological Year (`"xmy"`, across
+  whole years or stitched months for cooling/heating degree-hours, mean/peak
+  dry-bulb, or solar radiation), quantile-based intact real-year selection
+  (`"select_year"`), or user-supplied functions (`"custom"` with explicit `id`,
+  supporting 12-row month selection or 8760-row hourly weather), with smooth
+  cosine month-boundary blending (disabled by default for intact-year methods),
+  mandatory ASHRAE physical closure, recalculated EPW headers, and
+  content-addressed receipt caching (#339, #341).
 
 ### Weather generation methods & physical closure
 
-* Added a typed, inspectable transform catalog (`weather_transforms()`) with
-  scale-specific constructors (#145, #246, #250):
+* Added a typed, inspectable transform catalog (`weather_transforms()`,
+  including `min_period_years` preflight metadata enforced before remote
+  discovery) with scale-specific constructors (#145, #246, #250, #341):
   - `monthly_transform()`: production `"epwshiftr"` (enhanced monthly morphing
     with guarded combined temperature morphing, cyclic month-boundary
     smoothing, specific-humidity state path, integrated solar/RBL/Perez
@@ -119,11 +128,22 @@
     reconstruction), `"sobie_curry"`, `"ek"`, `"qm_morphing"` (Arima et al.),
     and eight native R daily bias-adjustment methods (`"linear_scaling"`,
     `"delta_change"`, `"qm"`, `"qdm"`, `"sdm"`, `"cdf_t"`, `"edcdfm"`, and
-    `"isimip3basd"`) (#137–#177).
+    `"isimip3basd"`) supporting both representative-year (`output =
+    "representative_year"`) and year-by-year multi-year (`output =
+    "multi_year"`, preserving day-to-day sequence and event persistence across
+    360-, 365-, and 366-day CF calendars) EPW generation (#137–#177, #341).
   - `hourly_transform()`: experimental `"kernel_qdm"` supporting three- and
     six-hourly point-state, solar-radiation, and longwave temporal
     interpolation, optional daily `tasmin`/`tasmax` anchors, native CF-calendar
     mapping, and year-addressable multi-year EPW outputs (#181–#199, #238–#244).
+
+* Added `climate_aggregate()` to configure signal-level multi-year climatology
+  aggregation across monthly and daily transforms using `"mean"` (default,
+  bit-for-bit parity), `"median"`, `"quantile"`, `"trimmed_mean"`,
+  `"weighted_mean"` (`"linear_trend"` or explicit named year weights), or
+  `"custom"` (with mandatory explicit `id` and function-hash cache isolation),
+  including automatic `tasmin <= tas <= tasmax` ordering repair with diagnostic
+  warnings (#341).
 
 * Added a shared EPW physical-closure layer and calculation-only missing-code
   view across all built-in methods so missing, out-of-range, and special EPW
