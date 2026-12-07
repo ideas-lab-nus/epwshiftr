@@ -85,7 +85,13 @@ ek__interpolate_calendar_year <- function(annual_phase, value, target_phase) {
 # Reproduce Ek's day-of-year baseline construction while adapting each native
 # CF calendar year to the common 365-day coordinate before averaging years.
 # ek__daily_temperature_climatology {{{
-ek__daily_temperature_climatology <- function(data, name) {
+ek__daily_temperature_climatology <- function(
+    data,
+    name,
+    climate_aggregate = NULL
+) {
+    agg_spec <- climate_agg__normalize(climate_aggregate)
+    use_default <- climate_agg__is_default_mean(agg_spec)
     checkmate::assert_data_frame(data)
     checkmate::assert_string(name, min.chars = 1L)
     required <- c("variable_id", "annual_phase", "value")
@@ -145,12 +151,80 @@ ek__daily_temperature_climatology <- function(data, name) {
     # years rather than silently rejecting shorter controlled test periods.
     climatology <- yearly[,
         list(
-            climatology = mean(.SD[["value"]]),
+            climatology = if (use_default) {
+                mean(.SD[["value"]])
+            } else {
+                climate_agg__apply_vector(
+                    .SD[["value"]],
+                    years = .SD[["year"]],
+                    spec = agg_spec
+                )
+            },
             n_years = .N
         ),
         by = c("variable_id", "target_day", "annual_phase"),
-        .SDcols = "value"
+        .SDcols = c("value", "year")
     ]
+    if (!use_default) {
+        piv <- collapse::pivot(
+            climatology,
+            ids = "target_day",
+            values = "climatology",
+            names = "variable_id",
+            how = "wider",
+            FUN = "first",
+            sort = FALSE
+        )
+        if (all(c("tasmin", "tasmax") %in% names(piv))) {
+            mid <- (piv[["tasmin"]] + piv[["tasmax"]]) / 2
+            repaired <- climate_agg__repair_temp_order(
+                mid,
+                piv[["tasmin"]],
+                piv[["tasmax"]]
+            )
+            if (repaired$n_repaired > 0L) {
+                cli::cli_warn(
+                    sprintf(
+                        "Non-linear climate aggregation (%s) inverted tasmin <= tasmax on %d %s Ek daily climatology day(s); clamped inverted extrema to midpoint.",
+                        agg_spec@id,
+                        repaired$n_repaired,
+                        name
+                    ),
+                    class = "epwshiftr_climate_aggregate_temp_order_repaired"
+                )
+                min_rows <- collapse::whichv(
+                    climatology[["variable_id"]],
+                    "tasmin"
+                )
+                idx <- collapse::fmatch(
+                    climatology[["target_day"]][min_rows],
+                    piv[["target_day"]],
+                    overid = 2L
+                )
+                data.table::set(
+                    climatology,
+                    i = min_rows,
+                    j = "climatology",
+                    value = repaired$tasmin[idx]
+                )
+                max_rows <- collapse::whichv(
+                    climatology[["variable_id"]],
+                    "tasmax"
+                )
+                idx <- collapse::fmatch(
+                    climatology[["target_day"]][max_rows],
+                    piv[["target_day"]],
+                    overid = 2L
+                )
+                data.table::set(
+                    climatology,
+                    i = max_rows,
+                    j = "climatology",
+                    value = repaired$tasmax[idx]
+                )
+            }
+        }
+    }
     data.table::setorderv(
         climatology,
         c("variable_id", "target_day")
@@ -519,11 +593,21 @@ ek__run <- function(context, backend = NULL) {
     prepared <- temperature__preprocess_inputs(context$inputs, options)
     future_climatology <- ek__daily_temperature_climatology(
         prepared$future,
-        "future climate"
+        "future climate",
+        climate_aggregate = climate_agg__for_role(
+            options$climate_aggregate,
+            role = "model_future",
+            available_years = climate_agg__resolve_years(prepared$future)
+        )
     )
     historical_climatology <- ek__daily_temperature_climatology(
         prepared$historical,
-        "historical climate"
+        "historical climate",
+        climate_aggregate = climate_agg__for_role(
+            options$climate_aggregate,
+            role = "model_historical",
+            available_years = climate_agg__resolve_years(prepared$historical)
+        )
     )
     targets <- ek__daily_temperature_factors(
         future_climatology,

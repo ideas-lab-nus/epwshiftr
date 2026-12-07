@@ -2,7 +2,7 @@
 % Please edit documentation in R/epw-aggregate.R
 \name{shift_epw_aggregate}
 \alias{shift_epw_aggregate}
-\title{Aggregate multi-year EPW files into a Typical Meteorological Year (TMY) EPW}
+\title{Aggregate multi-year EPW files into a representative or extreme EPW}
 \usage{
 shift_epw_aggregate(
   x,
@@ -28,7 +28,8 @@ multiple sites.
 }}
 
 \item{method}{An \code{\link[=epw_aggregate]{epw_aggregate()}} specification (default
-\code{epw_aggregate("tmy")}), or a method name string (\code{"tmy"} or \code{"tmy3"}).}
+\code{epw_aggregate("tmy")}), or a built-in method name string (\code{"tmy"},
+\code{"tmy3"}, \code{"xmy"}, or \code{"select_year"}).}
 
 \item{dir}{Output directory where \verb{<site>-<method>.epw} and
 \verb{<site>-<method>.receipt.json} files are written.}
@@ -52,7 +53,9 @@ A \code{data.table} with one row per aggregated site/group containing
 \code{selected_months} (list-column of 12-row month-selection tables).
 }
 \description{
-Synthesize a single 8760-hour Typical Meteorological Year EPW file per site
-(or site/scenario group) from multiple annual EPW files using ISO 15927-4
-(\code{"tmy"}) or Sandia / Wilcox & Marion 2008 (\code{"tmy3"}).
+Synthesize a single 8760-hour EPW file per site (or site/scenario group)
+from multiple annual EPW files using ISO 15927-4 (\code{"tmy"}), Sandia / Wilcox
+& Marion 2008 (\code{"tmy3"}), Extreme Meteorological Year (\code{"xmy"}),
+quantile-based intact year selection (\code{"select_year"}), or a user-supplied
+aggregation function (\code{"custom"}).
 }

@@ -169,8 +169,20 @@ sobie__climate <- function(data, name) {
         dry_temperature,
         relative_humidity / 100
     )
+    norm_years <- climate_agg__resolve_years(normalized)
+    years_col <- if (!is.null(norm_years)) {
+        m_yr <- collapse::fmatch(
+            wide[["time"]],
+            normalized[["time"]],
+            overid = 2L
+        )
+        as.integer(norm_years[m_yr])
+    } else {
+        as.integer(format(wide[["time"]], "%Y", tz = "UTC"))
+    }
     data.table::data.table(
         time = wide[["time"]],
+        year = years_col,
         annual_phase = wide[["annual_phase"]],
         dry_mean = dry_mean,
         dry_minimum = dry_minimum,
@@ -190,8 +202,11 @@ sobie__climate <- function(data, name) {
 sobie__daily_statistics <- function(
     data,
     value,
-    target_year_days = 365L
+    target_year_days = 365L,
+    climate_aggregate = NULL
 ) {
+    agg_spec <- climate_agg__normalize(climate_aggregate)
+    use_default <- climate_agg__is_default_mean(agg_spec)
     checkmate::assert_data_frame(data)
     checkmate::assert_string(value, min.chars = 1L)
     if (!value %in% names(data)) {
@@ -202,16 +217,33 @@ sobie__daily_statistics <- function(
     phase <- daily__check_phase(data[["annual_phase"]])
     values <- as.numeric(data[[value]])
     target_day <- daily__target_day(phase, target_year_days)
+    years_vec <- climate_agg__resolve_years(data)
+    if (is.null(years_vec)) {
+        years_vec <- rep.int(NA_integer_, length(values))
+    }
     working <- data.table::data.table(
         target_day = as.integer(target_day),
-        value = values
+        value = values,
+        year = years_vec
     )
     statistics <- working[,
         {
             valid <- is.finite(.SD[["value"]])
             count <- sum(valid)
             list(
-                mean = if (count) mean(.SD[["value"]][valid]) else NA_real_,
+                mean = if (count) {
+                    if (use_default) {
+                        mean(.SD[["value"]][valid])
+                    } else {
+                        climate_agg__apply_vector(
+                            .SD[["value"]][valid],
+                            years = .SD[["year"]][valid],
+                            spec = agg_spec
+                        )
+                    }
+                } else {
+                    NA_real_
+                },
                 standard_deviation = if (count >= 2L) {
                     stats::sd(.SD[["value"]][valid])
                 } else {
@@ -220,7 +252,8 @@ sobie__daily_statistics <- function(
                 n = count
             )
         },
-        by = "target_day"
+        by = "target_day",
+        .SDcols = c("value", "year")
     ]
     grid <- data.table::data.table(
         target_day = seq_len(target_year_days),
@@ -242,7 +275,8 @@ sobie__daily_statistics <- function(
 # Calculate every unsmoothed, calendar-aligned thermodynamic statistic consumed
 # by the Sobie-Curry signal equations.
 # sobie__daily_statistics_set {{{
-sobie__daily_statistics_set <- function(data) {
+sobie__daily_statistics_set <- function(data, climate_aggregate = NULL) {
+    agg_spec <- climate_agg__normalize(climate_aggregate)
     variables <- c(
         "dry_mean",
         "dry_minimum",
@@ -252,15 +286,44 @@ sobie__daily_statistics_set <- function(data) {
         "relative_humidity",
         "pressure"
     )
-    stats::setNames(
+    out <- stats::setNames(
         lapply(variables, function(variable) {
             sobie__daily_statistics(
                 data,
-                value = variable
+                value = variable,
+                climate_aggregate = agg_spec
             )
         }),
         variables
     )
+    if (!climate_agg__is_default_mean(agg_spec)) {
+        repaired <- climate_agg__repair_temp_order(
+            out$dry_mean[["mean"]],
+            out$dry_minimum[["mean"]],
+            out$dry_maximum[["mean"]]
+        )
+        if (repaired$n_repaired > 0L) {
+            cli::cli_warn(
+                sprintf(
+                    "Non-linear climate aggregation (%s) inverted dry_minimum <= dry_mean <= dry_maximum on %d Sobie-Curry day(s); clamped inverted extrema to dry_mean.",
+                    agg_spec@id,
+                    repaired$n_repaired
+                ),
+                class = "epwshiftr_climate_aggregate_temp_order_repaired"
+            )
+            data.table::set(
+                out$dry_minimum,
+                j = "mean",
+                value = repaired$tasmin
+            )
+            data.table::set(
+                out$dry_maximum,
+                j = "mean",
+                value = repaired$tasmax
+            )
+        }
+    }
+    out
 }
 # }}}
 
@@ -937,16 +1000,28 @@ sobie__run <- function(context, backend = NULL) {
     baseline <- temperature__epw_template(
         weather__get_input(inputs, "weather_template")@source
     )
+    future_clim <- sobie__climate(
+        weather__get_input(inputs, "model_future")@source,
+        "future climate"
+    )
     future <- sobie__daily_statistics_set(
-        sobie__climate(
-            weather__get_input(inputs, "model_future")@source,
-            "future climate"
+        future_clim,
+        climate_aggregate = climate_agg__for_role(
+            options$climate_aggregate,
+            role = "model_future",
+            available_years = climate_agg__resolve_years(future_clim)
         )
     )
+    historical_clim <- sobie__climate(
+        weather__get_input(inputs, "model_historical")@source,
+        "historical climate"
+    )
     historical <- sobie__daily_statistics_set(
-        sobie__climate(
-            weather__get_input(inputs, "model_historical")@source,
-            "historical climate"
+        historical_clim,
+        climate_aggregate = climate_agg__for_role(
+            options$climate_aggregate,
+            role = "model_historical",
+            available_years = climate_agg__resolve_years(historical_clim)
         )
     )
     factors <- sobie__signal_factors(

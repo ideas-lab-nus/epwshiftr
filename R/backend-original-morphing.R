@@ -180,13 +180,24 @@ original_morphing__resolve_options <- function(profile, options = NULL) {
         if (!is.list(options)) {
             cli::cli_abort("Original morphing `options` must be a named list.")
         }
-        unknown <- setdiff(names(options), names(defaults))
+        raw_options <- unclass(options)
+        allowed_names <- unique(c(names(defaults), "climate_aggregate"))
+        unknown <- setdiff(names(raw_options), allowed_names)
         if (length(unknown)) {
             cli::cli_abort(
                 "Unknown original morphing option(s): {.val {unknown}}."
             )
         }
-        options <- utils::modifyList(defaults, unclass(options))
+        agg_raw <- raw_options[["climate_aggregate"]]
+        core_options <- raw_options[setdiff(
+            names(raw_options),
+            "climate_aggregate"
+        )]
+        options <- utils::modifyList(defaults, core_options)
+        agg_val <- climate_agg__option_value(agg_raw)
+        if (!is.null(agg_val)) {
+            options$climate_aggregate <- agg_val
+        }
     }
     transition_hours <- options$transition_hours
     checkmate::assert_count(transition_hours, na.ok = FALSE)
@@ -230,11 +241,17 @@ original_morphing__monthly_variable <- function(context, variable_id) {
         return(data.table::data.table())
     }
     year_labels <- morpher__context_year_labels(context)
+    agg <- climate_agg__for_role(
+        context$recipe$options$climate_aggregate,
+        role = "model_future",
+        available_years = climate_agg__resolve_years(data)
+    )
     morpher__monthly_climate(
         data,
         years = year_labels$years,
         labels = year_labels$labels,
-        warning = context$warning
+        warning = context$warning,
+        climate_aggregate = agg
     )
 }
 # }}}
@@ -248,11 +265,17 @@ original_morphing__monthly_reference_variable <- function(
     if (!nrow(data)) {
         return(data.table::data.table())
     }
+    agg <- climate_agg__for_role(
+        context$recipe$options$climate_aggregate,
+        role = "model_historical",
+        available_years = climate_agg__resolve_years(data)
+    )
     morpher__monthly_climate(
         data,
         years = context$reference_years,
         labels = context$reference_labels,
-        warning = context$warning
+        warning = context$warning,
+        climate_aggregate = agg
     )
 }
 # }}}
@@ -1995,6 +2018,121 @@ morpher__attach_reference_extreme <- function(target, reference, value_name) {
 }
 # }}}
 
+# Guard and repair tasmin <= tas <= tasmax inversions on aggregated monthly
+# temperature tables before Belcher shift/stretch factors are computed.
+# original_morphing__repair_temp_extrema {{{
+original_morphing__repair_temp_extrema <- function(
+    data_mean,
+    data_min,
+    data_max,
+    agg_spec,
+    label = "future"
+) {
+    if (
+        climate_agg__is_default_mean(agg_spec) ||
+            !nrow(data_mean) ||
+            (is.null(data_min) && is.null(data_max))
+    ) {
+        return(list(data_min = data_min, data_max = data_max))
+    }
+    key_cols <- intersect(
+        c(
+            "activity_drs",
+            "institution_id",
+            "source_id",
+            "experiment_id",
+            "member_id",
+            "table_id",
+            "month",
+            "interval"
+        ),
+        names(data_mean)
+    )
+    key_str <- function(df) {
+        do.call(paste, c(lapply(key_cols, function(k) df[[k]]), sep = "\r"))
+    }
+    target_unit <- as.character(data_mean[["units"]][[1L]])
+    mean_aligned <- original_morphing__align_units(
+        data.table::copy(data_mean),
+        target_unit,
+        variable = "tas"
+    )
+    mean_keys <- key_str(mean_aligned)
+    min_vals <- rep.int(NA_real_, nrow(mean_aligned))
+    max_vals <- rep.int(NA_real_, nrow(mean_aligned))
+    min_match <- NULL
+    max_match <- NULL
+    out_min <- data_min
+    out_max <- data_max
+    if (!is.null(data_min) && nrow(data_min)) {
+        out_min <- original_morphing__align_units(
+            data.table::copy(data_min),
+            target_unit,
+            variable = "tasmin"
+        )
+        min_match <- collapse::fmatch(mean_keys, key_str(out_min), overid = 2L)
+        ok_min <- collapse::whichNA(min_match, invert = TRUE)
+        if (length(ok_min)) {
+            min_vals[ok_min] <- out_min[["value"]][min_match[ok_min]]
+        }
+    }
+    if (!is.null(data_max) && nrow(data_max)) {
+        out_max <- original_morphing__align_units(
+            data.table::copy(data_max),
+            target_unit,
+            variable = "tasmax"
+        )
+        max_match <- collapse::fmatch(mean_keys, key_str(out_max), overid = 2L)
+        ok_max <- collapse::whichNA(max_match, invert = TRUE)
+        if (length(ok_max)) {
+            max_vals[ok_max] <- out_max[["value"]][max_match[ok_max]]
+        }
+    }
+    repaired <- climate_agg__repair_temp_order(
+        mean_aligned[["value"]],
+        min_vals,
+        max_vals
+    )
+    if (repaired$n_repaired > 0L) {
+        cli::cli_warn(
+            sprintf(
+                "Non-linear climate aggregation (%s) inverted tasmin <= tas <= tasmax in %d %s monthly group(s); clamped inverted extrema to tas.",
+                agg_spec@id,
+                repaired$n_repaired,
+                label
+            ),
+            class = "epwshiftr_climate_aggregate_temp_order_repaired"
+        )
+        if (!is.null(min_match)) {
+            ok_min <- collapse::whichNA(min_match, invert = TRUE)
+            if (length(ok_min)) {
+                data.table::set(
+                    out_min,
+                    i = min_match[ok_min],
+                    j = "value",
+                    value = repaired$tasmin[ok_min]
+                )
+            }
+        }
+        if (!is.null(max_match)) {
+            ok_max <- collapse::whichNA(max_match, invert = TRUE)
+            if (length(ok_max)) {
+                data.table::set(
+                    out_max,
+                    i = max_match[ok_max],
+                    j = "value",
+                    value = repaired$tasmax[ok_max]
+                )
+            }
+        }
+    } else {
+        out_min <- data_min
+        out_max <- data_max
+    }
+    list(data_min = out_min, data_max = out_max)
+}
+# }}}
+
 # Dispatch one original-morphing EPW field across absolute vs change-factor
 # modes and legacy vs enhanced profiles, with optional extrema and bounds.
 # original_morphing__field {{{
@@ -2026,6 +2164,21 @@ original_morphing__field <- function(
     }
     data_max <- read_opt(max_var)
     data_min <- read_opt(min_var)
+    if (identical(variable_id, "tas")) {
+        fut_agg <- climate_agg__for_role(
+            context$recipe$options$climate_aggregate,
+            role = "model_future"
+        )
+        repaired_fut <- original_morphing__repair_temp_extrema(
+            data_mean,
+            data_min,
+            data_max,
+            fut_agg,
+            label = "future"
+        )
+        data_min <- repaired_fut$data_min
+        data_max <- repaired_fut$data_max
+    }
     reference_mean <- if (isTRUE(change_factor)) {
         original_morphing__monthly_reference_variable(context, variable_id)
     } else {
@@ -2040,6 +2193,33 @@ original_morphing__field <- function(
         read_opt(min_var, reference = TRUE)
     } else {
         NULL
+    }
+    if (
+        identical(variable_id, "tas") &&
+            isTRUE(change_factor) &&
+            !is.null(reference_mean) &&
+            nrow(reference_mean)
+    ) {
+        ref_agg <- climate_agg__for_role(
+            context$recipe$options$climate_aggregate,
+            role = "model_historical",
+            available_years = if (!is.null(context$reference_years)) {
+                context$reference_years
+            } else {
+                climate_agg__resolve_years(
+                    morpher__context_reference_variable(context, variable_id)
+                )
+            }
+        )
+        repaired_ref <- original_morphing__repair_temp_extrema(
+            reference_mean,
+            reference_min,
+            reference_max,
+            ref_agg,
+            label = "reference"
+        )
+        reference_min <- repaired_ref$data_min
+        reference_max <- repaired_ref$data_max
     }
     out <- if (identical(context$recipe$profile, "enhanced")) {
         original_morphing__from_monthly_enhanced(
@@ -2527,10 +2707,17 @@ original_morphing__monthly_precip_variable <- function(
     data <- morpher__resolve_calendar_columns(data, month = TRUE, day = TRUE)
     data.table::set(data, j = "year", value = as.integer(data[["year"]]))
     data <- data[!(month == 2L & day == 29L)]
+    role <- if (isTRUE(reference)) "model_historical" else "model_future"
+    agg <- climate_agg__for_role(
+        context$recipe$options$climate_aggregate,
+        role = role,
+        available_years = climate_agg__resolve_years(data)
+    )
     res <- morpher__aggregate_monthly_identity(
         data,
         interval = as.factor(data$period),
-        return_groups = TRUE
+        return_groups = TRUE,
+        climate_aggregate = agg
     )
     out <- res$data
     if (!nrow(out)) {

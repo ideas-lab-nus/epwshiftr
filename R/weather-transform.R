@@ -50,6 +50,7 @@ WeatherTransformSpec <- S7::new_class(
         statistical_grouping = S7::new_property(S7::class_character),
         output_frequency = S7::new_property(S7::class_character),
         output_type = S7::new_property(S7::class_character),
+        min_period_years = S7::new_property(S7::class_integer, default = 1L),
         stochastic = S7::new_property(S7::class_logical),
         stochastic_variables = S7::new_property(
             S7::class_character,
@@ -602,6 +603,7 @@ transform__build_spec <- function(
         statistical_grouping = record$statistical_grouping,
         output_frequency = "hour",
         output_type = effective_spec@output_type,
+        min_period_years = as.integer(effective_spec@min_period_years),
         stochastic = effective_spec@stochastic,
         stochastic_variables = stochastic_variables,
         evidence = effective_spec@source$type,
@@ -847,6 +849,9 @@ transform__snapshot_json <- function(snapshot) {
 # infinities to null and would otherwise corrupt method bounds during resume.
 # transform__options_to_spec {{{
 transform__options_to_spec <- function(value) {
+    if (S7::S7_inherits(value, ClimateAggregateSpec)) {
+        return(climate_agg__to_spec(value))
+    }
     if (is.list(value)) {
         return(lapply(value, transform__options_to_spec))
     }
@@ -871,6 +876,9 @@ transform__options_to_spec <- function(value) {
 # validates and normalizes restored scientific settings.
 # transform__options_from_spec {{{
 transform__options_from_spec <- function(value) {
+    if (is.list(value) && isTRUE(value[[".__epwshiftr_climate_aggregate__"]])) {
+        return(climate_agg__from_spec(value))
+    }
     if (is.list(value)) {
         return(lapply(value, transform__options_from_spec))
     }
@@ -1135,13 +1143,20 @@ transform__validate_execution_inputs <- function(
 #' @param reconstruction An hourly reconstruction choice. Supply this only for
 #'   methods that list more than one permitted reconstruction.
 #' @param ... Method-specific scientific settings. Unknown settings are errors.
-#'   For hourly `kernel_qdm`, `include_longwave = TRUE` requires and corrects
-#'   `rlds` in all three climate roles using an experimental package extension.
-#'   Its interval-mean reconstruction conserves source energy without solar
-#'   weighting. `model_utc_offset_hours` (default `0`) shifts reconstructed UTC
-#'   model series to the site's fixed standard clock before year selection;
-#'   observed-reference data must already use that clock. Both options are
-#'   persisted in transform specifications and cache identities.
+#'   Climatology-based monthly and daily methods accept `climate_aggregate`
+#'   (from [climate_aggregate()]) to customize multi-year period summarization
+#'   (`"mean"`, `"median"`, `"quantile"`, `"trimmed_mean"`, `"weighted_mean"`,
+#'   or `"custom"`). Daily bias-adjustment methods (`"linear_scaling"`,
+#'   `"delta_change"`, `"qm"`, `"qdm"`, `"sdm"`, `"cdf_t"`, `"edcdfm"`,
+#'   `"isimip3basd"`) accept `output = c("representative_year", "multi_year")`
+#'   to emit either a single representative year or one annual EPW per future
+#'   year. For hourly `kernel_qdm`, `include_longwave = TRUE` requires and
+#'   corrects `rlds` in all three climate roles using an experimental package
+#'   extension. Its interval-mean reconstruction conserves source energy without
+#'   solar weighting. `model_utc_offset_hours` (default `0`) shifts
+#'   reconstructed UTC model series to the site's fixed standard clock before
+#'   year selection; observed-reference data must already use that clock. All
+#'   options are persisted in transform specifications and cache identities.
 #'
 #' @return A reusable `WeatherTransformSpec`.
 #'
@@ -1241,6 +1256,7 @@ weather_transforms <- function() {
                 statistical_grouping = transform@statistical_grouping,
                 output_frequency = transform@output_frequency,
                 output_type = transform@output_type,
+                min_period_years = transform@min_period_years,
                 stochastic = transform@stochastic,
                 stochastic_variables = list(
                     transform@stochastic_variables

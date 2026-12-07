@@ -37,6 +37,16 @@ EPW_MORPH_QUANTILE_MAPPING_SMOOTHING_PASSES <- 3L
 # Validate JSON-safe options used by foreground and resumed method recipes.
 # quantile_mapping_morphing__temperature_options {{{
 quantile_mapping_morphing__temperature_options <- function(options = NULL) {
+    if (
+        is.list(options) &&
+            "climate_aggregate" %in% names(options) &&
+            !climate_agg__is_default_mean(options[["climate_aggregate"]])
+    ) {
+        cli::cli_abort(c(
+            "Quantile-mapping morphing (`qm_morphing`) consumes full multi-year sample distributions rather than a pre-collapsed climatology.",
+            "i" = "Omit `climate_aggregate` (or use `climate_aggregate(\"mean\")`), or aggregate multi-year EPW outputs with {.fn epw_aggregate} and {.fn shift_epw_aggregate}."
+        ))
+    }
     temperature__backend_options(
         options,
         defaults = EPW_MORPH_QUANTILE_MAPPING_TEMPERATURE_OPTIONS,

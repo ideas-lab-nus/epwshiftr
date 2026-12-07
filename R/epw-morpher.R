@@ -235,7 +235,11 @@ EpwMorpher <- R6::R6Class(
                 )
             }
 
-            summary_id <- private$summary_id(plan_id, periods)
+            summary_id <- private$summary_id(
+                plan_id,
+                periods,
+                input_role = input_role
+            )
             current_summary <- morph_store__summary_rows(
                 private$store,
                 summary_id
@@ -292,7 +296,14 @@ EpwMorpher <- R6::R6Class(
                 climate$plan_id
             )))
 
-            rows <- morph_planner__stat_rows(climate)
+            rows <- morph_planner__stat_rows(
+                climate,
+                climate_aggregate = climate_agg__for_role(
+                    private$climate_aggregate(),
+                    role = input_role,
+                    available_years = periods[["year"]]
+                )
+            )
             rows <- period_years[rows, on = "period"]
             created_at <- state__now_utc()
             n_rows <- nrow(rows)
@@ -2027,13 +2038,34 @@ EpwMorpher <- R6::R6Class(
         },
         # }}}
 
+        # Resolve the recipe's signal-level multi-year climate aggregation spec.
+        # climate_aggregate {{{
+        climate_aggregate = function() {
+            climate_agg__normalize(private$recipe$options$climate_aggregate)
+        },
+        # }}}
+
         # summary_id {{{
-        summary_id = function(plan_id, periods) {
+        summary_id = function(plan_id, periods, input_role = "model_future") {
+            agg <- climate_agg__for_role(
+                private$climate_aggregate(),
+                role = input_role,
+                available_years = periods[["year"]]
+            )
+            if (climate_agg__is_default_mean(agg)) {
+                return(state__hash(
+                    "summary",
+                    private$epw_id,
+                    paste(sort(plan_id), collapse = "\r"),
+                    morpher__json(periods)
+                ))
+            }
             state__hash(
                 "summary",
                 private$epw_id,
                 paste(sort(plan_id), collapse = "\r"),
-                morpher__json(periods)
+                morpher__json(periods),
+                paste0("climate_aggregate=", agg@cache_key)
             )
         },
         # }}}

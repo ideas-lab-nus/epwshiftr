@@ -19,13 +19,20 @@ hourly_transform(method, reconstruction = NULL, ...)
 methods that list more than one permitted reconstruction.}
 
 \item{...}{Method-specific scientific settings. Unknown settings are errors.
-For hourly \code{kernel_qdm}, \code{include_longwave = TRUE} requires and corrects
-\code{rlds} in all three climate roles using an experimental package extension.
-Its interval-mean reconstruction conserves source energy without solar
-weighting. \code{model_utc_offset_hours} (default \code{0}) shifts reconstructed UTC
-model series to the site's fixed standard clock before year selection;
-observed-reference data must already use that clock. Both options are
-persisted in transform specifications and cache identities.}
+Climatology-based monthly and daily methods accept \code{climate_aggregate}
+(from \code{\link[=climate_aggregate]{climate_aggregate()}}) to customize multi-year period summarization
+(\code{"mean"}, \code{"median"}, \code{"quantile"}, \code{"trimmed_mean"}, \code{"weighted_mean"},
+or \code{"custom"}). Daily bias-adjustment methods (\code{"linear_scaling"},
+\code{"delta_change"}, \code{"qm"}, \code{"qdm"}, \code{"sdm"}, \code{"cdf_t"}, \code{"edcdfm"},
+\code{"isimip3basd"}) accept \code{output = c("representative_year", "multi_year")}
+to emit either a single representative year or one annual EPW per future
+year. For hourly \code{kernel_qdm}, \code{include_longwave = TRUE} requires and
+corrects \code{rlds} in all three climate roles using an experimental package
+extension. Its interval-mean reconstruction conserves source energy without
+solar weighting. \code{model_utc_offset_hours} (default \code{0}) shifts
+reconstructed UTC model series to the site's fixed standard clock before
+year selection; observed-reference data must already use that clock. All
+options are persisted in transform specifications and cache identities.}
 }
 \value{
 A reusable \code{WeatherTransformSpec}.

@@ -1,15 +1,24 @@
 #' @include epw-file.R epw-physics.R shift-stage.R
 NULL
 
-# Shared Multi-Year EPW TMY Aggregator Engine
+# Shared Multi-Year EPW Aggregator Engine
 #
-# Implements ISO 15927-4 ("tmy") and Sandia / Wilcox & Marion 2008 ("tmy3")
-# multi-year EPW aggregation with Finkelstein-Schafer ranking, secondary
-# tie-breaking / persistence screening, smooth month-boundary blending,
-# ASHRAE thermodynamic closure, EPW header recalculation, and content-addressed
-# receipt caching.
+# Implements ISO 15927-4 ("tmy"), Sandia / Wilcox & Marion 2008 ("tmy3"),
+# Extreme Meteorological Year ("xmy"), quantile-based intact year selection
+# ("select_year"), and user-supplied ("custom") multi-year EPW aggregation with
+# Finkelstein-Schafer ranking, secondary tie-breaking / persistence screening,
+# smooth month-boundary blending, ASHRAE thermodynamic closure, EPW header
+# recalculation, and content-addressed receipt caching.
 
-EPW_AGG__METHODS <- c("tmy", "tmy3")
+EPW_AGG__METHODS <- c("tmy", "tmy3", "xmy", "select_year", "custom")
+
+EPW_AGG__METRICS <- c(
+    "cooling_degree_hours",
+    "heating_degree_hours",
+    "mean_dry_bulb",
+    "peak_dry_bulb",
+    "solar_radiation"
+)
 
 EPW_AGG__MONTH_DAYS <- c(
     31L,
@@ -124,7 +133,10 @@ epw_agg__spec_error <- function(self) {
             is.na(self@method) ||
             !self@method %in% EPW_AGG__METHODS
     ) {
-        return("`method` must be one of `tmy` or `tmy3`.")
+        return(sprintf(
+            "`method` must be one of %s.",
+            paste(EPW_AGG__METHODS, collapse = ", ")
+        ))
     }
     if (
         length(self@boundary_smoothing_hours) != 1L ||
@@ -134,32 +146,52 @@ epw_agg__spec_error <- function(self) {
     ) {
         return("`boundary_smoothing_hours` must be an integer in 0:24.")
     }
-    w <- self@weights
-    nms <- names(w)
-    if (
-        !length(w) ||
-            is.null(nms) ||
-            anyNA(nms) ||
-            any(!nzchar(nms)) ||
-            anyDuplicated(nms) ||
-            anyNA(w) ||
-            any(!is.finite(w)) ||
-            any(w < 0)
-    ) {
-        return(
-            "`weights` must be a non-empty uniquely named non-negative finite numeric vector."
-        )
+    if (self@method %in% c("tmy", "tmy3")) {
+        w <- self@weights
+        nms <- names(w)
+        if (
+            !length(w) ||
+                is.null(nms) ||
+                anyNA(nms) ||
+                any(!nzchar(nms)) ||
+                anyDuplicated(nms) ||
+                anyNA(w) ||
+                any(!is.finite(w)) ||
+                any(w < 0)
+        ) {
+            return(
+                "`weights` must be a non-empty uniquely named non-negative finite numeric vector."
+            )
+        }
+        allowed <- names(epw_agg__default_weights(self@method))
+        if (any(!nms %in% allowed)) {
+            return(sprintf(
+                "`weights` contains unsupported index name(s) for method `%s`.",
+                self@method
+            ))
+        }
+        total <- collapse::fsum(as.numeric(w))
+        if (!is.finite(total) || abs(total - 1) > 1e-8) {
+            return("`weights` must be normalized to sum to 1.")
+        }
     }
-    allowed <- names(epw_agg__default_weights(self@method))
-    if (any(!nms %in% allowed)) {
-        return(sprintf(
-            "`weights` contains unsupported index name(s) for method `%s`.",
-            self@method
-        ))
-    }
-    total <- collapse::fsum(as.numeric(w))
-    if (!is.finite(total) || abs(total - 1) > 1e-8) {
-        return("`weights` must be normalized to sum to 1.")
+    if (identical(self@method, "custom")) {
+        if (
+            !checkmate::test_string(
+                self@id,
+                pattern = "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+            )
+        ) {
+            return(
+                '`epw_aggregate("custom")` requires an explicit non-empty `id` matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`.'
+            )
+        }
+        if (!is.function(self@fn)) {
+            return('`epw_aggregate("custom")` requires a function `fn`.')
+        }
+        if (!checkmate::test_string(self@fn_hash, min.chars = 1L)) {
+            return('`epw_aggregate("custom")` requires a non-empty `fn_hash`.')
+        }
     }
     opts <- self@options
     if (
@@ -175,30 +207,43 @@ epw_agg__spec_error <- function(self) {
 }
 # }}}
 
-# Internal S7 specification for multi-year EPW aggregation. Extensible via
-# `options` so future Phase 3 methods can reuse the same contract cleanly.
+# Internal S7 specification for multi-year EPW aggregation.
 # EpwAggregateSpec {{{
 EpwAggregateSpec <- S7::new_class(
     "EpwAggregateSpec",
     parent = S7::S7_object,
     properties = list(
         method = S7::new_property(S7::class_character),
-        weights = S7::new_property(S7::class_numeric),
+        weights = S7::new_property(S7::class_numeric, default = numeric()),
         boundary_smoothing_hours = S7::new_property(S7::class_integer),
-        options = S7::new_property(S7::class_list, default = list())
+        options = S7::new_property(S7::class_list, default = list()),
+        id = S7::new_property(S7::class_character, default = ""),
+        fn = S7::new_property(S7::class_any, default = NULL),
+        fn_hash = S7::new_property(S7::class_character, default = "")
     ),
     validator = epw_agg__spec_error
 )
 # }}}
 
-# Print a concise summary of an EPW aggregation specification (method,
-# boundary smoothing width, normalized weights, and optional parameters).
+# Print a concise summary of an EPW aggregation specification.
 # S7::method(print, EpwAggregateSpec) {{{
 S7::method(print, EpwAggregateSpec) <- function(x, ...) {
     method_label <- switch(
         x@method,
         tmy = "tmy (ISO 15927-4)",
         tmy3 = "tmy3 (Sandia / Wilcox & Marion 2008)",
+        xmy = sprintf(
+            "xmy (%s %s, scope = %s)",
+            x@options$direction,
+            x@options$metric,
+            x@options$scope
+        ),
+        select_year = sprintf(
+            "select_year (%s, quantile = %s)",
+            x@options$metric,
+            format(x@options$quantile, trim = TRUE)
+        ),
+        custom = sprintf("custom (%s)", x@id),
         x@method
     )
     smoothing_label <- if (x@boundary_smoothing_hours == 0L) {
@@ -206,15 +251,22 @@ S7::method(print, EpwAggregateSpec) <- function(x, ...) {
     } else {
         sprintf("%d hours per side", x@boundary_smoothing_hours)
     }
-    weights_label <- paste(
-        sprintf("%s=%.3f", names(x@weights), x@weights),
-        collapse = ", "
-    )
     facts <- list(
         "Method" = method_label,
-        "Boundary smoothing" = smoothing_label,
-        "Weights" = weights_label
+        "Boundary smoothing" = smoothing_label
     )
+    if (length(x@weights)) {
+        facts[["Weights"]] <- paste(
+            sprintf("%s=%.3f", names(x@weights), x@weights),
+            collapse = ", "
+        )
+    }
+    if (nzchar(x@id)) {
+        facts[["ID"]] <- x@id
+    }
+    if (nzchar(x@fn_hash)) {
+        facts[["Function hash"]] <- substr(x@fn_hash, 1L, 12L)
+    }
     if (length(x@options)) {
         facts[["Options"]] <- paste(names(x@options), collapse = ", ")
     }
@@ -226,9 +278,9 @@ S7::method(print, EpwAggregateSpec) <- function(x, ...) {
 
 #' Configure a multi-year EPW aggregation method
 #'
-#' Construct a validated specification for [shift_epw_aggregate()] describing
-#' how multiple annual EPW files are synthesized into a single Typical
-#' Meteorological Year (TMY) EPW file.
+#' Construct a validated specification for [shift_epw_aggregate()] and
+#' [shift_epw_future()] describing how multiple annual EPW files are synthesized
+#' into a single 8760-hour EPW file.
 #'
 #' @param method Aggregation algorithm:
 #'   * `"tmy"`: ISO 15927-4 test reference year selection using equally weighted
@@ -238,12 +290,45 @@ S7::method(print, EpwAggregateSpec) <- function(x, ...) {
 #'   * `"tmy3"`: Sandia / Wilcox & Marion (2008) TMY3 selection using the
 #'     standard 10-index Finkelstein-Schafer weighting and dry-bulb / GHI
 #'     persistence screening among the top 5 candidates per month.
+#'   * `"xmy"`: Extreme Meteorological Year selection choosing the highest or
+#'     lowest candidate year (`scope = "year"`) or stitching the 12 extreme
+#'     months (`scope = "month"`) according to `metric` and `direction`.
+#'   * `"select_year"`: selects the complete real calendar year whose `metric`
+#'     score is closest to `quantile`, preserving full-year event persistence
+#'     and multivariate joint dependence.
+#'   * `"custom"`: calls a user-supplied function `fn(years_dt, meta)` paired
+#'     with a mandatory explicit `id`. `fn` may return either a 12-row
+#'     month-selection table (`month`, `year`) or a complete 8760-row hourly
+#'     weather table, which is always checked and closed with ASHRAE
+#'     thermodynamic bounds before writing.
 #' @param weights Optional named non-negative numeric vector of daily index
-#'   weights summing to a strictly positive value (automatically normalized to
-#'   sum to 1). Leave `NULL` to use the standard method defaults.
+#'   weights for `"tmy"` / `"tmy3"` summing to a strictly positive value
+#'   (automatically normalized to sum to 1). Leave `NULL` to use defaults.
 #' @param boundary_smoothing_hours Number of hours on each side of every month
 #'   boundary (including December 31 to January 1) blended with a smooth cosine
-#'   taper (`0L:24L`, default `6L`). Set to `0L` to disable boundary smoothing.
+#'   taper (`0L:24L`). Defaults to `0L` for intact-year methods (`"select_year"`
+#'   and `"xmy"` with `scope = "year"`) so real-year continuity is left
+#'   untouched, and `6L` for month-stitching methods (`"tmy"`, `"tmy3"`,
+#'   `"xmy"` with `scope = "month"`, and `"custom"`). Set to `0L` to disable
+#'   boundary smoothing.
+#' @param metric Ranking metric for `"xmy"` and `"select_year"`: one of
+#'   `"cooling_degree_hours"`, `"heating_degree_hours"`, `"mean_dry_bulb"`,
+#'   `"peak_dry_bulb"`, or `"solar_radiation"`.
+#' @param direction Direction for `"xmy"`: `"high"` (maximum) or `"low"`
+#'   (minimum).
+#' @param scope Selection granularity for `"xmy"`: `"year"` (one intact extreme
+#'   calendar year, default) or `"month"` (12 extreme calendar months stitched
+#'   with boundary smoothing).
+#' @param quantile Target probability in `[0, 1]` for `"select_year"` (default
+#'   `0.5`, selecting the median year).
+#' @param base_temperature Base dry-bulb temperature in degrees Celsius used for
+#'   `"cooling_degree_hours"` and `"heating_degree_hours"` (default `18`).
+#' @param fn User-supplied function for `method = "custom"`. Receives
+#'   `(years_dt, meta)` (or `(years_dt)`) where `years_dt` is a standardized
+#'   8760-row-per-year `data.table` with a `source_year` column.
+#' @param id Explicit identifier string required for `method = "custom"` (and
+#'   optional output stem override for built-in methods). Must match
+#'   `^[A-Za-z0-9][A-Za-z0-9._-]*$`.
 #' @param ... Optional named method extension parameters stored in the
 #'   specification.
 #'
@@ -251,17 +336,48 @@ S7::method(print, EpwAggregateSpec) <- function(x, ...) {
 #' @export
 # epw_aggregate {{{
 epw_aggregate <- function(
-    method = c("tmy", "tmy3"),
+    method = c("tmy", "tmy3", "xmy", "select_year", "custom"),
     weights = NULL,
     boundary_smoothing_hours = 6L,
+    metric = c(
+        "cooling_degree_hours",
+        "heating_degree_hours",
+        "mean_dry_bulb",
+        "peak_dry_bulb",
+        "solar_radiation"
+    ),
+    direction = c("high", "low"),
+    scope = c("year", "month"),
+    quantile = 0.5,
+    base_temperature = 18,
+    fn = NULL,
+    id = NULL,
     ...
 ) {
     method <- match.arg(method)
+    if (missing(boundary_smoothing_hours)) {
+        resolved_scope <- if (identical(method, "xmy")) {
+            match.arg(scope)
+        } else {
+            NULL
+        }
+        if (
+            identical(method, "select_year") ||
+                (identical(method, "xmy") && identical(resolved_scope, "year"))
+        ) {
+            boundary_smoothing_hours <- 0L
+        }
+    }
     checkmate::assert_int(boundary_smoothing_hours, lower = 0L, upper = 24L)
-    norm_weights <- epw_agg__normalize_weights(method, weights)
-    options <- list(...)
-    if (length(options)) {
-        nms <- names(options)
+    if (!is.null(id)) {
+        checkmate::assert_string(
+            id,
+            pattern = "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        )
+    }
+    extra_options <- list(...)
+    if (length(extra_options)) {
+        nms <- names(extra_options)
         if (
             is.null(nms) ||
                 anyNA(nms) ||
@@ -271,11 +387,74 @@ epw_aggregate <- function(
             cli::cli_abort("Additional `...` options must be uniquely named.")
         }
     }
+
+    norm_weights <- numeric()
+    options <- extra_options
+    resolved_id <- if (!is.null(id)) as.character(id)[[1L]] else ""
+    resolved_fn <- NULL
+    fn_hash <- ""
+
+    if (method %in% c("tmy", "tmy3")) {
+        norm_weights <- epw_agg__normalize_weights(method, weights)
+    } else if (identical(method, "xmy")) {
+        if (!is.null(weights)) {
+            cli::cli_abort("`weights` is only supported for `tmy` and `tmy3`.")
+        }
+        metric <- match.arg(metric, EPW_AGG__METRICS)
+        direction <- match.arg(direction)
+        scope <- match.arg(scope)
+        checkmate::assert_number(base_temperature, finite = TRUE)
+        options <- utils::modifyList(
+            list(
+                metric = metric,
+                direction = direction,
+                scope = scope,
+                base_temperature = as.numeric(base_temperature)
+            ),
+            extra_options
+        )
+    } else if (identical(method, "select_year")) {
+        if (!is.null(weights)) {
+            cli::cli_abort("`weights` is only supported for `tmy` and `tmy3`.")
+        }
+        metric <- match.arg(metric, EPW_AGG__METRICS)
+        checkmate::assert_number(quantile, lower = 0, upper = 1, finite = TRUE)
+        checkmate::assert_number(base_temperature, finite = TRUE)
+        options <- utils::modifyList(
+            list(
+                metric = metric,
+                quantile = as.numeric(quantile),
+                base_temperature = as.numeric(base_temperature)
+            ),
+            extra_options
+        )
+    } else if (identical(method, "custom")) {
+        if (!is.null(weights)) {
+            cli::cli_abort("`weights` is only supported for `tmy` and `tmy3`.")
+        }
+        if (!nzchar(resolved_id)) {
+            cli::cli_abort(
+                '`epw_aggregate("custom")` requires an explicit non-empty `id` for cache and receipt provenance.'
+            )
+        }
+        checkmate::assert_function(fn)
+        if (!length(formals(fn))) {
+            cli::cli_abort(
+                "`fn` must accept at least one argument `(years_dt)` or `(years_dt, meta)`."
+            )
+        }
+        resolved_fn <- fn
+        fn_hash <- climate_agg__fn_hash(fn)
+    }
+
     EpwAggregateSpec(
         method = method,
         weights = norm_weights,
         boundary_smoothing_hours = as.integer(boundary_smoothing_hours),
-        options = options
+        options = options,
+        id = resolved_id,
+        fn = resolved_fn,
+        fn_hash = fn_hash
     )
 }
 # }}}
@@ -627,8 +806,9 @@ epw_agg__resolve_groups <- function(x, sites = NULL) {
                 }
             }
             key_parts <- key_parts[seq_len(kp_len)]
-            years_i <- if ("year" %in% names(rows)) {
-                suppressWarnings(as.integer(rows[["year"]]))
+            yr_col_in <- intersect(c("year", "weather_year"), names(rows))
+            years_i <- if (length(yr_col_in)) {
+                suppressWarnings(as.integer(rows[[yr_col_in[[1L]]]]))
             } else {
                 rep.int(NA_integer_, nrow(rows))
             }
@@ -1262,12 +1442,512 @@ epw_agg__select_months <- function(records, spec, cal) {
 }
 # }}}
 
+# Compute one scalar summary metric on an hourly calc table (either a full
+# 8760-hour year or a single calendar month slice) for XMY / select_year.
+# epw_agg__metric_score {{{
+epw_agg__metric_score <- function(
+    calc_dt,
+    metric,
+    base_temperature = 18,
+    direction = "high"
+) {
+    if (identical(metric, "solar_radiation")) {
+        ghi <- as.numeric(calc_dt[["global_horizontal_radiation"]])
+        ghi_ok <- ghi[is.finite(ghi)]
+        if (!length(ghi_ok)) {
+            return(NA_real_)
+        }
+        return(collapse::fsum(ghi_ok, na.rm = FALSE))
+    }
+    tdb <- as.numeric(calc_dt[["dry_bulb_temperature"]])
+    tdb_ok <- tdb[is.finite(tdb)]
+    if (!length(tdb_ok)) {
+        return(NA_real_)
+    }
+    switch(
+        metric,
+        cooling_degree_hours = collapse::fsum(
+            pmax(tdb_ok - base_temperature, 0),
+            na.rm = FALSE
+        ),
+        heating_degree_hours = collapse::fsum(
+            pmax(base_temperature - tdb_ok, 0),
+            na.rm = FALSE
+        ),
+        mean_dry_bulb = collapse::fmean(tdb_ok, na.rm = FALSE),
+        peak_dry_bulb = if (identical(direction, "low")) {
+            collapse::fmin(tdb_ok, na.rm = FALSE)
+        } else {
+            collapse::fmax(tdb_ok, na.rm = FALSE)
+        },
+        cli::cli_abort("Unsupported EPW aggregation metric: {.val {metric}}.")
+    )
+}
+# }}}
+
+# Select extreme year (scope = "year") or extreme 12 calendar months (scope =
+# "month") for epw_aggregate("xmy"). Deterministic earliest-year tie-breaking.
+# epw_agg__select_xmy {{{
+epw_agg__select_xmy <- function(records, spec, cal) {
+    years <- vapply(records, `[[`, integer(1L), "year")
+    metric <- spec@options$metric
+    direction <- spec@options$direction
+    scope <- spec@options$scope
+    base_temp <- spec@options$base_temperature
+
+    if (identical(scope, "year")) {
+        scores <- vapply(
+            records,
+            function(rec) {
+                epw_agg__metric_score(rec$calc, metric, base_temp, direction)
+            },
+            numeric(1L)
+        )
+        if (!any(is.finite(scores))) {
+            cli::cli_abort(
+                "No candidate year has finite {.val {metric}} values for XMY selection."
+            )
+        }
+        ord <- if (identical(direction, "high")) {
+            order(-data.table::fifelse(is.finite(scores), scores, -Inf), years)
+        } else {
+            order(data.table::fifelse(is.finite(scores), scores, Inf), years)
+        }
+        best <- ord[[1L]]
+        selected_months <- data.table::data.table(
+            month = seq_len(12L),
+            source_year = rep.int(years[[best]], 12L),
+            ws_score = rep.int(scores[[best]], 12L),
+            tie_break_metric = rep.int(0, 12L)
+        )
+        return(list(
+            record_idx = rep.int(best, 12L),
+            selected_months = selected_months,
+            effective_weights = numeric(),
+            diagnostics = list(),
+            custom_weather = NULL,
+            selection_mode = "xmy_year"
+        ))
+    }
+
+    sel_record_idx <- integer(12L)
+    sel_source_year <- integer(12L)
+    sel_scores <- numeric(12L)
+    for (m in seq_len(12L)) {
+        rows <- collapse::whichv(cal$month, m)
+        scores <- vapply(
+            records,
+            function(rec) {
+                epw_agg__metric_score(
+                    collapse::ss(rec$calc, rows, check = FALSE),
+                    metric,
+                    base_temp,
+                    direction
+                )
+            },
+            numeric(1L)
+        )
+        if (!any(is.finite(scores))) {
+            cli::cli_abort(
+                "No candidate year has finite {.val {metric}} values in month {m} for XMY selection."
+            )
+        }
+        ord <- if (identical(direction, "high")) {
+            order(-data.table::fifelse(is.finite(scores), scores, -Inf), years)
+        } else {
+            order(data.table::fifelse(is.finite(scores), scores, Inf), years)
+        }
+        best <- ord[[1L]]
+        sel_record_idx[[m]] <- best
+        sel_source_year[[m]] <- years[[best]]
+        sel_scores[[m]] <- scores[[best]]
+    }
+    selected_months <- data.table::data.table(
+        month = seq_len(12L),
+        source_year = sel_source_year,
+        ws_score = sel_scores,
+        tie_break_metric = rep.int(0, 12L)
+    )
+    list(
+        record_idx = sel_record_idx,
+        selected_months = selected_months,
+        effective_weights = numeric(),
+        diagnostics = list(),
+        custom_weather = NULL,
+        selection_mode = "xmy_month"
+    )
+}
+# }}}
+
+# Select the single complete real candidate year whose metric score is closest
+# to the requested quantile (preserving full-year event persistence and
+# multivariate joint dependence).
+# epw_agg__select_year {{{
+epw_agg__select_year <- function(records, spec) {
+    years <- vapply(records, `[[`, integer(1L), "year")
+    metric <- spec@options$metric
+    prob <- spec@options$quantile
+    base_temp <- spec@options$base_temperature
+    # Always score candidate years with a single consistent metric direction so
+    # quantile ranking is monotone across [0, 1] (for example, peak_dry_bulb
+    # always ranks annual maximum dry-bulb temperatures).
+    scores <- vapply(
+        records,
+        function(rec) {
+            epw_agg__metric_score(
+                rec$calc,
+                metric,
+                base_temp,
+                direction = "high"
+            )
+        },
+        numeric(1L)
+    )
+    finite <- is.finite(scores)
+    if (!any(finite)) {
+        cli::cli_abort(
+            "No candidate year has finite {.val {metric}} values for `select_year`."
+        )
+    }
+    target <- as.numeric(stats::quantile(
+        scores[finite],
+        probs = prob,
+        type = 7L,
+        na.rm = FALSE,
+        names = FALSE
+    ))
+    dist <- data.table::fifelse(finite, abs(scores - target), Inf)
+    ord <- order(dist, years)
+    best <- ord[[1L]]
+    selected_months <- data.table::data.table(
+        month = seq_len(12L),
+        source_year = rep.int(years[[best]], 12L),
+        ws_score = rep.int(scores[[best]], 12L),
+        tie_break_metric = rep.int(dist[[best]], 12L)
+    )
+    list(
+        record_idx = rep.int(best, 12L),
+        selected_months = selected_months,
+        effective_weights = numeric(),
+        diagnostics = list(),
+        custom_weather = NULL,
+        selection_mode = "select_year"
+    )
+}
+# }}}
+
+# Invoke a user-supplied custom aggregation function fn(years_dt, meta),
+# validating either a 12-row month-selection table or an 8760-row hourly
+# weather table for mandatory physical closure.
+# epw_agg__select_custom {{{
+epw_agg__select_custom <- function(records, spec, grp, input_years, cal) {
+    n_years <- length(records)
+    year_tables <- vector("list", n_years)
+    for (i in seq_len(n_years)) {
+        dt_i <- data.table::copy(records[[i]]$calc)
+        data.table::set(
+            dt_i,
+            j = "source_year",
+            value = rep.int(as.integer(input_years[[i]]), nrow(dt_i))
+        )
+        data.table::setcolorder(
+            dt_i,
+            c("source_year", setdiff(names(dt_i), "source_year"))
+        )
+        year_tables[[i]] <- dt_i
+    }
+    years_dt <- data.table::rbindlist(year_tables, use.names = TRUE)
+    meta <- list(
+        site = grp$site,
+        input_years = as.integer(input_years),
+        n_years = as.integer(n_years),
+        location = records[[1L]]$epw$location(),
+        spec = list(
+            method = spec@method,
+            id = spec@id,
+            fn_hash = spec@fn_hash,
+            options = spec@options
+        )
+    )
+    fn <- spec@fn
+    fmls <- formals(fn)
+    takes_meta <- length(fmls) >= 2L || "..." %in% names(fmls)
+    res <- if (takes_meta) fn(years_dt, meta) else fn(years_dt)
+    if (!is.data.frame(res)) {
+        cli::cli_abort(
+            "Custom `epw_aggregate` function {.val {spec@id}} must return a 12-row month-selection table or an 8760-row hourly weather table."
+        )
+    }
+    res_dt <- data.table::as.data.table(data.table::copy(res))
+
+    # Contract 1: 12-row month-selection table with (month, year|source_year).
+    yr_col <- intersect(c("year", "source_year"), names(res_dt))
+    if (nrow(res_dt) == 12L && "month" %in% names(res_dt) && length(yr_col)) {
+        months_val <- as.integer(res_dt[["month"]])
+        years_val <- as.integer(res_dt[[yr_col[[1L]]]])
+        if (anyNA(months_val) || !setequal(months_val, seq_len(12L))) {
+            cli::cli_abort(
+                "Custom month-selection table from {.val {spec@id}} must contain every month 1:12 exactly once."
+            )
+        }
+        ord_m <- order(months_val)
+        months_val <- months_val[ord_m]
+        years_val <- years_val[ord_m]
+        rec_idx <- collapse::fmatch(years_val, input_years, overid = 2L)
+        if (anyNA(rec_idx)) {
+            bad_yrs <- collapse::funique(years_val[collapse::whichNA(rec_idx)])
+            cli::cli_abort(
+                "Custom month-selection table from {.val {spec@id}} selected unavailable year(s): {.val {bad_yrs}}."
+            )
+        }
+        selected_months <- data.table::data.table(
+            month = months_val,
+            source_year = years_val,
+            ws_score = rep.int(NA_real_, 12L),
+            tie_break_metric = rep.int(NA_real_, 12L)
+        )
+        return(list(
+            record_idx = as.integer(rec_idx),
+            selected_months = selected_months,
+            effective_weights = numeric(),
+            diagnostics = list(),
+            custom_weather = NULL,
+            selection_mode = "custom_month_selection"
+        ))
+    }
+
+    # Contract 2: 8760-row hourly weather table subject to mandatory physical
+    # closure and EPW header recalculation.
+    if (nrow(res_dt) != 8760L) {
+        cli::cli_abort(
+            "Custom `epw_aggregate` function {.val {spec@id}} returned {nrow(res_dt)} rows; expected 12 rows (month selection) or 8760 rows (hourly weather)."
+        )
+    }
+    required_weather <- c(
+        "dry_bulb_temperature",
+        "dew_point_temperature",
+        "relative_humidity",
+        "atmospheric_pressure",
+        "global_horizontal_radiation",
+        "direct_normal_radiation",
+        "diffuse_horizontal_radiation",
+        "wind_speed"
+    )
+    missing_cols <- setdiff(required_weather, names(res_dt))
+    if (length(missing_cols)) {
+        cli::cli_abort(
+            "Custom 8760-row hourly weather table from {.val {spec@id}} is missing required column(s): {.val {missing_cols}}."
+        )
+    }
+    for (cal_col in c("month", "day", "hour")) {
+        if (cal_col %in% names(res_dt)) {
+            got <- suppressWarnings(as.integer(res_dt[[cal_col]]))
+            if (anyNA(got) || !identical(got, as.integer(cal[[cal_col]]))) {
+                cli::cli_abort(
+                    "Custom 8760-row hourly weather table from {.val {spec@id}} has misaligned {.field {cal_col}} calendar values."
+                )
+            }
+        }
+    }
+    assembled <- data.table::copy(records[[1L]]$raw)
+    copy_cols <- intersect(EPW_FILE_COLUMNS, names(res_dt))
+    # Preserve canonical calendar fields when omitted by the custom function.
+    for (col in copy_cols) {
+        data.table::set(assembled, j = col, value = res_dt[[col]])
+    }
+    # Convert EPW missing sentinels to NA before thermodynamic closure so
+    # missing indicators are never clamped into field maxima.
+    calc <- epw_file__calculation_weather(assembled)
+    core_required <- c(
+        "dry_bulb_temperature",
+        "dew_point_temperature",
+        "relative_humidity",
+        "atmospheric_pressure"
+    )
+    all_missing <- core_required[vapply(
+        core_required,
+        function(col) collapse::allNA(calc[[col]]),
+        logical(1L)
+    )]
+    if (length(all_missing)) {
+        cli::cli_abort(
+            "Custom 8760-row hourly weather table from {.val {spec@id}} has all-missing required column(s): {.val {all_missing}}."
+        )
+    }
+    selected_months <- data.table::data.table(
+        month = seq_len(12L),
+        source_year = rep.int(NA_integer_, 12L),
+        ws_score = rep.int(NA_real_, 12L),
+        tie_break_metric = rep.int(NA_real_, 12L)
+    )
+    list(
+        record_idx = integer(),
+        selected_months = selected_months,
+        effective_weights = numeric(),
+        diagnostics = list(),
+        custom_weather = list(assembled = assembled, calc = calc),
+        selection_mode = "custom_hourly_weather"
+    )
+}
+# }}}
+
+# Shared thermodynamic and physical closure pass applied to every assembled
+# 8760-hour EPW table (TMY, TMY3, XMY, select_year, and custom hourly weather).
+# epw_agg__close_physical {{{
+epw_agg__close_physical <- function(
+    assembled,
+    calc,
+    temp_smoothed_hours = rep.int(FALSE, 8760L),
+    boundaries_smoothed = 0L,
+    smoothed_hours = rep.int(FALSE, 8760L),
+    force_rh_closure = FALSE
+) {
+    tdb <- as.numeric(calc[["dry_bulb_temperature"]])
+    tdp <- as.numeric(calc[["dew_point_temperature"]])
+    rh <- as.numeric(calc[["relative_humidity"]])
+
+    tdb_bound <- epwphys__bound_field(tdb, "dry_bulb_temperature")
+    tdb <- tdb_bound$value
+    tdp_bound <- epwphys__bound_field(tdp, "dew_point_temperature")
+    tdp <- tdp_bound$value
+
+    both_temp <- is.finite(tdb) & is.finite(tdp)
+    tdp_exceed <- both_temp & tdp > tdb
+    tdp_clipped <- as.integer(sum(tdp_exceed))
+    if (any(tdp_exceed)) {
+        tdp[tdp_exceed] <- tdb[tdp_exceed]
+    }
+
+    recompute_rh <- if (isTRUE(force_rh_closure)) {
+        both_temp
+    } else {
+        both_temp & (temp_smoothed_hours | tdp_exceed)
+    }
+    if (any(recompute_rh)) {
+        rh_calc <- 100 *
+            exp(
+                epwphys__psychro_ln_pws(tdp[recompute_rh]) -
+                    epwphys__psychro_ln_pws(tdb[recompute_rh])
+            )
+        rh[recompute_rh] <- pmin(100, pmax(0, rh_calc))
+    }
+
+    rh_finite <- is.finite(rh)
+    rh_clipped <- 0L
+    if (any(rh_finite)) {
+        rh_before <- rh[rh_finite]
+        rh_after <- pmin(100, pmax(0, rh_before))
+        rh_clipped <- as.integer(sum(
+            abs(rh_after - rh_before) > sqrt(.Machine$double.eps)
+        ))
+        rh[rh_finite] <- rh_after
+    }
+
+    pres_bound <- epwphys__bound_field(
+        calc[["atmospheric_pressure"]],
+        "atmospheric_pressure"
+    )
+    wind_bound <- epwphys__bound_field(calc[["wind_speed"]], "wind_speed")
+    wdir_bound <- epwphys__bound_field(
+        calc[["wind_direction"]],
+        "wind_direction"
+    )
+
+    ghi <- as.numeric(calc[["global_horizontal_radiation"]])
+    dni <- as.numeric(calc[["direct_normal_radiation"]])
+    dhi <- as.numeric(calc[["diffuse_horizontal_radiation"]])
+    ghi_neg <- as.integer(sum(is.finite(ghi) & ghi < 0))
+    dni_neg <- as.integer(sum(is.finite(dni) & dni < 0))
+    dhi_neg <- as.integer(sum(is.finite(dhi) & dhi < 0))
+    ghi[is.finite(ghi) & ghi < 0] <- 0
+    dni[is.finite(dni) & dni < 0] <- 0
+    dhi[is.finite(dhi) & dhi < 0] <- 0
+    night_zero_ghi <- is.finite(ghi) & ghi <= 0
+    if (any(night_zero_ghi)) {
+        dni_night <- night_zero_ghi & is.finite(dni) & dni > 0
+        dhi_night <- night_zero_ghi & is.finite(dhi) & dhi > 0
+        if (any(dni_night)) {
+            dni[dni_night] <- 0
+        }
+        if (any(dhi_night)) {
+            dhi[dhi_night] <- 0
+        }
+    }
+    dhi_over_ghi <- is.finite(ghi) & is.finite(dhi) & dhi > ghi
+    dhi_clipped <- as.integer(sum(dhi_over_ghi))
+    if (any(dhi_over_ghi)) {
+        dhi[dhi_over_ghi] <- ghi[dhi_over_ghi]
+    }
+
+    tot_sky <- calc[["total_sky_cover"]]
+    opq_sky <- calc[["opaque_sky_cover"]]
+    tot_sky_bound <- epwphys__bound_field(tot_sky, "total_sky_cover")
+    opq_sky_bound <- epwphys__bound_field(opq_sky, "opaque_sky_cover")
+    tot_sky_val <- tot_sky_bound$value
+    opq_sky_val <- opq_sky_bound$value
+    both_sky <- is.finite(tot_sky_val) & is.finite(opq_sky_val)
+    opq_over <- both_sky & opq_sky_val > tot_sky_val
+    if (any(opq_over)) {
+        opq_sky_val[opq_over] <- tot_sky_val[opq_over]
+    }
+
+    updates <- list(
+        dry_bulb_temperature = tdb,
+        dew_point_temperature = tdp,
+        relative_humidity = rh,
+        atmospheric_pressure = pres_bound$value,
+        wind_speed = wind_bound$value,
+        wind_direction = wdir_bound$value,
+        global_horizontal_radiation = ghi,
+        direct_normal_radiation = dni,
+        diffuse_horizontal_radiation = dhi,
+        total_sky_cover = tot_sky_val,
+        opaque_sky_cover = opq_sky_val
+    )
+    for (field in names(updates)) {
+        data.table::set(assembled, j = field, value = updates[[field]])
+    }
+
+    assembled <- epw_file_fill_abnormal(
+        assembled,
+        missing = TRUE,
+        out_of_range = TRUE,
+        special = TRUE,
+        copy = FALSE
+    )
+    assembled <- epw_file_normalize_weather(assembled, copy = FALSE)
+
+    list(
+        weather = assembled,
+        corrections = list(
+            boundaries_smoothed = as.integer(boundaries_smoothed),
+            hours_smoothed = as.integer(sum(smoothed_hours)),
+            dew_point_above_dry_bulb_clipped = tdp_clipped,
+            relative_humidity_clipped = rh_clipped,
+            temperature_clipped = tdb_bound$clipped,
+            pressure_clipped = pres_bound$clipped,
+            wind_speed_clipped = wind_bound$clipped,
+            radiation_negative_clipped = ghi_neg + dni_neg + dhi_neg,
+            radiation_dhi_above_ghi_clipped = dhi_clipped
+        )
+    )
+}
+# }}}
+
 # Assemble the 12 selected monthly slices into an 8760-hour year, apply smooth
 # cosine boundary blending for continuous state variables, recompute RH from
 # smoothed (Tdb, Tdp) via ASHRAE saturation vapour pressure, and enforce full
 # EPW physical closure + canonical missing sentinels.
 # epw_agg__assemble_and_smooth {{{
 epw_agg__assemble_and_smooth <- function(records, selection, spec, cal) {
+    if (!is.null(selection$custom_weather)) {
+        return(epw_agg__close_physical(
+            assembled = selection$custom_weather$assembled,
+            calc = selection$custom_weather$calc,
+            force_rh_closure = TRUE
+        ))
+    }
+
     raw_slices <- vector("list", 12L)
     calc_slices <- vector("list", 12L)
     for (m in seq_len(12L)) {
@@ -1294,10 +1974,6 @@ epw_agg__assemble_and_smooth <- function(records, selection, spec, cal) {
         s_right <- 1 - 0.5 * (1 - cos(pi * t_right / (2L * h + 1L)))
 
         for (m in seq_len(12L)) {
-            # Consecutive months from the same calendar year are already
-            # naturally continuous except when February dropped a leap day
-            # (creating a 24-hour Feb 28 -> Mar 1 gap); Dec 31 -> Jan 1 always
-            # wraps across a year.
             if (
                 m < 12L &&
                     selected_years[[m]] == selected_years[[m + 1L]] &&
@@ -1357,126 +2033,13 @@ epw_agg__assemble_and_smooth <- function(records, selection, spec, cal) {
         }
     }
 
-    # Thermodynamic closure: enforce Tdp <= Tdb and recompute RH consistently
-    # via ASHRAE saturation vapour pressure only where smoothing or clipping
-    # altered dry-bulb or dew-point temperatures, then enforce 0 <= RH <= 100.
-    tdb <- as.numeric(calc[["dry_bulb_temperature"]])
-    tdp <- as.numeric(calc[["dew_point_temperature"]])
-    rh <- as.numeric(calc[["relative_humidity"]])
-
-    tdb_bound <- epwphys__bound_field(tdb, "dry_bulb_temperature")
-    tdb <- tdb_bound$value
-    tdp_bound <- epwphys__bound_field(tdp, "dew_point_temperature")
-    tdp <- tdp_bound$value
-
-    both_temp <- is.finite(tdb) & is.finite(tdp)
-    tdp_exceed <- both_temp & tdp > tdb
-    tdp_clipped <- as.integer(sum(tdp_exceed))
-    if (any(tdp_exceed)) {
-        tdp[tdp_exceed] <- tdb[tdp_exceed]
-    }
-
-    recompute_rh <- both_temp & (temp_smoothed_hours | tdp_exceed)
-    if (any(recompute_rh)) {
-        rh_calc <- 100 *
-            exp(
-                epwphys__psychro_ln_pws(tdp[recompute_rh]) -
-                    epwphys__psychro_ln_pws(tdb[recompute_rh])
-            )
-        rh[recompute_rh] <- pmin(100, pmax(0, rh_calc))
-    }
-
-    rh_finite <- is.finite(rh)
-    rh_clipped <- 0L
-    if (any(rh_finite)) {
-        rh_before <- rh[rh_finite]
-        rh_after <- pmin(100, pmax(0, rh_before))
-        rh_clipped <- as.integer(sum(
-            abs(rh_after - rh_before) > sqrt(.Machine$double.eps)
-        ))
-        rh[rh_finite] <- rh_after
-    }
-
-    # Physical bounds on pressure, wind, sky cover, and radiation fields
-    # (never inventing values for missing sentinels or positive night solar).
-    pres_bound <- epwphys__bound_field(
-        calc[["atmospheric_pressure"]],
-        "atmospheric_pressure"
-    )
-    wind_bound <- epwphys__bound_field(calc[["wind_speed"]], "wind_speed")
-    wdir_bound <- epwphys__bound_field(
-        calc[["wind_direction"]],
-        "wind_direction"
-    )
-
-    ghi <- as.numeric(calc[["global_horizontal_radiation"]])
-    dni <- as.numeric(calc[["direct_normal_radiation"]])
-    dhi <- as.numeric(calc[["diffuse_horizontal_radiation"]])
-    ghi_neg <- as.integer(sum(is.finite(ghi) & ghi < 0))
-    dni_neg <- as.integer(sum(is.finite(dni) & dni < 0))
-    dhi_neg <- as.integer(sum(is.finite(dhi) & dhi < 0))
-    ghi[is.finite(ghi) & ghi < 0] <- 0
-    dni[is.finite(dni) & dni < 0] <- 0
-    dhi[is.finite(dhi) & dhi < 0] <- 0
-    dhi_over_ghi <- is.finite(ghi) & is.finite(dhi) & dhi > ghi
-    dhi_clipped <- as.integer(sum(dhi_over_ghi))
-    if (any(dhi_over_ghi)) {
-        dhi[dhi_over_ghi] <- ghi[dhi_over_ghi]
-    }
-
-    tot_sky <- calc[["total_sky_cover"]]
-    opq_sky <- calc[["opaque_sky_cover"]]
-    tot_sky_bound <- epwphys__bound_field(tot_sky, "total_sky_cover")
-    opq_sky_bound <- epwphys__bound_field(opq_sky, "opaque_sky_cover")
-    tot_sky_val <- tot_sky_bound$value
-    opq_sky_val <- opq_sky_bound$value
-    both_sky <- is.finite(tot_sky_val) & is.finite(opq_sky_val)
-    opq_over <- both_sky & opq_sky_val > tot_sky_val
-    if (any(opq_over)) {
-        opq_sky_val[opq_over] <- tot_sky_val[opq_over]
-    }
-
-    # Write closed physical fields back onto the assembled raw table only where
-    # finite (leaving NA to be converted to canonical EPW missing sentinels).
-    updates <- list(
-        dry_bulb_temperature = tdb,
-        dew_point_temperature = tdp,
-        relative_humidity = rh,
-        atmospheric_pressure = pres_bound$value,
-        wind_speed = wind_bound$value,
-        wind_direction = wdir_bound$value,
-        global_horizontal_radiation = ghi,
-        direct_normal_radiation = dni,
-        diffuse_horizontal_radiation = dhi,
-        total_sky_cover = tot_sky_val,
-        opaque_sky_cover = opq_sky_val
-    )
-    for (field in names(updates)) {
-        data.table::set(assembled, j = field, value = updates[[field]])
-    }
-
-    assembled <- epw_file_fill_abnormal(
-        assembled,
-        missing = TRUE,
-        out_of_range = TRUE,
-        special = TRUE,
-        copy = FALSE
-    )
-    assembled <- epw_file_normalize_weather(assembled, copy = FALSE)
-
-    list(
-        weather = assembled,
-        corrections = list(
-            boundaries_smoothed = as.integer(boundaries_smoothed),
-            hours_smoothed = as.integer(sum(smoothed_hours)),
-            dew_point_above_dry_bulb_clipped = tdp_clipped,
-            relative_humidity_clipped = rh_clipped,
-            temperature_clipped = tdb_bound$clipped,
-            pressure_clipped = pres_bound$clipped,
-            wind_speed_clipped = wind_bound$clipped,
-            radiation_negative_clipped = ghi_neg + dni_neg + dhi_neg,
-            radiation_dhi_above_ghi_clipped = dhi_clipped
-        )
+    epw_agg__close_physical(
+        assembled = assembled,
+        calc = calc,
+        temp_smoothed_hours = temp_smoothed_hours,
+        boundaries_smoothed = boundaries_smoothed,
+        smoothed_hours = smoothed_hours,
+        force_rh_closure = FALSE
     )
 }
 # }}}
@@ -1505,17 +2068,23 @@ epw_agg__write_epw <- function(
         headers[[5L]]$dirty <- TRUE
     }
 
-    month_summary <- paste(
-        sprintf(
-            "%s=%d",
-            month.abb[selected_months[["month"]]],
-            selected_months[["source_year"]]
-        ),
-        collapse = "; "
-    )
+    month_summary <- if (collapse::allNA(selected_months[["source_year"]])) {
+        sprintf("custom hourly synthesis (id=%s)", spec@id)
+    } else {
+        paste(
+            sprintf(
+                "%s=%d",
+                month.abb[selected_months[["month"]]],
+                selected_months[["source_year"]]
+            ),
+            collapse = "; "
+        )
+    }
+    id_suffix <- if (nzchar(spec@id)) sprintf("; id='%s'", spec@id) else ""
     provenance_note <- sprintf(
-        "Generated by epwshiftr epw_aggregate(method='%s'; smoothing=%dh) from years %s; selected months: %s",
+        "Generated by epwshiftr epw_aggregate(method='%s'%s; smoothing=%dh) from years %s; selected months: %s",
         spec@method,
+        id_suffix,
         spec@boundary_smoothing_hours,
         paste(range(input_years), collapse = "-"),
         month_summary
@@ -1577,18 +2146,20 @@ epw_agg__write_epw <- function(
 # epw_agg__cache_key {{{
 epw_agg__cache_key <- function(spec, input_years, input_sha256s) {
     ord <- order(input_years, input_sha256s)
-    state__hash_object(
-        list(
-            schema = EPW_AGG__RECEIPT_SCHEMA,
-            method = spec@method,
-            weights = spec@weights,
-            boundary_smoothing_hours = spec@boundary_smoothing_hours,
-            options = spec@options,
-            input_years = as.integer(input_years[ord]),
-            input_sha256s = as.character(input_sha256s[ord])
-        ),
-        version = 2L
+    payload <- list(
+        schema = EPW_AGG__RECEIPT_SCHEMA,
+        method = spec@method,
+        weights = spec@weights,
+        boundary_smoothing_hours = spec@boundary_smoothing_hours,
+        options = spec@options,
+        input_years = as.integer(input_years[ord]),
+        input_sha256s = as.character(input_sha256s[ord])
     )
+    if (nzchar(spec@id) || nzchar(spec@fn_hash)) {
+        payload$id <- spec@id
+        payload$fn_hash <- spec@fn_hash
+    }
+    state__hash_object(payload, version = 2L)
 }
 # }}}
 
@@ -1619,30 +2190,40 @@ epw_agg__try_reuse <- function(epw_path, receipt_path, cache_key) {
         return(NULL)
     }
     sel_tbl <- data.table::as.data.table(prev$selected_months)
-    if (
-        nrow(sel_tbl) != 12L ||
-            !all(
-                c("month", "source_year", "ws_score", "tie_break_metric") %in%
-                    names(sel_tbl)
-            )
-    ) {
+    if (nrow(sel_tbl) != 12L || !"month" %in% names(sel_tbl)) {
         return(NULL)
     }
     data.table::set(sel_tbl, j = "month", value = as.integer(sel_tbl$month))
     data.table::set(
         sel_tbl,
         j = "source_year",
-        value = as.integer(sel_tbl$source_year)
+        value = if ("source_year" %in% names(sel_tbl)) {
+            as.integer(sel_tbl$source_year)
+        } else {
+            rep.int(NA_integer_, 12L)
+        }
     )
     data.table::set(
         sel_tbl,
         j = "ws_score",
-        value = as.numeric(sel_tbl$ws_score)
+        value = if ("ws_score" %in% names(sel_tbl)) {
+            as.numeric(sel_tbl$ws_score)
+        } else {
+            rep.int(NA_real_, 12L)
+        }
     )
     data.table::set(
         sel_tbl,
         j = "tie_break_metric",
-        value = as.numeric(sel_tbl$tie_break_metric)
+        value = if ("tie_break_metric" %in% names(sel_tbl)) {
+            as.numeric(sel_tbl$tie_break_metric)
+        } else {
+            rep.int(NA_real_, 12L)
+        }
+    )
+    data.table::setcolorder(
+        sel_tbl,
+        c("month", "source_year", "ws_score", "tie_break_metric")
     )
     sel_years <- stats::setNames(
         as.integer(sel_tbl$source_year),
@@ -1655,11 +2236,13 @@ epw_agg__try_reuse <- function(epw_path, receipt_path, cache_key) {
 }
 # }}}
 
-#' Aggregate multi-year EPW files into a Typical Meteorological Year (TMY) EPW
+#' Aggregate multi-year EPW files into a representative or extreme EPW
 #'
-#' Synthesize a single 8760-hour Typical Meteorological Year EPW file per site
-#' (or site/scenario group) from multiple annual EPW files using ISO 15927-4
-#' (`"tmy"`) or Sandia / Wilcox & Marion 2008 (`"tmy3"`).
+#' Synthesize a single 8760-hour EPW file per site (or site/scenario group)
+#' from multiple annual EPW files using ISO 15927-4 (`"tmy"`), Sandia / Wilcox
+#' & Marion 2008 (`"tmy3"`), Extreme Meteorological Year (`"xmy"`),
+#' quantile-based intact year selection (`"select_year"`), or a user-supplied
+#' aggregation function (`"custom"`).
 #'
 #' @param x Multi-year EPW input in one of four forms:
 #'   * A `data.frame` / `data.table` such as the output of
@@ -1671,7 +2254,8 @@ epw_agg__try_reuse <- function(epw_path, receipt_path, cache_key) {
 #'   * A named `list` of character vectors of local `.epw` file paths for
 #'     multiple sites.
 #' @param method An [epw_aggregate()] specification (default
-#'   `epw_aggregate("tmy")`), or a method name string (`"tmy"` or `"tmy3"`).
+#'   `epw_aggregate("tmy")`), or a built-in method name string (`"tmy"`,
+#'   `"tmy3"`, `"xmy"`, or `"select_year"`).
 #' @param dir Output directory where `<site>-<method>.epw` and
 #'   `<site>-<method>.receipt.json` files are written.
 #' @param sites Optional site identifier(s), [shift_site()] object(s), or a
@@ -1703,7 +2287,7 @@ shift_epw_aggregate <- function(
     }
     if (!S7::S7_inherits(method, EpwAggregateSpec)) {
         cli::cli_abort(
-            "`method` must be created by {.fn epw_aggregate} or be `'tmy'` / `'tmy3'`."
+            "`method` must be created by {.fn epw_aggregate} or be one of {.val {setdiff(EPW_AGG__METHODS, 'custom')}}."
         )
     }
     checkmate::assert_string(dir, min.chars = 1L)
@@ -1767,7 +2351,12 @@ shift_epw_aggregate <- function(
             )
         }
 
-        stem <- paste0(safe_keys[[gi]], "-", method@method)
+        method_stem <- if (nzchar(method@id)) {
+            morpher__safe_path(method@id)
+        } else {
+            method@method
+        }
+        stem <- paste0(safe_keys[[gi]], "-", method_stem)
         epw_path <- normalizePath(
             file.path(out_dir, paste0(stem, ".epw")),
             winslash = "/",
@@ -1846,7 +2435,7 @@ shift_epw_aggregate <- function(
         } else {
             base_diags <- vector("list", 2L)
             n_base_diags <- 0L
-            if (n_years < 10L) {
+            if (method@method %in% c("tmy", "tmy3") && n_years < 10L) {
                 msg <- sprintf(
                     "Site '%s' has only %d input year(s); at least 10 years are recommended for stable TMY selection.",
                     grp$site,
@@ -1874,7 +2463,20 @@ shift_epw_aggregate <- function(
                 )
             }
 
-            selection <- epw_agg__select_months(records, method, cal)
+            selection <- switch(
+                method@method,
+                tmy = epw_agg__select_months(records, method, cal),
+                tmy3 = epw_agg__select_months(records, method, cal),
+                xmy = epw_agg__select_xmy(records, method, cal),
+                select_year = epw_agg__select_year(records, method),
+                custom = epw_agg__select_custom(
+                    records,
+                    method,
+                    grp,
+                    input_years,
+                    cal
+                )
+            )
             diagnostics <- c(
                 base_diags[seq_len(n_base_diags)],
                 selection$diagnostics
@@ -1905,6 +2507,9 @@ shift_epw_aggregate <- function(
                 site = grp$site,
                 group_key = grp$group_key,
                 method = method@method,
+                id = if (nzchar(method@id)) method@id else NULL,
+                fn_hash = if (nzchar(method@fn_hash)) method@fn_hash else NULL,
+                selection_mode = selection$selection_mode,
                 weights = as.list(selection$effective_weights),
                 requested_weights = as.list(method@weights),
                 boundary_smoothing_hours = method@boundary_smoothing_hours,
@@ -1936,6 +2541,7 @@ shift_epw_aggregate <- function(
                 auto_unbox = TRUE,
                 pretty = TRUE,
                 null = "null",
+                na = "null",
                 digits = NA,
                 allow_copy = TRUE,
                 error_message = "Cannot publish EPW aggregation receipt {.path {receipt_path}}."
