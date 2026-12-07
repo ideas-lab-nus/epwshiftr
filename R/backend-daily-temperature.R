@@ -1,58 +1,17 @@
 #' @include weather-temperature.R component-temperature-epw.R
 NULL
 
-# Daily temperature backend
-# The backend owns only temperature and its humidity-state post-process. Other
-# EPW fields remain on the baseline hourly sequence until their daily methods
-# are implemented independently.
+# Daily weather morphing backend
+# Supports default full-variable EPW morphing (`variables = "all"`) across
+# temperature, humidity, pressure, wind, solar/infrared radiation, sky cover,
+# and precipitation with ASHRAE closure, plus an opt-in lightweight
+# temperature-only mode (`variables = "temperature"`).
 EPW_MORPH_DAILY_TEMPERATURE_METHODS <- c(tdb = "constrained")
-
-# A required tas series defines daily mean changes. Paired tasmin and tasmax are
-# optional inputs that activate the constrained daily-range projection.
-EPW_MORPH_DAILY_TEMPERATURE_RULES <- data.table::data.table(
-    step = c("tdb", "rh", "tdew"),
-    epw_field = c(
-        "dry_bulb_temperature",
-        "relative_humidity",
-        "dew_point_temperature"
-    ),
-    variable_id = c("tas", NA_character_, NA_character_),
-    optional_variable_id = c(
-        "tasmin,tasmax",
-        NA_character_,
-        NA_character_
-    ),
-    method = c("constrained", "derived", "derived"),
-    required = c(TRUE, FALSE, FALSE),
-    derived = c(FALSE, TRUE, TRUE),
-    method_choices = list("constrained", "derived", "derived")
-)
 
 # The BTWS composition requires all three temperature statistics because the
 # hourly projection preserves separate mean, minimum, and maximum targets
 # rather than inheriting a missing daily range.
 EPW_MORPH_DAILY_TEMPERATURE_BTWS_METHODS <- c(tdb = "btws")
-
-# Describe the stricter climate-variable contract selected when the shared
-# daily temperature signal is paired with the BTWS hourly component.
-EPW_MORPH_DAILY_TEMPERATURE_BTWS_RULES <- data.table::data.table(
-    step = c("tdb", "rh", "tdew"),
-    epw_field = c(
-        "dry_bulb_temperature",
-        "relative_humidity",
-        "dew_point_temperature"
-    ),
-    variable_id = c(
-        "tas,tasmin,tasmax",
-        NA_character_,
-        NA_character_
-    ),
-    optional_variable_id = NA_character_,
-    method = c("btws", "derived", "derived"),
-    required = c(TRUE, FALSE, FALSE),
-    derived = c(FALSE, TRUE, TRUE),
-    method_choices = list("btws", "derived", "derived")
-)
 
 # The daily POWER and BTWS recipes add their circular-window setting to the
 # method-neutral temperature output controls.
@@ -62,20 +21,16 @@ EPW_MORPH_DAILY_TEMPERATURE_OPTIONS <- c(
 )
 
 # Validate and complete the JSON-safe options used by foreground, background,
-# and resumed daily temperature recipes.
+# and resumed daily morphing recipes (both `variables = "all"` and
+# `variables = "temperature"`).
 # daily__temperature_backend_options {{{
 daily__temperature_backend_options <- function(options = NULL) {
-    temperature__backend_options(
-        options,
-        defaults = EPW_MORPH_DAILY_TEMPERATURE_OPTIONS,
-        label = "Daily temperature",
-        unknown_label = "daily temperature"
-    )
+    daily_morph__options(options)
 }
 # }}}
 
 # Normalize the three role-addressable sources before calendar mapping. This
-# stage is the only daily-temperature component that interprets raw source
+# stage is the only daily-morphing component that interprets raw source
 # representations and units.
 # daily__temperature_preprocess_apply {{{
 daily__temperature_preprocess_apply <- function(
@@ -85,6 +40,9 @@ daily__temperature_preprocess_apply <- function(
 ) {
     morpher__validate_context(context)
     options <- daily__temperature_backend_options(options)
+    if (identical(options$variables, "all")) {
+        return(daily_morph__preprocess_inputs(inputs, options))
+    }
     temperature__preprocess_inputs(inputs, options)
 }
 # }}}
@@ -108,28 +66,55 @@ daily__temperature_calendar_apply <- function(
         "historical climate",
         character()
     )
+    fut_agg <- climate_agg__for_role(
+        data$options$climate_aggregate,
+        role = "model_future",
+        available_years = climate_agg__resolve_years(data$future)
+    )
+    hist_agg <- climate_agg__for_role(
+        data$options$climate_aggregate,
+        role = "model_historical",
+        available_years = climate_agg__resolve_years(data$historical)
+    )
     future_climatology <- daily__temperature_climatology(
         future,
         character(),
         data$options$window_days,
         365L,
-        climate_aggregate = climate_agg__for_role(
-            data$options$climate_aggregate,
-            role = "model_future",
-            available_years = climate_agg__resolve_years(future)
-        )
+        climate_aggregate = fut_agg
     )
     historical_climatology <- daily__temperature_climatology(
         historical,
         character(),
         data$options$window_days,
         365L,
-        climate_aggregate = climate_agg__for_role(
-            data$options$climate_aggregate,
-            role = "model_historical",
-            available_years = climate_agg__resolve_years(historical)
-        )
+        climate_aggregate = hist_agg
     )
+    if (
+        identical(data$options$variables, "all") &&
+            !is.null(data$resolved_sources)
+    ) {
+        active_vars <- data$resolved_sources$active_variables
+        attr(future_climatology, "daily_morph_extra") <- list(
+            climatology = daily_morph__climatology(
+                data$future,
+                variables = active_vars,
+                window_days = data$options$window_days,
+                target_year_days = 365L,
+                climate_aggregate = fut_agg
+            ),
+            resolved_sources = data$resolved_sources
+        )
+        attr(historical_climatology, "daily_morph_extra") <- list(
+            climatology = daily_morph__climatology(
+                data$historical,
+                variables = active_vars,
+                window_days = data$options$window_days,
+                target_year_days = 365L,
+                climate_aggregate = hist_agg
+            )
+        )
+    }
     list(signal__group(
         inputs = list(
             weather_template = data$baseline,
@@ -149,13 +134,24 @@ daily__temperature_signal_apply_group <- function(
     settings,
     key
 ) {
-    list(
+    out <- list(
         baseline = inputs$weather_template,
         targets = daily__temperature_target_changes(
             inputs$model_future,
             inputs$model_historical
         )
     )
+    fut_extra <- attr(inputs$model_future, "daily_morph_extra")
+    hist_extra <- attr(inputs$model_historical, "daily_morph_extra")
+    if (!is.null(fut_extra) && !is.null(hist_extra)) {
+        out$full_variable_targets <- daily_morph__variable_targets(
+            future_clim = fut_extra$climatology,
+            historical_clim = hist_extra$climatology,
+            resolved_sources = fut_extra$resolved_sources
+        )
+        out$resolved_sources <- fut_extra$resolved_sources
+    }
+    out
 }
 # }}}
 

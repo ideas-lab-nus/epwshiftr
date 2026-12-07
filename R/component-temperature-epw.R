@@ -170,6 +170,10 @@ temperature__hourly_result <- function(data, options, projector) {
     if (!is.null(data$method_parts)) {
         result$method_parts <- data$method_parts
     }
+    if (!is.null(data$full_variable_targets)) {
+        result$full_variable_targets <- data$full_variable_targets
+        result$resolved_sources <- data$resolved_sources
+    }
     result
 }
 # }}}
@@ -347,6 +351,13 @@ temperature__physics_apply <- function(
             items = closed_items,
             baseline = data$baseline,
             method_parts = data$method_parts
+        ))
+    }
+    if (!is.null(data$full_variable_targets)) {
+        return(daily_morph__physics_apply(
+            data = data,
+            options = daily_morph__options(options),
+            context = context
         ))
     }
     physical <- epwphys__apply_temperature(

@@ -123,7 +123,8 @@ weather__normalize_climate_units <- function(
     target_units,
     required_cols = c("variable_id", "value", "units", "frequency"),
     required_variables = character(),
-    single_unit = FALSE
+    single_unit = FALSE,
+    step_seconds = NULL
 ) {
     checkmate::assert_data_frame(data)
     checkmate::assert_string(name, min.chars = 1L)
@@ -178,9 +179,9 @@ weather__normalize_climate_units <- function(
     data.table::set(out, j = "value", value = as.numeric(out[["value"]]))
     data.table::set(out, j = "units", value = as.character(out[["units"]]))
     for (variable in intersect(variables, present)) {
-        rows <- which(out[["variable_id"]] == variable)
+        rows <- collapse::whichv(out[["variable_id"]], variable)
         aliases <- physical_units__alias(out[["units"]][rows])
-        unique_aliases <- unique(aliases)
+        unique_aliases <- collapse::funique(aliases)
         if (
             isTRUE(single_unit) &&
                 (length(unique_aliases) != 1L || anyNA(unique_aliases))
@@ -195,13 +196,25 @@ weather__normalize_climate_units <- function(
             )
         }
         target <- target_units[[variable]]
+        var_step <- if (is.null(step_seconds)) {
+            NULL
+        } else if (
+            !is.null(names(step_seconds)) && variable %in% names(step_seconds)
+        ) {
+            unname(step_seconds[[variable]])
+        } else if (is.null(names(step_seconds))) {
+            step_seconds[[1L]]
+        } else {
+            NULL
+        }
         values <- as.numeric(out[["value"]][rows])
         for (unit in unique_aliases) {
-            idx <- which(aliases == unit)
+            idx <- collapse::whichv(aliases, unit)
             converted <- physical_units__convert_checked(
                 values[idx],
                 unit,
                 target,
+                step_seconds = var_step,
                 variable = variable
             )
             if (!isTRUE(converted$ok)) {

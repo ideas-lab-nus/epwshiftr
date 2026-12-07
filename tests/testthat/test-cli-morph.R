@@ -77,6 +77,8 @@ test_that("morph CLI lists metadata, runs morphing, writes EPW, and reports outp
         plan_ids,
         "--reference-period",
         "reference=2060",
+        "--option",
+        "variables=temperature",
         "--strict",
         "false"
     )

@@ -93,6 +93,7 @@ Collate:
     'method-btws.R'
     'weather-temperature.R'
     'backend-bws-btws.R'
+    'backend-daily-morphing.R'
     'backend-daily-temperature.R'
     'backend-ek-daily-temperature.R'
     'backend-quantile-mapping-morphing.R'

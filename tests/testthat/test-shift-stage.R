@@ -416,7 +416,7 @@ test_that("shift_morph() uses complete extraction plans by default", {
     expect_true(any(coverage$complete))
     expect_true(any(!coverage$complete))
 
-    transform <- daily_transform("epwshiftr")
+    transform <- daily_transform("epwshiftr", variables = "temperature")
     expect_warning(
         morphed <- shift_morph(
             climate,
@@ -619,7 +619,7 @@ test_that("ShiftRun handles continue directly across manual stage APIs", {
     expect_error(
         shift_morph(
             run_files,
-            transform = daily_transform("epwshiftr"),
+            transform = daily_transform("epwshiftr", variables = "temperature"),
             strict = FALSE,
             ui = shift_ui("none")
         ),
@@ -639,7 +639,10 @@ test_that("ShiftRun handles continue directly across manual stage APIs", {
     expect_warning(
         morphed <- shift_get(run_id, store = store_path) |>
             shift_morph(
-                transform = daily_transform("epwshiftr"),
+                transform = daily_transform(
+                    "epwshiftr",
+                    variables = "temperature"
+                ),
                 reference = climate,
                 strict = FALSE,
                 ui = shift_ui("none")
@@ -721,7 +724,7 @@ test_that("shift_write() exports ShiftOutputs without rewriting store EPWs", {
     expect_warning(
         morphed <- shift_morph(
             climate,
-            transform = daily_transform("epwshiftr"),
+            transform = daily_transform("epwshiftr", variables = "temperature"),
             reference = climate,
             strict = FALSE,
             ui = shift_ui("none")

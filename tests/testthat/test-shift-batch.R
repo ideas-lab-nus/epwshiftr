@@ -128,7 +128,11 @@ batch_test__file_rows_for_request <- function(
 batch_test__period_coverage <- function(
     candidates,
     scenarios = "ssp585",
-    transform = daily_transform("epwshiftr", reconstruction = "power"),
+    transform = daily_transform(
+        "epwshiftr",
+        reconstruction = "power",
+        variables = "temperature"
+    ),
     variables = "tas",
     frequency = c(tas = "day"),
     periods = shift_spec__periods_from_years(2050L),

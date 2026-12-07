@@ -573,6 +573,50 @@ morpher__preflight_variables <- function(recipe, input_role) {
 }
 # }}}
 
+# Resolve effective required preflight variables against the actual variables
+# present in an extraction or climate summary so backends that declare dynamic
+# OR-alternatives without pre-morph HURS derivation (such as daily full-variable
+# morphing accepting huss/hurs and psl/ps) validate the satisfied alternative
+# rather than rejecting valid datasets on an unselected canonical alias.
+# morpher__resolve_preflight_variables {{{
+morpher__resolve_preflight_variables <- function(
+    recipe,
+    present_variables,
+    input_role = "model_future"
+) {
+    base_vars <- morpher__preflight_variables(recipe, input_role)
+    if (
+        !inherits(recipe, "epw_morph_recipe") ||
+            identical(input_role, "observed_reference") ||
+            !isTRUE(weather_method__capability(
+                recipe,
+                "dynamic_input_contracts"
+            )) ||
+            isTRUE(weather_method__capability(recipe, "pre_morph_hurs"))
+    ) {
+        return(base_vars)
+    }
+    requirements <- morpher__variable_requirements(recipe)
+    if (!length(requirements)) {
+        return(base_vars)
+    }
+    present <- collapse::funique(as.character(present_variables))
+    resolved <- character()
+    for (canonical in names(requirements)) {
+        matched <- morpher__requirement_match(
+            present,
+            requirements[[canonical]]
+        )
+        if (length(matched)) {
+            resolved <- c(resolved, matched)
+        } else {
+            resolved <- c(resolved, canonical)
+        }
+    }
+    collapse::funique(resolved)
+}
+# }}}
+
 # Build a structural diagnostic when extracted or summarized climate data do
 # not match a backend's scalar or variable-specific CMIP frequency contract.
 # morpher__frequency_diagnostic {{{

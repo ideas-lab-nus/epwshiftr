@@ -438,7 +438,11 @@ shared_inputs_test__fixture <- function(env = parent.frame()) {
             index_nodes = "https://example.org"
         ),
         periods = list(future = 2060L),
-        transform = daily_transform("epwshiftr", reconstruction = "power"),
+        transform = daily_transform(
+            "epwshiftr",
+            reconstruction = "power",
+            variables = "temperature"
+        ),
         reference = shift_reference(2000L),
         store = file.path(root, "store"),
         dir = file.path(root, "output"),

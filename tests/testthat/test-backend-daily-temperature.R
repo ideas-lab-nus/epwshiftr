@@ -36,7 +36,10 @@ daily_backend_test__context <- function(
             variables = variables,
             frequency = frequency
         ),
-        recipe = epw_morph_recipe("daily_temperature")
+        recipe = epw_morph_recipe(
+            "daily_temperature",
+            options = list(variables = "temperature")
+        )
     )
 }
 # }}}
@@ -107,9 +110,25 @@ test_that("shared temperature conversion handles mixed supported units", {
 test_that("daily temperature backend validates options and optional extrema", {
     backend <- epw_morph_backend("daily_temperature")
     expect_true(backend$requires_reference)
-    expect_identical(backend$required_variables(), "tas")
+    expect_identical(
+        backend$required_variables(),
+        c("tas", "hurs", "psl", "rlds", "rsds", "sfcWind", "clt", "pr")
+    )
+    expect_identical(
+        epw_morph_variables(epw_morph_recipe(
+            "daily_temperature",
+            options = list(variables = "temperature")
+        )),
+        "tas"
+    )
     expect_equal(
-        epw_morph_variables(backend, include_optional = TRUE),
+        epw_morph_variables(
+            epw_morph_recipe(
+                "daily_temperature",
+                options = list(variables = "temperature")
+            ),
+            include_optional = TRUE
+        ),
         c("tas", "tasmin", "tasmax")
     )
 
@@ -213,7 +232,8 @@ test_that("registered daily recipe preserves the established backend output", {
     registered_context$recipe <- epw_morph_recipe(
         name = "daily_temperature",
         policy = "harmonized",
-        spec = "epwshiftr_daily_power"
+        spec = "epwshiftr_daily_power",
+        options = list(variables = "temperature")
     )
 
     expect_warning(
@@ -484,7 +504,8 @@ test_that("daily temperature backend runs and resumes through EpwMorpher", {
         site_id = "SIN",
         transform = daily_transform(
             "epwshiftr",
-            reconstruction = "power"
+            reconstruction = "power",
+            variables = "temperature"
         )
     )
     periods <- epw_morph_periods(`2060s` = 2061L)
