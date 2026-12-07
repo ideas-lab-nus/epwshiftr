@@ -216,7 +216,7 @@ child plans or resumes interrupted runs independently.</p>
 <span>  refresh <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span>
 <span></span>
-<span><span class="fu">shift_outputs</span><span class="op">(</span><span class="va">x</span>, store <span class="op">=</span> <span class="cn">NULL</span>, refresh <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="fu">shift_outputs</span><span class="op">(</span><span class="va">x</span>, store <span class="op">=</span> <span class="cn">NULL</span>, refresh <span class="op">=</span> <span class="cn">TRUE</span>, aggregated <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_status</span><span class="op">(</span><span class="va">x</span>, store <span class="op">=</span> <span class="cn">NULL</span>, refresh <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
@@ -297,7 +297,8 @@ child plans or resumes interrupted runs independently.</p>
 <span>  calibration <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  store <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  control <span class="op">=</span> <span class="fu">shift_control</span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  ui <span class="op">=</span> <span class="fu">shift_ui</span><span class="op">(</span><span class="op">)</span></span>
+<span>  ui <span class="op">=</span> <span class="fu">shift_ui</span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  aggregate <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_reference</span><span class="op">(</span></span>
@@ -588,6 +589,13 @@ stages.</p></dd>
 <dd><p>Optional data columns to keep.</p></dd>
 
 
+<dt id="arg-aggregated">aggregated<a class="anchor" aria-label="anchor" href="#arg-aggregated"></a></dt>
+<dd><p>Logical; when <code>TRUE</code> and <code>x</code> is a <code>ShiftBatch</code> run with
+<code>shift_epw_future(..., aggregate = ...)</code>, return the aggregated EPW
+manifest produced by <code><a href="shift_epw_aggregate.html">shift_epw_aggregate()</a></code> instead of individual annual
+outputs.</p></dd>
+
+
 <dt id="arg-follow">follow<a class="anchor" aria-label="anchor" href="#arg-follow"></a></dt>
 <dd><p>Whether to continue watching until the run reaches a terminal
 status.</p></dd>
@@ -735,6 +743,16 @@ combined with <code>background = TRUE</code>.</p></dd>
 <dd><p>Workflow controls from <code>shift_control()</code>. Use
 <code>shift_control(dry_run = TRUE)</code> or <code>shift_control(background = TRUE)</code> to
 control execution mode.</p></dd>
+
+
+<dt id="arg-aggregate">aggregate<a class="anchor" aria-label="anchor" href="#arg-aggregate"></a></dt>
+<dd><p>Optional multi-year EPW aggregation specification created by
+<code><a href="epw_aggregate.html">epw_aggregate()</a></code> (or a built-in method string such as <code>"tmy"</code>, <code>"tmy3"</code>,
+<code>"xmy"</code>, or <code>"select_year"</code>). When supplied and foreground execution
+completes, <code><a href="shift_epw_aggregate.html">shift_epw_aggregate()</a></code> synthesizes the generated annual EPW
+files into <code>file.path(dir, "aggregated")</code> and attaches the manifest to the
+returned <code>ShiftBatch</code> (inspectable via
+<code>shift_outputs(batch, aggregated = TRUE)</code>).</p></dd>
 
 
 <dt id="arg-period">period<a class="anchor" aria-label="anchor" href="#arg-period"></a></dt>
