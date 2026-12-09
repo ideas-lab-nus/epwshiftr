@@ -168,9 +168,14 @@ match.</p></dd>
     <div id="value">
     <h2>Value</h2>
     <p>A <code>data.table</code> with one row per aggregated site/group containing
-<code>site</code>, <code>method</code>, <code>n_years</code>, <code>status</code>, <code>reused</code>, <code>epw</code>, <code>receipt</code>,
-<code>selected_years</code> (list-column of 12 named integer source years), and
-<code>selected_months</code> (list-column of 12-row month-selection tables).</p>
+<code>product_id</code> (deterministic path-independent product identifier), <code>site</code>,
+<code>method</code>, <code>n_years</code>, <code>status</code>, <code>reused</code>, <code>epw</code>, <code>sha256</code>, <code>file_size</code>,
+<code>package_version</code>, write-time QA columns (<code>qa_status</code>, <code>readback_verified</code>,
+<code>qa_warning_count</code>, <code>qa_abnormal_replaced</code>, <code>qa_physical_issues</code>,
+<code>qa_json</code>; <code>NA</code> when reusing legacy receipts without QA metadata),
+<code>receipt</code>, <code>selected_years</code> (list-column of 12 named integer source years),
+<code>selected_months</code> (list-column of 12-row month-selection tables), and any
+upstream scenario/transform identity columns present on <code>x</code>.</p>
     </div>
 
   </div>

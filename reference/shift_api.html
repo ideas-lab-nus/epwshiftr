@@ -476,7 +476,13 @@ is routed only to methods that accept observational input.</p></dd>
 
 
 <dt id="arg-strict">strict<a class="anchor" aria-label="anchor" href="#arg-strict"></a></dt>
-<dd><p>If <code>TRUE</code>, abort when diagnostics contain errors.</p></dd>
+<dd><p>If <code>TRUE</code>, abort when diagnostics contain errors. For
+<code>ShiftOutputs</code>, <code>ShiftRun</code>, and <code>ShiftBatch</code>, <code>shift_check()</code> verifies EPW
+file existence (store, export, and aggregated paths), recorded write-time
+readback status (<code>readback_verified</code>), and write-time QA status
+(<code>qa_status</code>); missing files, failed readback, or failed QA are errors,
+loose-audit QA warnings emit warnings (without aborting <code>strict = TRUE</code>),
+and legacy rows without recorded QA emit informational diagnostics.</p></dd>
 
 
 <dt id="arg-complete-only">complete_only<a class="anchor" aria-label="anchor" href="#arg-complete-only"></a></dt>
@@ -592,8 +598,9 @@ stages.</p></dd>
 <dt id="arg-aggregated">aggregated<a class="anchor" aria-label="anchor" href="#arg-aggregated"></a></dt>
 <dd><p>Logical; when <code>TRUE</code> and <code>x</code> is a <code>ShiftBatch</code> run with
 <code>shift_epw_future(..., aggregate = ...)</code>, return the aggregated EPW
-manifest produced by <code><a href="shift_epw_aggregate.html">shift_epw_aggregate()</a></code> instead of individual annual
-outputs.</p></dd>
+manifest produced by <code><a href="shift_epw_aggregate.html">shift_epw_aggregate()</a></code> (including <code>product_id</code>,
+<code>sha256</code>, <code>file_size</code>, <code>package_version</code>, and write-time QA columns)
+instead of individual annual outputs.</p></dd>
 
 
 <dt id="arg-follow">follow<a class="anchor" aria-label="anchor" href="#arg-follow"></a></dt>
