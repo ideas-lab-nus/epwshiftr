@@ -79,6 +79,17 @@
   `"mean"` point resampling), `shift_history()`, `shift_summary()`, and
   `shift_check()` (#255, #288, #334, #338, #340).
 
+* Added write-time EPW readback verification, lightweight timeline/abnormal-value/
+  physical-plausibility QA auditing, and deterministic, path-independent
+  `product_id` identifiers across future and multi-year aggregated EPWs.
+  `shift_outputs()` and `shift_epw_aggregate()` expose `product_id`, file
+  checksums (`sha256`, `baseline_epw_sha256`), `file_size`, `package_version`,
+  `config_hash`, and persisted QA summaries (`qa_status`, `readback_verified`,
+  `qa_warning_count`, `qa_abnormal_replaced`, `qa_physical_issues`, `qa_json`),
+  and `shift_check()` validates file existence, readback verification, and QA
+  diagnostics across `ShiftOutputs`, `ShiftRun`, and `ShiftBatch` (including
+  aggregated EPWs) (#344).
+
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
   transform specification without downloading NetCDF payloads (#133, #242,

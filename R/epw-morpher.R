@@ -1147,6 +1147,9 @@ EpwMorpher <- R6::R6Class(
                         results
                     )
                     n_results <- nrow(results)
+                    pkg_version <- as.character(utils::packageVersion(
+                        "epwshiftr"
+                    ))
                     output_rows <- vector("list", n_results)
                     artifact_specs <- vector("list", n_results)
                     pending_idx <- integer(n_results)
@@ -1268,10 +1271,11 @@ EpwMorpher <- R6::R6Class(
                             weather_year = result$weather_year[[1L]],
                             copy_data = FALSE
                         )
-                        morph_writer__save_epw(
+                        saved <- morph_writer__save_epw(
                             new_epw,
                             output_path,
-                            overwrite = overwrite
+                            overwrite = overwrite,
+                            return_qa = TRUE
                         )
                         member_fields <- list(
                             output_type = result$output_type[[1L]],
@@ -1293,7 +1297,9 @@ EpwMorpher <- R6::R6Class(
                                 list(
                                     morph_id = morph_id,
                                     case_id = result$case_id[[1L]],
-                                    result_id = result$result_id[[1L]]
+                                    result_id = result$result_id[[1L]],
+                                    qa_status = saved$qa$qa_status,
+                                    readback_verified = saved$qa$readback_verified
                                 ),
                                 member_fields,
                                 meta
@@ -1325,6 +1331,12 @@ EpwMorpher <- R6::R6Class(
                             variant_label = state__chr1(meta$variant_label),
                             period = state__chr1(meta$period),
                             member_fields,
+                            qa_status = state__chr1(saved$qa$qa_status),
+                            readback_verified = isTRUE(
+                                saved$qa$readback_verified
+                            ),
+                            qa_json = state__chr1(saved$qa_json),
+                            package_version = pkg_version,
                             created_at = state__now_utc(),
                             stringsAsFactors = FALSE
                         )

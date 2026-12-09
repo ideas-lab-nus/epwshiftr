@@ -48,9 +48,14 @@ match.}
 }
 \value{
 A \code{data.table} with one row per aggregated site/group containing
-\code{site}, \code{method}, \code{n_years}, \code{status}, \code{reused}, \code{epw}, \code{receipt},
-\code{selected_years} (list-column of 12 named integer source years), and
-\code{selected_months} (list-column of 12-row month-selection tables).
+\code{product_id} (deterministic path-independent product identifier), \code{site},
+\code{method}, \code{n_years}, \code{status}, \code{reused}, \code{epw}, \code{sha256}, \code{file_size},
+\code{package_version}, write-time QA columns (\code{qa_status}, \code{readback_verified},
+\code{qa_warning_count}, \code{qa_abnormal_replaced}, \code{qa_physical_issues},
+\code{qa_json}; \code{NA} when reusing legacy receipts without QA metadata),
+\code{receipt}, \code{selected_years} (list-column of 12 named integer source years),
+\code{selected_months} (list-column of 12-row month-selection tables), and any
+upstream scenario/transform identity columns present on \code{x}.
 }
 \description{
 Synthesize a single 8760-hour EPW file per site (or site/scenario group)

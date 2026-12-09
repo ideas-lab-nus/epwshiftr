@@ -332,7 +332,13 @@ plan-backed \code{ShiftReferenceSpec}, or \code{ShiftClimate} stage) containing
 observed weather when required by \code{transform}. In \code{\link[=shift_epw_future]{shift_epw_future()}}, it
 is routed only to methods that accept observational input.}
 
-\item{strict}{If \code{TRUE}, abort when diagnostics contain errors.}
+\item{strict}{If \code{TRUE}, abort when diagnostics contain errors. For
+\code{ShiftOutputs}, \code{ShiftRun}, and \code{ShiftBatch}, \code{\link[=shift_check]{shift_check()}} verifies EPW
+file existence (store, export, and aggregated paths), recorded write-time
+readback status (\code{readback_verified}), and write-time QA status
+(\code{qa_status}); missing files, failed readback, or failed QA are errors,
+loose-audit QA warnings emit warnings (without aborting \code{strict = TRUE}),
+and legacy rows without recorded QA emit informational diagnostics.}
 
 \item{complete_only}{Whether \code{\link[=shift_morph]{shift_morph()}} should morph only complete
 extraction plans when a climate stage also contains failed or incomplete
@@ -406,8 +412,9 @@ stages.}
 
 \item{aggregated}{Logical; when \code{TRUE} and \code{x} is a \code{ShiftBatch} run with
 \code{shift_epw_future(..., aggregate = ...)}, return the aggregated EPW
-manifest produced by \code{\link[=shift_epw_aggregate]{shift_epw_aggregate()}} instead of individual annual
-outputs.}
+manifest produced by \code{\link[=shift_epw_aggregate]{shift_epw_aggregate()}} (including \code{product_id},
+\code{sha256}, \code{file_size}, \code{package_version}, and write-time QA columns)
+instead of individual annual outputs.}
 
 \item{follow}{Whether to continue watching until the run reaches a terminal
 status.}

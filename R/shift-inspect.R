@@ -2271,8 +2271,9 @@ shift_coverage <- function(x, refresh = TRUE) {
 
 #' @param aggregated Logical; when `TRUE` and `x` is a `ShiftBatch` run with
 #'   `shift_epw_future(..., aggregate = ...)`, return the aggregated EPW
-#'   manifest produced by [shift_epw_aggregate()] instead of individual annual
-#'   outputs.
+#'   manifest produced by [shift_epw_aggregate()] (including `product_id`,
+#'   `sha256`, `file_size`, `package_version`, and write-time QA columns)
+#'   instead of individual annual outputs.
 #' @rdname shift_api
 #' @export
 # shift_outputs {{{
@@ -2284,10 +2285,12 @@ shift_outputs <- function(x, store = NULL, refresh = TRUE, aggregated = FALSE) {
         if (S7::S7_inherits(x, ShiftBatch)) {
             agg <- x@meta$aggregated
             if (is.data.frame(agg)) {
-                return(data.table::as.data.table(data.table::copy(agg)))
+                return(shift_outputs_enrich__normalize_aggregated(agg))
             }
         }
-        return(data.table::data.table())
+        return(shift_outputs_enrich__normalize_aggregated(
+            data.table::data.table()
+        ))
     }
     shift_inspect__batch_or_stage(
         x,
@@ -2304,53 +2307,62 @@ shift_outputs <- function(x, store = NULL, refresh = TRUE, aggregated = FALSE) {
                         error = function(e) NULL
                     )
                     if (!S7::S7_inherits(result, ShiftOutputs)) {
-                        return(data.table::data.table())
+                        return(shift_outputs_enrich__empty_epw_outputs())
                     }
-                    return(shift_outputs(result, refresh = FALSE))
+                    return(shift_outputs_enrich__outputs_for_stage(
+                        result,
+                        run = stage
+                    ))
                 }
                 morph_id <- stage@ids$morph_id
                 if (is.na(morph_id) || !nzchar(morph_id)) {
-                    return(data.table::data.table())
+                    return(shift_outputs_enrich__empty_epw_outputs())
                 }
-                outputs <- shift_run_store__with_store(
+                cases <- shift_cases(stage, refresh = FALSE)
+                return(shift_run_store__with_store(
                     stage,
                     function(run_store) {
-                        shift_inspect__epw_output_rows(run_store, morph_id)
+                        raw <- shift_inspect__epw_output_rows(
+                            run_store,
+                            morph_id
+                        )
+                        shift_outputs_enrich__epw_outputs(
+                            store = run_store,
+                            outputs = raw,
+                            run = stage,
+                            cases = cases,
+                            stage = stage
+                        )
                     },
                     allow_error = TRUE,
-                    default = data.table::as.data.table(shift_stage__coalesce(
-                        stage@meta$outputs,
-                        data.table::data.table()
-                    ))
-                )
-                cases <- shift_cases(stage, refresh = FALSE)
-                if (nrow(outputs) && nrow(cases)) {
-                    exports <- cases[
-                        !is.na(output_id),
-                        .(output_id, export_path)
-                    ]
-                    outputs <- merge(
-                        outputs,
-                        exports,
-                        by = "output_id",
-                        all.x = TRUE,
-                        sort = FALSE
+                    default = shift_outputs_enrich__epw_outputs(
+                        store = NULL,
+                        outputs = data.table::as.data.table(
+                            shift_stage__coalesce(
+                                stage@meta$outputs,
+                                data.table::data.table()
+                            )
+                        ),
+                        run = stage,
+                        cases = cases,
+                        stage = stage
                     )
-                }
-                return(outputs[])
+                ))
             }
             if (S7::S7_inherits(stage, ShiftOutputs)) {
-                return(data.table::as.data.table(shift_stage__coalesce(
-                    stage@meta$outputs,
-                    data.table::data.table()
-                )))
+                return(shift_outputs_enrich__outputs_for_stage(stage))
             }
             ids <- shift_inspect__ids(stage)
             if (is.null(ids$morph_id)) {
-                return(data.table::data.table())
+                return(shift_outputs_enrich__empty_epw_outputs())
             }
             shift_run_store__with_store(stage, function(store) {
-                shift_inspect__epw_output_rows(store, ids$morph_id)
+                raw <- shift_inspect__epw_output_rows(store, ids$morph_id)
+                shift_outputs_enrich__epw_outputs(
+                    store = store,
+                    outputs = raw,
+                    stage = stage
+                )
             })
         },
         refresh = if (resolved_from_id) FALSE else refresh

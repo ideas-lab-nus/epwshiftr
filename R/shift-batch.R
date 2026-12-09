@@ -2339,7 +2339,8 @@ S7::method(print, ShiftBatch) <- function(x, ...) {
 }
 # }}}
 
-# Validate every child and combine diagnostics under the batch identity.
+# Validate every child (including output availability, readback status, and QA
+# summary warnings) and combine diagnostics under the batch identity.
 # S7::method(shift_check, ShiftBatch) {{{
 S7::method(shift_check, ShiftBatch) <- function(
     x,
@@ -2349,12 +2350,45 @@ S7::method(shift_check, ShiftBatch) <- function(
 ) {
     checkmate::assert_flag(strict)
     checkmate::assert_flag(network)
-    diagnostics <- shift_batch__diagnostics(
+    base_diagnostics <- shift_batch__diagnostics(
         x@meta$children,
         x@meta$manifest,
         refresh = FALSE,
         shared_failure = x@meta[["shared_failure"]]
     )
+    child_rows <- lapply(seq_along(x@meta$children), function(index) {
+        child <- x@meta$children[[index]]
+        if (
+            !S7::S7_inherits(child, ShiftRun) &&
+                !S7::S7_inherits(child, ShiftOutputs)
+        ) {
+            return(data.table::data.table())
+        }
+        diags <- tryCatch(
+            shift_check(child, strict = FALSE, network = network),
+            error = function(error) {
+                shift_stage__diagnostic(
+                    "batch",
+                    "error",
+                    "batch_child_inspection_failed",
+                    conditionMessage(error),
+                    action = "Inspect or resume the affected child run."
+                )
+            }
+        )
+        shift_batch__attach_identity_cols(diags, x@meta$manifest[index])
+    })
+    parts <- c(list(base_diagnostics), child_rows)
+
+    agg_diags <- shift_stage__check_aggregated_outputs(x@meta$aggregated)
+    if (nrow(agg_diags)) {
+        parts <- c(parts, list(agg_diags))
+    }
+
+    diagnostics <- data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
+    if (nrow(diagnostics)) {
+        diagnostics <- unique(diagnostics)
+    }
     if (isTRUE(strict) && any(diagnostics$severity %in% "error")) {
         shift_stage__abort_diagnostics(diagnostics)
     }

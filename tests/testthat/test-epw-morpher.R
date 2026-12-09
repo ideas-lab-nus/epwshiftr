@@ -1989,4 +1989,182 @@ test_that("morph_store__parquet_read_chunks() delegates to store_parquet__read_c
     expect_identical(nrow(empty_yr), 0L)
 })
 
+test_that("EpwMorpher$write_epw() persists lightweight QA in DuckDB, migrates existing stores, and enforces loose-audit blocking", {
+    skip_on_cran()
+    variables <- epw_morph_variables("recommended")
+    fx <- morpher_test__cloned_monthly_store(variables = variables)
+    store <- fx$store
+    plan <- fx$plan
+    # Use illuminance_model = "preserve" so tropical Singapore zenith_luminance
+    # (which Perez 1990 drives >= 9999 and EPW serialization genuinely replaces
+    # with the 9999 missing sentinel) does not confound the clean-write check.
+    clean_transform <- monthly_transform(
+        "epwshiftr",
+        illuminance_model = "preserve"
+    )
+    morpher <- epw_morpher(
+        store = store,
+        epw = get_cache_epw(),
+        site_id = "SIN",
+        transform = clean_transform
+    )
+    periods <- epw_morph_periods(`2060s` = 2060L)
+    climate <- morpher$summarise_climate(plan$plan_id, periods, strict = TRUE)
+    baseline <- morpher$summarise_baseline()
+    morph_plan <- morpher$plan(
+        summary_id = unique(climate$summary_id),
+        baseline_id = unique(baseline$baseline_id),
+        strict = TRUE
+    )
+    results <- morpher$run(morph_plan$morph_id, overwrite = TRUE)
+
+    # 1. Normal write persists ok QA status, readback_verified = TRUE, valid
+    # qa_json, and package_version on epw_output.
+    expected_pkg_ver <- as.character(utils::packageVersion("epwshiftr"))
+    outputs <- morpher$write_epw(
+        morph_id = morph_plan$morph_id,
+        dir = "outputs/qa-normal",
+        separate = FALSE,
+        overwrite = TRUE
+    )
+    expect_identical(outputs$qa_status, "ok")
+    expect_identical(outputs$readback_verified, TRUE)
+    expect_true(is.character(outputs$qa_json) && nzchar(outputs$qa_json))
+    expect_identical(outputs$package_version, expected_pkg_ver)
+    qa_clean <- jsonlite::fromJSON(outputs$qa_json, simplifyVector = FALSE)
+    expect_identical(qa_clean$qa_status, "ok")
+    expect_true(isTRUE(qa_clean$readback_verified))
+    expect_identical(qa_clean$row_count, 8760L)
+    expect_identical(qa_clean$summary$abnormal_replaced_total, 0L)
+    expect_identical(qa_clean$summary$physical_anomaly_total, 0L)
+
+    # Resuming preserves persisted QA columns and persisted package_version.
+    ddb_exec(
+        store__conn(store),
+        "UPDATE epw_output SET package_version = '0.1.9000'"
+    )
+    resumed <- morpher$write_epw(
+        morph_id = morph_plan$morph_id,
+        dir = "outputs/qa-normal",
+        separate = FALSE,
+        overwrite = FALSE,
+        resume = TRUE
+    )
+    expect_identical(resumed$qa_status, "ok")
+    expect_identical(resumed$readback_verified, TRUE)
+    expect_identical(resumed$qa_json, outputs$qa_json)
+    expect_identical(resumed$package_version, "0.1.9000")
+
+    # 2. Existing stores missing QA or package_version columns are idempotently
+    # migrated on reopen, keeping legacy rows as NA without breaking resume.
+    store_path <- store$path
+    ddb_exec(store__conn(store), "ALTER TABLE epw_output DROP COLUMN qa_status")
+    ddb_exec(
+        store__conn(store),
+        "ALTER TABLE epw_output DROP COLUMN readback_verified"
+    )
+    ddb_exec(store__conn(store), "ALTER TABLE epw_output DROP COLUMN qa_json")
+    ddb_exec(
+        store__conn(store),
+        "ALTER TABLE epw_output DROP COLUMN package_version"
+    )
+    store$close()
+    reopened <- EsgStore$new(store_path, create = FALSE)
+    withr::defer(reopened$close())
+    migrated_rows <- store__read_table(reopened, "epw_output")
+    expect_true(all(
+        c("qa_status", "readback_verified", "qa_json", "package_version") %in%
+            names(migrated_rows)
+    ))
+    expect_true(is.na(migrated_rows$qa_status[[1L]]))
+    expect_true(is.na(migrated_rows$readback_verified[[1L]]))
+    expect_true(is.na(migrated_rows$qa_json[[1L]]))
+    expect_true(is.na(migrated_rows$package_version[[1L]]))
+
+    # Empty / legacy normalization preserves 0-row tables and NA_character_.
+    norm_zero <- morph_store__normalize_output_qa(data.table::data.table())
+    expect_identical(nrow(norm_zero), 0L)
+    expect_true(all(
+        c("qa_status", "readback_verified", "qa_json", "package_version") %in%
+            names(norm_zero)
+    ))
+    expect_true(is.character(norm_zero$package_version))
+    norm_blank <- morph_store__normalize_output_qa(
+        data.table::data.table(output_id = "out-1", package_version = "")
+    )
+    expect_identical(norm_blank$package_version, NA_character_)
+
+    morpher2 <- epw_morpher(
+        store = reopened,
+        epw = get_cache_epw(),
+        site_id = "SIN",
+        transform = clean_transform
+    )
+
+    # 3. Injected NaN, out-of-range, and physical anomaly in persisted result
+    # Parquet must NOT abort write_epw(); QA warning is persisted in DuckDB.
+    result_path <- store_abs_path(
+        results$output_path[[1L]],
+        root = reopened$path
+    )
+    res_dt <- morph_store__parquet_read(reopened, result_path)
+    anom_dt <- data.table::copy(res_dt)
+    data.table::set(
+        anom_dt,
+        i = c(1L, 2L),
+        j = "dry_bulb_temperature",
+        value = c(NaN, 92.0)
+    )
+    data.table::set(
+        anom_dt,
+        i = 50L,
+        j = "dew_point_temperature",
+        value = anom_dt[["dry_bulb_temperature"]][[50L]] + 4.0
+    )
+    morpher__parquet_write(reopened, anom_dt, result_path)
+
+    warn_outputs <- morpher2$write_epw(
+        morph_id = morph_plan$morph_id,
+        dir = "outputs/qa-warning",
+        separate = FALSE,
+        overwrite = TRUE
+    )
+    expect_identical(warn_outputs$qa_status, "warning")
+    expect_identical(warn_outputs$readback_verified, TRUE)
+    qa_warn <- jsonlite::fromJSON(warn_outputs$qa_json, simplifyVector = FALSE)
+    expect_identical(qa_warn$qa_status, "warning")
+    expect_identical(qa_warn$summary$abnormal_replaced_nonfinite_total, 1L)
+    expect_identical(qa_warn$summary$abnormal_replaced_out_of_range_total, 1L)
+    expect_identical(qa_warn$summary$abnormal_replaced_total, 2L)
+    expect_identical(qa_warn$physical_checks$dew_point_exceeds_dry_bulb, 1L)
+    expect_identical(morpher2$status(morph_plan$morph_id)$status, "epw_written")
+    stored_warn <- morpher2$outputs(morph_plan$morph_id)
+    expect_identical(stored_warn$qa_status, "warning")
+    expect_identical(stored_warn$readback_verified, TRUE)
+
+    # 4. Corrupted timeline in persisted result Parquet MUST abort write_epw()
+    # without publishing any EPW file.
+    corrupt_dt <- data.table::copy(res_dt)
+    data.table::set(corrupt_dt, i = 10L, j = "hour", value = 9L)
+    morpher__parquet_write(reopened, corrupt_dt, result_path)
+    expect_error(
+        morpher2$write_epw(
+            morph_id = morph_plan$morph_id,
+            dir = "outputs/qa-corrupt",
+            separate = FALSE,
+            overwrite = TRUE
+        ),
+        "EPW timeline validation failed"
+    )
+    expect_identical(morpher2$status(morph_plan$morph_id)$status, "failed")
+    expect_identical(
+        length(list.files(
+            file.path(reopened$path, "outputs/qa-corrupt"),
+            pattern = "[.]epw$",
+            recursive = TRUE
+        )),
+        0L
+    )
+})
+
 # vim: fdm=marker :

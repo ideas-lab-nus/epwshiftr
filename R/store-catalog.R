@@ -375,11 +375,13 @@ store_catalog__init_epw_morph_schema <- function(exec) {
             artifact_id VARCHAR, path VARCHAR, source_id VARCHAR, experiment_id VARCHAR,
             variant_label VARCHAR, period VARCHAR, output_type VARCHAR, sequence_id VARCHAR,
             weather_year INTEGER, calendar VARCHAR, stochastic_seed INTEGER, member_count INTEGER,
-            provenance_json VARCHAR, created_at TIMESTAMP
+            provenance_json VARCHAR, qa_status VARCHAR, readback_verified BOOLEAN, qa_json VARCHAR,
+            package_version VARCHAR, created_at TIMESTAMP
         )"
     )
-    # Existing stores may predate valid-row pooling or year-addressable
-    # result/output columns; add each nullable column idempotently.
+    # Existing stores may predate valid-row pooling, year-addressable
+    # result/output columns, write-time QA columns, or output package_version;
+    # add each nullable column idempotently.
     year_cols <- c(
         "output_type VARCHAR",
         "sequence_id VARCHAR",
@@ -389,12 +391,22 @@ store_catalog__init_epw_morph_schema <- function(exec) {
         "member_count INTEGER",
         "provenance_json VARCHAR"
     )
+    qa_cols <- c(
+        "qa_status VARCHAR",
+        "readback_verified BOOLEAN",
+        "qa_json VARCHAR"
+    )
     store_catalog__add_columns(
         exec,
         list(
             epw_climate_summary = "n_valid INTEGER",
             epw_morph_result = year_cols,
-            epw_output = c("result_id VARCHAR", year_cols)
+            epw_output = c(
+                "result_id VARCHAR",
+                year_cols,
+                qa_cols,
+                "package_version VARCHAR"
+            )
         )
     )
     invisible(NULL)

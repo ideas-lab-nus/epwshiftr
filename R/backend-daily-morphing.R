@@ -828,6 +828,10 @@ daily_morph__physics_apply <- function(data, options, context) {
         data.table::set(weather, j = field, value = updates[[field]])
     }
 
+    # Restore canonical EPW missing sentinels on the morphed result table so
+    # direct backend outputs remain EPW-valid. Write-time QA compares sentinels
+    # against the baseline EPW, so any sentinel introduced on a baseline-valid
+    # row is still flagged as a write-time abnormal replacement warning.
     weather <- epw_file_fill_abnormal(
         weather,
         missing = TRUE,
