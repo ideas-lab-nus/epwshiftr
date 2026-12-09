@@ -1,4 +1,4 @@
-#' @include epw-file.R epw-physics.R shift-stage.R
+#' @include epw-file.R epw-physics.R shift-stage.R product-id.R
 NULL
 
 # Shared Multi-Year EPW Aggregator Engine
@@ -1785,7 +1785,10 @@ epw_agg__select_custom <- function(records, spec, grp, input_years, cal) {
         selected_months = selected_months,
         effective_weights = numeric(),
         diagnostics = list(),
-        custom_weather = list(assembled = assembled, calc = calc),
+        custom_weather = list(
+            assembled = assembled,
+            calc = calc
+        ),
         selection_mode = "custom_hourly_weather"
     )
 }
@@ -1800,7 +1803,8 @@ epw_agg__close_physical <- function(
     temp_smoothed_hours = rep.int(FALSE, 8760L),
     boundaries_smoothed = 0L,
     smoothed_hours = rep.int(FALSE, 8760L),
-    force_rh_closure = FALSE
+    force_rh_closure = FALSE,
+    baseline = NULL
 ) {
     tdb <- as.numeric(calc[["dry_bulb_temperature"]])
     tdp <- as.numeric(calc[["dew_point_temperature"]])
@@ -1905,20 +1909,42 @@ epw_agg__close_physical <- function(
         opaque_sky_cover = opq_sky_val
     )
     for (field in names(updates)) {
-        data.table::set(assembled, j = field, value = updates[[field]])
+        upd <- updates[[field]]
+        if (is.null(baseline) && field %in% names(EPW_FILE_FIELD_SPECS)) {
+            # Preserve explicit EPW missing sentinels already present in
+            # `assembled` when physical closure leaves them as plain NA, so
+            # custom 8760-row tables carrying inherent sentinels from any input
+            # year are not misclassified as newly replaced non-finite values,
+            # while newly injected NA/NaN/Inf values remain audited.
+            spec_field <- EPW_FILE_FIELD_SPECS[[field]]
+            orig_num <- suppressWarnings(as.numeric(assembled[[field]]))
+            keep_sentinel <- epw_file__is_missing_sentinel(
+                orig_num,
+                spec_field
+            ) &
+                is.na(upd) &
+                !is.nan(upd)
+            if (any(keep_sentinel)) {
+                upd[keep_sentinel] <- orig_num[keep_sentinel]
+            }
+        }
+        data.table::set(assembled, j = field, value = upd)
     }
 
-    assembled <- epw_file_fill_abnormal(
+    filled <- epw_file_fill_abnormal(
         assembled,
         missing = TRUE,
         out_of_range = TRUE,
         special = TRUE,
-        copy = FALSE
+        copy = FALSE,
+        baseline = baseline,
+        audit = TRUE
     )
-    assembled <- epw_file_normalize_weather(assembled, copy = FALSE)
+    assembled <- epw_file_normalize_weather(filled$weather, copy = FALSE)
 
     list(
         weather = assembled,
+        fill_audit = filled$audit,
         corrections = list(
             boundaries_smoothed = as.integer(boundaries_smoothed),
             hours_smoothed = as.integer(sum(smoothed_hours)),
@@ -1944,7 +1970,8 @@ epw_agg__assemble_and_smooth <- function(records, selection, spec, cal) {
         return(epw_agg__close_physical(
             assembled = selection$custom_weather$assembled,
             calc = selection$custom_weather$calc,
-            force_rh_closure = TRUE
+            force_rh_closure = TRUE,
+            baseline = NULL
         ))
     }
 
@@ -1957,6 +1984,7 @@ epw_agg__assemble_and_smooth <- function(records, selection, spec, cal) {
         calc_slices[[m]] <- collapse::ss(rec$calc, rows, check = FALSE)
     }
     assembled <- data.table::rbindlist(raw_slices, use.names = TRUE)
+    baseline_weather <- data.table::copy(assembled)
     calc <- data.table::rbindlist(calc_slices, use.names = TRUE)
 
     h <- spec@boundary_smoothing_hours
@@ -2039,14 +2067,16 @@ epw_agg__assemble_and_smooth <- function(records, selection, spec, cal) {
         temp_smoothed_hours = temp_smoothed_hours,
         boundaries_smoothed = boundaries_smoothed,
         smoothed_hours = smoothed_hours,
-        force_rh_closure = FALSE
+        force_rh_closure = FALSE,
+        baseline = baseline_weather
     )
 }
 # }}}
 
 # Write an assembled 8760-hour EPW atomically using the template headers,
 # recalculated GROUND TEMPERATURES and TYPICAL/EXTREME PERIODS, and a
-# COMMENTS 2 provenance note, then verify readback via EpwFile$new().
+# COMMENTS 2 provenance note, verifying readback via EpwFile$save() and
+# computing the lightweight write-time QA summary.
 # epw_agg__write_epw {{{
 epw_agg__write_epw <- function(
     template_epw,
@@ -2055,10 +2085,17 @@ epw_agg__write_epw <- function(
     input_years,
     selected_months,
     path,
-    overwrite
+    overwrite,
+    fill_audit = NULL
 ) {
     path <- normalizePath(path.expand(path), winslash = "/", mustWork = FALSE)
     dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+    timeline <- morph_writer__validate_timeline(weather)
+    if (!identical(timeline$row_count, 8760L)) {
+        cli::cli_abort(
+            "Aggregated EPW output must contain exactly 8760 hourly rows, not {timeline$row_count}."
+        )
+    }
 
     headers <- template_epw$headers()
     # Ensure non-leap flag in HOLIDAYS/DAYLIGHT SAVINGS (record 5, field 1).
@@ -2129,16 +2166,18 @@ epw_agg__write_epw <- function(
             typical_extreme_periods = "recalculate"
         )
     )
-    out_epw$save(path, overwrite = overwrite)
+    out_epw$save(path, overwrite = overwrite, verify_readback = TRUE)
 
-    # Verify readback of the published EPW file.
-    verified <- EpwFile$new(path)
-    if (nrow(verified$data()) != 8760L) {
-        cli::cli_abort(
-            "Published aggregated EPW {.path {path}} failed 8760-hour readback verification."
-        )
-    }
-    normalizePath(path, winslash = "/", mustWork = TRUE)
+    qa <- morph_writer__qa_epw(
+        out_epw,
+        fill_audit = fill_audit,
+        readback_verified = TRUE
+    )
+    list(
+        path = normalizePath(path, winslash = "/", mustWork = TRUE),
+        qa = qa,
+        qa_json = morph_writer__qa_json(qa)
+    )
 }
 # }}}
 
@@ -2229,10 +2268,88 @@ epw_agg__try_reuse <- function(epw_path, receipt_path, cache_key) {
         as.integer(sel_tbl$source_year),
         month.abb[sel_tbl$month]
     )
+    qa_status <- state__nonempty_chr1(prev$qa_status, default = NA_character_)
+    readback_verified <- if (
+        is.logical(prev$readback_verified) &&
+            length(prev$readback_verified) == 1L &&
+            !is.na(prev$readback_verified)
+    ) {
+        prev$readback_verified
+    } else {
+        NA
+    }
+    qa_json <- state__nonempty_chr1(prev$qa_json, default = NA_character_)
+    qa_scalars <- morph_writer__qa_scalars(qa_json)
     list(
         selected_months = sel_tbl,
-        selected_years = sel_years
+        selected_years = sel_years,
+        output_sha256 = actual_sha,
+        package_version = state__nonempty_chr1(
+            prev$epwshiftr_version,
+            default = as.character(utils::packageVersion("epwshiftr"))
+        ),
+        qa_status = qa_status,
+        readback_verified = readback_verified,
+        qa_warning_count = qa_scalars$qa_warning_count[[1L]],
+        qa_abnormal_replaced = qa_scalars$qa_abnormal_replaced[[1L]],
+        qa_physical_issues = qa_scalars$qa_physical_issues[[1L]],
+        qa_json = qa_json
     )
+}
+# }}}
+
+# Assemble one standardized manifest row for shift_epw_aggregate(), shared by
+# both content-addressed reuse and freshly written branches so column order
+# and storage types stay identical.
+# epw_agg__manifest_row {{{
+epw_agg__manifest_row <- function(
+    product_id,
+    site,
+    method,
+    n_years,
+    reused,
+    epw,
+    sha256,
+    file_size,
+    package_version,
+    qa_status,
+    readback_verified,
+    qa_warning_count,
+    qa_abnormal_replaced,
+    qa_physical_issues,
+    qa_json,
+    receipt,
+    selected_years,
+    selected_months,
+    identity = list()
+) {
+    row <- data.table::data.table(
+        product_id = product_id,
+        site = site,
+        method = method,
+        n_years = as.integer(n_years),
+        status = "complete",
+        reused = isTRUE(reused),
+        epw = epw,
+        sha256 = sha256,
+        file_size = as.numeric(file_size),
+        package_version = package_version,
+        qa_status = qa_status,
+        readback_verified = as.logical(readback_verified),
+        qa_warning_count = as.integer(qa_warning_count),
+        qa_abnormal_replaced = as.integer(qa_abnormal_replaced),
+        qa_physical_issues = as.integer(qa_physical_issues),
+        qa_json = qa_json,
+        receipt = receipt,
+        selected_years = list(selected_years),
+        selected_months = list(selected_months)
+    )
+    if (length(identity)) {
+        for (nm in names(identity)) {
+            data.table::set(row, j = nm, value = identity[[nm]])
+        }
+    }
+    row
 }
 # }}}
 
@@ -2268,9 +2385,14 @@ epw_agg__try_reuse <- function(epw_path, receipt_path, cache_key) {
 #' @param ui A [shift_ui()] options object controlling progress presentation.
 #'
 #' @return A `data.table` with one row per aggregated site/group containing
-#'   `site`, `method`, `n_years`, `status`, `reused`, `epw`, `receipt`,
-#'   `selected_years` (list-column of 12 named integer source years), and
-#'   `selected_months` (list-column of 12-row month-selection tables).
+#'   `product_id` (deterministic path-independent product identifier), `site`,
+#'   `method`, `n_years`, `status`, `reused`, `epw`, `sha256`, `file_size`,
+#'   `package_version`, write-time QA columns (`qa_status`, `readback_verified`,
+#'   `qa_warning_count`, `qa_abnormal_replaced`, `qa_physical_issues`,
+#'   `qa_json`; `NA` when reusing legacy receipts without QA metadata),
+#'   `receipt`, `selected_years` (list-column of 12 named integer source years),
+#'   `selected_months` (list-column of 12-row month-selection tables), and any
+#'   upstream scenario/transform identity columns present on `x`.
 #' @export
 # shift_epw_aggregate {{{
 shift_epw_aggregate <- function(
@@ -2398,6 +2520,18 @@ shift_epw_aggregate <- function(
         input_sha256s <- vapply(records, `[[`, character(1L), "sha256")
         input_paths <- vapply(records, `[[`, character(1L), "path")
         cache_key <- epw_agg__cache_key(method, input_years, input_sha256s)
+        product_id <- product_id__aggregated_epw(
+            site_id = grp$site,
+            agg_method = method@method,
+            agg_id = if (nzchar(method@id)) method@id else NULL,
+            fn_hash = if (nzchar(method@fn_hash)) method@fn_hash else NULL,
+            weights = method@weights,
+            boundary_smoothing_hours = method@boundary_smoothing_hours,
+            options = method@options,
+            input_years = input_years,
+            input_sha256s = input_sha256s,
+            identity = grp$identity
+        )
 
         reused_info <- NULL
         if (!isTRUE(overwrite) && file.exists(epw_path)) {
@@ -2417,20 +2551,35 @@ shift_epw_aggregate <- function(
         }
 
         if (!is.null(reused_info)) {
-            row <- data.table::data.table(
+            epw_final <- normalizePath(
+                epw_path,
+                winslash = "/",
+                mustWork = TRUE
+            )
+            row <- epw_agg__manifest_row(
+                product_id = product_id,
                 site = grp$site,
                 method = method@method,
-                n_years = as.integer(n_years),
-                status = "complete",
+                n_years = n_years,
                 reused = TRUE,
-                epw = normalizePath(epw_path, winslash = "/", mustWork = TRUE),
+                epw = epw_final,
+                sha256 = reused_info$output_sha256,
+                file_size = file.info(epw_final, extra_cols = FALSE)$size,
+                package_version = reused_info$package_version,
+                qa_status = reused_info$qa_status,
+                readback_verified = reused_info$readback_verified,
+                qa_warning_count = reused_info$qa_warning_count,
+                qa_abnormal_replaced = reused_info$qa_abnormal_replaced,
+                qa_physical_issues = reused_info$qa_physical_issues,
+                qa_json = reused_info$qa_json,
                 receipt = normalizePath(
                     receipt_path,
                     winslash = "/",
                     mustWork = TRUE
                 ),
-                selected_years = list(reused_info$selected_years),
-                selected_months = list(reused_info$selected_months)
+                selected_years = reused_info$selected_years,
+                selected_months = reused_info$selected_months,
+                identity = grp$identity
             )
         } else {
             base_diags <- vector("list", 2L)
@@ -2489,20 +2638,29 @@ shift_epw_aggregate <- function(
                 cal
             )
 
-            epw_written <- epw_agg__write_epw(
+            written <- epw_agg__write_epw(
                 template_epw = records[[1L]]$epw,
                 weather = assembled$weather,
                 spec = method,
                 input_years = input_years,
                 selected_months = selection$selected_months,
                 path = epw_path,
-                overwrite = overwrite
+                overwrite = overwrite,
+                fill_audit = assembled$fill_audit
             )
+            epw_written <- written$path
+            out_qa <- written$qa
+            out_qa_json <- written$qa_json
             out_sha256 <- state__checksum_file(epw_written, "sha256")
+            out_file_size <- as.numeric(
+                file.info(epw_written, extra_cols = FALSE)$size
+            )
+            pkg_ver <- as.character(utils::packageVersion("epwshiftr"))
 
             receipt_payload <- list(
                 schema = EPW_AGG__RECEIPT_SCHEMA,
                 status = "complete",
+                product_id = product_id,
                 cache_key = cache_key,
                 site = grp$site,
                 group_key = grp$group_key,
@@ -2525,15 +2683,17 @@ shift_epw_aggregate <- function(
                 corrections = assembled$corrections,
                 output_epw = epw_written,
                 output_sha256 = out_sha256,
+                file_size = out_file_size,
+                qa_status = out_qa$qa_status,
+                readback_verified = isTRUE(out_qa$readback_verified),
+                qa_json = out_qa_json,
                 diagnostics = diagnostics,
                 created_at = format(
                     state__now_utc(),
                     "%Y-%m-%dT%H:%M:%SZ",
                     tz = "UTC"
                 ),
-                epwshiftr_version = as.character(utils::packageVersion(
-                    "epwshiftr"
-                ))
+                epwshiftr_version = pkg_ver
             )
             receipt_written <- state__write_json_atomic(
                 receipt_payload,
@@ -2556,24 +2716,29 @@ shift_epw_aggregate <- function(
                 as.integer(selection$selected_months[["source_year"]]),
                 month.abb[selection$selected_months[["month"]]]
             )
-            row <- data.table::data.table(
+            row <- epw_agg__manifest_row(
+                product_id = product_id,
                 site = grp$site,
                 method = method@method,
-                n_years = as.integer(n_years),
-                status = "complete",
+                n_years = n_years,
                 reused = FALSE,
                 epw = epw_written,
+                sha256 = out_sha256,
+                file_size = out_file_size,
+                package_version = pkg_ver,
+                qa_status = out_qa$qa_status,
+                readback_verified = isTRUE(out_qa$readback_verified),
+                qa_warning_count = out_qa$summary$warning_count,
+                qa_abnormal_replaced = out_qa$summary$abnormal_replaced_total,
+                qa_physical_issues = out_qa$summary$physical_anomaly_total,
+                qa_json = out_qa_json,
                 receipt = receipt_written,
-                selected_years = list(sel_years),
-                selected_months = list(selection$selected_months)
+                selected_years = sel_years,
+                selected_months = selection$selected_months,
+                identity = grp$identity
             )
         }
 
-        if (length(grp$identity)) {
-            for (nm in names(grp$identity)) {
-                data.table::set(row, j = nm, value = grp$identity[[nm]])
-            }
-        }
         rows[[gi]] <- row
     }
 

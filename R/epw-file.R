@@ -36,6 +36,28 @@ EPW_FILE_COLUMNS <- c(
     "liquid_precip_rate"
 )
 
+# Canonical column storage classes shared across weather normalization,
+# abnormal-value filling, and readback verification so integer, text, and
+# double fields never drift between write and validation paths.
+EPW_FILE_INTEGER_FIELDS <- c(
+    "year",
+    "month",
+    "day",
+    "hour",
+    "minute",
+    "total_sky_cover",
+    "opaque_sky_cover",
+    "present_weather_observation",
+    "days_since_last_snow"
+)
+
+EPW_FILE_CHARACTER_FIELDS <- c("data_source", "present_weather_codes")
+
+EPW_FILE_NUMERIC_FIELDS <- setdiff(
+    EPW_FILE_COLUMNS,
+    c(EPW_FILE_INTEGER_FIELDS, EPW_FILE_CHARACTER_FIELDS)
+)
+
 EPW_FILE_UNITS <- c(
     dry_bulb_temperature = "degC",
     dew_point_temperature = "degC",
@@ -357,8 +379,10 @@ EpwFile <- R6::R6Class(
         # }}}
 
         # Replace hourly data while preserving the original EPW header.
+        # Callers that audit raw numeric values before integer coercion can
+        # pass the resulting `fill_audit` table to preserve it on `$fill_audit()`.
         # set {{{
-        set = function(data) {
+        set = function(data, fill_audit = NULL) {
             missing <- setdiff(EPW_FILE_COLUMNS, names(data))
             if (length(missing)) {
                 cli::cli_abort(
@@ -370,6 +394,9 @@ EpwFile <- R6::R6Class(
                     "Replacement EPW data must have {nrow(private$weather)} rows, not {nrow(data)}."
                 )
             }
+            if (!is.null(fill_audit)) {
+                checkmate::assert_data_frame(fill_audit)
+            }
             selected <- if (data.table::is.data.table(data)) {
                 data[, EPW_FILE_COLUMNS, with = FALSE]
             } else {
@@ -380,6 +407,11 @@ EpwFile <- R6::R6Class(
                 copy = FALSE
             )
             private$weather_owner <- self
+            private$last_fill_audit <- if (is.null(fill_audit)) {
+                NULL
+            } else {
+                data.table::as.data.table(data.table::copy(fill_audit))
+            }
             invisible(self)
         },
         # }}}
@@ -400,34 +432,54 @@ EpwFile <- R6::R6Class(
 
         # Replace missing or invalid morph results with EPW missing-value
         # sentinels so a malformed numeric field is never written silently.
+        # Per-field audit counts are captured and readable via `$fill_audit()`.
         # fill_abnormal {{{
         fill_abnormal = function(
             missing = TRUE,
             out_of_range = TRUE,
-            special = TRUE
+            special = TRUE,
+            baseline = NULL
         ) {
             checkmate::assert_flag(missing)
             checkmate::assert_flag(out_of_range)
             checkmate::assert_flag(special)
             owned <- identical(private$weather_owner, self)
-            private$weather <- epw_file_fill_abnormal(
+            filled <- epw_file_fill_abnormal(
                 private$weather,
                 missing = missing,
                 out_of_range = out_of_range,
                 special = special,
-                copy = !owned
+                copy = !owned,
+                baseline = baseline,
+                audit = TRUE
             )
+            private$weather <- filled$weather
+            private$last_fill_audit <- filled$audit
             private$weather_owner <- self
             invisible(self)
         },
         # }}}
 
+        # Return a copy of the per-field abnormal-replacement audit table from
+        # the most recent `$fill_abnormal()` call, or NULL if never run.
+        # fill_audit {{{
+        fill_audit = function() {
+            if (is.null(private$last_fill_audit)) {
+                NULL
+            } else {
+                data.table::copy(private$last_fill_audit)
+            }
+        },
+        # }}}
+
         # Save the preserved header and fixed data columns through a temporary
-        # file so interrupted writes do not leave a partial EPW at the target.
+        # file, optionally verifying lossless readback before atomic rename so
+        # interrupted or malformed writes never publish a partial EPW.
         # save {{{
-        save = function(path, overwrite = FALSE) {
+        save = function(path, overwrite = FALSE, verify_readback = TRUE) {
             checkmate::assert_string(path, min.chars = 1L)
             checkmate::assert_flag(overwrite)
+            checkmate::assert_flag(verify_readback)
             path <- normalizePath(
                 path.expand(path),
                 winslash = "/",
@@ -443,12 +495,13 @@ EpwFile <- R6::R6Class(
                 fileext = ".epw"
             )
             on.exit(unlink(temp), add = TRUE)
+            header_lines <- vapply(
+                private$header_records,
+                epw_file__serialize_header,
+                character(1L)
+            )
             writeLines(
-                vapply(
-                    private$header_records,
-                    epw_file__serialize_header,
-                    character(1L)
-                ),
+                header_lines,
                 temp,
                 useBytes = TRUE
             )
@@ -460,6 +513,13 @@ EpwFile <- R6::R6Class(
                 quote = FALSE,
                 na = ""
             )
+            if (isTRUE(verify_readback)) {
+                epw_file__verify_readback(
+                    path = temp,
+                    expected_headers = header_lines,
+                    expected_weather = private$weather
+                )
+            }
             if (file.exists(path)) {
                 unlink(path)
             }
@@ -480,8 +540,11 @@ EpwFile <- R6::R6Class(
         header_records = NULL,
         weather = NULL,
         weather_owner = NULL,
+        last_fill_audit = NULL,
         deep_clone = function(name, value) {
             if (identical(name, "weather") && !is.null(value)) {
+                data.table::copy(value)
+            } else if (identical(name, "last_fill_audit") && !is.null(value)) {
                 data.table::copy(value)
             } else if (identical(name, "header_records") && !is.null(value)) {
                 unserialize(serialize(value, NULL))
@@ -587,19 +650,7 @@ epw_file_normalize_weather <- function(weather, copy = TRUE) {
     } else {
         weather
     }
-    integer_fields <- c(
-        "year",
-        "month",
-        "day",
-        "hour",
-        "minute",
-        "total_sky_cover",
-        "opaque_sky_cover",
-        "present_weather_observation",
-        "days_since_last_snow"
-    )
-    character_fields <- c("data_source", "present_weather_codes")
-    for (field in intersect(integer_fields, names(weather))) {
+    for (field in intersect(EPW_FILE_INTEGER_FIELDS, names(weather))) {
         col <- weather[[field]]
         if (!is.integer(col) || !is.null(attributes(col))) {
             data.table::set(
@@ -609,7 +660,7 @@ epw_file_normalize_weather <- function(weather, copy = TRUE) {
             )
         }
     }
-    for (field in intersect(character_fields, names(weather))) {
+    for (field in intersect(EPW_FILE_CHARACTER_FIELDS, names(weather))) {
         col <- weather[[field]]
         if (!is.character(col) || !is.null(attributes(col))) {
             data.table::set(
@@ -619,11 +670,7 @@ epw_file_normalize_weather <- function(weather, copy = TRUE) {
             )
         }
     }
-    numeric_fields <- setdiff(
-        EPW_FILE_COLUMNS,
-        c(integer_fields, character_fields)
-    )
-    for (field in intersect(numeric_fields, names(weather))) {
+    for (field in intersect(EPW_FILE_NUMERIC_FIELDS, names(weather))) {
         col <- weather[[field]]
         if (!is.double(col) || !is.null(attributes(col))) {
             data.table::set(
@@ -1176,28 +1223,164 @@ epw_file_unit <- function(field) {
 }
 # }}}
 
+# Identify finite values that match a numeric EPW field's documented missing
+# sentinel (exact code or threshold). Non-finite values (NA/NaN/Inf) are always
+# FALSE so they remain distinct from inherent EPW missing sentinels.
+# epw_file__is_missing_sentinel {{{
+epw_file__is_missing_sentinel <- function(value, spec) {
+    finite <- is.finite(value)
+    sentinel <- finite & value == spec$missing_value
+    if (is.finite(spec$missing_from)) {
+        sentinel <- sentinel | (finite & value >= spec$missing_from)
+    }
+    sentinel
+}
+# }}}
+
+# Read back a freshly written temporary EPW file through the standard parser.
+# Isolated as a named helper so readback verification failures can be tested
+# deterministically without fragile filesystem permission hacks.
+# epw_file__readback_read {{{
+epw_file__readback_read <- function(path) {
+    epw_file_read(path)
+}
+# }}}
+
+# Verify that a serialized temporary EPW file parses cleanly and round-trips
+# all eight header records, row count, timeline columns, and hourly weather
+# values before atomic publication to the target path.
+# epw_file__verify_readback {{{
+epw_file__verify_readback <- function(
+    path,
+    expected_headers,
+    expected_weather
+) {
+    reloaded <- tryCatch(
+        epw_file__readback_read(path),
+        error = function(e) {
+            cli::cli_abort(
+                c(
+                    "EPW readback verification failed for {.path {path}}.",
+                    "x" = conditionMessage(e)
+                ),
+                parent = e
+            )
+        }
+    )
+    actual_headers <- vapply(
+        reloaded$headers(),
+        epw_file__serialize_header,
+        character(1L)
+    )
+    if (!identical(actual_headers, expected_headers)) {
+        cli::cli_abort(
+            "EPW readback verification failed: header records in {.path {path}} did not round-trip losslessly."
+        )
+    }
+    actual_weather <- reloaded$data()
+    if (nrow(actual_weather) != nrow(expected_weather)) {
+        cli::cli_abort(
+            "EPW readback verification failed: expected {nrow(expected_weather)} rows in {.path {path}}, found {nrow(actual_weather)}."
+        )
+    }
+    missing_cols <- setdiff(EPW_FILE_COLUMNS, names(actual_weather))
+    if (length(missing_cols)) {
+        cli::cli_abort(
+            "EPW readback verification failed: missing column(s) {.field {missing_cols}} in {.path {path}}."
+        )
+    }
+    for (col in EPW_FILE_INTEGER_FIELDS) {
+        if (
+            !identical(
+                as.integer(actual_weather[[col]]),
+                as.integer(expected_weather[[col]])
+            )
+        ) {
+            cli::cli_abort(
+                "EPW readback verification failed: integer field {.field {col}} changed during serialization."
+            )
+        }
+    }
+    for (col in EPW_FILE_CHARACTER_FIELDS) {
+        exp_chr <- as.character(expected_weather[[col]])
+        exp_chr[is.na(exp_chr)] <- ""
+        act_chr <- as.character(actual_weather[[col]])
+        act_chr[is.na(act_chr)] <- ""
+        if (!identical(act_chr, exp_chr)) {
+            cli::cli_abort(
+                "EPW readback verification failed: text field {.field {col}} changed during serialization."
+            )
+        }
+    }
+    for (col in EPW_FILE_NUMERIC_FIELDS) {
+        exp_num <- as.numeric(expected_weather[[col]])
+        act_num <- as.numeric(actual_weather[[col]])
+        exp_fin <- is.finite(exp_num)
+        act_fin <- is.finite(act_num)
+        if (!identical(act_fin, exp_fin)) {
+            cli::cli_abort(
+                "EPW readback verification failed: finite mask of field {.field {col}} changed during serialization."
+            )
+        }
+        if (any(exp_fin)) {
+            diff_val <- abs(act_num[exp_fin] - exp_num[exp_fin])
+            tol <- 1e-8 * pmax(1, abs(exp_num[exp_fin]))
+            if (any(diff_val > tol)) {
+                cli::cli_abort(
+                    "EPW readback verification failed: numeric field {.field {col}} diverged during serialization."
+                )
+            }
+        }
+    }
+    invisible(reloaded)
+}
+# }}}
+
 # Apply the EPW missing sentinels and principal physical bounds used by fields
-# that morphing can change.
+# that morphing can change. When `audit = TRUE`, returns both the filled table
+# and per-field counts separating baseline-inherent missingness (sentinels or
+# baseline-propagated plain NAs on rows already missing in `baseline`) from
+# newly introduced non-finite, out-of-range, or pre-filled sentinel anomalies.
 # epw_file_fill_abnormal {{{
 epw_file_fill_abnormal <- function(
     weather,
     missing = TRUE,
     out_of_range = TRUE,
     special = TRUE,
-    copy = TRUE
+    copy = TRUE,
+    baseline = NULL,
+    audit = FALSE
 ) {
+    checkmate::assert_flag(missing)
+    checkmate::assert_flag(out_of_range)
+    checkmate::assert_flag(special)
+    checkmate::assert_flag(copy)
+    checkmate::assert_flag(audit)
+    if (!is.null(baseline)) {
+        checkmate::assert_data_frame(baseline)
+    }
     weather <- if (isTRUE(copy) || !data.table::is.data.table(weather)) {
         data.table::as.data.table(data.table::copy(weather))
     } else {
         weather
     }
-    integer_fields <- c(
-        "total_sky_cover",
-        "opaque_sky_cover",
-        "present_weather_observation",
-        "days_since_last_snow"
-    )
-    for (field in intersect(names(EPW_FILE_FIELD_SPECS), names(weather))) {
+    numeric_fields <- intersect(names(EPW_FILE_FIELD_SPECS), names(weather))
+    text_fields <- intersect(names(EPW_FILE_TEXT_MISSING_CODES), names(weather))
+    checked_fields <- c(numeric_fields, text_fields)
+    n_fields <- length(checked_fields)
+    if (isTRUE(audit)) {
+        inherent_missing <- integer(n_fields)
+        replaced_nonfinite <- integer(n_fields)
+        replaced_out_of_range <- integer(n_fields)
+        replaced_sentinel <- integer(n_fields)
+        replaced_total <- integer(n_fields)
+    }
+    has_aligned_baseline <- !is.null(baseline) &&
+        nrow(baseline) == nrow(weather)
+    field_idx <- 0L
+
+    for (field in numeric_fields) {
+        field_idx <- field_idx + 1L
         spec <- EPW_FILE_FIELD_SPECS[[field]]
         orig <- weather[[field]]
         value <- if (is.double(orig) && is.null(attributes(orig))) {
@@ -1205,24 +1388,79 @@ epw_file_fill_abnormal <- function(
         } else {
             suppressWarnings(as.numeric(orig))
         }
-        invalid <- if (isTRUE(missing) || isTRUE(special)) {
-            !is.finite(value)
+        is_nonfinite <- !is.finite(value)
+        is_sentinel <- epw_file__is_missing_sentinel(value, spec)
+        is_oor <- !is_nonfinite &
+            !is_sentinel &
+            (value < spec$minimum | value > spec$maximum)
+
+        replace_nonfinite <- if (isTRUE(missing) || isTRUE(special)) {
+            is_nonfinite
         } else {
             rep.int(FALSE, length(value))
         }
-        if (isTRUE(special)) {
-            invalid <- invalid | value == spec$missing_value
-            if (is.finite(spec$missing_from)) {
-                invalid <- invalid | value >= spec$missing_from
+        replace_oor <- if (isTRUE(out_of_range)) {
+            is_oor
+        } else {
+            rep.int(FALSE, length(value))
+        }
+        canonicalize_sentinel <- if (isTRUE(special)) {
+            is_sentinel
+        } else {
+            rep.int(FALSE, length(value))
+        }
+
+        if (isTRUE(audit)) {
+            n_prop_na <- 0L
+            n_inherent_sentinel <- as.integer(sum(is_sentinel))
+            n_new_sentinel <- 0L
+            has_nf <- any(replace_nonfinite)
+            # Only audit baseline-valid sentinels as newly replaced when
+            # `special = TRUE`; with `special = FALSE` no sentinel
+            # canonicalization or replacement occurs.
+            has_sent <- isTRUE(special) && n_inherent_sentinel > 0L
+            if (
+                isTRUE(has_aligned_baseline) &&
+                    field %in% names(baseline) &&
+                    (has_nf || has_sent)
+            ) {
+                # Only rows already missing in the baseline EPW (missing
+                # sentinel or plain NA) count as baseline-inherent missingness.
+                # A sentinel now present on a baseline-valid row (e.g., from a
+                # backend that pre-fills EPW sentinels before write) is audited
+                # as a newly introduced abnormal replacement when `special = TRUE`.
+                base_val <- suppressWarnings(as.numeric(baseline[[field]]))
+                base_missing <- epw_file__is_missing_sentinel(base_val, spec) |
+                    (is.na(base_val) & !is.nan(base_val))
+                if (has_nf) {
+                    plain_na <- replace_nonfinite &
+                        is.na(value) &
+                        !is.nan(value)
+                    if (any(plain_na)) {
+                        n_prop_na <- as.integer(sum(plain_na & base_missing))
+                    }
+                }
+                if (has_sent) {
+                    n_inherent_sentinel <- as.integer(sum(
+                        is_sentinel & base_missing
+                    ))
+                    n_new_sentinel <- as.integer(sum(
+                        is_sentinel & !base_missing
+                    ))
+                }
             }
+            n_nf <- as.integer(sum(replace_nonfinite)) - n_prop_na
+            n_oor <- as.integer(sum(replace_oor))
+            inherent_missing[[field_idx]] <- n_inherent_sentinel + n_prop_na
+            replaced_nonfinite[[field_idx]] <- n_nf
+            replaced_out_of_range[[field_idx]] <- n_oor
+            replaced_sentinel[[field_idx]] <- n_new_sentinel
+            replaced_total[[field_idx]] <- n_nf + n_oor + n_new_sentinel
         }
-        if (isTRUE(out_of_range)) {
-            invalid <- invalid |
-                value < spec$minimum |
-                value > spec$maximum
-        }
+
+        invalid <- replace_nonfinite | replace_oor | canonicalize_sentinel
         has_invalid <- any(invalid)
-        is_int_field <- field %in% integer_fields
+        is_int_field <- field %in% EPW_FILE_INTEGER_FIELDS
         if (
             !has_invalid &&
                 is.null(attributes(orig)) &&
@@ -1239,33 +1477,83 @@ epw_file_fill_abnormal <- function(
         }
         data.table::set(weather, j = field, value = value)
     }
-    for (field in intersect(
-        names(EPW_FILE_TEXT_MISSING_CODES),
-        names(weather)
-    )) {
+
+    for (field in text_fields) {
+        field_idx <- field_idx + 1L
+        missing_code <- EPW_FILE_TEXT_MISSING_CODES[[field]]
         orig <- weather[[field]]
         value <- if (is.character(orig) && is.null(attributes(orig))) {
             orig
         } else {
             as.character(orig)
         }
-        invalid <- if (isTRUE(missing) || isTRUE(special)) {
-            is.na(value)
+        is_na_val <- is.na(value)
+        is_sentinel <- !is_na_val & value == missing_code
+        replace_na <- if (isTRUE(missing) || isTRUE(special)) {
+            is_na_val
         } else {
             rep.int(FALSE, length(value))
         }
-        if (isTRUE(special)) {
-            invalid <- invalid |
-                value == EPW_FILE_TEXT_MISSING_CODES[[field]]
+        canonicalize_sentinel <- if (isTRUE(special)) {
+            is_sentinel
+        } else {
+            rep.int(FALSE, length(value))
         }
+
+        if (isTRUE(audit)) {
+            n_prop_na <- 0L
+            n_inherent_sentinel <- as.integer(sum(is_sentinel))
+            n_new_sentinel <- 0L
+            has_na <- any(replace_na)
+            has_sent <- isTRUE(special) && n_inherent_sentinel > 0L
+            if (
+                isTRUE(has_aligned_baseline) &&
+                    field %in% names(baseline) &&
+                    (has_na || has_sent)
+            ) {
+                base_val <- as.character(baseline[[field]])
+                base_missing <- is.na(base_val) | base_val == missing_code
+                if (has_na) {
+                    n_prop_na <- as.integer(sum(replace_na & base_missing))
+                }
+                if (has_sent) {
+                    n_inherent_sentinel <- as.integer(sum(
+                        is_sentinel & base_missing
+                    ))
+                    n_new_sentinel <- as.integer(sum(
+                        is_sentinel & !base_missing
+                    ))
+                }
+            }
+            n_nf <- as.integer(sum(replace_na)) - n_prop_na
+            inherent_missing[[field_idx]] <- n_inherent_sentinel + n_prop_na
+            replaced_nonfinite[[field_idx]] <- n_nf
+            replaced_out_of_range[[field_idx]] <- 0L
+            replaced_sentinel[[field_idx]] <- n_new_sentinel
+            replaced_total[[field_idx]] <- n_nf + n_new_sentinel
+        }
+
+        invalid <- replace_na | canonicalize_sentinel
         has_invalid <- any(invalid)
         if (!has_invalid && is.character(orig) && is.null(attributes(orig))) {
             next
         }
         if (has_invalid) {
-            value[invalid] <- EPW_FILE_TEXT_MISSING_CODES[[field]]
+            value[invalid] <- missing_code
         }
         data.table::set(weather, j = field, value = value)
+    }
+
+    if (isTRUE(audit)) {
+        audit_dt <- data.table::data.table(
+            epw_field = checked_fields,
+            inherent_missing = inherent_missing,
+            replaced_nonfinite = replaced_nonfinite,
+            replaced_out_of_range = replaced_out_of_range,
+            replaced_sentinel = replaced_sentinel,
+            replaced_total = replaced_total
+        )
+        return(list(weather = weather[], audit = audit_dt))
     }
     weather[]
 }

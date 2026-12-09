@@ -243,6 +243,9 @@ morph_store__read_morph_rows <- function(
     }
     if (isTRUE(normalize)) {
         rows <- morph_store__normalize_result_manifest(rows)
+        if (identical(table, "epw_output")) {
+            rows <- morph_store__normalize_output_qa(rows)
+        }
     }
     rows[]
 }
@@ -1387,6 +1390,41 @@ morph_store__normalize_result_manifest <- function(rows) {
         j = "member_count",
         value = 1L
     )
+    rows[]
+}
+# }}}
+
+# Ensure nullable write-time QA and provenance columns exist with stable types
+# on epw_output manifest rows while preserving NA for legacy records and keeping
+# 0-row (including 0-column) tables at 0 rows.
+# morph_store__normalize_output_qa {{{
+morph_store__normalize_output_qa <- function(rows) {
+    rows <- data.table::as.data.table(data.table::copy(rows))
+    n_rows <- nrow(rows)
+    qa_defaults <- list(
+        qa_status = NA_character_,
+        readback_verified = NA,
+        qa_json = NA_character_,
+        package_version = NA_character_
+    )
+    for (name in names(qa_defaults)) {
+        if (!name %in% names(rows)) {
+            data.table::set(
+                rows,
+                j = name,
+                value = rep(qa_defaults[[name]], n_rows)
+            )
+        } else if (identical(name, "package_version") && n_rows > 0L) {
+            col <- as.character(rows[[name]])
+            blank <- !is.na(col) & !nzchar(col)
+            if (any(blank)) {
+                col[blank] <- NA_character_
+            }
+            if (!identical(col, rows[[name]])) {
+                data.table::set(rows, j = name, value = col)
+            }
+        }
+    }
     rows[]
 }
 # }}}

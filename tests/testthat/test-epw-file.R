@@ -222,4 +222,352 @@ test_that("EPW numeric timestamps preserve Gregorian dates and UTC attributes", 
     )
 })
 
+test_that("epw_file_fill_abnormal() audits inherent sentinels vs newly replaced values", {
+    baseline <- data.table::data.table(
+        dry_bulb_temperature = c(20, 21, 22, 23, 24, 99.9),
+        liquid_precip_depth = c(999, 999, 0, 1.5, 999, 0),
+        global_horizontal_illuminance = c(100, 999900, 200, 300, 400, 500),
+        total_sky_cover = c(99L, 5L, 5L, 5L, 5L, 5L),
+        present_weather_codes = c(
+            "999999999",
+            "000000000",
+            "999999999",
+            "000000000",
+            "000000000",
+            "000000000"
+        )
+    )
+    weather <- data.table::data.table(
+        # row 1: valid; row 2: out-of-range (>70); row 3: NaN; row 4: Inf;
+        # row 5: NA on valid baseline; row 6: inherent sentinel 99.9
+        dry_bulb_temperature = c(20, 75, NaN, Inf, NA_real_, 99.9),
+        # row 1: inherent 999; row 2: plain NA propagating baseline 999;
+        # row 3: out-of-range (-2); row 4: valid; row 5: NaN even though baseline 999;
+        # row 6: NA on valid baseline
+        liquid_precip_depth = c(999, NA_real_, -2, 1.5, NaN, NA_real_),
+        # row 2: threshold sentinel 999950 -> canonicalized, not newly replaced;
+        # row 3: Inf -> newly replaced non-finite (must not match >= missing_from)
+        global_horizontal_illuminance = c(100, 999950, Inf, 300, 400, 500),
+        # row 1: NA propagating baseline 99L; row 2: out-of-range 12L
+        total_sky_cover = c(NA_integer_, 12L, 5L, 5L, 5L, 5L),
+        # row 1: inherent sentinel; row 3: NA propagating baseline sentinel;
+        # row 4: NA on valid baseline
+        present_weather_codes = c(
+            "999999999",
+            "000000000",
+            NA_character_,
+            NA_character_,
+            "000000000",
+            "000000000"
+        )
+    )
+
+    # Default return remains a plain data.table for backward compatibility.
+    default_out <- epw_file_fill_abnormal(weather)
+    expect_s3_class(default_out, "data.table")
+
+    audited <- epw_file_fill_abnormal(
+        weather,
+        baseline = baseline,
+        audit = TRUE
+    )
+    expect_named(audited, c("weather", "audit"))
+    expect_equal(
+        audited$weather$dry_bulb_temperature,
+        c(20, 99.9, 99.9, 99.9, 99.9, 99.9)
+    )
+    expect_equal(
+        audited$weather$liquid_precip_depth,
+        c(999, 999, 999, 1.5, 999, 999)
+    )
+    expect_equal(
+        audited$weather$global_horizontal_illuminance,
+        c(100, 999999, 999999, 300, 400, 500)
+    )
+    expect_identical(
+        audited$weather$total_sky_cover,
+        c(99L, 99L, 5L, 5L, 5L, 5L)
+    )
+    expect_identical(
+        audited$weather$present_weather_codes,
+        c(
+            "999999999",
+            "000000000",
+            "999999999",
+            "999999999",
+            "000000000",
+            "000000000"
+        )
+    )
+
+    audit <- audited$audit
+    tdb <- audit[epw_field == "dry_bulb_temperature"]
+    expect_identical(tdb$inherent_missing, 1L)
+    expect_identical(tdb$replaced_nonfinite, 3L)
+    expect_identical(tdb$replaced_out_of_range, 1L)
+    expect_identical(tdb$replaced_total, 4L)
+
+    pr <- audit[epw_field == "liquid_precip_depth"]
+    expect_identical(pr$inherent_missing, 2L)
+    expect_identical(pr$replaced_nonfinite, 2L)
+    expect_identical(pr$replaced_out_of_range, 1L)
+    expect_identical(pr$replaced_total, 3L)
+
+    ghi_illum <- audit[epw_field == "global_horizontal_illuminance"]
+    expect_identical(ghi_illum$inherent_missing, 1L)
+    expect_identical(ghi_illum$replaced_nonfinite, 1L)
+    expect_identical(ghi_illum$replaced_out_of_range, 0L)
+    expect_identical(ghi_illum$replaced_total, 1L)
+
+    sky <- audit[epw_field == "total_sky_cover"]
+    expect_identical(sky$inherent_missing, 1L)
+    expect_identical(sky$replaced_nonfinite, 0L)
+    expect_identical(sky$replaced_out_of_range, 1L)
+    expect_identical(sky$replaced_total, 1L)
+
+    pwc <- audit[epw_field == "present_weather_codes"]
+    expect_identical(pwc$inherent_missing, 2L)
+    expect_identical(pwc$replaced_nonfinite, 1L)
+    expect_identical(pwc$replaced_out_of_range, 0L)
+    expect_identical(pwc$replaced_total, 1L)
+
+    # Zero-row input stays typed and well-formed.
+    empty_audited <- epw_file_fill_abnormal(weather[0L], audit = TRUE)
+    expect_identical(nrow(empty_audited$weather), 0L)
+    expect_true(all(empty_audited$audit$replaced_total == 0L))
+})
+
+test_that("EpwFile$fill_abnormal() records fill_audit() and $save() aborts on readback failure", {
+    epw <- epw_file_read(get_cache_epw())
+    expect_null(epw$fill_audit())
+
+    weather <- epw$data()
+    data.table::set(
+        weather,
+        i = c(1L, 2L),
+        j = "dry_bulb_temperature",
+        value = c(NaN, 85)
+    )
+    epw$set(weather)
+    expect_null(epw$fill_audit())
+
+    ret <- epw$fill_abnormal()
+    expect_identical(ret, epw)
+    audit <- epw$fill_audit()
+    expect_s3_class(audit, "data.table")
+    expect_identical(
+        audit[epw_field == "dry_bulb_temperature", replaced_nonfinite],
+        1L
+    )
+    expect_identical(
+        audit[epw_field == "dry_bulb_temperature", replaced_out_of_range],
+        1L
+    )
+    cloned <- epw$clone(deep = TRUE)
+    expect_identical(cloned$fill_audit(), audit)
+
+    # A readback parse failure must abort before creating or overwriting target.
+    out_dir <- withr::local_tempdir()
+    target_new <- file.path(out_dir, "never-created.epw")
+    testthat::with_mocked_bindings(
+        expect_error(
+            epw$save(target_new, overwrite = FALSE),
+            "EPW readback verification failed"
+        ),
+        epw_file__readback_read = function(path) {
+            cli::cli_abort("simulated truncated EPW readback")
+        },
+        .package = "epwshiftr"
+    )
+    expect_false(file.exists(target_new))
+
+    # Existing target with overwrite = TRUE must stay intact if readback fails.
+    target_existing <- file.path(out_dir, "existing.epw")
+    epw$save(target_existing, overwrite = FALSE)
+    orig_bytes <- readBin(
+        target_existing,
+        what = "raw",
+        n = file.info(target_existing)$size
+    )
+    testthat::with_mocked_bindings(
+        expect_error(
+            epw$save(target_existing, overwrite = TRUE),
+            "EPW readback verification failed"
+        ),
+        epw_file__readback_read = function(path) {
+            bad <- epw_file_read(path)
+            bad$comment1("corrupted-header-during-readback")
+            bad
+        },
+        .package = "epwshiftr"
+    )
+    expect_identical(
+        readBin(
+            target_existing,
+            what = "raw",
+            n = file.info(target_existing)$size
+        ),
+        orig_bytes
+    )
+})
+
+test_that("epw_file_fill_abnormal() flags pre-filled sentinels on baseline-valid rows and integer NaN/Inf on baseline-missing rows", {
+    baseline <- data.table::data.table(
+        # row 1: valid; row 2: inherent sentinel; row 3: plain NA in baseline
+        dry_bulb_temperature = c(22.0, 99.9, NA_real_),
+        # row 1: valid; row 2: threshold sentinel
+        global_horizontal_illuminance = c(250, 999900, 300),
+        # rows 1-3: all baseline-missing (99L)
+        total_sky_cover = c(99L, 99L, 99L),
+        # row 1: valid; row 2: inherent sentinel; row 3: NA in baseline
+        present_weather_codes = c("000000000", "999999999", NA_character_)
+    )
+    weather <- data.table::data.table(
+        # row 1: pre-filled sentinel on valid baseline -> newly replaced!
+        # row 2: sentinel matching baseline sentinel -> inherent_missing
+        # row 3: sentinel matching baseline NA -> inherent_missing
+        dry_bulb_temperature = c(99.9, 99.9, 99.9),
+        # row 1: threshold sentinel on valid baseline -> newly replaced!
+        # row 2: threshold sentinel on baseline sentinel -> inherent_missing
+        global_horizontal_illuminance = c(999950, 999950, 300),
+        # row 1: NaN on baseline-missing -> replaced_nonfinite
+        # row 2: Inf on baseline-missing -> replaced_nonfinite
+        # row 3: plain NA on baseline-missing -> inherent_missing
+        total_sky_cover = c(NaN, Inf, NA_real_),
+        # row 1: sentinel on valid baseline -> newly replaced!
+        # row 2: sentinel on baseline sentinel -> inherent_missing
+        # row 3: sentinel on baseline NA -> inherent_missing
+        present_weather_codes = c("999999999", "999999999", "999999999")
+    )
+
+    audited <- epw_file_fill_abnormal(
+        weather,
+        baseline = baseline,
+        audit = TRUE
+    )
+    audit <- audited$audit
+
+    tdb <- audit[epw_field == "dry_bulb_temperature"]
+    expect_identical(tdb$inherent_missing, 2L)
+    expect_identical(tdb$replaced_nonfinite, 0L)
+    expect_identical(tdb$replaced_out_of_range, 0L)
+    expect_identical(tdb$replaced_sentinel, 1L)
+    expect_identical(tdb$replaced_total, 1L)
+
+    illum <- audit[epw_field == "global_horizontal_illuminance"]
+    expect_identical(illum$inherent_missing, 1L)
+    expect_identical(illum$replaced_sentinel, 1L)
+    expect_identical(illum$replaced_total, 1L)
+
+    sky <- audit[epw_field == "total_sky_cover"]
+    expect_identical(sky$inherent_missing, 1L)
+    expect_identical(sky$replaced_nonfinite, 2L)
+    expect_identical(sky$replaced_out_of_range, 0L)
+    expect_identical(sky$replaced_sentinel, 0L)
+    expect_identical(sky$replaced_total, 2L)
+    expect_identical(audited$weather$total_sky_cover, c(99L, 99L, 99L))
+
+    pwc <- audit[epw_field == "present_weather_codes"]
+    expect_identical(pwc$inherent_missing, 2L)
+    expect_identical(pwc$replaced_sentinel, 1L)
+    expect_identical(pwc$replaced_total, 1L)
+
+    # Without baseline, existing sentinels stay inherent_missing.
+    no_base <- epw_file_fill_abnormal(weather, baseline = NULL, audit = TRUE)
+    tdb_nb <- no_base$audit[epw_field == "dry_bulb_temperature"]
+    expect_identical(tdb_nb$inherent_missing, 3L)
+    expect_identical(tdb_nb$replaced_sentinel, 0L)
+    expect_identical(tdb_nb$replaced_total, 0L)
+})
+
+test_that("epw_file_fill_abnormal(..., special = FALSE, audit = TRUE) does not audit untouched sentinels as replaced", {
+    baseline <- data.table::data.table(
+        # row 1: valid; row 2: valid; row 3: valid; row 4: inherent sentinel
+        dry_bulb_temperature = c(20.0, 21.0, 22.0, 99.9),
+        # row 1: valid; row 2: inherent threshold sentinel; row 3: valid; row 4: valid
+        global_horizontal_illuminance = c(250, 999900, 300, 350),
+        # row 1: valid; row 2: inherent sentinel; row 3: valid; row 4: valid
+        present_weather_codes = c(
+            "000000000",
+            "999999999",
+            "000000000",
+            "000000000"
+        )
+    )
+    weather <- data.table::data.table(
+        # row 1: sentinel on valid baseline -> untouched when special = FALSE
+        # row 2: out-of-range -> replaced_out_of_range = 1L
+        # row 3: NA on valid baseline -> replaced_nonfinite = 1L
+        # row 4: NA propagating baseline sentinel -> inherent_missing
+        dry_bulb_temperature = c(99.9, 80.0, NA_real_, NA_real_),
+        # row 1: threshold sentinel on valid baseline -> stays 999950, not replaced
+        # row 2: threshold sentinel on baseline sentinel -> stays 999950
+        # row 3: valid; row 4: valid
+        global_horizontal_illuminance = c(999950, 999950, 300, 350),
+        # row 1: sentinel on valid baseline -> untouched when special = FALSE
+        # row 2: NA propagating baseline sentinel -> inherent_missing
+        # row 3: NA on valid baseline -> replaced_nonfinite = 1L
+        # row 4: valid
+        present_weather_codes = c(
+            "999999999",
+            NA_character_,
+            NA_character_,
+            "000000000"
+        )
+    )
+
+    audited <- epw_file_fill_abnormal(
+        weather,
+        missing = TRUE,
+        out_of_range = TRUE,
+        special = FALSE,
+        baseline = baseline,
+        audit = TRUE
+    )
+    audit <- audited$audit
+
+    # Threshold sentinels remain untouched when special = FALSE.
+    expect_equal(
+        audited$weather$global_horizontal_illuminance,
+        c(999950, 999950, 300, 350)
+    )
+    expect_equal(
+        audited$weather$dry_bulb_temperature,
+        c(99.9, 99.9, 99.9, 99.9)
+    )
+
+    tdb <- audit[epw_field == "dry_bulb_temperature"]
+    expect_identical(tdb$inherent_missing, 2L)
+    expect_identical(tdb$replaced_nonfinite, 1L)
+    expect_identical(tdb$replaced_out_of_range, 1L)
+    expect_identical(tdb$replaced_sentinel, 0L)
+    expect_identical(tdb$replaced_total, 2L)
+
+    illum <- audit[epw_field == "global_horizontal_illuminance"]
+    expect_identical(illum$inherent_missing, 2L)
+    expect_identical(illum$replaced_nonfinite, 0L)
+    expect_identical(illum$replaced_out_of_range, 0L)
+    expect_identical(illum$replaced_sentinel, 0L)
+    expect_identical(illum$replaced_total, 0L)
+
+    pwc <- audit[epw_field == "present_weather_codes"]
+    expect_identical(pwc$inherent_missing, 2L)
+    expect_identical(pwc$replaced_nonfinite, 1L)
+    expect_identical(pwc$replaced_out_of_range, 0L)
+    expect_identical(pwc$replaced_sentinel, 0L)
+    expect_identical(pwc$replaced_total, 1L)
+
+    # Disabling all three flags records zero replacements across all fields.
+    noop <- epw_file_fill_abnormal(
+        weather,
+        missing = FALSE,
+        out_of_range = FALSE,
+        special = FALSE,
+        baseline = baseline,
+        audit = TRUE
+    )
+    expect_true(all(noop$audit$replaced_sentinel == 0L))
+    expect_true(all(noop$audit$replaced_total == 0L))
+})
+
 # vim: fdm=marker :

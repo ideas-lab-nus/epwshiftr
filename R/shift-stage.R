@@ -956,7 +956,13 @@ shift_write <- S7::new_generic(
 )
 
 #' @rdname shift_api
-#' @param strict If `TRUE`, abort when diagnostics contain errors.
+#' @param strict If `TRUE`, abort when diagnostics contain errors. For
+#'   `ShiftOutputs`, `ShiftRun`, and `ShiftBatch`, [shift_check()] verifies EPW
+#'   file existence (store, export, and aggregated paths), recorded write-time
+#'   readback status (`readback_verified`), and write-time QA status
+#'   (`qa_status`); missing files, failed readback, or failed QA are errors,
+#'   loose-audit QA warnings emit warnings (without aborting `strict = TRUE`),
+#'   and legacy rows without recorded QA emit informational diagnostics.
 #' @param network For a reanalysis source, whether to verify the configured
 #'   token against the provider. The default performs local configuration
 #'   checks only and never submits a data request.
@@ -1190,6 +1196,429 @@ S7::method(shift_check, ShiftMorphed) <- function(
 }
 # }}}
 
+# Evaluate recorded write-time readback and loose-audit QA diagnostics for one
+# EPW output row (shared between future EPW outputs and aggregated EPW outputs).
+# shift_stage__check_qa_row {{{
+shift_stage__check_qa_row <- function(
+    outputs,
+    i,
+    label,
+    row_morph_id = NA_character_,
+    row_case_id = NA_character_,
+    row_period = NA_character_,
+    rerun_action = "Re-run `shift_write(..., overwrite = TRUE)`",
+    inspect_action = "Inspect `shift_outputs()` QA summary columns (`qa_status`, `qa_warning_count`, `qa_abnormal_replaced`, `qa_physical_issues`, `qa_json`)."
+) {
+    cols <- names(outputs)
+    out <- vector("list", 2L)
+    n_out <- 0L
+    push <- function(diag) {
+        n_out <<- n_out + 1L
+        out[[n_out]] <<- diag
+    }
+
+    rb <- if ("readback_verified" %in% cols) {
+        outputs[["readback_verified"]][[i]]
+    } else {
+        NA
+    }
+    if (identical(rb, FALSE)) {
+        push(shift_stage__diagnostic(
+            "outputs",
+            "error",
+            "epw_readback_failed",
+            sprintf(
+                "EPW write-time readback verification failed for %s.",
+                label
+            ),
+            morph_id = row_morph_id,
+            case_id = row_case_id,
+            period = row_period,
+            action = paste0(
+                rerun_action,
+                " and inspect the source weather data."
+            )
+        ))
+    } else if (is.na(rb)) {
+        push(shift_stage__diagnostic(
+            "outputs",
+            "info",
+            "epw_qa_unrecorded",
+            sprintf(
+                "Write-time QA and readback verification were not recorded for %s.",
+                label
+            ),
+            morph_id = row_morph_id,
+            case_id = row_case_id,
+            period = row_period,
+            action = paste0(
+                rerun_action,
+                " to record write-time QA and readback verification."
+            )
+        ))
+    }
+
+    qs <- if ("qa_status" %in% cols) {
+        tolower(state__chr1(outputs[["qa_status"]][[i]]))
+    } else {
+        NA_character_
+    }
+    warn_n <- if ("qa_warning_count" %in% cols) {
+        suppressWarnings(as.integer(outputs[["qa_warning_count"]][[i]]))
+    } else {
+        NA_integer_
+    }
+    repl_n <- if ("qa_abnormal_replaced" %in% cols) {
+        suppressWarnings(as.integer(outputs[["qa_abnormal_replaced"]][[i]]))
+    } else {
+        NA_integer_
+    }
+    phys_n <- if ("qa_physical_issues" %in% cols) {
+        suppressWarnings(as.integer(outputs[["qa_physical_issues"]][[i]]))
+    } else {
+        NA_integer_
+    }
+
+    if (qs %in% c("error", "failed")) {
+        push(shift_stage__diagnostic(
+            "outputs",
+            "error",
+            "epw_qa_failed",
+            sprintf("EPW write-time QA failed for %s.", label),
+            morph_id = row_morph_id,
+            case_id = row_case_id,
+            period = row_period,
+            action = paste0(
+                rerun_action,
+                " and inspect upstream diagnostics."
+            )
+        ))
+    } else {
+        has_qa_warn <- identical(qs, "warning") ||
+            (!is.na(warn_n) && warn_n > 0L) ||
+            (!is.na(repl_n) && repl_n > 0L) ||
+            (!is.na(phys_n) && phys_n > 0L)
+        if (isTRUE(has_qa_warn)) {
+            detail_parts <- character()
+            if (!is.na(repl_n) && repl_n > 0L) {
+                detail_parts <- c(
+                    detail_parts,
+                    sprintf("%d abnormal value(s) replaced", repl_n)
+                )
+            }
+            if (!is.na(phys_n) && phys_n > 0L) {
+                detail_parts <- c(
+                    detail_parts,
+                    sprintf("%d physical range anomaly/anomalies", phys_n)
+                )
+            }
+            if (!length(detail_parts) && "qa_json" %in% cols) {
+                qa_txt <- state__chr1(outputs[["qa_json"]][[i]])
+                if (!is.na(qa_txt) && nzchar(qa_txt)) {
+                    parsed <- tryCatch(
+                        jsonlite::fromJSON(qa_txt, simplifyVector = TRUE),
+                        error = function(e) NULL
+                    )
+                    if (is.list(parsed) && length(parsed$warnings)) {
+                        detail_parts <- paste(
+                            as.character(parsed$warnings),
+                            collapse = "; "
+                        )
+                    }
+                }
+            }
+            msg <- if (length(detail_parts)) {
+                sprintf(
+                    "EPW write-time QA recorded warning(s) for %s: %s.",
+                    label,
+                    paste(detail_parts, collapse = "; ")
+                )
+            } else {
+                sprintf(
+                    "EPW write-time QA recorded warning(s) for %s.",
+                    label
+                )
+            }
+            push(shift_stage__diagnostic(
+                "outputs",
+                "warning",
+                "epw_qa_warning",
+                msg,
+                morph_id = row_morph_id,
+                case_id = row_case_id,
+                period = row_period,
+                action = inspect_action
+            ))
+        }
+    }
+
+    out[seq_len(n_out)]
+}
+# }}}
+
+# Run the shared per-row label fallback, path check hook, write-time QA audit,
+# and diagnostic accumulation loop across future and aggregated EPW manifests.
+# shift_stage__check_output_rows {{{
+shift_stage__check_output_rows <- function(
+    outputs,
+    path_col = NULL,
+    default_morph_id = NA_character_,
+    label_prefix = "output row",
+    check_paths = NULL,
+    rerun_action = "Re-run `shift_write(..., overwrite = TRUE)`",
+    inspect_action = "Inspect `shift_outputs()` QA summary columns (`qa_status`, `qa_warning_count`, `qa_abnormal_replaced`, `qa_physical_issues`, `qa_json`)."
+) {
+    n <- nrow(outputs)
+    if (!n) {
+        return(shift_stage__diagnostics_empty())
+    }
+    cols <- names(outputs)
+    has_product_id <- "product_id" %in% cols
+    has_morph_id <- "morph_id" %in% cols
+    has_case_id <- "case_id" %in% cols
+    has_period <- "period" %in% cols
+
+    row_diags <- vector("list", n)
+    for (i in seq_len(n)) {
+        raw_path <- if (!is.null(path_col)) {
+            state__chr1(outputs[[path_col]][[i]])
+        } else {
+            NA_character_
+        }
+        row_morph_id <- if (has_morph_id) {
+            state__chr1(outputs[["morph_id"]][[i]])
+        } else {
+            state__chr1(default_morph_id)
+        }
+        row_case_id <- if (has_case_id) {
+            state__chr1(outputs[["case_id"]][[i]])
+        } else {
+            NA_character_
+        }
+        row_period <- if (has_period) {
+            state__chr1(outputs[["period"]][[i]])
+        } else {
+            NA_character_
+        }
+        label <- if (has_product_id) {
+            state__nonempty_chr1(outputs[["product_id"]][[i]], default = NULL)
+        } else {
+            NULL
+        }
+        if (is.null(label)) {
+            label <- if (!is.na(raw_path) && nzchar(raw_path)) {
+                basename(raw_path)
+            } else {
+                sprintf("%s %d", label_prefix, i)
+            }
+        }
+
+        path_diags <- if (is.function(check_paths)) {
+            check_paths(
+                outputs = outputs,
+                i = i,
+                raw_path = raw_path,
+                label = label,
+                row_morph_id = row_morph_id,
+                row_case_id = row_case_id,
+                row_period = row_period
+            )
+        } else {
+            list()
+        }
+        qa_rows <- shift_stage__check_qa_row(
+            outputs = outputs,
+            i = i,
+            label = label,
+            row_morph_id = row_morph_id,
+            row_case_id = row_case_id,
+            row_period = row_period,
+            rerun_action = rerun_action,
+            inspect_action = inspect_action
+        )
+        if (length(path_diags) || length(qa_rows)) {
+            row_diags[[i]] <- c(path_diags, qa_rows)
+        }
+    }
+
+    flat <- unlist(row_diags, recursive = FALSE, use.names = FALSE)
+    if (!length(flat)) {
+        return(shift_stage__diagnostics_empty())
+    }
+    do.call(shift_stage__bind_diagnostics, flat)
+}
+# }}}
+
+# Check EPW output records for disk existence (both store and export paths),
+# write-time readback verification, and loose-audit QA summary warnings.
+# Missing files, failed readback, or failed QA emit errors; QA warnings emit
+# warnings; unrecorded legacy rows emit info; clean rows emit zero rows.
+# shift_stage__check_outputs {{{
+shift_stage__check_outputs <- function(
+    outputs,
+    store_path = NULL,
+    morph_id = NA_character_,
+    expected_outputs = TRUE
+) {
+    outputs <- data.table::as.data.table(outputs)
+    if (!nrow(outputs)) {
+        if (!isTRUE(expected_outputs)) {
+            return(shift_stage__diagnostics_empty())
+        }
+        return(shift_stage__diagnostic(
+            "outputs",
+            "error",
+            "missing_epw_output",
+            "Expected EPW output files were not found.",
+            morph_id = state__chr1(morph_id),
+            action = "Run `shift_write()` again or check the output directory."
+        ))
+    }
+
+    path_cols <- intersect(
+        c("path", "output_path", "relative_path"),
+        names(outputs)
+    )
+    path_col <- if (length(path_cols)) path_cols[[1L]] else NULL
+    has_export <- "export_path" %in% names(outputs)
+
+    check_paths <- function(
+        outputs,
+        i,
+        raw_path,
+        label,
+        row_morph_id,
+        row_case_id,
+        row_period
+    ) {
+        out <- list()
+        # 1. Verify store-backed EPW file exists on disk.
+        if (is.na(raw_path) || !nzchar(raw_path)) {
+            out[[length(out) + 1L]] <- shift_stage__diagnostic(
+                "outputs",
+                "error",
+                "missing_epw_output",
+                sprintf("EPW output file path is missing for %s.", label),
+                morph_id = row_morph_id,
+                case_id = row_case_id,
+                period = row_period,
+                action = "Run `shift_write()` again or check the output directory."
+            )
+        } else {
+            abs_path <- if (
+                !is.null(store_path) &&
+                    !is.na(store_path) &&
+                    nzchar(store_path)
+            ) {
+                store_abs_path(raw_path, root = store_path)
+            } else {
+                raw_path
+            }
+            if (!file.exists(abs_path)) {
+                out[[length(out) + 1L]] <- shift_stage__diagnostic(
+                    "outputs",
+                    "error",
+                    "missing_epw_output",
+                    sprintf(
+                        "EPW output file is missing on disk for %s: %s",
+                        label,
+                        abs_path
+                    ),
+                    morph_id = row_morph_id,
+                    case_id = row_case_id,
+                    period = row_period,
+                    action = "Run `shift_write()` again or check the output directory."
+                )
+            }
+        }
+
+        # 2. Verify exported EPW file exists when export_path is recorded.
+        if (has_export) {
+            exp_path <- state__chr1(outputs[["export_path"]][[i]])
+            if (
+                !is.na(exp_path) && nzchar(exp_path) && !file.exists(exp_path)
+            ) {
+                out[[length(out) + 1L]] <- shift_stage__diagnostic(
+                    "outputs",
+                    "error",
+                    "missing_exported_epw_output",
+                    sprintf(
+                        "Exported EPW output file is missing on disk for %s: %s",
+                        label,
+                        exp_path
+                    ),
+                    morph_id = row_morph_id,
+                    case_id = row_case_id,
+                    period = row_period,
+                    action = "Run `shift_write()` again to re-export missing EPW files."
+                )
+            }
+        }
+        out
+    }
+
+    shift_stage__check_output_rows(
+        outputs = outputs,
+        path_col = path_col,
+        default_morph_id = morph_id,
+        label_prefix = "output row",
+        check_paths = check_paths
+    )
+}
+# }}}
+
+# Check aggregated EPW output records (e.g., ShiftBatch@meta$aggregated) for
+# disk existence, write-time readback verification, and loose-audit QA summary
+# warnings using the same diagnostic severities and codes as future outputs.
+# shift_stage__check_aggregated_outputs {{{
+shift_stage__check_aggregated_outputs <- function(aggregated) {
+    if (
+        is.null(aggregated) ||
+            !is.data.frame(aggregated) ||
+            !nrow(aggregated) ||
+            !"epw" %in% names(aggregated)
+    ) {
+        return(shift_stage__diagnostics_empty())
+    }
+    agg <- data.table::as.data.table(aggregated)
+
+    check_paths <- function(
+        outputs,
+        i,
+        raw_path,
+        label,
+        row_morph_id,
+        row_case_id,
+        row_period
+    ) {
+        if (is.na(raw_path) || !nzchar(raw_path) || !file.exists(raw_path)) {
+            return(list(shift_stage__diagnostic(
+                "outputs",
+                "error",
+                "missing_aggregated_epw_output",
+                sprintf(
+                    "Aggregated EPW output file is missing on disk for %s: %s",
+                    label,
+                    raw_path
+                ),
+                period = row_period,
+                action = "Re-run `shift_epw_aggregate()` to regenerate missing aggregated EPW files."
+            )))
+        }
+        list()
+    }
+
+    shift_stage__check_output_rows(
+        outputs = agg,
+        path_col = "epw",
+        label_prefix = "aggregated output row",
+        check_paths = check_paths,
+        rerun_action = "Re-run `shift_epw_aggregate(..., overwrite = TRUE)`",
+        inspect_action = "Inspect `shift_outputs(..., aggregated = TRUE)` QA summary columns (`qa_status`, `qa_warning_count`, `qa_abnormal_replaced`, `qa_physical_issues`, `qa_json`)."
+    )
+}
+# }}}
+
 # S7::method(shift_check, ShiftOutputs) {{{
 S7::method(shift_check, ShiftOutputs) <- function(
     x,
@@ -1197,32 +1626,76 @@ S7::method(shift_check, ShiftOutputs) <- function(
     network = FALSE,
     ...
 ) {
-    outputs <- shift_outputs(x)
-    path_col <- intersect(
-        c("path", "output_path", "relative_path"),
-        names(outputs)
+    outputs <- shift_outputs(x, refresh = FALSE)
+    diagnostics <- shift_stage__check_outputs(
+        outputs = outputs,
+        store_path = x@store_path,
+        morph_id = x@ids$morph_id,
+        expected_outputs = TRUE
     )
-    present <- shift_inspect__with_store(x, function(store) {
-        nrow(outputs) &&
-            length(path_col) &&
-            shift_inspect__relative_paths_exist(
-                store,
-                outputs[[path_col[[1L]]]]
-            )
-    })
-    diagnostics <- if (!isTRUE(present)) {
-        shift_stage__diagnostic(
-            "outputs",
-            "error",
-            "missing_epw_output",
-            "Expected EPW output files were not found.",
-            morph_id = x@ids$morph_id,
-            action = "Run `shift_write()` again or check the output directory."
+    combined <- shift_stage__bind_diagnostics(x@diagnostics, diagnostics)
+    if (nrow(combined)) {
+        combined <- unique(combined)
+    }
+    shift_stage__finish_check(combined, strict)
+}
+# }}}
+
+# Validate a persisted ShiftRun including its output availability, recorded
+# readback verification status, and loose-audit QA summary warnings.
+# S7::method(shift_check, ShiftRun) {{{
+S7::method(shift_check, ShiftRun) <- function(
+    x,
+    strict = FALSE,
+    network = FALSE,
+    ...
+) {
+    status <- shift_status(x, refresh = FALSE)
+    task <- state__chr1(x@meta$run$task[[1L]])
+    morph_id <- state__chr1(x@ids$morph_id)
+    steps <- data.table::as.data.table(shift_stage__coalesce(
+        x@meta$steps,
+        data.table::data.table()
+    ))
+    latest_step_task <- if (nrow(steps) && "task" %in% names(steps)) {
+        done_steps <- if ("status" %in% names(steps)) {
+            steps[steps[["status"]] %in% c("completed", "partial")]
+        } else {
+            steps
+        }
+        if (nrow(done_steps)) {
+            state__chr1(done_steps[["task"]][[nrow(done_steps)]])
+        } else {
+            NA_character_
+        }
+    } else {
+        NA_character_
+    }
+    has_output_stage <- (identical(task, "future_epw") &&
+        status %in% c("completed", "partial") &&
+        !is.na(morph_id) &&
+        nzchar(morph_id)) ||
+        (status %in%
+            c("completed", "partial", "waiting") &&
+            (task %in%
+                c("write_epw", "export_epw") ||
+                latest_step_task %in% c("write_epw", "export_epw")))
+    output_diags <- if (isTRUE(has_output_stage)) {
+        outputs <- shift_outputs(x, refresh = FALSE)
+        shift_stage__check_outputs(
+            outputs = outputs,
+            store_path = x@store_path,
+            morph_id = morph_id,
+            expected_outputs = TRUE
         )
     } else {
         shift_stage__diagnostics_empty()
     }
-    shift_stage__finish_check(diagnostics, strict, base = x@diagnostics)
+    combined <- shift_stage__bind_diagnostics(x@diagnostics, output_diags)
+    if (nrow(combined)) {
+        combined <- unique(combined)
+    }
+    shift_stage__finish_check(combined, strict)
 }
 # }}}
 
