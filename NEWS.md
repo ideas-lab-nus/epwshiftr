@@ -88,7 +88,7 @@
   `qa_warning_count`, `qa_abnormal_replaced`, `qa_physical_issues`, `qa_json`),
   and `shift_check()` validates file existence, readback verification, and QA
   diagnostics across `ShiftOutputs`, `ShiftRun`, and `ShiftBatch` (including
-  aggregated EPWs).
+  aggregated EPWs) (#344).
 
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
