@@ -33,6 +33,8 @@ building simulation.
   and methods.
 - **Reuse and inspect work** with local caches, resumable workflows and
   source tracking, through R or the CLI.
+- **Export and verify workflows** as JSON specs and provenance locks
+  (`shift_spec()`, `shift_lock()`, `shift_verify()`).
 
 ## Installation
 

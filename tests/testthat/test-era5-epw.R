@@ -1277,4 +1277,54 @@ test_that("shift_epw_reanalysis() records provenance$elevation_source and enforc
     )
 })
 
+test_that("era_epw__job keeps its 7-parameter signature, preserves provenance$geopotential through normalize, and writes RFC 3339 UTC timestamps", {
+    expect_identical(
+        names(formals(era_epw__job)),
+        c(
+            "input",
+            "metadata",
+            "source",
+            "year",
+            "options",
+            "directory",
+            "resume"
+        )
+    )
+
+    geo_sha <- strrep("a", 64L)
+    bundle <- reference_test__bundle(2001L)
+    bundle$provenance$geopotential <- list(
+        asset_sha256 = geo_sha,
+        grid_lat = 23.25,
+        grid_lon = 113.25
+    )
+    norm <- era_epw__normalize(bundle)
+    expect_identical(norm$provenance$geopotential$asset_sha256, geo_sha)
+    expect_equal(norm$provenance$geopotential$grid_lat, 23.25)
+    expect_equal(norm$provenance$geopotential$grid_lon, 113.25)
+
+    # Receipt timestamps strictly conform to RFC 3339 UTC (YYYY-MM-DDTHH:MM:SSZ).
+    rfc3339_pat <- "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    out_dir <- withr::local_tempdir()
+    res_ok <- reference_test__run(out_dir, data = bundle)
+    expect_identical(res_ok$status, "complete")
+    rec_ok <- jsonlite::read_json(res_ok$receipt[[1L]], simplifyVector = FALSE)
+    expect_true(grepl(rfc3339_pat, rec_ok$started_at))
+    expect_identical(rec_ok$provenance$geopotential$asset_sha256, geo_sha)
+
+    # Source-stage failure receipts also emit RFC 3339 UTC timestamps.
+    bad_bundle <- reference_test__bundle(2001L)
+    bad_bundle$interval_seconds <- 1800
+    fail_dir <- withr::local_tempdir()
+    expect_warning(
+        res_fail <- reference_test__run(fail_dir, data = bad_bundle),
+        "failed"
+    )
+    rec_fail <- jsonlite::read_json(
+        res_fail$receipt[[1L]],
+        simplifyVector = FALSE
+    )
+    expect_true(grepl(rfc3339_pat, rec_fail$time))
+})
+
 # vim: fdm=marker :

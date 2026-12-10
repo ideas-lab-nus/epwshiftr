@@ -450,6 +450,7 @@ store_extract__region_plan_rows <- function(
             available_time_count = NA_integer_,
             attempt_count = 0L,
             last_error = NA_character_,
+            calendar = NA_character_,
             created_at = now,
             updated_at = now,
             stringsAsFactors = FALSE
@@ -1453,6 +1454,16 @@ store_extract__persist_payload <- function(
     # store-specific plan, query, and site identities.
     dt <- data.table::as.data.table(data.table::copy(payload$data))
     has_data <- nrow(dt) > 0L
+    plan <- data.table::copy(data.table::as.data.table(plan))
+    if (
+        "calendar" %in% names(plan) && has_data && "cf_calendar" %in% names(dt)
+    ) {
+        cal_vals <- collapse::na_rm(as.character(dt$cf_calendar))
+        cal_val <- state__nonempty_chr1(cal_vals, default = NA_character_)
+        if (!is.na(cal_val)) {
+            data.table::set(plan, j = "calendar", value = cal_val)
+        }
+    }
     result <- private$publish_extract(
         plan,
         status = if (has_data) "done" else "empty",

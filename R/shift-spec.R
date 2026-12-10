@@ -1479,6 +1479,10 @@ shift_spec__request_from_cmip6 <- function(climate, periods, transform) {
 #' @param dry_run If `TRUE`, discover eligible datasets and return a planned
 #'   batch without extracting climate values or generating EPWs. Cannot be
 #'   combined with `background = TRUE`.
+#' @param write_lock If `TRUE`, automatically write paired `spec.json` and
+#'   `lock.json` reproducibility records upon terminal completion
+#'   (`"completed"` or `"partial"`) across foreground, resumed, and background
+#'   runs.
 #' @export
 # shift_control {{{
 shift_control <- function(
@@ -1491,7 +1495,8 @@ shift_control <- function(
     extraction_method = "nearest",
     output_layout = c("nested", "flat"),
     dry_run = FALSE,
-    background = FALSE
+    background = FALSE,
+    write_lock = FALSE
 ) {
     checkmate::assert_flag(strict)
     checkmate::assert_flag(allow_partial)
@@ -1503,6 +1508,7 @@ shift_control <- function(
     output_layout <- match.arg(output_layout)
     checkmate::assert_flag(dry_run)
     checkmate::assert_flag(background)
+    checkmate::assert_flag(write_lock)
     if (isTRUE(dry_run) && isTRUE(background)) {
         cli::cli_abort(
             "`dry_run = TRUE` cannot be combined with `background = TRUE`."
@@ -1519,7 +1525,8 @@ shift_control <- function(
         extraction_method = extraction_method,
         output_layout = output_layout,
         dry_run = dry_run,
-        background = background
+        background = background,
+        write_lock = write_lock
     )
 }
 # }}}

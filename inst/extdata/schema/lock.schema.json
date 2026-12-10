@@ -1,0 +1,770 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ideas-lab-nus.github.io/epwshiftr/schemas/lock-1.0.0.json",
+  "title": "epwshiftr Reproducible Workflow Lock",
+  "description": "Machine-generated execution provenance and artifact integrity lock covering all native epwshiftr pipelines without credentials or mandatory absolute paths.",
+  "$defs": {
+    "non_empty_string": {
+      "type": "string",
+      "minLength": 1
+    },
+    "nullable_string": {
+      "type": ["string", "null"]
+    },
+    "sha256_hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "nullable_sha256_hex": {
+      "anyOf": [
+        { "$ref": "#/$defs/sha256_hex" },
+        { "type": "null" }
+      ]
+    },
+    "rfc3339_utc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+    },
+    "nullable_rfc3339_utc": {
+      "anyOf": [
+        { "$ref": "#/$defs/rfc3339_utc" },
+        { "type": "null" }
+      ]
+    },
+    "rel_path": {
+      "description": "Non-empty relative path hint; rejects Unix, UNC, and Windows drive-letter absolute paths.",
+      "allOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "not": {
+            "type": "string",
+            "pattern": "^(/|\\\\|[A-Za-z]:[/\\\\])"
+          }
+        }
+      ]
+    },
+    "nullable_rel_path": {
+      "anyOf": [
+        { "$ref": "#/$defs/rel_path" },
+        { "type": "null" }
+      ]
+    },
+    "product_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+(--[A-Za-z0-9._-]+)*--[0-9a-f]{8,64}$"
+    },
+    "nullable_object": {
+      "anyOf": [
+        { "type": "object" },
+        { "type": "null" }
+      ]
+    },
+    "year_array": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "integer",
+        "minimum": 1850,
+        "maximum": 2300
+      }
+    },
+    "environment": {
+      "type": "object",
+      "required": [
+        "epwshiftr_version",
+        "source_commit",
+        "r_version",
+        "platform",
+        "os",
+        "arch",
+        "dependencies"
+      ],
+      "properties": {
+        "epwshiftr_version": { "$ref": "#/$defs/non_empty_string" },
+        "source_commit": { "$ref": "#/$defs/nullable_string" },
+        "r_version": { "$ref": "#/$defs/non_empty_string" },
+        "platform": { "$ref": "#/$defs/non_empty_string" },
+        "os": { "$ref": "#/$defs/non_empty_string" },
+        "arch": { "$ref": "#/$defs/non_empty_string" },
+        "dependencies": {
+          "type": "object",
+          "additionalProperties": { "type": ["string", "null"] }
+        }
+      },
+      "additionalProperties": false
+    },
+    "baseline_epw": {
+      "type": "object",
+      "required": ["site_id", "file_size", "sha256"],
+      "properties": {
+        "site_id": { "$ref": "#/$defs/non_empty_string" },
+        "label": { "$ref": "#/$defs/nullable_string" },
+        "city": { "$ref": "#/$defs/nullable_string" },
+        "state": { "$ref": "#/$defs/nullable_string" },
+        "country": { "$ref": "#/$defs/nullable_string" },
+        "lon": { "type": ["number", "null"], "minimum": -180, "maximum": 360 },
+        "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
+        "timezone": { "type": ["number", "null"], "minimum": -14, "maximum": 14 },
+        "elevation": { "type": ["number", "null"] },
+        "wmo_number": { "$ref": "#/$defs/nullable_string" },
+        "file_size": { "type": "integer", "minimum": 0 },
+        "sha256": { "$ref": "#/$defs/sha256_hex" },
+        "path_hint": { "$ref": "#/$defs/nullable_rel_path" }
+      },
+      "additionalProperties": false
+    },
+    "cmip6_replica": {
+      "description": "Concrete file replica candidate (separated from climate file identity).",
+      "type": "object",
+      "required": ["protocol"],
+      "properties": {
+        "data_node": { "$ref": "#/$defs/nullable_string" },
+        "protocol": {
+          "type": "string",
+          "enum": ["opendap", "http", "local", "subset_blocks", "unknown"]
+        },
+        "url": { "$ref": "#/$defs/nullable_string" },
+        "replica": { "type": ["boolean", "null"] },
+        "latest": { "type": ["boolean", "null"] },
+        "retracted": { "type": ["boolean", "null"] },
+        "priority": { "type": ["integer", "null"] },
+        "used": { "type": ["boolean", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "nullable_cmip6_replica": {
+      "anyOf": [
+        { "$ref": "#/$defs/cmip6_replica" },
+        { "type": "null" }
+      ]
+    },
+    "cmip6_file": {
+      "description": "Canonical CMIP6 climate file identity paired with its file replica candidates.",
+      "type": "object",
+      "required": ["file_key", "variable_id", "access_candidates"],
+      "properties": {
+        "file_key": { "$ref": "#/$defs/non_empty_string" },
+        "dataset_id": { "$ref": "#/$defs/nullable_string" },
+        "instance_id": { "$ref": "#/$defs/nullable_string" },
+        "master_id": { "$ref": "#/$defs/nullable_string" },
+        "version": { "$ref": "#/$defs/nullable_string" },
+        "filename": { "$ref": "#/$defs/nullable_string" },
+        "tracking_id": { "$ref": "#/$defs/nullable_string" },
+        "checksum": { "$ref": "#/$defs/nullable_string" },
+        "checksum_type": { "$ref": "#/$defs/nullable_string" },
+        "size": { "type": ["integer", "null"], "minimum": 0 },
+        "variable_id": { "$ref": "#/$defs/non_empty_string" },
+        "table_id": { "$ref": "#/$defs/nullable_string" },
+        "frequency": { "$ref": "#/$defs/nullable_string" },
+        "source_id": { "$ref": "#/$defs/nullable_string" },
+        "experiment_id": { "$ref": "#/$defs/nullable_string" },
+        "variant_label": { "$ref": "#/$defs/nullable_string" },
+        "grid_label": { "$ref": "#/$defs/nullable_string" },
+        "time_start": { "$ref": "#/$defs/nullable_string" },
+        "time_end": { "$ref": "#/$defs/nullable_string" },
+        "native_calendar": { "$ref": "#/$defs/nullable_string" },
+        "access_candidates": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/cmip6_replica" }
+        },
+        "used_replica": { "$ref": "#/$defs/nullable_cmip6_replica" }
+      },
+      "additionalProperties": false
+    },
+    "grid_corner": {
+      "type": "object",
+      "required": ["role", "grid_lon", "grid_lat", "weight"],
+      "properties": {
+        "role": { "$ref": "#/$defs/non_empty_string" },
+        "grid_lon": { "type": "number", "minimum": -180, "maximum": 360 },
+        "grid_lat": { "type": "number", "minimum": -90, "maximum": 90 },
+        "grid_elevation_m": { "type": ["number", "null"] },
+        "grid_dist_km": { "type": ["number", "null"], "minimum": 0 },
+        "weight": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "spatial_neighborhood": {
+      "type": "object",
+      "required": [
+        "site_id",
+        "variable_id",
+        "extraction_method",
+        "target_lon",
+        "target_lat",
+        "corners"
+      ],
+      "properties": {
+        "site_id": { "$ref": "#/$defs/non_empty_string" },
+        "variable_id": { "$ref": "#/$defs/non_empty_string" },
+        "source_key": { "$ref": "#/$defs/nullable_string" },
+        "extraction_method": {
+          "type": "string",
+          "enum": ["nearest", "idw", "bilinear", "mean"]
+        },
+        "target_lon": { "type": "number", "minimum": -180, "maximum": 360 },
+        "target_lat": { "type": "number", "minimum": -90, "maximum": 90 },
+        "native_calendar": { "$ref": "#/$defs/nullable_string" },
+        "corners": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/grid_corner" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "reanalysis_asset": {
+      "type": "object",
+      "required": ["role", "sha256"],
+      "properties": {
+        "role": { "$ref": "#/$defs/non_empty_string" },
+        "filename_hint": { "$ref": "#/$defs/nullable_rel_path" },
+        "sha256": { "$ref": "#/$defs/sha256_hex" },
+        "bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "request_hash": { "$ref": "#/$defs/nullable_string" }
+      },
+      "additionalProperties": false
+    },
+    "reanalysis_site": {
+      "type": "object",
+      "required": ["site_id"],
+      "properties": {
+        "site_id": { "$ref": "#/$defs/non_empty_string" },
+        "elevation_source": {
+          "type": ["string", "null"],
+          "enum": ["explicit", "epw", "era5_geopotential", "none", null]
+        },
+        "elevation_m": { "type": ["number", "null"] },
+        "geopotential_asset_sha256": { "$ref": "#/$defs/nullable_sha256_hex" },
+        "spatial": { "$ref": "#/$defs/nullable_object" }
+      },
+      "additionalProperties": false
+    },
+    "nullable_reanalysis_sites": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": { "$ref": "#/$defs/reanalysis_site" }
+        },
+        { "type": "null" }
+      ]
+    },
+    "reanalysis_input": {
+      "type": "object",
+      "required": ["product", "access"],
+      "properties": {
+        "product": { "$ref": "#/$defs/non_empty_string" },
+        "access": {
+          "type": "string",
+          "enum": ["auto", "arco", "cds", "local_netcdf", "local_bundle"]
+        },
+        "dataset_id": { "$ref": "#/$defs/nullable_string" },
+        "extraction_method": {
+          "type": ["string", "null"],
+          "enum": ["nearest", "idw", "bilinear", "mean", null]
+        },
+        "elevation_source": {
+          "type": ["string", "null"],
+          "enum": ["explicit", "epw", "era5_geopotential", "none", null]
+        },
+        "elevation_m": { "type": ["number", "null"] },
+        "geopotential_asset_sha256": { "$ref": "#/$defs/nullable_sha256_hex" },
+        "spatial": { "$ref": "#/$defs/nullable_object" },
+        "sites": { "$ref": "#/$defs/nullable_reanalysis_sites" },
+        "assets": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/reanalysis_asset" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "nullable_reanalysis_input": {
+      "anyOf": [
+        { "$ref": "#/$defs/reanalysis_input" },
+        { "type": "null" }
+      ]
+    },
+    "lock_input_epw": {
+      "type": "object",
+      "required": ["site_id", "year", "sha256"],
+      "properties": {
+        "site_id": { "$ref": "#/$defs/non_empty_string" },
+        "year": { "type": "integer", "minimum": 1850, "maximum": 2300 },
+        "filename_hint": { "$ref": "#/$defs/nullable_rel_path" },
+        "sha256": { "$ref": "#/$defs/sha256_hex" },
+        "file_size": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "baseline_epws_array": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/baseline_epw" }
+    },
+    "cmip6_files_array": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/cmip6_file" }
+    },
+    "spatial_neighborhoods_array": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/spatial_neighborhood" }
+    },
+    "lock_input_epws_array": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/lock_input_epw" }
+    },
+    "non_empty_lock_input_epws_array": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/lock_input_epw" }
+    },
+    "inputs_future_epw": {
+      "type": "object",
+      "required": ["baseline_epws", "cmip6_files", "spatial_neighborhoods"],
+      "properties": {
+        "baseline_epws": { "$ref": "#/$defs/baseline_epws_array" },
+        "cmip6_files": { "$ref": "#/$defs/cmip6_files_array" },
+        "spatial_neighborhoods": { "$ref": "#/$defs/spatial_neighborhoods_array" },
+        "reanalysis": { "$ref": "#/$defs/nullable_reanalysis_input" },
+        "input_epws": { "$ref": "#/$defs/lock_input_epws_array" }
+      },
+      "additionalProperties": false
+    },
+    "inputs_extract_cmip6": {
+      "type": "object",
+      "required": ["cmip6_files", "spatial_neighborhoods"],
+      "properties": {
+        "baseline_epws": { "$ref": "#/$defs/baseline_epws_array" },
+        "cmip6_files": { "$ref": "#/$defs/cmip6_files_array" },
+        "spatial_neighborhoods": { "$ref": "#/$defs/spatial_neighborhoods_array" },
+        "reanalysis": { "$ref": "#/$defs/nullable_reanalysis_input" },
+        "input_epws": { "$ref": "#/$defs/lock_input_epws_array" }
+      },
+      "additionalProperties": false
+    },
+    "inputs_reanalysis": {
+      "type": "object",
+      "required": ["reanalysis"],
+      "properties": {
+        "baseline_epws": { "$ref": "#/$defs/baseline_epws_array" },
+        "cmip6_files": { "$ref": "#/$defs/cmip6_files_array" },
+        "spatial_neighborhoods": { "$ref": "#/$defs/spatial_neighborhoods_array" },
+        "reanalysis": { "$ref": "#/$defs/reanalysis_input" },
+        "input_epws": { "$ref": "#/$defs/lock_input_epws_array" }
+      },
+      "additionalProperties": false
+    },
+    "inputs_aggregate_epw": {
+      "type": "object",
+      "required": ["input_epws"],
+      "properties": {
+        "baseline_epws": { "$ref": "#/$defs/baseline_epws_array" },
+        "cmip6_files": { "$ref": "#/$defs/cmip6_files_array" },
+        "spatial_neighborhoods": { "$ref": "#/$defs/spatial_neighborhoods_array" },
+        "reanalysis": { "$ref": "#/$defs/nullable_reanalysis_input" },
+        "input_epws": { "$ref": "#/$defs/non_empty_lock_input_epws_array" }
+      },
+      "additionalProperties": false
+    },
+    "resolved_transform": {
+      "type": "object",
+      "required": ["name", "backend"],
+      "properties": {
+        "name": { "$ref": "#/$defs/non_empty_string" },
+        "backend": { "$ref": "#/$defs/non_empty_string" },
+        "profile": { "$ref": "#/$defs/nullable_string" },
+        "recipe_version": { "$ref": "#/$defs/nullable_string" },
+        "options": { "$ref": "#/$defs/nullable_object" },
+        "methods": { "$ref": "#/$defs/nullable_object" },
+        "stochastic_seeds": {
+          "anyOf": [
+            { "type": "null" },
+            { "type": "array", "items": { "type": "integer" } },
+            { "type": "object" }
+          ]
+        },
+        "config_hash": { "$ref": "#/$defs/nullable_string" }
+      },
+      "additionalProperties": false
+    },
+    "resolved_transforms_array": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/resolved_transform" }
+    },
+    "non_empty_resolved_transforms_array": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/resolved_transform" }
+    },
+    "resolved_aggregate": {
+      "type": "object",
+      "required": ["method"],
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": ["tmy", "tmy3", "xmy", "select_year", "custom"]
+        },
+        "id": { "$ref": "#/$defs/nullable_string" },
+        "fn_hash": { "$ref": "#/$defs/nullable_string" },
+        "selection_mode": { "$ref": "#/$defs/nullable_string" },
+        "weights": { "$ref": "#/$defs/nullable_object" },
+        "requested_weights": { "$ref": "#/$defs/nullable_object" },
+        "boundary_smoothing_hours": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "options": { "$ref": "#/$defs/nullable_object" },
+        "selected_years": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/year_array" },
+            { "type": "object" }
+          ]
+        },
+        "selected_months": {
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "array",
+              "items": { "type": "integer", "minimum": 1, "maximum": 12 }
+            },
+            { "type": "object" }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "nullable_resolved_aggregate": {
+      "anyOf": [
+        { "$ref": "#/$defs/resolved_aggregate" },
+        { "type": "null" }
+      ]
+    },
+    "resolved_reanalysis_options": {
+      "type": "object",
+      "properties": {
+        "leap_day": {
+          "type": ["string", "null"],
+          "enum": ["drop", "keep", null]
+        },
+        "start_day": { "$ref": "#/$defs/nullable_string" },
+        "precipitation": {
+          "type": ["string", "null"],
+          "enum": ["total_water_equivalent", "missing", null]
+        },
+        "extraction_method": {
+          "type": ["string", "null"],
+          "enum": ["nearest", "idw", "bilinear", "mean", null]
+        },
+        "implementation_sha256": { "$ref": "#/$defs/nullable_sha256_hex" }
+      },
+      "additionalProperties": false
+    },
+    "nullable_resolved_reanalysis_options": {
+      "anyOf": [
+        { "$ref": "#/$defs/resolved_reanalysis_options" },
+        { "type": "null" }
+      ]
+    },
+    "resolved_execution_future_epw": {
+      "type": "object",
+      "required": ["transforms"],
+      "properties": {
+        "transforms": { "$ref": "#/$defs/non_empty_resolved_transforms_array" },
+        "reference": { "$ref": "#/$defs/nullable_object" },
+        "calibration": { "$ref": "#/$defs/nullable_object" },
+        "climate_aggregate": { "$ref": "#/$defs/nullable_object" },
+        "aggregate": { "$ref": "#/$defs/nullable_resolved_aggregate" },
+        "reanalysis_options": { "$ref": "#/$defs/nullable_resolved_reanalysis_options" }
+      },
+      "additionalProperties": false
+    },
+    "resolved_execution_extract": {
+      "type": "object",
+      "properties": {
+        "transforms": { "$ref": "#/$defs/resolved_transforms_array" },
+        "reference": { "$ref": "#/$defs/nullable_object" },
+        "calibration": { "$ref": "#/$defs/nullable_object" },
+        "climate_aggregate": { "$ref": "#/$defs/nullable_object" },
+        "aggregate": { "$ref": "#/$defs/nullable_resolved_aggregate" },
+        "reanalysis_options": { "$ref": "#/$defs/nullable_resolved_reanalysis_options" }
+      },
+      "additionalProperties": false
+    },
+    "resolved_execution_reanalysis_epw": {
+      "type": "object",
+      "required": ["reanalysis_options"],
+      "properties": {
+        "transforms": { "$ref": "#/$defs/resolved_transforms_array" },
+        "reference": { "$ref": "#/$defs/nullable_object" },
+        "calibration": { "$ref": "#/$defs/nullable_object" },
+        "climate_aggregate": { "$ref": "#/$defs/nullable_object" },
+        "aggregate": { "$ref": "#/$defs/nullable_resolved_aggregate" },
+        "reanalysis_options": { "$ref": "#/$defs/resolved_reanalysis_options" }
+      },
+      "additionalProperties": false
+    },
+    "resolved_execution_aggregate_epw": {
+      "type": "object",
+      "required": ["aggregate"],
+      "properties": {
+        "transforms": { "$ref": "#/$defs/resolved_transforms_array" },
+        "reference": { "$ref": "#/$defs/nullable_object" },
+        "calibration": { "$ref": "#/$defs/nullable_object" },
+        "climate_aggregate": { "$ref": "#/$defs/nullable_object" },
+        "aggregate": { "$ref": "#/$defs/resolved_aggregate" },
+        "reanalysis_options": { "$ref": "#/$defs/nullable_resolved_reanalysis_options" }
+      },
+      "additionalProperties": false
+    },
+    "output_qa": {
+      "type": "object",
+      "required": ["status", "readback_verified"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["pass", "warn", "fail"]
+        },
+        "readback_verified": { "type": "boolean" },
+        "warning_count": { "type": ["integer", "null"], "minimum": 0 },
+        "abnormal_replaced": { "type": ["integer", "null"], "minimum": 0 },
+        "physical_issues": { "type": ["integer", "null"], "minimum": 0 },
+        "summary": { "$ref": "#/$defs/nullable_object" }
+      },
+      "additionalProperties": false
+    },
+    "nullable_output_qa": {
+      "anyOf": [
+        { "$ref": "#/$defs/output_qa" },
+        { "type": "null" }
+      ]
+    },
+    "output_item": {
+      "type": "object",
+      "required": [
+        "product_id",
+        "pipeline",
+        "artifact_type",
+        "site_id",
+        "file_size",
+        "sha256",
+        "acquisition_status",
+        "usability_status"
+      ],
+      "properties": {
+        "product_id": { "$ref": "#/$defs/product_id" },
+        "pipeline": {
+          "type": "string",
+          "enum": [
+            "future_epw",
+            "extract_cmip6",
+            "extract_era5",
+            "reanalysis_epw",
+            "aggregate_epw"
+          ]
+        },
+        "artifact_type": {
+          "type": "string",
+          "enum": ["epw", "parquet"]
+        },
+        "case_id": { "$ref": "#/$defs/nullable_string" },
+        "site_id": { "$ref": "#/$defs/non_empty_string" },
+        "dimensions": { "$ref": "#/$defs/nullable_object" },
+        "baseline_epw_sha256": { "$ref": "#/$defs/nullable_sha256_hex" },
+        "path_hint": { "$ref": "#/$defs/nullable_rel_path" },
+        "file_size": { "type": "integer", "minimum": 0 },
+        "sha256": { "$ref": "#/$defs/sha256_hex" },
+        "created_at": { "$ref": "#/$defs/nullable_rfc3339_utc" },
+        "acquisition_status": {
+          "type": "string",
+          "enum": ["complete", "partial", "incomplete", "failed", "unknown"]
+        },
+        "usability_status": {
+          "type": "string",
+          "enum": [
+            "usable",
+            "usable_with_warnings",
+            "unusable",
+            "not_evaluated"
+          ]
+        },
+        "qa": { "$ref": "#/$defs/nullable_output_qa" }
+      },
+      "additionalProperties": false
+    },
+    "outputs_array": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/output_item" }
+    },
+    "external_reference": {
+      "type": "object",
+      "required": ["id", "kind"],
+      "properties": {
+        "id": { "$ref": "#/$defs/non_empty_string" },
+        "kind": { "$ref": "#/$defs/non_empty_string" },
+        "title": { "$ref": "#/$defs/nullable_string" },
+        "uri": { "$ref": "#/$defs/nullable_string" },
+        "version": { "$ref": "#/$defs/nullable_string" },
+        "sha256": { "$ref": "#/$defs/nullable_sha256_hex" },
+        "description": { "$ref": "#/$defs/nullable_string" },
+        "metadata": { "$ref": "#/$defs/nullable_object" }
+      },
+      "additionalProperties": false
+    },
+    "nullable_external_references": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": { "$ref": "#/$defs/external_reference" }
+        },
+        { "type": "null" }
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "title": "Future EPW Lock",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "pipeline",
+        "spec_sha256",
+        "spec_summary",
+        "created_at",
+        "environment",
+        "inputs",
+        "resolved_execution",
+        "outputs"
+      ],
+      "properties": {
+        "$schema": { "$ref": "#/$defs/non_empty_string" },
+        "schema_version": { "const": "1.0.0" },
+        "pipeline": { "const": "future_epw" },
+        "spec_sha256": { "$ref": "#/$defs/sha256_hex" },
+        "spec_summary": { "type": "object" },
+        "created_at": { "$ref": "#/$defs/rfc3339_utc" },
+        "environment": { "$ref": "#/$defs/environment" },
+        "inputs": { "$ref": "#/$defs/inputs_future_epw" },
+        "resolved_execution": { "$ref": "#/$defs/resolved_execution_future_epw" },
+        "outputs": { "$ref": "#/$defs/outputs_array" },
+        "external_references": { "$ref": "#/$defs/nullable_external_references" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "Independent CMIP6 Extraction Lock",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "pipeline",
+        "spec_sha256",
+        "spec_summary",
+        "created_at",
+        "environment",
+        "inputs",
+        "resolved_execution",
+        "outputs"
+      ],
+      "properties": {
+        "$schema": { "$ref": "#/$defs/non_empty_string" },
+        "schema_version": { "const": "1.0.0" },
+        "pipeline": { "const": "extract_cmip6" },
+        "spec_sha256": { "$ref": "#/$defs/sha256_hex" },
+        "spec_summary": { "type": "object" },
+        "created_at": { "$ref": "#/$defs/rfc3339_utc" },
+        "environment": { "$ref": "#/$defs/environment" },
+        "inputs": { "$ref": "#/$defs/inputs_extract_cmip6" },
+        "resolved_execution": { "$ref": "#/$defs/resolved_execution_extract" },
+        "outputs": { "$ref": "#/$defs/outputs_array" },
+        "external_references": { "$ref": "#/$defs/nullable_external_references" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "Independent ERA5 Extraction Lock",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "pipeline",
+        "spec_sha256",
+        "spec_summary",
+        "created_at",
+        "environment",
+        "inputs",
+        "resolved_execution",
+        "outputs"
+      ],
+      "properties": {
+        "$schema": { "$ref": "#/$defs/non_empty_string" },
+        "schema_version": { "const": "1.0.0" },
+        "pipeline": { "const": "extract_era5" },
+        "spec_sha256": { "$ref": "#/$defs/sha256_hex" },
+        "spec_summary": { "type": "object" },
+        "created_at": { "$ref": "#/$defs/rfc3339_utc" },
+        "environment": { "$ref": "#/$defs/environment" },
+        "inputs": { "$ref": "#/$defs/inputs_reanalysis" },
+        "resolved_execution": { "$ref": "#/$defs/resolved_execution_extract" },
+        "outputs": { "$ref": "#/$defs/outputs_array" },
+        "external_references": { "$ref": "#/$defs/nullable_external_references" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "ERA5 Reanalysis Annual EPW Lock",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "pipeline",
+        "spec_sha256",
+        "spec_summary",
+        "created_at",
+        "environment",
+        "inputs",
+        "resolved_execution",
+        "outputs"
+      ],
+      "properties": {
+        "$schema": { "$ref": "#/$defs/non_empty_string" },
+        "schema_version": { "const": "1.0.0" },
+        "pipeline": { "const": "reanalysis_epw" },
+        "spec_sha256": { "$ref": "#/$defs/sha256_hex" },
+        "spec_summary": { "type": "object" },
+        "created_at": { "$ref": "#/$defs/rfc3339_utc" },
+        "environment": { "$ref": "#/$defs/environment" },
+        "inputs": { "$ref": "#/$defs/inputs_reanalysis" },
+        "resolved_execution": { "$ref": "#/$defs/resolved_execution_reanalysis_epw" },
+        "outputs": { "$ref": "#/$defs/outputs_array" },
+        "external_references": { "$ref": "#/$defs/nullable_external_references" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "Independent Multi-Year EPW Aggregation Lock",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "pipeline",
+        "spec_sha256",
+        "spec_summary",
+        "created_at",
+        "environment",
+        "inputs",
+        "resolved_execution",
+        "outputs"
+      ],
+      "properties": {
+        "$schema": { "$ref": "#/$defs/non_empty_string" },
+        "schema_version": { "const": "1.0.0" },
+        "pipeline": { "const": "aggregate_epw" },
+        "spec_sha256": { "$ref": "#/$defs/sha256_hex" },
+        "spec_summary": { "type": "object" },
+        "created_at": { "$ref": "#/$defs/rfc3339_utc" },
+        "environment": { "$ref": "#/$defs/environment" },
+        "inputs": { "$ref": "#/$defs/inputs_aggregate_epw" },
+        "resolved_execution": { "$ref": "#/$defs/resolved_execution_aggregate_epw" },
+        "outputs": { "$ref": "#/$defs/outputs_array" },
+        "external_references": { "$ref": "#/$defs/nullable_external_references" }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

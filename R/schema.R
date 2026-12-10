@@ -16,12 +16,29 @@ schema__load <- function(file) {
 }
 # }}}
 
+# schema__load_json_schema {{{
+schema__load_json_schema <- function(file) {
+    schema_read(
+        schema__extdata(file),
+        format = "json_schema",
+        representation = "json",
+        extensions = FALSE
+    )
+}
+# }}}
+
 # schema__load_lazy {{{
-schema__load_lazy <- function(name, file, env = parent.frame()) {
+schema__load_lazy <- function(
+    name,
+    file,
+    env = parent.frame(),
+    loader = schema__load
+) {
     force(file)
+    force(loader)
     delayedAssign(
         name,
-        schema__load(file),
+        loader(file),
         assign.env = env,
         eval.env = environment()
     )
@@ -29,7 +46,7 @@ schema__load_lazy <- function(name, file, env = parent.frame()) {
 }
 # }}}
 
-# Register the 8 lazy SchemaDoc promises in the package namespace.
+# Register the lazy SchemaDoc promises in the package namespace.
 # Called from R/zzz.R AFTER S7::S7_on_build() because S7_on_build() inspects
 # every namespace binding with get0(), which would otherwise force these
 # delayedAssign() promises during staged installation and embed temporary
@@ -56,6 +73,18 @@ schema__register_lazy <- function(env = parent.frame()) {
         "shift-workflow-config.json",
         env = env
     )
+    schema__load_lazy(
+        "SCHEMA_REPRO_SPEC",
+        "spec.schema.json",
+        env = env,
+        loader = schema__load_json_schema
+    )
+    schema__load_lazy(
+        "SCHEMA_REPRO_LOCK",
+        "lock.schema.json",
+        env = env,
+        loader = schema__load_json_schema
+    )
     invisible(TRUE)
 }
 # }}}
@@ -71,7 +100,9 @@ schema__compiled_documents <- c(
     RESULT_AGGREGATION = "SCHEMA_RESULT_AGGREGATION",
     ESG_DICT = "SCHEMA_ESG_DICT",
     DOWNLOADER_CONFIG = "SCHEMA_DOWNLOADER_CONFIG",
-    SHIFT_WORKFLOW_CONFIG = "SCHEMA_SHIFT_WORKFLOW_CONFIG"
+    SHIFT_WORKFLOW_CONFIG = "SCHEMA_SHIFT_WORKFLOW_CONFIG",
+    REPRO_SPEC = "SCHEMA_REPRO_SPEC",
+    REPRO_LOCK = "SCHEMA_REPRO_LOCK"
 )
 
 # Per-process store of compiled package schemas. An environment is mutable even
@@ -103,6 +134,28 @@ schema__compiled <- function(name) {
         assign(name, compiled, envir = schema__compiled_cache)
     }
     compiled
+}
+# }}}
+
+# schema__validate_spec {{{
+schema__validate_spec <- function(x, mode = "assert", name = "spec") {
+    schema_validate(
+        schema__compiled("REPRO_SPEC"),
+        x,
+        mode = mode,
+        name = name
+    )
+}
+# }}}
+
+# schema__validate_lock {{{
+schema__validate_lock <- function(x, mode = "assert", name = "lock") {
+    schema_validate(
+        schema__compiled("REPRO_LOCK"),
+        x,
+        mode = mode,
+        name = name
+    )
 }
 # }}}
 

@@ -229,13 +229,24 @@ opendap__access_plan <- function(files, expand = TRUE) {
         )),
         datetime_end = as.character(query_result__col(docs, "datetime_end")),
         url_download = http_urls,
-        acquisition_method = NA_character_
+        acquisition_method = NA_character_,
+        dataset_id = as.character(query_result__col(docs, "dataset_id")),
+        instance_id = as.character(query_result__col(docs, "instance_id")),
+        tracking_id = as.character(query_result__col(docs, "tracking_id")),
+        calendar = as.character(query_result__col(docs, "calendar"))
     )
-    # Prefer a row with a non-NA HTTP download URL when deduplicating replicas.
+    # Prefer a row with a non-NA HTTP download URL and identity metadata when
+    # deduplicating replicas.
     data.table::setorderv(
         source_meta_all,
-        cols = c("source_key", "url_download"),
-        order = c(1L, 1L),
+        cols = c(
+            "source_key",
+            "url_download",
+            "tracking_id",
+            "dataset_id",
+            "instance_id"
+        ),
+        order = c(1L, 1L, 1L, 1L, 1L),
         na.last = TRUE
     )
     source_meta <- unique(source_meta_all, by = "source_key")
@@ -688,6 +699,26 @@ opendap__commit <- function(store, job, path, progress, received = NULL) {
             job$dest,
             transaction = FALSE
         )
+        cal_val <- if ("cf_calendar" %in% names(chunk$time)) {
+            vals <- unique(as.character(chunk$time$cf_calendar))
+            vals <- vals[!is.na(vals) & nzchar(vals)]
+            if (length(vals)) vals[[1L]] else NA_character_
+        } else {
+            NA_character_
+        }
+        if (
+            !is.na(cal_val) &&
+                "subset_sources" %in% ddb_list_tables(conn)
+        ) {
+            ddb_exec(
+                conn,
+                sprintf(
+                    "UPDATE subset_sources SET calendar = %s WHERE source_key = %s AND (calendar IS NULL OR calendar = '')",
+                    ddb_literal(conn, cal_val),
+                    ddb_literal(conn, job$source_key)
+                )
+            )
+        }
     })
     # Only a durable owned commit can authorize reuse when resume is disabled.
     progress[[block_id]] <- TRUE

@@ -197,7 +197,8 @@ shift_control(
   extraction_method = "nearest",
   output_layout = c("nested", "flat"),
   dry_run = FALSE,
-  background = FALSE
+  background = FALSE,
+  write_lock = FALSE
 )
 
 shift_epw_future(
@@ -504,6 +505,11 @@ before either selection policy is applied.}
 \item{dry_run}{If \code{TRUE}, discover eligible datasets and return a planned
 batch without extracting climate values or generating EPWs. Cannot be
 combined with \code{background = TRUE}.}
+
+\item{write_lock}{If \code{TRUE}, automatically write paired \code{spec.json} and
+\code{lock.json} reproducibility records upon terminal completion
+(\code{"completed"} or \code{"partial"}) across foreground, resumed, and background
+runs.}
 
 \item{climate}{A complete future-climate specification from \code{\link[=shift_cmip6]{shift_cmip6()}}.}
 

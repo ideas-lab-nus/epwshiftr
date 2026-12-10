@@ -292,6 +292,9 @@ shift_persist__plan_spec <- function(x) {
             role = "observed_reference"
         ),
         climate = shift_persist__climate_spec_value(climate),
+        # Runtime lock-export preference (`write_lock`) is intentionally
+        # excluded from `spec` / `spec_hash` and persisted separately on
+        # `shift_run.write_lock`.
         control = list(
             strict = control@strict,
             allow_partial = control@allow_partial,

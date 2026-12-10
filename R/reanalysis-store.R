@@ -349,6 +349,7 @@ reanalysis_store__init_schema <- function(conn) {
             grid_lat DOUBLE,
             grid_lon DOUBLE,
             grid_dist_km DOUBLE,
+            grid_sources_json VARCHAR,
             parquet_path VARCHAR,
             asset_sha256 VARCHAR,
             created_at TIMESTAMP
@@ -365,6 +366,12 @@ reanalysis_store__init_schema <- function(conn) {
             asset_sha256 VARCHAR,
             created_at TIMESTAMP
         )"
+    )
+    store_catalog__add_columns(
+        exec,
+        list(
+            reanalysis_series = "grid_sources_json VARCHAR"
+        )
     )
     schema$flush()
 
@@ -801,6 +808,79 @@ reanalysis_store__has_series <- function(
 }
 # }}}
 
+# Encode spatial grid source corners and weights to deterministic JSON for
+# persistence in reanalysis_series.grid_sources_json.
+# reanalysis_store__encode_grid_sources {{{
+reanalysis_store__encode_grid_sources <- function(grid_sources) {
+    if (
+        is.null(grid_sources) ||
+            !is.data.frame(grid_sources) ||
+            !nrow(grid_sources)
+    ) {
+        return(NA_character_)
+    }
+    cols <- intersect(
+        c("role", "grid_lat", "grid_lon", "grid_dist_km", "weight"),
+        names(grid_sources)
+    )
+    if (!length(cols)) {
+        return(NA_character_)
+    }
+    df <- as.data.frame(grid_sources)[, cols, drop = FALSE]
+    as.character(jsonlite::toJSON(
+        df,
+        dataframe = "rows",
+        auto_unbox = TRUE,
+        null = "null",
+        digits = 15
+    ))
+}
+# }}}
+
+# Decode persisted reanalysis_series.grid_sources_json into a data.frame of
+# grid corner coordinates, distances, and weights (or NULL if absent/invalid).
+# reanalysis_store__decode_grid_sources {{{
+reanalysis_store__decode_grid_sources <- function(grid_sources_json) {
+    if (is.null(grid_sources_json) || !length(grid_sources_json)) {
+        return(NULL)
+    }
+    txt <- as.character(grid_sources_json[[1L]])
+    if (is.na(txt) || !nzchar(trimws(txt))) {
+        return(NULL)
+    }
+    parsed <- tryCatch(
+        jsonlite::fromJSON(txt, simplifyVector = TRUE),
+        error = function(e) NULL
+    )
+    if (is.data.frame(parsed) && nrow(parsed)) {
+        return(parsed)
+    }
+    NULL
+}
+# }}}
+
+# Build a single-row nearest-corner grid_sources data.frame when finite
+# coordinates are available (returns NULL otherwise).
+# reanalysis_store__nearest_corner_df {{{
+reanalysis_store__nearest_corner_df <- function(lat, lon, dist_km = 0) {
+    if (!isTRUE(is.finite(lat)) || !isTRUE(is.finite(lon))) {
+        return(NULL)
+    }
+    data.frame(
+        role = "nearest",
+        grid_lat = as.numeric(lat),
+        grid_lon = as.numeric(lon),
+        grid_dist_km = if (isTRUE(is.finite(dist_km))) {
+            as.numeric(dist_km)
+        } else {
+            0
+        },
+        weight = 1,
+        stringsAsFactors = FALSE
+    )
+}
+# }}}
+
 # Atomically write per-year normalized hourly UTC Parquet partitions and index
 # rows in reanalysis.duckdb (reanalysis_series + optional reanalysis_assets).
 # Each <year>.parquet retains 1-day UTC boundary padding on both ends when
@@ -818,7 +898,8 @@ reanalysis_store__ingest_series <- function(
     extraction_method = "nearest",
     asset_rows = NULL,
     asset_sha256 = NA_character_,
-    overwrite = TRUE
+    overwrite = TRUE,
+    grid_sources = NULL
 ) {
     years <- sort(unique(as.integer(years)))
     converted <- reanalysis_store__to_canonical_units(
@@ -854,6 +935,14 @@ reanalysis_store__ingest_series <- function(
     } else {
         0
     }
+    if (is.null(grid_sources) && identical(extraction_method, "nearest")) {
+        grid_sources <- reanalysis_store__nearest_corner_df(
+            grid_lat,
+            grid_lon,
+            grid_dist_km
+        )
+    }
+    grid_sources_json <- reanalysis_store__encode_grid_sources(grid_sources)
 
     reanalysis_store__with_db(
         store,
@@ -935,6 +1024,7 @@ reanalysis_store__ingest_series <- function(
                     grid_lat = grid_lat,
                     grid_lon = grid_lon,
                     grid_dist_km = grid_dist_km,
+                    grid_sources_json = grid_sources_json,
                     parquet_path = pq_rel,
                     asset_sha256 = as.character(asset_sha256),
                     created_at = now,
@@ -1071,6 +1161,28 @@ reanalysis_store__read_series <- function(
             data.table::set(dt, j = "grid_lat", value = grid_lat)
             data.table::set(dt, j = "grid_lon", value = grid_lon)
             data.table::set(dt, j = "grid_dist_km", value = grid_dist_km)
+            grid_sources <- NULL
+            if ("grid_sources_json" %in% names(rows)) {
+                non_na_gs <- rows$grid_sources_json[
+                    !is.na(rows$grid_sources_json) &
+                        nzchar(rows$grid_sources_json)
+                ]
+                if (length(non_na_gs)) {
+                    grid_sources <- reanalysis_store__decode_grid_sources(
+                        non_na_gs[[1L]]
+                    )
+                }
+            }
+            if (
+                is.null(grid_sources) &&
+                    identical(extraction_method, "nearest")
+            ) {
+                grid_sources <- reanalysis_store__nearest_corner_df(
+                    grid_lat,
+                    grid_lon,
+                    grid_dist_km
+                )
+            }
             list(
                 data = dt[],
                 units = units,
@@ -1078,6 +1190,7 @@ reanalysis_store__read_series <- function(
                 grid_lat = grid_lat,
                 grid_lon = grid_lon,
                 grid_dist_km = grid_dist_km,
+                grid_sources = grid_sources,
                 access = rows$access[[1L]],
                 asset_sha256 = unique(collapse::na_rm(rows$asset_sha256)),
                 parquet_paths = paths,
@@ -1442,7 +1555,8 @@ reanalysis_store__acquire <- function(
                         extraction_method = extraction_method,
                         asset_rows = fetched$asset_row,
                         asset_sha256 = fetched$sha256,
-                        overwrite = TRUE
+                        overwrite = TRUE,
+                        grid_sources = read$grid_sources
                     )
                     acquired_series <- acquired_series + length(block_years)
                 } else {
@@ -1581,7 +1695,8 @@ reanalysis_store__acquire <- function(
                         extraction_method = extraction_method,
                         asset_rows = asset_rows,
                         asset_sha256 = block_sha,
-                        overwrite = TRUE
+                        overwrite = TRUE,
+                        grid_sources = month_reads[[1L]]$grid_sources
                     )
                     acquired_series <- acquired_series + length(block_years)
                 }
@@ -1953,6 +2068,7 @@ reanalysis_store__read_epw_bundle <- function(
         REANALYSIS_STORE_DEFAULT_VARIABLES
     )
     grid <- NULL
+    grid_sources <- NULL
     resolved_access <- access
     table <- NULL
 
@@ -2022,6 +2138,9 @@ reanalysis_store__read_epw_bundle <- function(
         data.table::set(table, j = v, value = entry$data$value)
         units[[v]] <- entry$units
         asset_hashes[[v]] <- entry$asset_sha256
+        if (is.null(grid_sources) && !is.null(entry$grid_sources)) {
+            grid_sources <- entry$grid_sources
+        }
         series_list[[i]] <- entry
     }
 
@@ -2058,6 +2177,7 @@ reanalysis_store__read_epw_bundle <- function(
                 } else {
                     "target_point"
                 },
+                sources = grid_sources,
                 elevation_adjustment = FALSE,
                 land_mask_filter = FALSE
             ),

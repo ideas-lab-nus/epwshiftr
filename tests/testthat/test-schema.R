@@ -650,5 +650,385 @@ test_that("a failed compilation is not cached and can be retried", {
     )
 })
 # }}}
+# JSON Schema (Draft 2020-12) bridge {{{
+test_that("JSON Schema Draft 2020-12 import, compile, and validate work end-to-end", {
+    js_text <- '{
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://epwshiftr.example/schemas/workflow-spec.json",
+      "title": "Workflow Spec",
+      "description": "Minimal Draft 2020-12 test schema.",
+      "$defs": {
+        "non_empty_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z0-9_-]+$"
+        },
+        "site_item": {
+          "type": "object",
+          "required": ["id", "lat", "lon"],
+          "properties": {
+            "id": { "$ref": "#/$defs/non_empty_id" },
+            "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+            "lon": { "type": "number", "minimum": -180, "maximum": 180 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "type": "object",
+      "required": ["schema_version", "run_id", "pipeline", "sites"],
+      "properties": {
+        "schema_version": { "const": "1.0.0" },
+        "run_id": { "$ref": "#/$defs/non_empty_id" },
+        "pipeline": { "type": "string", "enum": ["future_epw", "extract"] },
+        "note": { "type": ["string", "null"] },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true
+        },
+        "bounds": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "integer", "minimum": 1950 },
+            { "type": "integer", "maximum": 2100 }
+          ],
+          "items": false
+        },
+        "sites": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/site_item" }
+        },
+        "selector": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["kind", "ssp"],
+              "properties": {
+                "kind": { "const": "cmip6" },
+                "ssp": { "type": "string", "enum": ["ssp245", "ssp585"] }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["kind", "dataset"],
+              "properties": {
+                "kind": { "const": "era5" },
+                "dataset": { "type": "string", "minLength": 1 }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "excluded": {
+          "allOf": [
+            { "type": "string", "minLength": 1 },
+            { "not": { "const": "forbidden" } }
+          ]
+        }
+      },
+      "additionalProperties": false
+    }'
+
+    doc_auto <- schema_read(js_text)
+    doc_explicit <- schema_read(js_text, format = "json_schema")
+    expect_true(S7::S7_inherits(doc_auto, SchemaDoc))
+    expect_identical(as.list(doc_auto), as.list(doc_explicit))
+    expect_setequal(names(doc_auto@defs), c("non_empty_id", "site_item"))
+
+    flat <- schema_flatten(doc_auto)
+    expect_true(S7::S7_inherits(flat, SchemaFlat))
+
+    good <- list(
+        schema_version = "1.0.0",
+        run_id = "run_01",
+        pipeline = "future_epw",
+        note = NULL,
+        tags = c("baseline", "qc"),
+        bounds = list(2020L, 2050L),
+        sites = list(
+            list(id = "site_a", lat = 29.56, lon = 106.55)
+        ),
+        selector = list(kind = "cmip6", ssp = "ssp585"),
+        excluded = "allowed"
+    )
+    expect_true(schema_validate(flat, good, mode = "test", name = "spec"))
+    expect_identical(
+        schema_validate(flat, good, mode = "assert", name = "spec"),
+        good
+    )
+
+    # Validation error paths
+    bad_const <- good
+    bad_const$schema_version <- "2.0.0"
+    expect_false(schema_validate(flat, bad_const, mode = "test", name = "spec"))
+
+    bad_pattern <- good
+    bad_pattern$run_id <- "INVALID SPACE"
+    msg_pat <- schema_validate(flat, bad_pattern, mode = "check", name = "spec")
+    expect_type(msg_pat, "character")
+    expect_match(msg_pat, "spec\\$run_id")
+
+    bad_extra <- good
+    bad_extra$unexpected <- TRUE
+    msg_extra <- schema_validate(flat, bad_extra, mode = "check", name = "spec")
+    expect_match(msg_extra, "unexpected")
+
+    bad_bounds <- good
+    bad_bounds$sites[[1L]]$lat <- 120
+    msg_lat <- schema_validate(flat, bad_bounds, mode = "check", name = "spec")
+    expect_match(msg_lat, "spec\\$sites\\[\\[1\\]\\]\\$lat")
+
+    bad_unique <- good
+    bad_unique$tags <- c("dup", "dup")
+    expect_false(schema_validate(
+        flat,
+        bad_unique,
+        mode = "test",
+        name = "spec"
+    ))
+
+    bad_tuple <- good
+    bad_tuple$bounds <- list(2020L, 2050L, 2080L)
+    expect_false(schema_validate(flat, bad_tuple, mode = "test", name = "spec"))
+
+    bad_oneof <- good
+    bad_oneof$selector <- list(kind = "cmip6", dataset = "era5-single-levels")
+    msg_oneof <- schema_validate(flat, bad_oneof, mode = "check", name = "spec")
+    expect_match(msg_oneof, "failed `one`")
+
+    bad_not <- good
+    bad_not$excluded <- "forbidden"
+    msg_not <- schema_validate(flat, bad_not, mode = "check", name = "spec")
+    expect_match(msg_not, "forbidden branch")
+})
+
+test_that("JSON Schema Draft 2020-12 supports representation = 'r' vs 'json' and empty objects", {
+    arr_js <- list(
+        `$schema` = "https://json-schema.org/draft/2020-12/schema",
+        type = "object",
+        required = list("tags", "meta"),
+        properties = list(
+            tags = list(
+                type = "array",
+                items = list(type = "string", minLength = 1L)
+            ),
+            meta = list(
+                type = "object",
+                additionalProperties = list(type = "string")
+            )
+        ),
+        additionalProperties = FALSE
+    )
+
+    r_doc <- from_json_schema(arr_js, representation = "r")
+    json_doc <- from_json_schema(arr_js, representation = "json")
+
+    empty_obj <- stats::setNames(list(), character())
+    expect_true(schema_validate(
+        r_doc,
+        list(tags = c("alpha", "beta"), meta = empty_obj),
+        mode = "test"
+    ))
+    expect_false(schema_validate(
+        r_doc,
+        list(tags = list("alpha", "beta"), meta = empty_obj),
+        mode = "test"
+    ))
+    # Plain unnamed list() fails `type: "object"` (`keys$type = "named"`).
+    expect_false(schema_validate(
+        r_doc,
+        list(tags = c("alpha"), meta = list()),
+        mode = "test"
+    ))
+
+    # `representation = "json"` matches jsonlite::fromJSON(..., simplifyVector = FALSE)
+    parsed <- jsonlite::fromJSON(
+        '{"tags": ["alpha"], "meta": {}}',
+        simplifyVector = FALSE
+    )
+    expect_true(schema_validate(json_doc, parsed, mode = "test"))
+    expect_true(schema_validate(
+        json_doc,
+        list(tags = list(), meta = empty_obj),
+        mode = "test"
+    ))
+    expect_false(schema_validate(
+        json_doc,
+        list(tags = c("alpha", "beta"), meta = empty_obj),
+        mode = "test"
+    ))
+})
+
+test_that("JSON Schema Draft 2020-12 export, write, and round-trip obey zero-noise and extensions modes", {
+    pure_doc <- schema_doc(list(
+        check = list(kind = "list"),
+        keys = list(
+            type = "named",
+            must.include = "id",
+            subset.of = c("id", "tags")
+        ),
+        fields = list(
+            id = list(check = list(kind = "int", lower = 1L)),
+            tags = list(
+                check = list(
+                    kind = "character",
+                    any.missing = FALSE,
+                    unique = TRUE
+                )
+            )
+        )
+    ))
+
+    exported <- to_json_schema(
+        pure_doc,
+        id = "https://epwshiftr.example/schemas/pure.json",
+        title = "Pure Schema"
+    )
+    expect_identical(
+        exported[["$schema"]],
+        "https://json-schema.org/draft/2020-12/schema"
+    )
+    expect_false("x-schemate" %in% names(exported))
+    expect_true(is.list(exported$required) && is.null(names(exported$required)))
+
+    out_path <- tempfile(fileext = ".json")
+    withr::defer(unlink(out_path))
+    schema_write(
+        pure_doc,
+        out_path,
+        format = "json_schema",
+        title = "Pure Schema"
+    )
+
+    raw_json <- jsonlite::fromJSON(out_path, simplifyVector = FALSE)
+    expect_true(is.list(raw_json$required) && length(raw_json$required) == 1L)
+
+    restored <- schema_read(out_path)
+    expect_identical(as.list(restored), as.list(pure_doc))
+    expect_true(schema_validate(
+        restored,
+        list(id = 1L, tags = c("a", "b")),
+        mode = "test"
+    ))
+    expect_false(schema_validate(
+        restored,
+        list(id = 0L, tags = c("a", "b")),
+        mode = "test"
+    ))
+
+    # R-specific schema: lossless with extensions = TRUE, strict error with extensions = FALSE
+    r_doc <- schema_doc(list(
+        version = "1.0.0",
+        check = list(kind = "list"),
+        keys = list(type = "named", must.include = c("tbl", "a", "b")),
+        fields = list(
+            tbl = list(
+                check = list(kind = "data_frame", min.rows = 1L),
+                fields = list(
+                    x = list(check = list(kind = "double", any.missing = FALSE))
+                )
+            )
+        ),
+        groups = list(
+            schema_group(
+                c("a", "b"),
+                schema_check("string", min.chars = 1L)
+            )
+        )
+    ))
+
+    js_ext <- to_json_schema(r_doc, extensions = TRUE)
+    expect_true("x-schemate" %in% names(js_ext))
+    expect_identical(
+        as.list(from_json_schema(js_ext, extensions = TRUE)),
+        as.list(r_doc)
+    )
+
+    pure_import <- from_json_schema(js_ext, extensions = FALSE)
+    expect_null(pure_import@version)
+
+    expect_error(
+        to_json_schema(r_doc, extensions = FALSE),
+        "extensions = FALSE"
+    )
+})
+
+test_that("JSON Schema Draft 2020-12 import rejects unsupported keywords and invalid schemas loudly", {
+    expect_error(
+        from_json_schema(list(
+            `$schema` = "http://json-schema.org/draft-07/schema#",
+            type = "object"
+        )),
+        "Unsupported `\\$schema`"
+    )
+
+    for (bad_schema in list(
+        list(type = "string", format = "date-time"),
+        list(
+            type = "object",
+            `if` = list(type = "object"),
+            `then` = list(type = "object")
+        ),
+        list(type = "object", unevaluatedProperties = FALSE),
+        list(type = "integer", multipleOf = 2L),
+        list(type = "number", exclusiveMinimum = 0),
+        list(type = "object", dependentRequired = list(a = list("b")))
+    )) {
+        expect_error(
+            from_json_schema(bad_schema),
+            "Unsupported JSON Schema keyword"
+        )
+    }
+
+    expect_error(
+        schema_read('{"type": "object", "check": {"kind": "list"}}'),
+        "Cannot auto-detect schema format"
+    )
+
+    expect_error(
+        from_json_schema(list(
+            `$defs` = list(a = list(type = "string")),
+            `$ref` = "#/$defs/a",
+            minLength = 1L
+        )),
+        "sibling validation keyword"
+    )
+
+    expect_error(
+        from_json_schema(list(`$ref` = "https://example.org/other.json")),
+        "only local `#/\\$defs/<name>`"
+    )
+
+    expect_error(
+        from_json_schema(list(
+            type = "object",
+            patternProperties = list("^x_" = list(type = "string")),
+            additionalProperties = FALSE
+        )),
+        "cannot be combined with `patternProperties`"
+    )
+
+    expect_error(
+        from_json_schema(
+            list(
+                type = "array",
+                items = list(type = "string"),
+                uniqueItems = TRUE
+            ),
+            representation = "json"
+        ),
+        "uniqueItems"
+    )
+
+    expect_error(
+        from_json_schema(list(type = "array", items = TRUE)),
+        "items: true"
+    )
+})
+# }}}
 
 # vim: fdm=marker :

@@ -558,17 +558,51 @@ store_is_abs_path <- function(path) {
 # store_normalize_path
 # store_normalize_path {{{
 store_normalize_path <- function(path) {
+    if (!length(path)) {
+        return(character())
+    }
+    if (length(path) > 1L) {
+        return(vapply(
+            path,
+            store_normalize_path,
+            character(1L),
+            USE.NAMES = FALSE
+        ))
+    }
+    if (is.na(path)) {
+        return(NA_character_)
+    }
+
     path <- path.expand(path)
-    if (file.exists(path)) {
+    if (file.exists(path) || dir.exists(path)) {
         return(normalizePath(path, winslash = "/", mustWork = TRUE))
     }
 
-    parent <- dirname(path)
-    if (dir.exists(parent)) {
-        return(file.path(
-            normalizePath(parent, winslash = "/", mustWork = TRUE),
-            basename(path)
-        ))
+    # Walk up to the nearest existing ancestor directory so symlinked roots
+    # (e.g. macOS /var -> /private/var) are resolved before re-attaching
+    # non-existent trailing path components.
+    cur <- sub("[/\\\\]+$", "", path)
+    if (!nzchar(cur)) {
+        return(normalizePath(path, winslash = "/", mustWork = FALSE))
+    }
+    max_parts <- length(strsplit(cur, "[/\\\\]+")[[1L]]) + 1L
+    parts <- character(max_parts)
+    n_parts <- 0L
+    repeat {
+        parent <- dirname(cur)
+        if (identical(parent, cur)) {
+            break
+        }
+        n_parts <- n_parts + 1L
+        parts[[n_parts]] <- basename(cur)
+        cur <- parent
+        if (dir.exists(cur) || file.exists(cur)) {
+            resolved <- normalizePath(cur, winslash = "/", mustWork = TRUE)
+            resolved <- sub("/+$", "", resolved)
+            trail <- parts[seq.int(n_parts, 1L, by = -1L)]
+            out <- paste(c(resolved, trail), collapse = "/")
+            return(gsub("\\\\", "/", out))
+        }
     }
 
     normalizePath(path, winslash = "/", mustWork = FALSE)

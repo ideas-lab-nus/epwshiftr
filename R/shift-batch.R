@@ -301,6 +301,8 @@ shift_batch__receipt_write <- function(x) {
         status = shift_batch__status(x, refresh = FALSE),
         climate = shift_persist__climate_spec_value(x@meta$climate),
         periods = data.table::copy(x@meta$periods),
+        aggregate_spec = x@meta$aggregate_spec,
+        write_lock = isTRUE(x@meta$write_lock),
         aggregated = if (is.data.frame(x@meta$aggregated)) {
             data.table::copy(x@meta$aggregated)
         } else {
@@ -426,6 +428,10 @@ shift_batch_get <- function(batch_id, store = NULL) {
             data.table::copy(receipt$aggregated)
         )
     }
+    if (!is.null(receipt$aggregate_spec)) {
+        batch@meta$aggregate_spec <- receipt$aggregate_spec
+    }
+    batch@meta$write_lock <- isTRUE(receipt$write_lock)
     batch
 }
 # }}}
@@ -539,6 +545,10 @@ shift_batch__restore <- function(
             data.table::copy(receipt$aggregated)
         )
     }
+    if (!is.null(receipt$aggregate_spec)) {
+        batch@meta$aggregate_spec <- receipt$aggregate_spec
+    }
+    batch@meta$write_lock <- isTRUE(receipt$write_lock)
     batch
 }
 # }}}
@@ -1649,9 +1659,19 @@ shift_batch__future_epw <- function(
                     )
                     shift_batch__receipt_write(restored)
                 }
+                if (isTRUE(control@write_lock)) {
+                    restored@meta$write_lock <- TRUE
+                }
+                repro_future__maybe_auto_write_lock(
+                    restored,
+                    write_lock = isTRUE(control@write_lock),
+                    dir = output_root,
+                    background = background
+                )
                 shift_batch_ui__report(restored, ui)
                 return(restored)
             }
+            restored@meta$write_lock <- isTRUE(control@write_lock)
             return(shift_batch_execution__resume(
                 restored,
                 background = background,
@@ -1782,6 +1802,8 @@ shift_batch__future_epw <- function(
         c(SHIFT_BATCH_IDENTITY_COLS, "calibration_used", "store", "output_dir")
     )
     children <- vector("list", nrow(manifest))
+    child_control <- control
+    child_control@write_lock <- FALSE
     # Each child owns a durable plan and output directory; only site-specific
     # planning remains in this loop. The baseline SHA is shared within the call.
     for (index in seq_len(nrow(manifest))) {
@@ -1797,7 +1819,7 @@ shift_batch__future_epw <- function(
             transform = selected_transforms[[mi]],
             reference = selected_references[[mi]]$reference,
             observed_reference = selected_references[[mi]]$observed_reference,
-            control = control,
+            control = child_control,
             epw = list(
                 dir = "outputs/future-epw",
                 separate = identical(control@output_layout, "nested"),
@@ -1839,6 +1861,7 @@ shift_batch__future_epw <- function(
         dry_run = dry_run
     )
     batch@meta$aggregate_spec <- aggregate
+    batch@meta$write_lock <- isTRUE(control@write_lock)
     shift_batch__receipt_write(batch)
     if (isTRUE(dry_run)) {
         return(batch)
@@ -1858,6 +1881,12 @@ shift_batch__future_epw <- function(
             ui = ui
         )
         shift_batch__receipt_write(batch)
+        repro_future__maybe_auto_write_lock(
+            batch,
+            write_lock = isTRUE(control@write_lock),
+            dir = output_root,
+            background = background
+        )
     }
     batch
 }
@@ -2262,6 +2291,19 @@ shift_batch__execute <- function(
     ))
     shift_batch__receipt_write(x)
     x <- shift_batch__refresh(x)
+    # Compute terminal child status directly because the enclosing
+    # shift_execution__run() coordinator job is still marked "running" until
+    # shift_batch__execute() returns.
+    effective_status <- if (!is.null(x@meta[["shared_failure"]])) {
+        "blocked"
+    } else {
+        state__fold_status(shift_batch__child_statuses(x@meta$children))
+    }
+    repro_future__maybe_auto_write_lock(
+        x,
+        dir = x@meta$output_dir,
+        status = effective_status
+    )
     x
 }
 # }}}
