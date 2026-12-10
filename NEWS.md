@@ -104,7 +104,7 @@
   with native CF calendars, ERA5 provenance and raw asset hashes, expanded
   transform/aggregation settings, deterministic `product_id` identifiers, and
   distinct acquisition vs. research-usability statuses without serializing
-  credentials or mandatory absolute paths.
+  credentials or mandatory absolute paths (#345).
 
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
