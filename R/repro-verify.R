@@ -131,15 +131,10 @@ shift_verify <- function(
 }
 # }}}
 
-#' Print a Lock Verification Result
-#'
-#' Displays a concise summary of a `shift_verify_result` table followed by the
-#' underlying [data.table::data.table()].
-#'
+#' @rdname shift_verify
 #' @param x A `shift_verify_result` object returned by [shift_verify()].
 #' @param ... Additional arguments passed to the underlying `data.table`
 #'   `print()` method.
-#' @return Invisibly returns `x`.
 #' @export
 # print.shift_verify_result {{{
 print.shift_verify_result <- function(x, ...) {

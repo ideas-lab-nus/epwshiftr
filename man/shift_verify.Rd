@@ -2,9 +2,12 @@
 % Please edit documentation in R/repro-verify.R
 \name{shift_verify}
 \alias{shift_verify}
+\alias{print.shift_verify_result}
 \title{Verify Local Artifacts Against a Reproducibility Lock}
 \usage{
 shift_verify(lock, dir = NULL, files = NULL, readback = TRUE, strict = FALSE)
+
+\method{print}{shift_verify_result}(x, ...)
 }
 \arguments{
 \item{lock}{Path to a \code{lock.json} file (\code{character(1)}) or an already-parsed
@@ -31,6 +34,11 @@ When \code{FALSE}, readback is skipped and \code{readback_ok} is \code{NA}.
 
 \item{strict}{Logical flag (default \code{FALSE}). When \code{TRUE}, aborts with a
 structured summary if any output has \code{status != "ok"}.}
+
+\item{x}{A \code{shift_verify_result} object returned by \code{\link[=shift_verify]{shift_verify()}}.}
+
+\item{...}{Additional arguments passed to the underlying \code{data.table}
+\code{print()} method.}
 }
 \value{
 A \code{\link[data.table:data.table]{data.table::data.table()}} with class

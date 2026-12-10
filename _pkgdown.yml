@@ -105,6 +105,13 @@ reference:
       - shift_check
       - shift_inspect
 
+  - title: Reproducibility and verification
+    desc: Export standard JSON Schema (Draft 2020-12) workflow specs and provenance locks, and verify outputs offline.
+    contents:
+      - shift_spec
+      - shift_lock
+      - shift_verify
+
   - title: Low-level ESGF queries, dictionaries, and stores
     desc: Work directly with local DuckDB stores, ESGF search queries, controlled vocabularies, and data-node status.
     contents:
