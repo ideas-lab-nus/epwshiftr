@@ -284,7 +284,8 @@ child plans or resumes interrupted runs independently.</p>
 <span>  extraction_method <span class="op">=</span> <span class="st">"nearest"</span>,</span>
 <span>  output_layout <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"nested"</span>, <span class="st">"flat"</span><span class="op">)</span>,</span>
 <span>  dry_run <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  background <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span>  background <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  write_lock <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_epw_future</span><span class="op">(</span></span>
@@ -740,6 +741,13 @@ before either selection policy is applied.</p></dd>
 <dd><p>If <code>TRUE</code>, discover eligible datasets and return a planned
 batch without extracting climate values or generating EPWs. Cannot be
 combined with <code>background = TRUE</code>.</p></dd>
+
+
+<dt id="arg-write-lock">write_lock<a class="anchor" aria-label="anchor" href="#arg-write-lock"></a></dt>
+<dd><p>If <code>TRUE</code>, automatically write paired <code>spec.json</code> and
+<code>lock.json</code> reproducibility records upon terminal completion
+(<code>"completed"</code> or <code>"partial"</code>) across foreground, resumed, and background
+runs.</p></dd>
 
 
 <dt id="arg-climate">climate<a class="anchor" aria-label="anchor" href="#arg-climate"></a></dt>
