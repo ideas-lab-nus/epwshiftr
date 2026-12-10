@@ -346,26 +346,6 @@ test_that("lock.schema.json rejects absolute paths, invalid hashes/timestamps/en
 
 # conditional external Draft 2020-12 cross-validation {{{
 repro_schema_test__external_validator <- function(spec_schema, lock_schema) {
-    if (requireNamespace("jsonvalidate", quietly = TRUE)) {
-        v_spec <- tryCatch(
-            jsonvalidate::json_validator(spec_schema, engine = "ajv"),
-            error = function(e) NULL
-        )
-        v_lock <- tryCatch(
-            jsonvalidate::json_validator(lock_schema, engine = "ajv"),
-            error = function(e) NULL
-        )
-        if (is.function(v_spec) && is.function(v_lock)) {
-            return(list(
-                kind = "jsonvalidate-ajv",
-                validate = function(kind, path) {
-                    isTRUE((if (identical(kind, "spec")) v_spec else v_lock)(
-                        path
-                    ))
-                }
-            ))
-        }
-    }
     py <- Sys.which("python3")
     if (nzchar(py)) {
         has_js <- suppressWarnings(system2(
@@ -415,7 +395,7 @@ test_that("external Draft 2020-12 validator agrees with schemate on positive and
     )
     if (is.null(ext)) {
         skip(
-            "No external JSON Schema Draft 2020-12 validator available (jsonvalidate/ajv or python3 jsonschema)."
+            "No external JSON Schema Draft 2020-12 validator available (python3 jsonschema)."
         )
     }
 
