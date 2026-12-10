@@ -452,7 +452,8 @@ ShiftControl <- S7::new_class(
         extraction_method = shift_stage__prop_string(min.chars = 1L),
         output_layout = shift_stage__prop_string(min.chars = 1L),
         dry_run = S7::new_property(S7::class_logical, default = FALSE),
-        background = S7::new_property(S7::class_logical, default = FALSE)
+        background = S7::new_property(S7::class_logical, default = FALSE),
+        write_lock = S7::new_property(S7::class_logical, default = FALSE)
     ),
     # validator {{{
     validator = function(self) {

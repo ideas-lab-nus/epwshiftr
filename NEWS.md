@@ -90,6 +90,22 @@
   diagnostics across `ShiftOutputs`, `ShiftRun`, and `ShiftBatch` (including
   aggregated EPWs) (#344).
 
+* Added standard JSON Schema (Draft 2020-12) reproducible workflow
+  specifications (`Spec`) and execution provenance locks (`Lock`) spanning all
+  four native pipelines—independent CMIP6/ERA5 extraction, ERA5 reanalysis
+  annual EPW generation, future EPW generation (including built-in multi-year
+  aggregation), and independent multi-year EPW aggregation—exported on demand
+  via `shift_spec()` and `shift_lock()`, optionally emitted automatically on
+  terminal completion (foreground, resumed, and background runs) via
+  `shift_control(write_lock = TRUE)`, and checked offline via `shift_verify()`.
+  Locks bind `spec_sha256`, software environment
+  versions, baseline EPW metadata and SHA-256 digests, CMIP6 climate file
+  identities separated from file replica candidates, 2x2 spatial neighborhoods
+  with native CF calendars, ERA5 provenance and raw asset hashes, expanded
+  transform/aggregation settings, deterministic `product_id` identifiers, and
+  distinct acquisition vs. research-usability statuses without serializing
+  credentials or mandatory absolute paths.
+
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
   transform specification without downloading NetCDF payloads (#133, #242,

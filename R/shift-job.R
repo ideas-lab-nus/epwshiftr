@@ -20,6 +20,9 @@ shift_job__plan_from_run_row <- function(row, store_path) {
         # Resolved member/grid/node choices are immutable across resume.
         plan@meta$resolved <- resolved
     }
+    if ("write_lock" %in% names(row) && isTRUE(row$write_lock[[1L]])) {
+        plan@meta$control@write_lock <- TRUE
+    }
     plan
 }
 # }}}
@@ -183,6 +186,11 @@ shift_job__resume_one <- function(
     run <- shift_run_store__run_get(x, store = store)
     status <- shift_run_store__run_status(run)
     if (status %in% "completed") {
+        repro_future__maybe_auto_write_lock(
+            run,
+            background = background,
+            execution = execution
+        )
         return(run)
     }
     if (status %in% STATE_ACTIVE_STATUSES) {

@@ -381,6 +381,14 @@ test_that("ISO 15927-4 tmy selects analytically expected years and applies wind 
 
     # Receipt verification
     receipt <- jsonlite::read_json(res$receipt[[1L]], simplifyVector = TRUE)
+    expect_true(is.list(receipt$site))
+    expect_null(receipt$site_location)
+    expect_identical(receipt$site$id, "AlphaCity")
+    expect_identical(receipt$site$city, "AlphaCity")
+    expect_equal(receipt$site$latitude, 35.0)
+    expect_equal(receipt$site$longitude, 120.0)
+    expect_equal(receipt$site$time_zone, 8.0)
+    expect_equal(receipt$site$elevation, 50.0)
     expect_identical(receipt$method, "tmy")
     expect_identical(receipt$boundary_smoothing_hours, 6L)
     expect_identical(as.integer(receipt$input_years), years)

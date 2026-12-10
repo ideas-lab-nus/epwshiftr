@@ -185,7 +185,9 @@ subset_store__schema_registry <- function() {
                 "activity_id VARCHAR, institution_id VARCHAR,",
                 "version VARCHAR, filename VARCHAR,",
                 "datetime_start VARCHAR, datetime_end VARCHAR,",
-                "url_download VARCHAR, acquisition_method VARCHAR"
+                "url_download VARCHAR, acquisition_method VARCHAR,",
+                "dataset_id VARCHAR, instance_id VARCHAR,",
+                "tracking_id VARCHAR, calendar VARCHAR"
             ),
             primary_key = "source_key",
             merge_keys = "source_key",
@@ -256,7 +258,8 @@ subset_store__ensure_table <- function(store_or_conn, table) {
     if (!table %in% names(defs)) {
         cli::cli_abort("Unknown subset catalog table: {.val {table}}.")
     }
-    if (!table %in% ddb_list_tables(conn)) {
+    existing_tables <- ddb_list_tables(conn)
+    if (!table %in% existing_tables) {
         ddb_exec(
             conn,
             sprintf(
@@ -265,6 +268,20 @@ subset_store__ensure_table <- function(store_or_conn, table) {
                 defs[[table]]
             )
         )
+    } else if (identical(table, "subset_sources")) {
+        schema <- store_catalog__schema_executor(conn, existing_tables)
+        store_catalog__add_columns(
+            schema$exec,
+            list(
+                subset_sources = c(
+                    "dataset_id VARCHAR",
+                    "instance_id VARCHAR",
+                    "tracking_id VARCHAR",
+                    "calendar VARCHAR"
+                )
+            )
+        )
+        schema$flush()
     }
     invisible(NULL)
 }
@@ -303,7 +320,13 @@ subset_store__init_schema <- function(store_or_conn) {
         exec,
         list(
             subset_attempts = "error_kind VARCHAR",
-            subset_jobs = "expected_blocks VARCHAR"
+            subset_jobs = "expected_blocks VARCHAR",
+            subset_sources = c(
+                "dataset_id VARCHAR",
+                "instance_id VARCHAR",
+                "tracking_id VARCHAR",
+                "calendar VARCHAR"
+            )
         )
     )
     if (!"subset_invalid_blocks" %in% existing_tables) {
@@ -409,6 +432,23 @@ subset_store__merge_table_rows <- function(
         incoming <- data.table::fsetdiff(incoming, prior)
     }
     if (nrow(incoming)) {
+        prior_cols <- names(prior)
+        if (length(prior_cols)) {
+            missing_cols <- setdiff(prior_cols, names(incoming))
+            if (length(missing_cols)) {
+                incoming <- data.table::copy(incoming)
+                for (col in missing_cols) {
+                    data.table::set(
+                        incoming,
+                        j = col,
+                        value = rep(prior[[col]][NA_integer_], nrow(incoming))
+                    )
+                }
+            }
+            if (all(prior_cols %in% names(incoming))) {
+                incoming <- incoming[, prior_cols, with = FALSE]
+            }
+        }
         ddb_append_table(target, table, as.data.frame(incoming))
     }
     nrow(incoming)
@@ -1636,7 +1676,11 @@ subset_store__record_sources <- function(conn, sources, store = NULL) {
         "datetime_start",
         "datetime_end",
         "url_download",
-        "acquisition_method"
+        "acquisition_method",
+        "dataset_id",
+        "instance_id",
+        "tracking_id",
+        "calendar"
     )
     dt <- data.table::as.data.table(data.table::copy(sources))
     for (col in cols) {
@@ -1708,16 +1752,37 @@ subset_store__read_sources <- function(conn, source_keys = NULL) {
         datetime_start = character(),
         datetime_end = character(),
         url_download = character(),
-        acquisition_method = character()
+        acquisition_method = character(),
+        dataset_id = character(),
+        instance_id = character(),
+        tracking_id = character(),
+        calendar = character()
     )
     if (!"subset_sources" %in% ddb_list_tables(conn)) {
         return(empty)
+    }
+    normalize_out <- function(dt) {
+        if (!nrow(dt)) {
+            return(empty)
+        }
+        missing_cols <- setdiff(names(empty), names(dt))
+        if (length(missing_cols)) {
+            dt <- data.table::copy(dt)
+            for (col in missing_cols) {
+                data.table::set(
+                    dt,
+                    j = col,
+                    value = rep(NA_character_, nrow(dt))
+                )
+            }
+        }
+        dt
     }
     if (is.null(source_keys)) {
         out <- data.table::as.data.table(
             ddb_query(conn, "SELECT * FROM subset_sources")
         )
-        return(if (nrow(out)) out else empty)
+        return(normalize_out(out))
     }
     keys <- collapse::funique(
         collapse::na_rm(as.character(source_keys)),
@@ -1727,7 +1792,7 @@ subset_store__read_sources <- function(conn, source_keys = NULL) {
         return(empty)
     }
     out <- store_catalog__read_in(conn, "subset_sources", "source_key", keys)
-    if (nrow(out)) out else empty
+    normalize_out(out)
 }
 # }}}
 

@@ -1026,6 +1026,21 @@ subset_adapter__materialize_to_store <- function(
         "subset_content",
         sk
     )
+    cand_tbl <- if ("subset_candidates" %in% tables) {
+        subset_store__read_source_rows(
+            src_conn,
+            "subset_candidates",
+            sk
+        )
+    } else {
+        data.table::data.table()
+    }
+    verified_tbl <- opendap__load_verified_replicas(src_conn, sk)
+    plan_fields <- names(ddb_query(
+        store__conn(target_store),
+        "SELECT * FROM extraction_plan WHERE FALSE"
+    ))
+    has_plan_calendar <- "calendar" %in% plan_fields
     # Materialize one extraction_plan + extraction_result per source_key.
     active_keys <- collapse::funique(raw_vals$source_key, sort = FALSE)
     g_raw <- collapse::GRP(raw_vals$source_key, sort = FALSE)
@@ -1126,11 +1141,15 @@ subset_adapter__materialize_to_store <- function(
             }
         }
 
-        file_df <- data.frame(
-            file_key = file_key,
-            query_id = q_id,
-            esgf_id = NA_character_,
-            dataset_id = paste(
+        src_dataset_id <- if (
+            "dataset_id" %in%
+                names(src_row) &&
+                !is.na(src_row$dataset_id[[1L]]) &&
+                nzchar(src_row$dataset_id[[1L]])
+        ) {
+            as.character(src_row$dataset_id[[1L]])
+        } else {
+            paste(
                 src_row$source_id[[1L]],
                 src_row$experiment_id[[1L]],
                 src_row$variant_label[[1L]],
@@ -1138,13 +1157,187 @@ subset_adapter__materialize_to_store <- function(
                 src_row$variable_id[[1L]],
                 src_row$grid_label[[1L]],
                 sep = "."
-            ),
+            )
+        }
+        src_instance_id <- if (
+            "instance_id" %in%
+                names(src_row) &&
+                !is.na(src_row$instance_id[[1L]]) &&
+                nzchar(src_row$instance_id[[1L]])
+        ) {
+            as.character(src_row$instance_id[[1L]])
+        } else {
+            src_row$logical_id[[1L]]
+        }
+        src_tracking_id <- if (
+            "tracking_id" %in%
+                names(src_row) &&
+                !is.na(src_row$tracking_id[[1L]]) &&
+                nzchar(src_row$tracking_id[[1L]])
+        ) {
+            as.character(src_row$tracking_id[[1L]])
+        } else {
+            NA_character_
+        }
+        if (
+            is.na(src_tracking_id) &&
+                !is.null(verified_tbl) &&
+                nrow(verified_tbl) &&
+                "tracking_id" %in% names(verified_tbl)
+        ) {
+            v_rows <- verified_tbl[verified_tbl$source_key == sk_i]
+            v_tids <- as.character(v_rows$tracking_id)
+            v_tids <- v_tids[!is.na(v_tids) & nzchar(v_tids)]
+            if (length(v_tids)) {
+                src_tracking_id <- v_tids[[1L]]
+            }
+        }
+        src_calendar <- if (
+            "calendar" %in%
+                names(src_row) &&
+                !is.na(src_row$calendar[[1L]]) &&
+                nzchar(src_row$calendar[[1L]])
+        ) {
+            as.character(src_row$calendar[[1L]])
+        } else if ("cf_calendar" %in% names(interp)) {
+            cals <- unique(as.character(interp$cf_calendar))
+            cals <- cals[!is.na(cals) & nzchar(cals)]
+            if (length(cals)) cals[[1L]] else NA_character_
+        } else {
+            NA_character_
+        }
+
+        b_rows <- valid_blocks[valid_blocks$source_key == sk_i]
+        ca_rows <- if (nrow(cand_tbl)) {
+            rows_ca <- cand_tbl[cand_tbl$source_key == sk_i]
+            if (nrow(rows_ca) && "priority" %in% names(rows_ca)) {
+                rows_ca <- rows_ca[order(rows_ca$priority, na.last = TRUE)]
+            }
+            rows_ca
+        } else {
+            data.table::data.table()
+        }
+        v_rows <- if (!is.null(verified_tbl) && nrow(verified_tbl)) {
+            verified_tbl[verified_tbl$source_key == sk_i]
+        } else {
+            data.table::data.table()
+        }
+        acq_method <- if ("acquisition_method" %in% names(src_row)) {
+            tolower(state__nonempty_chr1(
+                src_row$acquisition_method[[1L]],
+                default = ""
+            ))
+        } else {
+            ""
+        }
+        b_url <- if (nrow(b_rows) && "url" %in% names(b_rows)) {
+            state__nonempty_chr1(
+                state__chr_nonempty(trimws(as.character(b_rows$url))),
+                default = NA_character_
+            )
+        } else {
+            NA_character_
+        }
+        v_url <- if (nrow(v_rows) && "url" %in% names(v_rows)) {
+            state__nonempty_chr1(
+                state__chr_nonempty(trimws(as.character(v_rows$url))),
+                default = NA_character_
+            )
+        } else {
+            NA_character_
+        }
+        ca_url <- if (nrow(ca_rows) && "url" %in% names(ca_rows)) {
+            state__nonempty_chr1(
+                state__chr_nonempty(trimws(as.character(ca_rows$url))),
+                default = NA_character_
+            )
+        } else {
+            NA_character_
+        }
+        src_url_opendap <- if (
+            !identical(acq_method, "http") && !is.na(b_url)
+        ) {
+            b_url
+        } else if (!is.na(v_url)) {
+            v_url
+        } else if (!is.na(ca_url)) {
+            ca_url
+        } else {
+            NA_character_
+        }
+        b_node <- if (nrow(b_rows) && "data_node" %in% names(b_rows)) {
+            state__nonempty_chr1(
+                state__chr_nonempty(trimws(as.character(b_rows$data_node))),
+                default = NA_character_
+            )
+        } else {
+            NA_character_
+        }
+        ca_node <- NA_character_
+        if (nrow(ca_rows) && "data_node" %in% names(ca_rows)) {
+            if (!is.na(src_url_opendap) && "url" %in% names(ca_rows)) {
+                ca_hit <- ca_rows[as.character(ca_rows$url) == src_url_opendap]
+                if (nrow(ca_hit)) {
+                    ca_node <- state__nonempty_chr1(
+                        state__chr_nonempty(trimws(as.character(
+                            ca_hit$data_node
+                        ))),
+                        default = NA_character_
+                    )
+                }
+            }
+            if (is.na(ca_node)) {
+                ca_node <- state__nonempty_chr1(
+                    state__chr_nonempty(trimws(as.character(
+                        ca_rows$data_node
+                    ))),
+                    default = NA_character_
+                )
+            }
+        }
+        src_data_node <- if (!is.na(b_node)) {
+            b_node
+        } else if (!is.na(ca_node)) {
+            ca_node
+        } else {
+            u_for_host <- if (!is.na(src_url_opendap)) {
+                src_url_opendap
+            } else {
+                state__nonempty_chr1(
+                    state__chr_nonempty(trimws(state__chr(
+                        src_row$url_download
+                    ))),
+                    default = NA_character_
+                )
+            }
+            if (
+                !is.na(u_for_host) &&
+                    grepl("^https?://", u_for_host, ignore.case = TRUE)
+            ) {
+                h <- tryCatch(
+                    query_result__url_host(u_for_host),
+                    error = function(e) NA_character_
+                )
+                state__nonempty_chr1(
+                    trimws(state__chr(h)),
+                    default = NA_character_
+                )
+            } else {
+                NA_character_
+            }
+        }
+
+        file_df <- data.frame(
+            file_key = file_key,
+            query_id = q_id,
+            esgf_id = NA_character_,
+            dataset_id = src_dataset_id,
             master_id = src_row$logical_id[[1L]],
-            instance_id = src_row$logical_id[[1L]],
+            instance_id = src_instance_id,
             version = src_row$version[[1L]],
             title = src_row$filename[[1L]],
             filename = src_row$filename[[1L]],
-            tracking_id = NA_character_,
+            tracking_id = src_tracking_id,
             checksum = chk,
             checksum_type = chk_type,
             size = sz,
@@ -1152,7 +1345,7 @@ subset_adapter__materialize_to_store <- function(
             replica = FALSE,
             retracted = FALSE,
             deprecated = FALSE,
-            data_node = "subset_blocks",
+            data_node = src_data_node,
             activity_id = src_row$activity_id[[1L]],
             institution_id = src_row$institution_id[[1L]],
             source_id = src_row$source_id[[1L]],
@@ -1166,7 +1359,7 @@ subset_adapter__materialize_to_store <- function(
             datetime_end = t_stop,
             actual_time_start = t_start,
             actual_time_end = t_stop,
-            url_opendap = NA_character_,
+            url_opendap = src_url_opendap,
             url_download = src_row$url_download[[1L]],
             local_path = NA_character_,
             local_artifact_id = NA_character_,
@@ -1192,6 +1385,9 @@ subset_adapter__materialize_to_store <- function(
             updated_at = now,
             stringsAsFactors = FALSE
         )
+        if (isTRUE(has_plan_calendar)) {
+            plan_df$calendar <- src_calendar
+        }
         row_meta <- list(
             plan_id = plan_id,
             file_key = file_key,

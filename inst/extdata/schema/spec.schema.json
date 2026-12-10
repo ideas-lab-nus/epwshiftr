@@ -1,0 +1,579 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ideas-lab-nus.github.io/epwshiftr/schemas/spec-1.0.0.json",
+  "title": "epwshiftr Reproducible Workflow Spec",
+  "description": "Declarative study intent specification covering all native epwshiftr pipelines without machine-specific absolute paths or credentials.",
+  "$defs": {
+    "non_empty_string": {
+      "type": "string",
+      "minLength": 1
+    },
+    "nullable_string": {
+      "type": ["string", "null"]
+    },
+    "sha256_hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "nullable_sha256_hex": {
+      "anyOf": [
+        { "$ref": "#/$defs/sha256_hex" },
+        { "type": "null" }
+      ]
+    },
+    "rel_path": {
+      "description": "Non-empty relative path hint; rejects Unix, UNC, and Windows drive-letter absolute paths.",
+      "allOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "not": {
+            "type": "string",
+            "pattern": "^(/|\\\\|[A-Za-z]:[/\\\\])"
+          }
+        }
+      ]
+    },
+    "nullable_rel_path": {
+      "anyOf": [
+        { "$ref": "#/$defs/rel_path" },
+        { "type": "null" }
+      ]
+    },
+    "string_array": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "non_empty_string_array": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "nullable_string_array": {
+      "anyOf": [
+        { "$ref": "#/$defs/string_array" },
+        { "type": "null" }
+      ]
+    },
+    "year_array": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "integer",
+        "minimum": 1850,
+        "maximum": 2300
+      }
+    },
+    "nullable_year_array": {
+      "anyOf": [
+        { "$ref": "#/$defs/year_array" },
+        { "type": "null" }
+      ]
+    },
+    "string_or_array_or_map": {
+      "anyOf": [
+        { "type": "null" },
+        { "type": "string", "minLength": 1 },
+        { "$ref": "#/$defs/string_array" },
+        {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      ]
+    },
+    "nullable_object": {
+      "anyOf": [
+        { "type": "object" },
+        { "type": "null" }
+      ]
+    },
+    "period_entry": {
+      "anyOf": [
+        { "$ref": "#/$defs/year_array" },
+        {
+          "type": "object",
+          "required": ["start", "end"],
+          "properties": {
+            "start": { "type": "integer", "minimum": 1850, "maximum": 2300 },
+            "end": { "type": "integer", "minimum": 1850, "maximum": 2300 }
+          },
+          "additionalProperties": false
+        },
+        { "type": "string", "minLength": 1 }
+      ]
+    },
+    "periods_map": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/period_entry" }
+    },
+    "periods_spec": {
+      "anyOf": [
+        { "$ref": "#/$defs/periods_map" },
+        { "$ref": "#/$defs/year_array" },
+        { "type": "string", "minLength": 1 }
+      ]
+    },
+    "nullable_periods_spec": {
+      "anyOf": [
+        { "$ref": "#/$defs/periods_spec" },
+        { "type": "null" }
+      ]
+    },
+    "site": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": { "$ref": "#/$defs/non_empty_string" },
+        "label": { "$ref": "#/$defs/nullable_string" },
+        "lon": { "type": ["number", "null"], "minimum": -180, "maximum": 360 },
+        "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
+        "timezone": { "type": ["number", "null"], "minimum": -14, "maximum": 14 },
+        "elevation": { "type": ["number", "null"] },
+        "elevation_source": {
+          "type": ["string", "null"],
+          "enum": ["explicit", "epw", "era5_geopotential", "none", null]
+        },
+        "city": { "$ref": "#/$defs/nullable_string" },
+        "state": { "$ref": "#/$defs/nullable_string" },
+        "country": { "$ref": "#/$defs/nullable_string" },
+        "wmo_number": { "$ref": "#/$defs/nullable_string" },
+        "epw_hint": { "$ref": "#/$defs/nullable_rel_path" },
+        "epw_sha256": { "$ref": "#/$defs/nullable_sha256_hex" },
+        "metadata": { "$ref": "#/$defs/nullable_object" }
+      },
+      "additionalProperties": false
+    },
+    "sites_array": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/site" }
+    },
+    "cmip6_source": {
+      "type": "object",
+      "required": ["provider"],
+      "properties": {
+        "provider": { "const": "cmip6" },
+        "model": {
+          "anyOf": [
+            { "type": "null" },
+            { "type": "integer", "minimum": 1 },
+            { "$ref": "#/$defs/non_empty_string_array" }
+          ]
+        },
+        "scenarios": { "$ref": "#/$defs/nullable_string_array" },
+        "member": { "$ref": "#/$defs/nullable_string_array" },
+        "grid": {
+          "anyOf": [
+            { "type": "null" },
+            { "type": "string", "minLength": 1 },
+            { "$ref": "#/$defs/string_array" }
+          ]
+        },
+        "variables": { "$ref": "#/$defs/nullable_string_array" },
+        "frequency": { "$ref": "#/$defs/string_or_array_or_map" },
+        "table": { "$ref": "#/$defs/string_or_array_or_map" },
+        "activity": { "$ref": "#/$defs/nullable_string" },
+        "common": { "type": ["boolean", "null"] },
+        "index_nodes": { "$ref": "#/$defs/nullable_string_array" },
+        "data_node": {
+          "anyOf": [
+            { "type": "null" },
+            { "type": "string", "minLength": 1 },
+            { "$ref": "#/$defs/string_array" }
+          ]
+        },
+        "acquisition": {
+          "type": ["string", "null"],
+          "enum": ["auto", "opendap", "http", "subset_blocks", null]
+        },
+        "filters": { "$ref": "#/$defs/nullable_object" }
+      },
+      "additionalProperties": false
+    },
+    "reanalysis_source": {
+      "type": "object",
+      "required": ["dataset"],
+      "properties": {
+        "dataset": { "type": "string", "enum": ["era5", "era6"] },
+        "product": {
+          "type": ["string", "null"],
+          "enum": ["single_levels", "land", null]
+        },
+        "variables": { "$ref": "#/$defs/nullable_string_array" },
+        "frequency": { "$ref": "#/$defs/string_or_array_or_map" },
+        "access": {
+          "type": ["string", "null"],
+          "enum": ["auto", "arco", "cds", "local_netcdf", "local_bundle", null]
+        },
+        "dataset_id": { "$ref": "#/$defs/nullable_string" },
+        "options": { "$ref": "#/$defs/nullable_object" }
+      },
+      "additionalProperties": false
+    },
+    "spec_input_epw": {
+      "type": "object",
+      "required": ["site_id", "year"],
+      "properties": {
+        "site_id": { "$ref": "#/$defs/non_empty_string" },
+        "year": { "type": "integer", "minimum": 1850, "maximum": 2300 },
+        "path_hint": { "$ref": "#/$defs/nullable_rel_path" },
+        "sha256": { "$ref": "#/$defs/nullable_sha256_hex" }
+      },
+      "additionalProperties": false
+    },
+    "sources_future_epw": {
+      "type": "object",
+      "required": ["cmip6"],
+      "properties": {
+        "cmip6": { "$ref": "#/$defs/cmip6_source" },
+        "reanalysis": {
+          "anyOf": [
+            { "$ref": "#/$defs/reanalysis_source" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "sources_cmip6": {
+      "type": "object",
+      "required": ["cmip6"],
+      "properties": {
+        "cmip6": { "$ref": "#/$defs/cmip6_source" }
+      },
+      "additionalProperties": false
+    },
+    "sources_reanalysis": {
+      "type": "object",
+      "required": ["reanalysis"],
+      "properties": {
+        "reanalysis": { "$ref": "#/$defs/reanalysis_source" }
+      },
+      "additionalProperties": false
+    },
+    "sources_aggregate": {
+      "type": "object",
+      "required": ["input_epws"],
+      "properties": {
+        "input_epws": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/spec_input_epw" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "transform_item": {
+      "type": "object",
+      "required": ["method"],
+      "properties": {
+        "scale": {
+          "type": ["string", "null"],
+          "enum": ["monthly", "daily", "hourly", null]
+        },
+        "method": { "$ref": "#/$defs/non_empty_string" },
+        "reconstruction": { "$ref": "#/$defs/nullable_string" },
+        "profile": { "$ref": "#/$defs/nullable_string" },
+        "name": { "$ref": "#/$defs/nullable_string" },
+        "options": { "$ref": "#/$defs/nullable_object" }
+      },
+      "additionalProperties": false
+    },
+    "transforms_array": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/transform_item" }
+    },
+    "reference_spec": {
+      "type": "object",
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["historical", "plan"] },
+        "periods": { "$ref": "#/$defs/nullable_periods_spec" },
+        "plan_id": { "$ref": "#/$defs/nullable_string_array" },
+        "experiment": { "$ref": "#/$defs/nullable_string" },
+        "activity": { "$ref": "#/$defs/nullable_string" },
+        "match": { "$ref": "#/$defs/nullable_string_array" },
+        "filters": { "$ref": "#/$defs/nullable_object" },
+        "options": { "$ref": "#/$defs/nullable_object" }
+      },
+      "additionalProperties": false
+    },
+    "nullable_reference_spec": {
+      "anyOf": [
+        { "$ref": "#/$defs/reference_spec" },
+        { "type": "null" }
+      ]
+    },
+    "calibration_spec": {
+      "type": "object",
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["plan", "reanalysis"] },
+        "periods": { "$ref": "#/$defs/nullable_periods_spec" },
+        "plan_id": { "$ref": "#/$defs/nullable_string_array" },
+        "dataset": {
+          "type": ["string", "null"],
+          "enum": ["era5", "era6", null]
+        },
+        "years": {
+          "anyOf": [
+            { "type": "null" },
+            { "type": "string", "minLength": 1 },
+            { "$ref": "#/$defs/year_array" }
+          ]
+        },
+        "product": {
+          "type": ["string", "null"],
+          "enum": ["single_levels", "land", null]
+        },
+        "variables": { "$ref": "#/$defs/nullable_string_array" },
+        "frequency": { "$ref": "#/$defs/string_or_array_or_map" },
+        "access": {
+          "type": ["string", "null"],
+          "enum": ["auto", "arco", "cds", "local_netcdf", "local_bundle", null]
+        },
+        "options": { "$ref": "#/$defs/nullable_object" }
+      },
+      "additionalProperties": false
+    },
+    "nullable_calibration_spec": {
+      "anyOf": [
+        { "$ref": "#/$defs/calibration_spec" },
+        { "type": "null" }
+      ]
+    },
+    "aggregate_spec": {
+      "type": "object",
+      "required": ["method"],
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": ["tmy", "tmy3", "xmy", "select_year", "custom"]
+        },
+        "id": { "$ref": "#/$defs/nullable_string" },
+        "selection_mode": { "$ref": "#/$defs/nullable_string" },
+        "weights": {
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": { "type": "number", "minimum": 0 }
+            }
+          ]
+        },
+        "boundary_smoothing_hours": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "years": { "$ref": "#/$defs/nullable_year_array" },
+        "options": { "$ref": "#/$defs/nullable_object" }
+      },
+      "additionalProperties": false
+    },
+    "nullable_aggregate_spec": {
+      "anyOf": [
+        { "$ref": "#/$defs/aggregate_spec" },
+        { "type": "null" }
+      ]
+    },
+    "control_spec": {
+      "description": "Science- and layout-affecting control options only; runtime/path/credential options are forbidden.",
+      "type": "object",
+      "properties": {
+        "strict": { "type": ["boolean", "null"] },
+        "allow_partial": { "type": ["boolean", "null"] },
+        "extraction_method": {
+          "type": ["string", "null"],
+          "enum": ["nearest", "idw", "bilinear", "mean", null]
+        },
+        "output_layout": {
+          "type": ["string", "null"],
+          "enum": ["nested", "flat", null]
+        },
+        "download": {
+          "type": ["string", "null"],
+          "enum": ["auto", "always", "never", null]
+        },
+        "climate_aggregate": { "$ref": "#/$defs/nullable_object" },
+        "leap_day": {
+          "type": ["string", "null"],
+          "enum": ["drop", "keep", null]
+        },
+        "start_day": { "$ref": "#/$defs/nullable_string" },
+        "precipitation": {
+          "type": ["string", "null"],
+          "enum": ["total_water_equivalent", "missing", null]
+        },
+        "elevation_source": {
+          "type": ["string", "null"],
+          "enum": ["explicit", "epw", "era5_geopotential", "none", null]
+        }
+      },
+      "additionalProperties": false
+    },
+    "nullable_control_spec": {
+      "anyOf": [
+        { "$ref": "#/$defs/control_spec" },
+        { "type": "null" }
+      ]
+    },
+    "external_reference": {
+      "type": "object",
+      "required": ["id", "kind"],
+      "properties": {
+        "id": { "$ref": "#/$defs/non_empty_string" },
+        "kind": { "$ref": "#/$defs/non_empty_string" },
+        "title": { "$ref": "#/$defs/nullable_string" },
+        "uri": { "$ref": "#/$defs/nullable_string" },
+        "version": { "$ref": "#/$defs/nullable_string" },
+        "sha256": { "$ref": "#/$defs/nullable_sha256_hex" },
+        "description": { "$ref": "#/$defs/nullable_string" },
+        "metadata": { "$ref": "#/$defs/nullable_object" }
+      },
+      "additionalProperties": false
+    },
+    "nullable_external_references": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": { "$ref": "#/$defs/external_reference" }
+        },
+        { "type": "null" }
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "title": "Future EPW Spec",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "pipeline",
+        "sites",
+        "sources",
+        "periods",
+        "transforms"
+      ],
+      "properties": {
+        "$schema": { "$ref": "#/$defs/non_empty_string" },
+        "schema_version": { "const": "1.0.0" },
+        "pipeline": { "const": "future_epw" },
+        "sites": { "$ref": "#/$defs/sites_array" },
+        "sources": { "$ref": "#/$defs/sources_future_epw" },
+        "periods": { "$ref": "#/$defs/periods_spec" },
+        "transforms": { "$ref": "#/$defs/transforms_array" },
+        "reference": { "$ref": "#/$defs/nullable_reference_spec" },
+        "calibration": { "$ref": "#/$defs/nullable_calibration_spec" },
+        "aggregate": { "$ref": "#/$defs/nullable_aggregate_spec" },
+        "control": { "$ref": "#/$defs/nullable_control_spec" },
+        "external_references": { "$ref": "#/$defs/nullable_external_references" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "Independent CMIP6 Extraction Spec",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "pipeline",
+        "sites",
+        "sources",
+        "periods"
+      ],
+      "properties": {
+        "$schema": { "$ref": "#/$defs/non_empty_string" },
+        "schema_version": { "const": "1.0.0" },
+        "pipeline": { "const": "extract_cmip6" },
+        "sites": { "$ref": "#/$defs/sites_array" },
+        "sources": { "$ref": "#/$defs/sources_cmip6" },
+        "periods": { "$ref": "#/$defs/periods_spec" },
+        "transforms": { "type": "null" },
+        "reference": { "type": "null" },
+        "calibration": { "type": "null" },
+        "aggregate": { "type": "null" },
+        "control": { "$ref": "#/$defs/nullable_control_spec" },
+        "external_references": { "$ref": "#/$defs/nullable_external_references" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "Independent ERA5 Extraction Spec",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "pipeline",
+        "sites",
+        "sources",
+        "periods"
+      ],
+      "properties": {
+        "$schema": { "$ref": "#/$defs/non_empty_string" },
+        "schema_version": { "const": "1.0.0" },
+        "pipeline": { "const": "extract_era5" },
+        "sites": { "$ref": "#/$defs/sites_array" },
+        "sources": { "$ref": "#/$defs/sources_reanalysis" },
+        "periods": { "$ref": "#/$defs/periods_spec" },
+        "transforms": { "type": "null" },
+        "reference": { "type": "null" },
+        "calibration": { "type": "null" },
+        "aggregate": { "type": "null" },
+        "control": { "$ref": "#/$defs/nullable_control_spec" },
+        "external_references": { "$ref": "#/$defs/nullable_external_references" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "ERA5 Reanalysis Annual EPW Spec",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "pipeline",
+        "sites",
+        "sources",
+        "periods"
+      ],
+      "properties": {
+        "$schema": { "$ref": "#/$defs/non_empty_string" },
+        "schema_version": { "const": "1.0.0" },
+        "pipeline": { "const": "reanalysis_epw" },
+        "sites": { "$ref": "#/$defs/sites_array" },
+        "sources": { "$ref": "#/$defs/sources_reanalysis" },
+        "periods": { "$ref": "#/$defs/periods_spec" },
+        "transforms": { "type": "null" },
+        "reference": { "type": "null" },
+        "calibration": { "type": "null" },
+        "aggregate": { "type": "null" },
+        "control": { "$ref": "#/$defs/nullable_control_spec" },
+        "external_references": { "$ref": "#/$defs/nullable_external_references" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "Independent Multi-Year EPW Aggregation Spec",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "pipeline",
+        "sites",
+        "sources",
+        "aggregate"
+      ],
+      "properties": {
+        "$schema": { "$ref": "#/$defs/non_empty_string" },
+        "schema_version": { "const": "1.0.0" },
+        "pipeline": { "const": "aggregate_epw" },
+        "sites": { "$ref": "#/$defs/sites_array" },
+        "sources": { "$ref": "#/$defs/sources_aggregate" },
+        "periods": { "$ref": "#/$defs/nullable_periods_spec" },
+        "transforms": { "type": "null" },
+        "reference": { "type": "null" },
+        "calibration": { "type": "null" },
+        "aggregate": { "$ref": "#/$defs/aggregate_spec" },
+        "control": { "$ref": "#/$defs/nullable_control_spec" },
+        "external_references": { "$ref": "#/$defs/nullable_external_references" }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

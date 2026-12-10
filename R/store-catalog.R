@@ -202,7 +202,8 @@ store_catalog__init_schema <- function(self, private) {
             plan_id VARCHAR PRIMARY KEY, query_id VARCHAR, file_key VARCHAR, site_id VARCHAR,
             variable_id VARCHAR, lon DOUBLE, lat DOUBLE, method VARCHAR,
             time_start TIMESTAMP, time_stop TIMESTAMP, status VARCHAR, available_time_count INTEGER,
-            attempt_count INTEGER, last_error VARCHAR, created_at TIMESTAMP, updated_at TIMESTAMP
+            attempt_count INTEGER, last_error VARCHAR, calendar VARCHAR,
+            created_at TIMESTAMP, updated_at TIMESTAMP
         )"
     )
     exec(
@@ -231,6 +232,7 @@ store_catalog__init_schema <- function(self, private) {
                 "retracted BOOLEAN",
                 "deprecated BOOLEAN"
             ),
+            extraction_plan = "calendar VARCHAR",
             extraction_grid_source = "grid_elevation_m DOUBLE"
         )
     )
@@ -423,7 +425,8 @@ store_catalog__init_shift_run_schema <- function(exec) {
             resolved_spec_json VARCHAR, status VARCHAR, current_stage VARCHAR, query_id VARCHAR,
             reference_query_id VARCHAR, plan_ids_json VARCHAR, reference_plan_ids_json VARCHAR,
             morph_id VARCHAR, output_dir VARCHAR, package_version VARCHAR,
-            started_at TIMESTAMP, updated_at TIMESTAMP, completed_at TIMESTAMP, last_error VARCHAR
+            environment_json VARCHAR, write_lock BOOLEAN, started_at TIMESTAMP,
+            updated_at TIMESTAMP, completed_at TIMESTAMP, last_error VARCHAR
         )"
     )
     exec(
@@ -461,6 +464,12 @@ store_catalog__init_shift_run_schema <- function(exec) {
             status VARCHAR, resumable BOOLEAN, nonresumable_reason VARCHAR,
             started_at TIMESTAMP, updated_at TIMESTAMP, completed_at TIMESTAMP, last_error VARCHAR
         )"
+    )
+    store_catalog__add_columns(
+        exec,
+        list(
+            shift_run = c("environment_json VARCHAR", "write_lock BOOLEAN")
+        )
     )
     invisible(NULL)
 }

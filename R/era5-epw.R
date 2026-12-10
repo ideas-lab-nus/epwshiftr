@@ -251,6 +251,7 @@ era_epw__read_files <- function(paths, site, method = "nearest") {
         grid = as.list(grid),
         interval_seconds = 3600,
         provenance = list(
+            access = "local_netcdf",
             spatial = list(
                 method = method,
                 nearest_convention = if (method == "nearest") {
@@ -547,8 +548,8 @@ era_epw__retrieve <- function(request, source, directory) {
                     status = "submitting",
                     started_at = format(
                         state__now_utc(),
-                        tz = "UTC",
-                        usetz = TRUE
+                        "%Y-%m-%dT%H:%M:%SZ",
+                        tz = "UTC"
                     )
                 )
                 era_epw__json(receipt, receipt_path)
@@ -1110,6 +1111,47 @@ era_epw__reusable <- function(receipt, key) {
     ))
 }
 
+# Extract path-independent raw asset SHA-256 hashes from ERA5 input provenance.
+# era_epw__extract_asset_shas {{{
+era_epw__extract_asset_shas <- function(provenance) {
+    if (!is.list(provenance)) {
+        return(NULL)
+    }
+    shas <- character()
+    if (!is.null(provenance$files)) {
+        if (is.data.frame(provenance$files)) {
+            shas <- c(shas, as.character(provenance$files$sha256))
+        } else if (is.list(provenance$files)) {
+            shas <- c(
+                shas,
+                vapply(
+                    provenance$files,
+                    function(item) {
+                        if (is.list(item) && !is.null(item$sha256)) {
+                            as.character(item$sha256[[1L]])
+                        } else {
+                            NA_character_
+                        }
+                    },
+                    character(1L)
+                )
+            )
+        }
+    }
+    if (!is.null(provenance$asset_sha256)) {
+        shas <- c(
+            shas,
+            as.character(unlist(provenance$asset_sha256, use.names = FALSE))
+        )
+    }
+    shas <- shas[!is.na(shas) & nzchar(shas)]
+    if (!length(shas)) {
+        return(NULL)
+    }
+    sort(unique(tolower(shas)))
+}
+# }}}
+
 # Persist an isolated attempt before updating the job's current receipt. An
 # interrupted write therefore never marks an incomplete EPW as reusable.
 era_epw__job <- function(
@@ -1177,7 +1219,7 @@ era_epw__job <- function(
         list(
             key = key,
             status = "running",
-            started_at = format(started, tz = "UTC", usetz = TRUE),
+            started_at = format(started, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
             elevation_source = elev_src,
             provenance = provenance,
             grid = input$grid,
@@ -1235,7 +1277,49 @@ era_epw__job <- function(
             receipt$artifacts <- lapply(outputs, function(x) {
                 list(path = x, sha256 = checksum_file(x))
             })
+            epw_sha256 <- receipt$artifacts[[1L]]$sha256
+            epw_file_size <- as.numeric(
+                file.info(path, extra_cols = FALSE)$size
+            )
+            recovered_epw <- EpwFile$new(path)
+            epw_qa <- morph_writer__qa_epw(
+                recovered_epw,
+                readback_verified = TRUE
+            )
+            epw_qa_json <- morph_writer__qa_json(epw_qa)
+            epw_product_id <- product_id__reanalysis_epw(
+                site_id = metadata$id,
+                year = year,
+                dataset = source@dataset,
+                product = source@product,
+                extraction_method = options$extraction_method,
+                leap_day = options$leap_day,
+                start_day = options$start_day,
+                precipitation = options$precipitation,
+                elevation_source = elev_src,
+                elevation = metadata$elevation,
+                timezone = metadata$timezone,
+                latitude = metadata$latitude,
+                longitude = metadata$longitude,
+                grid_lat = input$grid$latitude,
+                grid_lon = input$grid$longitude,
+                asset_sha256 = era_epw__extract_asset_shas(provenance),
+                geopotential_asset_sha256 = if (
+                    is.list(provenance$geopotential)
+                ) {
+                    provenance$geopotential$asset_sha256
+                } else {
+                    NULL
+                },
+                input_sha256 = input$sha256
+            )
+            receipt$product_id <- epw_product_id
             receipt$epw <- path
+            receipt$output_sha256 <- epw_sha256
+            receipt$file_size <- epw_file_size
+            receipt$qa_status <- epw_qa$qa_status
+            receipt$readback_verified <- isTRUE(epw_qa$readback_verified)
+            receipt$qa_json <- epw_qa_json
             receipt$hours <- nrow(annual$weather)
             receipt$omitted_hours <- nrow(annual$omitted)
             receipt$max_humidity_ratio_difference_kg_kg <- max(abs(
@@ -1474,6 +1558,7 @@ shift_epw_reanalysis <- function(
                 extraction_method = extraction_method
             )
             rows <- vector("list", length(sites) * length(source@years))
+            geopotential_info <- vector("list", length(sites))
             row_index <- 0L
             resolve_elevation <- function(idx, allow_network) {
                 geo <- reanalysis_store__geopotential(
@@ -1499,6 +1584,7 @@ shift_epw_reanalysis <- function(
                     geo <- resolve_elevation(i, allow_network = FALSE)
                     metadata[[i]]$elevation <- geo$elevation_m
                     metadata[[i]]$elevation_source <- geo$elevation_source
+                    geopotential_info[[i]] <- geo
                 }
                 selected <- if (is.null(data)) {
                     NULL
@@ -1518,6 +1604,7 @@ shift_epw_reanalysis <- function(
                             metadata[[
                                 i
                             ]]$elevation_source <- geo$elevation_source
+                            geopotential_info[[i]] <- geo
                         }
                         if (is.null(selected) && !is.null(data)) {
                             cli::cli_abort(
@@ -1533,13 +1620,54 @@ shift_epw_reanalysis <- function(
                                 extraction_method = extraction_method,
                                 resume = resume
                             )
-                        }
-                        if (is.character(selected)) {
+                        } else if (is.character(selected)) {
                             selected <- era_epw__read_files(
                                 selected,
                                 sites[[i]],
                                 extraction_method
                             )
+                        } else if (is.list(selected)) {
+                            prov <- if (is.list(selected$provenance)) {
+                                selected$provenance
+                            } else {
+                                list()
+                            }
+                            if (is.null(prov$access)) {
+                                prov$access <- "local_bundle"
+                            }
+                            selected$provenance <- prov
+                        }
+                        if (
+                            is.list(selected) &&
+                                identical(
+                                    metadata[[i]]$elevation_source,
+                                    "era5_geopotential"
+                                ) &&
+                                is.list(geopotential_info[[i]])
+                        ) {
+                            geo <- geopotential_info[[i]]
+                            prov <- if (is.list(selected$provenance)) {
+                                selected$provenance
+                            } else {
+                                list()
+                            }
+                            prov$geopotential <- list(
+                                asset_sha256 = state__nonempty_chr1(
+                                    geo$asset_sha256,
+                                    default = NULL
+                                ),
+                                grid_lat = if (!is.null(geo$grid_lat)) {
+                                    as.numeric(geo$grid_lat[[1L]])
+                                } else {
+                                    NULL
+                                },
+                                grid_lon = if (!is.null(geo$grid_lon)) {
+                                    as.numeric(geo$grid_lon[[1L]])
+                                } else {
+                                    NULL
+                                }
+                            )
+                            selected$provenance <- prov
                         }
                         era_epw__normalize(selected)
                     },
@@ -1555,8 +1683,8 @@ shift_epw_reanalysis <- function(
                             stage = "source",
                             time = format(
                                 state__now_utc(),
-                                tz = "UTC",
-                                usetz = TRUE
+                                "%Y-%m-%dT%H:%M:%SZ",
+                                tz = "UTC"
                             )
                         )
                         receipt <- tempfile(

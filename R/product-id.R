@@ -47,6 +47,28 @@ product_id__scalar_chr <- function(x, default = NULL) {
 }
 # }}}
 
+# Coerce a scalar finite numeric value or return default (NULL when absent/NA).
+# Optional `digits` rounding prevents 1-ULP floating-point drift (e.g. from
+# modular longitude wrapping or JSON round-trips) from perturbing product IDs.
+# product_id__scalar_num {{{
+product_id__scalar_num <- function(x, default = NULL, digits = NULL) {
+    if (is.null(x) || !length(x)) {
+        return(default)
+    }
+    val <- suppressWarnings(as.numeric(x[[1L]]))
+    if (!length(val) || !is.finite(val)) {
+        return(default)
+    }
+    if (!is.null(digits)) {
+        val <- round(val, digits = as.integer(digits))
+    }
+    if (val == 0) {
+        val <- 0
+    }
+    val
+}
+# }}}
+
 # Coerce a scalar integer value or return default (NULL when absent/NA).
 # product_id__scalar_int {{{
 product_id__scalar_int <- function(x, default = NULL) {
@@ -742,6 +764,238 @@ product_id__aggregated_epw <- function(
         options = if (is.list(options) && length(options)) options else NULL,
         input_years = years_vec,
         input_sha256s = sha_vec
+    )
+
+    product_id__assemble(segments, payload)
+}
+# }}}
+
+# Compute the deterministic, path-independent product_id for one independent
+# climate extraction artifact (CMIP6 subset block / extraction plan Parquet or
+# ERA5 reanalysis Parquet partition). Strictly excludes local paths, store
+# directories, run/plan/block IDs, and timestamps.
+# product_id__extract {{{
+product_id__extract <- function(
+    pipeline = c("extract_cmip6", "extract_era5"),
+    site_id = NULL,
+    variable_id = NULL,
+    source_id = NULL,
+    experiment_id = NULL,
+    variant_label = NULL,
+    grid_label = NULL,
+    table_id = NULL,
+    frequency = NULL,
+    product = NULL,
+    extraction_method = NULL,
+    storage = NULL,
+    year = NULL,
+    years = NULL,
+    time_start = NULL,
+    time_stop = NULL,
+    version = NULL,
+    tracking_id = NULL,
+    checksum = NULL,
+    checksum_type = NULL,
+    calendar = NULL,
+    target_lon = NULL,
+    target_lat = NULL,
+    contract = NULL,
+    slice = NULL,
+    asset_sha256 = NULL
+) {
+    pipeline <- match.arg(pipeline)
+    norm_site <- product_id__scalar_chr(site_id)
+    norm_var <- product_id__scalar_chr(variable_id)
+    norm_source <- product_id__scalar_chr(source_id)
+    norm_exp <- product_id__scalar_chr(experiment_id)
+    norm_member <- product_id__scalar_chr(variant_label)
+    norm_grid <- product_id__scalar_chr(grid_label)
+    norm_table <- product_id__scalar_chr(table_id)
+    norm_freq <- product_id__scalar_chr(frequency)
+    norm_product <- product_id__scalar_chr(product)
+    norm_method <- product_id__scalar_chr(extraction_method)
+    norm_storage <- product_id__scalar_chr(storage)
+    norm_year <- product_id__scalar_int(year)
+    norm_years <- product_id__canonical_years(years)
+    norm_tstart <- product_id__scalar_chr(time_start)
+    norm_tstop <- product_id__scalar_chr(time_stop)
+    norm_version <- product_id__scalar_chr(version)
+    norm_tracking <- product_id__scalar_chr(tracking_id)
+    norm_checksum <- product_id__scalar_chr(checksum)
+    norm_checksum_type <- product_id__scalar_chr(checksum_type)
+    norm_cal <- product_id__scalar_chr(calendar)
+    norm_lon <- product_id__scalar_num(target_lon, digits = 6L)
+    norm_lat <- product_id__scalar_num(target_lat, digits = 6L)
+    norm_contract <- product_id__scalar_chr(contract)
+    norm_assets <- product_id__canonical_chr_set(asset_sha256)
+
+    norm_slice <- if (is.list(slice) && length(slice)) {
+        list(
+            ind_lat = product_id__scalar_int(slice$ind_lat),
+            ind_lon = product_id__scalar_int(slice$ind_lon),
+            lat_count = product_id__scalar_int(slice$lat_count),
+            lon_count = product_id__scalar_int(slice$lon_count),
+            time_start_index = product_id__scalar_int(slice$time_start_index),
+            time_count = product_id__scalar_int(slice$time_count)
+        )
+    } else {
+        NULL
+    }
+
+    year_label <- if (!is.null(norm_year)) {
+        as.character(norm_year)
+    } else if (length(norm_years) == 1L) {
+        as.character(norm_years[[1L]])
+    } else if (length(norm_years) > 1L) {
+        sprintf("%d-%d", min(norm_years), max(norm_years))
+    } else {
+        NULL
+    }
+
+    segments <- if (identical(pipeline, "extract_cmip6")) {
+        list(
+            "extract_cmip6",
+            state__coalesce(norm_site, "grid"),
+            norm_source,
+            norm_member,
+            norm_grid,
+            norm_exp,
+            norm_var,
+            norm_freq,
+            year_label
+        )
+    } else {
+        list(
+            "extract_era5",
+            state__coalesce(norm_site, "site"),
+            state__coalesce(norm_product, norm_exp),
+            norm_var,
+            norm_freq,
+            norm_method,
+            year_label
+        )
+    }
+
+    payload <- list(
+        schema = PRODUCT_ID_SCHEMA,
+        kind = pipeline,
+        site_id = norm_site,
+        variable_id = norm_var,
+        source_id = norm_source,
+        experiment_id = norm_exp,
+        variant_label = norm_member,
+        grid_label = norm_grid,
+        table_id = norm_table,
+        frequency = norm_freq,
+        product = norm_product,
+        extraction_method = norm_method,
+        storage = norm_storage,
+        year = norm_year,
+        years = norm_years,
+        time_start = norm_tstart,
+        time_stop = norm_tstop,
+        version = norm_version,
+        tracking_id = norm_tracking,
+        checksum = norm_checksum,
+        checksum_type = norm_checksum_type,
+        calendar = norm_cal,
+        target_lon = norm_lon,
+        target_lat = norm_lat,
+        contract = norm_contract,
+        slice = norm_slice,
+        asset_sha256 = norm_assets
+    )
+
+    product_id__assemble(segments, payload)
+}
+# }}}
+
+# Compute the deterministic, path-independent product_id for one ERA5
+# reanalysis annual EPW output. Excludes local directory paths, job keys,
+# attempt numbers, and timestamps so identical reanalysis inputs and conversion
+# options produce the same identifier across directories and machines.
+# product_id__reanalysis_epw {{{
+product_id__reanalysis_epw <- function(
+    site_id,
+    year,
+    dataset = "era5",
+    product = "single_levels",
+    extraction_method = "nearest",
+    leap_day = "drop",
+    start_day = "calendar",
+    precipitation = "total_water_equivalent",
+    elevation_source = NULL,
+    elevation = NULL,
+    timezone = NULL,
+    latitude = NULL,
+    longitude = NULL,
+    grid_lat = NULL,
+    grid_lon = NULL,
+    asset_sha256 = NULL,
+    geopotential_asset_sha256 = NULL,
+    input_sha256 = NULL
+) {
+    norm_site <- product_id__scalar_chr(site_id)
+    norm_year <- product_id__scalar_int(year)
+    norm_dataset <- product_id__scalar_chr(dataset, default = "era5")
+    norm_product <- product_id__scalar_chr(product, default = "single_levels")
+    norm_method <- product_id__scalar_chr(
+        extraction_method,
+        default = "nearest"
+    )
+    norm_leap <- product_id__scalar_chr(leap_day, default = "drop")
+    norm_start <- product_id__scalar_chr(start_day, default = "calendar")
+    norm_precip <- product_id__scalar_chr(
+        precipitation,
+        default = "total_water_equivalent"
+    )
+    norm_elev_src <- product_id__scalar_chr(elevation_source)
+    norm_elev <- product_id__scalar_num(elevation, digits = 6L)
+    norm_tz <- product_id__scalar_num(timezone, digits = 6L)
+    norm_lat <- product_id__scalar_num(latitude, digits = 6L)
+    norm_lon <- product_id__scalar_num(longitude, digits = 6L)
+    norm_glat <- product_id__scalar_num(grid_lat, digits = 6L)
+    norm_glon <- product_id__scalar_num(grid_lon, digits = 6L)
+    norm_assets <- product_id__canonical_chr_set(asset_sha256)
+    norm_geo_sha <- product_id__scalar_chr(geopotential_asset_sha256)
+    # Only include input_sha256 when path-independent asset_sha256 hashes are
+    # absent (e.g., an in-memory local data bundle without NetCDF files).
+    norm_input_sha <- if (is.null(norm_assets)) {
+        product_id__scalar_chr(input_sha256)
+    } else {
+        NULL
+    }
+
+    segments <- list(
+        "reanalysis_epw",
+        state__coalesce(norm_site, "site"),
+        norm_dataset,
+        norm_product,
+        if (!is.null(norm_year)) as.character(norm_year) else NULL,
+        norm_method
+    )
+
+    payload <- list(
+        schema = PRODUCT_ID_SCHEMA,
+        kind = "reanalysis_epw",
+        site_id = norm_site,
+        year = norm_year,
+        dataset = norm_dataset,
+        product = norm_product,
+        extraction_method = norm_method,
+        leap_day = norm_leap,
+        start_day = norm_start,
+        precipitation = norm_precip,
+        elevation_source = norm_elev_src,
+        elevation = norm_elev,
+        timezone = norm_tz,
+        latitude = norm_lat,
+        longitude = norm_lon,
+        grid_lat = norm_glat,
+        grid_lon = norm_glon,
+        asset_sha256 = norm_assets,
+        geopotential_asset_sha256 = norm_geo_sha,
+        input_sha256 = norm_input_sha
     )
 
     product_id__assemble(segments, payload)

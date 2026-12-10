@@ -270,10 +270,36 @@ shift_run_store__run_status <- function(run) {
 }
 # }}}
 
+# Normalize shift_run rows so manifests or live snapshots missing nullable
+# metadata columns retain typed defaults without mutating caller inputs or
+# distorting 0-row tables.
+# shift_run_store__normalize_run_rows {{{
+shift_run_store__normalize_run_rows <- function(rows) {
+    rows <- data.table::as.data.table(data.table::copy(rows))
+    n_rows <- nrow(rows)
+    defaults <- list(
+        environment_json = NA_character_,
+        write_lock = NA
+    )
+    for (name in names(defaults)) {
+        if (!name %in% names(rows)) {
+            data.table::set(
+                rows,
+                j = name,
+                value = rep(defaults[[name]], n_rows)
+            )
+        }
+    }
+    rows[]
+}
+# }}}
+
 # Read one shift_run row by run_id.
 # shift_run_store__read_run {{{
 shift_run_store__read_run <- function(store, run_id) {
-    shift_run_store__rows(store, "shift_run", "run_id", run_id)
+    shift_run_store__normalize_run_rows(
+        shift_run_store__rows(store, "shift_run", "run_id", run_id)
+    )
 }
 # }}}
 
@@ -306,6 +332,7 @@ shift_run_store__runs <- function(store, run_ids = NULL) {
             } else {
                 shift_run_store__rows(opened, "shift_run", "run_id", run_ids)
             }
+            rows <- shift_run_store__normalize_run_rows(rows)
             data.table::setorderv(rows, "started_at", -1L, na.last = TRUE)
             rows
         },
@@ -330,7 +357,9 @@ shift_run_store__runs <- function(store, run_ids = NULL) {
             if (!length(rows)) {
                 return(NULL)
             }
-            out <- data.table::rbindlist(rows, use.names = TRUE, fill = TRUE)
+            out <- shift_run_store__normalize_run_rows(
+                data.table::rbindlist(rows, use.names = TRUE, fill = TRUE)
+            )
             data.table::setorderv(out, "started_at", -1L, na.last = TRUE)
             out
         }
@@ -346,11 +375,13 @@ shift_run_store__task_run_register <- function(
     store,
     task,
     spec = list(),
-    status = c("queued", "waiting")
+    status = c("queued", "waiting"),
+    write_lock = FALSE
 ) {
     status <- match.arg(status)
     checkmate::assert_string(task, min.chars = 1L)
     checkmate::assert_list(spec)
+    checkmate::assert_flag(write_lock)
     # Workflow specs already carry a canonical schema, including explicit NULLs.
     # Keep their serialization byte-identical for persisted run reuse.
     if (task != "future_epw") {
@@ -399,6 +430,8 @@ shift_run_store__task_run_register <- function(
             }
         ),
         package_version = as.character(utils::packageVersion("epwshiftr")),
+        environment_json = shift_persist__spec_json(repro__environment()),
+        write_lock = isTRUE(write_lock),
         started_at = now,
         updated_at = now,
         completed_at = as.POSIXct(NA, tz = "UTC"),
@@ -429,7 +462,8 @@ shift_run_store__run_register <- function(plan) {
     run_id <- shift_run_store__task_run_register(
         store,
         "future_epw",
-        shift_persist__plan_spec(plan)
+        shift_persist__plan_spec(plan),
+        write_lock = isTRUE(plan@meta$control@write_lock)
     )
     shift_run_store__cases_write(store, run_id, plan@meta$expected_cases)
     # Shared catalog checks belong to every consuming child and survive fresh
@@ -1123,7 +1157,8 @@ shift_run_store__publish_result <- function(
     event,
     step = NULL,
     job = NULL,
-    expected_step = NULL
+    expected_step = NULL,
+    snapshot = TRUE
 ) {
     published <- store__with_store_lock(store, {
         # Background download observers may have read the same result before
@@ -1197,8 +1232,10 @@ shift_run_store__publish_result <- function(
     if (!isTRUE(published)) {
         return(invisible(FALSE))
     }
-    # The mutable sidecar must never expose a partially committed result.
-    shift_run_store__live_snapshot(store, run_id, urgent = TRUE)
+    if (isTRUE(snapshot)) {
+        # The mutable sidecar must never expose a partially committed result.
+        shift_run_store__live_snapshot(store, run_id, urgent = TRUE)
+    }
     invisible(TRUE)
 }
 # }}}
@@ -1323,6 +1360,7 @@ shift_run_store__build_run_handle <- function(
     steps,
     extra_meta = list()
 ) {
+    row <- shift_run_store__normalize_run_rows(row)
     if (nrow(cases) && "years_json" %in% names(cases)) {
         years <- lapply(cases$years_json, function(value) {
             as.integer(shift_run_store__decode_json(
@@ -1371,7 +1409,9 @@ shift_run_store__run_handle <- function(
     plan = NULL
 ) {
     conn <- store__conn(store)
-    row <- store_catalog__read_in(conn, "shift_run", "run_id", run_id)
+    row <- shift_run_store__normalize_run_rows(
+        store_catalog__read_in(conn, "shift_run", "run_id", run_id)
+    )
     if (!nrow(row)) {
         cli::cli_abort(
             "Shift run {.val {run_id}} was not found in {.path {store$path}}."

@@ -2662,7 +2662,12 @@ shift_epw_aggregate <- function(
                 status = "complete",
                 product_id = product_id,
                 cache_key = cache_key,
-                site = grp$site,
+                site = c(list(id = grp$site), records[[1L]]$epw$location()),
+                identity = if (length(grp$identity)) {
+                    grp$identity
+                } else {
+                    NULL
+                },
                 group_key = grp$group_key,
                 method = method@method,
                 id = if (nzchar(method@id)) method@id else NULL,

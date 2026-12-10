@@ -825,7 +825,38 @@ shift_run__run_one <- function(
         if (!is.null(existing)) {
             status <- shift_status(existing, refresh = FALSE)
             if (status %in% c("completed", STATE_ACTIVE_STATUSES)) {
+                repro_future__maybe_auto_write_lock(
+                    existing,
+                    write_lock = isTRUE(control@write_lock) &&
+                        is.null(x@meta$shared_inputs),
+                    dir = state__coalesce(
+                        state__nonempty_chr1(
+                            x@meta$epw$export_dir,
+                            default = NULL
+                        ),
+                        existing@store_path
+                    ),
+                    background = background,
+                    execution = execution
+                )
                 return(existing)
+            }
+            if (
+                isTRUE(control@write_lock) &&
+                    is.null(x@meta$shared_inputs) &&
+                    (is.null(execution) || is.null(execution$owner)) &&
+                    !isTRUE(existing@meta$run$write_lock[[1L]])
+            ) {
+                shift_run_store__with_store(
+                    existing,
+                    function(run_store) {
+                        shift_run_store__run_update(
+                            run_store,
+                            existing@ids$run_id,
+                            write_lock = TRUE
+                        )
+                    }
+                )
             }
             return(shift_job__resume_one(
                 existing,
@@ -836,9 +867,11 @@ shift_run__run_one <- function(
         }
     }
     run_id <- shift_run_store__run_register(x)
-    store <- shift_run_store__open(x, create = TRUE)
-    on.exit(try(store$close(), silent = TRUE), add = TRUE)
-    shift_run__start_plan(x, store, run_id, background, ui, execution, ...)
+    local({
+        store <- shift_run_store__open(x, create = TRUE)
+        on.exit(try(store$close(), silent = TRUE), add = TRUE)
+        shift_run__start_plan(x, store, run_id, background, ui, execution, ...)
+    })
 }
 # }}}
 
@@ -4006,7 +4039,8 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
             stage = "completed",
             status = final_status,
             message = sprintf("Produced %d final EPW file(s).", output_count)
-        )
+        ),
+        snapshot = FALSE
     )
     run <- shift_run_store__run_handle(
         ctx$store,
@@ -4014,6 +4048,8 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
         output_stage = outputs_stage,
         plan = ctx$plan
     )
+    repro_future__maybe_auto_write_lock(run)
+    shift_run_store__live_snapshot(ctx$store, ctx$run_id, urgent = TRUE)
     ctx$reporter$run_completed(run, shift_outputs(run, refresh = FALSE))
     run
 }
