@@ -14,6 +14,7 @@
 <url><loc>https://ideas-lab-nus.github.io/epwshiftr/articles/index.html</loc></url>
 <url><loc>https://ideas-lab-nus.github.io/epwshiftr/articles/legacy-migration.html</loc></url>
 <url><loc>https://ideas-lab-nus.github.io/epwshiftr/articles/opendap-acquisition.html</loc></url>
+<url><loc>https://ideas-lab-nus.github.io/epwshiftr/articles/reproducible-workflows.html</loc></url>
 <url><loc>https://ideas-lab-nus.github.io/epwshiftr/authors.html</loc></url>
 <url><loc>https://ideas-lab-nus.github.io/epwshiftr/index.html</loc></url>
 <url><loc>https://ideas-lab-nus.github.io/epwshiftr/news/index.html</loc></url>
@@ -58,6 +59,7 @@
 <url><loc>https://ideas-lab-nus.github.io/epwshiftr/reference/shift_era5.html</loc></url>
 <url><loc>https://ideas-lab-nus.github.io/epwshiftr/reference/shift_history.html</loc></url>
 <url><loc>https://ideas-lab-nus.github.io/epwshiftr/reference/shift_lock.html</loc></url>
+<url><loc>https://ideas-lab-nus.github.io/epwshiftr/reference/shift_replay.html</loc></url>
 <url><loc>https://ideas-lab-nus.github.io/epwshiftr/reference/shift_spec.html</loc></url>
 <url><loc>https://ideas-lab-nus.github.io/epwshiftr/reference/shift_summary.html</loc></url>
 <url><loc>https://ideas-lab-nus.github.io/epwshiftr/reference/shift_verify.html</loc></url>

@@ -44,6 +44,9 @@ are performed."><meta property="og:image" content="https://ideas-lab-nus.github.
       <a href="../articles/era5-reference-epw.html">Create ERA5 Reference EPW Files</a>
     </li>
     <li>
+      <a href="../articles/reproducible-workflows.html">Reproducible Workflows (Spec, Lock &amp; Replay)</a>
+    </li>
+    <li>
       <a href="../articles/esgf-query-results.html">Work with ESGF Query Results</a>
     </li>
     <li>
@@ -108,7 +111,7 @@ are performed.</p>
     <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">shift_verify</span><span class="op">(</span><span class="va">lock</span>, dir <span class="op">=</span> <span class="cn">NULL</span>, files <span class="op">=</span> <span class="cn">NULL</span>, readback <span class="op">=</span> <span class="cn">TRUE</span>, strict <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># S3 method for class 'shift_verify_result'</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">x</span>, n <span class="op">=</span> <span class="fl">10L</span>, width <span class="op">=</span> <span class="cn">NULL</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div id="arguments">
@@ -152,9 +155,24 @@ structured summary if any output has <code>status != "ok"</code>.</p></dd>
 <dd><p>A <code>shift_verify_result</code> object returned by <code>shift_verify()</code>.</p></dd>
 
 
+<dt id="arg-n">n<a class="anchor" aria-label="anchor" href="#arg-n"></a></dt>
+<dd><p>Maximum number of output rows to display in the compact receipt
+table. Use <code>Inf</code> or <code>NULL</code> to show all rows. Default: <code>10L</code>.</p></dd>
+
+
+<dt id="arg-width">width<a class="anchor" aria-label="anchor" href="#arg-width"></a></dt>
+<dd><p>Optional console width override in characters. Default: <code>NULL</code>.</p></dd>
+
+
+<dt id="arg-verbose">verbose<a class="anchor" aria-label="anchor" href="#arg-verbose"></a></dt>
+<dd><p>Whether to display full SHA-256 digests and print the full
+underlying <code>data.table</code> with all columns (including local file paths).
+Default: <code>FALSE</code>.</p></dd>
+
+
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
 <dd><p>Additional arguments passed to the underlying <code>data.table</code>
-<code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> method.</p></dd>
+<code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> method when <code>verbose = TRUE</code>.</p></dd>
 
 </dl></div>
     <div id="value">

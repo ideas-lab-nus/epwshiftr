@@ -43,6 +43,9 @@ spec_sha256, without serializing credentials or mandatory absolute paths."><meta
       <a href="../articles/era5-reference-epw.html">Create ERA5 Reference EPW Files</a>
     </li>
     <li>
+      <a href="../articles/reproducible-workflows.html">Reproducible Workflows (Spec, Lock &amp; Replay)</a>
+    </li>
+    <li>
       <a href="../articles/esgf-query-results.html">Work with ESGF Query Results</a>
     </li>
     <li>
@@ -111,11 +114,12 @@ provenance and artifact integrity record (<code>Lock</code>) paired with a canon
 <span>  store <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  output_dir <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  external_references <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  parent_lock_sha256 <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  overwrite <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># S3 method for class 'shift_lock'</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">x</span>, n <span class="op">=</span> <span class="fl">5L</span>, width <span class="op">=</span> <span class="cn">NULL</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div id="arguments">
@@ -123,9 +127,10 @@ provenance and artifact integrity record (<code>Lock</code>) paired with a canon
 
 
 <dl><dt id="arg-x">x<a class="anchor" aria-label="anchor" href="#arg-x"></a></dt>
-<dd><p>An executed workflow object or persisted identifier supported by
-<code>epwshiftr</code>: a <code>ShiftBatch</code>, <code>ShiftRun</code>, <code>ShiftOutputs</code>, <code>ShiftClimate</code>,
-reanalysis/aggregation output table or directory, or a <code>character(1)</code> saved
+<dd><p>An executed workflow object, persisted identifier, or existing Lock
+JSON file path supported by <code>epwshiftr</code>: a <code>ShiftBatch</code>, <code>ShiftRun</code>,
+<code>ShiftOutputs</code>, <code>ShiftClimate</code>, reanalysis/aggregation output table or
+directory, an existing <code>.json</code> Lock file path, or a <code>character(1)</code> saved
 run/batch ID resolved via <code><a href="shift_api.html">shift_get()</a></code>. Unexecuted <code>ShiftPlan</code> objects
 are rejected because execution evidence is required.</p></dd>
 
@@ -158,9 +163,30 @@ entries in <code>outputs</code>.</p></dd>
 external reference metadata entries.</p></dd>
 
 
+<dt id="arg-parent-lock-sha-">parent_lock_sha256<a class="anchor" aria-label="anchor" href="#arg-parent-lock-sha-"></a></dt>
+<dd><p>Optional 64-character lowercase SHA-256 hex digest
+of a parent Lock file superseded by this lock (used by upgrade replay
+provenance chains).</p></dd>
+
+
 <dt id="arg-overwrite">overwrite<a class="anchor" aria-label="anchor" href="#arg-overwrite"></a></dt>
 <dd><p>Logical scalar. If <code>FALSE</code> (default), refuse to overwrite
 existing files at <code>path</code> or <code>spec_path</code>.</p></dd>
+
+
+<dt id="arg-n">n<a class="anchor" aria-label="anchor" href="#arg-n"></a></dt>
+<dd><p>Maximum number of rows to preview in each tabular section
+(<code>Baselines</code>, <code>CMIP6 Files</code>, <code>Outputs</code>). Use <code>Inf</code> or <code>NULL</code> to show all
+rows. Default: <code>5L</code>.</p></dd>
+
+
+<dt id="arg-width">width<a class="anchor" aria-label="anchor" href="#arg-width"></a></dt>
+<dd><p>Optional console width override in characters. Default: <code>NULL</code>.</p></dd>
+
+
+<dt id="arg-verbose">verbose<a class="anchor" aria-label="anchor" href="#arg-verbose"></a></dt>
+<dd><p>Whether to display full 64-character SHA-256 digests, package
+dependency versions, and all rows in every section. Default: <code>FALSE</code>.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>

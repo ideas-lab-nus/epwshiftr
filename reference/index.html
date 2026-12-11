@@ -41,6 +41,9 @@
       <a href="../articles/era5-reference-epw.html">Create ERA5 Reference EPW Files</a>
     </li>
     <li>
+      <a href="../articles/reproducible-workflows.html">Reproducible Workflows (Spec, Lock &amp; Replay)</a>
+    </li>
+    <li>
       <a href="../articles/esgf-query-results.html">Work with ESGF Query Results</a>
     </li>
     <li>
@@ -162,7 +165,7 @@
         <td><p>Summarize future-weather outputs for comparison</p></td>
       </tr></tbody><tbody><tr><th colspan="2">
           <h2 id="reproducibility-and-verification">Reproducibility and verification <a href="#reproducibility-and-verification" class="anchor" aria-hidden="true"></a></h2>
-          <p class="section-desc"></p><p>Export standard JSON Schema (Draft 2020-12) workflow specs and provenance locks, and verify outputs offline.</p>
+          <p class="section-desc"></p><p>Export standard JSON Schema (Draft 2020-12) workflow specs and provenance locks, verify outputs offline, and replay workflows in strict or upgrade mode.</p>
         </th>
       </tr></tbody><tbody><tr><td>
           <p><code><a href="shift_spec.html">shift_spec()</a></code> <code><a href="shift_spec.html">print(<i>&lt;shift_spec&gt;</i>)</a></code> </p>
@@ -176,6 +179,10 @@
           <p><code><a href="shift_verify.html">shift_verify()</a></code> <code><a href="shift_verify.html">print(<i>&lt;shift_verify_result&gt;</i>)</a></code> </p>
         </td>
         <td><p>Verify Local Artifacts Against a Reproducibility Lock</p></td>
+      </tr><tr><td>
+          <p><code><a href="shift_replay.html">shift_replay()</a></code> <code><a href="shift_replay.html">print(<i>&lt;shift_replay_result&gt;</i>)</a></code> </p>
+        </td>
+        <td><p>Replay or Verify a Reproducible Workflow from <code>Spec</code> and <code>Lock</code></p></td>
       </tr></tbody><tbody><tr><th colspan="2">
           <h2 id="low-level-esgf-queries-dictionaries-and-stores">Low-level ESGF queries, dictionaries, and stores <a href="#low-level-esgf-queries-dictionaries-and-stores" class="anchor" aria-hidden="true"></a></h2>
           <p class="section-desc"></p><p>Work directly with local DuckDB stores, ESGF search queries, controlled vocabularies, and data-node status.</p>

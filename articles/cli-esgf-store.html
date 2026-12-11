@@ -59,6 +59,9 @@
       <a href="../articles/era5-reference-epw.html">Create ERA5 Reference EPW Files</a>
     </li>
     <li>
+      <a href="../articles/reproducible-workflows.html">Reproducible Workflows (Spec, Lock &amp; Replay)</a>
+    </li>
+    <li>
       <a href="../articles/esgf-query-results.html">Work with ESGF Query Results</a>
     </li>
     <li>
@@ -141,11 +144,12 @@ local files, extracting site climate data, morphing baseline EPW files,
 and writing future EPW outputs.</p>
 <p>The CLI mirrors the same layers documented in <a href="esgf-query-results.html">ESGF query results</a>, <a href="esg-store.html">ESG stores</a>, <a href="downloader.html">Run
 Persistent Downloads</a>, <a href="future-epw-workflow.html">Create
-Future EPW Files</a>, and <a href="esgf-troubleshooting.html">ESGF
-troubleshooting</a>. Workflow state is store backed. Commands exchange
-persistent <code>query_id</code>, <code>plan_id</code>, and
-<code>morph_id</code> values from the local store manifest rather than
-writing separate stage files.</p>
+Future EPW Files</a>, <a href="reproducible-workflows.html">Reproducible
+Workflows (Spec, Lock &amp; Replay)</a>, and <a href="esgf-troubleshooting.html">ESGF troubleshooting</a>. Workflow
+state is store backed. Commands exchange persistent
+<code>query_id</code>, <code>plan_id</code>, and <code>morph_id</code>
+values from the local store manifest rather than writing separate stage
+files.</p>
 <p>It is not a separate cross-platform binary. The launcher installed by
 <code><a href="../reference/epwshiftr_cli_install.html">epwshiftr_cli_install()</a></code> calls the current
 <code>Rscript</code> and runs
@@ -189,63 +193,106 @@ the R API.</p>
 </h2>
 <p>Use <code>shift run --config</code> when you want one command to
 execute the main workflow: request, collect, optional download, extract,
-morph, and write EPW files. The configuration file is JSON and is
-validated before work starts. The transform selects the scientific
-calculation; run-specific model and observed references are separate
-top-level inputs. Original morphing requires a matching historical model
-reference.</p>
+morph, and write EPW files. The configuration file is a portable <a href="https://json-schema.org/draft/2020-12/schema" class="external-link">JSON Schema (Draft
+2020-12)</a> <code>Spec</code> document (<code>spec.json</code>)
+validated before work starts. Because a <code>Spec</code> captures
+declarative study intent without machine-specific absolute paths, output
+directories, or credentials, you can version-control it in Git and share
+it across machines. <code>transforms</code> selects the scientific
+calculations; run-specific historical model and calibration references
+are separate top-level inputs. Original morphing requires a matching
+historical model reference.</p>
 <div class="sourceCode" id="cb5"><pre class="sourceCode json"><code class="sourceCode json"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>  <span class="dt">"version"</span><span class="fu">:</span> <span class="dv">3</span><span class="fu">,</span></span>
-<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a>  <span class="dt">"sites"</span><span class="fu">:</span> <span class="ot">[</span><span class="fu">{</span><span class="dt">"id"</span><span class="fu">:</span> <span class="st">"Singapore"</span><span class="fu">,</span> <span class="dt">"epw"</span><span class="fu">:</span> <span class="st">"baseline/SIN.epw"</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>  <span class="dt">"climate"</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a>    <span class="dt">"provider"</span><span class="fu">:</span> <span class="st">"cmip6"</span><span class="fu">,</span></span>
-<span id="cb5-6"><a href="#cb5-6" tabindex="-1"></a>    <span class="dt">"model"</span><span class="fu">:</span> <span class="st">"BCC-CSM2-MR"</span><span class="fu">,</span></span>
-<span id="cb5-7"><a href="#cb5-7" tabindex="-1"></a>    <span class="dt">"scenarios"</span><span class="fu">:</span> <span class="ot">[</span><span class="st">"ssp126"</span><span class="ot">,</span> <span class="st">"ssp585"</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cb5-8"><a href="#cb5-8" tabindex="-1"></a>    <span class="dt">"member"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
-<span id="cb5-9"><a href="#cb5-9" tabindex="-1"></a>    <span class="dt">"grid"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
-<span id="cb5-10"><a href="#cb5-10" tabindex="-1"></a>    <span class="dt">"frequency"</span><span class="fu">:</span> <span class="st">"mon"</span><span class="fu">,</span></span>
-<span id="cb5-11"><a href="#cb5-11" tabindex="-1"></a>    <span class="dt">"table"</span><span class="fu">:</span> <span class="kw">null</span></span>
-<span id="cb5-12"><a href="#cb5-12" tabindex="-1"></a>  <span class="fu">},</span></span>
-<span id="cb5-13"><a href="#cb5-13" tabindex="-1"></a>  <span class="dt">"periods"</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb5-14"><a href="#cb5-14" tabindex="-1"></a>    <span class="dt">"2060s"</span><span class="fu">:</span> <span class="st">"2055:2065"</span></span>
-<span id="cb5-15"><a href="#cb5-15" tabindex="-1"></a>  <span class="fu">},</span></span>
-<span id="cb5-16"><a href="#cb5-16" tabindex="-1"></a>  <span class="dt">"transform"</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb5-17"><a href="#cb5-17" tabindex="-1"></a>    <span class="dt">"scale"</span><span class="fu">:</span> <span class="st">"monthly"</span><span class="fu">,</span></span>
-<span id="cb5-18"><a href="#cb5-18" tabindex="-1"></a>    <span class="dt">"method"</span><span class="fu">:</span> <span class="st">"original_morphing"</span></span>
-<span id="cb5-19"><a href="#cb5-19" tabindex="-1"></a>  <span class="fu">},</span></span>
-<span id="cb5-20"><a href="#cb5-20" tabindex="-1"></a>  <span class="dt">"reference"</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb5-21"><a href="#cb5-21" tabindex="-1"></a>    <span class="dt">"mode"</span><span class="fu">:</span> <span class="st">"historical"</span><span class="fu">,</span></span>
-<span id="cb5-22"><a href="#cb5-22" tabindex="-1"></a>    <span class="dt">"periods"</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb5-23"><a href="#cb5-23" tabindex="-1"></a>      <span class="dt">"reference"</span><span class="fu">:</span> <span class="st">"1995:2014"</span></span>
-<span id="cb5-24"><a href="#cb5-24" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>  <span class="dt">"$schema"</span><span class="fu">:</span> <span class="st">"https://ideas-lab-nus.github.io/epwshiftr/schemas/spec-1.0.0.json"</span><span class="fu">,</span></span>
+<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a>  <span class="dt">"schema_version"</span><span class="fu">:</span> <span class="st">"1.0.0"</span><span class="fu">,</span></span>
+<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>  <span class="dt">"pipeline"</span><span class="fu">:</span> <span class="st">"future_epw"</span><span class="fu">,</span></span>
+<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a>  <span class="dt">"sites"</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb5-6"><a href="#cb5-6" tabindex="-1"></a>    <span class="fu">{</span></span>
+<span id="cb5-7"><a href="#cb5-7" tabindex="-1"></a>      <span class="dt">"id"</span><span class="fu">:</span> <span class="st">"Singapore"</span><span class="fu">,</span></span>
+<span id="cb5-8"><a href="#cb5-8" tabindex="-1"></a>      <span class="dt">"epw_hint"</span><span class="fu">:</span> <span class="st">"SGP_Singapore.486980_IWEC.epw"</span></span>
+<span id="cb5-9"><a href="#cb5-9" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb5-10"><a href="#cb5-10" tabindex="-1"></a>  <span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb5-11"><a href="#cb5-11" tabindex="-1"></a>  <span class="dt">"sources"</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb5-12"><a href="#cb5-12" tabindex="-1"></a>    <span class="dt">"cmip6"</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb5-13"><a href="#cb5-13" tabindex="-1"></a>      <span class="dt">"provider"</span><span class="fu">:</span> <span class="st">"cmip6"</span><span class="fu">,</span></span>
+<span id="cb5-14"><a href="#cb5-14" tabindex="-1"></a>      <span class="dt">"model"</span><span class="fu">:</span> <span class="ot">[</span><span class="st">"BCC-CSM2-MR"</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb5-15"><a href="#cb5-15" tabindex="-1"></a>      <span class="dt">"scenarios"</span><span class="fu">:</span> <span class="ot">[</span><span class="st">"ssp126"</span><span class="ot">,</span> <span class="st">"ssp585"</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb5-16"><a href="#cb5-16" tabindex="-1"></a>      <span class="dt">"member"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb5-17"><a href="#cb5-17" tabindex="-1"></a>      <span class="dt">"grid"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb5-18"><a href="#cb5-18" tabindex="-1"></a>      <span class="dt">"frequency"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb5-19"><a href="#cb5-19" tabindex="-1"></a>      <span class="dt">"table"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb5-20"><a href="#cb5-20" tabindex="-1"></a>      <span class="dt">"common"</span><span class="fu">:</span> <span class="kw">true</span></span>
+<span id="cb5-21"><a href="#cb5-21" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb5-22"><a href="#cb5-22" tabindex="-1"></a>  <span class="fu">},</span></span>
+<span id="cb5-23"><a href="#cb5-23" tabindex="-1"></a>  <span class="dt">"periods"</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb5-24"><a href="#cb5-24" tabindex="-1"></a>    <span class="dt">"2060s"</span><span class="fu">:</span> <span class="st">"2055:2065"</span></span>
 <span id="cb5-25"><a href="#cb5-25" tabindex="-1"></a>  <span class="fu">},</span></span>
-<span id="cb5-26"><a href="#cb5-26" tabindex="-1"></a>  <span class="dt">"dir"</span><span class="fu">:</span> <span class="st">"outputs/future-epw"</span><span class="fu">,</span></span>
-<span id="cb5-27"><a href="#cb5-27" tabindex="-1"></a>  <span class="dt">"control"</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb5-28"><a href="#cb5-28" tabindex="-1"></a>    <span class="dt">"strict"</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">,</span></span>
-<span id="cb5-29"><a href="#cb5-29" tabindex="-1"></a>    <span class="dt">"allow_partial"</span><span class="fu">:</span> <span class="kw">false</span><span class="fu">,</span></span>
-<span id="cb5-30"><a href="#cb5-30" tabindex="-1"></a>    <span class="dt">"download"</span><span class="fu">:</span> <span class="st">"auto"</span><span class="fu">,</span></span>
-<span id="cb5-31"><a href="#cb5-31" tabindex="-1"></a>    <span class="dt">"resume"</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">,</span></span>
-<span id="cb5-32"><a href="#cb5-32" tabindex="-1"></a>    <span class="dt">"overwrite"</span><span class="fu">:</span> <span class="kw">false</span></span>
-<span id="cb5-33"><a href="#cb5-33" tabindex="-1"></a>  <span class="fu">}</span></span>
-<span id="cb5-34"><a href="#cb5-34" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<p><code>climate.table = null</code> enables transform-aware table
+<span id="cb5-26"><a href="#cb5-26" tabindex="-1"></a>  <span class="dt">"transforms"</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb5-27"><a href="#cb5-27" tabindex="-1"></a>    <span class="fu">{</span></span>
+<span id="cb5-28"><a href="#cb5-28" tabindex="-1"></a>      <span class="dt">"scale"</span><span class="fu">:</span> <span class="st">"monthly"</span><span class="fu">,</span></span>
+<span id="cb5-29"><a href="#cb5-29" tabindex="-1"></a>      <span class="dt">"method"</span><span class="fu">:</span> <span class="st">"original_morphing"</span></span>
+<span id="cb5-30"><a href="#cb5-30" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb5-31"><a href="#cb5-31" tabindex="-1"></a>  <span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb5-32"><a href="#cb5-32" tabindex="-1"></a>  <span class="dt">"reference"</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb5-33"><a href="#cb5-33" tabindex="-1"></a>    <span class="dt">"mode"</span><span class="fu">:</span> <span class="st">"historical"</span><span class="fu">,</span></span>
+<span id="cb5-34"><a href="#cb5-34" tabindex="-1"></a>    <span class="dt">"periods"</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb5-35"><a href="#cb5-35" tabindex="-1"></a>      <span class="dt">"reference"</span><span class="fu">:</span> <span class="st">"1995:2014"</span></span>
+<span id="cb5-36"><a href="#cb5-36" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb5-37"><a href="#cb5-37" tabindex="-1"></a>  <span class="fu">},</span></span>
+<span id="cb5-38"><a href="#cb5-38" tabindex="-1"></a>  <span class="dt">"calibration"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb5-39"><a href="#cb5-39" tabindex="-1"></a>  <span class="dt">"aggregate"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb5-40"><a href="#cb5-40" tabindex="-1"></a>  <span class="dt">"control"</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb5-41"><a href="#cb5-41" tabindex="-1"></a>    <span class="dt">"strict"</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">,</span></span>
+<span id="cb5-42"><a href="#cb5-42" tabindex="-1"></a>    <span class="dt">"allow_partial"</span><span class="fu">:</span> <span class="kw">false</span><span class="fu">,</span></span>
+<span id="cb5-43"><a href="#cb5-43" tabindex="-1"></a>    <span class="dt">"extraction_method"</span><span class="fu">:</span> <span class="st">"nearest"</span><span class="fu">,</span></span>
+<span id="cb5-44"><a href="#cb5-44" tabindex="-1"></a>    <span class="dt">"output_layout"</span><span class="fu">:</span> <span class="st">"nested"</span><span class="fu">,</span></span>
+<span id="cb5-45"><a href="#cb5-45" tabindex="-1"></a>    <span class="dt">"download"</span><span class="fu">:</span> <span class="st">"auto"</span></span>
+<span id="cb5-46"><a href="#cb5-46" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb5-47"><a href="#cb5-47" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<p><code>sources.cmip6.table = null</code> enables transform-aware table
 selection. A scalar forces every variable into one table; a JSON object
 such as <code>{"snd": "LImon"}</code> overrides only the named variable.
-The resolved transform and its scientific options are persisted with the
-run. Version 1 workflow records are rejected rather than silently
-reinterpreted under the new API.</p>
-<p>Preview the parsed request and site without writing store state:</p>
-<div class="sourceCode" id="cb6"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift run <span class="at">--config</span> shift-workflow.json <span class="at">--dry-run</span></span></code></pre></div>
-<p>Run the workflow. <code>control.download</code> owns the access
+Each <code>Spec</code> is validated against the packaged Draft 2020-12
+schema (<code>spec.schema.json</code>), which enforces relative
+<code>epw_hint</code> paths, science- and layout-only
+<code>control</code> fields, and zero embedded credentials. Output
+directories (<code>--dir</code>), baseline bindings
+(<code>--baseline-dir</code> or repeatable
+<code>--baseline SITE=PATH</code>), and runtime switches
+(<code>--write-lock</code>, <code>--overwrite</code>,
+<code>--refresh</code>, <code>--no-resume</code>,
+<code>--dry-run</code>, <code>--background</code>) are supplied on the
+command line.</p>
+<p>Preview the parsed request and site without writing EPW outputs:</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift run <span class="dt">\</span></span>
+<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a>  <span class="at">--config</span> spec.json <span class="dt">\</span></span>
+<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a>  <span class="at">--dir</span> outputs/future-epw <span class="dt">\</span></span>
+<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a>  <span class="at">--baseline-dir</span> baselines <span class="dt">\</span></span>
+<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a>  <span class="at">--dry-run</span></span></code></pre></div>
+<p>Run the workflow and emit paired <code>spec.json</code> and
+<code>lock.json</code> provenance files on completion with
+<code>--write-lock</code>. <code>control.download</code> owns the access
 policy; <code>"auto"</code> prefers OPeNDAP and falls back to HTTP
 downloads.</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift run <span class="at">--config</span> shift-workflow.json</span></code></pre></div>
+<div class="sourceCode" id="cb7"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift run <span class="dt">\</span></span>
+<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a>  <span class="at">--config</span> spec.json <span class="dt">\</span></span>
+<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a>  <span class="at">--dir</span> outputs/future-epw <span class="dt">\</span></span>
+<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a>  <span class="at">--baseline-dir</span> baselines <span class="dt">\</span></span>
+<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a>  <span class="at">--write-lock</span></span></code></pre></div>
+<p>When baseline EPWs live in different locations, bind sites
+individually with repeatable <code>--baseline SITE=PATH</code> options
+instead of <code>--baseline-dir</code> (or leave both omitted when each
+relative <code>epw_hint</code> resolves next to <code>spec.json</code>
+or the working directory).</p>
 <p>For a detached worker, add <code>--background</code>. Progress
 presentation is a CLI concern rather than part of the JSON scientific
-configuration:</p>
+specification:</p>
 <div class="sourceCode" id="cb8"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift run <span class="dt">\</span></span>
-<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a>  <span class="at">--config</span> shift-workflow.json <span class="dt">\</span></span>
-<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a>  <span class="at">--background</span></span></code></pre></div>
+<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a>  <span class="at">--config</span> spec.json <span class="dt">\</span></span>
+<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a>  <span class="at">--dir</span> outputs/future-epw <span class="dt">\</span></span>
+<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a>  <span class="at">--baseline-dir</span> baselines <span class="dt">\</span></span>
+<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a>  <span class="at">--write-lock</span> <span class="dt">\</span></span>
+<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a>  <span class="at">--background</span></span></code></pre></div>
 <p>The result includes one durable run ID. All workflow inspection and
 recovery commands use that ID, so they do not need users to coordinate
 query, extraction, and morph identifiers manually:</p>
@@ -263,9 +310,10 @@ watching without cancelling the worker. A normal
 <code>shift cancel</code> stops at the next safe workflow boundary. Use
 <code>shift cancel --force</code> only when the worker does not respond
 to that request.</p>
-<p>You can generate and validate workflow JSON from the CLI:</p>
-<div class="sourceCode" id="cb10"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a><span class="ex">epwshiftr</span> shift config example <span class="at">--output</span> shift-workflow.json</span>
-<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a><span class="ex">epwshiftr</span> shift config validate <span class="at">--config</span> shift-workflow.json</span></code></pre></div>
+<p>You can generate and validate portable Draft 2020-12
+<code>Spec</code> JSON from the CLI:</p>
+<div class="sourceCode" id="cb10"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a><span class="ex">epwshiftr</span> shift config example <span class="at">--output</span> spec.json</span>
+<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a><span class="ex">epwshiftr</span> shift config validate <span class="at">--config</span> spec.json <span class="at">--baseline-dir</span> baselines</span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="discover-methods-and-configure-batches">Discover Methods and Configure Batches<a class="anchor" aria-label="anchor" href="#discover-methods-and-configure-batches"></a>
@@ -285,29 +333,38 @@ shell preserves them; repeat <code>--option</code> for different
 settings. Field roles distinguish transformed, derived, physically
 closed, and inherited EPW fields. Experimental status is a method
 support boundary, and does not by itself establish field validation.</p>
-<p>Generate a method/model batch and its required ERA5 calibration
-input:</p>
+<p>Generate a method/model batch <code>Spec</code> and its required ERA5
+calibration block:</p>
 <div class="sourceCode" id="cb12"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a><span class="ex">epwshiftr</span> shift config example <span class="at">--methods</span> original_morphing,qdm <span class="dt">\</span></span>
-<span id="cb12-2"><a href="#cb12-2" tabindex="-1"></a>  <span class="at">--model</span> 3 <span class="at">--output</span> batch.json</span>
-<span id="cb12-3"><a href="#cb12-3" tabindex="-1"></a><span class="ex">epwshiftr</span> shift config validate <span class="at">--config</span> batch.json</span>
-<span id="cb12-4"><a href="#cb12-4" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift config validate <span class="dt">\</span></span>
-<span id="cb12-5"><a href="#cb12-5" tabindex="-1"></a>  <span class="at">--config</span> batch.json <span class="at">--network</span></span>
-<span id="cb12-6"><a href="#cb12-6" tabindex="-1"></a><span class="ex">epwshiftr</span> doctor <span class="at">--config</span> batch.json</span>
-<span id="cb12-7"><a href="#cb12-7" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift run <span class="at">--config</span> batch.json <span class="at">--dry-run</span></span>
-<span id="cb12-8"><a href="#cb12-8" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift run <span class="at">--config</span> batch.json <span class="at">--background</span></span></code></pre></div>
-<p>Edit the generated baseline EPW path, periods, output directory, and
-calibration years for your study. <code>climate.model</code> accepts a
-positive count, explicit model names, or <code>null</code> for all
-compatible models (<code>--model all</code> in the example command).
-<code>climate.frequency: null</code> lets each method select its source
-resolution. The <code>calibration</code> object accepts
+<span id="cb12-2"><a href="#cb12-2" tabindex="-1"></a>  <span class="at">--model</span> 3 <span class="at">--output</span> batch-spec.json</span>
+<span id="cb12-3"><a href="#cb12-3" tabindex="-1"></a><span class="ex">epwshiftr</span> shift config validate <span class="at">--config</span> batch-spec.json <span class="dt">\</span></span>
+<span id="cb12-4"><a href="#cb12-4" tabindex="-1"></a>  <span class="at">--baseline-dir</span> baselines</span>
+<span id="cb12-5"><a href="#cb12-5" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift config validate <span class="dt">\</span></span>
+<span id="cb12-6"><a href="#cb12-6" tabindex="-1"></a>  <span class="at">--config</span> batch-spec.json <span class="at">--baseline-dir</span> baselines <span class="at">--network</span></span>
+<span id="cb12-7"><a href="#cb12-7" tabindex="-1"></a><span class="ex">epwshiftr</span> doctor <span class="at">--config</span> batch-spec.json</span>
+<span id="cb12-8"><a href="#cb12-8" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift run <span class="dt">\</span></span>
+<span id="cb12-9"><a href="#cb12-9" tabindex="-1"></a>  <span class="at">--config</span> batch-spec.json <span class="at">--dir</span> outputs/future-epw <span class="dt">\</span></span>
+<span id="cb12-10"><a href="#cb12-10" tabindex="-1"></a>  <span class="at">--baseline-dir</span> baselines <span class="at">--dry-run</span></span>
+<span id="cb12-11"><a href="#cb12-11" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift run <span class="dt">\</span></span>
+<span id="cb12-12"><a href="#cb12-12" tabindex="-1"></a>  <span class="at">--config</span> batch-spec.json <span class="at">--dir</span> outputs/future-epw <span class="dt">\</span></span>
+<span id="cb12-13"><a href="#cb12-13" tabindex="-1"></a>  <span class="at">--baseline-dir</span> baselines <span class="at">--write-lock</span> <span class="at">--background</span></span></code></pre></div>
+<p>Edit the generated <code>sites</code> (<code>epw_hint</code>),
+<code>periods</code>, and <code>calibration.years</code> for your study;
+pass the delivery directory at runtime via <code>--dir</code>.
+<code>sources.cmip6.model</code> accepts a positive integer count, an
+array of explicit model names, or <code>null</code> for all compatible
+models (<code>--model all</code> in the example command).
+<code>sources.cmip6.frequency: null</code> lets each transform select
+its native source resolution. The <code>calibration</code> object
+supports <code>mode: "reanalysis"</code> (accepting
 <code>dataset</code>, <code>years</code>, <code>product</code>,
 <code>variables</code>, <code>frequency</code>, <code>access</code>, and
-non-secret request <code>options</code>. ERA5 credentials stay in the
-existing CDS configuration or environment, outside workflow JSON.
-<code>observed_reference</code> remains supported as an alternative to
-<code>calibration</code>; do not supply both. ERA6 specifications
-currently report an explicit unavailable provider error.</p>
+non-secret request <code>options</code>) or <code>mode: "plan"</code>
+(referencing a pre-extracted <code>plan_id</code> and
+<code>periods</code> in the store). ERA5 credentials stay in the
+existing CDS configuration or environment, outside workflow JSON. ERA6
+specifications currently report an explicit unavailable provider
+error.</p>
 <p>Local validation checks schema, options, local EPW readability, and
 reference roles. It does not establish remote coverage.
 <code>--network</code> checks common model coverage and reanalysis
@@ -319,13 +376,74 @@ destination. Network checks and discovery show the current method, node,
 and variables. Use <code>--no-progress</code> to retain the final report
 without live updates; global <code>--quiet</code>, <code>--json</code>,
 and <code>--jsonl</code> also suppress human progress output.</p>
-<p>Method keys with several possible configurations need explicit
-objects. For example, replace <code>methods</code> with this
-<code>transform</code> array to select both daily reconstructions:</p>
-<div class="sourceCode" id="cb13"><pre class="sourceCode json"><code class="sourceCode json"><span id="cb13-1"><a href="#cb13-1" tabindex="-1"></a><span class="st">"transform"</span><span class="er">:</span> <span class="ot">[</span></span>
-<span id="cb13-2"><a href="#cb13-2" tabindex="-1"></a>  <span class="fu">{</span><span class="dt">"scale"</span><span class="fu">:</span> <span class="st">"daily"</span><span class="fu">,</span> <span class="dt">"method"</span><span class="fu">:</span> <span class="st">"epwshiftr"</span><span class="fu">,</span> <span class="dt">"reconstruction"</span><span class="fu">:</span> <span class="st">"power"</span><span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb13-3"><a href="#cb13-3" tabindex="-1"></a>  <span class="fu">{</span><span class="dt">"scale"</span><span class="fu">:</span> <span class="st">"daily"</span><span class="fu">,</span> <span class="dt">"method"</span><span class="fu">:</span> <span class="st">"epwshiftr"</span><span class="fu">,</span> <span class="dt">"reconstruction"</span><span class="fu">:</span> <span class="st">"btws"</span><span class="fu">}</span></span>
-<span id="cb13-4"><a href="#cb13-4" tabindex="-1"></a><span class="ot">]</span></span></code></pre></div>
+<p>Method keys with several possible reconstructions can be listed
+explicitly in the <code>transforms</code> array. The <code>Spec</code>
+below runs both daily <code>epwshiftr</code> reconstructions alongside
+daily <code>qdm</code> with ERA5 calibration across three common CMIP6
+models:</p>
+<div class="sourceCode" id="cb13"><pre class="sourceCode json"><code class="sourceCode json"><span id="cb13-1"><a href="#cb13-1" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb13-2"><a href="#cb13-2" tabindex="-1"></a>  <span class="dt">"$schema"</span><span class="fu">:</span> <span class="st">"https://ideas-lab-nus.github.io/epwshiftr/schemas/spec-1.0.0.json"</span><span class="fu">,</span></span>
+<span id="cb13-3"><a href="#cb13-3" tabindex="-1"></a>  <span class="dt">"schema_version"</span><span class="fu">:</span> <span class="st">"1.0.0"</span><span class="fu">,</span></span>
+<span id="cb13-4"><a href="#cb13-4" tabindex="-1"></a>  <span class="dt">"pipeline"</span><span class="fu">:</span> <span class="st">"future_epw"</span><span class="fu">,</span></span>
+<span id="cb13-5"><a href="#cb13-5" tabindex="-1"></a>  <span class="dt">"sites"</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb13-6"><a href="#cb13-6" tabindex="-1"></a>    <span class="fu">{</span></span>
+<span id="cb13-7"><a href="#cb13-7" tabindex="-1"></a>      <span class="dt">"id"</span><span class="fu">:</span> <span class="st">"Singapore"</span><span class="fu">,</span></span>
+<span id="cb13-8"><a href="#cb13-8" tabindex="-1"></a>      <span class="dt">"epw_hint"</span><span class="fu">:</span> <span class="st">"SGP_Singapore.486980_IWEC.epw"</span></span>
+<span id="cb13-9"><a href="#cb13-9" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb13-10"><a href="#cb13-10" tabindex="-1"></a>  <span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb13-11"><a href="#cb13-11" tabindex="-1"></a>  <span class="dt">"sources"</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb13-12"><a href="#cb13-12" tabindex="-1"></a>    <span class="dt">"cmip6"</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb13-13"><a href="#cb13-13" tabindex="-1"></a>      <span class="dt">"provider"</span><span class="fu">:</span> <span class="st">"cmip6"</span><span class="fu">,</span></span>
+<span id="cb13-14"><a href="#cb13-14" tabindex="-1"></a>      <span class="dt">"model"</span><span class="fu">:</span> <span class="dv">3</span><span class="fu">,</span></span>
+<span id="cb13-15"><a href="#cb13-15" tabindex="-1"></a>      <span class="dt">"scenarios"</span><span class="fu">:</span> <span class="ot">[</span><span class="st">"ssp126"</span><span class="ot">,</span> <span class="st">"ssp585"</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb13-16"><a href="#cb13-16" tabindex="-1"></a>      <span class="dt">"member"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb13-17"><a href="#cb13-17" tabindex="-1"></a>      <span class="dt">"grid"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb13-18"><a href="#cb13-18" tabindex="-1"></a>      <span class="dt">"frequency"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb13-19"><a href="#cb13-19" tabindex="-1"></a>      <span class="dt">"table"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb13-20"><a href="#cb13-20" tabindex="-1"></a>      <span class="dt">"common"</span><span class="fu">:</span> <span class="kw">true</span></span>
+<span id="cb13-21"><a href="#cb13-21" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb13-22"><a href="#cb13-22" tabindex="-1"></a>  <span class="fu">},</span></span>
+<span id="cb13-23"><a href="#cb13-23" tabindex="-1"></a>  <span class="dt">"periods"</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb13-24"><a href="#cb13-24" tabindex="-1"></a>    <span class="dt">"2060s"</span><span class="fu">:</span> <span class="st">"2055:2065"</span></span>
+<span id="cb13-25"><a href="#cb13-25" tabindex="-1"></a>  <span class="fu">},</span></span>
+<span id="cb13-26"><a href="#cb13-26" tabindex="-1"></a>  <span class="dt">"transforms"</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb13-27"><a href="#cb13-27" tabindex="-1"></a>    <span class="fu">{</span></span>
+<span id="cb13-28"><a href="#cb13-28" tabindex="-1"></a>      <span class="dt">"scale"</span><span class="fu">:</span> <span class="st">"daily"</span><span class="fu">,</span></span>
+<span id="cb13-29"><a href="#cb13-29" tabindex="-1"></a>      <span class="dt">"method"</span><span class="fu">:</span> <span class="st">"epwshiftr"</span><span class="fu">,</span></span>
+<span id="cb13-30"><a href="#cb13-30" tabindex="-1"></a>      <span class="dt">"reconstruction"</span><span class="fu">:</span> <span class="st">"power"</span></span>
+<span id="cb13-31"><a href="#cb13-31" tabindex="-1"></a>    <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb13-32"><a href="#cb13-32" tabindex="-1"></a>    <span class="fu">{</span></span>
+<span id="cb13-33"><a href="#cb13-33" tabindex="-1"></a>      <span class="dt">"scale"</span><span class="fu">:</span> <span class="st">"daily"</span><span class="fu">,</span></span>
+<span id="cb13-34"><a href="#cb13-34" tabindex="-1"></a>      <span class="dt">"method"</span><span class="fu">:</span> <span class="st">"epwshiftr"</span><span class="fu">,</span></span>
+<span id="cb13-35"><a href="#cb13-35" tabindex="-1"></a>      <span class="dt">"reconstruction"</span><span class="fu">:</span> <span class="st">"btws"</span></span>
+<span id="cb13-36"><a href="#cb13-36" tabindex="-1"></a>    <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb13-37"><a href="#cb13-37" tabindex="-1"></a>    <span class="fu">{</span></span>
+<span id="cb13-38"><a href="#cb13-38" tabindex="-1"></a>      <span class="dt">"scale"</span><span class="fu">:</span> <span class="st">"daily"</span><span class="fu">,</span></span>
+<span id="cb13-39"><a href="#cb13-39" tabindex="-1"></a>      <span class="dt">"method"</span><span class="fu">:</span> <span class="st">"qdm"</span></span>
+<span id="cb13-40"><a href="#cb13-40" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb13-41"><a href="#cb13-41" tabindex="-1"></a>  <span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb13-42"><a href="#cb13-42" tabindex="-1"></a>  <span class="dt">"reference"</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb13-43"><a href="#cb13-43" tabindex="-1"></a>    <span class="dt">"mode"</span><span class="fu">:</span> <span class="st">"historical"</span><span class="fu">,</span></span>
+<span id="cb13-44"><a href="#cb13-44" tabindex="-1"></a>    <span class="dt">"periods"</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb13-45"><a href="#cb13-45" tabindex="-1"></a>      <span class="dt">"reference"</span><span class="fu">:</span> <span class="st">"1995:2014"</span></span>
+<span id="cb13-46"><a href="#cb13-46" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb13-47"><a href="#cb13-47" tabindex="-1"></a>  <span class="fu">},</span></span>
+<span id="cb13-48"><a href="#cb13-48" tabindex="-1"></a>  <span class="dt">"calibration"</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb13-49"><a href="#cb13-49" tabindex="-1"></a>    <span class="dt">"mode"</span><span class="fu">:</span> <span class="st">"reanalysis"</span><span class="fu">,</span></span>
+<span id="cb13-50"><a href="#cb13-50" tabindex="-1"></a>    <span class="dt">"dataset"</span><span class="fu">:</span> <span class="st">"era5"</span><span class="fu">,</span></span>
+<span id="cb13-51"><a href="#cb13-51" tabindex="-1"></a>    <span class="dt">"years"</span><span class="fu">:</span> <span class="st">"1995:2014"</span><span class="fu">,</span></span>
+<span id="cb13-52"><a href="#cb13-52" tabindex="-1"></a>    <span class="dt">"product"</span><span class="fu">:</span> <span class="st">"single_levels"</span><span class="fu">,</span></span>
+<span id="cb13-53"><a href="#cb13-53" tabindex="-1"></a>    <span class="dt">"access"</span><span class="fu">:</span> <span class="st">"auto"</span></span>
+<span id="cb13-54"><a href="#cb13-54" tabindex="-1"></a>  <span class="fu">},</span></span>
+<span id="cb13-55"><a href="#cb13-55" tabindex="-1"></a>  <span class="dt">"aggregate"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb13-56"><a href="#cb13-56" tabindex="-1"></a>  <span class="dt">"control"</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb13-57"><a href="#cb13-57" tabindex="-1"></a>    <span class="dt">"strict"</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">,</span></span>
+<span id="cb13-58"><a href="#cb13-58" tabindex="-1"></a>    <span class="dt">"allow_partial"</span><span class="fu">:</span> <span class="kw">false</span><span class="fu">,</span></span>
+<span id="cb13-59"><a href="#cb13-59" tabindex="-1"></a>    <span class="dt">"extraction_method"</span><span class="fu">:</span> <span class="st">"nearest"</span><span class="fu">,</span></span>
+<span id="cb13-60"><a href="#cb13-60" tabindex="-1"></a>    <span class="dt">"output_layout"</span><span class="fu">:</span> <span class="st">"nested"</span><span class="fu">,</span></span>
+<span id="cb13-61"><a href="#cb13-61" tabindex="-1"></a>    <span class="dt">"download"</span><span class="fu">:</span> <span class="st">"auto"</span></span>
+<span id="cb13-62"><a href="#cb13-62" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb13-63"><a href="#cb13-63" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p>A batch returns a durable <code>batch_id</code>. Use exactly one of
 <code>--batch</code> and <code>--run</code>:</p>
 <div class="sourceCode" id="cb14"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb14-1"><a href="#cb14-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift show <span class="at">--batch</span> <span class="op">&lt;</span>batch_id<span class="op">&gt;</span></span>
@@ -388,12 +506,66 @@ output type, years, and hourly coverage before comparing methods; the
 means do not rank methods or make unlike output periods equivalent.</p>
 <p>Repeated completed batch calls reuse their persisted receipts and
 verified artifacts. The human receipt reports reused versus
-started/resumed children and the elapsed time of the current call. Set
-<code>control.refresh: true</code> to explicitly refresh catalog
-selection. CLI execution returns status <code>1</code> for failed,
-blocked, partial, or cancelled results, and status <code>2</code> for
-invalid command or configuration syntax; inspection commands can still
-read those results.</p>
+started/resumed children and the elapsed time of the current call. Pass
+<code>--refresh</code> to <code>shift run</code> to explicitly refresh
+catalog selection. CLI execution returns status <code>1</code> for
+failed, blocked, partial, or cancelled results, and status
+<code>2</code> for invalid command or specification syntax; inspection
+commands can still read those results.</p>
+</div>
+<div class="section level2">
+<h2 id="export-specs-locks-verify-and-replay">Export Specs, Locks, Verify, and Replay<a class="anchor" aria-label="anchor" href="#export-specs-locks-verify-and-replay"></a>
+</h2>
+<p>Every executed workflow can be exported as a portable Draft 2020-12
+<code>Spec</code> and immutable provenance <code>Lock</code>, verified
+offline without opening a store, and replayed across machines in
+<code>strict</code>, <code>upgrade</code>, or <code>verify</code> mode.
+See <a href="reproducible-workflows.html">Reproducible Workflows (Spec,
+Lock &amp; Replay)</a> for the full lifecycle, drift-tolerance defaults,
+and chained provenance locks.</p>
+<p>Export <code>spec.json</code> and <code>lock.json</code> on demand
+from a persisted run, batch, or output directory (supply exactly one of
+<code>--run</code>, <code>--batch</code>, or <code>--dir</code>):</p>
+<div class="sourceCode" id="cb16"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb16-1"><a href="#cb16-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift spec <span class="dt">\</span></span>
+<span id="cb16-2"><a href="#cb16-2" tabindex="-1"></a>  <span class="at">--batch</span> <span class="op">&lt;</span>batch_id<span class="op">&gt;</span> --output spec.json</span>
+<span id="cb16-3"><a href="#cb16-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift lock <span class="dt">\</span></span>
+<span id="cb16-4"><a href="#cb16-4" tabindex="-1"></a>  <span class="at">--batch</span> <span class="op">&lt;</span>batch_id<span class="op">&gt;</span> --output lock.json <span class="at">--spec-output</span> spec.json</span></code></pre></div>
+<p>Verify delivered output files offline against <code>lock.json</code>
+without creating or opening a local store (add repeatable
+<code>--file PID=PATH</code> if files were moved, or
+<code>--no-readback</code> to skip EPW parsing):</p>
+<div class="sourceCode" id="cb17"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb17-1"><a href="#cb17-1" tabindex="-1"></a><span class="ex">epwshiftr</span> shift verify <span class="dt">\</span></span>
+<span id="cb17-2"><a href="#cb17-2" tabindex="-1"></a>  <span class="at">--lock</span> outputs/future-epw/lock.json <span class="dt">\</span></span>
+<span id="cb17-3"><a href="#cb17-3" tabindex="-1"></a>  <span class="at">--dir</span> outputs/future-epw <span class="dt">\</span></span>
+<span id="cb17-4"><a href="#cb17-4" tabindex="-1"></a>  <span class="at">--strict</span></span></code></pre></div>
+<p>Replay a workflow from <code>spec.json</code> and
+<code>lock.json</code> in <code>strict</code> mode (pinned identities
+and fail-fast checks on mismatched baselines or retracted climate files)
+or <code>upgrade</code> mode (re-executing with updated
+inputs/environment, 3-tier drift classification, and a chained
+<code>parent_lock_sha256</code> lock):</p>
+<div class="sourceCode" id="cb18"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb18-1"><a href="#cb18-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift replay <span class="dt">\</span></span>
+<span id="cb18-2"><a href="#cb18-2" tabindex="-1"></a>  <span class="at">--spec</span> spec.json <span class="dt">\</span></span>
+<span id="cb18-3"><a href="#cb18-3" tabindex="-1"></a>  <span class="at">--lock</span> outputs/future-epw/lock.json <span class="dt">\</span></span>
+<span id="cb18-4"><a href="#cb18-4" tabindex="-1"></a>  <span class="at">--mode</span> strict <span class="dt">\</span></span>
+<span id="cb18-5"><a href="#cb18-5" tabindex="-1"></a>  <span class="at">--dir</span> outputs/repro <span class="dt">\</span></span>
+<span id="cb18-6"><a href="#cb18-6" tabindex="-1"></a>  <span class="at">--baseline-dir</span> baselines</span>
+<span id="cb18-7"><a href="#cb18-7" tabindex="-1"></a></span>
+<span id="cb18-8"><a href="#cb18-8" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift replay <span class="dt">\</span></span>
+<span id="cb18-9"><a href="#cb18-9" tabindex="-1"></a>  <span class="at">--spec</span> spec.json <span class="dt">\</span></span>
+<span id="cb18-10"><a href="#cb18-10" tabindex="-1"></a>  <span class="at">--lock</span> outputs/future-epw/lock.json <span class="dt">\</span></span>
+<span id="cb18-11"><a href="#cb18-11" tabindex="-1"></a>  <span class="at">--mode</span> upgrade <span class="dt">\</span></span>
+<span id="cb18-12"><a href="#cb18-12" tabindex="-1"></a>  <span class="at">--dir</span> outputs/upgraded <span class="dt">\</span></span>
+<span id="cb18-13"><a href="#cb18-13" tabindex="-1"></a>  <span class="at">--baseline-dir</span> baselines-v2 <span class="dt">\</span></span>
+<span id="cb18-14"><a href="#cb18-14" tabindex="-1"></a>  <span class="at">--tolerance</span> dry_bulb_temperature=0.5 <span class="dt">\</span></span>
+<span id="cb18-15"><a href="#cb18-15" tabindex="-1"></a>  <span class="at">--lock-output</span> outputs/upgraded/lock.json <span class="dt">\</span></span>
+<span id="cb18-16"><a href="#cb18-16" tabindex="-1"></a>  <span class="at">--json</span></span></code></pre></div>
+<p><code>shift verify</code> and <code>shift replay</code> return status
+<code>0</code> when all outputs are valid or within tolerance
+(<code>bit_exact</code> / <code>numerically_equivalent</code>),
+<code>1</code> when any output fails verification, drifts materially, or
+fails strict pinning checks, and <code>2</code> on invalid CLI arguments
+or spec errors.</p>
 </div>
 <div class="section level2">
 <h2 id="run-extraction-and-morphing-in-stages">Run Extraction and Morphing in Stages<a class="anchor" aria-label="anchor" href="#run-extraction-and-morphing-in-stages"></a>
@@ -401,59 +573,59 @@ read those results.</p>
 <p>Use <code>extract</code> commands when a query already exists in the
 store and you want to plan, run, and inspect the climate extraction
 stage directly.</p>
-<div class="sourceCode" id="cb16"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb16-1"><a href="#cb16-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store extract plan <span class="dt">\</span></span>
-<span id="cb16-2"><a href="#cb16-2" tabindex="-1"></a>  <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span> <span class="dt">\</span></span>
-<span id="cb16-3"><a href="#cb16-3" tabindex="-1"></a>  <span class="at">--site-id</span> SIN <span class="dt">\</span></span>
-<span id="cb16-4"><a href="#cb16-4" tabindex="-1"></a>  <span class="at">--lon</span> 103.98 <span class="dt">\</span></span>
-<span id="cb16-5"><a href="#cb16-5" tabindex="-1"></a>  <span class="at">--lat</span> 1.37 <span class="dt">\</span></span>
-<span id="cb16-6"><a href="#cb16-6" tabindex="-1"></a>  <span class="at">--time</span> 2055-01-01T00:00:00Z,2064-12-31T23:59:59Z <span class="dt">\</span></span>
-<span id="cb16-7"><a href="#cb16-7" tabindex="-1"></a>  <span class="at">--variable</span> tas,hurs,psl,rsds,rlds,sfcWind,clt <span class="dt">\</span></span>
-<span id="cb16-8"><a href="#cb16-8" tabindex="-1"></a>  <span class="at">--nearest</span> 1</span>
-<span id="cb16-9"><a href="#cb16-9" tabindex="-1"></a></span>
-<span id="cb16-10"><a href="#cb16-10" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store extract run <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span> --fallback auto</span>
-<span id="cb16-11"><a href="#cb16-11" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store extract retry <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span></span>
-<span id="cb16-12"><a href="#cb16-12" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store extract retry <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span> --run</span>
-<span id="cb16-13"><a href="#cb16-13" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store extract coverage <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span></span>
-<span id="cb16-14"><a href="#cb16-14" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store extract artifacts <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span></span></code></pre></div>
+<div class="sourceCode" id="cb19"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb19-1"><a href="#cb19-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store extract plan <span class="dt">\</span></span>
+<span id="cb19-2"><a href="#cb19-2" tabindex="-1"></a>  <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span> <span class="dt">\</span></span>
+<span id="cb19-3"><a href="#cb19-3" tabindex="-1"></a>  <span class="at">--site-id</span> SIN <span class="dt">\</span></span>
+<span id="cb19-4"><a href="#cb19-4" tabindex="-1"></a>  <span class="at">--lon</span> 103.98 <span class="dt">\</span></span>
+<span id="cb19-5"><a href="#cb19-5" tabindex="-1"></a>  <span class="at">--lat</span> 1.37 <span class="dt">\</span></span>
+<span id="cb19-6"><a href="#cb19-6" tabindex="-1"></a>  <span class="at">--time</span> 2055-01-01T00:00:00Z,2064-12-31T23:59:59Z <span class="dt">\</span></span>
+<span id="cb19-7"><a href="#cb19-7" tabindex="-1"></a>  <span class="at">--variable</span> tas,hurs,psl,rsds,rlds,sfcWind,clt <span class="dt">\</span></span>
+<span id="cb19-8"><a href="#cb19-8" tabindex="-1"></a>  <span class="at">--nearest</span> 1</span>
+<span id="cb19-9"><a href="#cb19-9" tabindex="-1"></a></span>
+<span id="cb19-10"><a href="#cb19-10" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store extract run <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span> --fallback auto</span>
+<span id="cb19-11"><a href="#cb19-11" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store extract retry <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span></span>
+<span id="cb19-12"><a href="#cb19-12" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store extract retry <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span> --run</span>
+<span id="cb19-13"><a href="#cb19-13" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store extract coverage <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span></span>
+<span id="cb19-14"><a href="#cb19-14" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store extract artifacts <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span></span></code></pre></div>
 <p>Use <code>morph</code> commands to inspect available transforms, run
 a transform from extracted <code>plan_id</code> values, and write EPW
 outputs later from the stored <code>morph_id</code>.</p>
-<div class="sourceCode" id="cb17"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb17-1"><a href="#cb17-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph transforms</span>
-<span id="cb17-2"><a href="#cb17-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph variables <span class="dt">\</span></span>
-<span id="cb17-3"><a href="#cb17-3" tabindex="-1"></a>  <span class="at">--scale</span> monthly <span class="dt">\</span></span>
-<span id="cb17-4"><a href="#cb17-4" tabindex="-1"></a>  <span class="at">--method</span> original_morphing</span>
-<span id="cb17-5"><a href="#cb17-5" tabindex="-1"></a></span>
-<span id="cb17-6"><a href="#cb17-6" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph run <span class="dt">\</span></span>
-<span id="cb17-7"><a href="#cb17-7" tabindex="-1"></a>  <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span> <span class="dt">\</span></span>
-<span id="cb17-8"><a href="#cb17-8" tabindex="-1"></a>  <span class="at">--epw</span> baseline/SIN.epw <span class="dt">\</span></span>
-<span id="cb17-9"><a href="#cb17-9" tabindex="-1"></a>  <span class="at">--period</span> 2060s=2055:2064 <span class="dt">\</span></span>
-<span id="cb17-10"><a href="#cb17-10" tabindex="-1"></a>  <span class="at">--scale</span> monthly <span class="dt">\</span></span>
-<span id="cb17-11"><a href="#cb17-11" tabindex="-1"></a>  <span class="at">--method</span> original_morphing <span class="dt">\</span></span>
-<span id="cb17-12"><a href="#cb17-12" tabindex="-1"></a>  <span class="at">--reference</span> historical <span class="dt">\</span></span>
-<span id="cb17-13"><a href="#cb17-13" tabindex="-1"></a>  <span class="at">--reference-period</span> reference=1995 <span class="dt">\</span></span>
-<span id="cb17-14"><a href="#cb17-14" tabindex="-1"></a>  <span class="at">--strict</span> true</span>
-<span id="cb17-15"><a href="#cb17-15" tabindex="-1"></a></span>
-<span id="cb17-16"><a href="#cb17-16" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph epw <span class="at">--morph</span> <span class="op">&lt;</span>morph_id<span class="op">&gt;</span> --dir outputs/future-epw</span>
-<span id="cb17-17"><a href="#cb17-17" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph retry <span class="at">--morph</span> <span class="op">&lt;</span>morph_id<span class="op">&gt;</span></span>
-<span id="cb17-18"><a href="#cb17-18" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph retry <span class="at">--morph</span> <span class="op">&lt;</span>morph_id<span class="op">&gt;</span> --run</span>
-<span id="cb17-19"><a href="#cb17-19" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph status <span class="at">--morph</span> <span class="op">&lt;</span>morph_id<span class="op">&gt;</span></span>
-<span id="cb17-20"><a href="#cb17-20" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph outputs <span class="at">--morph</span> <span class="op">&lt;</span>morph_id<span class="op">&gt;</span></span></code></pre></div>
+<div class="sourceCode" id="cb20"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb20-1"><a href="#cb20-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph transforms</span>
+<span id="cb20-2"><a href="#cb20-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph variables <span class="dt">\</span></span>
+<span id="cb20-3"><a href="#cb20-3" tabindex="-1"></a>  <span class="at">--scale</span> monthly <span class="dt">\</span></span>
+<span id="cb20-4"><a href="#cb20-4" tabindex="-1"></a>  <span class="at">--method</span> original_morphing</span>
+<span id="cb20-5"><a href="#cb20-5" tabindex="-1"></a></span>
+<span id="cb20-6"><a href="#cb20-6" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph run <span class="dt">\</span></span>
+<span id="cb20-7"><a href="#cb20-7" tabindex="-1"></a>  <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span> <span class="dt">\</span></span>
+<span id="cb20-8"><a href="#cb20-8" tabindex="-1"></a>  <span class="at">--epw</span> baseline/SIN.epw <span class="dt">\</span></span>
+<span id="cb20-9"><a href="#cb20-9" tabindex="-1"></a>  <span class="at">--period</span> 2060s=2055:2064 <span class="dt">\</span></span>
+<span id="cb20-10"><a href="#cb20-10" tabindex="-1"></a>  <span class="at">--scale</span> monthly <span class="dt">\</span></span>
+<span id="cb20-11"><a href="#cb20-11" tabindex="-1"></a>  <span class="at">--method</span> original_morphing <span class="dt">\</span></span>
+<span id="cb20-12"><a href="#cb20-12" tabindex="-1"></a>  <span class="at">--reference</span> historical <span class="dt">\</span></span>
+<span id="cb20-13"><a href="#cb20-13" tabindex="-1"></a>  <span class="at">--reference-period</span> reference=1995 <span class="dt">\</span></span>
+<span id="cb20-14"><a href="#cb20-14" tabindex="-1"></a>  <span class="at">--strict</span> true</span>
+<span id="cb20-15"><a href="#cb20-15" tabindex="-1"></a></span>
+<span id="cb20-16"><a href="#cb20-16" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph epw <span class="at">--morph</span> <span class="op">&lt;</span>morph_id<span class="op">&gt;</span> --dir outputs/future-epw</span>
+<span id="cb20-17"><a href="#cb20-17" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph retry <span class="at">--morph</span> <span class="op">&lt;</span>morph_id<span class="op">&gt;</span></span>
+<span id="cb20-18"><a href="#cb20-18" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph retry <span class="at">--morph</span> <span class="op">&lt;</span>morph_id<span class="op">&gt;</span> --run</span>
+<span id="cb20-19"><a href="#cb20-19" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph status <span class="at">--morph</span> <span class="op">&lt;</span>morph_id<span class="op">&gt;</span></span>
+<span id="cb20-20"><a href="#cb20-20" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph outputs <span class="at">--morph</span> <span class="op">&lt;</span>morph_id<span class="op">&gt;</span></span></code></pre></div>
 <p>Repeat <code>--option KEY=VALUE</code> for each scientific setting
 supported by the selected transform. Use <code>--reconstruction</code>
 only when <code>morph transforms</code> lists more than one
 reconstruction for that scale and method.</p>
 <p>Variable-specific settings use <code>VARIABLE.SETTING=VALUE</code>;
 JSON arrays preserve vector settings:</p>
-<div class="sourceCode" id="cb18"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb18-1"><a href="#cb18-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph run <span class="dt">\</span></span>
-<span id="cb18-2"><a href="#cb18-2" tabindex="-1"></a>  <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span> <span class="dt">\</span></span>
-<span id="cb18-3"><a href="#cb18-3" tabindex="-1"></a>  <span class="at">--reference-plan</span> <span class="op">&lt;</span>historical_plan_id<span class="op">&gt;</span> <span class="dt">\</span></span>
-<span id="cb18-4"><a href="#cb18-4" tabindex="-1"></a>  <span class="at">--observed-plan</span> <span class="op">&lt;</span>observed_plan_id<span class="op">&gt;</span> <span class="dt">\</span></span>
-<span id="cb18-5"><a href="#cb18-5" tabindex="-1"></a>  <span class="at">--epw</span> baseline/SIN.epw <span class="dt">\</span></span>
-<span id="cb18-6"><a href="#cb18-6" tabindex="-1"></a>  <span class="at">--period</span> 2080=2080 <span class="dt">\</span></span>
-<span id="cb18-7"><a href="#cb18-7" tabindex="-1"></a>  <span class="at">--scale</span> hourly <span class="dt">\</span></span>
-<span id="cb18-8"><a href="#cb18-8" tabindex="-1"></a>  <span class="at">--method</span> kernel_qdm <span class="dt">\</span></span>
-<span id="cb18-9"><a href="#cb18-9" tabindex="-1"></a>  <span class="at">--option</span> tas.grid_points=128 <span class="dt">\</span></span>
-<span id="cb18-10"><a href="#cb18-10" tabindex="-1"></a>  <span class="at">--option</span> <span class="st">'tas.bounds=[-40,60]'</span></span></code></pre></div>
+<div class="sourceCode" id="cb21"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb21-1"><a href="#cb21-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store morph run <span class="dt">\</span></span>
+<span id="cb21-2"><a href="#cb21-2" tabindex="-1"></a>  <span class="at">--plan</span> <span class="op">&lt;</span>plan_id<span class="op">&gt;</span> <span class="dt">\</span></span>
+<span id="cb21-3"><a href="#cb21-3" tabindex="-1"></a>  <span class="at">--reference-plan</span> <span class="op">&lt;</span>historical_plan_id<span class="op">&gt;</span> <span class="dt">\</span></span>
+<span id="cb21-4"><a href="#cb21-4" tabindex="-1"></a>  <span class="at">--observed-plan</span> <span class="op">&lt;</span>observed_plan_id<span class="op">&gt;</span> <span class="dt">\</span></span>
+<span id="cb21-5"><a href="#cb21-5" tabindex="-1"></a>  <span class="at">--epw</span> baseline/SIN.epw <span class="dt">\</span></span>
+<span id="cb21-6"><a href="#cb21-6" tabindex="-1"></a>  <span class="at">--period</span> 2080=2080 <span class="dt">\</span></span>
+<span id="cb21-7"><a href="#cb21-7" tabindex="-1"></a>  <span class="at">--scale</span> hourly <span class="dt">\</span></span>
+<span id="cb21-8"><a href="#cb21-8" tabindex="-1"></a>  <span class="at">--method</span> kernel_qdm <span class="dt">\</span></span>
+<span id="cb21-9"><a href="#cb21-9" tabindex="-1"></a>  <span class="at">--option</span> tas.grid_points=128 <span class="dt">\</span></span>
+<span id="cb21-10"><a href="#cb21-10" tabindex="-1"></a>  <span class="at">--option</span> <span class="st">'tas.bounds=[-40,60]'</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="search-without-saving">Search Without Saving<a class="anchor" aria-label="anchor" href="#search-without-saving"></a>
@@ -461,17 +633,17 @@ JSON arrays preserve vector settings:</p>
 <p><code>query search</code> builds an ESGF query
 (<code><a href="../reference/EsgQuery.html">esg_query()</a></code>) from <code>key=value</code> constraints. The
 command contacts ESGF unless you pass <code>--dry-run</code>.</p>
-<div class="sourceCode" id="cb19"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb19-1"><a href="#cb19-1" tabindex="-1"></a><span class="ex">epwshiftr</span> query search <span class="at">--dry-run</span> <span class="dt">\</span></span>
-<span id="cb19-2"><a href="#cb19-2" tabindex="-1"></a>  <span class="at">--index-node</span> https://esgf-data.dkrz.de <span class="dt">\</span></span>
-<span id="cb19-3"><a href="#cb19-3" tabindex="-1"></a>  <span class="at">--type</span> Dataset <span class="dt">\</span></span>
-<span id="cb19-4"><a href="#cb19-4" tabindex="-1"></a>  project=CMIP6 <span class="dt">\</span></span>
-<span id="cb19-5"><a href="#cb19-5" tabindex="-1"></a>  activity_id=ScenarioMIP <span class="dt">\</span></span>
-<span id="cb19-6"><a href="#cb19-6" tabindex="-1"></a>  experiment_id=ssp585 <span class="dt">\</span></span>
-<span id="cb19-7"><a href="#cb19-7" tabindex="-1"></a>  variable_id=tas,psl <span class="dt">\</span></span>
-<span id="cb19-8"><a href="#cb19-8" tabindex="-1"></a>  table_id=Amon <span class="dt">\</span></span>
-<span id="cb19-9"><a href="#cb19-9" tabindex="-1"></a>  datetime_start=2050-01-01 <span class="dt">\</span></span>
-<span id="cb19-10"><a href="#cb19-10" tabindex="-1"></a>  datetime_stop=2050-12-31 <span class="dt">\</span></span>
-<span id="cb19-11"><a href="#cb19-11" tabindex="-1"></a>  latest=true</span></code></pre></div>
+<div class="sourceCode" id="cb22"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb22-1"><a href="#cb22-1" tabindex="-1"></a><span class="ex">epwshiftr</span> query search <span class="at">--dry-run</span> <span class="dt">\</span></span>
+<span id="cb22-2"><a href="#cb22-2" tabindex="-1"></a>  <span class="at">--index-node</span> https://esgf-data.dkrz.de <span class="dt">\</span></span>
+<span id="cb22-3"><a href="#cb22-3" tabindex="-1"></a>  <span class="at">--type</span> Dataset <span class="dt">\</span></span>
+<span id="cb22-4"><a href="#cb22-4" tabindex="-1"></a>  project=CMIP6 <span class="dt">\</span></span>
+<span id="cb22-5"><a href="#cb22-5" tabindex="-1"></a>  activity_id=ScenarioMIP <span class="dt">\</span></span>
+<span id="cb22-6"><a href="#cb22-6" tabindex="-1"></a>  experiment_id=ssp585 <span class="dt">\</span></span>
+<span id="cb22-7"><a href="#cb22-7" tabindex="-1"></a>  variable_id=tas,psl <span class="dt">\</span></span>
+<span id="cb22-8"><a href="#cb22-8" tabindex="-1"></a>  table_id=Amon <span class="dt">\</span></span>
+<span id="cb22-9"><a href="#cb22-9" tabindex="-1"></a>  datetime_start=2050-01-01 <span class="dt">\</span></span>
+<span id="cb22-10"><a href="#cb22-10" tabindex="-1"></a>  datetime_stop=2050-12-31 <span class="dt">\</span></span>
+<span id="cb22-11"><a href="#cb22-11" tabindex="-1"></a>  latest=true</span></code></pre></div>
 <p>Comma-separated values become multi-value query parameters. Boolean
 strings <code>true</code> and <code>false</code> become logical query
 values.</p>
@@ -479,29 +651,29 @@ values.</p>
 <code>--columns</code> to control the human-readable table printed by
 the CLI. If a display column is an ESGF result field, include it in
 <code>--fields</code> as well.</p>
-<div class="sourceCode" id="cb20"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb20-1"><a href="#cb20-1" tabindex="-1"></a><span class="ex">epwshiftr</span> query search <span class="dt">\</span></span>
-<span id="cb20-2"><a href="#cb20-2" tabindex="-1"></a>  <span class="at">--fields</span> source_id,experiment_id,variable_id,datetime_start,datetime_stop,size <span class="dt">\</span></span>
-<span id="cb20-3"><a href="#cb20-3" tabindex="-1"></a>  <span class="at">--columns</span> variable_id,datetime_start,datetime_stop,size <span class="dt">\</span></span>
-<span id="cb20-4"><a href="#cb20-4" tabindex="-1"></a>  project=CMIP6 <span class="dt">\</span></span>
-<span id="cb20-5"><a href="#cb20-5" tabindex="-1"></a>  variable_id=tas <span class="dt">\</span></span>
-<span id="cb20-6"><a href="#cb20-6" tabindex="-1"></a>  datetime_start=2050-01-01 <span class="dt">\</span></span>
-<span id="cb20-7"><a href="#cb20-7" tabindex="-1"></a>  datetime_stop=2050-12-31</span></code></pre></div>
+<div class="sourceCode" id="cb23"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb23-1"><a href="#cb23-1" tabindex="-1"></a><span class="ex">epwshiftr</span> query search <span class="dt">\</span></span>
+<span id="cb23-2"><a href="#cb23-2" tabindex="-1"></a>  <span class="at">--fields</span> source_id,experiment_id,variable_id,datetime_start,datetime_stop,size <span class="dt">\</span></span>
+<span id="cb23-3"><a href="#cb23-3" tabindex="-1"></a>  <span class="at">--columns</span> variable_id,datetime_start,datetime_stop,size <span class="dt">\</span></span>
+<span id="cb23-4"><a href="#cb23-4" tabindex="-1"></a>  project=CMIP6 <span class="dt">\</span></span>
+<span id="cb23-5"><a href="#cb23-5" tabindex="-1"></a>  variable_id=tas <span class="dt">\</span></span>
+<span id="cb23-6"><a href="#cb23-6" tabindex="-1"></a>  datetime_start=2050-01-01 <span class="dt">\</span></span>
+<span id="cb23-7"><a href="#cb23-7" tabindex="-1"></a>  datetime_stop=2050-12-31</span></code></pre></div>
 <p>Use <code>datetime_start</code> and <code>datetime_stop</code> for
 data coverage constraints. These are mapped to the query’s
 <code>$datetime_range()</code> method, so they are not plain ESGF
 facets. For a target year, set both boundaries:</p>
-<div class="sourceCode" id="cb21"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb21-1"><a href="#cb21-1" tabindex="-1"></a><span class="ex">epwshiftr</span> query search <span class="at">--dry-run</span> <span class="dt">\</span></span>
-<span id="cb21-2"><a href="#cb21-2" tabindex="-1"></a>  project=CMIP6 <span class="dt">\</span></span>
-<span id="cb21-3"><a href="#cb21-3" tabindex="-1"></a>  variable_id=tas <span class="dt">\</span></span>
-<span id="cb21-4"><a href="#cb21-4" tabindex="-1"></a>  datetime_start=2050-01-01 <span class="dt">\</span></span>
-<span id="cb21-5"><a href="#cb21-5" tabindex="-1"></a>  datetime_stop=2050-12-31</span></code></pre></div>
+<div class="sourceCode" id="cb24"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb24-1"><a href="#cb24-1" tabindex="-1"></a><span class="ex">epwshiftr</span> query search <span class="at">--dry-run</span> <span class="dt">\</span></span>
+<span id="cb24-2"><a href="#cb24-2" tabindex="-1"></a>  project=CMIP6 <span class="dt">\</span></span>
+<span id="cb24-3"><a href="#cb24-3" tabindex="-1"></a>  variable_id=tas <span class="dt">\</span></span>
+<span id="cb24-4"><a href="#cb24-4" tabindex="-1"></a>  datetime_start=2050-01-01 <span class="dt">\</span></span>
+<span id="cb24-5"><a href="#cb24-5" tabindex="-1"></a>  datetime_stop=2050-12-31</span></code></pre></div>
 <p><code>datetime_end</code> is accepted as an alias for
 <code>datetime_stop</code>.</p>
 <p>Use <code>key!=value</code> for a negated facet constraint:</p>
-<div class="sourceCode" id="cb22"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb22-1"><a href="#cb22-1" tabindex="-1"></a><span class="ex">epwshiftr</span> query search <span class="at">--dry-run</span> <span class="dt">\</span></span>
-<span id="cb22-2"><a href="#cb22-2" tabindex="-1"></a>  project=CMIP6 <span class="dt">\</span></span>
-<span id="cb22-3"><a href="#cb22-3" tabindex="-1"></a>  source_id!=BCC-CSM2-MR <span class="dt">\</span></span>
-<span id="cb22-4"><a href="#cb22-4" tabindex="-1"></a>  variable_id=tas</span></code></pre></div>
+<div class="sourceCode" id="cb25"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb25-1"><a href="#cb25-1" tabindex="-1"></a><span class="ex">epwshiftr</span> query search <span class="at">--dry-run</span> <span class="dt">\</span></span>
+<span id="cb25-2"><a href="#cb25-2" tabindex="-1"></a>  project=CMIP6 <span class="dt">\</span></span>
+<span id="cb25-3"><a href="#cb25-3" tabindex="-1"></a>  source_id!=BCC-CSM2-MR <span class="dt">\</span></span>
+<span id="cb25-4"><a href="#cb25-4" tabindex="-1"></a>  variable_id=tas</span></code></pre></div>
 <p>A single key cannot mix positive and negated constraints in the same
 command. Use either <code>source_id=A,B</code> or
 <code>source_id!=A,B</code>, not both.</p>
@@ -512,45 +684,45 @@ command. Use either <code>source_id=A,B</code> or
 <p>Use <code>query add</code> when a search should become part of a
 persistent store. This saves the query definition in the store; it does
 not download files.</p>
-<div class="sourceCode" id="cb23"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb23-1"><a href="#cb23-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query add <span class="dt">\</span></span>
-<span id="cb23-2"><a href="#cb23-2" tabindex="-1"></a>  <span class="at">--label</span> singapore-ssp585-amon <span class="dt">\</span></span>
-<span id="cb23-3"><a href="#cb23-3" tabindex="-1"></a>  <span class="at">--tag</span> cmip6 <span class="dt">\</span></span>
-<span id="cb23-4"><a href="#cb23-4" tabindex="-1"></a>  <span class="at">--tag</span> future-weather <span class="dt">\</span></span>
-<span id="cb23-5"><a href="#cb23-5" tabindex="-1"></a>  <span class="at">--track</span> <span class="dt">\</span></span>
-<span id="cb23-6"><a href="#cb23-6" tabindex="-1"></a>  <span class="at">--index-node</span> https://esgf-data.dkrz.de <span class="dt">\</span></span>
-<span id="cb23-7"><a href="#cb23-7" tabindex="-1"></a>  project=CMIP6 <span class="dt">\</span></span>
-<span id="cb23-8"><a href="#cb23-8" tabindex="-1"></a>  activity_id=ScenarioMIP <span class="dt">\</span></span>
-<span id="cb23-9"><a href="#cb23-9" tabindex="-1"></a>  experiment_id=ssp585 <span class="dt">\</span></span>
-<span id="cb23-10"><a href="#cb23-10" tabindex="-1"></a>  variable_id=tas,psl <span class="dt">\</span></span>
-<span id="cb23-11"><a href="#cb23-11" tabindex="-1"></a>  table_id=Amon <span class="dt">\</span></span>
-<span id="cb23-12"><a href="#cb23-12" tabindex="-1"></a>  datetime_start=2050-01-01 <span class="dt">\</span></span>
-<span id="cb23-13"><a href="#cb23-13" tabindex="-1"></a>  datetime_stop=2050-12-31 <span class="dt">\</span></span>
-<span id="cb23-14"><a href="#cb23-14" tabindex="-1"></a>  latest=true</span></code></pre></div>
+<div class="sourceCode" id="cb26"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb26-1"><a href="#cb26-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query add <span class="dt">\</span></span>
+<span id="cb26-2"><a href="#cb26-2" tabindex="-1"></a>  <span class="at">--label</span> singapore-ssp585-amon <span class="dt">\</span></span>
+<span id="cb26-3"><a href="#cb26-3" tabindex="-1"></a>  <span class="at">--tag</span> cmip6 <span class="dt">\</span></span>
+<span id="cb26-4"><a href="#cb26-4" tabindex="-1"></a>  <span class="at">--tag</span> future-weather <span class="dt">\</span></span>
+<span id="cb26-5"><a href="#cb26-5" tabindex="-1"></a>  <span class="at">--track</span> <span class="dt">\</span></span>
+<span id="cb26-6"><a href="#cb26-6" tabindex="-1"></a>  <span class="at">--index-node</span> https://esgf-data.dkrz.de <span class="dt">\</span></span>
+<span id="cb26-7"><a href="#cb26-7" tabindex="-1"></a>  project=CMIP6 <span class="dt">\</span></span>
+<span id="cb26-8"><a href="#cb26-8" tabindex="-1"></a>  activity_id=ScenarioMIP <span class="dt">\</span></span>
+<span id="cb26-9"><a href="#cb26-9" tabindex="-1"></a>  experiment_id=ssp585 <span class="dt">\</span></span>
+<span id="cb26-10"><a href="#cb26-10" tabindex="-1"></a>  variable_id=tas,psl <span class="dt">\</span></span>
+<span id="cb26-11"><a href="#cb26-11" tabindex="-1"></a>  table_id=Amon <span class="dt">\</span></span>
+<span id="cb26-12"><a href="#cb26-12" tabindex="-1"></a>  datetime_start=2050-01-01 <span class="dt">\</span></span>
+<span id="cb26-13"><a href="#cb26-13" tabindex="-1"></a>  datetime_stop=2050-12-31 <span class="dt">\</span></span>
+<span id="cb26-14"><a href="#cb26-14" tabindex="-1"></a>  latest=true</span></code></pre></div>
 <p>Use <code>--dry-run</code> to inspect the query URL, label, tags, and
 tracked flag before writing to the store.</p>
-<div class="sourceCode" id="cb24"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb24-1"><a href="#cb24-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query add <span class="at">--dry-run</span> <span class="dt">\</span></span>
-<span id="cb24-2"><a href="#cb24-2" tabindex="-1"></a>  <span class="at">--label</span> singapore-ssp585-amon <span class="dt">\</span></span>
-<span id="cb24-3"><a href="#cb24-3" tabindex="-1"></a>  project=CMIP6 variable_id=tas table_id=Amon</span></code></pre></div>
+<div class="sourceCode" id="cb27"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb27-1"><a href="#cb27-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query add <span class="at">--dry-run</span> <span class="dt">\</span></span>
+<span id="cb27-2"><a href="#cb27-2" tabindex="-1"></a>  <span class="at">--label</span> singapore-ssp585-amon <span class="dt">\</span></span>
+<span id="cb27-3"><a href="#cb27-3" tabindex="-1"></a>  project=CMIP6 variable_id=tas table_id=Amon</span></code></pre></div>
 <p>You can also import a query JSON file saved from R:</p>
-<div class="sourceCode" id="cb25"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb25-1"><a href="#cb25-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query add <span class="dt">\</span></span>
-<span id="cb25-2"><a href="#cb25-2" tabindex="-1"></a>  <span class="at">--query-file</span> query.json <span class="dt">\</span></span>
-<span id="cb25-3"><a href="#cb25-3" tabindex="-1"></a>  <span class="at">--label</span> imported-query <span class="dt">\</span></span>
-<span id="cb25-4"><a href="#cb25-4" tabindex="-1"></a>  <span class="at">--track</span></span></code></pre></div>
+<div class="sourceCode" id="cb28"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb28-1"><a href="#cb28-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query add <span class="dt">\</span></span>
+<span id="cb28-2"><a href="#cb28-2" tabindex="-1"></a>  <span class="at">--query-file</span> query.json <span class="dt">\</span></span>
+<span id="cb28-3"><a href="#cb28-3" tabindex="-1"></a>  <span class="at">--label</span> imported-query <span class="dt">\</span></span>
+<span id="cb28-4"><a href="#cb28-4" tabindex="-1"></a>  <span class="at">--track</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="preview-and-record-query-updates">Preview and Record Query Updates<a class="anchor" aria-label="anchor" href="#preview-and-record-query-updates"></a>
 </h2>
 <p>Tracked queries support a two-step update path. First preview the
 diff without changing the store:</p>
-<div class="sourceCode" id="cb26"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb26-1"><a href="#cb26-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query preview <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
-<span id="cb26-2"><a href="#cb26-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query preview <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --detail</span></code></pre></div>
+<div class="sourceCode" id="cb29"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb29-1"><a href="#cb29-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query preview <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
+<span id="cb29-2"><a href="#cb29-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query preview <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --detail</span></code></pre></div>
 <p>Then persist the update when the diff is acceptable:</p>
-<div class="sourceCode" id="cb27"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb27-1"><a href="#cb27-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query update <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span></code></pre></div>
+<div class="sourceCode" id="cb30"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb30-1"><a href="#cb30-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query update <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span></code></pre></div>
 <p>Inspect query metadata, files, update batches, and non-current
 changes:</p>
-<div class="sourceCode" id="cb28"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb28-1"><a href="#cb28-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query show <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --files <span class="at">--updates</span> <span class="at">--changes</span></span>
-<span id="cb28-2"><a href="#cb28-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query files <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
-<span id="cb28-3"><a href="#cb28-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query changes <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --latest</span></code></pre></div>
+<div class="sourceCode" id="cb31"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb31-1"><a href="#cb31-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query show <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --files <span class="at">--updates</span> <span class="at">--changes</span></span>
+<span id="cb31-2"><a href="#cb31-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query files <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
+<span id="cb31-3"><a href="#cb31-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store query changes <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --latest</span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="plan-and-run-downloads">Plan and Run Downloads<a class="anchor" aria-label="anchor" href="#plan-and-run-downloads"></a>
@@ -558,67 +730,67 @@ changes:</p>
 <p><code>download preflight</code> refreshes query results, computes the
 update diff, expands replica candidates, and estimates the download set
 without enqueueing tasks or downloading data.</p>
-<div class="sourceCode" id="cb29"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb29-1"><a href="#cb29-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download preflight <span class="op">&lt;</span>query_id<span class="op">&gt;</span> <span class="dt">\</span></span>
-<span id="cb29-2"><a href="#cb29-2" tabindex="-1"></a>  <span class="at">--replica</span> auto <span class="dt">\</span></span>
-<span id="cb29-3"><a href="#cb29-3" tabindex="-1"></a>  <span class="at">--service</span> HTTPServer <span class="dt">\</span></span>
-<span id="cb29-4"><a href="#cb29-4" tabindex="-1"></a>  <span class="at">--strategy</span> fastest</span></code></pre></div>
+<div class="sourceCode" id="cb32"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb32-1"><a href="#cb32-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download preflight <span class="op">&lt;</span>query_id<span class="op">&gt;</span> <span class="dt">\</span></span>
+<span id="cb32-2"><a href="#cb32-2" tabindex="-1"></a>  <span class="at">--replica</span> auto <span class="dt">\</span></span>
+<span id="cb32-3"><a href="#cb32-3" tabindex="-1"></a>  <span class="at">--service</span> HTTPServer <span class="dt">\</span></span>
+<span id="cb32-4"><a href="#cb32-4" tabindex="-1"></a>  <span class="at">--strategy</span> fastest</span></code></pre></div>
 <p>For a conservative dry check, disable network checking:</p>
-<div class="sourceCode" id="cb30"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb30-1"><a href="#cb30-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download preflight <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --no-check</span></code></pre></div>
+<div class="sourceCode" id="cb33"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb33-1"><a href="#cb33-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download preflight <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --no-check</span></code></pre></div>
 <p><code>download run</code> performs the full store-aware path:
 refresh, plan, enqueue, run, and sync completed files back into the
 store catalog.</p>
-<div class="sourceCode" id="cb31"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb31-1"><a href="#cb31-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download run <span class="op">&lt;</span>query_id<span class="op">&gt;</span> <span class="dt">\</span></span>
-<span id="cb31-2"><a href="#cb31-2" tabindex="-1"></a>  <span class="at">--session-label</span> singapore-ssp585-amon <span class="dt">\</span></span>
-<span id="cb31-3"><a href="#cb31-3" tabindex="-1"></a>  <span class="at">--replica</span> auto <span class="dt">\</span></span>
-<span id="cb31-4"><a href="#cb31-4" tabindex="-1"></a>  <span class="at">--service</span> HTTPServer</span></code></pre></div>
+<div class="sourceCode" id="cb34"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb34-1"><a href="#cb34-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download run <span class="op">&lt;</span>query_id<span class="op">&gt;</span> <span class="dt">\</span></span>
+<span id="cb34-2"><a href="#cb34-2" tabindex="-1"></a>  <span class="at">--session-label</span> singapore-ssp585-amon <span class="dt">\</span></span>
+<span id="cb34-3"><a href="#cb34-3" tabindex="-1"></a>  <span class="at">--replica</span> auto <span class="dt">\</span></span>
+<span id="cb34-4"><a href="#cb34-4" tabindex="-1"></a>  <span class="at">--service</span> HTTPServer</span></code></pre></div>
 <p>For long downloads, run in the background.
 <code>--mode process</code> starts a detached R process for this job.
 <code>--mode daemon</code> submits the job to a running downloader
 daemon.</p>
-<div class="sourceCode" id="cb32"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb32-1"><a href="#cb32-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download run <span class="op">&lt;</span>query_id<span class="op">&gt;</span> <span class="dt">\</span></span>
-<span id="cb32-2"><a href="#cb32-2" tabindex="-1"></a>  <span class="at">--session-label</span> singapore-ssp585-amon <span class="dt">\</span></span>
-<span id="cb32-3"><a href="#cb32-3" tabindex="-1"></a>  <span class="at">--background</span> <span class="dt">\</span></span>
-<span id="cb32-4"><a href="#cb32-4" tabindex="-1"></a>  <span class="at">--mode</span> process</span></code></pre></div>
+<div class="sourceCode" id="cb35"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb35-1"><a href="#cb35-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download run <span class="op">&lt;</span>query_id<span class="op">&gt;</span> <span class="dt">\</span></span>
+<span id="cb35-2"><a href="#cb35-2" tabindex="-1"></a>  <span class="at">--session-label</span> singapore-ssp585-amon <span class="dt">\</span></span>
+<span id="cb35-3"><a href="#cb35-3" tabindex="-1"></a>  <span class="at">--background</span> <span class="dt">\</span></span>
+<span id="cb35-4"><a href="#cb35-4" tabindex="-1"></a>  <span class="at">--mode</span> process</span></code></pre></div>
 <p>The downloader keeps persistent sessions, tasks, candidate URLs,
 data-node statistics, jobs, logs, and events. You can stop R and later
 inspect or resume the same session.</p>
-<div class="sourceCode" id="cb33"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb33-1"><a href="#cb33-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download sessions</span>
-<span id="cb33-2"><a href="#cb33-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download tasks <span class="at">--session</span> <span class="op">&lt;</span>session_id<span class="op">&gt;</span></span>
-<span id="cb33-3"><a href="#cb33-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download watch <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
-<span id="cb33-4"><a href="#cb33-4" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download logs <span class="at">--session</span> <span class="op">&lt;</span>session_id<span class="op">&gt;</span> --tail 50</span>
-<span id="cb33-5"><a href="#cb33-5" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download jobs</span>
-<span id="cb33-6"><a href="#cb33-6" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download logs <span class="at">--job</span> <span class="op">&lt;</span>job_id<span class="op">&gt;</span> --tail 50</span>
-<span id="cb33-7"><a href="#cb33-7" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download stop <span class="at">--job</span> <span class="op">&lt;</span>job_id<span class="op">&gt;</span></span></code></pre></div>
+<div class="sourceCode" id="cb36"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb36-1"><a href="#cb36-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download sessions</span>
+<span id="cb36-2"><a href="#cb36-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download tasks <span class="at">--session</span> <span class="op">&lt;</span>session_id<span class="op">&gt;</span></span>
+<span id="cb36-3"><a href="#cb36-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download watch <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
+<span id="cb36-4"><a href="#cb36-4" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download logs <span class="at">--session</span> <span class="op">&lt;</span>session_id<span class="op">&gt;</span> --tail 50</span>
+<span id="cb36-5"><a href="#cb36-5" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download jobs</span>
+<span id="cb36-6"><a href="#cb36-6" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download logs <span class="at">--job</span> <span class="op">&lt;</span>job_id<span class="op">&gt;</span> --tail 50</span>
+<span id="cb36-7"><a href="#cb36-7" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download stop <span class="at">--job</span> <span class="op">&lt;</span>job_id<span class="op">&gt;</span></span></code></pre></div>
 <p>Use daemon mode when you want one persistent process to run queued
 jobs over time:</p>
-<div class="sourceCode" id="cb34"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb34-1"><a href="#cb34-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download daemon start</span>
-<span id="cb34-2"><a href="#cb34-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download run <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --background <span class="at">--mode</span> daemon</span>
-<span id="cb34-3"><a href="#cb34-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download daemon status</span>
-<span id="cb34-4"><a href="#cb34-4" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download daemon stop</span></code></pre></div>
+<div class="sourceCode" id="cb37"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb37-1"><a href="#cb37-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download daemon start</span>
+<span id="cb37-2"><a href="#cb37-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download run <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --background <span class="at">--mode</span> daemon</span>
+<span id="cb37-3"><a href="#cb37-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download daemon status</span>
+<span id="cb37-4"><a href="#cb37-4" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download daemon stop</span></code></pre></div>
 <p>Retry failed or cancelled tasks:</p>
-<div class="sourceCode" id="cb35"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb35-1"><a href="#cb35-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download retry <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
-<span id="cb35-2"><a href="#cb35-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download retry <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --run</span></code></pre></div>
+<div class="sourceCode" id="cb38"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb38-1"><a href="#cb38-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download retry <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
+<span id="cb38-2"><a href="#cb38-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download retry <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --run</span></code></pre></div>
 <p>Resume interrupted tasks or verify completed files:</p>
-<div class="sourceCode" id="cb36"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb36-1"><a href="#cb36-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download resume <span class="at">--session</span> <span class="op">&lt;</span>session_id<span class="op">&gt;</span></span>
-<span id="cb36-2"><a href="#cb36-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download verify <span class="at">--session</span> <span class="op">&lt;</span>session_id<span class="op">&gt;</span></span></code></pre></div>
+<div class="sourceCode" id="cb39"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb39-1"><a href="#cb39-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download resume <span class="at">--session</span> <span class="op">&lt;</span>session_id<span class="op">&gt;</span></span>
+<span id="cb39-2"><a href="#cb39-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download verify <span class="at">--session</span> <span class="op">&lt;</span>session_id<span class="op">&gt;</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="tune-download-behaviour">Tune Download Behaviour<a class="anchor" aria-label="anchor" href="#tune-download-behaviour"></a>
 </h2>
 <p>Show the current persistent downloader configuration:</p>
-<div class="sourceCode" id="cb37"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb37-1"><a href="#cb37-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download config show</span></code></pre></div>
+<div class="sourceCode" id="cb40"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb40-1"><a href="#cb40-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download config show</span></code></pre></div>
 <p>Set operational limits when running large batches:</p>
-<div class="sourceCode" id="cb38"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb38-1"><a href="#cb38-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download config set <span class="dt">\</span></span>
-<span id="cb38-2"><a href="#cb38-2" tabindex="-1"></a>  <span class="at">--workers</span> 4 <span class="dt">\</span></span>
-<span id="cb38-3"><a href="#cb38-3" tabindex="-1"></a>  <span class="at">--host-concurrency</span> 2 <span class="dt">\</span></span>
-<span id="cb38-4"><a href="#cb38-4" tabindex="-1"></a>  <span class="at">--timeout</span> 120 <span class="dt">\</span></span>
-<span id="cb38-5"><a href="#cb38-5" tabindex="-1"></a>  <span class="at">--chunk-size</span> 1048576 <span class="dt">\</span></span>
-<span id="cb38-6"><a href="#cb38-6" tabindex="-1"></a>  <span class="at">--bandwidth-limit</span> none</span></code></pre></div>
+<div class="sourceCode" id="cb41"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb41-1"><a href="#cb41-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download config set <span class="dt">\</span></span>
+<span id="cb41-2"><a href="#cb41-2" tabindex="-1"></a>  <span class="at">--workers</span> 4 <span class="dt">\</span></span>
+<span id="cb41-3"><a href="#cb41-3" tabindex="-1"></a>  <span class="at">--host-concurrency</span> 2 <span class="dt">\</span></span>
+<span id="cb41-4"><a href="#cb41-4" tabindex="-1"></a>  <span class="at">--timeout</span> 120 <span class="dt">\</span></span>
+<span id="cb41-5"><a href="#cb41-5" tabindex="-1"></a>  <span class="at">--chunk-size</span> 1048576 <span class="dt">\</span></span>
+<span id="cb41-6"><a href="#cb41-6" tabindex="-1"></a>  <span class="at">--bandwidth-limit</span> none</span></code></pre></div>
 <p>Inspect data-node performance records and reset stale node statistics
 if needed:</p>
-<div class="sourceCode" id="cb39"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb39-1"><a href="#cb39-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download nodes</span>
-<span id="cb39-2"><a href="#cb39-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download reset-nodes <span class="at">--node</span> esgf.ceda.ac.uk</span>
-<span id="cb39-3"><a href="#cb39-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download reset-nodes <span class="at">--node</span> esgf.ceda.ac.uk <span class="at">--execute</span></span></code></pre></div>
+<div class="sourceCode" id="cb42"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb42-1"><a href="#cb42-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download nodes</span>
+<span id="cb42-2"><a href="#cb42-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download reset-nodes <span class="at">--node</span> esgf.ceda.ac.uk</span>
+<span id="cb42-3"><a href="#cb42-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store download reset-nodes <span class="at">--node</span> esgf.ceda.ac.uk <span class="at">--execute</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="maintain-local-files">Maintain Local Files<a class="anchor" aria-label="anchor" href="#maintain-local-files"></a>
@@ -626,22 +798,22 @@ if needed:</p>
 <p>The storage commands expose the store’s file-system maintenance
 tools.</p>
 <p>Choose a download layout policy:</p>
-<div class="sourceCode" id="cb40"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb40-1"><a href="#cb40-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage layout show</span>
-<span id="cb40-2"><a href="#cb40-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage layout set <span class="at">--layout</span> drs</span></code></pre></div>
+<div class="sourceCode" id="cb43"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb43-1"><a href="#cb43-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage layout show</span>
+<span id="cb43-2"><a href="#cb43-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage layout set <span class="at">--layout</span> drs</span></code></pre></div>
 <p>Summarise disk usage and validate cataloged files:</p>
-<div class="sourceCode" id="cb41"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb41-1"><a href="#cb41-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage report</span>
-<span id="cb41-2"><a href="#cb41-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage report <span class="at">--detail</span></span>
-<span id="cb41-3"><a href="#cb41-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage validate <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span></code></pre></div>
+<div class="sourceCode" id="cb44"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb44-1"><a href="#cb44-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage report</span>
+<span id="cb44-2"><a href="#cb44-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage report <span class="at">--detail</span></span>
+<span id="cb44-3"><a href="#cb44-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage validate <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span></code></pre></div>
 <p>Checksum validation can be expensive on large NetCDF collections, so
 it is opt-in:</p>
-<div class="sourceCode" id="cb42"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb42-1"><a href="#cb42-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage validate <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --checksum</span></code></pre></div>
+<div class="sourceCode" id="cb45"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb45-1"><a href="#cb45-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage validate <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --checksum</span></code></pre></div>
 <p>Repairs and cleanup commands default to preview mode. Add
 <code>--execute</code> only after reviewing the proposed actions.</p>
-<div class="sourceCode" id="cb43"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb43-1"><a href="#cb43-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage repair</span>
-<span id="cb43-2"><a href="#cb43-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage repair <span class="at">--execute</span></span>
-<span id="cb43-3"><a href="#cb43-3" tabindex="-1"></a></span>
-<span id="cb43-4"><a href="#cb43-4" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage cleanup <span class="at">--scope</span> tmp <span class="at">--older-than</span> 604800</span>
-<span id="cb43-5"><a href="#cb43-5" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage cleanup <span class="at">--scope</span> tmp <span class="at">--older-than</span> 604800 <span class="at">--execute</span></span></code></pre></div>
+<div class="sourceCode" id="cb46"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb46-1"><a href="#cb46-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage repair</span>
+<span id="cb46-2"><a href="#cb46-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage repair <span class="at">--execute</span></span>
+<span id="cb46-3"><a href="#cb46-3" tabindex="-1"></a></span>
+<span id="cb46-4"><a href="#cb46-4" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage cleanup <span class="at">--scope</span> tmp <span class="at">--older-than</span> 604800</span>
+<span id="cb46-5"><a href="#cb46-5" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage cleanup <span class="at">--scope</span> tmp <span class="at">--older-than</span> 604800 <span class="at">--execute</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="use-json-and-jsonl-for-automation">Use JSON and JSONL for Automation<a class="anchor" aria-label="anchor" href="#use-json-and-jsonl-for-automation"></a>
@@ -650,10 +822,10 @@ it is opt-in:</p>
 another script should consume a complete result. Add
 <code>--jsonl</code> with <code>download watch --follow</code> when a
 script should consume streaming progress events one object per line.</p>
-<div class="sourceCode" id="cb44"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb44-1"><a href="#cb44-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> query status <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
-<span id="cb44-2"><a href="#cb44-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> download watch <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
-<span id="cb44-3"><a href="#cb44-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> storage validate <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
-<span id="cb44-4"><a href="#cb44-4" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--jsonl</span> download watch <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --follow</span></code></pre></div>
+<div class="sourceCode" id="cb47"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb47-1"><a href="#cb47-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> query status <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
+<span id="cb47-2"><a href="#cb47-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> download watch <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
+<span id="cb47-3"><a href="#cb47-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> storage validate <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
+<span id="cb47-4"><a href="#cb47-4" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--jsonl</span> download watch <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --follow</span></code></pre></div>
 <p>Use <code>--quiet</code> when you only need the process status. CLI
 status codes are:</p>
 <ul>
@@ -669,13 +841,14 @@ status codes are:</p>
 <h2 id="command-groups">Command Groups<a class="anchor" aria-label="anchor" href="#command-groups"></a>
 </h2>
 <p>Use built-in help for the complete command list:</p>
-<div class="sourceCode" id="cb45"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb45-1"><a href="#cb45-1" tabindex="-1"></a><span class="ex">epwshiftr</span> help</span>
-<span id="cb45-2"><a href="#cb45-2" tabindex="-1"></a><span class="ex">epwshiftr</span> help query add</span>
-<span id="cb45-3"><a href="#cb45-3" tabindex="-1"></a><span class="ex">epwshiftr</span> help download run</span>
-<span id="cb45-4"><a href="#cb45-4" tabindex="-1"></a><span class="ex">epwshiftr</span> help shift run</span>
-<span id="cb45-5"><a href="#cb45-5" tabindex="-1"></a><span class="ex">epwshiftr</span> help extract plan</span>
-<span id="cb45-6"><a href="#cb45-6" tabindex="-1"></a><span class="ex">epwshiftr</span> help morph run</span>
-<span id="cb45-7"><a href="#cb45-7" tabindex="-1"></a><span class="ex">epwshiftr</span> help storage validate</span></code></pre></div>
+<div class="sourceCode" id="cb48"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb48-1"><a href="#cb48-1" tabindex="-1"></a><span class="ex">epwshiftr</span> help</span>
+<span id="cb48-2"><a href="#cb48-2" tabindex="-1"></a><span class="ex">epwshiftr</span> help query add</span>
+<span id="cb48-3"><a href="#cb48-3" tabindex="-1"></a><span class="ex">epwshiftr</span> help download run</span>
+<span id="cb48-4"><a href="#cb48-4" tabindex="-1"></a><span class="ex">epwshiftr</span> help shift run</span>
+<span id="cb48-5"><a href="#cb48-5" tabindex="-1"></a><span class="ex">epwshiftr</span> help shift replay</span>
+<span id="cb48-6"><a href="#cb48-6" tabindex="-1"></a><span class="ex">epwshiftr</span> help extract plan</span>
+<span id="cb48-7"><a href="#cb48-7" tabindex="-1"></a><span class="ex">epwshiftr</span> help morph run</span>
+<span id="cb48-8"><a href="#cb48-8" tabindex="-1"></a><span class="ex">epwshiftr</span> help storage validate</span></code></pre></div>
 <p>The command groups intentionally mirror the package boundaries:</p>
 <ul>
 <li>
@@ -687,8 +860,10 @@ store queries;</li>
 <code>download</code>: preflight, run, resume, retry, verify, and
 inspect downloads;</li>
 <li>
-<code>shift</code>: config-driven request, collect, extract, morph,
-and EPW workflow runs;</li>
+<code>shift</code>: Draft 2020-12 spec config,
+request/collect/extract/morph/EPW workflow runs,
+<code>spec</code>/<code>lock</code> export, offline <code>verify</code>,
+and <code>replay</code>;</li>
 <li>
 <code>extract</code>: store-ID extraction planning, execution,
 coverage, and artifacts;</li>

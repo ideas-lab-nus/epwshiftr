@@ -43,6 +43,9 @@ machine-specific absolute paths or credentials."><meta property="og:image" conte
       <a href="../articles/era5-reference-epw.html">Create ERA5 Reference EPW Files</a>
     </li>
     <li>
+      <a href="../articles/reproducible-workflows.html">Reproducible Workflows (Spec, Lock &amp; Replay)</a>
+    </li>
+    <li>
       <a href="../articles/esgf-query-results.html">Work with ESGF Query Results</a>
     </li>
     <li>
@@ -112,7 +115,7 @@ machine-specific absolute paths or credentials.</p>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># S3 method for class 'shift_spec'</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">x</span>, n <span class="op">=</span> <span class="fl">5L</span>, width <span class="op">=</span> <span class="cn">NULL</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div id="arguments">
@@ -120,9 +123,10 @@ machine-specific absolute paths or credentials.</p>
 
 
 <dl><dt id="arg-x">x<a class="anchor" aria-label="anchor" href="#arg-x"></a></dt>
-<dd><p>A workflow object or persisted identifier supported by <code>epwshiftr</code>:
-a <code>ShiftBatch</code>, <code>ShiftRun</code>, <code>ShiftPlan</code>, <code>ShiftOutputs</code>, <code>ShiftClimate</code>,
-reanalysis/aggregation output table or directory, or a <code>character(1)</code> saved
+<dd><p>A workflow object, persisted identifier, or existing Spec JSON file
+path supported by <code>epwshiftr</code>: a <code>ShiftBatch</code>, <code>ShiftRun</code>, <code>ShiftPlan</code>,
+<code>ShiftOutputs</code>, <code>ShiftClimate</code>, reanalysis/aggregation output table or
+directory, an existing <code>.json</code> Spec file path, or a <code>character(1)</code> saved
 run/batch ID resolved via <code><a href="shift_api.html">shift_get()</a></code>.</p></dd>
 
 
@@ -144,6 +148,20 @@ external reference metadata entries (<code>id</code>, <code>kind</code>, and opt
 <dt id="arg-overwrite">overwrite<a class="anchor" aria-label="anchor" href="#arg-overwrite"></a></dt>
 <dd><p>Logical scalar. If <code>FALSE</code> (default), refuse to overwrite
 an existing file at <code>path</code>.</p></dd>
+
+
+<dt id="arg-n">n<a class="anchor" aria-label="anchor" href="#arg-n"></a></dt>
+<dd><p>Maximum number of rows to preview in tabular sections. Use <code>Inf</code> or
+<code>NULL</code> to show all rows. Default: <code>5L</code>.</p></dd>
+
+
+<dt id="arg-width">width<a class="anchor" aria-label="anchor" href="#arg-width"></a></dt>
+<dd><p>Optional console width override in characters. Default: <code>NULL</code>.</p></dd>
+
+
+<dt id="arg-verbose">verbose<a class="anchor" aria-label="anchor" href="#arg-verbose"></a></dt>
+<dd><p>Whether to display full 64-character SHA-256 digests and
+expanded detail bullets. Default: <code>FALSE</code>.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>

@@ -13,7 +13,8 @@ articles:
   articles/future-epw-workflow: future-epw-workflow.html
   articles/legacy-migration: legacy-migration.html
   articles/opendap-acquisition: opendap-acquisition.html
-last_built: 2026-12-10T18:42Z
+  articles/reproducible-workflows: reproducible-workflows.html
+last_built: 2026-12-11T10:59Z
 urls:
   reference: https://ideas-lab-nus.github.io/epwshiftr/reference
   article: https://ideas-lab-nus.github.io/epwshiftr/articles
