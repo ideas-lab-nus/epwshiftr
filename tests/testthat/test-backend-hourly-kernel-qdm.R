@@ -719,4 +719,385 @@ test_that("hourly period selection retains bounded native-calendar padding", {
     expect_identical(ordinary$value, c(4L, 5L, 6L))
 })
 
+test_that("hourly_transform kernel_qdm configures support_policy defaults, overrides, product_id, and Spec/Lock replay round-trip", {
+    tr_default <- hourly_transform("kernel_qdm")
+    expect_identical(
+        tr_default@options$signal_overrides$tas$support_policy,
+        "unbounded"
+    )
+    for (v in c("ps", "hurs", "sfcWind", "rsds", "rsdsdiff")) {
+        expect_identical(
+            tr_default@options$signal_overrides[[v]]$support_policy,
+            "lower_reflection",
+            info = v
+        )
+    }
+
+    # Top-level shorthand applies across active variables, including rlds when enabled.
+    tr_unbounded <- hourly_transform(
+        "kernel_qdm",
+        support_policy = "unbounded",
+        include_longwave = TRUE
+    )
+    for (v in c("tas", "ps", "hurs", "sfcWind", "rsds", "rsdsdiff", "rlds")) {
+        expect_identical(
+            tr_unbounded@options$signal_overrides[[v]]$support_policy,
+            "unbounded",
+            info = v
+        )
+    }
+
+    # Per-variable override takes precedence over top-level shorthand.
+    tr_mixed <- hourly_transform(
+        "kernel_qdm",
+        support_policy = "unbounded",
+        rsds = list(support_policy = "lower_reflection"),
+        rsdsdiff = list(support_policy = "lower_reflection")
+    )
+    expect_identical(
+        tr_mixed@options$signal_overrides$rsds$support_policy,
+        "lower_reflection"
+    )
+    expect_identical(
+        tr_mixed@options$signal_overrides$rsdsdiff$support_policy,
+        "lower_reflection"
+    )
+    expect_identical(
+        tr_mixed@options$signal_overrides$sfcWind$support_policy,
+        "unbounded"
+    )
+
+    expect_error(
+        hourly_transform("kernel_qdm", support_policy = "bad_policy"),
+        "support_policy"
+    )
+
+    # Distinct support_policy values yield distinct product IDs and round-trip
+    # cleanly through transform__spec_value / transform__from_spec.
+    tr_unb_6 <- hourly_transform("kernel_qdm", support_policy = "unbounded")
+    pid_identity <- list(
+        site_id = "A",
+        source_id = "EC-Earth3",
+        experiment_id = "ssp585",
+        variant_label = "r1i1p1f1",
+        grid_label = "gr",
+        period = "2060s",
+        period_years = 2061:2062,
+        weather_year = 2061L,
+        output_type = "multi_year"
+    )
+    expect_false(identical(
+        product_id__future_epw(
+            pid_identity,
+            transform = product_id__resolve_transform_identity(
+                transform__recipe(tr_default)
+            )
+        ),
+        product_id__future_epw(
+            pid_identity,
+            transform = product_id__resolve_transform_identity(
+                transform__recipe(tr_unb_6)
+            )
+        )
+    ))
+    for (tr in list(tr_default, tr_unb_6, tr_mixed)) {
+        rebuilt_tr <- transform__from_spec(transform__spec_value(tr))
+        expect_identical(rebuilt_tr@options, tr@options)
+    }
+
+    # Draft 2020-12 Spec export validates against spec.schema.json and preserves
+    # support_policy across JSON serialization and strict/upgrade replay.
+    spec_dir <- withr::local_tempdir("hourly-kqdm-spec-")
+    reference <- shift_reference(years = 1995:2014)
+    observed <- shift_reference(
+        plan_id = "observed-hourly-plan",
+        periods = epw_morph_periods(observed = 1995:2014),
+        role = "observed_reference"
+    )
+    climate <- shift_cmip6(
+        "EC-Earth3",
+        "ssp585",
+        member = "r1i1p1f1",
+        grid = "gr",
+        frequency = HOURLY_KQDM_MODEL_FREQUENCIES
+    )
+    periods <- epw_morph_periods(`2060s` = 2061:2062)
+    spec_items <- vector("list", 2L)
+    for (idx in seq_len(2L)) {
+        tr_i <- list(tr_default, tr_unb_6)[[idx]]
+        plan_i <- shift_spec__plan(
+            request = shift_spec__request_from_cmip6(climate, periods, tr_i),
+            site = shift_site(epw = get_cache_epw()),
+            periods = periods,
+            transform = tr_i,
+            reference = reference,
+            observed_reference = observed,
+            store = file.path(spec_dir, paste0("store-", idx))
+        )
+        spec_path <- file.path(spec_dir, paste0("spec-", idx, ".json"))
+        spec_obj <- shift_spec(plan_i, path = spec_path)
+        expect_true(file.exists(spec_path))
+        expect_no_error(
+            schema__validate_spec(
+                unclass(spec_obj),
+                mode = "assert",
+                name = "spec"
+            )
+        )
+        parsed <- jsonlite::fromJSON(spec_path, simplifyVector = FALSE)
+        spec_items[[idx]] <- parsed$transforms[[1L]]
+    }
+    expect_identical(
+        spec_items[[1L]]$options$signal_overrides$rsds$support_policy,
+        "lower_reflection"
+    )
+    expect_identical(
+        spec_items[[2L]]$options$signal_overrides$rsds$support_policy,
+        "unbounded"
+    )
+
+    for (pair in list(
+        list(
+            tr = tr_default,
+            item = spec_items[[1L]],
+            expected = "lower_reflection"
+        ),
+        list(tr = tr_unb_6, item = spec_items[[2L]], expected = "unbounded")
+    )) {
+        rec_resolved <- recipe__resolve(pair$tr@recipe)
+        spec_stub <- list(transforms = list(pair$item))
+        lock_stub <- list(
+            resolved_execution = list(
+                transforms = list(list(
+                    name = pair$tr@recipe,
+                    backend = rec_resolved$spec@backend,
+                    profile = rec_resolved$profile,
+                    recipe_version = as.character(rec_resolved$spec@version),
+                    options = pair$item$options,
+                    methods = NULL,
+                    stochastic_seeds = NULL,
+                    config_hash = repro__canonical_sha256(pair$item$options)
+                ))
+            )
+        )
+        rebuilt_strict <- repro_replay__transforms_from_spec_lock(
+            spec_stub,
+            lock_stub,
+            mode = "strict"
+        )
+        expect_identical(
+            rebuilt_strict@options$signal_overrides$rsds$support_policy,
+            pair$expected
+        )
+        rebuilt_upgrade <- repro_replay__transforms_from_spec_lock(
+            spec_stub,
+            lock_stub,
+            mode = "upgrade"
+        )
+        expect_identical(
+            rebuilt_upgrade@options$signal_overrides$rsds$support_policy,
+            pair$expected
+        )
+    }
+
+    # Upgrading a pre-existing Spec whose signal_overrides predate support_policy
+    # fills the current bounded default cleanly.
+    legacy_item <- spec_items[[1L]]
+    for (v in names(legacy_item$options$signal_overrides)) {
+        legacy_item$options$signal_overrides[[v]]$support_policy <- NULL
+    }
+    upgraded_legacy <- repro_replay__transforms_from_spec_lock(
+        list(transforms = list(legacy_item)),
+        lock = NULL,
+        mode = "upgrade"
+    )
+    expect_identical(
+        upgraded_legacy@options$signal_overrides$rsds$support_policy,
+        "lower_reflection"
+    )
+    expect_identical(
+        upgraded_legacy@options$signal_overrides$tas$support_policy,
+        "unbounded"
+    )
+})
+
+test_that("hourly kernel QDM handles realistic diurnal radiation with nighttime zeros in bounded mode and rejects strictly in unbounded mode", {
+    skip_on_cran()
+    inputs <- hourly_kqdm_test__base_inputs()
+
+    # Replace synthetic +1 W/m^2 floor with realistic nighttime zeros (~50% of
+    # hours), and slightly higher historical twilight zero threshold so unbounded
+    # Gaussian tail leakage triggers non-positive historical inverse quantiles.
+    obs <- data.table::copy(inputs$observed)
+    obs_rad <- obs[["variable_id"]] %in% c("rsds", "rsdsdiff")
+    obs_hour <- obs[["cf_second_of_day"]][obs_rad] / 3600
+    obs_daylight <- pmax(0, sin(pi * (obs_hour - 6) / 12) - 0.04)
+    obs_season <- 1 + 0.15 * sin(2 * pi * obs[["annual_phase"]][obs_rad])
+    obs_scale <- data.table::fifelse(
+        obs[["variable_id"]][obs_rad] == "rsds",
+        470,
+        125
+    )
+    data.table::set(
+        obs,
+        i = which(obs_rad),
+        j = "value",
+        value = obs_scale * obs_daylight * obs_season
+    )
+
+    hist <- data.table::copy(inputs$historical)
+    # Zero out early/late 3hr twilight blocks in historical while giving future
+    # realistic low-irradiance sunrise 3hr blocks, reproducing the real-world
+    # regime where unbounded Gaussian KDE leaks below zero into negative
+    # historical inverse quantiles.
+    hist_rsds <- hist[["variable_id"]] == "rsds"
+    hist_dhi <- hist[["variable_id"]] == "rsdsdiff"
+    rsds_vals <- hist[["value"]][hist_rsds]
+    rsds_vals[rsds_vals < 220] <- 0
+    dhi_vals <- hist[["value"]][hist_dhi]
+    dhi_vals[dhi_vals < 60] <- 0
+    data.table::set(hist, i = which(hist_rsds), j = "value", value = rsds_vals)
+    data.table::set(hist, i = which(hist_dhi), j = "value", value = dhi_vals)
+
+    fut <- data.table::copy(inputs$future)
+    fut_dawn_rsds <- which(
+        fut[["variable_id"]] == "rsds" & fut[["cf_second_of_day"]] == 27000
+    )
+    fut_dawn_dhi <- which(
+        fut[["variable_id"]] == "rsdsdiff" & fut[["cf_second_of_day"]] == 27000
+    )
+    data.table::set(fut, i = fut_dawn_rsds, j = "value", value = 8)
+    data.table::set(fut, i = fut_dawn_dhi, j = "value", value = 5)
+
+    # 1. Default lower_reflection succeeds and produces QA-passing multi-year EPWs.
+    tr_bounded <- do.call(
+        hourly_transform,
+        c(
+            list(method = "kernel_qdm"),
+            hourly_kqdm_test__overrides()
+        )
+    )
+    ctx_bounded <- morpher__context(
+        epw = inputs$epw,
+        climate = fut,
+        reference_climate = hist,
+        observed_reference = obs,
+        recipe = transform__recipe(tr_bounded),
+        by = "site_id"
+    )
+    res_bounded <- suppressWarnings(morpher__run_context(ctx_bounded))
+    expect_length(res_bounded@members, 2L)
+
+    rsds_group <- Filter(
+        function(g) identical(g$data$variable_id[[1L]], "rsds"),
+        res_bounded@parts$signal$groups
+    )[[1L]]
+    expect_identical(
+        rsds_group$provenance$diagnostics$implementation$support_policy,
+        "lower_reflection"
+    )
+    expect_identical(
+        rsds_group$provenance$diagnostics$implementation$boundary_reflections,
+        list(observed = 12L, historical = 12L, future = 12L)
+    )
+
+    # Write and run readback + physical QA on materialized EPW output.
+    out_dir <- withr::local_tempdir("hourly-kqdm-bounded-epw-")
+    epw_path <- file.path(out_dir, "kqdm_bounded_2061.epw")
+    epw_obj <- morph_writer__materialize_epw(
+        epw_template = inputs$epw,
+        hourly_dt = res_bounded@members[[1L]]@data
+    )
+    saved <- morph_writer__save_epw(
+        epw_obj,
+        output_path = epw_path,
+        overwrite = TRUE,
+        return_qa = TRUE
+    )
+    expect_true(file.exists(epw_path))
+    expect_true(isTRUE(saved$qa$readback_verified))
+    expect_identical(saved$qa$qa_status, "ok")
+    expect_identical(as.integer(saved$qa$summary$physical_anomaly_total), 0L)
+
+    # Lock containing bounded kernel_qdm transform options and the written EPW
+    # validates against lock.schema.json and passes offline shift_verify().
+    tr_spec_item <- repro_future__transform_to_spec(tr_bounded)
+    rec_resolved <- recipe__resolve(tr_bounded@recipe)
+    kqdm_lock <- repro_test__lock(
+        "future_epw",
+        outputs = list(repro_test__output_for_file(
+            path = epw_path,
+            path_hint = basename(epw_path),
+            product_id = product_id__future_epw(
+                list(
+                    site_id = "A",
+                    source_id = "example-model",
+                    experiment_id = "ssp585",
+                    variant_label = "r1i1p1f1",
+                    grid_label = "gn",
+                    period = "2060s",
+                    period_years = 2061:2062,
+                    weather_year = 2061L,
+                    output_type = "multi_year"
+                ),
+                transform = product_id__resolve_transform_identity(
+                    transform__recipe(tr_bounded)
+                )
+            ),
+            pipeline = "future_epw",
+            site_id = "A"
+        ))
+    )
+    kqdm_lock$resolved_execution$transforms <- list(list(
+        name = tr_bounded@recipe,
+        backend = rec_resolved$spec@backend,
+        profile = rec_resolved$profile,
+        recipe_version = as.character(rec_resolved$spec@version),
+        options = tr_spec_item$options,
+        methods = NULL,
+        stochastic_seeds = NULL,
+        config_hash = repro__canonical_sha256(tr_spec_item$options)
+    ))
+    lock_path <- file.path(out_dir, "lock.json")
+    repro_test__write_lock(kqdm_lock, lock_path)
+    parsed_lock <- jsonlite::fromJSON(lock_path, simplifyVector = FALSE)
+    expect_true(schema__validate_lock(parsed_lock, mode = "test"))
+    expect_identical(
+        parsed_lock$resolved_execution$transforms[[
+            1L
+        ]]$options$signal_overrides$rsds$support_policy,
+        "lower_reflection"
+    )
+    verified <- shift_verify(lock_path)
+    expect_true(isTRUE(attr(verified, "all_valid")))
+    expect_true(all(verified$status == "ok"))
+    weather <- res_bounded@members[[1L]]@data
+    expect_true(all(weather$global_horizontal_radiation >= 0))
+    expect_true(all(weather$diffuse_horizontal_radiation >= 0))
+    expect_true(all(weather$direct_normal_radiation >= 0))
+    expect_gt(mean(weather$global_horizontal_radiation == 0), 0.35)
+
+    # 2. Explicit support_policy = "unbounded" preserves strict zero-denominator
+    #    rejection on the exact same diurnal radiation inputs.
+    tr_unbounded <- do.call(
+        hourly_transform,
+        c(
+            list(method = "kernel_qdm", support_policy = "unbounded"),
+            hourly_kqdm_test__overrides()
+        )
+    )
+    ctx_unbounded <- morpher__context(
+        epw = inputs$epw,
+        climate = fut,
+        reference_climate = hist,
+        observed_reference = obs,
+        recipe = transform__recipe(tr_unbounded),
+        by = "site_id"
+    )
+    expect_error(
+        suppressWarnings(morpher__run_context(ctx_unbounded)),
+        "positive future value\\(s\\) with a non-positive or near-zero historical-model quantile"
+    )
+})
+
 # vim: fdm=marker :

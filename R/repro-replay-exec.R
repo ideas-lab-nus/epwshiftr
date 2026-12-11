@@ -146,7 +146,8 @@ repro_replay__decode_options <- function(opts) {
     if (is.null(opts) || !is.list(opts) || !length(opts)) {
         return(list())
     }
-    decoded <- transform__options_from_spec(opts)
+    decoded <- repro_replay__json_simplify_atomic(opts)
+    decoded <- transform__options_from_spec(decoded)
     decoded <- repro_replay__json_simplify_atomic(decoded)
     if (
         is.list(decoded) &&
@@ -498,6 +499,21 @@ repro_replay__transforms_from_spec_lock <- function(
 
         if (identical(mode, "upgrade")) {
             opts <- repro_replay__decode_options(str_item$options)
+            if ("signal_overrides" %in% names(opts)) {
+                sig_ov <- opts$signal_overrides
+                opts$signal_overrides <- NULL
+                if (
+                    is.list(sig_ov) &&
+                        !is.null(names(sig_ov)) &&
+                        length(sig_ov)
+                ) {
+                    for (sig_nm in names(sig_ov)) {
+                        if (is.null(opts[[sig_nm]])) {
+                            opts[[sig_nm]] <- sig_ov[[sig_nm]]
+                        }
+                    }
+                }
+            }
             item_recon <- state__nonempty_chr1(
                 str_item$reconstruction,
                 default = NULL

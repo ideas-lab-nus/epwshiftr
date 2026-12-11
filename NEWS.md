@@ -189,7 +189,12 @@
     #342).
   - `hourly_transform()`: experimental `"kernel_qdm"` supporting three- and
     six-hourly point-state, solar-radiation, and longwave temporal
-    interpolation, optional daily `tasmin`/`tasmax` anchors, native CF-calendar
+    interpolation, optional daily `tasmin`/`tasmax` anchors, explicit
+    kernel-density boundary support (`support_policy = c("lower_reflection",
+    "bounded_reflection", "unbounded")`, defaulting to Silverman non-negative
+    reflection for bounded variables such as diurnal solar radiation with
+    nighttime zeros while preserving `"unbounded"` strict zero-denominator
+    rejection and per-month reflection diagnostics), native CF-calendar
     mapping, and year-addressable multi-year EPW outputs (#181–#199, #238–#244).
 
 * Added `climate_aggregate()` to configure signal-level multi-year climatology

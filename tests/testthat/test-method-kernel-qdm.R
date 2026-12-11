@@ -405,6 +405,313 @@ test_that("kqdm__adjust_values handles 0-row model_future cleanly", {
             maximum_bounds_correction = numeric()
         )
     )
+    expect_identical(
+        out0$diagnostics$implementation$support_policy,
+        "unbounded"
+    )
+    expect_identical(
+        out0$diagnostics$implementation$boundary_reflections,
+        list(observed = 0L, historical = 0L, future = 0L)
+    )
+})
+
+# Build one multi-hour diurnal radiation series containing realistic ~50% exact
+# nighttime zeros and controllable sunrise/daylight fraction across all 12 months.
+# kqdm_test__diurnal_radiation {{{
+kqdm_test__diurnal_radiation <- function(
+    variable,
+    year,
+    scale = 1,
+    zero_floor = 0,
+    calendar = "noleap"
+) {
+    day_count <- cf_time__year_days(as.integer(year), calendar)[[1L]]
+    hour_index <- seq.int(0L, day_count * 24L - 1L)
+    fields <- cf_time_offset2date(
+        hour_index %/% 24L,
+        data.frame(year = as.integer(year), month = 1L, day = 1L),
+        calendar
+    )
+    fields$hour <- hour_index %% 24L
+    fields$minute <- 0L
+    fields$second <- 0
+    coords <- cf_time__coordinates(fields, calendar)
+    daylight <- pmax(0, sin(pi * (fields$hour - 6) / 12) - zero_floor)
+    daylight[daylight < 1e-12] <- 0
+    seasonal <- 1 + 0.25 * sin(2 * pi * coords$annual_phase)
+    base <- if (identical(variable, "rsdsdiff")) 180 else 650
+    twilight <- data.table::fifelse(
+        fields$hour %in% c(6L, 18L) & zero_floor <= 0,
+        1 + 4 * coords$annual_phase,
+        0
+    )
+    values <- base * scale * daylight * seasonal + twilight
+    data.frame(
+        variable_id = rep.int(variable, length(hour_index)),
+        value = as.numeric(values),
+        units = rep.int("W m-2", length(hour_index)),
+        frequency = rep.int("hour", length(hour_index)),
+        coords,
+        cf_second_of_day = as.numeric(fields$hour) * 3600,
+        source_row = seq_along(hour_index),
+        stringsAsFactors = FALSE
+    )
+}
+# }}}
+
+test_that("hourly kernel QDM bounded lower_reflection handles diurnal radiation with nighttime zeros and matches independent grid recalculation", {
+    # Historical has more exact zeros (zero_floor = 0.26, ~58% dark hours) than
+    # future (zero_floor = 0, ~46% dark hours with small twilight irradiance),
+    # reproducing the real-world regime where unbounded Gaussian tail leakage
+    # produces negative historical inverse quantiles for positive twilight
+    # future radiation.
+    observed <- kqdm_test__diurnal_radiation(
+        "rsds",
+        2001L,
+        scale = 0.95,
+        zero_floor = 0.04
+    )
+    historical <- kqdm_test__diurnal_radiation(
+        "rsds",
+        1991L,
+        scale = 0.92,
+        zero_floor = 0.26
+    )
+    future <- kqdm_test__diurnal_radiation(
+        "rsds",
+        2061L,
+        scale = 1.15,
+        zero_floor = 0.00
+    )
+
+    expect_gt(mean(observed$value == 0), 0.45)
+    expect_gt(mean(historical$value == 0), 0.50)
+    expect_gt(mean(future$value == 0), 0.45)
+
+    # Default bounded lower_reflection succeeds cleanly and records diagnostics.
+    adjusted <- kqdm_test__execute(
+        "rsds",
+        observed,
+        historical,
+        future
+    )@values[[1L]]
+
+    expect_identical(adjusted@settings$support_policy, "lower_reflection")
+    expect_identical(
+        adjusted@provenance$package_selected_numerics$support_policy,
+        "lower_reflection"
+    )
+    expect_identical(
+        adjusted@provenance$diagnostics$implementation$support_policy,
+        "lower_reflection"
+    )
+    expect_identical(
+        adjusted@provenance$diagnostics$implementation$boundary_reflections,
+        list(observed = 12L, historical = 12L, future = 12L)
+    )
+    months_diag <- adjusted@provenance$diagnostics$months
+    expect_true(all(months_diag$observed_boundary == "lower"))
+    expect_true(all(months_diag$historical_boundary == "lower"))
+    expect_true(all(months_diag$future_boundary == "lower"))
+    expect_true(all(months_diag$observed_zero_fraction > 0.45))
+    expect_true(all(months_diag$historical_zero_fraction > 0.50))
+    expect_true(all(months_diag$future_zero_fraction > 0.45))
+
+    # Exact nighttime zeros stay zero; every positive future hour maps positive.
+    zero_mask <- future$value == 0
+    expect_true(all(adjusted@data$value[zero_mask] == 0))
+    expect_true(all(adjusted@data$value[!zero_mask] > 0))
+    expect_true(all(is.finite(adjusted@data$value)))
+    expect_identical(adjusted@provenance$diagnostics$clipped_values, 0L)
+
+    # Verify saved CDF grids are non-negative, bandwidth uses unreflected
+    # samples, and independent stats::approx() matches mapping rows exactly.
+    mapping <- adjusted@provenance$mapping
+    tol <- sqrt(.Machine$double.eps)
+    for (fit in mapping$distributions) {
+        for (role in c(
+            "observed_reference",
+            "model_historical",
+            "model_future"
+        )) {
+            dist <- fit[[role]]
+            expect_identical(dist$summary$support_policy, "lower_reflection")
+            expect_identical(dist$summary$boundary_applied, "lower")
+            expect_equal(dist$summary$density_support[[1L]], 0)
+            expect_equal(dist$x[[1L]], 0)
+            expect_equal(dist$probability[[1L]], 0)
+            expect_equal(dist$probability[[length(dist$probability)]], 1)
+        }
+        # Confirm bandwidth was computed on original unreflected window samples.
+        win_m <- fit$window_months
+        fut_win_vals <- future$value[future$cf_month %in% win_m]
+        expect_equal(
+            fit$model_future$summary$bandwidth,
+            stats::bw.nrd0(fut_win_vals),
+            tolerance = 1e-12
+        )
+
+        # Independent Silverman reflection check: f_refl(x) = f(x) + f(-x) on [0, to].
+        bw_ref <- stats::bw.nrd0(fut_win_vals)
+        to_ref <- max(fut_win_vals) + 3 * bw_ref
+        d_full <- stats::density(
+            fut_win_vals,
+            bw = bw_ref,
+            n = 2048L,
+            from = -to_ref,
+            to = to_ref
+        )
+        xg <- fit$model_future$x
+        yg <- stats::approx(d_full$x, d_full$y, xout = xg, rule = 2)$y +
+            stats::approx(d_full$x, d_full$y, xout = -xg, rule = 2)$y
+        inc <- diff(xg) * (head(yg, -1L) + tail(yg, -1L)) / 2
+        cdf_indep <- c(0, cumsum(pmax(inc, 0)))
+        cdf_indep <- cdf_indep / cdf_indep[[length(cdf_indep)]]
+        expect_lt(max(abs(cdf_indep - fit$model_future$probability)), 2e-4)
+
+        # Independent quantile-mapping evaluation on saved CDF grids.
+        rows <- mapping$rows[mapping$rows$cf_month == fit$center_month]
+        p <- stats::approx(
+            fit$model_future$x,
+            fit$model_future$probability,
+            xout = rows$input_value,
+            rule = 2,
+            ties = "ordered"
+        )$y
+        q_obs <- stats::approx(
+            fit$observed_reference$inverse_probability,
+            fit$observed_reference$inverse_x,
+            xout = p,
+            rule = 2,
+            ties = "ordered"
+        )$y
+        q_hist <- stats::approx(
+            fit$model_historical$inverse_probability,
+            fit$model_historical$inverse_x,
+            xout = p,
+            rule = 2,
+            ties = "ordered"
+        )$y
+        expect_equal(p, rows$probability)
+        expect_equal(q_obs, rows$observed_quantile)
+        expect_equal(q_hist, rows$historical_quantile)
+        valid <- q_hist > tol
+        expected_adj <- numeric(nrow(rows))
+        expected_adj[valid] <- q_obs[valid] *
+            (rows$input_value[valid] / q_hist[valid])
+        expect_equal(expected_adj, rows$adjusted_value)
+    }
+
+    # Explicit unbounded Gaussian configuration preserves strict zero-denominator
+    # rejection without silent clipping or forged radiation values.
+    expect_error(
+        kqdm_test__execute(
+            "rsds",
+            observed,
+            historical,
+            future,
+            overrides = list(support_policy = "unbounded")
+        ),
+        "positive future value\\(s\\) with a non-positive or near-zero historical-model quantile"
+    )
+})
+
+test_that("hourly kernel QDM support_policy handles bounded_reflection, inactive bounds, and out-of-bounds guards", {
+    # 1. Non-zero-adjacent positive variable (ps around 101325 Pa) does not
+    #    activate lower reflection under lower_reflection so grid resolution
+    #    stays tightly focused around the sample range.
+    base_ps <- 101325 + 400 * sin(2 * pi * seq_len(365L) / 365)
+    ps_obs <- kqdm_test__series("ps", 2001L, base_ps - 100)
+    ps_hist <- kqdm_test__series("ps", 1991L, base_ps)
+    ps_fut <- kqdm_test__series("ps", 2061L, base_ps + 150)
+    ps_res <- kqdm_test__execute("ps", ps_obs, ps_hist, ps_fut)@values[[1L]]
+    expect_identical(ps_res@settings$support_policy, "lower_reflection")
+    expect_identical(
+        ps_res@provenance$diagnostics$implementation$boundary_reflections,
+        list(observed = 0L, historical = 0L, future = 0L)
+    )
+    expect_true(all(
+        ps_res@provenance$diagnostics$months$future_boundary == "none"
+    ))
+    expect_gt(
+        ps_res@provenance$mapping$distributions[[
+            "1"
+        ]]$model_future$summary$density_support[[
+            1L
+        ]],
+        99000
+    )
+
+    # 2. bounded_reflection reflects upper bound on hurs [0, 100] when samples
+    #    approach 100% and rejects out-of-bounds samples explicitly.
+    day_seq <- seq_len(365L)
+    hurs_vals <- pmin(100, 75 + 25 * abs(sin(2 * pi * day_seq / 365)))
+    hurs_obs <- kqdm_test__series("hurs", 2001L, hurs_vals)
+    hurs_hist <- kqdm_test__series("hurs", 1991L, hurs_vals)
+    hurs_fut <- kqdm_test__series("hurs", 2061L, pmin(100, hurs_vals * 0.98))
+    hurs_res <- kqdm_test__execute(
+        "hurs",
+        hurs_obs,
+        hurs_hist,
+        hurs_fut,
+        overrides = list(support_policy = "bounded_reflection")
+    )@values[[1L]]
+    expect_identical(hurs_res@settings$support_policy, "bounded_reflection")
+    expect_true(all(hurs_res@data$value >= 0 & hurs_res@data$value <= 100))
+    expect_true(any(
+        hurs_res@provenance$diagnostics$months$observed_boundary %in%
+            c("upper", "both")
+    ))
+    expect_true(all(vapply(
+        hurs_res@provenance$mapping$distributions,
+        function(fit) {
+            fit$observed_reference$summary$density_support[[2L]] <= 100
+        },
+        logical(1L)
+    )))
+
+    # Out-of-bounds sample (> 100) under bounded_reflection must abort loudly.
+    hurs_oob <- kqdm_test__series("hurs", 2001L, hurs_vals + 15)
+    expect_error(
+        kqdm_test__execute(
+            "hurs",
+            hurs_oob,
+            hurs_hist,
+            hurs_fut,
+            overrides = list(support_policy = "bounded_reflection")
+        ),
+        "above the declared upper bound"
+    )
+
+    # Out-of-bounds negative sample on additive lower-bounded variable aborts.
+    neg_ps <- kqdm_test__series(
+        "ps",
+        2001L,
+        c(-5, seq(10, 500, length.out = 364L))
+    )
+    pos_ps <- kqdm_test__series("ps", 1991L, seq(10, 500, length.out = 365L))
+    expect_error(
+        kqdm_test__execute(
+            "ps",
+            neg_ps,
+            pos_ps,
+            pos_ps,
+            overrides = list(support_policy = "lower_reflection")
+        ),
+        "below the declared lower bound"
+    )
+
+    # 3. Invalid support_policy choice is rejected.
+    expect_error(
+        kqdm_test__execute(
+            "ps",
+            pos_ps,
+            pos_ps,
+            pos_ps,
+            overrides = list(support_policy = "invalid_mode")
+        ),
+        "support_policy"
+    )
 })
 
 # vim: fdm=marker :

@@ -20,6 +20,17 @@ KQDM_PUBLISHED_VARIABLES <- c(
 )
 KQDM_EXPERIMENTAL_VARIABLES <- c("psl", "rlds")
 
+# Supported kernel-density boundary-handling strategies. "lower_reflection"
+# applies Silverman (1986) boundary reflection at finite bounds[1] when the
+# default 3-bandwidth tail crosses the boundary; "bounded_reflection" applies
+# reflection at both finite bounds[1] and bounds[2]; "unbounded" preserves the
+# unconstrained Gaussian/kernel tail (cut = 3).
+KQDM_SUPPORT_POLICIES <- c(
+    "unbounded",
+    "lower_reflection",
+    "bounded_reflection"
+)
+
 # Build variable-specific profiles. Every profile is labelled experimental
 # because the publication does not report the kernel, bandwidth, grid, tail,
 # or zero-denominator conventions needed for an executable implementation.
@@ -32,6 +43,7 @@ kqdm__profiles <- function() {
         bandwidth_adjust = 1,
         grid_points = 2048L,
         tail_policy = "density_grid_clamp",
+        support_policy = "unbounded",
         min_samples = 30L,
         bounds = c(-Inf, Inf),
         zero_tolerance = sqrt(.Machine$double.eps),
@@ -41,19 +53,33 @@ kqdm__profiles <- function() {
         base,
         list(
             tas = list(),
-            ps = list(bounds = c(0, Inf)),
-            hurs = list(transformation = "multiplicative", bounds = c(0, 100)),
+            ps = list(bounds = c(0, Inf), support_policy = "lower_reflection"),
+            hurs = list(
+                transformation = "multiplicative",
+                bounds = c(0, 100),
+                support_policy = "lower_reflection"
+            ),
             sfcWind = list(
                 transformation = "multiplicative",
-                bounds = c(0, Inf)
+                bounds = c(0, Inf),
+                support_policy = "lower_reflection"
             ),
-            rsds = list(transformation = "multiplicative", bounds = c(0, Inf)),
+            rsds = list(
+                transformation = "multiplicative",
+                bounds = c(0, Inf),
+                support_policy = "lower_reflection"
+            ),
             rsdsdiff = list(
                 transformation = "multiplicative",
-                bounds = c(0, Inf)
+                bounds = c(0, Inf),
+                support_policy = "lower_reflection"
             ),
-            psl = list(bounds = c(0, Inf)),
-            rlds = list(transformation = "multiplicative", bounds = c(0, Inf))
+            psl = list(bounds = c(0, Inf), support_policy = "lower_reflection"),
+            rlds = list(
+                transformation = "multiplicative",
+                bounds = c(0, Inf),
+                support_policy = "lower_reflection"
+            )
         )
     )
     signal__build_profiles(
@@ -82,6 +108,7 @@ kqdm__profiles <- function() {
                     "bandwidth_adjust",
                     "grid_points",
                     "tail_policy",
+                    "support_policy",
                     "min_samples",
                     "bounds",
                     "zero_tolerance",
@@ -126,6 +153,10 @@ kqdm__settings <- function(settings) {
                 type = "choice",
                 choices = c("density_grid_clamp", "error")
             ),
+            support_policy = list(
+                type = "choice",
+                choices = KQDM_SUPPORT_POLICIES
+            ),
             min_samples = list(type = "integer", lower = 3L),
             bounds = "bounds",
             zero_tolerance = list(type = "number", lower = 0),
@@ -166,6 +197,38 @@ kqdm__window_months <- function(center_month) {
 }
 # }}}
 
+# Resolve a positive finite KDE bandwidth on the unreflected sample so
+# boundary-reflection augmentation never shrinks bandwidth by sample doubling.
+# kqdm__bandwidth {{{
+kqdm__bandwidth <- function(values, method, label) {
+    bw <- tryCatch(
+        switch(
+            method,
+            nrd0 = stats::bw.nrd0(values),
+            nrd = stats::bw.nrd(values),
+            ucv = stats::bw.ucv(values),
+            bcv = stats::bw.bcv(values),
+            `SJ-ste` = stats::bw.SJ(values, method = "ste"),
+            `SJ-dpi` = stats::bw.SJ(values, method = "dpi"),
+            cli::cli_abort(
+                "Unknown bandwidth method {.val {method}}."
+            )
+        ),
+        error = function(error) {
+            cli::cli_abort(
+                "Kernel-density Quantile Delta Mapping could not fit {.val {label}} with bandwidth method {.val {method}}: {conditionMessage(error)}"
+            )
+        }
+    )
+    if (!is.finite(bw) || bw <= 0) {
+        cli::cli_abort(
+            "Kernel-density Quantile Delta Mapping could not estimate a positive bandwidth for {.val {label}}."
+        )
+    }
+    bw
+}
+# }}}
+
 # Estimate a kernel-density CDF on an explicit grid. Both forward and inverse
 # grids are retained so a saved mapping can be evaluated without refitting.
 # kqdm__density_cdf {{{
@@ -181,24 +244,96 @@ kqdm__density_cdf <- function(values, resolved, label) {
             "Kernel-density Quantile Delta Mapping {.val {label}} requires at least two distinct values."
         )
     }
+    sample_range <- collapse::frange(values, na.rm = FALSE)
+    lower_bound <- resolved$bounds[[1L]]
+    upper_bound <- resolved$bounds[[2L]]
+    support_policy <- resolved$support_policy
+    use_lower <- support_policy %in%
+        c("lower_reflection", "bounded_reflection") &&
+        is.finite(lower_bound)
+    use_upper <- identical(support_policy, "bounded_reflection") &&
+        is.finite(upper_bound)
+
+    if (use_lower && sample_range[[1L]] < lower_bound) {
+        cli::cli_abort(
+            "Kernel-density Quantile Delta Mapping {.val {label}} contains value(s) below the declared lower bound {lower_bound} under {.val {support_policy}}."
+        )
+    }
+    if (use_upper && sample_range[[2L]] > upper_bound) {
+        cli::cli_abort(
+            "Kernel-density Quantile Delta Mapping {.val {label}} contains value(s) above the declared upper bound {upper_bound} under {.val {support_policy}}."
+        )
+    }
+
+    base_bw <- kqdm__bandwidth(values, resolved$bandwidth_method, label)
+    effective_bw <- base_bw * resolved$bandwidth_adjust
+    if (!is.finite(effective_bw) || effective_bw <= 0) {
+        cli::cli_abort(
+            "Kernel-density Quantile Delta Mapping could not estimate a positive bandwidth for {.val {label}}."
+        )
+    }
+
+    raw_from <- sample_range[[1L]] - 3 * effective_bw
+    raw_to <- sample_range[[2L]] + 3 * effective_bw
+    reflect_lower <- use_lower && raw_from < lower_bound
+    reflect_upper <- use_upper && raw_to > upper_bound
+
     # The explicit three-bandwidth support and grid size make the otherwise
     # unreported numerical CDF approximation reproducible across executions.
-    estimate <- tryCatch(
-        stats::density(
-            values,
-            bw = resolved$bandwidth_method,
-            adjust = resolved$bandwidth_adjust,
-            kernel = resolved$kernel,
-            n = resolved$grid_points,
-            cut = 3,
-            na.rm = FALSE
-        ),
-        error = function(error) {
+    # When Silverman reflection is active at a finite bound, reflecting samples
+    # across the boundary preserves total probability mass without leaking
+    # density across the physical endpoint (e.g. negative solar radiation).
+    if (reflect_lower || reflect_upper) {
+        from <- if (reflect_lower) lower_bound else raw_from
+        to <- if (reflect_upper) upper_bound else raw_to
+        if (!is.finite(from) || !is.finite(to) || to <= from) {
             cli::cli_abort(
-                "Kernel-density Quantile Delta Mapping could not fit {.val {label}} with bandwidth method {.val {resolved$bandwidth_method}}: {conditionMessage(error)}"
+                "Kernel-density Quantile Delta Mapping produced an invalid density support [{from}, {to}] for {.val {label}}."
             )
         }
-    )
+        reflected <- list(values)
+        if (reflect_lower) {
+            reflected <- c(reflected, list(2 * lower_bound - values))
+        }
+        if (reflect_upper) {
+            reflected <- c(reflected, list(2 * upper_bound - values))
+        }
+        density_values <- unlist(reflected, use.names = FALSE)
+        estimate <- tryCatch(
+            stats::density(
+                density_values,
+                bw = base_bw,
+                adjust = resolved$bandwidth_adjust,
+                kernel = resolved$kernel,
+                n = resolved$grid_points,
+                from = from,
+                to = to,
+                na.rm = FALSE
+            ),
+            error = function(error) {
+                cli::cli_abort(
+                    "Kernel-density Quantile Delta Mapping could not fit {.val {label}} with bandwidth method {.val {resolved$bandwidth_method}}: {conditionMessage(error)}"
+                )
+            }
+        )
+    } else {
+        estimate <- tryCatch(
+            stats::density(
+                values,
+                bw = base_bw,
+                adjust = resolved$bandwidth_adjust,
+                kernel = resolved$kernel,
+                n = resolved$grid_points,
+                cut = 3,
+                na.rm = FALSE
+            ),
+            error = function(error) {
+                cli::cli_abort(
+                    "Kernel-density Quantile Delta Mapping could not fit {.val {label}} with bandwidth method {.val {resolved$bandwidth_method}}: {conditionMessage(error)}"
+                )
+            }
+        )
+    }
     bandwidth <- estimate$bw
     if (!is.finite(bandwidth) || bandwidth <= 0) {
         cli::cli_abort(
@@ -225,6 +360,15 @@ kqdm__density_cdf <- function(values, resolved, label) {
             "Kernel-density Quantile Delta Mapping produced fewer than two distinct CDF probabilities for {.val {label}}."
         )
     }
+    boundary_applied <- if (reflect_lower && reflect_upper) {
+        "both"
+    } else if (reflect_lower) {
+        "lower"
+    } else if (reflect_upper) {
+        "upper"
+    } else {
+        "none"
+    }
     list(
         x = estimate$x,
         probability = cumulative,
@@ -232,9 +376,13 @@ kqdm__density_cdf <- function(values, resolved, label) {
         inverse_x = estimate$x[inverse_index],
         summary = list(
             samples = sample_count,
-            sample_range = collapse::frange(values, na.rm = FALSE),
+            sample_range = sample_range,
             bandwidth = bandwidth,
-            density_support = collapse::frange(estimate$x, na.rm = FALSE)
+            density_support = collapse::frange(estimate$x, na.rm = FALSE),
+            support_policy = support_policy,
+            boundary_applied = boundary_applied,
+            zero_fraction = sum(abs(values) <= resolved$zero_tolerance) /
+                sample_count
         )
     )
 }
@@ -489,6 +637,12 @@ kqdm__adjust_values <- function(series, resolved, key = NULL, variable = NULL) {
             observed_bandwidth = observed_distribution$summary$bandwidth,
             historical_bandwidth = historical_distribution$summary$bandwidth,
             future_bandwidth = future_distribution$summary$bandwidth,
+            observed_boundary = observed_distribution$summary$boundary_applied,
+            historical_boundary = historical_distribution$summary$boundary_applied,
+            future_boundary = future_distribution$summary$boundary_applied,
+            observed_zero_fraction = observed_distribution$summary$zero_fraction,
+            historical_zero_fraction = historical_distribution$summary$zero_fraction,
+            future_zero_fraction = future_distribution$summary$zero_fraction,
             probability_min = min(mapped$probability),
             probability_max = max(mapped$probability),
             change_min = min(mapped$change),
@@ -554,7 +708,23 @@ kqdm__adjust_values <- function(series, resolved, key = NULL, variable = NULL) {
                 kernel = resolved$kernel,
                 bandwidth_method = resolved$bandwidth_method,
                 grid_points = resolved$grid_points,
-                tail_policy = resolved$tail_policy
+                tail_policy = resolved$tail_policy,
+                support_policy = resolved$support_policy,
+                boundary_reflections = if (length(diagnostics)) {
+                    list(
+                        observed = as.integer(sum(
+                            month_diagnostics$observed_boundary != "none"
+                        )),
+                        historical = as.integer(sum(
+                            month_diagnostics$historical_boundary != "none"
+                        )),
+                        future = as.integer(sum(
+                            month_diagnostics$future_boundary != "none"
+                        ))
+                    )
+                } else {
+                    list(observed = 0L, historical = 0L, future = 0L)
+                }
             )
         )
     )
@@ -614,6 +784,7 @@ kqdm__component <- function() {
                     "bandwidth_adjust",
                     "grid_points",
                     "tail_policy",
+                    "support_policy",
                     "zero_denominator_policy"
                 )],
                 diagnostics = mapped$diagnostics,
@@ -645,6 +816,7 @@ kqdm__component <- function() {
                 "bandwidth_adjust",
                 "grid_points",
                 "tail_policy",
+                "support_policy",
                 "min_samples",
                 "bounds",
                 "zero_tolerance",

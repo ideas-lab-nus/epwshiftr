@@ -1165,7 +1165,17 @@ transform__validate_execution_inputs <- function(
 #'   extension. Its interval-mean reconstruction conserves source energy without
 #'   solar weighting. `model_utc_offset_hours` (default `0`) shifts
 #'   reconstructed UTC model series to the site's fixed standard clock before
-#'   year selection; observed-reference data must already use that clock. All
+#'   year selection; observed-reference data must already use that clock.
+#'   `support_policy` (`"lower_reflection"`, `"bounded_reflection"`, or
+#'   `"unbounded"`) controls kernel-density boundary handling across all
+#'   variables (or per variable, e.g., `rsds = list(support_policy =
+#'   "unbounded")`). By default, non-negative variables (`rsds`, `rsdsdiff`,
+#'   `sfcWind`, `ps`, `psl`, `rlds`, `hurs`) apply Silverman boundary
+#'   reflection at `bounds[1]` when `min(x) - 3 * bw < bounds[1]` so diurnal
+#'   radiation series with nighttime zeros remain on `[0, Inf)`, while `tas`
+#'   uses `"unbounded"`. Setting `support_policy = "unbounded"` retains the
+#'   unbounded Gaussian kernel (`cut = 3`) and its strict zero-denominator
+#'   rejection for multiplicative variables. All
 #'   options are persisted in transform specifications and cache identities.
 #'
 #' @return A reusable `WeatherTransformSpec`.
