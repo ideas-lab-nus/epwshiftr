@@ -118,7 +118,7 @@
   for Draft 2020-12 declarative `Spec` workflow configuration (`epwshiftr shift
   config example|validate` and `epwshiftr shift run --config`) alongside
   `epwshiftr shift spec`, `shift lock`, `shift verify`, and `shift replay`
-  subcommands, documented in the new `reproducible-workflows` article.
+  subcommands, documented in the new `reproducible-workflows` article (#346).
 
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
