@@ -709,14 +709,23 @@ checksum_bytes <- function(bytes, algo = "sha256") {
 }
 # }}}
 # duckdb helpers
+# ddb_driver {{{
+ddb_driver <- function() {
+    if ("shared_home" %in% names(formals(duckdb::duckdb))) {
+        return(duckdb::duckdb(shared_home = FALSE))
+    }
+    duckdb::duckdb()
+}
+# }}}
+
 # ddb_connect {{{
 ddb_connect <- function(dbdir, read_only = FALSE, ...) {
     if (!isTRUE(read_only)) {
-        return(duckdb::dbConnect(duckdb::duckdb(), dbdir = dbdir, ...))
+        return(duckdb::dbConnect(ddb_driver(), dbdir = dbdir, ...))
     }
     tryCatch(
         duckdb::dbConnect(
-            duckdb::duckdb(),
+            ddb_driver(),
             dbdir = dbdir,
             read_only = TRUE,
             ...
@@ -732,7 +741,7 @@ ddb_connect <- function(dbdir, read_only = FALSE, ...) {
                     grepl("already exists", msg, fixed = TRUE)
             ) {
                 conn <- duckdb::dbConnect(
-                    duckdb::duckdb(),
+                    ddb_driver(),
                     dbdir = dbdir,
                     ...
                 )

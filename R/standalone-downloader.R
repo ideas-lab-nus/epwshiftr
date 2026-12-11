@@ -266,15 +266,27 @@ downloader__checksum_bytes <- function(bytes, algo = "sha256") {
 }
 # }}}
 
+# Download-local DuckDB driver; kept here so the module can be copied alone.
+# Passes shared_home = FALSE on duckdb >= 1.5.5 to avoid ~/.duckdb writes and
+# storage notices while remaining compatible with older duckdb releases.
+# downloader__ddb_driver {{{
+downloader__ddb_driver <- function() {
+    if ("shared_home" %in% names(formals(duckdb::duckdb))) {
+        return(duckdb::duckdb(shared_home = FALSE))
+    }
+    duckdb::duckdb()
+}
+# }}}
+
 # Download-local ddb connect; kept here so the module can be copied alone.
 # downloader__ddb_connect {{{
 downloader__ddb_connect <- function(dbdir, read_only = FALSE, ...) {
     if (!isTRUE(read_only)) {
-        return(duckdb::dbConnect(duckdb::duckdb(), dbdir = dbdir, ...))
+        return(duckdb::dbConnect(downloader__ddb_driver(), dbdir = dbdir, ...))
     }
     tryCatch(
         duckdb::dbConnect(
-            duckdb::duckdb(),
+            downloader__ddb_driver(),
             dbdir = dbdir,
             read_only = TRUE,
             ...
@@ -286,7 +298,7 @@ downloader__ddb_connect <- function(dbdir, read_only = FALSE, ...) {
                     grepl("already exists", msg, fixed = TRUE)
             ) {
                 conn <- duckdb::dbConnect(
-                    duckdb::duckdb(),
+                    downloader__ddb_driver(),
                     dbdir = dbdir,
                     ...
                 )

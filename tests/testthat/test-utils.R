@@ -448,4 +448,39 @@ test_that("ddb_connect borrows existing in-process RW instance without shutting 
     expect_false(shutdown_seen)
 })
 
+test_that("ddb_driver and downloader__ddb_driver pass shared_home = FALSE only when duckdb supports it", {
+    seen_modern <- list()
+    local_mocked_bindings(
+        duckdb = function(dbdir = ":memory:", shared_home = NULL) {
+            seen_modern[[length(seen_modern) + 1L]] <<- list(
+                shared_home = shared_home
+            )
+            structure(
+                list(shared_home = shared_home),
+                class = "fake_duckdb_drv"
+            )
+        },
+        .package = "duckdb"
+    )
+    drv_u <- ddb_driver()
+    drv_d <- downloader__ddb_driver()
+    expect_identical(drv_u$shared_home, FALSE)
+    expect_identical(drv_d$shared_home, FALSE)
+    expect_length(seen_modern, 2L)
+
+    seen_legacy <- 0L
+    local_mocked_bindings(
+        duckdb = function(dbdir = ":memory:", read_only = FALSE) {
+            seen_legacy <<- seen_legacy + 1L
+            structure(list(legacy = TRUE), class = "fake_duckdb_drv")
+        },
+        .package = "duckdb"
+    )
+    drv_u_old <- ddb_driver()
+    drv_d_old <- downloader__ddb_driver()
+    expect_true(isTRUE(drv_u_old$legacy))
+    expect_true(isTRUE(drv_d_old$legacy))
+    expect_identical(seen_legacy, 2L)
+})
+
 # vim: fdm=marker :
