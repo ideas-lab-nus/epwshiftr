@@ -1077,4 +1077,128 @@ repro_test__write_annual_epw <- function(
 }
 # }}}
 
+# Multi-experiment ESGF catalog mock reusing `esgf_test__response()` that
+# derives Dataset rows from `file_docs` and honors `latest = TRUE` when set in
+# the query (proving `strict` disables `latest = TRUE` while `upgrade` keeps it).
+# repro_test__mock_esgf {{{
+repro_test__mock_esgf <- function(
+    file_docs,
+    calls = new.env(parent = emptyenv()),
+    env = parent.frame()
+) {
+    calls$queries <- list()
+    test_local_serial_source_apply(env = env)
+    testthat::local_mocked_bindings(
+        query__collect = function(
+            index_node,
+            params,
+            required_fields = NULL,
+            all = FALSE,
+            limit = TRUE,
+            constraints = TRUE,
+            dict_check = FALSE,
+            progress_callback = NULL
+        ) {
+            type <- query_param__value(params$type())
+            latest_q <- shift_test__param_value(params, "latest")
+            calls$queries[[length(calls$queries) + 1L]] <- list(
+                type = type,
+                latest = latest_q,
+                data_node = shift_test__param_value(params, "data_node"),
+                experiment_id = shift_test__param_value(params, "experiment_id")
+            )
+            dt <- data.table::copy(data.table::as.data.table(file_docs))
+            if (isTRUE(latest_q) && "latest" %in% names(dt)) {
+                dt <- dt[is.na(latest) | as.logical(latest)]
+            }
+            for (field in c(
+                "experiment_id",
+                "activity_id",
+                "source_id",
+                "variant_label",
+                "grid_label",
+                "frequency",
+                "table_id",
+                "variable_id",
+                "data_node"
+            )) {
+                vals <- as.character(shift_test__param_value(params, field))
+                vals <- vals[!is.na(vals) & nzchar(vals)]
+                if (length(vals) && field %in% names(dt)) {
+                    dt <- dt[dt[[field]] %in% vals]
+                }
+            }
+            docs <- if (identical(type, "Dataset")) {
+                if (!nrow(dt)) {
+                    dt
+                } else {
+                    ds_cols <- intersect(
+                        c(
+                            "source_id",
+                            "experiment_id",
+                            "variant_label",
+                            "grid_label",
+                            "frequency",
+                            "table_id",
+                            "variable_id",
+                            "activity_id",
+                            "data_node",
+                            "dataset_id",
+                            "instance_id",
+                            "master_id",
+                            "version",
+                            "latest",
+                            "replica"
+                        ),
+                        names(dt)
+                    )
+                    ds <- unique(dt[, ds_cols, with = FALSE])
+                    data.table::set(
+                        ds,
+                        j = "id",
+                        value = paste0(
+                            ds$dataset_id,
+                            ":ds:",
+                            seq_len(nrow(ds))
+                        )
+                    )
+                    data.table::set(
+                        ds,
+                        j = "index_node",
+                        value = rep(as.character(index_node), nrow(ds))
+                    )
+                    data.table::set(
+                        ds,
+                        j = "number_of_files",
+                        value = rep(1L, nrow(ds))
+                    )
+                    data.table::set(
+                        ds,
+                        j = "size",
+                        value = rep(1024, nrow(ds))
+                    )
+                    ds
+                }
+            } else {
+                dt
+            }
+            fields <- query_param__value(params$fields())
+            if (is.null(fields) || identical(fields, "*")) {
+                fields <- names(docs)
+            }
+            params$fields(unique(c(fields, required_fields)))
+            response <- esgf_test__response(docs)
+            list(
+                response = response,
+                docs = response$response$docs,
+                parameter = params
+            )
+        },
+        .package = "epwshiftr",
+        .env = env
+    )
+    invisible(calls)
+}
+# }}}
+
 # vim: fdm=marker :

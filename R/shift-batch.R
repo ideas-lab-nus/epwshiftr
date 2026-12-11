@@ -672,6 +672,10 @@ shift_batch__candidate_reader <- function(
             data_node = climate@data_node
         )
     )
+    if (!is.null(shift_run__scope_get("cmip6_pin"))) {
+        filters[c("latest", "replica", "data_node")] <- NULL
+        filters$distrib <- TRUE
+    }
     cache <- list()
     function(transform_key, alternative, index_node) {
         if (is.null(cache[[index_node]])) {
@@ -791,6 +795,7 @@ shift_batch__available_alternative <- function(
     )
     coverage <- shift_resolve__cmip6_period_coverage
     errors <- character()
+    last_pin_error <- NULL
     for (node in climate@index_nodes) {
         if (identical(ui@batch_context$kind, "discovery")) {
             shift_batch_ui__discovery_update(
@@ -886,6 +891,14 @@ shift_batch__available_alternative <- function(
                 error = function(error) error
             )
             if (inherits(current, "error")) {
+                if (
+                    inherits(
+                        current,
+                        "epwshiftr_replay_pinned_file_unavailable"
+                    )
+                ) {
+                    last_pin_error <- current
+                }
                 errors <- c(errors, conditionMessage(current))
                 shift_batch_ui__discovery_notice(
                     paste(
@@ -919,6 +932,9 @@ shift_batch__available_alternative <- function(
             ),
             "rejected"
         )
+    }
+    if (!is.null(last_pin_error)) {
+        stop(last_pin_error)
     }
     if (length(errors) == length(climate@index_nodes)) {
         cli::cli_abort(c(
@@ -1679,7 +1695,11 @@ shift_batch__future_epw <- function(
             ))
         }
     }
-    subset_discovery <- if (is.null(receipt) && is.null(catalog_reader)) {
+    subset_discovery <- if (
+        is.null(receipt) &&
+            is.null(catalog_reader) &&
+            is.null(shift_run__scope_get("cmip6_pin"))
+    ) {
         subset_adapter__batch_discovery(
             store_root = store_root,
             climate = climate,

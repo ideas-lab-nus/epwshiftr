@@ -70,7 +70,8 @@ SHIFT_RUN_SCOPE <- new.env(parent = emptyenv())
 SHIFT_RUN_SCOPE$current <- list(
     reporter = NULL,
     catalog_unit_total = NULL,
-    run_override = NULL
+    run_override = NULL,
+    cmip6_pin = NULL
 )
 
 # Read the active scoped execution context or one named field from it.
@@ -90,7 +91,7 @@ shift_run__scope_get <- function(field = NULL, default = NULL) {
 # shift_run__with_scope {{{
 shift_run__with_scope <- function(updates, code) {
     checkmate::assert_list(updates, names = "unique")
-    allowed <- c("reporter", "catalog_unit_total", "run_override")
+    allowed <- c("reporter", "catalog_unit_total", "run_override", "cmip6_pin")
     unknown <- setdiff(names(updates), allowed)
     if (length(unknown)) {
         cli::cli_abort(
@@ -1214,6 +1215,27 @@ S7::method(shift_collect, ShiftRequest) <- function(
         } else {
             files <- files$filter_time(time[[1L]], time[[2L]], method = method)
         }
+    }
+    cmip6_pin <- shift_run__scope_get("cmip6_pin")
+    if (!is.null(cmip6_pin)) {
+        pin_scope <- compact_list(list(
+            experiment_id = x@meta$experiment,
+            variable_id = x@meta$variables,
+            source_id = x@meta$source,
+            variant_label = x@meta$variant,
+            table_id = x@meta$filters$table_id,
+            grid_label = x@meta$filters$grid_label,
+            frequency = if (!is.null(x@meta$frequency)) {
+                unique(unname(as.character(x@meta$frequency)))
+            } else {
+                NULL
+            }
+        ))
+        files <- repro_replay__pin_esg_result(
+            files,
+            cmip6_pin,
+            scope_filters = pin_scope
+        )
     }
     query_id <- store$add_files(files, label = label)
     file_dt <- files$to_data_table()
@@ -2595,9 +2617,12 @@ shift_run__cmip6_collect_files <- function(
                 }
             }
             collected_one <- NULL
+            cmip6_pin <- shift_run__scope_get("cmip6_pin")
             for (node in climate@index_nodes) {
                 q <- esg_query(index_node = node)
-                shift_resolve__query_set(q, "latest", TRUE)
+                if (is.null(cmip6_pin)) {
+                    shift_resolve__query_set(q, "latest", TRUE)
+                }
                 shift_resolve__query_set(q, "distrib", TRUE)
                 shift_resolve__query_set(q, "project", "CMIP6")
                 if (!is.null(grp$activity) && nzchar(grp$activity)) {
@@ -2618,11 +2643,14 @@ shift_run__cmip6_collect_files <- function(
                 if (!is.null(tbl_val) && length(tbl_val)) {
                     shift_resolve__query_set(q, "table_id", tbl_val)
                 }
-                if (length(climate@data_node)) {
+                if (is.null(cmip6_pin) && length(climate@data_node)) {
                     shift_resolve__query_set(q, "data_node", climate@data_node)
                 }
                 q$datetime_range(start = dt_start, stop = dt_stop)
                 all_filters <- utils::modifyList(climate@filters, extra_filters)
+                if (!is.null(cmip6_pin)) {
+                    all_filters[c("latest", "replica", "data_node")] <- NULL
+                }
                 if (length(all_filters)) {
                     for (fname in names(all_filters)) {
                         shift_resolve__query_set(
@@ -2665,28 +2693,33 @@ shift_run__cmip6_collect_files <- function(
         }
     }
 
-    if (!n_collected) {
-        return(first_result)
+    cmip6_pin <- shift_run__scope_get("cmip6_pin")
+    combined <- if (!n_collected) {
+        first_result
+    } else if (n_collected == 1L) {
+        first_result
+    } else {
+        merged_docs <- data.table::rbindlist(
+            docs_list[seq_len(n_collected)],
+            use.names = TRUE,
+            fill = TRUE
+        )
+        if ("id" %in% names(merged_docs)) {
+            merged_docs <- unique(merged_docs, by = "id")
+        }
+        st <- query_result__state(first_result)
+        resp <- shift_run__solr_response_envelope(merged_docs)
+        query_result__new(
+            EsgResultFile,
+            index_node = st$index_node,
+            params = st$parameter,
+            result = resp
+        )
     }
-    if (n_collected == 1L) {
-        return(first_result)
+    if (!is.null(cmip6_pin)) {
+        combined <- repro_replay__pin_esg_result(combined, cmip6_pin)
     }
-    merged_docs <- data.table::rbindlist(
-        docs_list[seq_len(n_collected)],
-        use.names = TRUE,
-        fill = TRUE
-    )
-    if ("id" %in% names(merged_docs)) {
-        merged_docs <- unique(merged_docs, by = "id")
-    }
-    st <- query_result__state(first_result)
-    resp <- shift_run__solr_response_envelope(merged_docs)
-    query_result__new(
-        EsgResultFile,
-        index_node = st$index_node,
-        params = st$parameter,
-        result = resp
-    )
+    combined
 }
 # }}}
 
@@ -2978,7 +3011,7 @@ shift_run__extract_cmip6 <- function(
         workers = workers_val,
         resume = isTRUE(resume) && !isTRUE(overwrite),
         retries = retries_val,
-        discover = has_remote,
+        discover = has_remote && is.null(shift_run__scope_get("cmip6_pin")),
         acquisition = acquisition
     )
 

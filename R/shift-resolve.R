@@ -1544,6 +1544,14 @@ shift_resolve__resolve_file_services <- function(
         result_type = "File"
     )
     resolve <- query_result__resolve_file_services
+    od_urls <- result$url_opendap
+    od_nonempty <- if (!is.null(od_urls)) {
+        od_urls[!is.na(od_urls) & nzchar(od_urls)]
+    } else {
+        character()
+    }
+    has_local_od <- length(od_nonempty) > 0L &&
+        all(!grepl("^https?://", od_nonempty, ignore.case = TRUE))
     resolved <- resolve(
         result,
         index_node = NULL,
@@ -1553,7 +1561,13 @@ shift_resolve__resolve_file_services <- function(
             # the extraction stage still opens and validates every chosen file.
             timeout = if (isTRUE(require_opendap)) 20 else 5,
             concurrency = if (isTRUE(require_opendap)) 1L else 32L,
-            sample_per_node = if (isTRUE(require_opendap)) 9L else NULL,
+            sample_per_node = if (
+                isTRUE(require_opendap) && !isTRUE(has_local_od)
+            ) {
+                9L
+            } else {
+                NULL
+            },
             # Explicit refresh bypasses both successful and failed endpoint
             # health entries; ordinary runs retain the shared performance
             # cache used by adjacent method children.
@@ -2022,6 +2036,7 @@ shift_resolve__collect_resolved_inputs <- function(
     fields <- unique(c(SHIFT_WORKFLOW_FILE_FIELDS, plan@meta$collect$fields))
     failures <- list()
     selection_records <- list()
+    last_pin_error <- NULL
     for (node_index in seq_along(nodes)) {
         node_records <- list()
         query_ids <- list(future = NULL, reference = NULL)
@@ -2258,6 +2273,9 @@ shift_resolve__collect_resolved_inputs <- function(
             attempt$selection_records <- selection_records
             stop(attempt)
         }
+        if (inherits(attempt, "epwshiftr_replay_pinned_file_unavailable")) {
+            last_pin_error <- attempt
+        }
         resolution <- if (
             inherits(attempt, "epwshiftr_shift_resolution_error")
         ) {
@@ -2301,6 +2319,10 @@ shift_resolve__collect_resolved_inputs <- function(
             reference_files = node_reference_files,
             resolution = resolution
         )
+    }
+    if (!is.null(last_pin_error)) {
+        last_pin_error$selection_records <- selection_records
+        stop(last_pin_error)
     }
     tryCatch(
         shift_resolve__abort_resolver_exhausted(failures),
@@ -2602,6 +2624,13 @@ shift_resolve__as_esg_query <- function(x) {
         }
     }
     filters <- x@meta$filters
+    cmip6_pin <- shift_run__scope_get("cmip6_pin")
+    if (!is.null(cmip6_pin)) {
+        # Strict replay must see non-latest pinned versions and cross-node
+        # replicas hosted on any healthy data node.
+        filters[c("latest", "replica", "data_node")] <- NULL
+        shift_resolve__query_set(query, "distrib", TRUE)
+    }
     for (name in names(filters)) {
         shift_resolve__query_set(query, name, filters[[name]])
     }

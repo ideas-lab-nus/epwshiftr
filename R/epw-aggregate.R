@@ -111,7 +111,7 @@ epw_agg__normalize_weights <- function(method, weights = NULL) {
     unknown <- setdiff(nms, allowed)
     if (length(unknown)) {
         cli::cli_abort(c(
-            "Unknown weight index name{?s} for method {.val {method}}: {.val {unknown}}.",
+            "Unknown weight index {cli::qty(length(unknown))}name{?s} for method {.val {method}}: {.val {unknown}}.",
             "i" = "Allowed indices: {.val {allowed}}."
         ))
     }

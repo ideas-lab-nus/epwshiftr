@@ -496,6 +496,61 @@ test_that("shift_verify handles 0-output locks, strict mode, invalid locks, and 
         "path to a lock JSON file or a parsed lock list"
     )
     expect_error(shift_verify(ok_lock, dir = tmp, files = c(epw_path)))
+
+    # Compact default print hides absolute local paths and respects n / verbose
+    ok_res <- shift_verify(ok_lock, dir = tmp)
+    ok_compact <- capture.output(print(ok_res, width = 80L))
+    expect_true(any(grepl("Lock Verification \\[future_epw\\]", ok_compact)))
+    expect_false(any(grepl(tmp, ok_compact, fixed = TRUE)))
+    ok_verbose <- capture.output(print(ok_res, verbose = TRUE))
+    expect_true(any(grepl("expected_sha256", ok_verbose, fixed = TRUE)))
+
+    # Replay print compact vs verbose mode
+    replay_stub <- data.table::data.table(
+        product_id = "aggregate_epw--Singapore--tmy--111111111111",
+        original_product_id = "aggregate_epw--Singapore--tmy--000000000000",
+        pipeline = "aggregate_epw",
+        site_id = "Singapore",
+        classification = "materially_drifted",
+        expected_sha256 = strrep("a", 64L),
+        actual_sha256 = strrep("b", 64L),
+        max_abs_diff = 1.25,
+        max_abs_diff_field = "dry_bulb_temperature",
+        drift_causes = list(c("spec_modified")),
+        qa_status = "pass",
+        path = file.path(tmp, "out.epw"),
+        message = "exceeded tolerance"
+    )
+    data.table::setattr(
+        replay_stub,
+        "class",
+        c("shift_replay_result", "data.table", "data.frame")
+    )
+    data.table::setattr(replay_stub, "mode", "upgrade")
+    data.table::setattr(replay_stub, "pipeline", "aggregate_epw")
+    data.table::setattr(replay_stub, "all_bit_exact", FALSE)
+    data.table::setattr(replay_stub, "all_equivalent", FALSE)
+    data.table::setattr(replay_stub, "original_lock_sha256", strrep("c", 64L))
+    data.table::setattr(replay_stub, "new_lock_sha256", strrep("d", 64L))
+    data.table::setattr(replay_stub, "spec_sha256", strrep("e", 64L))
+    data.table::setattr(
+        replay_stub,
+        "new_lock_path",
+        file.path(tmp, "lock.json")
+    )
+
+    rep_compact <- capture.output(print(replay_stub, width = 80L))
+    expect_true(any(grepl(
+        "Workflow Replay \\[aggregate_epw",
+        rep_compact
+    )))
+    expect_true(any(grepl("dry_bulb_temperature", rep_compact, fixed = TRUE)))
+    expect_true(any(grepl("spec_modified", rep_compact, fixed = TRUE)))
+    expect_false(any(grepl(tmp, rep_compact, fixed = TRUE)))
+
+    rep_verbose <- capture.output(print(replay_stub, verbose = TRUE))
+    expect_true(any(grepl("expected_sha256", rep_verbose, fixed = TRUE)))
+    expect_true(any(grepl(tmp, rep_verbose, fixed = TRUE)))
 })
 
 # vim: fdm=marker :

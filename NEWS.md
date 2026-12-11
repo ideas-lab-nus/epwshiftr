@@ -106,6 +106,20 @@
   distinct acquisition vs. research-usability statuses without serializing
   credentials or mandatory absolute paths (#345).
 
+* Added `shift_replay()` supporting `"strict"`, `"upgrade"`, and `"verify"`
+  reproduction modes across all four native pipelines, with cross-machine
+  baseline and input path rebinding (`baselines`, `inputs`), cross-node CMIP6
+  replica failover preserving pinned `version`/`tracking_id`/checksum and
+  OPeNDAP 2x2 boundaries, fail-fast diagnostics on baseline mismatches or
+  retracted climate files, 3-tier output drift classification (`"bit_exact"`,
+  `"numerically_equivalent"`, `"materially_drifted"`) under configurable
+  per-field physical tolerances, evidence-only `drift_causes` attribution, and
+  chained provenance locks via `parent_lock_sha256`. Added matching CLI support
+  for Draft 2020-12 declarative `Spec` workflow configuration (`epwshiftr shift
+  config example|validate` and `epwshiftr shift run --config`) alongside
+  `epwshiftr shift spec`, `shift lock`, `shift verify`, and `shift replay`
+  subcommands, documented in the new `reproducible-workflows` article (#346).
+
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
   transform specification without downloading NetCDF payloads (#133, #242,

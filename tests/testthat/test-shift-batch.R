@@ -1534,19 +1534,15 @@ test_that("climate serialization and current batch receipts round-trip", {
 
 test_that("workflow configuration validates and accepts a boolean common flag", {
     config <- epwshiftr_cli_shift_example_config()
-    for (value in list("common", "false", 1L, NA, c(TRUE, FALSE))) {
-        config$climate$common <- value
+    for (value in list("common", "false", 1L, NA, list(TRUE, FALSE))) {
+        config$sources$cmip6$common <- value
         expect_error(
-            schema_validate(
-                SCHEMA_SHIFT_WORKFLOW_CONFIG,
-                config,
-                name = "config"
-            ),
+            schema__validate_spec(config, mode = "assert", name = "spec"),
             "common"
         )
     }
-    config$climate$common <- NULL
-    expect_true(epwshiftr_cli_config_climate(config$climate)@common)
+    config$sources$cmip6["common"] <- list(NULL)
+    expect_true(epwshiftr_cli_config_climate(config$sources$cmip6)@common)
 
     # Calibration readiness is outside this configuration test; keep it
     # independent of local CDS credentials and remote services.
@@ -1557,11 +1553,17 @@ test_that("workflow configuration validates and accepts a boolean common flag", 
         },
         .package = "epwshiftr"
     )
-    config$climate$common <- FALSE
-    config$climate$model <- 1L
-    config$methods <- c("original_morphing", "isimip3basd")
-    config$transform <- NULL
-    config$calibration <- list(dataset = "era5", years = 1995:2014)
+    config$sources$cmip6$common <- FALSE
+    config$sources$cmip6$model <- 1L
+    config$transforms <- list(
+        list(scale = "monthly", method = "original_morphing"),
+        list(scale = "daily", method = "isimip3basd")
+    )
+    config$calibration <- list(
+        mode = "reanalysis",
+        dataset = "era5",
+        years = "1995:2014"
+    )
     path <- batch_test__write_config(config)
     test_local_dependencies(list(availability = function(...) {
         stop("Unexpected discovery")
@@ -2345,24 +2347,47 @@ test_that("site validation, coordinate defaults, and single-vs-multi batch contr
     )
 })
 
-test_that("version 3 location arrays plan and restore through the CLI", {
+test_that("Draft 2020-12 Spec location arrays plan and restore through the CLI", {
     batch_test__local_availability()
+    south_epw <- get_cache_epw()
+    north_epw <- batch_test__epw()
     config <- epwshiftr_cli_shift_example_config()
-    config$version <- 3L
     config$sites <- list(
-        list(id = "South", epw = config$sites[[1L]]$epw),
-        list(id = "North", epw = batch_test__epw(), label = "North")
+        list(id = "South", epw_hint = "south.epw"),
+        list(id = "North", epw_hint = "north.epw", label = "North")
     )
-    config$climate$model <- 1L
-    config$dir <- tempfile("cli-multi-output-")
+    config$sources$cmip6$model <- 1L
+    out_dir <- tempfile("cli-multi-output-")
     path <- batch_test__write_config(config)
     root <- tempfile("cli-multi-store-")
     base <- c("--quiet", "--store", root, "shift")
-    checked <- epwshiftr_cli(c(base, "config", "validate", "--config", path))
+    baseline_flags <- c(
+        "--baseline",
+        paste0("South=", south_epw),
+        "--baseline",
+        paste0("North=", north_epw)
+    )
+    checked <- epwshiftr_cli(c(
+        base,
+        "config",
+        "validate",
+        "--config",
+        path,
+        baseline_flags
+    ))
     expect_equal(checked$status, 0L, info = checked$error)
     expect_equal(checked$result$validation, "local")
     expect_identical(checked$result$sites$site_id, c("North", "South"))
-    planned <- epwshiftr_cli(c(base, "run", "--config", path, "--dry-run"))
+    planned <- epwshiftr_cli(c(
+        base,
+        "run",
+        "--config",
+        path,
+        "--dir",
+        out_dir,
+        baseline_flags,
+        "--dry-run"
+    ))
     expect_equal(planned$status, 0L, info = planned$error)
     expect_length(planned$result$batch_id, 1L)
     expect_equal(nrow(planned$result$children), 2L)
@@ -2379,11 +2404,11 @@ test_that("version 3 location arrays plan and restore through the CLI", {
         "epw"
     )
     config$epw <- NULL
-    for (ver in c(2L, 1L)) {
-        config$version <- ver
+    for (ver in c("2.0.0", "0.9.0")) {
+        config$schema_version <- ver
         expect_error(
             epwshiftr_cli_read_shift_config(batch_test__write_config(config)),
-            "version 3"
+            "schema_version"
         )
     }
 })
@@ -2625,12 +2650,27 @@ test_that("R and CLI reject invalid method periods before discovery", {
         stop("Unexpected catalog access")
     }))
     config <- epwshiftr_cli_shift_example_config()
-    config$transform <- list(scale = "hourly", method = "kernel_qdm")
-    config$periods <- list(mid = 2050L)
-    config$calibration <- list(dataset = "era5", years = "1995:2014")
+    config$transforms <- list(list(scale = "hourly", method = "kernel_qdm"))
+    config$periods <- list(mid = list(2050L))
+    config$calibration <- list(
+        mode = "reanalysis",
+        dataset = "era5",
+        years = "1995:2014"
+    )
     path <- batch_test__write_config(config)
     root <- tempfile()
-    for (cmd in list(c("config", "validate"), c("run", "--dry-run"))) {
+    out_dir <- tempfile("cli-invalid-period-out-")
+    for (cmd in list(
+        c("config", "validate"),
+        c(
+            "run",
+            "--dir",
+            out_dir,
+            "--baseline",
+            paste0("Singapore=", get_cache_epw()),
+            "--dry-run"
+        )
+    )) {
         res <- epwshiftr_cli(c(
             "--quiet",
             "--store",

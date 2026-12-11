@@ -96,6 +96,7 @@ cli_shift_test__mock_monthly_shared <- local({
             list(epwshiftr.dir_cache = cache_dir),
             .local_envir = env
         )
+        test_local_serial_source_apply(env = env)
         shift_test__mock_collect(data.table::copy(docs), env = env)
     }
 })
@@ -137,20 +138,17 @@ test_that("summary plan IDs prefer normalized lineage and support legacy rows", 
     )
 })
 
-test_that("shift run validates the task-oriented JSON config", {
+test_that("shift run validates the Draft 2020-12 Spec JSON config", {
     store <- tempfile("esg-store-")
+    out_dir <- tempfile("cli-shift-export-")
     config <- tempfile(fileext = ".json")
     cli_shift_test_config(config)
 
     run_mutated_config <- function(
         mutator,
-        args = c("shift", "run", "--dry-run")
+        args = c("shift", "run", "--dir", out_dir, "--dry-run")
     ) {
-        payload <- jsonlite::read_json(
-            config,
-            simplifyVector = TRUE,
-            simplifyDataFrame = FALSE
-        )
+        payload <- jsonlite::fromJSON(config, simplifyVector = FALSE)
         payload <- mutator(payload)
         path <- cli_shift_test_write_config(payload)
         cli_run(store, args, "--config", path)
@@ -162,9 +160,11 @@ test_that("shift run validates the task-oriented JSON config", {
         "run",
         "--config",
         config,
+        "--dir",
+        out_dir,
         "--dry-run"
     ))
-    expect_equal(dry_run$status, 0L)
+    expect_equal(dry_run$status, 0L, info = dry_run$error)
     expect_equal(dry_run$result$status, "dry_run")
     expect_equal(nrow(dry_run$result$cases), 1L)
     expect_true(all(
@@ -180,7 +180,7 @@ test_that("shift run validates the task-oriented JSON config", {
         "--config",
         config
     )
-    expect_equal(validate$status, 0L)
+    expect_equal(validate$status, 0L, info = validate$error)
     expect_equal(validate$result$status, "valid")
 
     example <- tempfile(fileext = ".json")
@@ -192,8 +192,9 @@ test_that("shift run validates the task-oriented JSON config", {
         "--output",
         example
     )
-    expect_equal(written$status, 0L)
+    expect_equal(written$status, 0L, info = written$error)
     expect_true(file.exists(example))
+    repro_test__assert_no_abs_paths(written$result$config)
     expect_equal(
         cli_run(
             store,
@@ -206,12 +207,13 @@ test_that("shift run validates the task-oriented JSON config", {
         0L
     )
 
+    # Absolute paths in epw_hint are rejected by Draft 2020-12 spec.schema.json.
     invalid <- run_mutated_config(function(p) {
-        p$sites[[1L]]$epw <- NULL
+        p$sites[[1L]]$epw_hint <- "/abs/path/singapore.epw"
         p
     })
     expect_equal(invalid$status, 2L)
-    expect_match(invalid$error, "epw")
+    expect_match(invalid$error, "epw_hint")
 
     invalid <- run_mutated_config(function(p) {
         p$surprise <- TRUE
@@ -220,19 +222,18 @@ test_that("shift run validates the task-oriented JSON config", {
     expect_equal(invalid$status, 2L)
     expect_match(invalid$error, "surprise")
 
-    # The previous split model/scenarios/cmip6 shape is not accepted.
+    # Legacy unreleased v3 shape (`version`/`climate`/`dir`) is rejected cleanly.
     invalid <- run_mutated_config(function(p) {
-        p$model <- p$climate$model
-        p$scenarios <- p$climate$scenarios
-        p$cmip6 <- p$climate[setdiff(
-            names(p$climate),
-            c("provider", "model", "scenarios")
-        )]
-        p$climate <- NULL
-        p
+        list(
+            version = 3L,
+            sites = list(list(id = "Singapore", epw = get_cache_epw())),
+            climate = p$sources$cmip6,
+            periods = p$periods,
+            transform = p$transforms[[1L]],
+            dir = "future-epw"
+        )
     })
     expect_equal(invalid$status, 2L)
-    expect_match(invalid$error, "climate")
 
     invalid <- run_mutated_config(function(p) {
         p$periods <- list(`2060s` = "not-a-year")
@@ -247,7 +248,7 @@ test_that("shift run validates the task-oriented JSON config", {
         p["reference"] <- list(NULL)
         p
     })
-    expect_equal(baseline_reference$status, 0L)
+    expect_equal(baseline_reference$status, 0L, info = baseline_reference$error)
     expect_equal(
         baseline_reference$result$explain[step == "reference", detail],
         "none"
@@ -265,6 +266,7 @@ test_that("shift run validates the task-oriented JSON config", {
         0L
     )
 
+    # Unknown legacy `observed_reference` field is rejected by schema.
     invalid <- run_mutated_config(
         function(p) {
             p$reference <- historical_ref
@@ -280,13 +282,18 @@ test_that("shift run validates the task-oriented JSON config", {
         run_mutated_config(function(p) {
             p$reference <- list(
                 mode = "plan",
-                plan_id = "REFERENCE_PLAN_ID",
-                periods = list(reference = 1995L)
+                plan_id = list("REFERENCE_PLAN_ID"),
+                periods = list(reference = list(1995L))
             )
             p
         })$status,
         1L
     )
+
+    # Missing required --dir fails with usage error exit code 2.
+    missing_dir <- cli_run(store, "shift", "run", "--config", config)
+    expect_equal(missing_dir$status, 2L)
+    expect_match(missing_dir$error, "--dir")
 
     # Removed request/site/stage-list configs are intentionally rejected.
     invalid <- run_mutated_config(function(p) {
@@ -388,6 +395,7 @@ test_that("shift CLI maps reduced motion independently from detail", {
 
 test_that("shift CLI registers, inspects, and cancels background batches", {
     store <- tempfile("esg-background-store-")
+    out_dir <- tempfile("cli-bg-export-")
     config <- tempfile(fileext = ".json")
     cli_shift_test_config(config)
     launched <- NULL
@@ -403,9 +411,11 @@ test_that("shift CLI registers, inspects, and cancels background batches", {
         "run",
         "--config",
         config,
+        "--dir",
+        out_dir,
         "--background"
     )
-    expect_equal(queued$status, 0L)
+    expect_equal(queued$status, 0L, info = queued$error)
     expect_equal(queued$result$status, "queued")
     batch_id <- queued$result$batch_id
     expect_identical(launched$job$batch_id, batch_id)
@@ -437,6 +447,8 @@ test_that("shift CLI registers, inspects, and cancels background batches", {
         "run",
         "--config",
         config,
+        "--dir",
+        out_dir,
         "--dry-run",
         "--background"
     )
@@ -459,6 +471,7 @@ test_that("shift CLI reads live sidecars while a worker owns DuckDB", {
     plan <- epwshiftr_cli_config_plan(
         epwshiftr_cli_read_shift_config(config),
         store = store,
+        dir = tempfile("cli-lock-export-"),
         ui = shift_ui("none")
     )
     run <- shift_run(
@@ -535,10 +548,20 @@ test_that("shift CLI executes and inspects one persisted workflow run", {
 
     calls <- cli_shift_test__mock_monthly_shared()
     store <- tempfile("esg-store-")
+    out_dir <- tempfile("cli-shift-export-")
     config <- tempfile(fileext = ".json")
     cli_shift_test_config(config)
 
-    result <- cli_run(store, "shift", "run", "--config", config)
+    result <- cli_run(
+        store,
+        "shift",
+        "run",
+        "--config",
+        config,
+        "--dir",
+        out_dir,
+        "--overwrite"
+    )
     expect_equal(result$status, 0L, info = result$error)
     expect_equal(result$result$status, "completed")
     expect_length(result$result$batch_id, 1L)
@@ -792,53 +815,50 @@ test_that("config supports method matrices, typed models, ERA5, and explicit tra
         "--model",
         "2"
     ))$config
-    expect_identical(config$climate$model, 2L)
+    expect_identical(config$sources$cmip6$model, 2L)
+    expect_identical(config$calibration$mode, "reanalysis")
     expect_identical(config$calibration$dataset, "era5")
-    config$control$refresh <- TRUE
     parsed <- epwshiftr_cli_read_shift_config(
         cli_shift_test_write_config(config)
     )
-    climate <- epwshiftr_cli_config_climate(parsed$climate)
+    climate <- epwshiftr_cli_config_climate(parsed$sources$cmip6)
     expect_identical(climate@n_models, 2L)
     expect_null(climate@frequency)
-    expect_true(epwshiftr_cli_config_control(parsed$control)@refresh)
-    observed <- cli_shift__config_reference(parsed$calibration, "calibration")
+    expect_true(
+        epwshiftr_cli_config_control(parsed$control, refresh = TRUE)@refresh
+    )
+    observed <- cli_shift__config_calibration(parsed$calibration)
     expect_true(S7::S7_inherits(observed, ShiftReanalysisSpec))
     expect_equal(observed@years, 1995:2014)
 
-    config$methods <- NULL
-    config$transform <- list(
+    config$transforms <- list(
         list(scale = "daily", method = "epwshiftr", reconstruction = "power"),
         list(scale = "daily", method = "epwshiftr", reconstruction = "btws")
     )
-    config$climate["model"] <- list(NULL)
+    config$sources$cmip6["model"] <- list(NULL)
     parsed <- epwshiftr_cli_read_shift_config(
         cli_shift_test_write_config(config)
     )
-    transforms <- cli_shift__config_transform(parsed$transform)
+    transforms <- cli_shift__config_transforms(parsed$transforms)
     expect_length(transforms, 2L)
     expect_identical(
         vapply(transforms, function(x) x@reconstruction, character(1L)),
         c("power", "btws")
     )
-    expect_null(epwshiftr_cli_config_climate(parsed$climate)@n_models)
+    expect_null(epwshiftr_cli_config_climate(parsed$sources$cmip6)@n_models)
 
-    config$methods <- "qdm"
+    # Secrets and unknown fields in Spec JSON are strictly rejected.
+    bad_extra <- config
+    bad_extra$methods <- list("qdm")
     expect_error(
-        epwshiftr_cli_read_shift_config(cli_shift_test_write_config(config)),
-        "methods.*transform|transform.*methods"
+        epwshiftr_cli_read_shift_config(cli_shift_test_write_config(bad_extra)),
+        "methods"
     )
-    config$methods <- NULL
-    config$observed_reference <- config$calibration
+    bad_cal <- config
+    bad_cal$calibration$api_key <- "must-not-be-stored"
     expect_error(
-        epwshiftr_cli_read_shift_config(cli_shift_test_write_config(config)),
-        "either calibration"
-    )
-    config$observed_reference <- NULL
-    config$calibration$key <- "must-not-be-stored"
-    expect_error(
-        epwshiftr_cli_read_shift_config(cli_shift_test_write_config(config)),
-        "key"
+        epwshiftr_cli_read_shift_config(cli_shift_test_write_config(bad_cal)),
+        "api_key|secret|credential"
     )
 })
 
@@ -923,9 +943,8 @@ test_that("dry-run batch receipts reopen offline through CLI and R", {
         "--model",
         "2"
     ))$config
-    config$sites[[1L]]$epw <- get_cache_epw()
-    config$dir <- tempfile("cli-batch-output-")
-    config$periods <- list(future = 2049:2050)
+    out_dir <- tempfile("cli-batch-output-")
+    config$periods <- list(future = list(2049L, 2050L))
     root <- tempfile("cli-batch-store-")
     path <- cli_shift_test_write_config(config)
     text <- capture.output(
@@ -936,11 +955,15 @@ test_that("dry-run batch receipts reopen offline through CLI and R", {
             "run",
             "--config",
             path,
+            "--dir",
+            out_dir,
+            "--baseline",
+            paste0("Singapore=", get_cache_epw()),
             "--dry-run",
             quiet = FALSE
         )
     )
-    expect_equal(result$status, 0L)
+    expect_equal(result$status, 0L, info = result$error)
     expect_true(jsonlite::validate(paste(text, collapse = "\n")))
     id <- result$result$batch_id
     # Reopening uses persisted child plans, even if discovery is unavailable.
@@ -1120,16 +1143,18 @@ test_that("persisted batch plans execute, reuse artifacts, and repair missing ex
     config_path <- tempfile(fileext = ".json")
     cli_shift_test_config(config_path)
     config <- epwshiftr_cli_read_shift_config(config_path)
-    config$climate$model <- 1L
-    config$control$overwrite <- FALSE
+    config$sources$cmip6$model <- 1L
     config_path <- cli_shift_test_write_config(config)
     root <- tempfile("cli-batch-integration-")
+    out_dir <- tempfile("cli-batch-export-")
     planned <- cli_run(
         root,
         "shift",
         "run",
         "--config",
         config_path,
+        "--dir",
+        out_dir,
         "--dry-run"
     )
     expect_equal(planned$status, 0L, info = planned$error)
@@ -1146,7 +1171,15 @@ test_that("persisted batch plans execute, reuse artifacts, and repair missing ex
     receipt_path <- shift_batch__receipt_path(file.path(root, "batches", id))
     receipt_hash <- tools::md5sum(receipt_path)
 
-    reused <- cli_run(root, "shift", "run", "--config", config_path)
+    reused <- cli_run(
+        root,
+        "shift",
+        "run",
+        "--config",
+        config_path,
+        "--dir",
+        out_dir
+    )
     expect_equal(reused$status, 0L, info = reused$error)
     expect_identical(reused$result$children$run_id, child_ids)
     expect_identical(reused$result$execution$action, "reused")
@@ -1154,7 +1187,16 @@ test_that("persisted batch plans execute, reuse artifacts, and repair missing ex
     expect_identical(tools::md5sum(receipt_path), receipt_hash)
     expect_equal(length(calls$types), collected)
     human <- capture.output(
-        cli_run(root, "shift", "run", "--config", config_path, quiet = FALSE),
+        cli_run(
+            root,
+            "shift",
+            "run",
+            "--config",
+            config_path,
+            "--dir",
+            out_dir,
+            quiet = FALSE
+        ),
         type = "message"
     )
     expect_equal(

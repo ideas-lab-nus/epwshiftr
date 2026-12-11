@@ -1314,4 +1314,15 @@ test_that("epw_agg__tmy3_persistence_select() computes rule maxima over survivin
     expect_identical(res_cnt$chosen, 3L)
 })
 
+test_that("epw_aggregate reports unknown weight index names cleanly without cli pluralization failure", {
+    expect_error(
+        epw_aggregate("tmy3", weights = c(dry_bulb = 1)),
+        "Unknown weight index name for method"
+    )
+    expect_error(
+        epw_aggregate("tmy3", weights = c(dry_bulb = 0.5, ghi = 0.5)),
+        "Unknown weight index names for method"
+    )
+})
+
 # vim: fdm=marker :

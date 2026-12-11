@@ -270,7 +270,8 @@ test_that("scoped execution context restores nested, null, and failing values", 
         list(
             reporter = "rep-1",
             catalog_unit_total = 3L,
-            run_override = "run-1"
+            run_override = "run-1",
+            cmip6_pin = NULL
         )
     )
     expect_identical(

@@ -13,12 +13,13 @@ shift_spec(
   overwrite = FALSE
 )
 
-\method{print}{shift_spec}(x, ...)
+\method{print}{shift_spec}(x, n = 5L, width = NULL, verbose = FALSE, ...)
 }
 \arguments{
-\item{x}{A workflow object or persisted identifier supported by \code{epwshiftr}:
-a \code{ShiftBatch}, \code{ShiftRun}, \code{ShiftPlan}, \code{ShiftOutputs}, \code{ShiftClimate},
-reanalysis/aggregation output table or directory, or a \code{character(1)} saved
+\item{x}{A workflow object, persisted identifier, or existing Spec JSON file
+path supported by \code{epwshiftr}: a \code{ShiftBatch}, \code{ShiftRun}, \code{ShiftPlan},
+\code{ShiftOutputs}, \code{ShiftClimate}, reanalysis/aggregation output table or
+directory, an existing \code{.json} Spec file path, or a \code{character(1)} saved
 run/batch ID resolved via \code{shift_get()}.}
 
 \item{path}{Optional file path to write the validated \code{Spec} JSON atomically.}
@@ -32,6 +33,14 @@ external reference metadata entries (\code{id}, \code{kind}, and optional \code{
 
 \item{overwrite}{Logical scalar. If \code{FALSE} (default), refuse to overwrite
 an existing file at \code{path}.}
+
+\item{n}{Maximum number of rows to preview in tabular sections. Use \code{Inf} or
+\code{NULL} to show all rows. Default: \code{5L}.}
+
+\item{width}{Optional console width override in characters. Default: \code{NULL}.}
+
+\item{verbose}{Whether to display full 64-character SHA-256 digests and
+expanded detail bullets. Default: \code{FALSE}.}
 
 \item{...}{Ignored.}
 }

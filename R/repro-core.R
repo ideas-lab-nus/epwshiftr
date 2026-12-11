@@ -2174,9 +2174,10 @@ repro__dispatch_pipeline <- function(x) {
 #' specification (`Spec`) capturing declarative study intent without
 #' machine-specific absolute paths or credentials.
 #'
-#' @param x A workflow object or persisted identifier supported by `epwshiftr`:
-#'   a `ShiftBatch`, `ShiftRun`, `ShiftPlan`, `ShiftOutputs`, `ShiftClimate`,
-#'   reanalysis/aggregation output table or directory, or a `character(1)` saved
+#' @param x A workflow object, persisted identifier, or existing Spec JSON file
+#'   path supported by `epwshiftr`: a `ShiftBatch`, `ShiftRun`, `ShiftPlan`,
+#'   `ShiftOutputs`, `ShiftClimate`, reanalysis/aggregation output table or
+#'   directory, an existing `.json` Spec file path, or a `character(1)` saved
 #'   run/batch ID resolved via `shift_get()`.
 #' @param path Optional file path to write the validated `Spec` JSON atomically.
 #' @param store Optional path to the `epwshiftr` store directory used to resolve
@@ -2204,33 +2205,45 @@ shift_spec <- function(
 
     ext_refs <- repro__normalize_external_refs(external_references)
 
-    target <- repro__dispatch_pipeline(x)
-    spec <- switch(
-        state__coalesce(target, ""),
-        future = repro_future__build_spec(
-            x,
-            store = store,
-            external_references = ext_refs
-        ),
-        extract = repro_extract__build_spec(
-            x,
-            store = store,
-            external_references = ext_refs
-        ),
-        reanalysis = repro_reanalysis__build_spec(
-            x,
-            store = store,
-            external_references = ext_refs
-        ),
-        aggregate = repro_aggregate__build_spec(
-            x,
-            store = store,
-            external_references = ext_refs
-        ),
-        cli::cli_abort(
-            "Unsupported input of class {.cls {class(x)}} for {.fn shift_spec}."
+    if (repro__is_json_file_input(x)) {
+        spec <- repro__read_json_file(x, label = "spec")
+        if (!is.null(ext_refs)) {
+            spec$external_references <- ext_refs
+        }
+    } else if (inherits(x, "shift_spec")) {
+        spec <- unclass(x)
+        if (!is.null(ext_refs)) {
+            spec$external_references <- ext_refs
+        }
+    } else {
+        target <- repro__dispatch_pipeline(x)
+        spec <- switch(
+            state__coalesce(target, ""),
+            future = repro_future__build_spec(
+                x,
+                store = store,
+                external_references = ext_refs
+            ),
+            extract = repro_extract__build_spec(
+                x,
+                store = store,
+                external_references = ext_refs
+            ),
+            reanalysis = repro_reanalysis__build_spec(
+                x,
+                store = store,
+                external_references = ext_refs
+            ),
+            aggregate = repro_aggregate__build_spec(
+                x,
+                store = store,
+                external_references = ext_refs
+            ),
+            cli::cli_abort(
+                "Unsupported input of class {.cls {class(x)}} for {.fn shift_spec}."
+            )
         )
-    )
+    }
 
     repro__assert_no_secrets(spec, context = "spec")
     schema__validate_spec(unclass(spec), mode = "assert", name = "spec")
@@ -2249,9 +2262,10 @@ shift_spec <- function(
 #' provenance and artifact integrity record (`Lock`) paired with a canonical
 #' `spec_sha256`, without serializing credentials or mandatory absolute paths.
 #'
-#' @param x An executed workflow object or persisted identifier supported by
-#'   `epwshiftr`: a `ShiftBatch`, `ShiftRun`, `ShiftOutputs`, `ShiftClimate`,
-#'   reanalysis/aggregation output table or directory, or a `character(1)` saved
+#' @param x An executed workflow object, persisted identifier, or existing Lock
+#'   JSON file path supported by `epwshiftr`: a `ShiftBatch`, `ShiftRun`,
+#'   `ShiftOutputs`, `ShiftClimate`, reanalysis/aggregation output table or
+#'   directory, an existing `.json` Lock file path, or a `character(1)` saved
 #'   run/batch ID resolved via `shift_get()`. Unexecuted `ShiftPlan` objects
 #'   are rejected because execution evidence is required.
 #' @param path Optional file path to write the validated `Lock` JSON atomically.
@@ -2264,6 +2278,9 @@ shift_spec <- function(
 #'   entries in `outputs`.
 #' @param external_references Optional list or data frame of non-executable
 #'   external reference metadata entries.
+#' @param parent_lock_sha256 Optional 64-character lowercase SHA-256 hex digest
+#'   of a parent Lock file superseded by this lock (used by upgrade replay
+#'   provenance chains).
 #' @param overwrite Logical scalar. If `FALSE` (default), refuse to overwrite
 #'   existing files at `path` or `spec_path`.
 #'
@@ -2279,6 +2296,7 @@ shift_lock <- function(
     store = NULL,
     output_dir = NULL,
     external_references = NULL,
+    parent_lock_sha256 = NULL,
     overwrite = FALSE
 ) {
     checkmate::assert_string(path, min.chars = 1L, null.ok = TRUE)
@@ -2286,6 +2304,25 @@ shift_lock <- function(
     checkmate::assert_string(store, min.chars = 1L, null.ok = TRUE)
     checkmate::assert_string(output_dir, min.chars = 1L, null.ok = TRUE)
     checkmate::assert_flag(overwrite)
+
+    parent_sha <- NULL
+    if (!is.null(parent_lock_sha256)) {
+        if (
+            !is.character(parent_lock_sha256) ||
+                length(parent_lock_sha256) != 1L ||
+                is.na(parent_lock_sha256)
+        ) {
+            cli::cli_abort(
+                "{.arg parent_lock_sha256} must be a 64-character lowercase SHA-256 hex digest."
+            )
+        }
+        parent_sha <- repro__sha256_or_null(parent_lock_sha256)
+        if (is.null(parent_sha) || !identical(parent_sha, parent_lock_sha256)) {
+            cli::cli_abort(
+                "{.arg parent_lock_sha256} must be a 64-character lowercase SHA-256 hex digest."
+            )
+        }
+    }
 
     if (!isTRUE(overwrite)) {
         if (!is.null(path) && file.exists(path)) {
@@ -2298,6 +2335,24 @@ shift_lock <- function(
                 "Output file already exists: {.path {spec_path}}. Set {.arg overwrite = TRUE} to replace it."
             )
         }
+    }
+
+    if (repro__is_json_file_input(x) || inherits(x, "shift_lock")) {
+        lock <- if (inherits(x, "shift_lock")) {
+            unclass(x)
+        } else {
+            repro__read_json_file(x, label = "lock")
+        }
+        if (!is.null(parent_sha)) {
+            lock$parent_lock_sha256 <- parent_sha
+        }
+        repro__assert_no_secrets(lock, context = "lock")
+        schema__validate_lock(unclass(lock), mode = "assert", name = "lock")
+        out <- structure(unclass(lock), class = c("shift_lock", "list"))
+        if (!is.null(path)) {
+            repro__write_json_atomic(out, path = path, overwrite = overwrite)
+        }
+        return(out)
     }
 
     target <- repro__dispatch_pipeline(x)
@@ -2366,6 +2421,9 @@ shift_lock <- function(
     )
 
     lock$spec_sha256 <- repro__canonical_sha256(spec)
+    if (!is.null(parent_sha)) {
+        lock$parent_lock_sha256 <- parent_sha
+    }
     repro__assert_no_secrets(lock, context = "lock")
     schema__validate_lock(unclass(lock), mode = "assert", name = "lock")
 
@@ -2381,81 +2439,698 @@ shift_lock <- function(
 # }}}
 
 #' @rdname shift_spec
+#' @param n Maximum number of rows to preview in tabular sections. Use `Inf` or
+#'   `NULL` to show all rows. Default: `5L`.
+#' @param width Optional console width override in characters. Default: `NULL`.
+#' @param verbose Whether to display full 64-character SHA-256 digests and
+#'   expanded detail bullets. Default: `FALSE`.
 #' @param ... Ignored.
 #' @export
 # print.shift_spec {{{
-print.shift_spec <- function(x, ...) {
+print.shift_spec <- function(
+    x,
+    n = 5L,
+    width = NULL,
+    verbose = FALSE,
+    ...
+) {
+    if (is.null(n)) {
+        n <- Inf
+    }
+    checkmate::assert_number(n, lower = 1, finite = FALSE)
+    checkmate::assert_integerish(width, lower = 40L, len = 1L, null.ok = TRUE)
+    checkmate::assert_flag(verbose)
+
     pipeline <- state__nonempty_chr1(x$pipeline, default = "unknown")
     ver <- state__nonempty_chr1(x$schema_version, default = "unknown")
-    n_sites <- length(x$sites)
-    n_transforms <- if (is.list(x$transforms)) length(x$transforms) else 0L
-    has_agg <- is.list(x$aggregate) && length(x$aggregate) > 0L
-    spec_sha <- tryCatch(
-        substr(repro__canonical_sha256(x), 1L, 12L),
+    spec_sha_full <- tryCatch(
+        repro__canonical_sha256(x),
         error = function(e) NA_character_
     )
+    spec_sha <- if (is.na(spec_sha_full)) {
+        NULL
+    } else if (isTRUE(verbose)) {
+        spec_sha_full
+    } else {
+        substr(spec_sha_full, 1L, 12L)
+    }
 
-    cat(sprintf(
-        "<shift_spec> pipeline=%s schema_version=%s\n",
-        pipeline,
-        ver
-    ))
-    cat(sprintf(
-        "  sites: %d | transforms: %d | aggregate: %s | sha256: %s\n",
-        n_sites,
-        n_transforms,
-        if (has_agg) {
-            state__nonempty_chr1(x$aggregate$method, default = "yes")
+    site_ids <- if (is.list(x$sites) && length(x$sites)) {
+        vapply(
+            x$sites,
+            function(s) state__nonempty_chr1(s$id, default = "site"),
+            character(1L)
+        )
+    } else {
+        character()
+    }
+    sites_lbl <- if (!length(site_ids)) {
+        "0"
+    } else if (length(site_ids) <= 4L || isTRUE(verbose)) {
+        sprintf("%d (%s)", length(site_ids), paste(site_ids, collapse = ", "))
+    } else {
+        sprintf(
+            "%d (%s, ...)",
+            length(site_ids),
+            paste(site_ids[1:3], collapse = ", ")
+        )
+    }
+
+    fmt_years <- function(vals) {
+        if (is.null(vals) || !length(vals)) {
+            return(NULL)
+        }
+        raw <- unlist(vals, use.names = FALSE)
+        yrs <- suppressWarnings(as.integer(raw))
+        if (
+            length(yrs) &&
+                all(!is.na(yrs)) &&
+                all(as.character(yrs) == trimws(as.character(raw)))
+        ) {
+            if (
+                length(yrs) > 2L &&
+                    identical(yrs, seq.int(min(yrs), max(yrs)))
+            ) {
+                return(sprintf("%d:%d", min(yrs), max(yrs)))
+            }
+            return(paste(yrs, collapse = ", "))
+        }
+        paste(as.character(raw), collapse = ", ")
+    }
+
+    source_parts <- character()
+    if (is.list(x$sources)) {
+        if (is.list(x$sources$cmip6)) {
+            cm <- x$sources$cmip6
+            bits <- c("CMIP6")
+            if (!is.null(cm$model)) {
+                bits <- c(bits, paste(unlist(cm$model), collapse = ", "))
+            }
+            if (!is.null(cm$scenarios)) {
+                bits <- c(bits, paste(unlist(cm$scenarios), collapse = ", "))
+            }
+            if (!is.null(cm$member)) {
+                bits <- c(bits, paste(unlist(cm$member), collapse = ", "))
+            }
+            if (!is.null(cm$frequency)) {
+                bits <- c(bits, paste(unlist(cm$frequency), collapse = ", "))
+            }
+            source_parts <- c(source_parts, paste(bits, collapse = " \u00b7 "))
+        }
+        if (is.list(x$sources$reanalysis)) {
+            re <- x$sources$reanalysis
+            ds <- toupper(state__nonempty_chr1(re$dataset, default = "ERA5"))
+            var_lbl <- if (
+                is.list(re$variables) || is.character(re$variables)
+            ) {
+                nv <- length(unlist(re$variables, use.names = FALSE))
+                if (nv > 0L) sprintf("%d vars", nv) else NULL
+            } else {
+                NULL
+            }
+            bits <- c(
+                ds,
+                state__nonempty_chr1(re$product, default = NULL),
+                state__nonempty_chr1(re$access, default = NULL),
+                var_lbl
+            )
+            bits <- bits[!vapply(bits, is.null, logical(1L))]
+            source_parts <- c(source_parts, paste(bits, collapse = " \u00b7 "))
+        }
+        if (is.list(x$sources$input_epws) && length(x$sources$input_epws)) {
+            source_parts <- c(
+                source_parts,
+                sprintf("input_epws (%d files)", length(x$sources$input_epws))
+            )
+        }
+    }
+
+    periods_lbl <- if (is.list(x$periods) && length(x$periods)) {
+        p_nms <- names(x$periods)
+        if (is.null(p_nms) || !any(nzchar(p_nms))) {
+            fmt_years(x$periods)
         } else {
-            "none"
+            p_vals <- vapply(
+                seq_along(x$periods),
+                function(i) {
+                    nm <- if (nzchar(p_nms[[i]])) {
+                        p_nms[[i]]
+                    } else {
+                        as.character(i)
+                    }
+                    val_s <- state__coalesce(fmt_years(x$periods[[i]]), "-")
+                    sprintf("%s (%s)", nm, val_s)
+                },
+                character(1L)
+            )
+            paste(p_vals, collapse = ", ")
+        }
+    } else {
+        NULL
+    }
+
+    transforms_lbl <- if (is.list(x$transforms) && length(x$transforms)) {
+        tr_vals <- vapply(
+            x$transforms,
+            function(tr) {
+                sc <- state__nonempty_chr1(tr$scale, default = NULL)
+                md <- state__nonempty_chr1(
+                    tr$method,
+                    default = state__nonempty_chr1(tr$name, default = "custom")
+                )
+                if (!is.null(sc)) paste0(sc, "/", md) else md
+            },
+            character(1L)
+        )
+        paste(tr_vals, collapse = ", ")
+    } else {
+        NULL
+    }
+
+    ref_lbl <- if (is.list(x$reference) && length(x$reference)) {
+        rk <- state__nonempty_chr1(
+            x$reference$mode,
+            default = state__nonempty_chr1(
+                x$reference$kind,
+                default = state__nonempty_chr1(
+                    x$reference$experiment,
+                    default = "reference"
+                )
+            )
+        )
+        ry <- fmt_years(
+            if (!is.null(x$reference$years)) {
+                x$reference$years
+            } else {
+                x$reference$periods
+            }
+        )
+        if (!is.null(ry) && nzchar(ry)) sprintf("%s (%s)", rk, ry) else rk
+    } else {
+        NULL
+    }
+
+    agg_lbl <- if (is.list(x$aggregate) && length(x$aggregate)) {
+        am <- state__nonempty_chr1(x$aggregate$method, default = "enabled")
+        sm <- x$aggregate$boundary_smoothing_hours
+        if (!is.null(sm)) {
+            sprintf("%s (smoothing = %sh)", am, as.character(sm))
+        } else {
+            am
+        }
+    } else {
+        NULL
+    }
+
+    ext_lbl <- if (
+        is.list(x$external_references) && length(x$external_references)
+    ) {
+        ids <- vapply(
+            x$external_references,
+            function(r) state__nonempty_chr1(r$id, default = "ref"),
+            character(1L)
+        )
+        sprintf("%d (%s)", length(ids), paste(ids, collapse = ", "))
+    } else {
+        NULL
+    }
+
+    facts <- list(
+        "Schema" = ver,
+        "Spec SHA-256" = spec_sha,
+        "Sites" = sites_lbl,
+        "Sources" = if (length(source_parts)) {
+            paste(source_parts, collapse = " ; ")
+        } else {
+            NULL
         },
-        if (is.na(spec_sha)) "n/a" else spec_sha
-    ))
+        "Periods" = periods_lbl,
+        "Transforms" = transforms_lbl,
+        "Reference" = ref_lbl,
+        "Aggregate" = agg_lbl,
+        "External refs" = ext_lbl
+    )
+
+    term__use_width(width)
+    lines <- cli::cli_fmt({
+        esg__print_header(sprintf("Workflow Spec [%s]", pipeline))
+        esg__print_facts(facts)
+    })
+    cat(lines, sep = "\n")
     invisible(x)
 }
 # }}}
 
 #' @rdname shift_lock
+#' @param n Maximum number of rows to preview in each tabular section
+#'   (`Baselines`, `CMIP6 Files`, `Outputs`). Use `Inf` or `NULL` to show all
+#'   rows. Default: `5L`.
+#' @param width Optional console width override in characters. Default: `NULL`.
+#' @param verbose Whether to display full 64-character SHA-256 digests, package
+#'   dependency versions, and all rows in every section. Default: `FALSE`.
 #' @param ... Ignored.
 #' @export
 # print.shift_lock {{{
-print.shift_lock <- function(x, ...) {
+print.shift_lock <- function(
+    x,
+    n = 5L,
+    width = NULL,
+    verbose = FALSE,
+    ...
+) {
+    if (is.null(n)) {
+        n <- Inf
+    }
+    checkmate::assert_number(n, lower = 1, finite = FALSE)
+    checkmate::assert_integerish(width, lower = 40L, len = 1L, null.ok = TRUE)
+    checkmate::assert_flag(verbose)
+
     pipeline <- state__nonempty_chr1(x$pipeline, default = "unknown")
     ver <- state__nonempty_chr1(x$schema_version, default = "unknown")
-    spec_sha <- state__nonempty_chr1(x$spec_sha256, default = "n/a")
-    if (nchar(spec_sha) > 12L) {
-        spec_sha <- substr(spec_sha, 1L, 12L)
-    }
-    created <- state__nonempty_chr1(x$created_at, default = "n/a")
-    n_outputs <- if (is.list(x$outputs)) length(x$outputs) else 0L
-    n_cmip6 <- if (is.list(x$inputs$cmip6_files)) {
-        length(x$inputs$cmip6_files)
-    } else {
-        0L
-    }
-    n_base <- if (is.list(x$inputs$baseline_epws)) {
-        length(x$inputs$baseline_epws)
-    } else {
-        0L
+    created <- state__nonempty_chr1(x$created_at, default = NULL)
+
+    fmt_sha <- function(s) {
+        val <- state__nonempty_chr1(s, default = NULL)
+        if (is.null(val)) {
+            return(NULL)
+        }
+        if (isTRUE(verbose)) val else substr(val, 1L, 12L)
     }
 
-    cat(sprintf(
-        "<shift_lock> pipeline=%s schema_version=%s\n",
-        pipeline,
-        ver
-    ))
-    cat(sprintf(
-        "  created_at: %s | spec_sha256: %s\n",
-        created,
-        spec_sha
-    ))
-    cat(sprintf(
-        "  outputs: %d | baselines: %d | cmip6_files: %d\n",
-        n_outputs,
-        n_base,
-        n_cmip6
-    ))
+    env_obj <- if (is.list(x$environment)) x$environment else list()
+    env_bits <- c(
+        if (!is.null(env_obj$epwshiftr_version)) {
+            paste("epwshiftr", env_obj$epwshiftr_version)
+        },
+        if (!is.null(env_obj$r_version)) paste("R", env_obj$r_version)
+    )
+    env_lbl <- if (length(env_bits)) {
+        base_s <- paste(env_bits, collapse = " \u00b7 ")
+        plat <- state__nonempty_chr1(env_obj$platform, default = NULL)
+        if (!is.null(plat)) sprintf("%s (%s)", base_s, plat) else base_s
+    } else {
+        NULL
+    }
+
+    baselines <- if (is.list(x$inputs$baseline_epws)) {
+        x$inputs$baseline_epws
+    } else {
+        list()
+    }
+    cmip6_files <- if (is.list(x$inputs$cmip6_files)) {
+        x$inputs$cmip6_files
+    } else {
+        list()
+    }
+    reanalysis_in <- if (is.list(x$inputs$reanalysis)) {
+        x$inputs$reanalysis
+    } else {
+        NULL
+    }
+    input_epws <- if (is.list(x$inputs$input_epws)) {
+        x$inputs$input_epws
+    } else {
+        list()
+    }
+    outputs <- if (is.list(x$outputs)) x$outputs else list()
+
+    reanalysis_lbl <- if (!is.null(reanalysis_in)) {
+        n_assets <- if (is.list(reanalysis_in$assets)) {
+            length(reanalysis_in$assets)
+        } else {
+            0L
+        }
+        bits <- c(
+            state__nonempty_chr1(reanalysis_in$product, default = NULL),
+            state__nonempty_chr1(reanalysis_in$access, default = NULL),
+            if (n_assets > 0L) sprintf("%d assets", n_assets) else NULL
+        )
+        bits <- bits[!vapply(bits, is.null, logical(1L))]
+        if (length(bits)) paste(bits, collapse = " \u00b7 ") else NULL
+    } else {
+        NULL
+    }
+
+    input_epws_lbl <- if (length(input_epws)) {
+        yrs <- suppressWarnings(as.integer(vapply(
+            input_epws,
+            function(e) {
+                v <- suppressWarnings(as.integer(e$year))
+                if (length(v) == 1L && !is.na(v)) v else NA_integer_
+            },
+            integer(1L)
+        )))
+        yrs <- collapse::na_rm(yrs)
+        if (length(yrs)) {
+            yr_s <- if (
+                length(yrs) > 2L &&
+                    identical(yrs, seq.int(min(yrs), max(yrs)))
+            ) {
+                sprintf("%d:%d", min(yrs), max(yrs))
+            } else {
+                paste(yrs, collapse = ", ")
+            }
+            sprintf("%d files (%s)", length(input_epws), yr_s)
+        } else {
+            sprintf("%d files", length(input_epws))
+        }
+    } else {
+        NULL
+    }
+
+    facts <- list(
+        "Schema" = ver,
+        "Created" = created,
+        "Spec SHA-256" = fmt_sha(x$spec_sha256),
+        "Parent lock" = fmt_sha(x$parent_lock_sha256),
+        "Environment" = env_lbl,
+        "Reanalysis" = reanalysis_lbl,
+        "Input EPWs" = input_epws_lbl
+    )
+    if (
+        isTRUE(verbose) &&
+            is.list(env_obj$dependencies) &&
+            length(env_obj$dependencies)
+    ) {
+        deps <- vapply(
+            names(env_obj$dependencies),
+            function(nm) {
+                sprintf("%s %s", nm, as.character(env_obj$dependencies[[nm]]))
+            },
+            character(1L)
+        )
+        facts[["Dependencies"]] <- paste(deps, collapse = ", ")
+    }
+
+    max_rows <- if (isTRUE(verbose) || is.infinite(n)) Inf else as.integer(n)
+
+    term__use_width(width)
+    lines <- cli::cli_fmt({
+        esg__print_header(sprintf("Workflow Lock [%s]", pipeline))
+        esg__print_facts(facts)
+
+        if (length(baselines)) {
+            cli::cli_rule(sprintf("Baselines (%d)", length(baselines)))
+            n_show <- min(length(baselines), max_rows)
+            b_rows <- baselines[seq_len(n_show)]
+            b_df <- data.frame(
+                site = vapply(
+                    b_rows,
+                    function(b) state__nonempty_chr1(b$site_id, default = "-"),
+                    character(1L)
+                ),
+                path_hint = vapply(
+                    b_rows,
+                    function(b) {
+                        state__nonempty_chr1(b$path_hint, default = "-")
+                    },
+                    character(1L)
+                ),
+                size = vapply(
+                    b_rows,
+                    function(b) {
+                        v <- suppressWarnings(as.numeric(b$file_size))
+                        if (length(v) == 1L && is.finite(v)) v else NA_real_
+                    },
+                    numeric(1L)
+                ),
+                sha256 = vapply(
+                    b_rows,
+                    function(b) {
+                        s <- state__nonempty_chr1(b$sha256, default = "-")
+                        if (!isTRUE(verbose) && nchar(s) > 12L) {
+                            substr(s, 1L, 12L)
+                        } else {
+                            s
+                        }
+                    },
+                    character(1L)
+                ),
+                stringsAsFactors = FALSE
+            )
+            term__render_table(
+                b_df,
+                max_rows = n_show,
+                show_types = FALSE,
+                more_hint = "pass n = Inf or verbose = TRUE for all rows.",
+                hidden_hint = "Pass verbose = TRUE for all columns.",
+                total_rows = length(baselines),
+                width = width
+            )
+        }
+
+        if (length(cmip6_files)) {
+            cli::cli_rule(sprintf("CMIP6 Files (%d)", length(cmip6_files)))
+            n_show <- min(length(cmip6_files), max_rows)
+            c_rows <- cmip6_files[seq_len(n_show)]
+            c_df <- data.frame(
+                variable = vapply(
+                    c_rows,
+                    function(f) {
+                        state__nonempty_chr1(f$variable_id, default = "-")
+                    },
+                    character(1L)
+                ),
+                experiment = vapply(
+                    c_rows,
+                    function(f) {
+                        state__nonempty_chr1(f$experiment_id, default = "-")
+                    },
+                    character(1L)
+                ),
+                version = vapply(
+                    c_rows,
+                    function(f) state__nonempty_chr1(f$version, default = "-"),
+                    character(1L)
+                ),
+                tracking_id = vapply(
+                    c_rows,
+                    function(f) {
+                        state__nonempty_chr1(f$tracking_id, default = "-")
+                    },
+                    character(1L)
+                ),
+                protocol = vapply(
+                    c_rows,
+                    function(f) {
+                        p <- if (is.list(f$used_replica)) {
+                            state__nonempty_chr1(
+                                f$used_replica$protocol,
+                                default = NULL
+                            )
+                        } else {
+                            NULL
+                        }
+                        state__coalesce(p, "-")
+                    },
+                    character(1L)
+                ),
+                stringsAsFactors = FALSE
+            )
+            term__render_table(
+                c_df,
+                max_rows = n_show,
+                show_types = FALSE,
+                more_hint = "pass n = Inf or verbose = TRUE for all rows.",
+                hidden_hint = "Pass verbose = TRUE for all columns.",
+                total_rows = length(cmip6_files),
+                width = width
+            )
+        }
+
+        cli::cli_rule(sprintf("Outputs (%d)", length(outputs)))
+        if (!length(outputs)) {
+            cli::cli_alert_info("No outputs recorded in lock.")
+        } else {
+            n_show <- min(length(outputs), max_rows)
+            o_rows <- outputs[seq_len(n_show)]
+            all_pids <- vapply(
+                outputs,
+                function(o) state__nonempty_chr1(o$product_id, default = "-"),
+                character(1L)
+            )
+            status_vals <- vapply(
+                o_rows,
+                function(o) {
+                    state__nonempty_chr1(o$usability_status, default = "-")
+                },
+                character(1L)
+            )
+            qa_vals <- vapply(
+                o_rows,
+                function(o) {
+                    if (is.list(o$qa)) {
+                        state__nonempty_chr1(o$qa$status, default = "-")
+                    } else {
+                        "-"
+                    }
+                },
+                character(1L)
+            )
+            rb_vals <- vapply(
+                o_rows,
+                function(o) {
+                    if (is.list(o$qa) && !is.null(o$qa$readback_verified)) {
+                        isTRUE(o$qa$readback_verified)
+                    } else {
+                        NA
+                    }
+                },
+                logical(1L)
+            )
+            has_qa <- any(qa_vals != "-") || any(!is.na(rb_vals))
+            pid_max_w <- if (!has_qa) {
+                44L
+            } else if (any(nchar(status_vals) > 10L)) {
+                24L
+            } else {
+                28L
+            }
+            disp_pids <- repro__display_product_id(
+                all_pids,
+                pipeline = pipeline,
+                max_width = pid_max_w
+            )[seq_len(n_show)]
+            o_df <- data.frame(
+                product_id = disp_pids,
+                size = vapply(
+                    o_rows,
+                    function(o) {
+                        v <- suppressWarnings(as.numeric(o$file_size))
+                        if (length(v) == 1L && is.finite(v)) v else NA_real_
+                    },
+                    numeric(1L)
+                ),
+                status = status_vals,
+                stringsAsFactors = FALSE
+            )
+            if (has_qa) {
+                o_df$qa <- qa_vals
+                o_df$readback <- rb_vals
+            }
+            term__render_table(
+                o_df,
+                max_rows = n_show,
+                show_types = FALSE,
+                more_hint = "pass n = Inf or verbose = TRUE for all rows.",
+                hidden_hint = "Pass verbose = TRUE for all columns.",
+                total_rows = length(outputs),
+                width = width
+            )
+        }
+    })
+    cat(lines, sep = "\n")
     invisible(x)
+}
+# }}}
+
+# Return TRUE when `x` is a scalar path to an existing `.json` file on disk
+# (distinct from directories and saved store run/batch identifiers).
+# repro__is_json_file_input {{{
+repro__is_json_file_input <- function(x) {
+    is.character(x) &&
+        length(x) == 1L &&
+        !is.na(x) &&
+        nzchar(trimws(x)) &&
+        !dir.exists(x) &&
+        file.exists(x) &&
+        grepl("\\.json$", x, ignore.case = TRUE)
+}
+# }}}
+
+# Parse a JSON file with structured error reporting for `shift_spec()` and
+# `shift_lock()`.
+# repro__read_json_file {{{
+repro__read_json_file <- function(path, label = "JSON") {
+    norm <- store_normalize_path(path)
+    tryCatch(
+        jsonlite::fromJSON(norm, simplifyVector = FALSE),
+        error = function(e) {
+            err_msg <- conditionMessage(e)
+            cli::cli_abort(
+                c(
+                    "Failed to parse {label} JSON file {.path {norm}}.",
+                    "x" = "{err_msg}"
+                ),
+                parent = e
+            )
+        }
+    )
+}
+# }}}
+
+# Shorten product_id values for compact console receipt tables by stripping any
+# redundant `<pipeline>--` prefix (already shown in the receipt header) and,
+# when entries still exceed `max_width`, keeping distinguishing segments (plus
+# the trailing short content hash) so multi-row tables stay readable at a glance.
+# repro__display_product_id {{{
+repro__display_product_id <- function(pid, pipeline = NULL, max_width = 26L) {
+    vals <- as.character(pid)
+    if (!length(vals)) {
+        return(character())
+    }
+    out <- vals
+    pipe <- state__nonempty_chr1(pipeline, default = NULL)
+    if (!is.null(pipe)) {
+        prefix <- paste0(pipe, "--")
+        hit <- !is.na(out) & startsWith(out, prefix)
+        if (any(hit)) {
+            out[hit] <- substring(out[hit], nchar(prefix) + 1L)
+        }
+        if (identical(pipe, "aggregate_epw")) {
+            agg_pfx <- "aggregated_epw--"
+            hit_agg <- !is.na(out) & startsWith(out, agg_pfx)
+            if (any(hit_agg)) {
+                out[hit_agg] <- substring(out[hit_agg], nchar(agg_pfx) + 1L)
+            }
+        }
+    }
+    max_w <- max(16L, as.integer(max_width[[1L]]))
+    ok <- !is.na(out) & nzchar(out)
+    if (any(ok & nchar(out) > max_w)) {
+        parts_list <- strsplit(out[ok], "--", fixed = TRUE)
+        lens <- lengths(parts_list)
+        if (
+            length(parts_list) > 1L &&
+                length(unique(lens)) == 1L &&
+                lens[[1L]] >= 4L
+        ) {
+            k <- lens[[1L]]
+            mat <- do.call(rbind, parts_list)
+            varies <- vapply(
+                seq_len(k),
+                function(j) length(unique(mat[, j])) > 1L,
+                logical(1L)
+            )
+            keep_cols <- sort(unique(c(1L, which(varies), k)))
+            shortened <- vapply(
+                seq_len(nrow(mat)),
+                function(i) {
+                    toks <- mat[i, keep_cols]
+                    last <- toks[[length(toks)]]
+                    if (grepl("^[0-9a-f]{12}$", last)) {
+                        toks[[length(toks)]] <- substr(last, 1L, 6L)
+                    }
+                    paste(toks, collapse = "--")
+                },
+                character(1L)
+            )
+            over_ok <- nchar(out[ok]) > max_w
+            out[which(ok)[over_ok]] <- shortened[over_ok]
+        }
+    }
+    long <- !is.na(out) & nchar(out) > max_w
+    if (any(long)) {
+        tail_n <- min(10L, max(6L, floor((max_w - 3L) / 2L)))
+        head_n <- max(4L, max_w - tail_n - 3L)
+        out[long] <- paste0(
+            substr(out[long], 1L, head_n),
+            "...",
+            substr(out[long], nchar(out[long]) - tail_n + 1L, nchar(out[long]))
+        )
+    }
+    out[is.na(out) | !nzchar(out)] <- "-"
+    out
 }
 # }}}
 

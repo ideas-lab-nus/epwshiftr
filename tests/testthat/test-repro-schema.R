@@ -85,6 +85,35 @@ test_that("spec.schema.json and lock.schema.json validate all 5 pipelines direct
             schema__validate_lock(min_lock, mode = "test", name = p),
             info = paste("lock minimal:", p)
         )
+
+        lock_parent <- lock
+        lock_parent$parent_lock_sha256 <- repro_test__sha("b")
+        lock_parent_null <- lock
+        lock_parent_null["parent_lock_sha256"] <- list(NULL)
+        expect_true(
+            schema__validate_lock(lock_parent, mode = "test", name = p),
+            info = paste("lock parent_lock_sha256:", p)
+        )
+        expect_true(
+            schema__validate_lock(
+                repro_test__json_roundtrip(lock_parent),
+                mode = "test",
+                name = p
+            ),
+            info = paste("lock parent_lock_sha256 rt:", p)
+        )
+        expect_true(
+            schema__validate_lock(lock_parent_null, mode = "test", name = p),
+            info = paste("lock parent_lock_sha256 null:", p)
+        )
+        expect_true(
+            schema__validate_lock(
+                repro_test__json_roundtrip(lock_parent_null),
+                mode = "test",
+                name = p
+            ),
+            info = paste("lock parent_lock_sha256 null rt:", p)
+        )
     }
 })
 # }}}
@@ -267,6 +296,21 @@ test_that("lock.schema.json rejects absolute paths, invalid hashes/timestamps/en
             x <- lock
             x$outputs[[1L]]$artifact_type <- "json"
             x
+        },
+        bad_parent_sha = {
+            x <- lock
+            x$parent_lock_sha256 <- "not-a-sha256"
+            x
+        },
+        upper_parent_sha = {
+            x <- lock
+            x$parent_lock_sha256 <- toupper(repro_test__sha("b"))
+            x
+        },
+        int_parent_sha = {
+            x <- lock
+            x$parent_lock_sha256 <- 12345L
+            x
         }
     )
     for (nm in names(bad_cases)) {
@@ -275,6 +319,41 @@ test_that("lock.schema.json rejects absolute paths, invalid hashes/timestamps/en
             info = nm
         )
     }
+
+    for (p in c(
+        "future_epw",
+        "extract_cmip6",
+        "extract_era5",
+        "reanalysis_epw",
+        "aggregate_epw"
+    )) {
+        bad_p <- repro_test__lock(p)
+        bad_p$parent_lock_sha256 <- "not-a-valid-sha256"
+        expect_false(
+            schema__validate_lock(bad_p, mode = "test"),
+            info = paste("bad parent_lock_sha256:", p)
+        )
+    }
+
+    expect_error(
+        shift_lock(list(), parent_lock_sha256 = "not-a-sha256"),
+        "parent_lock_sha256"
+    )
+    expect_error(
+        shift_lock(list(), parent_lock_sha256 = toupper(repro_test__sha("b"))),
+        "parent_lock_sha256"
+    )
+    expect_error(
+        shift_lock(list(), parent_lock_sha256 = 123L),
+        "parent_lock_sha256"
+    )
+    expect_error(
+        shift_lock(
+            list(),
+            parent_lock_sha256 = c(repro_test__sha("a"), repro_test__sha("b"))
+        ),
+        "parent_lock_sha256"
+    )
 
     # Multi-site inputs$reanalysis$sites validation (positive & negative)
     re_multi <- re_lock
@@ -432,6 +511,15 @@ test_that("external Draft 2020-12 validator agrees with schemate on positive and
             ),
             info = paste(ext$kind, p)
         )
+        lock_p <- repro_test__lock(p)
+        lock_p$parent_lock_sha256 <- repro_test__sha("b")
+        expect_true(
+            ext$validate(
+                "lock",
+                write_inst(lock_p, paste0("lock-parent-", p, ".json"))
+            ),
+            info = paste(ext$kind, "parent_lock_sha256:", p)
+        )
     }
 
     bad_spec_abs <- {
@@ -459,6 +547,11 @@ test_that("external Draft 2020-12 validator agrees with schemate on positive and
         x$inputs$reanalysis <- NULL
         x
     }
+    bad_lock_parent <- {
+        x <- repro_test__lock("future_epw")
+        x$parent_lock_sha256 <- "not-a-sha256"
+        x
+    }
 
     expect_false(ext$validate(
         "spec",
@@ -479,6 +572,10 @@ test_that("external Draft 2020-12 validator agrees with schemate on positive and
     expect_false(ext$validate(
         "lock",
         write_inst(bad_lock_re, "bad-lock-re.json")
+    ))
+    expect_false(ext$validate(
+        "lock",
+        write_inst(bad_lock_parent, "bad-lock-parent.json")
     ))
 })
 # }}}

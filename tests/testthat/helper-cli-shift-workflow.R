@@ -70,35 +70,98 @@ cli_shift_test_write_config <- function(
 }
 # }}}
 
+# Under `pkgload::load_all()` (no installed `Meta/package.rds`), force
+# `source__apply()` to run serially (`mirai_workers = 1L`) so background
+# mirai workers do not fail to load an uninstalled source tree.
+# test_local_serial_source_apply {{{
+test_local_serial_source_apply <- function(env = parent.frame()) {
+    pkg_installed <- file.exists(file.path(
+        getNamespaceInfo(asNamespace("epwshiftr"), "path"),
+        "Meta",
+        "package.rds"
+    ))
+    if (isTRUE(pkg_installed)) {
+        return(invisible(FALSE))
+    }
+    orig_source_apply <- source__apply
+    testthat::local_mocked_bindings(
+        source__apply = function(
+            jobs,
+            read,
+            collect,
+            on_error = NULL,
+            reporter = NULL,
+            ...
+        ) {
+            withr::with_options(
+                list(epwshiftr.mirai_workers = 1L),
+                orig_source_apply(
+                    jobs = jobs,
+                    read = read,
+                    collect = collect,
+                    on_error = on_error,
+                    reporter = NULL
+                )
+            )
+        },
+        .package = "epwshiftr",
+        .env = env
+    )
+    invisible(TRUE)
+}
+# }}}
+
 # cli_shift_test_config {{{
-cli_shift_test_config <- function(path, store = NULL, epw = get_cache_epw()) {
+cli_shift_test_config <- function(
+    path,
+    store = NULL,
+    epw = get_cache_epw(),
+    epw_hint = NULL
+) {
+    if (is.null(epw_hint)) {
+        base_dir <- file.path(dirname(path), "baselines")
+        dir.create(base_dir, recursive = TRUE, showWarnings = FALSE)
+        epw_name <- paste0(tools::file_path_sans_ext(basename(path)), ".epw")
+        epw_dest <- file.path(base_dir, epw_name)
+        file.copy(epw, epw_dest, overwrite = TRUE)
+        epw_hint <- file.path("baselines", epw_name)
+    }
+
     config <- list(
-        version = 3L,
-        sites = list(list(id = "Singapore", epw = epw)),
-        climate = list(
-            provider = "cmip6",
-            model = "EC-Earth3",
-            scenarios = "ssp585",
-            member = "r1i1p1f1",
-            grid = "gr",
-            frequency = "mon",
-            table = "Amon",
-            index_nodes = "https://example.org"
+        `$schema` = REPRO_SPEC_SCHEMA_URI,
+        schema_version = REPRO_SCHEMA_VERSION,
+        pipeline = "future_epw",
+        sites = list(list(
+            id = "Singapore",
+            epw_hint = epw_hint
+        )),
+        sources = list(
+            cmip6 = list(
+                provider = "cmip6",
+                model = repro__json_array("EC-Earth3"),
+                scenarios = repro__json_array("ssp585"),
+                member = repro__json_array("r1i1p1f1"),
+                grid = "gr",
+                frequency = "mon",
+                table = "Amon",
+                index_nodes = repro__json_array("https://example.org"),
+                common = TRUE
+            )
         ),
-        periods = list(`2060s` = 2060L),
-        transform = list(
+        periods = list(`2060s` = repro__json_array(2060L)),
+        transforms = list(list(
             scale = "monthly",
             method = "epwshiftr"
-        ),
+        )),
         reference = NULL,
-        dir = tempfile("cli-shift-export-"),
+        calibration = NULL,
+        aggregate = NULL,
         control = list(
             strict = FALSE,
             allow_partial = FALSE,
-            download = "auto",
-            resume = TRUE,
-            overwrite = TRUE,
-            output_layout = "flat"
+            extraction_method = "nearest",
+            output_layout = "flat",
+            download = "auto"
         )
     )
     invisible(cli_shift_test_write_config(config, path))
@@ -166,6 +229,7 @@ cli_shift_test_mock_monthly_fixtures <- function(env = parent.frame()) {
             algo = "sha256"
         )
     )
+    test_local_serial_source_apply(env = env)
     shift_test__mock_collect(docs, env = env)
 }
 # }}}

@@ -443,6 +443,10 @@ CLI_RENDER_SPECS <- local({
                 outputs = "Shift outputs",
                 data = "Shift data",
                 resume = "Shift resume",
+                spec = "Workflow specification",
+                lock = "Workflow provenance lock",
+                verify = "Workflow lock verification",
+                replay = "Workflow replay",
                 .default = "Shift result"
             ),
             extract = c(.default = "Extraction result"),
@@ -646,6 +650,24 @@ epwshiftr_cli_render_storage <- function(result, command, action = NULL) {
 
 # epwshiftr_cli_render_shift {{{
 epwshiftr_cli_render_shift <- function(result, command) {
+    if (identical(command, "spec") || inherits(result, "shift_spec")) {
+        return(cli_render__shift_spec(result))
+    }
+    if (identical(command, "lock") || inherits(result, "shift_lock")) {
+        return(cli_render__shift_lock(result))
+    }
+    if (
+        identical(command, "verify") ||
+            inherits(result, "shift_verify_result")
+    ) {
+        return(cli_render__shift_verify(result))
+    }
+    if (
+        identical(command, "replay") &&
+            inherits(result, "shift_replay_result")
+    ) {
+        return(cli_render__shift_replay(result))
+    }
     if (identical(command, "list")) {
         return(cli_shift__render_history(result))
     }
@@ -910,6 +932,186 @@ epwshiftr_cli_render_shift_config <- function(result) {
         return(cli_render__dispatch_section(result, "shift:config:validate"))
     }
     epwshiftr_cli_render_default(result, title = "Shift config")
+}
+# }}}
+
+# Render exported Draft 2020-12 `Spec` summaries and optional JSON preview.
+# cli_render__shift_spec {{{
+cli_render__shift_spec <- function(result) {
+    cli::cli_h1("Workflow specification (Spec)")
+    output_path <- attr(result, "cli_output_path", exact = TRUE)
+    spec_sha <- tryCatch(
+        repro__canonical_sha256(result),
+        error = function(e) NA_character_
+    )
+    summary <- list(
+        pipeline = state__nonempty_chr1(result$pipeline, default = "unknown"),
+        schema_version = state__nonempty_chr1(
+            result$schema_version,
+            default = "unknown"
+        ),
+        spec_sha256 = spec_sha,
+        sites = length(result$sites),
+        transforms = if (is.list(result$transforms)) {
+            length(result$transforms)
+        } else {
+            0L
+        }
+    )
+    if (!is.null(output_path)) {
+        summary$output <- output_path
+    }
+    epwshiftr_cli_render_summary(summary, "Summary")
+    if (is.null(output_path)) {
+        json <- jsonlite::toJSON(
+            unclass(result),
+            auto_unbox = TRUE,
+            pretty = TRUE,
+            null = "null"
+        )
+        for (line in strsplit(json, "\n", fixed = TRUE)[[1L]]) {
+            cli::cli_text("{line}")
+        }
+    }
+    invisible(NULL)
+}
+# }}}
+
+# Render exported Draft 2020-12 `Lock` provenance summaries.
+# cli_render__shift_lock {{{
+cli_render__shift_lock <- function(result) {
+    cli::cli_h1("Workflow provenance lock (Lock)")
+    output_path <- attr(result, "cli_output_path", exact = TRUE)
+    spec_output_path <- attr(result, "cli_spec_output_path", exact = TRUE)
+    summary <- list(
+        pipeline = state__nonempty_chr1(result$pipeline, default = "unknown"),
+        schema_version = state__nonempty_chr1(
+            result$schema_version,
+            default = "unknown"
+        ),
+        spec_sha256 = state__nonempty_chr1(
+            result$spec_sha256,
+            default = NA_character_
+        ),
+        outputs = if (is.list(result$outputs)) length(result$outputs) else 0L,
+        baselines = if (
+            is.list(result$inputs) && is.list(result$inputs$baseline_epws)
+        ) {
+            length(result$inputs$baseline_epws)
+        } else {
+            0L
+        },
+        cmip6_files = if (
+            is.list(result$inputs) && is.list(result$inputs$cmip6_files)
+        ) {
+            length(result$inputs$cmip6_files)
+        } else {
+            0L
+        }
+    )
+    if (!is.null(output_path)) {
+        summary$output <- output_path
+    }
+    if (!is.null(spec_output_path)) {
+        summary$spec_output <- spec_output_path
+    }
+    epwshiftr_cli_render_summary(summary, "Summary")
+    invisible(NULL)
+}
+# }}}
+
+# Render offline `shift_verify_result` integrity verification tables.
+# cli_render__shift_verify {{{
+cli_render__shift_verify <- function(result) {
+    cli::cli_h1("Workflow lock verification")
+    all_valid <- isTRUE(attr(result, "all_valid", exact = TRUE))
+    n_total <- nrow(result)
+    n_ok <- if (n_total > 0L && "status" %in% names(result)) {
+        sum(result[["status"]] == "ok")
+    } else {
+        0L
+    }
+    summary <- list(
+        pipeline = state__chr1(
+            attr(result, "pipeline", exact = TRUE),
+            default = "unknown"
+        ),
+        status = if (all_valid) "valid" else "failed",
+        outputs = sprintf("%d/%d valid", n_ok, n_total),
+        lock_sha256 = state__chr1(attr(result, "lock_sha256", exact = TRUE)),
+        spec_sha256 = state__chr1(attr(result, "spec_sha256", exact = TRUE))
+    )
+    epwshiftr_cli_render_summary(summary, "Summary")
+    epwshiftr_cli_render_table(
+        result,
+        title = "Outputs",
+        columns = cli_render__cols(
+            "product_id site_id artifact_type status size_ok sha256_ok readback_ok recorded_qa_status message"
+        ),
+        show_types = FALSE
+    )
+    invisible(NULL)
+}
+# }}}
+
+# Render `shift_replay_result` 3-tier classification and drift attribution tables.
+# cli_render__shift_replay {{{
+cli_render__shift_replay <- function(result) {
+    cli::cli_h1("Workflow replay")
+    all_bit <- isTRUE(attr(result, "all_bit_exact", exact = TRUE))
+    all_eq <- isTRUE(attr(result, "all_equivalent", exact = TRUE))
+    n_total <- nrow(result)
+    n_eq <- if (n_total > 0L && "classification" %in% names(result)) {
+        sum(
+            result[["classification"]] %in%
+                c("bit_exact", "numerically_equivalent")
+        )
+    } else {
+        0L
+    }
+    new_lock_path <- state__chr1(attr(result, "new_lock_path", exact = TRUE))
+    summary <- list(
+        mode = state__chr1(
+            attr(result, "mode", exact = TRUE),
+            default = "unknown"
+        ),
+        pipeline = state__chr1(
+            attr(result, "pipeline", exact = TRUE),
+            default = "unknown"
+        ),
+        status = if (all_bit) {
+            "bit_exact"
+        } else if (all_eq) {
+            "numerically_equivalent"
+        } else {
+            "drifted"
+        },
+        outputs = sprintf("%d/%d equivalent", n_eq, n_total),
+        original_lock_sha256 = state__chr1(attr(
+            result,
+            "original_lock_sha256",
+            exact = TRUE
+        )),
+        new_lock_sha256 = state__chr1(attr(
+            result,
+            "new_lock_sha256",
+            exact = TRUE
+        )),
+        spec_sha256 = state__chr1(attr(result, "spec_sha256", exact = TRUE))
+    )
+    if (!is.na(new_lock_path) && nzchar(new_lock_path)) {
+        summary$lock_file <- new_lock_path
+    }
+    epwshiftr_cli_render_summary(summary, "Summary")
+    epwshiftr_cli_render_table(
+        result,
+        title = "Outputs",
+        columns = cli_render__cols(
+            "product_id site_id classification max_abs_diff max_abs_diff_field drift_causes qa_status message"
+        ),
+        show_types = FALSE
+    )
+    invisible(NULL)
 }
 # }}}
 

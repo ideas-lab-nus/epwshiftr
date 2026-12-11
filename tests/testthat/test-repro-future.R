@@ -165,7 +165,20 @@ test_that("ShiftPlan, standalone ShiftRun, saved run ID, and ShiftOutputs export
     expect_identical(plan_spec$sites[[1L]]$epw_sha256, fix$base_sha)
     expect_identical(plan_spec$control$extraction_method, "bilinear")
     expect_length(plan_spec$external_references, 1L)
-    expect_output(print(plan_spec), "<shift_spec> pipeline=future_epw")
+    spec_out <- capture.output(print(plan_spec, width = 80L))
+    expect_true(any(grepl("Workflow Spec \\[future_epw\\]", spec_out)))
+    expect_true(any(grepl(
+        "External refs: 1 \\(obs-registry-2026\\)",
+        spec_out
+    )))
+    spec_verbose <- capture.output(
+        print(plan_spec, width = 100L, verbose = TRUE)
+    )
+    expect_true(any(grepl(
+        repro__canonical_sha256(plan_spec),
+        spec_verbose,
+        fixed = TRUE
+    )))
     expect_error(shift_lock(plan), "ShiftPlan")
 
     run <- suppressWarnings(shift_run(plan, ui = shift_ui("none")))
@@ -198,8 +211,23 @@ test_that("ShiftPlan, standalone ShiftRun, saved run ID, and ShiftOutputs export
         overwrite = TRUE
     )
     expect_s3_class(lock, "shift_lock")
-    expect_output(print(lock), "<shift_lock> pipeline=future_epw")
+    lock_out <- capture.output(print(lock, n = 1L, width = 80L))
+    expect_true(any(grepl("Workflow Lock \\[future_epw\\]", lock_out)))
+    expect_true(any(grepl("Baselines \\(1\\)", lock_out)))
+    expect_true(any(grepl("CMIP6 Files", lock_out)))
+    expect_true(any(grepl("Outputs \\(1\\)", lock_out)))
+    lock_verbose <- capture.output(print(lock, width = 100L, verbose = TRUE))
+    expect_true(any(grepl(lock$spec_sha256, lock_verbose, fixed = TRUE)))
     expect_true(file.exists(spec_file) && file.exists(lock_file))
+
+    reloaded_spec <- shift_spec(spec_file)
+    reloaded_lock <- shift_lock(lock_file)
+    expect_s3_class(reloaded_spec, "shift_spec")
+    expect_s3_class(reloaded_lock, "shift_lock")
+    expect_identical(reloaded_spec$pipeline, "future_epw")
+    expect_identical(reloaded_lock$spec_sha256, lock$spec_sha256)
+    expect_s3_class(shift_spec(reloaded_spec), "shift_spec")
+    expect_s3_class(shift_lock(reloaded_lock), "shift_lock")
 
     parsed_spec <- jsonlite::fromJSON(spec_file, simplifyVector = FALSE)
     parsed_lock <- jsonlite::fromJSON(lock_file, simplifyVector = FALSE)

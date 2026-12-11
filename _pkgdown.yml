@@ -25,6 +25,8 @@ navbar:
         href: articles/future-epw-workflow.html
       - text: "Create ERA5 Reference EPW Files"
         href: articles/era5-reference-epw.html
+      - text: "Reproducible Workflows (Spec, Lock & Replay)"
+        href: articles/reproducible-workflows.html
       - text: "Work with ESGF Query Results"
         href: articles/esgf-query-results.html
       - text: "Acquire Raw OPeNDAP Neighborhoods"
@@ -106,11 +108,12 @@ reference:
       - shift_inspect
 
   - title: Reproducibility and verification
-    desc: Export standard JSON Schema (Draft 2020-12) workflow specs and provenance locks, and verify outputs offline.
+    desc: Export standard JSON Schema (Draft 2020-12) workflow specs and provenance locks, verify outputs offline, and replay workflows in strict or upgrade mode.
     contents:
       - shift_spec
       - shift_lock
       - shift_verify
+      - shift_replay
 
   - title: Low-level ESGF queries, dictionaries, and stores
     desc: Work directly with local DuckDB stores, ESGF search queries, controlled vocabularies, and data-node status.

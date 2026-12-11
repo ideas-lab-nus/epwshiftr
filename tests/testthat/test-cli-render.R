@@ -217,6 +217,45 @@ test_that("terminal-primitives unify progress bars, table cells, status tokens, 
     expect_identical(epwshiftr:::term__height(terminal = adapter), 14L)
     expect_identical(adapter$env_get("TERM"), "xterm-256color")
     expect_identical(adapter$env_get("MISSING", "fallback"), "fallback")
+
+    utf8_term <- epwshiftr:::term__adapter(is_utf8 = TRUE)
+    ascii_term <- epwshiftr:::term__adapter(is_utf8 = FALSE)
+    expect_identical(
+        cli::ansi_strip(epwshiftr:::term__format_named_cell(
+            c(TRUE, FALSE, NA),
+            "readback",
+            terminal = utf8_term
+        )),
+        c("\u2714", "\u2716", "-")
+    )
+    expect_identical(
+        cli::ansi_strip(epwshiftr:::term__format_named_cell(
+            c(TRUE, FALSE, NA),
+            "readback",
+            terminal = ascii_term
+        )),
+        c("yes", "no", "-")
+    )
+    expect_identical(
+        cli::ansi_strip(epwshiftr:::term__format_named_cell(
+            c("pass", "warn", "fail", NA_character_),
+            "qa",
+            terminal = utf8_term
+        )),
+        c("\u2714", "!", "\u2716", "-")
+    )
+    expect_identical(
+        cli::ansi_strip(epwshiftr:::term__format_named_cell(
+            c("pass", "warn", "fail", NA_character_),
+            "qa",
+            terminal = ascii_term
+        )),
+        c("pass", "warn", "fail", "-")
+    )
+    expect_identical(
+        epwshiftr:::term__title(c("size", "sha", "qa", "product_id")),
+        c("Size", "SHA", "QA", "Product Id")
+    )
 })
 # }}}
 
