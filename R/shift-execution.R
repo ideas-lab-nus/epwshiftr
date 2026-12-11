@@ -12,6 +12,7 @@ shift_execution__options <- function() {
         epwshiftr.dir_cache = tools::R_user_dir("epwshiftr", "cache"),
         epwshiftr.ui_height = NULL,
         epwshiftr.mirai_workers = 4L,
+        epwshiftr.reanalysis_workers = NULL,
         epwshiftr.cache_max_size = 1024^3,
         epwshiftr.cache_max_age = 30 * 60,
         epwshiftr.cache_max_n = Inf,
@@ -21,9 +22,18 @@ shift_execution__options <- function() {
     # Read only supported settings; unrelated session options stay outside
     # the persisted configuration, including when a default is NULL.
     defaults[] <- lapply(names(defaults), function(name) {
-        getOption(name, defaults[[name]])
+        val <- getOption(name, defaults[[name]])
+        if (is.null(defaults[[name]]) && is.list(val) && !length(val)) {
+            return(NULL)
+        }
+        val
     })
     checkmate::assert_count(defaults$epwshiftr.mirai_workers, positive = TRUE)
+    checkmate::assert_count(
+        defaults$epwshiftr.reanalysis_workers,
+        positive = TRUE,
+        null.ok = TRUE
+    )
     for (name in c(
         "epwshiftr.cache_max_size",
         "epwshiftr.cache_max_age",
@@ -32,6 +42,24 @@ shift_execution__options <- function() {
         checkmate::assert_number(defaults[[name]], lower = 0)
     }
     defaults
+}
+# }}}
+
+# Resolve bounded concurrency for ERA5/reanalysis remote retrieval. Defaults
+# conservatively to min(epwshiftr.mirai_workers, 3L) so single-account CDS
+# queues are not saturated while explicit serial mode (`mirai_workers = 1L`)
+# or explicit `epwshiftr.reanalysis_workers` overrides are respected verbatim.
+# shift_execution__reanalysis_workers {{{
+shift_execution__reanalysis_workers <- function(workers = NULL) {
+    if (!is.null(workers)) {
+        checkmate::assert_count(workers, positive = TRUE)
+        return(as.integer(workers))
+    }
+    opts <- shift_execution__options()
+    if (!is.null(opts$epwshiftr.reanalysis_workers)) {
+        return(as.integer(opts$epwshiftr.reanalysis_workers))
+    }
+    min(as.integer(opts$epwshiftr.mirai_workers), 3L)
 }
 # }}}
 

@@ -2092,22 +2092,8 @@ shift_run__extract_reanalysis <- function(
         on.exit(try(store$close(), silent = TRUE), add = TRUE)
     }
 
-    acquired <- reanalysis_store__acquire(
-        source = effective_source,
-        sites = sites_list,
-        store = store,
-        variables = variables,
-        extraction_method = extraction_method,
-        overwrite = overwrite,
-        resume = resume,
-        reporter = reporter
-    )
-
     n_sites <- length(sites_list)
-    plan_id_list <- vector("list", n_sites)
-    query_ids <- character(n_sites)
-    diagnostics_list <- vector("list", n_sites)
-
+    site_timezones <- numeric(n_sites)
     for (s_idx in seq_len(n_sites)) {
         site <- sites_list[[s_idx]]
         tz_val <- if (!is.null(site@metadata$timezone)) {
@@ -2124,7 +2110,38 @@ shift_run__extract_reanalysis <- function(
             finite = TRUE,
             .var.name = sprintf("timezone for '%s'", site@id)
         )
-        timezone <- as.numeric(tz_val)
+        site_timezones[[s_idx]] <- as.numeric(tz_val)
+    }
+
+    acquired <- reanalysis_store__acquire(
+        source = effective_source,
+        sites = sites_list,
+        store = store,
+        variables = variables,
+        extraction_method = extraction_method,
+        overwrite = overwrite,
+        resume = resume,
+        reporter = reporter,
+        allow_partial = TRUE
+    )
+
+    failed_sites <- if (
+        is.data.frame(acquired$failures) && nrow(acquired$failures)
+    ) {
+        unique(as.character(acquired$failures$site_id))
+    } else {
+        character()
+    }
+    plan_id_list <- vector("list", n_sites)
+    query_ids <- character(n_sites)
+    diagnostics_list <- vector("list", n_sites)
+
+    for (s_idx in seq_len(n_sites)) {
+        site <- sites_list[[s_idx]]
+        if (site@id %in% failed_sites) {
+            next
+        }
+        timezone <- site_timezones[[s_idx]]
         identities <- reanalysis__identities(
             effective_source,
             site,
@@ -2203,12 +2220,52 @@ shift_run__extract_reanalysis <- function(
     }
 
     all_plan_ids <- unique(unlist(plan_id_list, use.names = FALSE))
-    coverage <- store$coverage(plan_id = all_plan_ids)
+    valid_qids <- query_ids[nzchar(query_ids)]
+    coverage <- if (length(all_plan_ids)) {
+        store$coverage(plan_id = all_plan_ids)
+    } else {
+        data.table::data.table()
+    }
+    failure_diags <- if (
+        !isTRUE(acquired$complete) &&
+            is.data.frame(acquired$failures) &&
+            nrow(acquired$failures)
+    ) {
+        n_fail <- nrow(acquired$failures)
+        diag_rows <- vector("list", n_fail)
+        for (f_idx in seq_len(n_fail)) {
+            row <- acquired$failures[f_idx]
+            yr_label <- if (
+                identical(row$year_start[[1L]], row$year_end[[1L]])
+            ) {
+                as.character(row$year_start[[1L]])
+            } else {
+                sprintf("%d-%d", row$year_start[[1L]], row$year_end[[1L]])
+            }
+            diag_rows[[f_idx]] <- shift_stage__diagnostic(
+                "extract",
+                "warning",
+                "reanalysis_incomplete_acquisition",
+                sprintf(
+                    "ERA5 acquisition failed for %s (%s, %s): %s",
+                    row$site_id[[1L]],
+                    row$variable_id[[1L]],
+                    yr_label,
+                    row$error[[1L]]
+                ),
+                action = "Re-run `shift_extract()` on the same store with `resume = TRUE` to retry failed ERA5 slices."
+            )
+        }
+        diag_rows
+    } else {
+        list()
+    }
     diagnostics <- do.call(
         shift_stage__bind_diagnostics,
         c(
             list(shift_stage__diagnostics_from_coverage(coverage)),
-            diagnostics_list
+            diagnostics_list,
+            failure_diags
         )
     )
     shift_stage__new(
@@ -2216,7 +2273,11 @@ shift_run__extract_reanalysis <- function(
         "climate",
         store_path = store$path,
         ids = list(
-            query_id = query_ids[[1L]],
+            query_id = if (length(valid_qids)) {
+                valid_qids[[1L]]
+            } else {
+                NA_character_
+            },
             plan_id = all_plan_ids
         ),
         meta = list(
@@ -2235,7 +2296,12 @@ shift_run__extract_reanalysis <- function(
             dataset_id = acquired$dataset_id,
             extraction_method = extraction_method,
             reanalysis_store = acquired,
-            reused = identical(acquired$acquired_series, 0L)
+            complete = isTRUE(acquired$complete),
+            failures = acquired$failures,
+            failed_series = acquired$failed_series,
+            workers = acquired$workers,
+            reused = isTRUE(acquired$complete) &&
+                identical(acquired$acquired_series, 0L)
         ),
         diagnostics = diagnostics
     )

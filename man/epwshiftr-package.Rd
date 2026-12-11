@@ -37,6 +37,10 @@ this directory can require re-fetching or re-parsing data, but should not
 invalidate a persistent store.
 \item \code{epwshiftr.mirai_workers}: Maximum concurrent source readers, default \code{4}.
 Set to \code{1} for serial reads. Single-task and batch workflows share this limit.
+\item \code{epwshiftr.reanalysis_workers}: Maximum concurrent ERA5/reanalysis remote
+requests, default \code{NULL} (resolving to
+\code{min(getOption("epwshiftr.mirai_workers", 4L), 3L)} to respect Copernicus
+CDS per-account queue limits). Set to \code{1} for serial reanalysis downloads.
 \item \code{epwshiftr.ui_height}: Optional terminal display height; unset by default.
 \item \code{epwshiftr.cache_max_size}: Disposable cache capacity in bytes, default 1 GiB.
 \item \code{epwshiftr.cache_max_age}: Disposable cache lifetime in seconds, default 1800.

@@ -2500,6 +2500,12 @@ shift_status <- function(x, store = NULL, refresh = TRUE) {
                     }
                     return("partial")
                 }
+                if (isFALSE(x@meta$complete)) {
+                    if (!length(ids$plan_id)) {
+                        return("failed")
+                    }
+                    return("partial")
+                }
                 coverage <- tryCatch(
                     store$coverage(plan_id = ids$plan_id),
                     error = function(e) data.table::data.table()

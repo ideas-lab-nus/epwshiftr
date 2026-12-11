@@ -472,6 +472,7 @@ mirai_runtime__worker_settings <- function(output = FALSE) {
     settings <- shift_execution__options()
     settings$epwshiftr.progress <- FALSE
     settings$epwshiftr.mirai_workers <- 1L
+    settings$epwshiftr.reanalysis_workers <- 1L
     if (isTRUE(output)) {
         settings$warn <- 1L
     }

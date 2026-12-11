@@ -31,6 +31,10 @@
 #'   invalidate a persistent store.
 #' * `epwshiftr.mirai_workers`: Maximum concurrent source readers, default `4`.
 #'   Set to `1` for serial reads. Single-task and batch workflows share this limit.
+#' * `epwshiftr.reanalysis_workers`: Maximum concurrent ERA5/reanalysis remote
+#'   requests, default `NULL` (resolving to
+#'   `min(getOption("epwshiftr.mirai_workers", 4L), 3L)` to respect Copernicus
+#'   CDS per-account queue limits). Set to `1` for serial reanalysis downloads.
 #' * `epwshiftr.ui_height`: Optional terminal display height; unset by default.
 #' * `epwshiftr.cache_max_size`: Disposable cache capacity in bytes, default 1 GiB.
 #' * `epwshiftr.cache_max_age`: Disposable cache lifetime in seconds, default 1800.
