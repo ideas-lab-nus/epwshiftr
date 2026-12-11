@@ -23,6 +23,7 @@ climate data, morphing baseline EPW files, and writing future EPW outputs.
 The CLI mirrors the same layers documented in
 [ESGF query results](esgf-query-results.html), [ESG stores](esg-store.html),
 [Run Persistent Downloads](downloader.html), [Create Future EPW Files](future-epw-workflow.html),
+[Reproducible Workflows (Spec, Lock & Replay)](reproducible-workflows.html),
 and [ESGF troubleshooting](esgf-troubleshooting.html). Workflow state is store
 backed. Commands exchange persistent `query_id`, `plan_id`, and `morph_id`
 values from the local store manifest rather than writing separate stage files.
@@ -77,73 +78,111 @@ store location used by the R API.
 
 Use `shift run --config` when you want one command to execute the main workflow:
 request, collect, optional download, extract, morph, and write EPW files. The
-configuration file is JSON and is validated before work starts. The transform
-selects the scientific calculation; run-specific model and observed references
-are separate top-level inputs. Original morphing requires a matching historical
-model reference.
+configuration file is a portable
+[JSON Schema (Draft 2020-12)](https://json-schema.org/draft/2020-12/schema)
+`Spec` document (`spec.json`) validated before work starts. Because a `Spec`
+captures declarative study intent without machine-specific absolute paths,
+output directories, or credentials, you can version-control it in Git and share
+it across machines. `transforms` selects the scientific calculations;
+run-specific historical model and calibration references are separate top-level
+inputs. Original morphing requires a matching historical model reference.
 
 ```json
 {
-  "version": 3,
-  "sites": [{"id": "Singapore", "epw": "baseline/SIN.epw"}],
-  "climate": {
-    "provider": "cmip6",
-    "model": "BCC-CSM2-MR",
-    "scenarios": ["ssp126", "ssp585"],
-    "member": null,
-    "grid": null,
-    "frequency": "mon",
-    "table": null
+  "$schema": "https://ideas-lab-nus.github.io/epwshiftr/schemas/spec-1.0.0.json",
+  "schema_version": "1.0.0",
+  "pipeline": "future_epw",
+  "sites": [
+    {
+      "id": "Singapore",
+      "epw_hint": "SGP_Singapore.486980_IWEC.epw"
+    }
+  ],
+  "sources": {
+    "cmip6": {
+      "provider": "cmip6",
+      "model": ["BCC-CSM2-MR"],
+      "scenarios": ["ssp126", "ssp585"],
+      "member": null,
+      "grid": null,
+      "frequency": null,
+      "table": null,
+      "common": true
+    }
   },
   "periods": {
     "2060s": "2055:2065"
   },
-  "transform": {
-    "scale": "monthly",
-    "method": "original_morphing"
-  },
+  "transforms": [
+    {
+      "scale": "monthly",
+      "method": "original_morphing"
+    }
+  ],
   "reference": {
     "mode": "historical",
     "periods": {
       "reference": "1995:2014"
     }
   },
-  "dir": "outputs/future-epw",
+  "calibration": null,
+  "aggregate": null,
   "control": {
     "strict": true,
     "allow_partial": false,
-    "download": "auto",
-    "resume": true,
-    "overwrite": false
+    "extraction_method": "nearest",
+    "output_layout": "nested",
+    "download": "auto"
   }
 }
 ```
 
-`climate.table = null` enables transform-aware table selection. A scalar forces
-every variable into one table; a JSON object such as
-`{"snd": "LImon"}` overrides only the named variable. The resolved transform
-and its scientific options are persisted with the run. Version 1 workflow
-records are rejected rather than silently reinterpreted under the new API.
+`sources.cmip6.table = null` enables transform-aware table selection. A scalar
+forces every variable into one table; a JSON object such as `{"snd": "LImon"}`
+overrides only the named variable. Each `Spec` is validated against the packaged
+Draft 2020-12 schema (`spec.schema.json`), which enforces relative `epw_hint`
+paths, science- and layout-only `control` fields, and zero embedded credentials.
+Output directories (`--dir`), baseline bindings (`--baseline-dir` or repeatable
+`--baseline SITE=PATH`), and runtime switches (`--write-lock`, `--overwrite`,
+`--refresh`, `--no-resume`, `--dry-run`, `--background`) are supplied on the
+command line.
 
-Preview the parsed request and site without writing store state:
-
-```sh
-epwshiftr --store ~/cmip6-store shift run --config shift-workflow.json --dry-run
-```
-
-Run the workflow. `control.download` owns the access policy; `"auto"` prefers
-OPeNDAP and falls back to HTTP downloads.
-
-```sh
-epwshiftr --store ~/cmip6-store shift run --config shift-workflow.json
-```
-
-For a detached worker, add `--background`. Progress presentation is a CLI
-concern rather than part of the JSON scientific configuration:
+Preview the parsed request and site without writing EPW outputs:
 
 ```sh
 epwshiftr --store ~/cmip6-store shift run \
-  --config shift-workflow.json \
+  --config spec.json \
+  --dir outputs/future-epw \
+  --baseline-dir baselines \
+  --dry-run
+```
+
+Run the workflow and emit paired `spec.json` and `lock.json` provenance files on
+completion with `--write-lock`. `control.download` owns the access policy;
+`"auto"` prefers OPeNDAP and falls back to HTTP downloads.
+
+```sh
+epwshiftr --store ~/cmip6-store shift run \
+  --config spec.json \
+  --dir outputs/future-epw \
+  --baseline-dir baselines \
+  --write-lock
+```
+
+When baseline EPWs live in different locations, bind sites individually with
+repeatable `--baseline SITE=PATH` options instead of `--baseline-dir` (or leave
+both omitted when each relative `epw_hint` resolves next to `spec.json` or the
+working directory).
+
+For a detached worker, add `--background`. Progress presentation is a CLI
+concern rather than part of the JSON scientific specification:
+
+```sh
+epwshiftr --store ~/cmip6-store shift run \
+  --config spec.json \
+  --dir outputs/future-epw \
+  --baseline-dir baselines \
+  --write-lock \
   --background
 ```
 
@@ -167,11 +206,11 @@ epwshiftr --store ~/cmip6-store shift resume --run <run_id> --background
 worker. A normal `shift cancel` stops at the next safe workflow boundary. Use
 `shift cancel --force` only when the worker does not respond to that request.
 
-You can generate and validate workflow JSON from the CLI:
+You can generate and validate portable Draft 2020-12 `Spec` JSON from the CLI:
 
 ```sh
-epwshiftr shift config example --output shift-workflow.json
-epwshiftr shift config validate --config shift-workflow.json
+epwshiftr shift config example --output spec.json
+epwshiftr shift config validate --config spec.json --baseline-dir baselines
 ```
 
 # Discover Methods and Configure Batches
@@ -195,29 +234,35 @@ different settings. Field roles distinguish transformed, derived, physically
 closed, and inherited EPW fields. Experimental status is a method support
 boundary, and does not by itself establish field validation.
 
-Generate a method/model batch and its required ERA5 calibration input:
+Generate a method/model batch `Spec` and its required ERA5 calibration block:
 
 ```sh
 epwshiftr shift config example --methods original_morphing,qdm \
-  --model 3 --output batch.json
-epwshiftr shift config validate --config batch.json
+  --model 3 --output batch-spec.json
+epwshiftr shift config validate --config batch-spec.json \
+  --baseline-dir baselines
 epwshiftr --store ~/cmip6-store shift config validate \
-  --config batch.json --network
-epwshiftr doctor --config batch.json
-epwshiftr --store ~/cmip6-store shift run --config batch.json --dry-run
-epwshiftr --store ~/cmip6-store shift run --config batch.json --background
+  --config batch-spec.json --baseline-dir baselines --network
+epwshiftr doctor --config batch-spec.json
+epwshiftr --store ~/cmip6-store shift run \
+  --config batch-spec.json --dir outputs/future-epw \
+  --baseline-dir baselines --dry-run
+epwshiftr --store ~/cmip6-store shift run \
+  --config batch-spec.json --dir outputs/future-epw \
+  --baseline-dir baselines --write-lock --background
 ```
 
-Edit the generated baseline EPW path, periods, output directory, and calibration
-years for your study. `climate.model` accepts a positive count, explicit model
-names, or `null` for all compatible models (`--model all` in the example command).
-`climate.frequency: null` lets each method select its source resolution.
-The `calibration` object accepts `dataset`, `years`, `product`, `variables`,
-`frequency`, `access`, and non-secret request `options`. ERA5 credentials stay
-in the existing CDS configuration or environment, outside workflow JSON.
-`observed_reference` remains supported as an alternative to `calibration`;
-do not supply both. ERA6 specifications currently report an explicit unavailable
-provider error.
+Edit the generated `sites` (`epw_hint`), `periods`, and `calibration.years` for
+your study; pass the delivery directory at runtime via `--dir`.
+`sources.cmip6.model` accepts a positive integer count, an array of explicit
+model names, or `null` for all compatible models (`--model all` in the example
+command). `sources.cmip6.frequency: null` lets each transform select its native
+source resolution. The `calibration` object supports `mode: "reanalysis"`
+(accepting `dataset`, `years`, `product`, `variables`, `frequency`, `access`,
+and non-secret request `options`) or `mode: "plan"` (referencing a pre-extracted
+`plan_id` and `periods` in the store). ERA5 credentials stay in the existing CDS
+configuration or environment, outside workflow JSON. ERA6 specifications
+currently report an explicit unavailable provider error.
 
 Local validation checks schema, options, local EPW readability, and reference
 roles. It does not establish remote coverage. `--network` checks common model
@@ -229,15 +274,75 @@ Network checks and discovery show the current method, node, and variables.
 Use `--no-progress` to retain the final report without live updates; global
 `--quiet`, `--json`, and `--jsonl` also suppress human progress output.
 
-Method keys with several possible configurations need explicit objects. For
-example, replace `methods` with this `transform` array to select both daily
-reconstructions:
+Method keys with several possible reconstructions can be listed explicitly in
+the `transforms` array. The `Spec` below runs both daily `epwshiftr`
+reconstructions alongside daily `qdm` with ERA5 calibration across three common
+CMIP6 models:
 
 ```json
-"transform": [
-  {"scale": "daily", "method": "epwshiftr", "reconstruction": "power"},
-  {"scale": "daily", "method": "epwshiftr", "reconstruction": "btws"}
-]
+{
+  "$schema": "https://ideas-lab-nus.github.io/epwshiftr/schemas/spec-1.0.0.json",
+  "schema_version": "1.0.0",
+  "pipeline": "future_epw",
+  "sites": [
+    {
+      "id": "Singapore",
+      "epw_hint": "SGP_Singapore.486980_IWEC.epw"
+    }
+  ],
+  "sources": {
+    "cmip6": {
+      "provider": "cmip6",
+      "model": 3,
+      "scenarios": ["ssp126", "ssp585"],
+      "member": null,
+      "grid": null,
+      "frequency": null,
+      "table": null,
+      "common": true
+    }
+  },
+  "periods": {
+    "2060s": "2055:2065"
+  },
+  "transforms": [
+    {
+      "scale": "daily",
+      "method": "epwshiftr",
+      "reconstruction": "power"
+    },
+    {
+      "scale": "daily",
+      "method": "epwshiftr",
+      "reconstruction": "btws"
+    },
+    {
+      "scale": "daily",
+      "method": "qdm"
+    }
+  ],
+  "reference": {
+    "mode": "historical",
+    "periods": {
+      "reference": "1995:2014"
+    }
+  },
+  "calibration": {
+    "mode": "reanalysis",
+    "dataset": "era5",
+    "years": "1995:2014",
+    "product": "single_levels",
+    "access": "auto"
+  },
+  "aggregate": null,
+  "control": {
+    "strict": true,
+    "allow_partial": false,
+    "extraction_method": "nearest",
+    "output_layout": "nested",
+    "download": "auto"
+  }
+}
 ```
 
 A batch returns a durable `batch_id`. Use exactly one of `--batch` and `--run`:
@@ -306,10 +411,69 @@ the means do not rank methods or make unlike output periods equivalent.
 
 Repeated completed batch calls reuse their persisted receipts and verified
 artifacts. The human receipt reports reused versus started/resumed children and
-the elapsed time of the current call. Set `control.refresh: true` to explicitly
-refresh catalog selection. CLI execution returns status `1` for failed,
-blocked, partial, or cancelled results, and status `2` for invalid command or
-configuration syntax; inspection commands can still read those results.
+the elapsed time of the current call. Pass `--refresh` to `shift run` to
+explicitly refresh catalog selection. CLI execution returns status `1` for
+failed, blocked, partial, or cancelled results, and status `2` for invalid
+command or specification syntax; inspection commands can still read those
+results.
+
+# Export Specs, Locks, Verify, and Replay
+
+Every executed workflow can be exported as a portable Draft 2020-12 `Spec` and
+immutable provenance `Lock`, verified offline without opening a store, and
+replayed across machines in `strict`, `upgrade`, or `verify` mode. See
+[Reproducible Workflows (Spec, Lock & Replay)](reproducible-workflows.html) for
+the full lifecycle, drift-tolerance defaults, and chained provenance locks.
+
+Export `spec.json` and `lock.json` on demand from a persisted run, batch, or
+output directory (supply exactly one of `--run`, `--batch`, or `--dir`):
+
+```sh
+epwshiftr --store ~/cmip6-store shift spec \
+  --batch <batch_id> --output spec.json
+epwshiftr --store ~/cmip6-store shift lock \
+  --batch <batch_id> --output lock.json --spec-output spec.json
+```
+
+Verify delivered output files offline against `lock.json` without creating or
+opening a local store (add repeatable `--file PID=PATH` if files were moved, or
+`--no-readback` to skip EPW parsing):
+
+```sh
+epwshiftr shift verify \
+  --lock outputs/future-epw/lock.json \
+  --dir outputs/future-epw \
+  --strict
+```
+
+Replay a workflow from `spec.json` and `lock.json` in `strict` mode (pinned
+identities and fail-fast checks on mismatched baselines or retracted climate
+files) or `upgrade` mode (re-executing with updated inputs/environment, 3-tier
+drift classification, and a chained `parent_lock_sha256` lock):
+
+```sh
+epwshiftr --store ~/cmip6-store shift replay \
+  --spec spec.json \
+  --lock outputs/future-epw/lock.json \
+  --mode strict \
+  --dir outputs/repro \
+  --baseline-dir baselines
+
+epwshiftr --store ~/cmip6-store shift replay \
+  --spec spec.json \
+  --lock outputs/future-epw/lock.json \
+  --mode upgrade \
+  --dir outputs/upgraded \
+  --baseline-dir baselines-v2 \
+  --tolerance dry_bulb_temperature=0.5 \
+  --lock-output outputs/upgraded/lock.json \
+  --json
+```
+
+`shift verify` and `shift replay` return status `0` when all outputs are valid
+or within tolerance (`bit_exact` / `numerically_equivalent`), `1` when any
+output fails verification, drifts materially, or fails strict pinning checks,
+and `2` on invalid CLI arguments or spec errors.
 
 # Run Extraction and Morphing in Stages
 
@@ -677,6 +841,7 @@ epwshiftr help
 epwshiftr help query add
 epwshiftr help download run
 epwshiftr help shift run
+epwshiftr help shift replay
 epwshiftr help extract plan
 epwshiftr help morph run
 epwshiftr help storage validate
@@ -687,7 +852,8 @@ The command groups intentionally mirror the package boundaries:
 - `doctor`: local and optional network diagnostics;
 - `query`: create, track, update, inspect, tag, and remove store queries;
 - `download`: preflight, run, resume, retry, verify, and inspect downloads;
-- `shift`: config-driven request, collect, extract, morph, and EPW workflow runs;
+- `shift`: Draft 2020-12 spec config, request/collect/extract/morph/EPW workflow
+  runs, `spec`/`lock` export, offline `verify`, and `replay`;
 - `extract`: store-ID extraction planning, execution, coverage, and artifacts;
 - `morph`: transformation variables, method catalog, runs, EPW writing, status,
   and outputs;

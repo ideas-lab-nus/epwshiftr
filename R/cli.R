@@ -64,6 +64,18 @@ epwshiftr_cli <- function(
             ) {
                 status <- 1L
             }
+            if (
+                inherits(result, "shift_verify_result") &&
+                    !isTRUE(attr(result, "all_valid", exact = TRUE))
+            ) {
+                status <- 1L
+            }
+            if (
+                inherits(result, "shift_replay_result") &&
+                    !isTRUE(attr(result, "all_equivalent", exact = TRUE))
+            ) {
+                status <- 1L
+            }
             epwshiftr_cli_emit_result(
                 result,
                 json = parsed$json,
@@ -209,7 +221,8 @@ epwshiftr_cli_dispatch <- function(parsed) {
 
     if (identical(group, "shift")) {
         # Generating a JSON template needs neither a database nor a writable
-        # default store. History also inspects existing stores without creation.
+        # default store. History and reproducibility subcommands also avoid
+        # eagerly creating a default store.
         if (
             identical(command, "config") &&
                 length(rest) &&
@@ -220,12 +233,28 @@ epwshiftr_cli_dispatch <- function(parsed) {
                 c(list(NULL, rest), ui_args)
             ))
         }
+        if (command %in% c("spec", "lock", "verify", "replay")) {
+            store_path <- if (is.null(parsed$store)) {
+                NULL
+            } else {
+                store_normalize_path(parsed$store)
+            }
+            return(do.call(
+                epwshiftr_cli_shift,
+                c(list(store_path, command, rest), ui_args)
+            ))
+        }
         # Shift status/watch/cancel/log commands must be able to fall back to
         # atomic live sidecars while a detached worker owns DuckDB's process
         # lock. Passing the path keeps that fallback reachable; eagerly opening
         # EsgStore here would fail before the shift command could inspect it.
+        no_init_cmd <- identical(command, "list") ||
+            (identical(command, "config") &&
+                length(rest) &&
+                identical(rest[[1L]], "validate") &&
+                !"--network" %in% rest)
         store_path <- if (is.null(parsed$store)) {
-            esg_store_dir(init = !identical(command, "list"))
+            esg_store_dir(init = !no_init_cmd)
         } else {
             store_normalize_path(parsed$store)
         }
@@ -311,7 +340,10 @@ epwshiftr_cli_emit_result <- function(
         return(invisible(NULL))
     }
     if (isTRUE(jsonl) || isTRUE(json)) {
-        return(cli__write_json(result, pretty = !isTRUE(jsonl)))
+        return(cli__write_json(
+            cli_repro__json_payload(result),
+            pretty = !isTRUE(jsonl)
+        ))
     }
     epwshiftr_cli_with_theme(epwshiftr_cli_render(result, context = context))
     invisible(NULL)
@@ -1019,10 +1051,14 @@ epwshiftr_cli_help_registry <- function() {
             "Commands:",
             "  epwshiftr shift list [--type all|run|batch] [--status STATE,STATE] [--limit N]",
             "  epwshiftr shift summary (--run RUN_ID | --batch BATCH_ID) [--weather] [--no-progress]",
-            "  epwshiftr shift run --config PATH [--dry-run | --background] [--no-progress] [--reduced-motion] [--verbose | --debug]",
+            "  epwshiftr shift run --config PATH --dir DIR [--baseline-dir DIR | --baseline SITE=PATH]... [--write-lock] [--overwrite] [--refresh] [--no-resume] [--dry-run | --background] [--no-progress] [--reduced-motion] [--verbose | --debug]",
             "  epwshiftr shift show (--run RUN_ID | --batch BATCH_ID) [--verbose | --debug]",
-            "  epwshiftr shift config example [--output PATH] [--overwrite]",
-            "  epwshiftr shift config validate --config PATH [--network]",
+            "  epwshiftr shift config example [--output PATH] [--overwrite] [--methods LIST | --scale SCALE --method NAME] [--model SPEC]",
+            "  epwshiftr shift config validate --config PATH [--dir DIR] [--baseline-dir DIR | --baseline SITE=PATH]... [--network]",
+            "  epwshiftr shift spec (--run RUN_ID | --batch BATCH_ID | --dir DIR) [--output PATH] [--overwrite]",
+            "  epwshiftr shift lock (--run RUN_ID | --batch BATCH_ID | --dir DIR) [--output PATH] [--spec-output PATH] [--output-dir DIR] [--overwrite]",
+            "  epwshiftr shift verify --lock PATH [--dir DIR] [--file PID=PATH]... [--no-readback] [--strict]",
+            "  epwshiftr shift replay --lock PATH [--spec PATH] [--mode strict|upgrade|verify] [--dir DIR] [--baseline-dir DIR | --baseline SITE=PATH]... [--input PATH | --input KEY=PATH]... [--file PID=PATH]... [--reference-dir DIR] [--tolerance FIELD=VAL]... [--lock-output PATH] [--spec-output PATH] [--no-write-lock] [--no-readback] [--overwrite]",
             "  epwshiftr shift watch (--run RUN_ID | --batch BATCH_ID) [--follow] [--interval SECONDS] [--count N] [--events N] [--no-progress] [--reduced-motion] [--verbose | --debug]",
             "  epwshiftr shift cancel (--run RUN_ID | --batch BATCH_ID) [--force]",
             "  epwshiftr shift logs (--run RUN_ID | --batch BATCH_ID) [--tail N]",
@@ -1033,14 +1069,14 @@ epwshiftr_cli_help_registry <- function() {
             "  epwshiftr shift resume (--run RUN_ID | --batch BATCH_ID) [--background] [--no-progress] [--reduced-motion] [--verbose | --debug]"
         ),
         "shift run" = c(
-            "Usage: epwshiftr shift run --config PATH [--dry-run | --background] [--no-progress] [--reduced-motion] [--verbose | --debug]",
+            "Usage: epwshiftr shift run --config PATH --dir DIR [--baseline-dir DIR | --baseline SITE=PATH]... [--write-lock] [--overwrite] [--refresh] [--no-resume] [--dry-run | --background] [--no-progress] [--reduced-motion] [--verbose | --debug]",
             "",
-            "Run a JSON-configured request -> collect -> optional download -> extract -> morph -> EPW workflow.",
-            "The config is validated against inst/extdata/schema/shift-workflow-config.json.",
-            "Use methods or an explicit transform array for method/model batches; calibration accepts an ERA5 specification.",
-            "climate.model accepts names, a positive model count, or null (all); null frequency lets each method select its required resolution.",
-            "--dry-run may query model coverage and saves reopenable batch plans. Completed receipts are reused unless control.refresh is true.",
-            "Returned failed, blocked, partial, or cancelled results use exit status 1; invalid command/config syntax uses 2.",
+            "Run a declarative Draft 2020-12 Spec workflow (request -> collect -> optional download -> extract -> morph -> EPW).",
+            "The Spec is validated against inst/extdata/schema/spec.schema.json and stays free of absolute paths or credentials.",
+            "Bind local baseline EPWs via --baseline-dir or repeated --baseline SITE=PATH (or relative epw_hint next to the spec).",
+            "Supply --dir for the output delivery directory and --write-lock to emit paired spec.json and lock.json.",
+            "--dry-run may query model coverage and saves reopenable batch plans. Completed receipts are reused unless --refresh is set.",
+            "Returned failed, blocked, partial, or cancelled results use exit status 1; invalid command/spec syntax uses 2.",
             "--reduced-motion replaces animated frames with a stable active marker.",
             "--verbose shows selection, reuse, and fallback details; --debug also shows full URLs and paths."
         ),
@@ -1067,22 +1103,47 @@ epwshiftr_cli_help_registry <- function() {
         "shift config" = c(
             "Usage: epwshiftr shift config <example|validate> [options]",
             "",
-            "Generate or validate JSON workflow configuration files."
+            "Generate or validate declarative Draft 2020-12 Spec JSON files."
         ),
         "shift config example" = c(
-            "Usage: epwshiftr shift config example [--output PATH] [--overwrite]",
+            "Usage: epwshiftr shift config example [--output PATH] [--overwrite] [--methods NAME,NAME | --scale SCALE --method NAME [--reconstruction NAME] [--option KEY=VALUE]...] [--model SPEC]",
             "",
-            "Print or write an example JSON workflow configuration.",
-            "Use --methods NAME,NAME for a batch, or --scale SCALE --method NAME [--reconstruction NAME] [--option KEY=VALUE]... for one transform.",
-            "--model accepts a positive count, comma-separated model names, or all. Required observed inputs add an ERA5 calibration example.",
-            "For ambiguous methods such as epwshiftr, use explicit transform objects; multiple objects form a JSON transform array."
+            "Print or write a portable Draft 2020-12 Spec JSON template (zero absolute paths or credentials).",
+            "Use --methods NAME,NAME for a multi-method transforms array, or --scale/--method/--reconstruction/--option for one transform.",
+            "--model accepts a positive count, comma-separated model names, or all. Required observed inputs add an ERA5 calibration block."
         ),
         "shift config validate" = c(
-            "Usage: epwshiftr shift config validate --config PATH [--network] [--no-progress] [--reduced-motion]",
+            "Usage: epwshiftr shift config validate --config PATH [--dir DIR] [--baseline-dir DIR | --baseline SITE=PATH]... [--network] [--no-progress] [--reduced-motion]",
             "",
-            "Validate schema, method options, local EPW, and reference roles without contacting providers.",
+            "Validate Draft 2020-12 Spec schema, transforms, periods, references, and optional local baseline EPW bindings offline.",
             "--network also checks common CMIP6 model coverage and configured reanalysis readiness.",
             "Human checks show current activity; --no-progress, --quiet, --json and --jsonl suppress it."
+        ),
+        "shift spec" = c(
+            "Usage: epwshiftr shift spec (--run RUN_ID | --batch BATCH_ID | --dir DIR) [--output PATH] [--overwrite]",
+            "",
+            "Export a validated Draft 2020-12 workflow Spec JSON from a saved run, batch, or output directory.",
+            "Use --json to emit machine-readable Spec JSON to stdout, or --output PATH to write atomically to disk."
+        ),
+        "shift lock" = c(
+            "Usage: epwshiftr shift lock (--run RUN_ID | --batch BATCH_ID | --dir DIR) [--output PATH] [--spec-output PATH] [--output-dir DIR] [--overwrite]",
+            "",
+            "Export a validated Draft 2020-12 provenance Lock JSON (and optional paired Spec) from an executed workflow.",
+            "Use --output-dir DIR to relativize output path_hint entries against a custom delivery root."
+        ),
+        "shift verify" = c(
+            "Usage: epwshiftr shift verify --lock PATH [--dir DIR] [--file PID=PATH]... [--no-readback] [--strict]",
+            "",
+            "Verify local output artifacts offline against lock.json (existence, byte size, SHA-256, readback, and recorded QA).",
+            "Does not open or create an EsgStore and performs no network requests.",
+            "Exit status is 0 when all outputs are valid, 1 when any output fails verification, and 2 on CLI usage errors."
+        ),
+        "shift replay" = c(
+            "Usage: epwshiftr shift replay --lock PATH [--spec PATH] [--mode strict|upgrade|verify] [--dir DIR] [--baseline-dir DIR | --baseline SITE=PATH]... [--input PATH | --input KEY=PATH]... [--file PID=PATH]... [--reference-dir DIR] [--tolerance FIELD=VAL]... [--lock-output PATH] [--spec-output PATH] [--no-write-lock] [--no-readback] [--overwrite]",
+            "",
+            "Replay or verify a reproducible workflow across all native pipelines in strict, upgrade, or verify mode.",
+            "In verify mode, delegates offline verification to shift_verify() without creating a default store.",
+            "Exit status is 0 when all outputs are valid/equivalent, 1 on material drift or strict mismatch/error, and 2 on CLI usage errors."
         ),
         "shift watch" = c(
             "Usage: epwshiftr shift watch (--run RUN_ID | --batch BATCH_ID) [--follow] [--interval SECONDS] [--count N] [--events N] [--no-progress] [--reduced-motion] [--verbose | --debug]",

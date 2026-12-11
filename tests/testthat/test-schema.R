@@ -7,7 +7,8 @@ test_that("schema__load_lazy() exposes standalone SchemaDoc constants", {
     expect_true(S7::S7_inherits(SCHEMA_RESULT_AGGREGATION, SchemaDoc))
     expect_true(S7::S7_inherits(SCHEMA_ESG_DICT, SchemaDoc))
     expect_true(S7::S7_inherits(SCHEMA_DOWNLOADER_CONFIG, SchemaDoc))
-    expect_true(S7::S7_inherits(SCHEMA_SHIFT_WORKFLOW_CONFIG, SchemaDoc))
+    expect_true(S7::S7_inherits(SCHEMA_REPRO_SPEC, SchemaDoc))
+    expect_true(S7::S7_inherits(SCHEMA_REPRO_LOCK, SchemaDoc))
 })
 # }}}
 # compiled schema structure {{{

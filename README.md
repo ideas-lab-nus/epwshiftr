@@ -33,8 +33,9 @@ building simulation.
   and methods.
 - **Reuse and inspect work** with local caches, resumable workflows and
   source tracking, through R or the CLI.
-- **Export and verify workflows** as JSON specs and provenance locks
-  (`shift_spec()`, `shift_lock()`, `shift_verify()`).
+- **Export, verify and replay workflows** as JSON specs and provenance
+  locks (`shift_spec()`, `shift_lock()`, `shift_verify()`,
+  `shift_replay()`).
 
 ## Installation
 
@@ -135,6 +136,7 @@ shift_inspect(batch, "diagnostics")[, .N, by = severity]
 | Acquire native four-corner climate values and resume | [Raw OPeNDAP neighborhoods](https://ideas-lab-nus.github.io/epwshiftr/articles/opendap-acquisition.html) |
 | Choose methods, settings, and required inputs | [Weather transformations](https://ideas-lab-nus.github.io/epwshiftr/articles/epw-morpher.html) |
 | Configure terminal output and background jobs | [Live feedback](https://ideas-lab-nus.github.io/epwshiftr/articles/future-epw-workflow.html#live-feedback-and-background-runs) |
+| Export specs and locks, verify outputs, and replay workflows | [Reproducible workflows](https://ideas-lab-nus.github.io/epwshiftr/articles/reproducible-workflows.html) |
 | Automate workflows from the shell | [CLI guide](https://ideas-lab-nus.github.io/epwshiftr/articles/cli-esgf-store.html) |
 | Diagnose access, coverage, or download failures | [Troubleshooting](https://ideas-lab-nus.github.io/epwshiftr/articles/esgf-troubleshooting.html) |
 | Find every function and argument | [API reference](https://ideas-lab-nus.github.io/epwshiftr/reference/index.html) |

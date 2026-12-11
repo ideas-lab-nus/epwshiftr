@@ -13,6 +13,7 @@ shift_lock(
   store = NULL,
   output_dir = NULL,
   external_references = NULL,
+  parent_lock_sha256 = NULL,
   overwrite = FALSE
 )
 
@@ -40,6 +41,10 @@ entries in \code{outputs}.}
 
 \item{external_references}{Optional list or data frame of non-executable
 external reference metadata entries.}
+
+\item{parent_lock_sha256}{Optional 64-character lowercase SHA-256 hex digest
+of a parent Lock file superseded by this lock (used by upgrade replay
+provenance chains).}
 
 \item{overwrite}{Logical scalar. If \code{FALSE} (default), refuse to overwrite
 existing files at \code{path} or \code{spec_path}.}

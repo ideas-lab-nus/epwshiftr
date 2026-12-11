@@ -69,11 +69,6 @@ schema__register_lazy <- function(env = parent.frame()) {
         env = env
     )
     schema__load_lazy(
-        "SCHEMA_SHIFT_WORKFLOW_CONFIG",
-        "shift-workflow-config.json",
-        env = env
-    )
-    schema__load_lazy(
         "SCHEMA_REPRO_SPEC",
         "spec.schema.json",
         env = env,
@@ -100,7 +95,6 @@ schema__compiled_documents <- c(
     RESULT_AGGREGATION = "SCHEMA_RESULT_AGGREGATION",
     ESG_DICT = "SCHEMA_ESG_DICT",
     DOWNLOADER_CONFIG = "SCHEMA_DOWNLOADER_CONFIG",
-    SHIFT_WORKFLOW_CONFIG = "SCHEMA_SHIFT_WORKFLOW_CONFIG",
     REPRO_SPEC = "SCHEMA_REPRO_SPEC",
     REPRO_LOCK = "SCHEMA_REPRO_LOCK"
 )

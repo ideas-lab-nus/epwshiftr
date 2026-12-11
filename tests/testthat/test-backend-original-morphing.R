@@ -1280,7 +1280,16 @@ test_that("CMIP6 table pins and named overrides persist through task specs", {
         c("Amon", "LImon")
     )
     expect_identical(
-        cli_shift__table_spec(list(snd = "LImon")),
+        repro_replay__str_or_map_from_spec(list(snd = "LImon")),
+        c(snd = "LImon")
+    )
+    expect_identical(
+        epwshiftr_cli_config_climate(list(
+            provider = "cmip6",
+            model = list("Model-A"),
+            scenarios = list("ssp585"),
+            table = list(snd = "LImon")
+        ))@table,
         c(snd = "LImon")
     )
 })

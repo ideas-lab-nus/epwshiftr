@@ -2264,6 +2264,9 @@ shift_spec <- function(
 #'   entries in `outputs`.
 #' @param external_references Optional list or data frame of non-executable
 #'   external reference metadata entries.
+#' @param parent_lock_sha256 Optional 64-character lowercase SHA-256 hex digest
+#'   of a parent Lock file superseded by this lock (used by upgrade replay
+#'   provenance chains).
 #' @param overwrite Logical scalar. If `FALSE` (default), refuse to overwrite
 #'   existing files at `path` or `spec_path`.
 #'
@@ -2279,6 +2282,7 @@ shift_lock <- function(
     store = NULL,
     output_dir = NULL,
     external_references = NULL,
+    parent_lock_sha256 = NULL,
     overwrite = FALSE
 ) {
     checkmate::assert_string(path, min.chars = 1L, null.ok = TRUE)
@@ -2286,6 +2290,25 @@ shift_lock <- function(
     checkmate::assert_string(store, min.chars = 1L, null.ok = TRUE)
     checkmate::assert_string(output_dir, min.chars = 1L, null.ok = TRUE)
     checkmate::assert_flag(overwrite)
+
+    parent_sha <- NULL
+    if (!is.null(parent_lock_sha256)) {
+        if (
+            !is.character(parent_lock_sha256) ||
+                length(parent_lock_sha256) != 1L ||
+                is.na(parent_lock_sha256)
+        ) {
+            cli::cli_abort(
+                "{.arg parent_lock_sha256} must be a 64-character lowercase SHA-256 hex digest."
+            )
+        }
+        parent_sha <- repro__sha256_or_null(parent_lock_sha256)
+        if (is.null(parent_sha) || !identical(parent_sha, parent_lock_sha256)) {
+            cli::cli_abort(
+                "{.arg parent_lock_sha256} must be a 64-character lowercase SHA-256 hex digest."
+            )
+        }
+    }
 
     if (!isTRUE(overwrite)) {
         if (!is.null(path) && file.exists(path)) {
@@ -2366,6 +2389,9 @@ shift_lock <- function(
     )
 
     lock$spec_sha256 <- repro__canonical_sha256(spec)
+    if (!is.null(parent_sha)) {
+        lock$parent_lock_sha256 <- parent_sha
+    }
     repro__assert_no_secrets(lock, context = "lock")
     schema__validate_lock(unclass(lock), mode = "assert", name = "lock")
 

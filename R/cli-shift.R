@@ -12,7 +12,8 @@ epwshiftr_cli_shift <- function(
         config = epwshiftr_cli_shift_config,
         summary = cli_shift__summary,
         watch = epwshiftr_cli_shift_watch,
-        resume = epwshiftr_cli_shift_resume
+        resume = epwshiftr_cli_shift_resume,
+        replay = cli_repro__shift_replay
     )
     plain_cmds <- list(
         show = epwshiftr_cli_shift_show,
@@ -22,7 +23,10 @@ epwshiftr_cli_shift <- function(
         status = epwshiftr_cli_shift_status,
         diagnostics = epwshiftr_cli_shift_diagnostics,
         outputs = epwshiftr_cli_shift_outputs,
-        data = epwshiftr_cli_shift_data
+        data = epwshiftr_cli_shift_data,
+        spec = cli_repro__shift_spec,
+        lock = cli_repro__shift_lock,
+        verify = cli_repro__shift_verify
     )
     if (command %in% names(ui_cmds)) {
         return(ui_cmds[[command]](
@@ -51,18 +55,50 @@ epwshiftr_cli_shift_run <- function(
 ) {
     parsed <- epwshiftr_cli_parse_command(
         args,
-        flags = c("--dry-run", "--background", CLI_UI_FLAGS),
-        options = "--config",
+        flags = c(
+            "--dry-run",
+            "--background",
+            "--write-lock",
+            "--overwrite",
+            "--refresh",
+            "--no-resume",
+            CLI_UI_FLAGS
+        ),
+        options = c("--config", "--dir", "--baseline-dir"),
+        multi_options = "--baseline",
         no_positionals = TRUE
     )
     config_path <- epwshiftr_cli_required_option(parsed, "--config")
-    config <- epwshiftr_cli_read_shift_config(config_path)
+    dir_path <- epwshiftr_cli_required_option(parsed, "--dir")
+    baseline_args <- cli_repro__parse_baseline_args(
+        baseline_dir = parsed$options[["--baseline-dir"]],
+        baseline_kv = parsed$options[["--baseline"]]
+    )
     background <- isTRUE(parsed$flags[["--background"]])
     if (isTRUE(parsed$flags[["--dry-run"]]) && background) {
         epwshiftr_cli_usage_abort(
             "--dry-run and --background cannot be used together."
         )
     }
+    config <- epwshiftr_cli_read_shift_config(config_path)
+    if (!identical(config$pipeline, "future_epw")) {
+        epwshiftr_cli_usage_abort(sprintf(
+            "epwshiftr shift run executes 'future_epw' specs (got '%s'). Use 'epwshiftr shift replay' for lock-backed replay across all pipelines.",
+            state__nonempty_chr1(config$pipeline, default = "unknown")
+        ))
+    }
+    sites_res <- cli_shift__resolve_spec_sites(
+        config,
+        config_path = config_path,
+        baseline_dir = baseline_args$dir,
+        baseline_map = baseline_args$map,
+        required = TRUE
+    )
+    write_lock <- isTRUE(parsed$flags[["--write-lock"]])
+    overwrite <- isTRUE(parsed$flags[["--overwrite"]])
+    refresh <- isTRUE(parsed$flags[["--refresh"]])
+    resume <- !isTRUE(parsed$flags[["--no-resume"]])
+
     ui <- epwshiftr_cli_task_ui(
         parsed,
         json = json,
@@ -71,7 +107,19 @@ epwshiftr_cli_shift_run <- function(
     )
     ui@batch_receipt <- FALSE
     if (isTRUE(parsed$flags[["--dry-run"]])) {
-        plan <- epwshiftr_cli_config_plan(config, store = store, ui = ui)
+        plan <- epwshiftr_cli_config_plan(
+            config,
+            store = store,
+            dir = dir_path,
+            sites = sites_res$sites,
+            dry_run = TRUE,
+            background = FALSE,
+            write_lock = write_lock,
+            overwrite = overwrite,
+            refresh = refresh,
+            resume = resume,
+            ui = ui
+        )
         result <- shift_batch_ui__snapshot(plan, refresh = FALSE)
         result$status <- "dry_run"
         result$batch_id <- plan@ids$batch_id
@@ -80,7 +128,11 @@ epwshiftr_cli_shift_run <- function(
             winslash = "/",
             mustWork = TRUE
         )
-        result$intent <- cli_shift__config_intent(config)
+        result$intent <- cli_shift__config_intent(
+            config,
+            dir = dir_path,
+            sites_res = sites_res
+        )
         result$explain <- shift_inspect(plan, "explain")
         result$next_steps <- epwshiftr_cli_shift_next_steps(
             plan@ids$batch_id,
@@ -95,8 +147,14 @@ epwshiftr_cli_shift_run <- function(
     result <- epwshiftr_cli_shift_stage_result(epwshiftr_cli_config_plan(
         config,
         store = store,
+        dir = dir_path,
+        sites = sites_res$sites,
         dry_run = FALSE,
         background = background,
+        write_lock = write_lock,
+        overwrite = overwrite,
+        refresh = refresh,
+        resume = resume,
         ui = ui
     ))
     attr(result, "shift_ui_detail") <- ui@detail
@@ -438,45 +496,64 @@ epwshiftr_cli_years <- function(value) {
 # }}}
 
 # config coercion
-# Resolve the transformation specification from a v3 CLI shift config, rejecting
-# ambiguous definitions that supply both `methods` and `transform`.
-# cli_shift__config_transform_arg {{{
-cli_shift__config_transform_arg <- function(config) {
-    if (!is.null(config$methods) && !is.null(config$transform)) {
-        epwshiftr_cli_usage_abort(
-            "Supply either `methods` or `transform`, not both."
-        )
-    }
-    if (!is.null(config$transform)) {
-        return(cli_shift__config_transform(config$transform))
-    }
-    config$methods
-}
-# }}}
-
+# Validate declarative Draft 2020-12 Spec semantics beyond JSON Schema.
 # epwshiftr_cli_validate_shift_config {{{
 epwshiftr_cli_validate_shift_config <- function(config) {
-    if (!identical(config$version, 3L)) {
-        cli::cli_abort("Only shift workflow config version 3 is supported.")
-    }
-    epwshiftr_cli_periods_from_config(config$periods, "periods")
-    shift_batch__transforms(
-        transform = cli_shift__config_transform_arg(config)
-    )
-    cli_shift__config_reference(config$reference, "reference")
-    cli_shift__config_reference(
-        config$observed_reference,
-        "observed_reference"
-    )
-    cli_shift__config_reference(config$calibration, "calibration")
-    if (!is.null(config$calibration) && !is.null(config$observed_reference)) {
-        epwshiftr_cli_usage_abort(
-            "Supply either calibration or observed_reference, not both."
+    pipeline <- state__nonempty_chr1(config$pipeline, default = "")
+    if (identical(pipeline, "future_epw")) {
+        epwshiftr_cli_periods_from_config(config$periods, "periods")
+        shift_batch__transforms(
+            transform = cli_shift__config_transforms(config$transforms)
         )
+        cli_shift__config_reference(config$reference, "reference")
+        cli_shift__config_calibration(config$calibration)
+        epwshiftr_cli_config_climate(config$sources$cmip6)
+        if (!is.null(config$aggregate)) {
+            repro_replay__aggregate_from_spec_lock(
+                config,
+                lock = NULL,
+                mode = "upgrade"
+            )
+        }
+        epwshiftr_cli_config_control(config$control)
+        if (
+            is.list(config$control) &&
+                !is.null(config$control$climate_aggregate)
+        ) {
+            repro_replay__climate_aggregate_from_spec(
+                config$control$climate_aggregate
+            )
+        }
+        return(invisible(config))
     }
-    epwshiftr_cli_config_climate(config$climate)
-    epwshiftr_cli_config_control(config$control)
-    invisible(config)
+    if (identical(pipeline, "extract_cmip6")) {
+        epwshiftr_cli_periods_from_config(config$periods, "periods")
+        epwshiftr_cli_config_climate(config$sources$cmip6)
+        epwshiftr_cli_config_control(config$control)
+        return(invisible(config))
+    }
+    if (pipeline %in% c("extract_era5", "reanalysis_epw")) {
+        epwshiftr_cli_periods_from_config(config$periods, "periods")
+        cli_shift__config_reanalysis_source(
+            config$sources$reanalysis,
+            periods = config$periods
+        )
+        epwshiftr_cli_config_control(config$control)
+        return(invisible(config))
+    }
+    if (identical(pipeline, "aggregate_epw")) {
+        repro_replay__aggregate_from_spec_lock(
+            config,
+            lock = NULL,
+            mode = "upgrade"
+        )
+        epwshiftr_cli_config_control(config$control)
+        return(invisible(config))
+    }
+    epwshiftr_cli_usage_abort(sprintf(
+        "Unsupported spec pipeline: %s",
+        pipeline
+    ))
 }
 # }}}
 
@@ -486,304 +563,221 @@ epwshiftr_cli_config_section <- function(config, name) {
 }
 # }}}
 
+# Resolve local baseline EPW bindings for a Draft 2020-12 `future_epw` Spec.
+# Delegates 4-tier matching (SHA-256, direct hint, basename, site_id stem, or
+# unambiguous single EPW) to `repro_replay__rebind_baselines()` so CLI and
+# `shift_replay()` share a single baseline-rebinding implementation.
+# cli_shift__resolve_spec_sites {{{
+cli_shift__resolve_spec_sites <- function(
+    config,
+    config_path = NULL,
+    baseline_dir = NULL,
+    baseline_map = NULL,
+    required = TRUE
+) {
+    spec_sites <- if (is.list(config$sites)) config$sites else list()
+    n <- length(spec_sites)
+    if (!n) {
+        epwshiftr_cli_usage_abort("Spec must contain at least one site.")
+    }
+    site_ids <- vapply(
+        spec_sites,
+        function(s) state__nonempty_chr1(s$id, default = ""),
+        character(1L)
+    )
+    if (any(!nzchar(site_ids)) || anyDuplicated(site_ids)) {
+        epwshiftr_cli_usage_abort(
+            "Spec site identifiers must be unique and non-empty."
+        )
+    }
+    if (!is.null(baseline_map)) {
+        unknown <- setdiff(names(baseline_map), site_ids)
+        if (length(unknown)) {
+            epwshiftr_cli_usage_abort(sprintf(
+                "Unknown site ID(s) in --baseline: %s.",
+                paste(unknown, collapse = ", ")
+            ))
+        }
+    }
+    if (!is.null(baseline_dir) && !dir.exists(path.expand(baseline_dir))) {
+        cli::cli_abort(
+            "Baseline directory does not exist: {.path {baseline_dir}}."
+        )
+    }
+
+    base_dir <- if (!is.null(config_path) && nzchar(config_path)) {
+        dirname(store_normalize_path(config_path))
+    } else {
+        getwd()
+    }
+    baselines_arg <- if (!is.null(baseline_map)) {
+        baseline_map
+    } else {
+        baseline_dir
+    }
+    bound_paths <- repro_replay__rebind_baselines(
+        spec = config,
+        lock = NULL,
+        baselines = baselines_arg,
+        mode = "upgrade",
+        base_dir = base_dir,
+        strict = isTRUE(required)
+    )
+    hints <- stats::setNames(
+        vapply(
+            spec_sites,
+            function(s) {
+                state__nonempty_chr1(s$epw_hint, default = NA_character_)
+            },
+            character(1L)
+        ),
+        site_ids
+    )
+
+    all_bound <- !anyNA(bound_paths)
+    sites_list <- if (all_bound) {
+        repro_replay__sites_from_spec(
+            spec = config,
+            lock = NULL,
+            baselines = bound_paths,
+            mode = "upgrade"
+        )
+    } else {
+        NULL
+    }
+
+    list(
+        sites = sites_list,
+        bound = bound_paths,
+        hints = hints,
+        site_ids = site_ids,
+        all_bound = all_bound
+    )
+}
+# }}}
+
 # Build the same task-level ShiftPlan used by the R API; the CLI does not own a
 # second collect/extract/morph execution path.
 # epwshiftr_cli_config_plan {{{
 epwshiftr_cli_config_plan <- function(
     config,
     store,
+    dir = NULL,
+    sites = NULL,
+    config_path = attr(config, "config_path", exact = TRUE),
+    baseline_dir = NULL,
+    baseline_map = NULL,
     dry_run = TRUE,
     background = FALSE,
+    write_lock = FALSE,
+    overwrite = FALSE,
+    refresh = FALSE,
+    resume = TRUE,
     ui = shift_ui()
 ) {
-    if (!is.null(config$calibration) && !is.null(config$observed_reference)) {
-        epwshiftr_cli_usage_abort(
-            "Supply either calibration or observed_reference, not both."
-        )
+    if (is.null(sites)) {
+        sites <- cli_shift__resolve_spec_sites(
+            config,
+            config_path = config_path,
+            baseline_dir = baseline_dir,
+            baseline_map = baseline_map,
+            required = TRUE
+        )$sites
     }
-    calibration <- if (!is.null(config$calibration)) {
-        cli_shift__config_reference(config$calibration, "calibration")
-    } else {
-        cli_shift__config_reference(
-            config$observed_reference,
-            "observed_reference"
-        )
+    if (is.null(dir)) {
+        epwshiftr_cli_usage_abort("--dir is required.")
     }
     shift_epw_future(
-        sites = lapply(config$sites, function(site) do.call(shift_site, site)),
-        climate = epwshiftr_cli_config_climate(config$climate),
-        periods = config$periods,
-        transform = cli_shift__config_transform_arg(config),
-        dir = epwshiftr_cli_config_string(config$dir),
-        reference = cli_shift__config_reference(
-            config$reference,
-            "reference"
-        ),
-        calibration = calibration,
+        sites = sites,
+        climate = epwshiftr_cli_config_climate(config$sources$cmip6),
+        periods = repro_replay__periods_from_spec(config$periods),
+        transform = cli_shift__config_transforms(config$transforms),
+        dir = dir,
+        reference = cli_shift__config_reference(config$reference, "reference"),
+        calibration = cli_shift__config_calibration(config$calibration),
         store = store,
         control = epwshiftr_cli_config_control(
             config$control,
             dry_run = dry_run,
-            background = background
+            background = background,
+            write_lock = write_lock,
+            overwrite = overwrite,
+            refresh = refresh,
+            resume = resume
         ),
-        ui = ui
+        ui = ui,
+        aggregate = repro_replay__aggregate_from_spec_lock(
+            config,
+            lock = NULL,
+            mode = "upgrade"
+        )
     )
 }
 # }}}
 
-# Parse one execution-owned reference object without attaching it to the
-# reusable transform specification.
+# Delegate Spec-to-S7 decoding to the shared helpers in `R/repro-replay-exec.R`
+# so CLI workflows and `shift_replay()` share a single source of truth.
+# cli_shift__config_reanalysis_source {{{
+cli_shift__config_reanalysis_source <- function(
+    reanalysis,
+    periods = NULL,
+    field = "sources.reanalysis"
+) {
+    repro_replay__reanalysis_from_spec(reanalysis, periods = periods)
+}
+# }}}
+
+# Parse `spec$calibration` (`mode = "reanalysis"` or `mode = "plan"`).
+# cli_shift__config_calibration {{{
+cli_shift__config_calibration <- function(calibration) {
+    repro_replay__calibration_from_spec(list(calibration = calibration))
+}
+# }}}
+
+# Parse `spec$reference` (`mode = "historical"` or `mode = "plan"`).
 # cli_shift__config_reference {{{
-cli_shift__config_reference <- function(reference, field) {
+cli_shift__config_reference <- function(reference, field = "reference") {
     checkmate::assert_string(field, min.chars = 1L)
-    if (is.null(reference)) {
-        return(NULL)
-    }
+    repro_replay__reference_from_spec(list(reference = reference))
+}
+# }}}
 
-    # Reanalysis intent contains dataset settings only. The source constructor
-    # validates provider options and reads credentials only at execution time.
-    observational <- field %in% c("observed_reference", "calibration")
-    if (observational && !is.null(reference$dataset)) {
-        dataset <- epwshiftr_cli_config_choice(
-            reference$dataset,
-            c("era5", "era6")
-        )
-        constructor <- get(paste0("shift_", dataset), mode = "function")
-        return(do.call(
-            constructor,
-            c(
-                list(
-                    years = epwshiftr_cli_years(as.character(reference$years)),
-                    product = epwshiftr_cli_config_string(
-                        reference$product,
-                        default = "single_levels"
-                    ),
-                    variables = epwshiftr_cli_config_character(
-                        reference$variables
-                    ),
-                    frequency = cli_shift__variable_spec(
-                        reference$frequency,
-                        paste0(field, ".frequency")
-                    ),
-                    access = epwshiftr_cli_config_string(
-                        reference$access,
-                        default = "auto"
-                    )
-                ),
-                epwshiftr_cli_config_named_list(reference$options)
-            )
-        ))
-    }
-
-    reference <- epwshiftr_cli_config_section(
-        list(reference = reference),
-        "reference"
-    )
-    modes <- if (observational) {
-        "plan"
-    } else {
-        c("historical", "plan")
-    }
-    mode <- epwshiftr_cli_config_choice(
-        reference$mode,
-        modes,
-        default = NULL
-    )
-    if (is.null(mode)) {
-        epwshiftr_cli_usage_abort(sprintf("%s.mode is required.", field))
-    }
-    periods <- epwshiftr_cli_periods_from_config(
-        reference$periods,
-        sprintf("%s.periods", field)
-    )
-
-    if (identical(mode, "plan")) {
-        plan_id <- epwshiftr_cli_config_character(
-            reference$plan_id,
-            default = NULL
-        )
-        if (is.null(plan_id)) {
-            epwshiftr_cli_usage_abort(sprintf(
-                "%s.plan_id is required when %s.mode is plan.",
-                field,
-                field
-            ))
-        }
-        role <- if (observational) {
-            "observed_reference"
-        } else {
-            "model_historical"
-        }
-        return(shift_reference(
-            plan_id = plan_id,
-            periods = periods,
-            role = role
-        ))
-    }
-
-    shift_reference__historical(
-        periods = periods,
-        experiment = epwshiftr_cli_config_string(
-            reference$experiment,
-            default = "historical"
-        ),
-        activity = epwshiftr_cli_config_string(
-            reference$activity,
-            default = "CMIP"
-        ),
-        match = epwshiftr_cli_config_character(
-            reference$match,
-            default = c(
-                "source_id",
-                "variant_label",
-                "frequency",
-                "table_id",
-                "grid_label"
-            )
-        ),
-        filters = epwshiftr_cli_config_named_list(reference$filters),
-        options = epwshiftr_cli_config_named_list(reference$options)
+# Construct `WeatherTransformSpec` list from `spec$transforms` array.
+# cli_shift__config_transforms {{{
+cli_shift__config_transforms <- function(transforms) {
+    repro_replay__transforms_from_spec_lock(
+        spec = list(transforms = transforms),
+        lock = NULL,
+        mode = "upgrade",
+        simplify = FALSE
     )
 }
 # }}}
 
-# Construct one reusable transform from the same scale-specific public
-# constructors available to R callers.
-# cli_shift__config_transform {{{
-cli_shift__config_transform <- function(config) {
-    if (is.null(config)) {
-        return(NULL)
-    }
-    # Arrays preserve explicit scale/reconstruction choices for each method.
-    # A named object retains the established single-transform return type.
-    if (is.list(config) && is.null(names(config))) {
-        if (!length(config)) {
-            epwshiftr_cli_usage_abort("transform must not be an empty array.")
-        }
-        return(lapply(config, cli_shift__config_transform))
-    }
-    config <- epwshiftr_cli_config_section(
-        list(transform = config),
-        "transform"
-    )
-    scale <- epwshiftr_cli_config_choice(
-        config$scale,
-        WEATHER_TRANSFORM_SCALES,
-        default = NULL
-    )
-    if (is.null(scale)) {
-        epwshiftr_cli_usage_abort("transform.scale is required.")
-    }
-    method <- tolower(epwshiftr_cli_config_string(config$method))
-    reconstruction <- epwshiftr_cli_config_string(
-        config$reconstruction,
-        default = NULL
-    )
-    options <- epwshiftr_cli_config_named_list(config$options)
-    constructor <- get(
-        paste0(scale, "_transform"),
-        mode = "function",
-        inherits = TRUE
-    )
-    do.call(
-        constructor,
-        c(
-            list(method = method, reconstruction = reconstruction),
-            options
-        )
-    )
-}
-# }}}
-
-# Construct one complete climate specification; required model/scenario fields
-# are never recovered from other config sections or filled with defaults.
+# Construct one complete `ShiftCmip6Spec` from `spec$sources$cmip6`.
+# Preserves `model = NULL` as "all compatible models".
 # epwshiftr_cli_config_climate {{{
 epwshiftr_cli_config_climate <- function(config) {
-    config <- epwshiftr_cli_config_section(list(climate = config), "climate")
-    provider <- epwshiftr_cli_config_string(config$provider)
-    if (!identical(tolower(provider), "cmip6")) {
-        epwshiftr_cli_usage_abort(sprintf(
-            "Unsupported climate provider: %s",
-            provider
-        ))
-    }
-    shift_cmip6(
-        model = config$model,
-        scenarios = epwshiftr_cli_config_character(config$scenarios),
-        member = epwshiftr_cli_config_character(config$member, default = NULL),
-        grid = epwshiftr_cli_config_string(config$grid, default = NULL),
-        frequency = cli_shift__variable_spec(
-            config$frequency,
-            "climate.frequency",
-            default = NULL
-        ),
-        table = cli_shift__table_spec(config$table),
-        activity = epwshiftr_cli_config_string(
-            config$activity,
-            default = "ScenarioMIP"
-        ),
-        index_nodes = epwshiftr_cli_config_character(
-            config$index_nodes,
-            default = NULL
-        ),
-        data_node = epwshiftr_cli_config_string(
-            config$data_node,
-            default = NULL
-        ),
-        filters = epwshiftr_cli_config_named_list(config$filters),
-        common = epwshiftr_cli_config_flag(config$common, default = TRUE)
+    repro_replay__cmip6_from_spec_lock(
+        spec = list(sources = list(cmip6 = config)),
+        lock = NULL,
+        mode = "upgrade"
     )
 }
 # }}}
 
-# Decode either a scalar table pin or a JSON object of variable-specific table
-# overrides without flattening away object names.
-# cli_shift__table_spec {{{
-cli_shift__table_spec <- function(value) {
-    cli_shift__variable_spec(value, "climate.table", default = NULL)
-}
-# }}}
-
-# Decode either a scalar value or a JSON object of variable-specific values
-# without flattening away the variable names needed by mixed-frequency input.
-# cli_shift__variable_spec {{{
-cli_shift__variable_spec <- function(value, field, default = NULL) {
-    checkmate::assert_string(field, min.chars = 1L)
-    if (is.null(value)) {
-        return(default)
-    }
-    if (is.list(value)) {
-        nms <- names(value)
-        if (is.null(nms) || any(!nzchar(nms))) {
-            epwshiftr_cli_usage_abort(sprintf(
-                "%s must be a string or a named variable-to-value object.",
-                field
-            ))
-        }
-        value <- vapply(value, epwshiftr_cli_config_string, character(1L))
-    }
-    value_names <- names(value)
-    value <- as.character(value)
-    names(value) <- value_names
-    if (length(value) == 1L && is.null(names(value))) {
-        return(value[[1L]])
-    }
-    if (is.null(names(value)) || any(!nzchar(names(value)))) {
-        epwshiftr_cli_usage_abort(sprintf(
-            "%s must be a string or a named variable-to-value object.",
-            field
-        ))
-    }
-    value
-}
-# }}}
-
-# Parse task-wide completion and I/O policy without stage-list overrides.
+# Parse science- and layout-affecting control options from `spec$control` and
+# bind execution-time flags (`dry_run`, `background`, `write_lock`, `overwrite`,
+# `refresh`, `resume`) from CLI flags.
 # epwshiftr_cli_config_control {{{
 epwshiftr_cli_config_control <- function(
     config,
     dry_run = FALSE,
-    background = FALSE
+    background = FALSE,
+    write_lock = FALSE,
+    overwrite = FALSE,
+    refresh = FALSE,
+    resume = TRUE
 ) {
     config <- epwshiftr_cli_config_section(list(control = config), "control")
     shift_control(
@@ -797,12 +791,9 @@ epwshiftr_cli_config_control <- function(
             c("auto", "always", "never"),
             default = "auto"
         ),
-        resume = epwshiftr_cli_config_flag(config$resume, default = TRUE),
-        overwrite = epwshiftr_cli_config_flag(
-            config$overwrite,
-            default = FALSE
-        ),
-        refresh = epwshiftr_cli_config_flag(config$refresh, default = FALSE),
+        resume = isTRUE(resume),
+        overwrite = isTRUE(overwrite),
+        refresh = isTRUE(refresh),
         extraction_method = epwshiftr_cli_config_choice(
             config$extraction_method,
             ESG_GRID_METHOD_CHOICES,
@@ -813,8 +804,9 @@ epwshiftr_cli_config_control <- function(
             c("nested", "flat"),
             default = "nested"
         ),
-        dry_run = dry_run,
-        background = background
+        dry_run = isTRUE(dry_run),
+        background = isTRUE(background),
+        write_lock = isTRUE(write_lock)
     )
 }
 # }}}
@@ -822,7 +814,7 @@ epwshiftr_cli_config_control <- function(
 # epwshiftr_cli_periods_from_config {{{
 epwshiftr_cli_periods_from_config <- function(
     value,
-    field = "extract.periods"
+    field = "periods"
 ) {
     if (is.null(value)) {
         epwshiftr_cli_usage_abort(sprintf(
@@ -830,16 +822,18 @@ epwshiftr_cli_periods_from_config <- function(
             field
         ))
     }
-    if (
-        !is.list(value) || is.null(names(value)) || any(!nzchar(names(value)))
-    ) {
-        epwshiftr_cli_usage_abort(sprintf(
-            "Config field %s must be a named object.",
-            field
-        ))
-    }
-    periods <- lapply(value, epwshiftr_cli_years)
-    do.call(epw_morph_periods, periods)
+    parsed <- tryCatch(
+        repro_replay__periods_from_spec(value),
+        error = function(e) {
+            epwshiftr_cli_usage_abort(conditionMessage(e))
+        }
+    )
+    tryCatch(
+        shift_spec__periods_from_input(parsed),
+        error = function(e) {
+            epwshiftr_cli_usage_abort(conditionMessage(e))
+        }
+    )
 }
 # }}}
 
@@ -1349,41 +1343,35 @@ epwshiftr_cli_shift_config <- function(
 # epwshiftr_cli_read_shift_config {{{
 epwshiftr_cli_read_shift_config <- function(path) {
     checkmate::assert_string(path, min.chars = 1L)
-    if (!file.exists(path)) {
+    if (!file.exists(path) || dir.exists(path)) {
         epwshiftr_cli_usage_abort(sprintf(
             "Config file does not exist: %s",
             path
         ))
     }
     config <- tryCatch(
-        jsonlite::read_json(
-            path,
-            simplifyVector = TRUE,
-            simplifyDataFrame = FALSE
-        ),
+        jsonlite::fromJSON(path, simplifyVector = FALSE),
         error = function(e) {
             epwshiftr_cli_usage_abort(sprintf(
-                "Failed to read JSON config: %s",
+                "Failed to read JSON spec: %s",
                 conditionMessage(e)
             ))
         }
     )
     tryCatch(
         {
-            schema_validate(
-                schema__compiled("SHIFT_WORKFLOW_CONFIG"),
-                config,
-                name = "config"
-            )
+            repro__assert_no_secrets(config, context = "spec")
+            schema__validate_spec(config, mode = "assert", name = "spec")
             epwshiftr_cli_validate_shift_config(config)
         },
         error = function(e) {
             epwshiftr_cli_usage_abort(sprintf(
-                "Invalid shift workflow config: %s",
+                "Invalid workflow spec: %s",
                 conditionMessage(e)
             ))
         }
     )
+    attr(config, "config_path") <- store_normalize_path(path)
     invisible(config)
 }
 # }}}
@@ -1427,23 +1415,39 @@ epwshiftr_cli_shift_config_example <- function(args) {
             )
         }
         transforms <- shift_batch__transforms(transform = methods)
-        config$transform <- NULL
-        config$methods <- methods
-        config$climate$model <- 3L
+        n_tr <- length(transforms)
+        tr_items <- vector("list", n_tr)
+        for (i in seq_len(n_tr)) {
+            tr <- transforms[[i]]
+            rec <- transform__record(tr@scale, tr@method)
+            item <- list(scale = tr@scale, method = tr@method)
+            if (
+                length(rec$reconstructions) > 1L &&
+                    !is.null(tr@reconstruction) &&
+                    !is.na(tr@reconstruction) &&
+                    nzchar(tr@reconstruction)
+            ) {
+                item$reconstruction <- tr@reconstruction
+            }
+            tr_items[[i]] <- item
+        }
+        config$transforms <- tr_items
+        config$sources$cmip6$model <- 3L
     } else {
         transform <- cli_morph__transform(parsed)
         transforms <- list(transform)
-        config$transform <- list(
+        tr_item <- list(
             scale = transform@scale,
             method = transform@method
         )
         if (!is.null(parsed$options[["--reconstruction"]])) {
-            config$transform$reconstruction <- parsed$options[[
-                "--reconstruction"
-            ]]
+            tr_item$reconstruction <- parsed$options[["--reconstruction"]]
         }
         options <- cli_morph__parse_options(parsed$options[["--option"]])
-        if (length(options)) config$transform$options <- options
+        if (length(options)) {
+            tr_item$options <- options
+        }
+        config$transforms <- list(tr_item)
     }
     if (
         !any(vapply(
@@ -1464,6 +1468,7 @@ epwshiftr_cli_shift_config_example <- function(args) {
         ))
     ) {
         config$calibration <- list(
+            mode = "reanalysis",
             dataset = "era5",
             years = "1995:2014",
             product = "single_levels",
@@ -1472,16 +1477,17 @@ epwshiftr_cli_shift_config_example <- function(args) {
     }
     model <- parsed$options[["--model"]]
     if (!is.null(model)) {
-        config$climate["model"] <- list(
+        config$sources$cmip6["model"] <- list(
             if (identical(model, "all")) {
                 NULL
             } else if (grepl("^[0-9]+$", model)) {
                 epwshiftr_cli_count(model, "--model")
             } else {
-                epwshiftr_cli_csv(model)
+                repro__json_array(epwshiftr_cli_csv(model))
             }
         )
     }
+    schema__validate_spec(config, mode = "assert", name = "spec")
     output <- parsed$options[["--output"]]
     if (!is.null(output)) {
         if (file.exists(output) && !isTRUE(parsed$flags[["--overwrite"]])) {
@@ -1490,12 +1496,10 @@ epwshiftr_cli_shift_config_example <- function(args) {
                 output
             ))
         }
-        state__write_json_atomic(
+        repro__write_json_atomic(
             config,
-            output,
-            auto_unbox = TRUE,
-            pretty = TRUE,
-            null = "null"
+            path = output,
+            overwrite = isTRUE(parsed$flags[["--overwrite"]])
         )
     }
     list(
@@ -1515,18 +1519,19 @@ epwshiftr_cli_shift_config_example <- function(args) {
 cli_shift__config_components <- function(config) {
     list(
         transforms = shift_batch__transforms(
-            transform = cli_shift__config_transform_arg(config)
+            transform = cli_shift__config_transforms(config$transforms)
         ),
-        climate = epwshiftr_cli_config_climate(config$climate),
+        climate = epwshiftr_cli_config_climate(config$sources$cmip6),
         reference = cli_shift__config_reference(config$reference, "reference"),
-        calibration = cli_shift__config_reference(
-            shift_stage__coalesce(
-                config$calibration,
-                config$observed_reference
-            ),
-            "observed_reference"
+        calibration = cli_shift__config_calibration(config$calibration),
+        aggregate = repro_replay__aggregate_from_spec_lock(
+            config,
+            lock = NULL,
+            mode = "upgrade"
         ),
-        periods = shift_spec__periods_from_input(config$periods)
+        periods = shift_spec__periods_from_input(
+            repro_replay__periods_from_spec(config$periods)
+        )
     )
 }
 # }}}
@@ -1553,12 +1558,82 @@ epwshiftr_cli_shift_config_validate <- function(
 ) {
     parsed <- epwshiftr_cli_parse_command(
         args,
-        options = "--config",
+        options = c("--config", "--dir", "--baseline-dir"),
+        multi_options = "--baseline",
         flags = c("--network", "--no-progress", "--reduced-motion"),
         no_positionals = TRUE
     )
     config_path <- epwshiftr_cli_required_option(parsed, "--config")
+    dir_path <- parsed$options[["--dir"]]
+    baseline_args <- cli_repro__parse_baseline_args(
+        baseline_dir = parsed$options[["--baseline-dir"]],
+        baseline_kv = parsed$options[["--baseline"]]
+    )
     config <- epwshiftr_cli_read_shift_config(config_path)
+    network <- isTRUE(parsed$flags[["--network"]])
+    ui <- epwshiftr_cli_task_ui(
+        parsed,
+        json = json,
+        jsonl = jsonl,
+        quiet = quiet
+    )
+
+    if (!identical(config$pipeline, "future_epw")) {
+        if (!is.null(dir_path) && !is.null(store)) {
+            shift_path__validate_delivery_store_paths(dir_path, store)
+        }
+        checks <- if (
+            config$pipeline %in% c("extract_era5", "reanalysis_epw")
+        ) {
+            re_src <- cli_shift__config_reanalysis_source(
+                config$sources$reanalysis,
+                periods = config$periods
+            )
+            shift_check(re_src, network = network)
+        } else {
+            shift_stage__diagnostics_empty()
+        }
+        site_ids <- vapply(
+            config$sites,
+            function(s) state__nonempty_chr1(s$id, default = ""),
+            character(1L)
+        )
+        return(list(
+            action = "validate",
+            pipeline = config$pipeline,
+            intent = list(
+                Pipeline = config$pipeline,
+                Sites = paste(site_ids, collapse = ", "),
+                Output = if (is.null(dir_path)) "<unbound>" else dir_path
+            ),
+            status = "valid",
+            validation = if (network) "network" else "local",
+            readiness = if (any(checks$severity == "error")) {
+                "blocked"
+            } else if (network) {
+                "network_checks_passed"
+            } else {
+                "local_checks_passed"
+            },
+            config = normalizePath(
+                config_path,
+                winslash = "/",
+                mustWork = TRUE
+            ),
+            cases = data.table::data.table(),
+            explain = data.table::data.table(
+                step = "pipeline",
+                detail = config$pipeline
+            ),
+            sites = data.table::data.table(
+                site_id = sort(site_ids),
+                epw = NA_character_
+            ),
+            selected_models = data.table::data.table(),
+            diagnostics = checks
+        ))
+    }
+
     parts <- cli_shift__config_components(config)
     transforms <- parts$transforms
     climate <- parts$climate
@@ -1573,17 +1648,31 @@ epwshiftr_cli_shift_config_validate <- function(
         }
         shift_batch__references(transform, parts$reference, observed)
     })
-    locations <- shift_batch__sites(lapply(config$sites, function(site) {
-        do.call(shift_site, site)
-    }))
-    shift_path__validate_delivery_store_paths(config$dir, store)
-    network <- isTRUE(parsed$flags[["--network"]])
-    ui <- epwshiftr_cli_task_ui(
-        parsed,
-        json = json,
-        jsonl = jsonl,
-        quiet = quiet
+
+    has_explicit_baselines <- !is.null(baseline_args$dir) ||
+        !is.null(baseline_args$map)
+    sites_res <- cli_shift__resolve_spec_sites(
+        config,
+        config_path = config_path,
+        baseline_dir = baseline_args$dir,
+        baseline_map = baseline_args$map,
+        required = has_explicit_baselines
     )
+    sites_tbl <- if (isTRUE(sites_res$all_bound)) {
+        locations <- shift_batch__sites(sites_res$sites)
+        locations[, c("site_id", "epw"), with = FALSE]
+    } else {
+        ord <- order(sites_res$site_ids)
+        data.table::data.table(
+            site_id = unname(sites_res$site_ids[ord]),
+            epw = unname(sites_res$bound[ord])
+        )
+    }
+
+    if (!is.null(dir_path) && !is.null(store)) {
+        shift_path__validate_delivery_store_paths(dir_path, store)
+    }
+
     checks <- if (S7::S7_inherits(observed, ShiftReanalysisSpec)) {
         shift_reporter__ui_check(
             ui,
@@ -1617,7 +1706,13 @@ epwshiftr_cli_shift_config_validate <- function(
     }
     list(
         action = "validate",
-        intent = cli_shift__config_intent(config, components = parts),
+        pipeline = config$pipeline,
+        intent = cli_shift__config_intent(
+            config,
+            components = parts,
+            dir = dir_path,
+            sites_res = sites_res
+        ),
         status = "valid",
         validation = if (network) "network" else "local",
         readiness = if (any(checks$severity == "error")) {
@@ -1654,7 +1749,7 @@ epwshiftr_cli_shift_config_validate <- function(
                 }
             )
         ),
-        sites = locations[, c("site_id", "epw"), with = FALSE],
+        sites = sites_tbl,
         selected_models = discovery,
         diagnostics = checks
     )
@@ -1665,21 +1760,36 @@ epwshiftr_cli_shift_config_validate <- function(
 # store or resolving remote models. Keep calibration separate from historical
 # model reference data so the two input roles remain unambiguous.
 # cli_shift__config_intent {{{
-cli_shift__config_intent <- function(config, components = NULL) {
+cli_shift__config_intent <- function(
+    config,
+    components = NULL,
+    dir = NULL,
+    sites_res = NULL
+) {
     parts <- shift_stage__coalesce(
         components,
         cli_shift__config_components(config)
     )
     climate <- parts$climate
+    baseline_desc <- vapply(
+        config$sites,
+        function(site) {
+            sid <- state__nonempty_chr1(site$id, default = "site")
+            loc <- if (
+                !is.null(sites_res) &&
+                    sid %in% names(sites_res$bound) &&
+                    !is.na(sites_res$bound[[sid]])
+            ) {
+                sites_res$bound[[sid]]
+            } else {
+                state__nonempty_chr1(site$epw_hint, default = "<unbound>")
+            }
+            paste0(sid, ": ", loc)
+        },
+        character(1L)
+    )
     list(
-        Baseline = paste(
-            vapply(
-                config$sites,
-                function(site) paste0(site$id, ": ", site$epw),
-                character(1L)
-            ),
-            collapse = "; "
-        ),
+        Baseline = paste(baseline_desc, collapse = "; "),
         Methods = paste(
             vapply(
                 parts$transforms,
@@ -1702,48 +1812,52 @@ cli_shift__config_intent <- function(config, components = NULL) {
         Periods = shift_ui_view__ui_periods(parts$periods),
         Reference = shift_print__format_reference(parts$reference),
         Calibration = shift_print__format_reference(parts$calibration),
-        Output = config$dir
+        Output = if (is.null(dir)) "<unbound>" else dir
     )
 }
 # }}}
 
+# Emit a portable Draft 2020-12 `Spec` template with zero machine-specific
+# absolute paths or runtime-only options.
 # epwshiftr_cli_shift_example_config {{{
 epwshiftr_cli_shift_example_config <- function() {
     list(
-        version = 3L,
+        `$schema` = REPRO_SPEC_SCHEMA_URI,
+        schema_version = REPRO_SCHEMA_VERSION,
+        pipeline = "future_epw",
         sites = list(list(
             id = "Singapore",
-            epw = system.file(
-                "extdata/examples/SGP_Singapore.486980_IWEC.epw",
-                package = "epwshiftr",
-                mustWork = TRUE
-            )
+            epw_hint = "SGP_Singapore.486980_IWEC.epw"
         )),
-        climate = list(
-            provider = "cmip6",
-            model = "BCC-CSM2-MR",
-            scenarios = c("ssp126", "ssp585"),
-            member = NULL,
-            grid = NULL,
-            frequency = NULL,
-            table = NULL
+        sources = list(
+            cmip6 = list(
+                provider = "cmip6",
+                model = repro__json_array("BCC-CSM2-MR"),
+                scenarios = repro__json_array(c("ssp126", "ssp585")),
+                member = NULL,
+                grid = NULL,
+                frequency = NULL,
+                table = NULL,
+                common = TRUE
+            )
         ),
         periods = list(`2060s` = "2055:2065"),
-        transform = list(
+        transforms = list(list(
             scale = "monthly",
             method = "original_morphing"
-        ),
+        )),
         reference = list(
             mode = "historical",
             periods = list(reference = "1995:2014")
         ),
-        dir = "future-epw",
+        calibration = NULL,
+        aggregate = NULL,
         control = list(
             strict = TRUE,
             allow_partial = FALSE,
-            download = "auto",
-            resume = TRUE,
-            overwrite = FALSE
+            extraction_method = "nearest",
+            output_layout = "nested",
+            download = "auto"
         )
     )
 }
@@ -2288,13 +2402,16 @@ epwshiftr_cli_doctor <- function(
     config_path <- parsed$options[["--config"]]
     if (!is.null(config_path)) {
         config <- epwshiftr_cli_read_shift_config(config_path)
-        observed <- cli_shift__config_reference(
-            shift_stage__coalesce(
-                config$calibration,
-                config$observed_reference
-            ),
-            "observed_reference"
-        )
+        observed <- if (identical(config$pipeline, "future_epw")) {
+            cli_shift__config_calibration(config$calibration)
+        } else if (config$pipeline %in% c("extract_era5", "reanalysis_epw")) {
+            cli_shift__config_reanalysis_source(
+                config$sources$reanalysis,
+                periods = config$periods
+            )
+        } else {
+            NULL
+        }
         if (S7::S7_inherits(observed, ShiftReanalysisSpec)) {
             diagnostics <- shift_reporter__ui_check(
                 ui,
