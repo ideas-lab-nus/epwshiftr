@@ -162,6 +162,8 @@ product_id__canonicalize <- function(x) {
 # }}}
 
 # Encode a payload into canonical compact JSON with fixed floating precision
+# (`digits = NA` matches `repro__write_json_atomic()`, preventing 1-ULP drift
+# across Spec/Lock JSON round-trips on values like `sqrt(.Machine$double.eps)`)
 # and deterministic ASCII key ordering.
 # product_id__canonical_json {{{
 product_id__canonical_json <- function(payload) {
@@ -170,7 +172,7 @@ product_id__canonical_json <- function(payload) {
         auto_unbox = TRUE,
         null = "null",
         na = "null",
-        digits = 15
+        digits = NA
     ))
 }
 # }}}

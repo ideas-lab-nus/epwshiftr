@@ -1100,4 +1100,69 @@ test_that("hourly kernel QDM handles realistic diurnal radiation with nighttime 
     )
 })
 
+test_that("hourly kernel QDM product_id stays identical across Spec/Lock JSON round-trip", {
+    tr <- hourly_transform("kernel_qdm")
+    spec_item <- repro_future__transform_to_spec(tr)
+    rec_resolved <- recipe__resolve(tr@recipe)
+
+    spec_obj <- list(
+        schema_version = "1.0.0",
+        pipeline = "future_epw",
+        transforms = list(spec_item)
+    )
+    lock_obj <- list(
+        schema_version = "1.0.0",
+        pipeline = "future_epw",
+        resolved_execution = list(
+            transforms = list(list(
+                name = tr@recipe,
+                backend = rec_resolved$spec@backend,
+                profile = rec_resolved$profile,
+                recipe_version = as.character(rec_resolved$spec@version),
+                options = spec_item$options
+            ))
+        )
+    )
+
+    tmp_dir <- withr::local_tempdir("kqdm-pid-rt-")
+    spec_path <- file.path(tmp_dir, "spec.json")
+    lock_path <- file.path(tmp_dir, "lock.json")
+    repro__write_json_atomic(spec_obj, spec_path, overwrite = TRUE)
+    repro__write_json_atomic(lock_obj, lock_path, overwrite = TRUE)
+    spec_rt <- jsonlite::fromJSON(spec_path, simplifyVector = FALSE)
+    lock_rt <- jsonlite::fromJSON(lock_path, simplifyVector = FALSE)
+
+    dims <- list(
+        site_id = "Singapore",
+        source_id = "MRI-ESM2-0",
+        experiment_id = "ssp585",
+        variant_label = "r1i1p1f1",
+        grid_label = "gn",
+        period = "2050s",
+        period_years = 2041:2060,
+        weather_year = 2041L,
+        output_type = "multi_year"
+    )
+    pid_orig <- product_id__future_epw(
+        dims,
+        transform = product_id__resolve_transform_identity(
+            transform__recipe(tr)
+        )
+    )
+    for (mode in c("strict", "upgrade")) {
+        rebuilt <- repro_replay__transforms_from_spec_lock(
+            spec_rt,
+            lock_rt,
+            mode = mode
+        )
+        pid_rt <- product_id__future_epw(
+            dims,
+            transform = product_id__resolve_transform_identity(
+                transform__recipe(rebuilt)
+            )
+        )
+        expect_identical(pid_rt, pid_orig)
+    }
+})
+
 # vim: fdm=marker :
