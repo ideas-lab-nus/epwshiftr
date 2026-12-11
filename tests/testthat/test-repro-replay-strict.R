@@ -1139,4 +1139,71 @@ test_that("strict replay enforces local reanalysis assets on missing NetCDF, sto
     )
 })
 
+test_that("CMIP6 strict pinning normalizes ESGF file-revision version='1' against .vYYYYMMDD dataset_id", {
+    locked <- list(list(
+        file_key = "master:CMIP6.ScenarioMIP.MIROC.MIROC6.ssp585.r1i1p1f1.Amon.tas.gn.tas_Amon_MIROC6_ssp585_r1i1p1f1_gn_201501-210012.nc",
+        dataset_id = "CMIP6.ScenarioMIP.MIROC.MIROC6.ssp585.r1i1p1f1.Amon.tas.gn.v20190627|esgf-data02.diasjp.net",
+        instance_id = "CMIP6.ScenarioMIP.MIROC.MIROC6.ssp585.r1i1p1f1.Amon.tas.gn.v20190627.tas_Amon_MIROC6_ssp585_r1i1p1f1_gn_201501-210012.nc",
+        master_id = "CMIP6.ScenarioMIP.MIROC.MIROC6.ssp585.r1i1p1f1.Amon.tas.gn.tas_Amon_MIROC6_ssp585_r1i1p1f1_gn_201501-210012.nc",
+        filename = "tas_Amon_MIROC6_ssp585_r1i1p1f1_gn_201501-210012.nc",
+        version = "20190627",
+        tracking_id = "hdl:21.14100/test-track-1",
+        checksum = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        checksum_type = "SHA256",
+        size = 50000000,
+        variable_id = "tas",
+        table_id = "Amon",
+        source_id = "MIROC6",
+        experiment_id = "ssp585",
+        variant_label = "r1i1p1f1",
+        grid_label = "gn"
+    ))
+
+    # Replica catalog returned by CEDA/LLNL/IPSL reports file revision version="1"
+    # while embedding the dataset version .v20190627 in dataset_id/instance_id.
+    docs_rev1 <- data.table::data.table(
+        variable_id = "tas",
+        table_id = "Amon",
+        source_id = "MIROC6",
+        experiment_id = "ssp585",
+        variant_label = "r1i1p1f1",
+        grid_label = "gn",
+        dataset_id = "CMIP6.ScenarioMIP.MIROC.MIROC6.ssp585.r1i1p1f1.Amon.tas.gn.v20190627|aims3.llnl.gov",
+        instance_id = "CMIP6.ScenarioMIP.MIROC.MIROC6.ssp585.r1i1p1f1.Amon.tas.gn.v20190627.tas_Amon_MIROC6_ssp585_r1i1p1f1_gn_201501-210012.nc",
+        master_id = "CMIP6.ScenarioMIP.MIROC.MIROC6.ssp585.r1i1p1f1.Amon.tas.gn.tas_Amon_MIROC6_ssp585_r1i1p1f1_gn_201501-210012.nc",
+        title = "tas_Amon_MIROC6_ssp585_r1i1p1f1_gn_201501-210012.nc",
+        version = "1",
+        tracking_id = "hdl:21.14100/test-track-1",
+        checksum = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        checksum_type = "SHA256",
+        size = 50000000,
+        retracted = FALSE,
+        deprecated = FALSE
+    )
+
+    pinned <- repro_replay__pin_cmip6_catalog(docs_rev1, locked)
+    expect_identical(pinned$keep_idx, 1L)
+
+    # Symmetric case: locked record itself had version="1" while catalog has "20190627"
+    locked_rev1 <- locked
+    locked_rev1[[1L]]$version <- "1"
+    docs_date <- data.table::copy(docs_rev1)
+    docs_date[, version := "20190627"]
+    pinned_sym <- repro_replay__pin_cmip6_catalog(docs_date, locked_rev1)
+    expect_identical(pinned_sym$keep_idx, 1L)
+
+    # Different dataset version .v20200101 is still rejected as version_not_found
+    docs_other <- data.table::copy(docs_rev1)
+    docs_other[,
+        dataset_id := "CMIP6.ScenarioMIP.MIROC.MIROC6.ssp585.r1i1p1f1.Amon.tas.gn.v20200101|aims3.llnl.gov"
+    ]
+    docs_other[,
+        instance_id := "CMIP6.ScenarioMIP.MIROC.MIROC6.ssp585.r1i1p1f1.Amon.tas.gn.v20200101.tas_Amon_MIROC6_ssp585_r1i1p1f1_gn_201501-210012.nc"
+    ]
+    expect_error(
+        repro_replay__pin_cmip6_catalog(docs_other, locked),
+        class = "epwshiftr_replay_pinned_file_unavailable"
+    )
+})
+
 # vim: fdm=marker :

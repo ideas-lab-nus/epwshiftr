@@ -23,16 +23,63 @@ repro_replay__strip_node_suffix <- function(x) {
 
 # Normalize a CMIP6 version token for exact comparison across numeric and
 # v-prefixed forms (e.g., 20200101 and "v20200101" both become "20200101").
+# When ESGF File Solr records report a file-level revision counter (e.g. "1")
+# instead of the 8-digit dataset publication version, fall back to the
+# `.vYYYYMMDD` segment embedded in `dataset_id` or `instance_id` so strict
+# pinning matches replicas identically across ORNL, DKRZ, IPSL, CEDA, and LLNL.
 # repro_replay__norm_version {{{
-repro_replay__norm_version <- function(x) {
-    if (is.null(x) || !length(x)) {
+repro_replay__norm_version <- function(
+    x,
+    dataset_id = NULL,
+    instance_id = NULL
+) {
+    n <- max(length(x), length(dataset_id), length(instance_id))
+    if (!n) {
         return(character())
     }
-    val <- as.character(x)
-    out <- rep(NA_character_, length(val))
+    extract_ds_ver <- function(ids) {
+        res <- rep(NA_character_, n)
+        if (is.null(ids) || !length(ids)) {
+            return(res)
+        }
+        vals <- repro_replay__strip_node_suffix(as.character(ids))
+        if (length(vals) == 1L && n > 1L) {
+            vals <- rep(vals, n)
+        }
+        m <- regexec("\\.v([0-9]{8})(?:\\.|$)", vals, perl = TRUE)
+        hits <- regmatches(vals, m)
+        for (k in seq_len(min(length(hits), n))) {
+            if (length(hits[[k]]) >= 2L && nzchar(hits[[k]][[2L]])) {
+                res[[k]] <- hits[[k]][[2L]]
+            }
+        }
+        res
+    }
+    val <- if (is.null(x) || !length(x)) {
+        rep(NA_character_, n)
+    } else {
+        v <- as.character(x)
+        if (length(v) == 1L && n > 1L) rep(v, n) else v
+    }
+    out <- rep(NA_character_, n)
     ok <- !is.na(val) & nzchar(trimws(val))
     if (any(ok)) {
         out[ok] <- sub("^[vV]", "", trimws(val[ok]))
+    }
+    # Replace missing or short file-revision counters (e.g. "1") with the
+    # authoritative 8-digit dataset version from dataset_id / instance_id.
+    needs_ds_ver <- is.na(out) | !grepl("^[0-9]{8}$", out)
+    if (any(needs_ds_ver)) {
+        ds_ver <- extract_ds_ver(dataset_id)
+        miss_ds <- needs_ds_ver & is.na(ds_ver)
+        if (any(miss_ds)) {
+            inst_ver <- extract_ds_ver(instance_id)
+            ds_ver[miss_ds] <- inst_ver[miss_ds]
+        }
+        use_ds <- needs_ds_ver & !is.na(ds_ver)
+        if (any(use_ds)) {
+            out[use_ds] <- ds_ver[use_ds]
+        }
     }
     out
 }
@@ -288,7 +335,9 @@ repro_replay__pin_cmip6_catalog <- function(
     )
     doc_title <- repro_replay__doc_chr_col(docs_dt, "title")
     doc_ver <- repro_replay__norm_version(
-        repro_replay__doc_chr_col(docs_dt, "version")
+        repro_replay__doc_chr_col(docs_dt, "version"),
+        dataset_id = doc_ds_base,
+        instance_id = doc_inst
     )
     doc_track <- repro_replay__doc_chr_col(docs_dt, "tracking_id")
     doc_csum <- tolower(repro_replay__doc_chr_col(docs_dt, "checksum"))
@@ -342,8 +391,17 @@ repro_replay__pin_cmip6_catalog <- function(
         }
         lf_fname <- state__nonempty_chr1(lf$filename, default = NULL)
         lf_ver_raw <- state__nonempty_chr1(lf$version, default = NULL)
-        lf_ver <- if (!is.null(lf_ver_raw)) {
-            repro_replay__norm_version(lf_ver_raw)
+        lf_ver <- if (
+            !is.null(lf_ver_raw) ||
+                !is.null(lf_ds_base) ||
+                !is.null(lf_inst_base)
+        ) {
+            v <- repro_replay__norm_version(
+                state__coalesce(lf_ver_raw, NA_character_),
+                dataset_id = lf_ds_base,
+                instance_id = lf_inst_base
+            )
+            if (length(v) && !is.na(v[[1L]])) v[[1L]] else NULL
         } else {
             NULL
         }

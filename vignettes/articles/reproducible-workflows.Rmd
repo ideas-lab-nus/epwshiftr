@@ -11,8 +11,9 @@ vignette: >
     %\VignetteEncoding{UTF-8}
 description: >
     Export portable JSON Schema (Draft 2020-12) workflow specs and provenance
-    locks, verify delivered artifacts offline, and replay studies in strict or
-    drift-aware upgrade modes from R or the CLI.
+    locks across real CMIP6 and ERA5 pipelines, verify delivered artifacts
+    offline, and replay studies in strict or drift-aware upgrade modes from R
+    or the CLI.
 ---
 
 <!--
@@ -61,30 +62,34 @@ Lock records also separate `acquisition_status` (whether upstream data blocks
 completed) from `usability_status` (`"usable"`, `"usable_with_warnings"`,
 `"unusable"`, `"not_evaluated"`) and `qa$status` (`"pass"`, `"warn"`, `"fail"`).
 
-The same schemas span all four native `epwshiftr` pipelines:
+The same schemas span all four native `epwshiftr` pipelines—all demonstrated
+below on live Singapore climate and weather data (no synthetic weather series):
 
-| Pipeline (`pipeline` field) | Primary R entry point | Artifacts tracked |
+| Pipeline (`pipeline` field) | Primary R entry point | Real data executed in this article |
 | --- | --- | --- |
-| `future_epw` | `shift_epw_future()` (including chained `aggregate = epw_aggregate(...)`) | Future EPW files (and optional aggregated TMY/TMY3/XMY EPWs) |
-| `extract_cmip6` / `extract_era5` | `shift_extract()` | Partitioned Parquet climate extractions |
-| `reanalysis_epw` | `shift_epw_reanalysis()` | Annual ERA5 reference EPW files |
-| `aggregate_epw` | `shift_epw_aggregate()` | Synthesized multi-year EPW files (TMY, TMY3, XMY, `select_year`, `custom`) |
+| `future_epw` | `shift_epw_future()` | Singapore IWEC baseline + ESGF CMIP6 `MIROC6` (`ssp585`, `2060s`) |
+| `extract_era5` | `shift_extract(shift_era5(...))` | Hourly ERA5 single-level data for Singapore (`2020`, `2021`, `2023`) |
+| `reanalysis_epw` | `shift_epw_reanalysis()` | Annual Singapore ERA5 reference EPWs (`2020`, `2021`, `2023`) |
+| `aggregate_epw` | `shift_epw_aggregate()` | ISO 15927-4 TMY synthesized from the real Singapore ERA5 annual EPWs |
+| `extract_cmip6` | `shift_extract(shift_cmip6(...))` | Monthly ESGF CMIP6 `MIROC6` (`psl`, `tas`) Parquet extractions |
 
-## End-to-end executable walkthrough
+## 1. Real CMIP6 future EPW workflow (`future_epw`)
 
-Everything in this walkthrough runs directly against the bundled Singapore
-example EPW with zero network access: creating a 3-year annual EPW series,
-aggregating it into an ISO 15927-4 TMY file, exporting `spec.json` and
-`lock.json`, verifying artifacts offline, running `strict` and `upgrade`
-replays, and invoking the matching CLI commands.
+We start with a real future-weather study for Singapore using the bundled
+Singapore Changi IWEC station file (`SGP_Singapore.486980_IWEC.epw`) and live
+ESGF CMIP6 `MIROC6` (`r1i1p1f1`, `gn`, `ssp585`, `2060s = 2055:2065`,
+historical reference `1995:2014`) under Belcher's `original_morphing`.
 
-### 1. Run a pipeline and export `Spec` + `Lock`
+Setting `control = shift_control(write_lock = TRUE)` instructs
+`shift_epw_future()` to emit `spec.json` and `lock.json` automatically as soon
+as the run completes (without altering `spec_hash` or `batch_id`):
 
 
 ``` r
 library(epwshiftr)
 
-work_dir <- tempfile("epwshiftr-repro-")
+work_dir <- file.path(tempdir(), "epwshiftr-reproducible-workflows")
+unlink(work_dir, recursive = TRUE)
 dir.create(work_dir, recursive = TRUE)
 
 base_epw <- system.file(
@@ -93,124 +98,123 @@ base_epw <- system.file(
     mustWork = TRUE
 )
 
-# Synthesize deterministic annual EPW files from the bundled Singapore template
-make_annual_series <- function(template_path, out_dir, years, offsets_c) {
-    dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-    raw_lines <- readLines(template_path, warn = FALSE)
-    header <- raw_lines[1:8]
-    body <- data.table::fread(
-        text = raw_lines[-(1:8)],
-        header = FALSE,
-        sep = ",",
-        colClasses = list(character = 6L)
-    )
-    paths <- character(length(years))
-    for (i in seq_along(years)) {
-        dt <- data.table::copy(body)
-        dt[[1L]] <- as.integer(years[[i]])
-        # Shift dry-bulb (col 7) and dew-point (col 8) together so Td <= Tdb
-        dt[[7L]] <- round(as.numeric(dt[[7L]]) + offsets_c[[i]], 1L)
-        dt[[8L]] <- round(as.numeric(dt[[8L]]) + offsets_c[[i]], 1L)
-        out_path <- file.path(out_dir, sprintf("Singapore_%d.epw", years[[i]]))
-        writeLines(header, out_path)
-        data.table::fwrite(dt, out_path, append = TRUE, col.names = FALSE)
-        paths[[i]] <- out_path
-    }
-    paths
-}
+cmip6_store <- file.path(work_dir, "cmip6-store")
+era5_store <- file.path(work_dir, "era5-store")
+cmip6_ext_store <- file.path(work_dir, "cmip6-extract-store")
+```
 
-annual_v1 <- file.path(work_dir, "inputs-v1")
-epws_v1 <- make_annual_series(
-    base_epw,
-    out_dir = annual_v1,
-    years = 2018:2020,
-    offsets_c = c(-0.4, 0.0, 0.4)
-)
 
-orig_dir <- file.path(work_dir, "deliverables-v1")
-agg_res <- shift_epw_aggregate(
-    epws_v1,
-    method = epw_aggregate("tmy"),
-    dir = orig_dir,
-    sites = "Singapore",
+
+
+``` r
+cmip6_dir <- file.path(work_dir, "future-epw")
+batch <- shift_epw_future(
+    sites = shift_site("Singapore", epw = base_epw),
+    climate = shift_cmip6(
+        model = "MIROC6",
+        scenarios = "ssp585",
+        member = "r1i1p1f1"
+    ),
+    periods = list(`2060s` = 2055:2065),
+    transform = monthly_transform("original_morphing"),
+    reference = shift_reference(1995:2014),
+    dir = cmip6_dir,
+    store = cmip6_store,
+    control = shift_control(write_lock = TRUE),
     ui = shift_ui("none")
 )
 
-as.data.frame(agg_res[, .(site, product_id, qa_status, readback_verified, file_size)])
-#>        site                                   product_id qa_status
-#> 1 Singapore aggregated_epw--Singapore--tmy--ed3a912a5d66        ok
-#>   readback_verified file_size
-#> 1              TRUE   1223802
+shift_status(batch)
+#> [1] "completed"
 ```
 
-Export `spec.json` and `lock.json` on demand (with an optional non-executable
-`external_references` record for external study metadata):
+Inspect the exported `spec.json` and `lock.json`. Notice that every upstream
+CMIP6 NetCDF file is pinned by node-independent scientific identity
+(`dataset_id`, `version`, ESGF handle `tracking_id`, publisher `SHA256`
+`checksum`, and byte `size`), the baseline EPW is pinned by its relative
+`path_hint` and SHA-256 digest, and zero credentials or machine-specific
+absolute paths are serialized:
 
 
 ``` r
-spec_path <- file.path(orig_dir, "spec.json")
-lock_path <- file.path(orig_dir, "lock.json")
+spec_path <- file.path(cmip6_dir, "spec.json")
+lock_path <- file.path(cmip6_dir, "lock.json")
 
-spec <- shift_spec(
-    agg_res,
-    path = spec_path,
+# Export an explicit Spec copy annotated with non-executable external study metadata
+annotated_spec <- shift_spec(
+    batch,
+    path = file.path(work_dir, "spec-annotated.json"),
     external_references = list(
         list(
-            id = "baseline-registry",
+            id = "baseline-iwec",
             kind = "dataset",
-            title = "Singapore IWEC baseline station archive",
-            version = "2024.1"
+            title = "Singapore Changi IWEC station EPW (WMO 486980)",
+            version = "IWEC-1.1"
         )
     )
 )
-lock <- shift_lock(agg_res, path = lock_path, spec = spec)
+annotated_spec
+#> <shift_spec> pipeline=future_epw schema_version=1.0.0
+#>   sites: 1 | transforms: 1 | aggregate: none | sha256: 818e3a52192c
 
-spec
-#> <shift_spec> pipeline=aggregate_epw schema_version=1.0.0
-#>   sites: 1 | transforms: 0 | aggregate: tmy | sha256: bcc5dcf57a96
-lock
-#> <shift_lock> pipeline=aggregate_epw schema_version=1.0.0
-#>   created_at: 2026-12-11T01:40:15Z | spec_sha256: bcc5dcf57a96
-#>   outputs: 1 | baselines: 0 | cmip6_files: 0
-```
+lock_doc <- jsonlite::read_json(lock_path, simplifyVector = FALSE)
+out_entry <- lock_doc$outputs[[1L]]
+cmip_sample <- lock_doc$inputs$cmip6_files[[1L]]
 
-Inspect key provenance fields recorded inside `lock`—notice that only relative
-`path_hint` strings and SHA-256 digests are serialized, never machine-specific
-absolute paths or credentials:
-
-
-``` r
-out_entry <- lock$outputs[[1L]]
 str(list(
-    schema_version = lock$schema_version,
-    pipeline = lock$pipeline,
-    spec_sha256 = substr(lock$spec_sha256, 1L, 12L),
-    epwshiftr_version = lock$environment$epwshiftr_version,
-    product_id = out_entry$product_id,
-    path_hint = out_entry$path_hint,
-    acquisition_status = out_entry$acquisition_status,
-    usability_status = out_entry$usability_status,
-    qa_status = out_entry$qa$status,
-    readback_verified = out_entry$qa$readback_verified
+    schema_version = lock_doc$schema_version,
+    pipeline = lock_doc$pipeline,
+    spec_sha256 = substr(lock_doc$spec_sha256, 1L, 12L),
+    epwshiftr_version = lock_doc$environment$epwshiftr_version,
+    n_baseline_epws = length(lock_doc$inputs$baseline_epws),
+    n_cmip6_files = length(lock_doc$inputs$cmip6_files),
+    sample_cmip6_file = list(
+        variable_id = cmip_sample$variable_id,
+        experiment_id = cmip_sample$experiment_id,
+        version = cmip_sample$version,
+        tracking_id = cmip_sample$tracking_id,
+        checksum_type = cmip_sample$checksum_type,
+        checksum_prefix = substr(cmip_sample$checksum, 1L, 12L),
+        used_protocol = cmip_sample$used_replica$protocol
+    ),
+    output = list(
+        product_id = out_entry$product_id,
+        file_size = out_entry$file_size,
+        acquisition_status = out_entry$acquisition_status,
+        usability_status = out_entry$usability_status,
+        qa_status = out_entry$qa$status,
+        readback_verified = out_entry$qa$readback_verified
+    )
 ))
-#> List of 10
-#>  $ schema_version    : chr "1.0.0"
-#>  $ pipeline          : chr "aggregate_epw"
-#>  $ spec_sha256       : chr "bcc5dcf57a96"
-#>  $ epwshiftr_version : chr "0.1.4.9001"
-#>  $ product_id        : chr "aggregated_epw--Singapore--tmy--ed3a912a5d66"
-#>  $ path_hint         : chr "Singapore-tmy.epw"
-#>  $ acquisition_status: chr "complete"
-#>  $ usability_status  : chr "usable_with_warnings"
-#>  $ qa_status         : chr "pass"
-#>  $ readback_verified : logi TRUE
+#> List of 8
+#>  $ schema_version   : chr "1.0.0"
+#>  $ pipeline         : chr "future_epw"
+#>  $ spec_sha256      : chr "afddc2295374"
+#>  $ epwshiftr_version: chr "0.1.4.9001"
+#>  $ n_baseline_epws  : int 1
+#>  $ n_cmip6_files    : int 20
+#>  $ sample_cmip6_file:List of 7
+#>   ..$ variable_id    : chr "clt"
+#>   ..$ experiment_id  : chr "historical"
+#>   ..$ version        : chr "20190311"
+#>   ..$ tracking_id    : chr "hdl:21.14100/69681d8e-e6a4-44ad-9f0f-1dd9b7774217"
+#>   ..$ checksum_type  : chr "SHA256"
+#>   ..$ checksum_prefix: chr "1a013b323b54"
+#>   ..$ used_protocol  : chr "http"
+#>  $ output           :List of 6
+#>   ..$ product_id        : chr "future_epw--Singapore--MIROC6--r1i1p1f1--gn--ssp585--2060s--original_morphing--ac8587fb49d6"
+#>   ..$ file_size         : int 2026713
+#>   ..$ acquisition_status: chr "complete"
+#>   ..$ usability_status  : chr "usable"
+#>   ..$ qa_status         : chr "pass"
+#>   ..$ readback_verified : logi TRUE
 ```
 
-### 2. Verify delivered artifacts offline with `shift_verify()`
+## 2. Offline artifact verification (`shift_verify()`)
 
 `shift_verify()` validates `lock.json` against the Draft 2020-12 schema and
-evaluates every output without network access or recomputation using explicit
-status precedence:
+evaluates every output offline—without network access or recomputation—using
+explicit status precedence:
 
 1. `"missing"` — resolved file does not exist (or is a directory).
 2. `"size_mismatch"` — byte size differs from `file_size`.
@@ -224,6 +228,10 @@ status precedence:
    recorded `qa$status == "warn"` (and `readback_verified = TRUE`) pass as
    `status = "ok"` while exposing `recorded_qa_status = "warn"`.
 
+Verify the delivered `MIROC6` future EPW in place, verify a relocated copy via
+`files = c(<product_id> = "<path>")`, and confirm that even a same-length
+single-token edit in the EPW header comment is caught as `"sha256_mismatch"`:
+
 
 ``` r
 ver_ok <- shift_verify(lock_path)
@@ -235,50 +243,47 @@ as.data.frame(ver_ok[, .(
     readback_ok,
     recorded_qa_status
 )])
-#>                                     product_id status size_ok sha256_ok
-#> 1 aggregated_epw--Singapore--tmy--ed3a912a5d66     ok    TRUE      TRUE
-#>   readback_ok recorded_qa_status
-#> 1        TRUE               pass
+#>                                                                                    product_id
+#> 1 future_epw--Singapore--MIROC6--r1i1p1f1--gn--ssp585--2060s--original_morphing--ac8587fb49d6
+#>   status size_ok sha256_ok readback_ok recorded_qa_status
+#> 1     ok    TRUE      TRUE        TRUE               pass
 attr(ver_ok, "all_valid")
 #> [1] TRUE
-```
 
-Relocated artifacts can be verified via `files = c(<product_id> = "<path>")`,
-while even a same-length single-character tamper is caught as
-`"sha256_mismatch"`:
-
-
-``` r
 pid <- out_entry$product_id
-orig_epw <- file.path(orig_dir, out_entry$path_hint)
+orig_future_epw <- file.path(cmip6_dir, out_entry$path_hint)
 
 # Relocated exact copy -> passes via `files` mapping
-moved_epw <- file.path(work_dir, "relocated-singapore-tmy.epw")
-invisible(file.copy(orig_epw, moved_epw))
+moved_epw <- file.path(work_dir, "relocated-singapore-miroc6-2060s.epw")
+invisible(file.copy(orig_future_epw, moved_epw))
 ver_moved <- shift_verify(lock_path, files = stats::setNames(moved_epw, pid))
 as.data.frame(ver_moved[, .(product_id, status, sha256_ok, readback_ok)])
-#>                                     product_id status sha256_ok readback_ok
-#> 1 aggregated_epw--Singapore--tmy--ed3a912a5d66     ok      TRUE        TRUE
+#>                                                                                    product_id
+#> 1 future_epw--Singapore--MIROC6--r1i1p1f1--gn--ssp585--2060s--original_morphing--ac8587fb49d6
+#>   status sha256_ok readback_ok
+#> 1     ok      TRUE        TRUE
 
 # Same-length tampered copy -> caught as sha256_mismatch
-tampered_epw <- file.path(work_dir, "tampered-singapore-tmy.epw")
-txt <- readLines(orig_epw, warn = FALSE)
-txt[[6L]] <- sub("Generated", "Tampered!", txt[[6L]], fixed = TRUE)
+tampered_epw <- file.path(work_dir, "tampered-singapore-miroc6-2060s.epw")
+txt <- readLines(orig_future_epw, warn = FALSE)
+txt[[6L]] <- sub("epwshiftr", "tampered!", txt[[6L]], fixed = TRUE)
 writeLines(txt, tampered_epw)
 
 ver_bad <- shift_verify(lock_path, files = stats::setNames(tampered_epw, pid))
 as.data.frame(ver_bad[, .(product_id, status, size_ok, sha256_ok, message)])
-#>                                     product_id          status size_ok
-#> 1 aggregated_epw--Singapore--tmy--ed3a912a5d66 sha256_mismatch    TRUE
-#>   sha256_ok                                                       message
-#> 1     FALSE SHA-256 mismatch (expected f0ed7a448eba, actual 461cf837b8d8)
+#>                                                                                    product_id
+#> 1 future_epw--Singapore--MIROC6--r1i1p1f1--gn--ssp585--2060s--original_morphing--ac8587fb49d6
+#>            status size_ok sha256_ok
+#> 1 sha256_mismatch    TRUE     FALSE
+#>                                                         message
+#> 1 SHA-256 mismatch (expected 4dde33d8fbd4, actual 8705401943a7)
 ```
 
 Calling `shift_replay(lock = lock_path, mode = "verify")` delegates directly to
 `shift_verify()` (and cross-checks `spec` against `lock$spec_sha256` when
 `spec` is supplied).
 
-### 3. Strict reproduction (`mode = "strict"`) and path rebinding
+## 3. Strict CMIP6 reproduction (`shift_replay(mode = "strict")`)
 
 In `"strict"` mode, `shift_replay()` enforces exact scientific reproduction:
 
@@ -286,95 +291,205 @@ In `"strict"` mode, `shift_replay()` enforces exact scientific reproduction:
 - Local inputs rebound from another directory or machine (`baselines` for
   `future_epw`; `inputs` for `aggregate_epw`, `reanalysis_epw`, and
   `extract_era5`) must match the exact SHA-256 digests recorded in `lock.json`.
+- **Cross-node CMIP6 replica failover**: Every CMIP6 file is pinned by its
+  node-independent identity (`dataset_id`, `version`, `tracking_id`, publisher
+  `checksum`, and `size`). If the original ESGF node is offline, any healthy
+  replica on another node hosting the exact same version and checksum is used
+  automatically while preserving the OPeNDAP 2×2 neighborhood boundary (no
+  silent whole-file HTTP fallback). If a locked file is retracted or
+  unavailable, `shift_replay()` aborts with a structured
+  `epwshiftr_replay_pinned_file_unavailable` diagnostic listing each missing
+  file and reason.
 - Fully expanded transform options, `recipe_version`, and `stochastic_seeds`
   from `lock$resolved_execution` are restored verbatim.
 - Delivery `dir` and execution `store` stay strictly disjoint (defaulting to a
   sibling `<dir>-store` when `store = NULL`).
 
-Copy the annual input EPWs to a fresh directory and reproduce in `"strict"`
-mode:
+Copy `SGP_Singapore.486980_IWEC.epw` into a fresh baseline directory and
+reproduce the `MIROC6` `ssp585` `2060s` future EPW in `"strict"` mode:
 
 
 ``` r
-annual_v1_relocated <- file.path(work_dir, "machine-b-inputs")
-dir.create(annual_v1_relocated, recursive = TRUE)
+rebound_baselines <- file.path(work_dir, "machine-b-baselines")
+dir.create(rebound_baselines, recursive = TRUE)
 invisible(file.copy(
-    epws_v1,
-    file.path(annual_v1_relocated, basename(epws_v1))
+    base_epw,
+    file.path(rebound_baselines, basename(base_epw))
 ))
 
-strict_dir <- file.path(work_dir, "replay-strict")
-res_strict <- shift_replay(
+strict_cmip6_dir <- file.path(work_dir, "cmip6-replay-strict")
+res_cmip6_strict <- shift_replay(
     spec = spec_path,
     lock = lock_path,
     mode = "strict",
-    dir = strict_dir,
-    inputs = annual_v1_relocated,
+    dir = strict_cmip6_dir,
+    store = cmip6_store,
+    baselines = rebound_baselines,
     ui = shift_ui("none")
 )
 
-as.data.frame(res_strict[, .(
+as.data.frame(res_cmip6_strict[, .(
     product_id,
     classification,
     max_abs_diff,
     qa_status
 )])
-#>                                     product_id classification max_abs_diff
-#> 1 aggregated_epw--Singapore--tmy--ccd0284042cb      bit_exact            0
-#>   qa_status
-#> 1      pass
-attr(res_strict, "all_bit_exact")
+#>                                                                                    product_id
+#> 1 future_epw--Singapore--MIROC6--r1i1p1f1--gn--ssp585--2060s--original_morphing--ac8587fb49d6
+#>   classification max_abs_diff qa_status
+#> 1      bit_exact            0      pass
+attr(res_cmip6_strict, "all_bit_exact")
 #> [1] TRUE
 ```
 
-If an input file has been altered, `"strict"` mode aborts immediately instead
-of silently substituting modified data:
+## 4. Real ERA5 pipelines (`extract_era5` → `reanalysis_epw` → `aggregate_epw`)
+
+The exact same `Spec`, `Lock`, `verify`, and `replay` contract applies to ERA5
+reanalysis extraction, annual reference EPW generation, and multi-year TMY
+aggregation. Here we run all three stages live for Singapore (`2020`, `2021`,
+`2023`) sharing a single incremental `era5_store`:
+
+- Stage 1 (`extract_era5`): downloads and normalizes hourly ERA5 single-level
+  Parquet partitions once (requiring a CDS personal access token in
+  `ECMWF_DATASTORES_KEY`, `~/.ecmwfdatastoresrc`, or `~/.cdsapirc`, which is
+  **never** serialized into `spec.json` or `lock.json`).
+- Stage 2 (`reanalysis_epw`): converts the cached hourly ERA5 data into annual
+  Singapore reference EPW files with **zero extra downloads**.
+- Stage 3 (`aggregate_epw`): synthesizes a real ISO 15927-4 Typical
+  Meteorological Year (`Singapore-tmy.epw`) from those three ERA5 annual EPWs.
 
 
 ``` r
-annual_v2 <- file.path(work_dir, "inputs-v2")
-invisible(make_annual_series(
-    base_epw,
-    out_dir = annual_v2,
-    years = 2018:2020,
-    offsets_c = c(-0.1, 0.3, 0.7)
-))
+sg_site <- shift_site(
+    "Singapore",
+    lon = 103.9833,
+    lat = 1.3667,
+    metadata = list(timezone = 8, elevation = 16, country = "Singapore")
+)
 
-strict_msg <- tryCatch(
-    shift_replay(
-        spec = spec_path,
-        lock = lock_path,
-        mode = "strict",
-        dir = file.path(work_dir, "replay-strict-mismatch"),
-        inputs = annual_v2,
-        ui = shift_ui("none")
-    ),
-    error = function(e) conditionMessage(e)
+# Stage 1: extract_era5 (hourly Parquet partitions in shared store)
+era5_ext <- shift_extract(
+    shift_era5(c(2020L, 2021L, 2023L)),
+    sites = sg_site,
+    store = era5_store,
+    ui = shift_ui("none")
 )
-strict_msg <- sub(
-    normalizePath(work_dir, winslash = "/", mustWork = FALSE),
-    "<work_dir>",
-    strict_msg,
-    fixed = TRUE
+
+era5_ext_dir <- file.path(work_dir, "extract-era5-repro")
+dir.create(era5_ext_dir, recursive = TRUE)
+era5_ext_spec <- shift_spec(era5_ext, path = file.path(era5_ext_dir, "spec.json"))
+era5_ext_lock <- shift_lock(
+    era5_ext,
+    path = file.path(era5_ext_dir, "lock.json"),
+    spec = era5_ext_spec
 )
-cat(strict_msg, "\n")
-#> Strict replay aborted: input EPW SHA-256 mismatch for site "Singapore"
-#> year 2018.
-#> ✖ Expected: "cfadedee858b157538329fcf5ea1612f83e4ac7f61c4cca9e9fc8c5b5d7deb57"
-#> ✖ Actual: "dc3f3a7fdc217f5e38d4ae4f42a3b1356080acddaf3beb274bf2c686af613fc1"
-#>   ('<work_dir>/inputs-v2/Singapore_2018.epw')
-#> ℹ Provide the exact annual EPW locked in `lock.json`, or run with `mode =
-#>   "upgrade"`.
+era5_ext_lock
+#> <shift_lock> pipeline=extract_era5 schema_version=1.0.0
+#>   created_at: 2026-12-11T03:14:13Z | spec_sha256: 37d214159833
+#>   outputs: 30 | baselines: 0 | cmip6_files: 0
+
+# Verify all 30 extracted Parquet partitions offline via DuckDB readback
+ver_era5_ext <- shift_verify(
+    file.path(era5_ext_dir, "lock.json"),
+    dir = era5_store
+)
+c(n_partitions = nrow(ver_era5_ext), all_valid = attr(ver_era5_ext, "all_valid"))
+#> n_partitions    all_valid
+#>           30            1
+as.data.frame(ver_era5_ext[1:4, .(product_id, status, readback_ok)])
+#>                                                                        product_id
+#> 1  extract_era5--Singapore--single_levels--tas--hour--nearest--2020--470f825c06c0
+#> 2  extract_era5--Singapore--single_levels--tas--hour--nearest--2021--c8fede468aa4
+#> 3  extract_era5--Singapore--single_levels--tas--hour--nearest--2023--21907db193b5
+#> 4 extract_era5--Singapore--single_levels--tdps--hour--nearest--2020--136222bff5e5
+#>   status readback_ok
+#> 1     ok        TRUE
+#> 2     ok        TRUE
+#> 3     ok        TRUE
+#> 4     ok        TRUE
+
+# Stage 2: reanalysis_epw (reuses shared store, zero extra downloads)
+era5_epw_dir <- file.path(work_dir, "era5-epw")
+era5_epws <- shift_epw_reanalysis(
+    shift_era5(c(2020L, 2021L, 2023L)),
+    sites = sg_site,
+    dir = era5_epw_dir,
+    store = era5_store
+)
+
+era5_epw_spec <- shift_spec(era5_epws, path = file.path(era5_epw_dir, "spec.json"))
+era5_epw_lock <- shift_lock(
+    era5_epws,
+    path = file.path(era5_epw_dir, "lock.json"),
+    spec = era5_epw_spec
+)
+era5_epw_lock
+#> <shift_lock> pipeline=reanalysis_epw schema_version=1.0.0
+#>   created_at: 2026-12-11T03:14:15Z | spec_sha256: 272b66658010
+#>   outputs: 3 | baselines: 0 | cmip6_files: 0
+
+ver_era5_epw <- shift_verify(file.path(era5_epw_dir, "lock.json"))
+as.data.frame(ver_era5_epw[, .(product_id, status, sha256_ok, readback_ok)])
+#>                                                                    product_id
+#> 1 reanalysis_epw--Singapore--era5--single_levels--2020--nearest--ae5ba86f34de
+#> 2 reanalysis_epw--Singapore--era5--single_levels--2021--nearest--918d8858a9ea
+#> 3 reanalysis_epw--Singapore--era5--single_levels--2023--nearest--5a65d6825a12
+#>   status sha256_ok readback_ok
+#> 1     ok      TRUE        TRUE
+#> 2     ok      TRUE        TRUE
+#> 3     ok      TRUE        TRUE
 ```
 
-### 4. Drift-aware upgrade and 3-tier attribution (`mode = "upgrade"`)
+Now synthesize a real ISO 15927-4 TMY EPW from the three Singapore ERA5 annual
+EPW files, lock it, and verify strict bit-exact replay:
 
-When updating a published study—for example after upstream CMIP6 revisions,
-refreshed baseline/annual EPWs, or a new `epwshiftr` release—use
-`mode = "upgrade"`. `shift_replay()` re-executes under the declarative intent
-of `spec`, classifies every output into one of three tiers, attributes detected
-changes using evidence only, and writes a chained `lock.json` linked via
-`parent_lock_sha256`.
+
+``` r
+tmy_dir <- file.path(work_dir, "era5-tmy")
+tmy_res <- shift_epw_aggregate(
+    era5_epws,
+    method = epw_aggregate("tmy"),
+    dir = tmy_dir,
+    ui = shift_ui("none")
+)
+
+tmy_spec_path <- file.path(tmy_dir, "spec.json")
+tmy_lock_path <- file.path(tmy_dir, "lock.json")
+tmy_spec <- shift_spec(tmy_res, path = tmy_spec_path)
+tmy_lock <- shift_lock(tmy_res, path = tmy_lock_path, spec = tmy_spec)
+tmy_lock
+#> <shift_lock> pipeline=aggregate_epw schema_version=1.0.0
+#>   created_at: 2026-12-11T03:14:16Z | spec_sha256: 3a35ed5f235d
+#>   outputs: 1 | baselines: 0 | cmip6_files: 0
+
+ver_tmy <- shift_verify(tmy_lock_path)
+as.data.frame(ver_tmy[, .(product_id, status, sha256_ok, readback_ok)])
+#>                                     product_id status sha256_ok readback_ok
+#> 1 aggregated_epw--Singapore--tmy--b387d5763bcc     ok      TRUE        TRUE
+
+res_tmy_strict <- shift_replay(
+    spec = tmy_spec_path,
+    lock = tmy_lock_path,
+    mode = "strict",
+    dir = file.path(work_dir, "era5-tmy-strict"),
+    inputs = era5_epw_dir,
+    ui = shift_ui("none")
+)
+as.data.frame(res_tmy_strict[, .(product_id, classification, max_abs_diff, qa_status)])
+#>                                     product_id classification max_abs_diff
+#> 1 aggregated_epw--Singapore--tmy--3c2d682b7811      bit_exact            0
+#>   qa_status
+#> 1      pass
+```
+
+## 5. Drift-aware upgrades & 3-tier attribution (`mode = "upgrade"`)
+
+When updating a published study—for example replacing an older station baseline
+EPW with a newly synthesized ERA5 TMY, adjusting aggregation parameters, or
+upgrading to revised CMIP6 versions—use `mode = "upgrade"`. `shift_replay()`
+re-executes under the declarative intent of `spec`, classifies every output into
+one of three tiers, attributes detected changes using observed lock evidence
+only, and writes a chained `lock.json` linked via `parent_lock_sha256`.
 
 | Classification | Meaning |
 | --- | --- |
@@ -402,91 +517,225 @@ change between the original and new locks—never speculative guesses:
 `"reanalysis_input"`, `"package_or_recipe"`, `"environment"`, and
 `"spec_modified"`.
 
-Run `"upgrade"` against the `+0.3 °C` updated inputs (`annual_v2`) with default
-tolerances, inspect the chained `parent_lock_sha256`, and then re-evaluate with
-custom engineering `tolerances`:
+### Case A: Replacing the CMIP6 baseline from IWEC to the real ERA5 TMY
+
+First, confirm that `"strict"` mode refuses to silently substitute the real
+Singapore ERA5 TMY EPW (`Singapore-tmy.epw`) for the locked IWEC baseline:
 
 
 ``` r
-upgrade_dir <- file.path(work_dir, "replay-upgrade")
-res_upgrade <- shift_replay(
+era5_tmy_epw <- file.path(tmy_dir, "Singapore-tmy.epw")
+
+strict_abort_msg <- tryCatch(
+    shift_replay(
+        spec = spec_path,
+        lock = lock_path,
+        mode = "strict",
+        dir = file.path(work_dir, "cmip6-replay-strict-mismatch"),
+        store = cmip6_store,
+        baselines = c(Singapore = era5_tmy_epw),
+        ui = shift_ui("none")
+    ),
+    error = function(e) conditionMessage(e)
+)
+strict_abort_msg <- sub(
+    normalizePath(work_dir, winslash = "/", mustWork = FALSE),
+    "<work_dir>",
+    strict_abort_msg,
+    fixed = TRUE
+)
+cat(strict_abort_msg, "\n")
+#> Strict replay aborted: baseline EPW SHA-256 mismatch for site
+#> "Singapore".
+#> ✖ Expected: "cb1d7697e3e8db908f69de3dddd49f5274b164d70b6170bb30e3f673f270c3a7"
+#> ✖ Actual: "c87ae68576531b2104f59581d0284b065a2dd9caa44e8d23269f2e975e0afda8"
+#>   ('<work_dir>/era5-tmy/Singapore-tmy.epw')
+#> ℹ Provide the exact baseline EPW locked in `lock.json`, or run with `mode =
+#>   "upgrade"`.
+```
+
+Now perform the deliberate baseline upgrade in `"upgrade"` mode against the
+same `MIROC6` `ssp585` `2060s` spec. `shift_replay()` detects the physical and
+missing-sentinel differences between IWEC and ERA5 baselines, attributes the
+drift strictly to `"baseline_epw"`, and links the new lock to the original via
+`parent_lock_sha256`:
+
+
+``` r
+cmip6_upg_dir <- file.path(work_dir, "cmip6-replay-upgrade-era5-base")
+res_cmip6_upg <- shift_replay(
     spec = spec_path,
     lock = lock_path,
     mode = "upgrade",
-    dir = upgrade_dir,
-    inputs = annual_v2,
+    dir = cmip6_upg_dir,
+    store = cmip6_store,
+    baselines = c(Singapore = era5_tmy_epw),
     ui = shift_ui("none")
 )
 
-as.data.frame(res_upgrade[, .(
+as.data.frame(res_cmip6_upg[, .(
     classification,
-    max_abs_diff = round(max_abs_diff, 3),
+    max_abs_diff,
     max_abs_diff_field,
     drift_causes = vapply(drift_causes, paste, character(1L), collapse = ", "),
     qa_status
 )])
-#>       classification max_abs_diff   max_abs_diff_field drift_causes qa_status
-#> 1 materially_drifted          0.3 dry_bulb_temperature   input_epws      pass
+#>       classification max_abs_diff            max_abs_diff_field drift_causes
+#> 1 materially_drifted          Inf global_horizontal_illuminance baseline_epw
+#>   qa_status
+#> 1      pass
 
-new_lock <- attr(res_upgrade, "new_lock")
+cmip6_new_lock <- attr(res_cmip6_upg, "new_lock")
 str(list(
-    new_lock_file = basename(attr(res_upgrade, "new_lock_path")),
-    original_lock_sha256 = substr(attr(res_upgrade, "original_lock_sha256"), 1L, 12L),
-    parent_lock_sha256 = substr(new_lock$parent_lock_sha256, 1L, 12L),
+    new_lock_file = basename(attr(res_cmip6_upg, "new_lock_path")),
+    original_lock_sha256 = substr(attr(res_cmip6_upg, "original_lock_sha256"), 1L, 12L),
+    parent_lock_sha256 = substr(cmip6_new_lock$parent_lock_sha256, 1L, 12L),
     chain_linked = identical(
-        new_lock$parent_lock_sha256,
-        attr(res_upgrade, "original_lock_sha256")
+        cmip6_new_lock$parent_lock_sha256,
+        attr(res_cmip6_upg, "original_lock_sha256")
     )
 ))
 #> List of 4
 #>  $ new_lock_file       : chr "lock.json"
-#>  $ original_lock_sha256: chr "0f74e4ed3198"
-#>  $ parent_lock_sha256  : chr "0f74e4ed3198"
+#>  $ original_lock_sha256: chr "347cafe55423"
+#>  $ parent_lock_sha256  : chr "347cafe55423"
 #>  $ chain_linked        : logi TRUE
 ```
 
+### Case B: Auditing TMY month-boundary smoothing and custom tolerances
+
+On the real Singapore ERA5 TMY, edit `spec.json` to disable ISO 15927-4
+month-boundary cosine blending (`boundary_smoothing_hours`: `6L` → `0L`). Under
+default physical tolerances, the unblended month-transition jump (`145.1 Pa` in
+`atmospheric_pressure`) is flagged as `"materially_drifted"` with
+`drift_causes = "package_or_recipe, spec_modified"`. Passing explicit
+engineering `tolerances` evaluates the same two files as
+`"numerically_equivalent"`:
+
 
 ``` r
-res_tol <- shift_replay(
-    spec = spec_path,
-    lock = lock_path,
-    mode = "upgrade",
-    dir = file.path(work_dir, "replay-upgrade-tol"),
-    inputs = annual_v2,
-    tolerances = c(
-        dry_bulb_temperature = 0.5,
-        dew_point_temperature = 0.5,
-        relative_humidity = 5.0
-    ),
-    ui = shift_ui("none")
+tmy_nosmooth_spec <- jsonlite::read_json(tmy_spec_path, simplifyVector = FALSE)
+tmy_nosmooth_spec$aggregate$boundary_smoothing_hours <- 0L
+tmy_nosmooth_path <- file.path(work_dir, "spec-tmy-nosmooth.json")
+jsonlite::write_json(
+    tmy_nosmooth_spec,
+    tmy_nosmooth_path,
+    auto_unbox = TRUE,
+    pretty = TRUE,
+    null = "null"
 )
 
-as.data.frame(res_tol[, .(
+res_tmy_upg <- shift_replay(
+    spec = tmy_nosmooth_path,
+    lock = tmy_lock_path,
+    mode = "upgrade",
+    dir = file.path(work_dir, "era5-tmy-nosmooth"),
+    inputs = era5_epw_dir,
+    ui = shift_ui("none")
+)
+as.data.frame(res_tmy_upg[, .(
     classification,
     max_abs_diff = round(max_abs_diff, 3),
     max_abs_diff_field,
     drift_causes = vapply(drift_causes, paste, character(1L), collapse = ", ")
 )])
-#>           classification max_abs_diff   max_abs_diff_field drift_causes
-#> 1 numerically_equivalent          0.3 dry_bulb_temperature   input_epws
-attr(res_tol, "all_equivalent")
+#>       classification max_abs_diff   max_abs_diff_field
+#> 1 materially_drifted      145.139 atmospheric_pressure
+#>                       drift_causes
+#> 1 package_or_recipe, spec_modified
+
+res_tmy_tol <- shift_replay(
+    spec = tmy_nosmooth_path,
+    lock = tmy_lock_path,
+    mode = "upgrade",
+    dir = file.path(work_dir, "era5-tmy-nosmooth-tol"),
+    inputs = era5_epw_dir,
+    tolerances = c(
+        dry_bulb_temperature = 1.0,
+        dew_point_temperature = 0.5,
+        relative_humidity = 5.0,
+        atmospheric_pressure = 200.0,
+        wind_speed = 3.0
+    ),
+    ui = shift_ui("none")
+)
+as.data.frame(res_tmy_tol[, .(
+    classification,
+    max_abs_diff = round(max_abs_diff, 3),
+    max_abs_diff_field,
+    drift_causes = vapply(drift_causes, paste, character(1L), collapse = ", ")
+)])
+#>           classification max_abs_diff   max_abs_diff_field
+#> 1 numerically_equivalent      145.139 atmospheric_pressure
+#>                       drift_causes
+#> 1 package_or_recipe, spec_modified
+attr(res_tmy_tol, "all_equivalent")
 #> [1] TRUE
 ```
 
-### 5. Run the same workflow from the CLI
+## 6. Real CMIP6 climate extraction (`extract_cmip6`)
+
+Standalone `shift_extract()` runs over ESGF CMIP6 data emit the exact same
+Draft 2020-12 `Spec` and `Lock` documents—pinning upstream CMIP6 NetCDF files
+and verifying every extracted Parquet partition offline via DuckDB readback:
+
+
+``` r
+cmip6_ext <- shift_extract(
+    shift_cmip6(
+        model = "MIROC6",
+        scenarios = "ssp585",
+        member = "r1i1p1f1",
+        frequency = "mon"
+    ),
+    sites = shift_site("Singapore", lon = 103.98, lat = 1.37),
+    variables = c("psl", "tas"),
+    years = list(historical = 1995:2014, future = 2055:2065),
+    store = cmip6_ext_store,
+    ui = shift_ui("none")
+)
+
+cmip6_ext_dir <- file.path(work_dir, "extract-cmip6-repro")
+dir.create(cmip6_ext_dir, recursive = TRUE)
+cmip6_ext_spec <- shift_spec(
+    cmip6_ext,
+    path = file.path(cmip6_ext_dir, "spec.json")
+)
+cmip6_ext_lock <- shift_lock(
+    cmip6_ext,
+    path = file.path(cmip6_ext_dir, "lock.json"),
+    spec = cmip6_ext_spec
+)
+cmip6_ext_lock
+#> <shift_lock> pipeline=extract_cmip6 schema_version=1.0.0
+#>   created_at: 2026-12-11T03:16:57Z | spec_sha256: 2db62d9f2adc
+#>   outputs: 2 | baselines: 0 | cmip6_files: 2
+
+ver_cmip6_ext <- shift_verify(
+    file.path(cmip6_ext_dir, "lock.json"),
+    dir = cmip6_ext_store
+)
+as.data.frame(ver_cmip6_ext[, .(product_id, status, sha256_ok, readback_ok)])
+#>                                                                       product_id
+#> 1 extract_cmip6--Singapore--MIROC6--r1i1p1f1--gn--ssp585--tas--mon--fa49a4f4011e
+#> 2 extract_cmip6--Singapore--MIROC6--r1i1p1f1--gn--ssp585--psl--mon--a265629e9490
+#>   status sha256_ok readback_ok
+#> 1     ok      TRUE        TRUE
+#> 2     ok      TRUE        TRUE
+```
+
+## 7. Run the same lifecycle from the CLI
 
 `epwshiftr_cli()` exposes the exact same Draft 2020-12 `Spec`, `Lock`,
 `verify`, and `replay` contract for shell automation and CI pipelines. Pass
 `--json` or `--jsonl` in shell scripts to stream machine-readable JSON to
 `stdout`; here we pass `--quiet` and inspect the structured `status` and
-`result` returned by `epwshiftr_cli()`:
+`result` returned by `epwshiftr_cli()` on the real CMIP6 and ERA5 artifacts
+produced above:
 
 
 ``` r
 cli_spec_path <- file.path(work_dir, "starter-spec.json")
-cli_base_dir <- file.path(work_dir, "cli-baselines")
-dir.create(cli_base_dir, recursive = TRUE)
-invisible(file.copy(base_epw, file.path(cli_base_dir, "Singapore.epw")))
 
 # Generate a starter Draft 2020-12 Spec JSON (no absolute paths or dir)
 ex_res <- epwshiftr_cli(c(
@@ -506,11 +755,11 @@ str(list(
 #>  $ pipeline      : chr "future_epw"
 #>  $ top_level_keys: chr [1:11] "$schema" "schema_version" "pipeline" "sites" ...
 
-# Validate schema + local baseline resolution
+# Validate schema + real Singapore IWEC baseline binding
 val_res <- epwshiftr_cli(c(
     "--quiet", "shift", "config", "validate",
     "--config", cli_spec_path,
-    "--baseline", paste0("Singapore=", file.path(cli_base_dir, "Singapore.epw"))
+    "--baseline", paste0("Singapore=", base_epw)
 ))
 str(list(
     exit_status = val_res$status,
@@ -525,13 +774,14 @@ str(list(
 #>  $ pipeline   : chr "future_epw"
 ```
 
-Run `shift verify` (store-free) and `shift replay` (`strict` and `upgrade`)
-through the CLI and check exit codes (`0` valid/equivalent, `1`
+Run `shift verify` (store-free) against the real `MIROC6` future EPW lock and
+`shift replay` (`strict` and `upgrade`) against the real Singapore ERA5 TMY
+artifacts, checking shell exit codes (`0` valid/equivalent, `1`
 mismatch/material drift, `2` CLI usage error):
 
 
 ``` r
-# Offline verify: valid lock -> exit 0
+# Offline verify of real CMIP6 future EPW lock -> exit 0
 cli_ver_ok <- epwshiftr_cli(c(
     "--quiet", "shift", "verify",
     "--lock", lock_path,
@@ -551,7 +801,7 @@ list(
 #> $all_valid
 #> [1] TRUE
 
-# Offline verify against tampered copy -> exit 1
+# Offline verify against tampered CMIP6 future EPW copy -> exit 1
 cli_ver_bad <- epwshiftr_cli(c(
     "--quiet", "shift", "verify",
     "--lock", lock_path,
@@ -571,14 +821,14 @@ list(
 #> $all_valid
 #> [1] FALSE
 
-# Strict replay from CLI -> exit 0, bit_exact
+# Strict replay of real Singapore ERA5 TMY from CLI -> exit 0, bit_exact
 cli_strict <- epwshiftr_cli(c(
     "--quiet", "shift", "replay",
-    "--spec", spec_path,
-    "--lock", lock_path,
+    "--spec", tmy_spec_path,
+    "--lock", tmy_lock_path,
     "--mode", "strict",
-    "--dir", file.path(work_dir, "cli-replay-strict"),
-    "--input", annual_v1_relocated
+    "--dir", file.path(work_dir, "cli-era5-tmy-strict"),
+    "--input", era5_epw_dir
 ))
 str(list(
     exit_status = cli_strict$status,
@@ -590,17 +840,19 @@ str(list(
 #>  $ all_bit_exact : logi TRUE
 #>  $ classification: chr "bit_exact"
 
-# Upgrade replay from CLI with custom tolerances -> exit 0, numerically_equivalent
+# Upgrade replay of real Singapore ERA5 TMY with custom tolerances -> exit 0
 cli_upg <- epwshiftr_cli(c(
     "--quiet", "shift", "replay",
-    "--spec", spec_path,
-    "--lock", lock_path,
+    "--spec", tmy_nosmooth_path,
+    "--lock", tmy_lock_path,
     "--mode", "upgrade",
-    "--dir", file.path(work_dir, "cli-replay-upgrade"),
-    "--input", annual_v2,
-    "--tolerance", "dry_bulb_temperature=0.5",
+    "--dir", file.path(work_dir, "cli-era5-tmy-upgrade"),
+    "--input", era5_epw_dir,
+    "--tolerance", "dry_bulb_temperature=1.0",
     "--tolerance", "dew_point_temperature=0.5",
-    "--tolerance", "relative_humidity=5.0"
+    "--tolerance", "relative_humidity=5.0",
+    "--tolerance", "atmospheric_pressure=200.0",
+    "--tolerance", "wind_speed=3.0"
 ))
 str(list(
     exit_status = cli_upg$status,
@@ -613,83 +865,8 @@ str(list(
 #>  $ exit_status   : int 0
 #>  $ all_equivalent: logi TRUE
 #>  $ classification: chr "numerically_equivalent"
-#>  $ max_abs_diff  : num 0.3
-#>  $ drift_causes  : chr "input_epws"
+#>  $ max_abs_diff  : num 145
+#>  $ drift_causes  : chr [1:2] "package_or_recipe" "spec_modified"
 ```
 
 
-
-## Remote CMIP6 and ERA5 workflows
-
-For remote ESGF CMIP6 and ERA5 workflows, the exact same `Spec`, `Lock`,
-`verify`, and `replay` interfaces apply:
-
-- **`shift_control(write_lock = TRUE)`** emits `spec.json` and `lock.json`
-  automatically when a foreground, resumed, or background `shift_epw_future()`
-  run completes (without altering `spec_hash` or `batch_id`).
-- **Cross-node CMIP6 replica failover**: In `"strict"` mode, `shift_replay()`
-  pins each CMIP6 climate file by its node-independent scientific identity
-  (`dataset_id`, `version`, `tracking_id`, publisher `checksum`, and `size`). If
-  the original ESGF node is offline, any healthy replica on another node hosting
-  the exact same version and checksum is used automatically while preserving the
-  OPeNDAP 2×2 neighborhood boundary (no silent whole-file HTTP fallback). If a
-  locked file is retracted or unavailable, `shift_replay()` aborts with a
-  structured `epwshiftr_replay_pinned_file_unavailable` diagnostic listing each
-  missing file and reason.
-- **Zero credentials**: API keys, CDS tokens (`uid:uuid`), `Authorization` /
-  `Bearer` headers, and private key blocks are rejected loudly and never
-  serialized.
-
-```r
-# Future EPW batch with automatic Lock emission on completion
-batch <- shift_epw_future(
-    sites = shift_site("Singapore", epw = "baselines/Singapore.epw"),
-    climate = shift_cmip6(model = "IPSL-CM6A-LR", scenarios = "ssp245"),
-    periods = list(`2060s` = 2055:2065),
-    transform = monthly_transform("epwshiftr"),
-    reference = shift_reference(1995:2014),
-    dir = "deliverables/future-epw",
-    store = "store",
-    control = shift_control(write_lock = TRUE)
-)
-
-# Reproduce on another machine with rebound baselines and cross-node replica failover
-res <- shift_replay(
-    spec = "deliverables/future-epw/spec.json",
-    lock = "deliverables/future-epw/lock.json",
-    mode = "strict",
-    dir = "repro/future-epw",
-    baselines = "local-baselines/"
-)
-
-# Independent CMIP6/ERA5 extraction and ERA5 annual EPW export
-clim <- shift_extract(
-    shift_cmip6(model = "IPSL-CM6A-LR", scenarios = "ssp245"),
-    sites = shift_site("Singapore", lon = 103.98, lat = 1.37),
-    variables = c("tas", "tasmax", "tasmin"),
-    years = list(historical = 1995:2014, future = 2055:2065),
-    store = "store"
-)
-shift_lock(clim, path = "extract/lock.json", spec_path = "extract/spec.json")
-
-era5_epws <- shift_epw_reanalysis(
-    shift_era5(2018:2020),
-    sites = shift_site("Singapore", lon = 103.98, lat = 1.37, timezone = 8),
-    dir = "deliverables/era5-epw",
-    store = "store"
-)
-shift_lock(
-    era5_epws,
-    path = "deliverables/era5-epw/lock.json",
-    spec_path = "deliverables/era5-epw/spec.json"
-)
-```
-
-Equivalent shell invocation using the installed `epwshiftr` CLI launcher (see
-[Manage ESGF Stores from the Command Line](cli-esgf-store.html)):
-
-```sh
-epwshiftr shift run --config spec.json --dir ./deliverables --baseline-dir ./baselines --write-lock
-epwshiftr shift verify --lock ./deliverables/lock.json --dir ./deliverables --strict
-epwshiftr shift replay --spec spec.json --lock ./deliverables/lock.json --mode strict --dir ./repro --baseline-dir ./baselines
-```
