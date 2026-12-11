@@ -17,12 +17,13 @@ shift_lock(
   overwrite = FALSE
 )
 
-\method{print}{shift_lock}(x, ...)
+\method{print}{shift_lock}(x, n = 5L, width = NULL, verbose = FALSE, ...)
 }
 \arguments{
-\item{x}{An executed workflow object or persisted identifier supported by
-\code{epwshiftr}: a \code{ShiftBatch}, \code{ShiftRun}, \code{ShiftOutputs}, \code{ShiftClimate},
-reanalysis/aggregation output table or directory, or a \code{character(1)} saved
+\item{x}{An executed workflow object, persisted identifier, or existing Lock
+JSON file path supported by \code{epwshiftr}: a \code{ShiftBatch}, \code{ShiftRun},
+\code{ShiftOutputs}, \code{ShiftClimate}, reanalysis/aggregation output table or
+directory, an existing \code{.json} Lock file path, or a \code{character(1)} saved
 run/batch ID resolved via \code{shift_get()}. Unexecuted \code{ShiftPlan} objects
 are rejected because execution evidence is required.}
 
@@ -48,6 +49,15 @@ provenance chains).}
 
 \item{overwrite}{Logical scalar. If \code{FALSE} (default), refuse to overwrite
 existing files at \code{path} or \code{spec_path}.}
+
+\item{n}{Maximum number of rows to preview in each tabular section
+(\code{Baselines}, \verb{CMIP6 Files}, \code{Outputs}). Use \code{Inf} or \code{NULL} to show all
+rows. Default: \code{5L}.}
+
+\item{width}{Optional console width override in characters. Default: \code{NULL}.}
+
+\item{verbose}{Whether to display full 64-character SHA-256 digests, package
+dependency versions, and all rows in every section. Default: \code{FALSE}.}
 
 \item{...}{Ignored.}
 }

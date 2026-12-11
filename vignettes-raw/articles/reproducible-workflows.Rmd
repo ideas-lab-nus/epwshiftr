@@ -217,35 +217,9 @@ annotated_spec <- shift_spec(
 )
 annotated_spec
 
-lock_doc <- jsonlite::read_json(lock_path, simplifyVector = FALSE)
-out_entry <- lock_doc$outputs[[1L]]
-cmip_sample <- lock_doc$inputs$cmip6_files[[1L]]
-
-str(list(
-    schema_version = lock_doc$schema_version,
-    pipeline = lock_doc$pipeline,
-    spec_sha256 = substr(lock_doc$spec_sha256, 1L, 12L),
-    epwshiftr_version = lock_doc$environment$epwshiftr_version,
-    n_baseline_epws = length(lock_doc$inputs$baseline_epws),
-    n_cmip6_files = length(lock_doc$inputs$cmip6_files),
-    sample_cmip6_file = list(
-        variable_id = cmip_sample$variable_id,
-        experiment_id = cmip_sample$experiment_id,
-        version = cmip_sample$version,
-        tracking_id = cmip_sample$tracking_id,
-        checksum_type = cmip_sample$checksum_type,
-        checksum_prefix = substr(cmip_sample$checksum, 1L, 12L),
-        used_protocol = cmip_sample$used_replica$protocol
-    ),
-    output = list(
-        product_id = out_entry$product_id,
-        file_size = out_entry$file_size,
-        acquisition_status = out_entry$acquisition_status,
-        usability_status = out_entry$usability_status,
-        qa_status = out_entry$qa$status,
-        readback_verified = out_entry$qa$readback_verified
-    )
-))
+# Read and validate the emitted Lock directly as a <shift_lock>
+lock <- shift_lock(lock_path)
+lock
 ```
 
 ## 2. Offline artifact verification (`shift_verify()`)
@@ -275,8 +249,8 @@ ver_ok <- shift_verify(lock_path)
 ver_ok
 attr(ver_ok, "all_valid")
 
-pid <- out_entry$product_id
-orig_future_epw <- file.path(cmip6_dir, out_entry$path_hint)
+pid <- lock$outputs[[1L]]$product_id
+orig_future_epw <- file.path(cmip6_dir, lock$outputs[[1L]]$path_hint)
 
 # Relocated exact copy -> passes via `files` mapping
 moved_epw <- file.path(work_dir, "relocated-singapore-miroc6-2060s.epw")
@@ -386,7 +360,7 @@ era5_ext_lock <- shift_lock(
     path = file.path(era5_ext_dir, "lock.json"),
     spec = era5_ext_spec
 )
-era5_ext_lock
+print(era5_ext_lock, n = 4L)
 
 # Verify all 30 extracted Parquet partitions offline via DuckDB readback
 ver_era5_ext <- shift_verify(
@@ -546,15 +520,12 @@ res_cmip6_upg <- shift_replay(
 res_cmip6_upg
 
 cmip6_new_lock <- attr(res_cmip6_upg, "new_lock")
-str(list(
-    new_lock_file = basename(attr(res_cmip6_upg, "new_lock_path")),
-    original_lock_sha256 = substr(attr(res_cmip6_upg, "original_lock_sha256"), 1L, 12L),
-    parent_lock_sha256 = substr(cmip6_new_lock$parent_lock_sha256, 1L, 12L),
-    chain_linked = identical(
-        cmip6_new_lock$parent_lock_sha256,
-        attr(res_cmip6_upg, "original_lock_sha256")
-    )
-))
+print(cmip6_new_lock, n = 3L)
+
+identical(
+    cmip6_new_lock$parent_lock_sha256,
+    attr(res_cmip6_upg, "original_lock_sha256")
+)
 ```
 
 ### Case B: Auditing TMY month-boundary smoothing and custom tolerances
@@ -666,13 +637,8 @@ ex_res <- epwshiftr_cli(c(
     "--quiet", "shift", "config", "example",
     "--output", cli_spec_path
 ))
-starter_spec <- jsonlite::read_json(cli_spec_path)
-str(list(
-    exit_status = ex_res$status,
-    schema_version = starter_spec$schema_version,
-    pipeline = starter_spec$pipeline,
-    top_level_keys = names(starter_spec)
-))
+ex_res$status
+shift_spec(cli_spec_path)
 
 # Validate schema + real Singapore IWEC baseline binding
 val_res <- epwshiftr_cli(c(

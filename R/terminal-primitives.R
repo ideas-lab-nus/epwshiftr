@@ -534,7 +534,8 @@ TERM_TABLE_STATUS_TOKENS <- local({
             "sha256_mismatch",
             "readback_failed",
             "qa_failed",
-            "materially_drifted"
+            "materially_drifted",
+            "unusable"
         ),
         partial = c(
             "warn",
@@ -545,11 +546,13 @@ TERM_TABLE_STATUS_TOKENS <- local({
             "cooldown",
             "retry",
             "retryable",
-            "interrupted"
+            "interrupted",
+            "usable_with_warnings"
         ),
         completed = c(
             "ok",
             "pass",
+            "usable",
             "done",
             "current",
             "success",

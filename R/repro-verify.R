@@ -237,13 +237,15 @@ print.shift_verify_result <- function(
                 cli::cli_alert_info("No outputs recorded in lock.")
             } else {
                 max_rows <- if (is.infinite(n)) n_total else as.integer(n)
-                shown_dt <- x[seq_len(min(n_total, max_rows))]
+                n_show <- min(n_total, max_rows)
+                shown_dt <- x[seq_len(n_show)]
+                disp_pids <- repro__display_product_id(
+                    x[["product_id"]],
+                    pipeline = pipeline,
+                    max_width = 28L
+                )[seq_len(n_show)]
                 disp <- data.frame(
-                    product_id = repro__display_product_id(
-                        shown_dt[["product_id"]],
-                        pipeline = pipeline,
-                        max_width = 28L
-                    ),
+                    product_id = disp_pids,
                     status = as.character(shown_dt[["status"]]),
                     size_ok = as.logical(shown_dt[["size_ok"]]),
                     sha_ok = as.logical(shown_dt[["sha256_ok"]]),

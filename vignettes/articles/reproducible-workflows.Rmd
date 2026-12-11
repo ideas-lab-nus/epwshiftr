@@ -174,60 +174,47 @@ annotated_spec <- shift_spec(
     )
 )
 annotated_spec
-#> <shift_spec> pipeline=future_epw schema_version=1.0.0
-#>   sites: 1 | transforms: 1 | aggregate: none | sha256: 818e3a52192c
+#> ══ Workflow Spec [future_epw] ══════════════════════════════════════════════════
+#> • Schema: 1.0.0
+#> • Spec SHA-256: 818e3a52192c
+#> • Sites: 1 (Singapore)
+#> • Sources: CMIP6 · MIROC6 · ssp585 · r1i1p1f1 · mon
+#> • Periods: 2060s (2055:2065)
+#> • Transforms: monthly/original_morphing
+#> • Reference: historical (1995:2014)
+#> • External refs: 1 (baseline-iwec)
 
-lock_doc <- jsonlite::read_json(lock_path, simplifyVector = FALSE)
-out_entry <- lock_doc$outputs[[1L]]
-cmip_sample <- lock_doc$inputs$cmip6_files[[1L]]
-
-str(list(
-    schema_version = lock_doc$schema_version,
-    pipeline = lock_doc$pipeline,
-    spec_sha256 = substr(lock_doc$spec_sha256, 1L, 12L),
-    epwshiftr_version = lock_doc$environment$epwshiftr_version,
-    n_baseline_epws = length(lock_doc$inputs$baseline_epws),
-    n_cmip6_files = length(lock_doc$inputs$cmip6_files),
-    sample_cmip6_file = list(
-        variable_id = cmip_sample$variable_id,
-        experiment_id = cmip_sample$experiment_id,
-        version = cmip_sample$version,
-        tracking_id = cmip_sample$tracking_id,
-        checksum_type = cmip_sample$checksum_type,
-        checksum_prefix = substr(cmip_sample$checksum, 1L, 12L),
-        used_protocol = cmip_sample$used_replica$protocol
-    ),
-    output = list(
-        product_id = out_entry$product_id,
-        file_size = out_entry$file_size,
-        acquisition_status = out_entry$acquisition_status,
-        usability_status = out_entry$usability_status,
-        qa_status = out_entry$qa$status,
-        readback_verified = out_entry$qa$readback_verified
-    )
-))
-#> List of 8
-#>  $ schema_version   : chr "1.0.0"
-#>  $ pipeline         : chr "future_epw"
-#>  $ spec_sha256      : chr "afddc2295374"
-#>  $ epwshiftr_version: chr "0.1.4.9001"
-#>  $ n_baseline_epws  : int 1
-#>  $ n_cmip6_files    : int 20
-#>  $ sample_cmip6_file:List of 7
-#>   ..$ variable_id    : chr "clt"
-#>   ..$ experiment_id  : chr "historical"
-#>   ..$ version        : chr "20190311"
-#>   ..$ tracking_id    : chr "hdl:21.14100/69681d8e-e6a4-44ad-9f0f-1dd9b7774217"
-#>   ..$ checksum_type  : chr "SHA256"
-#>   ..$ checksum_prefix: chr "1a013b323b54"
-#>   ..$ used_protocol  : chr "http"
-#>  $ output           :List of 6
-#>   ..$ product_id        : chr "future_epw--Singapore--MIROC6--r1i1p1f1--gn--ssp585--2060s--original_morphing--ac8587fb49d6"
-#>   ..$ file_size         : int 2026713
-#>   ..$ acquisition_status: chr "complete"
-#>   ..$ usability_status  : chr "usable"
-#>   ..$ qa_status         : chr "pass"
-#>   ..$ readback_verified : logi TRUE
+# Read and validate the emitted Lock directly as a <shift_lock>
+lock <- shift_lock(lock_path)
+lock
+#> ══ Workflow Lock [future_epw] ══════════════════════════════════════════════════
+#> • Schema: 1.0.0
+#> • Created: 2026-12-11T04:38:26Z
+#> • Spec SHA-256: afddc2295374
+#> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
+#> ── Baselines (1) ───────────────────────────────────────────────────────────────
+#> ┌───────────┬───────────────────────────────┬────────┬──────────────┐
+#> │ Site      │ Path Hint                     │ Size   │ Sha256       │
+#> ├───────────┼───────────────────────────────┼────────┼──────────────┤
+#> │ Singapore │ SGP_Singapore.486980_IWEC.epw │ 1.2 MB │ cb1d7697e3e8 │
+#> └───────────┴───────────────────────────────┴────────┴──────────────┘
+#> ── CMIP6 Files (20) ────────────────────────────────────────────────────────────
+#> ┌──────────┬────────────┬──────────┬──────────────────────────────┬──────────┐
+#> │ Variable │ Experiment │ Version  │ Tracking Id                  │ Protocol │
+#> ├──────────┼────────────┼──────────┼──────────────────────────────┼──────────┤
+#> │ clt      │ historical │ 20190311 │ hdl:21.14100/69681d8e-e6a... │ http     │
+#> │ hurs     │ historical │ 20181212 │ hdl:21.14100/195dc2b8-f20... │ http     │
+#> │ pr       │ historical │ 20181212 │ hdl:21.14100/0d1ca495-065... │ http     │
+#> │ psl      │ historical │ 20181212 │ hdl:21.14100/5a6feff4-b83... │ opendap  │
+#> │ rlds     │ historical │ 20190311 │ hdl:21.14100/9957db0b-e3f... │ http     │
+#> └──────────┴────────────┴──────────┴──────────────────────────────┴──────────┘
+#> ℹ 15 more rows; pass n = Inf or verbose = TRUE for all rows.
+#> ── Outputs (1) ─────────────────────────────────────────────────────────────────
+#> ┌──────────────────────────────┬────────┬────────┬──────┬──────────┐
+#> │ Product Id                   │ Size   │ Status │ Qa   │ Readback │
+#> ├──────────────────────────────┼────────┼────────┼──────┼──────────┤
+#> │ Singapore--MIRO...8587fb49d6 │ 1.9 MB │ usable │ pass │ yes      │
+#> └──────────────────────────────┴────────┴────────┴──────┴──────────┘
 ```
 
 ## 2. Offline artifact verification (`shift_verify()`)
@@ -258,7 +245,7 @@ ver_ok <- shift_verify(lock_path)
 ver_ok
 #> ══ Lock Verification [future_epw] ══════════════════════════════════════════════
 #> • Result: 1/1 output(s) valid (ok: 1)
-#> • Lock SHA-256: 3100245f3c72
+#> • Lock SHA-256: f2a3d0599f8c
 #> • Spec SHA-256: afddc2295374
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
 #> ┌──────────────────────────────┬────────┬─────────┬────────┬──────────┬──────┐
@@ -269,8 +256,8 @@ ver_ok
 attr(ver_ok, "all_valid")
 #> [1] TRUE
 
-pid <- out_entry$product_id
-orig_future_epw <- file.path(cmip6_dir, out_entry$path_hint)
+pid <- lock$outputs[[1L]]$product_id
+orig_future_epw <- file.path(cmip6_dir, lock$outputs[[1L]]$path_hint)
 
 # Relocated exact copy -> passes via `files` mapping
 moved_epw <- file.path(work_dir, "relocated-singapore-miroc6-2060s.epw")
@@ -279,7 +266,7 @@ ver_moved <- shift_verify(lock_path, files = stats::setNames(moved_epw, pid))
 ver_moved
 #> ══ Lock Verification [future_epw] ══════════════════════════════════════════════
 #> • Result: 1/1 output(s) valid (ok: 1)
-#> • Lock SHA-256: 3100245f3c72
+#> • Lock SHA-256: f2a3d0599f8c
 #> • Spec SHA-256: afddc2295374
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
 #> ┌──────────────────────────────┬────────┬─────────┬────────┬──────────┬──────┐
@@ -298,7 +285,7 @@ ver_bad <- shift_verify(lock_path, files = stats::setNames(tampered_epw, pid))
 ver_bad
 #> ══ Lock Verification [future_epw] ══════════════════════════════════════════════
 #> • Result: 0/1 output(s) valid (sha256_mismatch: 1)
-#> • Lock SHA-256: 3100245f3c72
+#> • Lock SHA-256: f2a3d0599f8c
 #> • Spec SHA-256: afddc2295374
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
 #> ┌──────────────────────────────┬─────────────────┬─────────┬────────┬──────────┐
@@ -364,8 +351,8 @@ res_cmip6_strict <- shift_replay(
 res_cmip6_strict
 #> ══ Workflow Replay [future_epw · strict] ═══════════════════════════════════════
 #> • Result: 1/1 output(s) bit-exact (bit_exact: 1)
-#> • Parent lock: 3100245f3c72
-#> • New lock: cf810806d310
+#> • Parent lock: f2a3d0599f8c
+#> • New lock: 3790aff856b6
 #> • Spec SHA-256: afddc2295374
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
 #> ┌──────────────────────────────┬────────────────┬──────────┬──────┐
@@ -418,10 +405,23 @@ era5_ext_lock <- shift_lock(
     path = file.path(era5_ext_dir, "lock.json"),
     spec = era5_ext_spec
 )
-era5_ext_lock
-#> <shift_lock> pipeline=extract_era5 schema_version=1.0.0
-#>   created_at: 2026-12-11T04:06:54Z | spec_sha256: 37d214159833
-#>   outputs: 30 | baselines: 0 | cmip6_files: 0
+print(era5_ext_lock, n = 4L)
+#> ══ Workflow Lock [extract_era5] ════════════════════════════════════════════════
+#> • Schema: 1.0.0
+#> • Created: 2026-12-11T04:42:19Z
+#> • Spec SHA-256: 37d214159833
+#> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
+#> • Reanalysis: single_levels · arco · 20 assets
+#> ── Outputs (30) ────────────────────────────────────────────────────────────────
+#> ┌──────────────────────────────┬─────────┬───────────────┐
+#> │ Product Id                   │ Size    │ Status        │
+#> ├──────────────────────────────┼─────────┼───────────────┤
+#> │ Singapore--tas--2020--470f82 │ 87.4 KB │ not_evaluated │
+#> │ Singapore--tas--2021--c8fede │ 93.7 KB │ not_evaluated │
+#> │ Singapore--tas--2023--21907d │ 93.5 KB │ not_evaluated │
+#> │ Singapore--tdps--2020--13... │ 87.4 KB │ not_evaluated │
+#> └──────────────────────────────┴─────────┴───────────────┘
+#> ℹ 26 more rows; pass n = Inf or verbose = TRUE for all rows.
 
 # Verify all 30 extracted Parquet partitions offline via DuckDB readback
 ver_era5_ext <- shift_verify(
@@ -431,7 +431,7 @@ ver_era5_ext <- shift_verify(
 print(ver_era5_ext, n = 4L)
 #> ══ Lock Verification [extract_era5] ════════════════════════════════════════════
 #> • Result: 30/30 output(s) valid (ok: 30)
-#> • Lock SHA-256: 788b36a3b032
+#> • Lock SHA-256: 78d1231b304a
 #> • Spec SHA-256: 37d214159833
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
 #> ┌──────────────────────────────┬────────┬─────────┬────────┬──────────┬────┐
@@ -460,15 +460,26 @@ era5_epw_lock <- shift_lock(
     spec = era5_epw_spec
 )
 era5_epw_lock
-#> <shift_lock> pipeline=reanalysis_epw schema_version=1.0.0
-#>   created_at: 2026-12-11T04:06:56Z | spec_sha256: 272b66658010
-#>   outputs: 3 | baselines: 0 | cmip6_files: 0
+#> ══ Workflow Lock [reanalysis_epw] ══════════════════════════════════════════════
+#> • Schema: 1.0.0
+#> • Created: 2026-12-11T04:42:24Z
+#> • Spec SHA-256: 272b66658010
+#> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
+#> • Reanalysis: single_levels · arco · 20 assets
+#> ── Outputs (3) ─────────────────────────────────────────────────────────────────
+#> ┌─────────────────────────┬────────┬────────┬──────┬──────────┐
+#> │ Product Id              │ Size   │ Status │ Qa   │ Readback │
+#> ├─────────────────────────┼────────┼────────┼──────┼──────────┤
+#> │ Singapore--2020--ae5ba8 │ 2.3 MB │ usable │ pass │ yes      │
+#> │ Singapore--2021--918d88 │ 2.3 MB │ usable │ pass │ yes      │
+#> │ Singapore--2023--5a65d6 │ 2.3 MB │ usable │ pass │ yes      │
+#> └─────────────────────────┴────────┴────────┴──────┴──────────┘
 
 ver_era5_epw <- shift_verify(file.path(era5_epw_dir, "lock.json"))
 ver_era5_epw
 #> ══ Lock Verification [reanalysis_epw] ══════════════════════════════════════════
 #> • Result: 3/3 output(s) valid (ok: 3)
-#> • Lock SHA-256: 3e111813e6e4
+#> • Lock SHA-256: bd3bf5782878
 #> • Spec SHA-256: 272b66658010
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
 #> ┌─────────────────────────┬────────┬─────────┬────────┬──────────┬──────┐
@@ -498,15 +509,24 @@ tmy_lock_path <- file.path(tmy_dir, "lock.json")
 tmy_spec <- shift_spec(tmy_res, path = tmy_spec_path)
 tmy_lock <- shift_lock(tmy_res, path = tmy_lock_path, spec = tmy_spec)
 tmy_lock
-#> <shift_lock> pipeline=aggregate_epw schema_version=1.0.0
-#>   created_at: 2026-12-11T04:06:57Z | spec_sha256: 3a35ed5f235d
-#>   outputs: 1 | baselines: 0 | cmip6_files: 0
+#> ══ Workflow Lock [aggregate_epw] ═══════════════════════════════════════════════
+#> • Schema: 1.0.0
+#> • Created: 2026-12-11T04:42:25Z
+#> • Spec SHA-256: 3a35ed5f235d
+#> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
+#> • Input EPWs: 3 files (2020, 2021, 2023)
+#> ── Outputs (1) ─────────────────────────────────────────────────────────────────
+#> ┌────────────────────────┬────────┬──────────────────────┬──────┬──────────┐
+#> │ Product Id             │ Size   │ Status               │ Qa   │ Readback │
+#> ├────────────────────────┼────────┼──────────────────────┼──────┼──────────┤
+#> │ Singapore-...7d5763bcc │ 2.3 MB │ usable_with_warnings │ pass │ yes      │
+#> └────────────────────────┴────────┴──────────────────────┴──────┴──────────┘
 
 ver_tmy <- shift_verify(tmy_lock_path)
 ver_tmy
 #> ══ Lock Verification [aggregate_epw] ═══════════════════════════════════════════
 #> • Result: 1/1 output(s) valid (ok: 1)
-#> • Lock SHA-256: 02a3eaa5b61b
+#> • Lock SHA-256: 50f76cd52149
 #> • Spec SHA-256: 3a35ed5f235d
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
 #> ┌──────────────────────────────┬────────┬─────────┬────────┬──────────┬──────┐
@@ -526,8 +546,8 @@ res_tmy_strict <- shift_replay(
 res_tmy_strict
 #> ══ Workflow Replay [aggregate_epw · strict] ════════════════════════════════════
 #> • Result: 1/1 output(s) bit-exact (bit_exact: 1)
-#> • Parent lock: 02a3eaa5b61b
-#> • New lock: f11154fa84ca
+#> • Parent lock: 50f76cd52149
+#> • New lock: 6bb0bcc43e4f
 #> • Spec SHA-256: 3a35ed5f235d
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
 #> ┌──────────────────────────────┬────────────────┬──────────┬──────┐
@@ -676,8 +696,8 @@ res_cmip6_upg <- shift_replay(
 res_cmip6_upg
 #> ══ Workflow Replay [future_epw · upgrade] ══════════════════════════════════════
 #> • Result: 0/1 output(s) equivalent (materially_drifted: 1)
-#> • Parent lock: 3100245f3c72
-#> • New lock: 9b1180779c71
+#> • Parent lock: f2a3d0599f8c
+#> • New lock: 19c56750677c
 #> • Spec SHA-256: afddc2295374
 #> • Lock file: lock.json
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
@@ -691,20 +711,40 @@ res_cmip6_upg
 #>   | causes: baseline_epw
 
 cmip6_new_lock <- attr(res_cmip6_upg, "new_lock")
-str(list(
-    new_lock_file = basename(attr(res_cmip6_upg, "new_lock_path")),
-    original_lock_sha256 = substr(attr(res_cmip6_upg, "original_lock_sha256"), 1L, 12L),
-    parent_lock_sha256 = substr(cmip6_new_lock$parent_lock_sha256, 1L, 12L),
-    chain_linked = identical(
-        cmip6_new_lock$parent_lock_sha256,
-        attr(res_cmip6_upg, "original_lock_sha256")
-    )
-))
-#> List of 4
-#>  $ new_lock_file       : chr "lock.json"
-#>  $ original_lock_sha256: chr "3100245f3c72"
-#>  $ parent_lock_sha256  : chr "3100245f3c72"
-#>  $ chain_linked        : logi TRUE
+print(cmip6_new_lock, n = 3L)
+#> ══ Workflow Lock [future_epw] ══════════════════════════════════════════════════
+#> • Schema: 1.0.0
+#> • Created: 2026-12-11T04:44:17Z
+#> • Spec SHA-256: afddc2295374
+#> • Parent lock: f2a3d0599f8c
+#> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
+#> ── Baselines (1) ───────────────────────────────────────────────────────────────
+#> ┌───────────┬───────────────────┬────────┬──────────────┐
+#> │ Site      │ Path Hint         │ Size   │ Sha256       │
+#> ├───────────┼───────────────────┼────────┼──────────────┤
+#> │ Singapore │ Singapore-tmy.epw │ 2.3 MB │ c87ae6857653 │
+#> └───────────┴───────────────────┴────────┴──────────────┘
+#> ── CMIP6 Files (20) ────────────────────────────────────────────────────────────
+#> ┌──────────┬────────────┬──────────┬──────────────────────────────┬──────────┐
+#> │ Variable │ Experiment │ Version  │ Tracking Id                  │ Protocol │
+#> ├──────────┼────────────┼──────────┼──────────────────────────────┼──────────┤
+#> │ clt      │ historical │ 20190311 │ hdl:21.14100/69681d8e-e6a... │ http     │
+#> │ hurs     │ historical │ 20181212 │ hdl:21.14100/195dc2b8-f20... │ http     │
+#> │ pr       │ historical │ 20181212 │ hdl:21.14100/0d1ca495-065... │ http     │
+#> └──────────┴────────────┴──────────┴──────────────────────────────┴──────────┘
+#> ℹ 17 more rows; pass n = Inf or verbose = TRUE for all rows.
+#> ── Outputs (1) ─────────────────────────────────────────────────────────────────
+#> ┌──────────────────────────────┬────────┬────────┬──────┬──────────┐
+#> │ Product Id                   │ Size   │ Status │ Qa   │ Readback │
+#> ├──────────────────────────────┼────────┼────────┼──────┼──────────┤
+#> │ Singapore--MIRO...1e08e04b54 │ 2.3 MB │ usable │ pass │ yes      │
+#> └──────────────────────────────┴────────┴────────┴──────┴──────────┘
+
+identical(
+    cmip6_new_lock$parent_lock_sha256,
+    attr(res_cmip6_upg, "original_lock_sha256")
+)
+#> [1] TRUE
 ```
 
 ### Case B: Auditing TMY month-boundary smoothing and custom tolerances
@@ -741,8 +781,8 @@ res_tmy_upg <- shift_replay(
 res_tmy_upg
 #> ══ Workflow Replay [aggregate_epw · upgrade] ═══════════════════════════════════
 #> • Result: 0/1 output(s) equivalent (materially_drifted: 1)
-#> • Parent lock: 02a3eaa5b61b
-#> • New lock: bf16282a66bc
+#> • Parent lock: 50f76cd52149
+#> • New lock: 9326523f8770
 #> • Spec SHA-256: a723d83c39c5
 #> • Lock file: lock.json
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
@@ -773,8 +813,8 @@ res_tmy_tol <- shift_replay(
 res_tmy_tol
 #> ══ Workflow Replay [aggregate_epw · upgrade] ═══════════════════════════════════
 #> • Result: 1/1 output(s) equivalent (numerically_equivalent: 1)
-#> • Parent lock: 02a3eaa5b61b
-#> • New lock: c2e92ee1aad0
+#> • Parent lock: 50f76cd52149
+#> • New lock: 4445ea4143f9
 #> • Spec SHA-256: a723d83c39c5
 #> • Lock file: lock.json
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
@@ -824,9 +864,25 @@ cmip6_ext_lock <- shift_lock(
     spec = cmip6_ext_spec
 )
 cmip6_ext_lock
-#> <shift_lock> pipeline=extract_cmip6 schema_version=1.0.0
-#>   created_at: 2026-12-11T04:09:44Z | spec_sha256: 2db62d9f2adc
-#>   outputs: 2 | baselines: 0 | cmip6_files: 2
+#> ══ Workflow Lock [extract_cmip6] ═══════════════════════════════════════════════
+#> • Schema: 1.0.0
+#> • Created: 2026-12-11T04:45:28Z
+#> • Spec SHA-256: 2db62d9f2adc
+#> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
+#> ── CMIP6 Files (2) ─────────────────────────────────────────────────────────────
+#> ┌──────────┬────────────┬──────────┬──────────────────────────────┬──────────┐
+#> │ Variable │ Experiment │ Version  │ Tracking Id                  │ Protocol │
+#> ├──────────┼────────────┼──────────┼──────────────────────────────┼──────────┤
+#> │ psl      │ ssp585     │ 20190627 │ hdl:21.14100/b28dd63f-874... │ opendap  │
+#> │ tas      │ ssp585     │ 20190627 │ hdl:21.14100/e3a0e7fa-909... │ opendap  │
+#> └──────────┴────────────┴──────────┴──────────────────────────────┴──────────┘
+#> ── Outputs (2) ─────────────────────────────────────────────────────────────────
+#> ┌────────────────────────┬─────────┬───────────────┐
+#> │ Product Id             │ Size    │ Status        │
+#> ├────────────────────────┼─────────┼───────────────┤
+#> │ Singapore--tas--fa49a4 │ 11.1 KB │ not_evaluated │
+#> │ Singapore--psl--a26562 │ 11.1 KB │ not_evaluated │
+#> └────────────────────────┴─────────┴───────────────┘
 
 ver_cmip6_ext <- shift_verify(
     file.path(cmip6_ext_dir, "lock.json"),
@@ -835,7 +891,7 @@ ver_cmip6_ext <- shift_verify(
 ver_cmip6_ext
 #> ══ Lock Verification [extract_cmip6] ═══════════════════════════════════════════
 #> • Result: 2/2 output(s) valid (ok: 2)
-#> • Lock SHA-256: 6eeaa2b591d2
+#> • Lock SHA-256: a0dd39b12837
 #> • Spec SHA-256: 2db62d9f2adc
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
 #> ┌────────────────────────┬────────┬─────────┬────────┬──────────┬────┐
@@ -864,18 +920,17 @@ ex_res <- epwshiftr_cli(c(
     "--quiet", "shift", "config", "example",
     "--output", cli_spec_path
 ))
-starter_spec <- jsonlite::read_json(cli_spec_path)
-str(list(
-    exit_status = ex_res$status,
-    schema_version = starter_spec$schema_version,
-    pipeline = starter_spec$pipeline,
-    top_level_keys = names(starter_spec)
-))
-#> List of 4
-#>  $ exit_status   : int 0
-#>  $ schema_version: chr "1.0.0"
-#>  $ pipeline      : chr "future_epw"
-#>  $ top_level_keys: chr [1:11] "$schema" "schema_version" "pipeline" "sites" ...
+ex_res$status
+#> [1] 0
+shift_spec(cli_spec_path)
+#> ══ Workflow Spec [future_epw] ══════════════════════════════════════════════════
+#> • Schema: 1.0.0
+#> • Spec SHA-256: 275e2a16cc30
+#> • Sites: 1 (Singapore)
+#> • Sources: CMIP6 · BCC-CSM2-MR · ssp126, ssp585
+#> • Periods: 2060s (2055:2065)
+#> • Transforms: monthly/original_morphing
+#> • Reference: historical (1995:2014)
 
 # Validate schema + real Singapore IWEC baseline binding
 val_res <- epwshiftr_cli(c(
