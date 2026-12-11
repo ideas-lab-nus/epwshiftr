@@ -135,12 +135,17 @@
   partitions) shared across `shift_extract()`, `shift_epw_reanalysis()`, and
   `shift_epw_future(..., calibration = shift_era5(...))` with zero duplicate
   downloads. Supports both CDS and ERA5 ARCO sources (with the ARCO time-series
-  fast path enabled by default for `extraction_method = "nearest"`), diffuse
-  shortwave radiation and total cloud cover, cached static ERA5 `geopotential`
-  (`z / 9.80665`) elevation fallback, default `precipitation =
-  "total_water_equivalent"` (with `"missing"` available to leave EPW liquid
-  precipitation unset), fractional fixed UTC offsets, multi-site/multi-year
-  requests, and durable resumable downloads (#283, #319, #334, #335, #339).
+  fast path enabled by default for `extraction_method = "nearest"`), bounded
+  `mirai` remote retrieval concurrency (`options(epwshiftr.reanalysis_workers)`
+  defaulting to `min(epwshiftr.mirai_workers, 3L)` with single-writer store
+  commits and request deduplication), per-slice partial-failure recovery with
+  fail-fast auth/licence checks and resumable `"partial"`/`"failed"` status
+  tracking, diffuse shortwave radiation and total cloud cover, cached static
+  ERA5 `geopotential` (`z / 9.80665`) elevation fallback, default
+  `precipitation = "total_water_equivalent"` (with `"missing"` available to
+  leave EPW liquid precipitation unset), fractional fixed UTC offsets,
+  multi-site/multi-year requests, and durable resumable downloads (#283, #319,
+  #334, #335, #339, #349).
 
 * Added `epw_aggregate()` and `shift_epw_aggregate()` to synthesize 8760-hour
   EPW files from multi-year annual EPWs using ISO 15927-4 (`"tmy"`), Sandia /
