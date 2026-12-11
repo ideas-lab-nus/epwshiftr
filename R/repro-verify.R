@@ -247,8 +247,8 @@ print.shift_verify_result <- function(
                 disp <- data.frame(
                     product_id = disp_pids,
                     status = as.character(shown_dt[["status"]]),
-                    size_ok = as.logical(shown_dt[["size_ok"]]),
-                    sha_ok = as.logical(shown_dt[["sha256_ok"]]),
+                    size = as.logical(shown_dt[["size_ok"]]),
+                    sha = as.logical(shown_dt[["sha256_ok"]]),
                     readback = as.logical(shown_dt[["readback_ok"]]),
                     qa = as.character(shown_dt[["recorded_qa_status"]]),
                     stringsAsFactors = FALSE

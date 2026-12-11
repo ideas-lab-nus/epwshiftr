@@ -2982,7 +2982,7 @@ print.shift_lock <- function(
             pid_max_w <- if (!has_qa) {
                 44L
             } else if (any(nchar(status_vals) > 10L)) {
-                22L
+                24L
             } else {
                 28L
             }

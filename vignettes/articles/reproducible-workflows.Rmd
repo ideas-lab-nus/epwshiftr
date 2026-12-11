@@ -189,7 +189,7 @@ lock <- shift_lock(lock_path)
 lock
 #> ══ Workflow Lock [future_epw] ══════════════════════════════════════════════════
 #> • Schema: 1.0.0
-#> • Created: 2026-12-11T04:38:26Z
+#> • Created: 2026-12-11T05:31:41Z
 #> • Spec SHA-256: afddc2295374
 #> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
 #> ── Baselines (1) ───────────────────────────────────────────────────────────────
@@ -210,11 +210,11 @@ lock
 #> └──────────┴────────────┴──────────┴──────────────────────────────┴──────────┘
 #> ℹ 15 more rows; pass n = Inf or verbose = TRUE for all rows.
 #> ── Outputs (1) ─────────────────────────────────────────────────────────────────
-#> ┌──────────────────────────────┬────────┬────────┬──────┬──────────┐
-#> │ Product Id                   │ Size   │ Status │ Qa   │ Readback │
-#> ├──────────────────────────────┼────────┼────────┼──────┼──────────┤
-#> │ Singapore--MIRO...8587fb49d6 │ 1.9 MB │ usable │ pass │ yes      │
-#> └──────────────────────────────┴────────┴────────┴──────┴──────────┘
+#> ┌──────────────────────────────┬────────┬────────┬────┬──────────┐
+#> │ Product Id                   │ Size   │ Status │ QA │ Readback │
+#> ├──────────────────────────────┼────────┼────────┼────┼──────────┤
+#> │ Singapore--MIRO...8587fb49d6 │ 1.9 MB │ usable │  ✔ │     ✔    │
+#> └──────────────────────────────┴────────┴────────┴────┴──────────┘
 ```
 
 ## 2. Offline artifact verification (`shift_verify()`)
@@ -245,14 +245,14 @@ ver_ok <- shift_verify(lock_path)
 ver_ok
 #> ══ Lock Verification [future_epw] ══════════════════════════════════════════════
 #> • Result: 1/1 output(s) valid (ok: 1)
-#> • Lock SHA-256: f2a3d0599f8c
+#> • Lock SHA-256: 0e1fb855b8f5
 #> • Spec SHA-256: afddc2295374
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
-#> ┌──────────────────────────────┬────────┬─────────┬────────┬──────────┬──────┐
-#> │ Product Id                   │ Status │ Size Ok │ Sha Ok │ Readback │ Qa   │
-#> ├──────────────────────────────┼────────┼─────────┼────────┼──────────┼──────┤
-#> │ Singapore--MIRO...8587fb49d6 │ ok     │ yes     │ yes    │ yes      │ pass │
-#> └──────────────────────────────┴────────┴─────────┴────────┴──────────┴──────┘
+#> ┌──────────────────────────────┬────────┬──────┬─────┬──────────┬────┐
+#> │ Product Id                   │ Status │ Size │ SHA │ Readback │ QA │
+#> ├──────────────────────────────┼────────┼──────┼─────┼──────────┼────┤
+#> │ Singapore--MIRO...8587fb49d6 │ ok     │   ✔  │  ✔  │     ✔    │  ✔ │
+#> └──────────────────────────────┴────────┴──────┴─────┴──────────┴────┘
 attr(ver_ok, "all_valid")
 #> [1] TRUE
 
@@ -266,14 +266,14 @@ ver_moved <- shift_verify(lock_path, files = stats::setNames(moved_epw, pid))
 ver_moved
 #> ══ Lock Verification [future_epw] ══════════════════════════════════════════════
 #> • Result: 1/1 output(s) valid (ok: 1)
-#> • Lock SHA-256: f2a3d0599f8c
+#> • Lock SHA-256: 0e1fb855b8f5
 #> • Spec SHA-256: afddc2295374
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
-#> ┌──────────────────────────────┬────────┬─────────┬────────┬──────────┬──────┐
-#> │ Product Id                   │ Status │ Size Ok │ Sha Ok │ Readback │ Qa   │
-#> ├──────────────────────────────┼────────┼─────────┼────────┼──────────┼──────┤
-#> │ Singapore--MIRO...8587fb49d6 │ ok     │ yes     │ yes    │ yes      │ pass │
-#> └──────────────────────────────┴────────┴─────────┴────────┴──────────┴──────┘
+#> ┌──────────────────────────────┬────────┬──────┬─────┬──────────┬────┐
+#> │ Product Id                   │ Status │ Size │ SHA │ Readback │ QA │
+#> ├──────────────────────────────┼────────┼──────┼─────┼──────────┼────┤
+#> │ Singapore--MIRO...8587fb49d6 │ ok     │   ✔  │  ✔  │     ✔    │  ✔ │
+#> └──────────────────────────────┴────────┴──────┴─────┴──────────┴────┘
 
 # Same-length tampered copy -> caught as sha256_mismatch
 tampered_epw <- file.path(work_dir, "tampered-singapore-miroc6-2060s.epw")
@@ -285,15 +285,14 @@ ver_bad <- shift_verify(lock_path, files = stats::setNames(tampered_epw, pid))
 ver_bad
 #> ══ Lock Verification [future_epw] ══════════════════════════════════════════════
 #> • Result: 0/1 output(s) valid (sha256_mismatch: 1)
-#> • Lock SHA-256: f2a3d0599f8c
+#> • Lock SHA-256: 0e1fb855b8f5
 #> • Spec SHA-256: afddc2295374
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
-#> ┌──────────────────────────────┬─────────────────┬─────────┬────────┬──────────┐
-#> │ Product Id                   │ Status          │ Size Ok │ Sha Ok │ Readback │
-#> ├──────────────────────────────┼─────────────────┼─────────┼────────┼──────────┤
-#> │ Singapore--MIRO...8587fb49d6 │ sha256_mismatch │ yes     │ no     │ yes      │
-#> └──────────────────────────────┴─────────────────┴─────────┴────────┴──────────┘
-#> ℹ Hidden columns for console width: qa. Pass verbose = TRUE for all columns.
+#> ┌──────────────────────────────┬─────────────────┬──────┬─────┬──────────┬────┐
+#> │ Product Id                   │ Status          │ Size │ SHA │ Readback │ QA │
+#> ├──────────────────────────────┼─────────────────┼──────┼─────┼──────────┼────┤
+#> │ Singapore--MIRO...8587fb49d6 │ sha256_mismatch │   ✔  │  ✖  │     ✔    │  ✔ │
+#> └──────────────────────────────┴─────────────────┴──────┴─────┴──────────┴────┘
 #> ── Details ─────────────────────────────────────────────────────────────────────
 #> ✖ Singapore--MIRO...8587fb49d6: SHA-256 mismatch (expected 4dde33d8fbd4, actual
 #>   8705401943a7)
@@ -351,15 +350,15 @@ res_cmip6_strict <- shift_replay(
 res_cmip6_strict
 #> ══ Workflow Replay [future_epw · strict] ═══════════════════════════════════════
 #> • Result: 1/1 output(s) bit-exact (bit_exact: 1)
-#> • Parent lock: f2a3d0599f8c
-#> • New lock: 3790aff856b6
+#> • Parent lock: 0e1fb855b8f5
+#> • New lock: 373261425ae2
 #> • Spec SHA-256: afddc2295374
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
-#> ┌──────────────────────────────┬────────────────┬──────────┬──────┐
-#> │ Product Id                   │ Classification │ Max Diff │ Qa   │
-#> ├──────────────────────────────┼────────────────┼──────────┼──────┤
-#> │ Singapore--MIRO...8587fb49d6 │ bit_exact      │ 0        │ pass │
-#> └──────────────────────────────┴────────────────┴──────────┴──────┘
+#> ┌──────────────────────────────┬────────────────┬──────────┬────┐
+#> │ Product Id                   │ Classification │ Max Diff │ QA │
+#> ├──────────────────────────────┼────────────────┼──────────┼────┤
+#> │ Singapore--MIRO...8587fb49d6 │ bit_exact      │ 0        │  ✔ │
+#> └──────────────────────────────┴────────────────┴──────────┴────┘
 attr(res_cmip6_strict, "all_bit_exact")
 #> [1] TRUE
 ```
@@ -408,7 +407,7 @@ era5_ext_lock <- shift_lock(
 print(era5_ext_lock, n = 4L)
 #> ══ Workflow Lock [extract_era5] ════════════════════════════════════════════════
 #> • Schema: 1.0.0
-#> • Created: 2026-12-11T04:42:19Z
+#> • Created: 2026-12-11T05:34:25Z
 #> • Spec SHA-256: 37d214159833
 #> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
 #> • Reanalysis: single_levels · arco · 20 assets
@@ -431,17 +430,17 @@ ver_era5_ext <- shift_verify(
 print(ver_era5_ext, n = 4L)
 #> ══ Lock Verification [extract_era5] ════════════════════════════════════════════
 #> • Result: 30/30 output(s) valid (ok: 30)
-#> • Lock SHA-256: 78d1231b304a
+#> • Lock SHA-256: d6aa83a1a297
 #> • Spec SHA-256: 37d214159833
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
-#> ┌──────────────────────────────┬────────┬─────────┬────────┬──────────┬────┐
-#> │ Product Id                   │ Status │ Size Ok │ Sha Ok │ Readback │ Qa │
-#> ├──────────────────────────────┼────────┼─────────┼────────┼──────────┼────┤
-#> │ Singapore--tas--2020--470f82 │ ok     │ yes     │ yes    │ yes      │ -  │
-#> │ Singapore--tas--2021--c8fede │ ok     │ yes     │ yes    │ yes      │ -  │
-#> │ Singapore--tas--2023--21907d │ ok     │ yes     │ yes    │ yes      │ -  │
-#> │ Singapore--tdps...20--136222 │ ok     │ yes     │ yes    │ yes      │ -  │
-#> └──────────────────────────────┴────────┴─────────┴────────┴──────────┴────┘
+#> ┌──────────────────────────────┬────────┬──────┬─────┬──────────┬────┐
+#> │ Product Id                   │ Status │ Size │ SHA │ Readback │ QA │
+#> ├──────────────────────────────┼────────┼──────┼─────┼──────────┼────┤
+#> │ Singapore--tas--2020--470f82 │ ok     │   ✔  │  ✔  │     ✔    │  - │
+#> │ Singapore--tas--2021--c8fede │ ok     │   ✔  │  ✔  │     ✔    │  - │
+#> │ Singapore--tas--2023--21907d │ ok     │   ✔  │  ✔  │     ✔    │  - │
+#> │ Singapore--tdps...20--136222 │ ok     │   ✔  │  ✔  │     ✔    │  - │
+#> └──────────────────────────────┴────────┴──────┴─────┴──────────┴────┘
 #> ℹ 26 more rows; pass n = Inf or verbose = TRUE for all rows.
 
 # Stage 2: reanalysis_epw (reuses shared store, zero extra downloads)
@@ -462,33 +461,33 @@ era5_epw_lock <- shift_lock(
 era5_epw_lock
 #> ══ Workflow Lock [reanalysis_epw] ══════════════════════════════════════════════
 #> • Schema: 1.0.0
-#> • Created: 2026-12-11T04:42:24Z
+#> • Created: 2026-12-11T05:34:26Z
 #> • Spec SHA-256: 272b66658010
 #> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
 #> • Reanalysis: single_levels · arco · 20 assets
 #> ── Outputs (3) ─────────────────────────────────────────────────────────────────
-#> ┌─────────────────────────┬────────┬────────┬──────┬──────────┐
-#> │ Product Id              │ Size   │ Status │ Qa   │ Readback │
-#> ├─────────────────────────┼────────┼────────┼──────┼──────────┤
-#> │ Singapore--2020--ae5ba8 │ 2.3 MB │ usable │ pass │ yes      │
-#> │ Singapore--2021--918d88 │ 2.3 MB │ usable │ pass │ yes      │
-#> │ Singapore--2023--5a65d6 │ 2.3 MB │ usable │ pass │ yes      │
-#> └─────────────────────────┴────────┴────────┴──────┴──────────┘
+#> ┌─────────────────────────┬────────┬────────┬────┬──────────┐
+#> │ Product Id              │ Size   │ Status │ QA │ Readback │
+#> ├─────────────────────────┼────────┼────────┼────┼──────────┤
+#> │ Singapore--2020--ae5ba8 │ 2.3 MB │ usable │  ✔ │     ✔    │
+#> │ Singapore--2021--918d88 │ 2.3 MB │ usable │  ✔ │     ✔    │
+#> │ Singapore--2023--5a65d6 │ 2.3 MB │ usable │  ✔ │     ✔    │
+#> └─────────────────────────┴────────┴────────┴────┴──────────┘
 
 ver_era5_epw <- shift_verify(file.path(era5_epw_dir, "lock.json"))
 ver_era5_epw
 #> ══ Lock Verification [reanalysis_epw] ══════════════════════════════════════════
 #> • Result: 3/3 output(s) valid (ok: 3)
-#> • Lock SHA-256: bd3bf5782878
+#> • Lock SHA-256: 38b7ed8bbd8d
 #> • Spec SHA-256: 272b66658010
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
-#> ┌─────────────────────────┬────────┬─────────┬────────┬──────────┬──────┐
-#> │ Product Id              │ Status │ Size Ok │ Sha Ok │ Readback │ Qa   │
-#> ├─────────────────────────┼────────┼─────────┼────────┼──────────┼──────┤
-#> │ Singapore--2020--ae5ba8 │ ok     │ yes     │ yes    │ yes      │ pass │
-#> │ Singapore--2021--918d88 │ ok     │ yes     │ yes    │ yes      │ pass │
-#> │ Singapore--2023--5a65d6 │ ok     │ yes     │ yes    │ yes      │ pass │
-#> └─────────────────────────┴────────┴─────────┴────────┴──────────┴──────┘
+#> ┌─────────────────────────┬────────┬──────┬─────┬──────────┬────┐
+#> │ Product Id              │ Status │ Size │ SHA │ Readback │ QA │
+#> ├─────────────────────────┼────────┼──────┼─────┼──────────┼────┤
+#> │ Singapore--2020--ae5ba8 │ ok     │   ✔  │  ✔  │     ✔    │  ✔ │
+#> │ Singapore--2021--918d88 │ ok     │   ✔  │  ✔  │     ✔    │  ✔ │
+#> │ Singapore--2023--5a65d6 │ ok     │   ✔  │  ✔  │     ✔    │  ✔ │
+#> └─────────────────────────┴────────┴──────┴─────┴──────────┴────┘
 ```
 
 Now synthesize a real ISO 15927-4 TMY EPW from the three Singapore ERA5 annual
@@ -511,29 +510,29 @@ tmy_lock <- shift_lock(tmy_res, path = tmy_lock_path, spec = tmy_spec)
 tmy_lock
 #> ══ Workflow Lock [aggregate_epw] ═══════════════════════════════════════════════
 #> • Schema: 1.0.0
-#> • Created: 2026-12-11T04:42:25Z
+#> • Created: 2026-12-11T05:34:26Z
 #> • Spec SHA-256: 3a35ed5f235d
 #> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
 #> • Input EPWs: 3 files (2020, 2021, 2023)
 #> ── Outputs (1) ─────────────────────────────────────────────────────────────────
-#> ┌────────────────────────┬────────┬──────────────────────┬──────┬──────────┐
-#> │ Product Id             │ Size   │ Status               │ Qa   │ Readback │
-#> ├────────────────────────┼────────┼──────────────────────┼──────┼──────────┤
-#> │ Singapore-...7d5763bcc │ 2.3 MB │ usable_with_warnings │ pass │ yes      │
-#> └────────────────────────┴────────┴──────────────────────┴──────┴──────────┘
+#> ┌──────────────────────────┬────────┬──────────────────────┬────┬──────────┐
+#> │ Product Id               │ Size   │ Status               │ QA │ Readback │
+#> ├──────────────────────────┼────────┼──────────────────────┼────┼──────────┤
+#> │ Singapore--...87d5763bcc │ 2.3 MB │ usable_with_warnings │  ✔ │     ✔    │
+#> └──────────────────────────┴────────┴──────────────────────┴────┴──────────┘
 
 ver_tmy <- shift_verify(tmy_lock_path)
 ver_tmy
 #> ══ Lock Verification [aggregate_epw] ═══════════════════════════════════════════
 #> • Result: 1/1 output(s) valid (ok: 1)
-#> • Lock SHA-256: 50f76cd52149
+#> • Lock SHA-256: ee15a553c101
 #> • Spec SHA-256: 3a35ed5f235d
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
-#> ┌──────────────────────────────┬────────┬─────────┬────────┬──────────┬──────┐
-#> │ Product Id                   │ Status │ Size Ok │ Sha Ok │ Readback │ Qa   │
-#> ├──────────────────────────────┼────────┼─────────┼────────┼──────────┼──────┤
-#> │ Singapore--tmy--b387d5763bcc │ ok     │ yes     │ yes    │ yes      │ pass │
-#> └──────────────────────────────┴────────┴─────────┴────────┴──────────┴──────┘
+#> ┌──────────────────────────────┬────────┬──────┬─────┬──────────┬────┐
+#> │ Product Id                   │ Status │ Size │ SHA │ Readback │ QA │
+#> ├──────────────────────────────┼────────┼──────┼─────┼──────────┼────┤
+#> │ Singapore--tmy--b387d5763bcc │ ok     │   ✔  │  ✔  │     ✔    │  ✔ │
+#> └──────────────────────────────┴────────┴──────┴─────┴──────────┴────┘
 
 res_tmy_strict <- shift_replay(
     spec = tmy_spec_path,
@@ -546,15 +545,15 @@ res_tmy_strict <- shift_replay(
 res_tmy_strict
 #> ══ Workflow Replay [aggregate_epw · strict] ════════════════════════════════════
 #> • Result: 1/1 output(s) bit-exact (bit_exact: 1)
-#> • Parent lock: 50f76cd52149
-#> • New lock: 6bb0bcc43e4f
+#> • Parent lock: ee15a553c101
+#> • New lock: 8337aa94ba10
 #> • Spec SHA-256: 3a35ed5f235d
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
-#> ┌──────────────────────────────┬────────────────┬──────────┬──────┐
-#> │ Product Id                   │ Classification │ Max Diff │ Qa   │
-#> ├──────────────────────────────┼────────────────┼──────────┼──────┤
-#> │ Singapore--tmy--3c2d682b7811 │ bit_exact      │ 0        │ pass │
-#> └──────────────────────────────┴────────────────┴──────────┴──────┘
+#> ┌──────────────────────────────┬────────────────┬──────────┬────┐
+#> │ Product Id                   │ Classification │ Max Diff │ QA │
+#> ├──────────────────────────────┼────────────────┼──────────┼────┤
+#> │ Singapore--tmy--3c2d682b7811 │ bit_exact      │ 0        │  ✔ │
+#> └──────────────────────────────┴────────────────┴──────────┴────┘
 ```
 
 Comparing the local `era5-store/` cache against the portable delivery
@@ -696,16 +695,16 @@ res_cmip6_upg <- shift_replay(
 res_cmip6_upg
 #> ══ Workflow Replay [future_epw · upgrade] ══════════════════════════════════════
 #> • Result: 0/1 output(s) equivalent (materially_drifted: 1)
-#> • Parent lock: f2a3d0599f8c
-#> • New lock: 19c56750677c
+#> • Parent lock: 0e1fb855b8f5
+#> • New lock: a4a6e37b2699
 #> • Spec SHA-256: afddc2295374
 #> • Lock file: lock.json
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
-#> ┌──────────────────────────────┬────────────────────┬──────────┬──────┐
-#> │ Product Id                   │ Classification     │ Max Diff │ Qa   │
-#> ├──────────────────────────────┼────────────────────┼──────────┼──────┤
-#> │ Singapore--MIRO...1e08e04b54 │ materially_drifted │ Inf      │ pass │
-#> └──────────────────────────────┴────────────────────┴──────────┴──────┘
+#> ┌──────────────────────────────┬────────────────────┬──────────┬────┐
+#> │ Product Id                   │ Classification     │ Max Diff │ QA │
+#> ├──────────────────────────────┼────────────────────┼──────────┼────┤
+#> │ Singapore--MIRO...1e08e04b54 │ materially_drifted │ Inf      │  ✔ │
+#> └──────────────────────────────┴────────────────────┴──────────┴────┘
 #> ── Details ─────────────────────────────────────────────────────────────────────
 #> • Singapore--MIRO...1e08e04b54: max_diff = Inf (global_horizontal_illuminance)
 #>   | causes: baseline_epw
@@ -714,9 +713,9 @@ cmip6_new_lock <- attr(res_cmip6_upg, "new_lock")
 print(cmip6_new_lock, n = 3L)
 #> ══ Workflow Lock [future_epw] ══════════════════════════════════════════════════
 #> • Schema: 1.0.0
-#> • Created: 2026-12-11T04:44:17Z
+#> • Created: 2026-12-11T05:35:54Z
 #> • Spec SHA-256: afddc2295374
-#> • Parent lock: f2a3d0599f8c
+#> • Parent lock: 0e1fb855b8f5
 #> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
 #> ── Baselines (1) ───────────────────────────────────────────────────────────────
 #> ┌───────────┬───────────────────┬────────┬──────────────┐
@@ -734,11 +733,11 @@ print(cmip6_new_lock, n = 3L)
 #> └──────────┴────────────┴──────────┴──────────────────────────────┴──────────┘
 #> ℹ 17 more rows; pass n = Inf or verbose = TRUE for all rows.
 #> ── Outputs (1) ─────────────────────────────────────────────────────────────────
-#> ┌──────────────────────────────┬────────┬────────┬──────┬──────────┐
-#> │ Product Id                   │ Size   │ Status │ Qa   │ Readback │
-#> ├──────────────────────────────┼────────┼────────┼──────┼──────────┤
-#> │ Singapore--MIRO...1e08e04b54 │ 2.3 MB │ usable │ pass │ yes      │
-#> └──────────────────────────────┴────────┴────────┴──────┴──────────┘
+#> ┌──────────────────────────────┬────────┬────────┬────┬──────────┐
+#> │ Product Id                   │ Size   │ Status │ QA │ Readback │
+#> ├──────────────────────────────┼────────┼────────┼────┼──────────┤
+#> │ Singapore--MIRO...1e08e04b54 │ 2.3 MB │ usable │  ✔ │     ✔    │
+#> └──────────────────────────────┴────────┴────────┴────┴──────────┘
 
 identical(
     cmip6_new_lock$parent_lock_sha256,
@@ -781,16 +780,16 @@ res_tmy_upg <- shift_replay(
 res_tmy_upg
 #> ══ Workflow Replay [aggregate_epw · upgrade] ═══════════════════════════════════
 #> • Result: 0/1 output(s) equivalent (materially_drifted: 1)
-#> • Parent lock: 50f76cd52149
-#> • New lock: 9326523f8770
+#> • Parent lock: ee15a553c101
+#> • New lock: e51799123a62
 #> • Spec SHA-256: a723d83c39c5
 #> • Lock file: lock.json
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
-#> ┌──────────────────────────────┬────────────────────┬──────────┬──────┐
-#> │ Product Id                   │ Classification     │ Max Diff │ Qa   │
-#> ├──────────────────────────────┼────────────────────┼──────────┼──────┤
-#> │ Singapore--tmy--e2f20be5bf15 │ materially_drifted │ 145.139  │ pass │
-#> └──────────────────────────────┴────────────────────┴──────────┴──────┘
+#> ┌──────────────────────────────┬────────────────────┬──────────┬────┐
+#> │ Product Id                   │ Classification     │ Max Diff │ QA │
+#> ├──────────────────────────────┼────────────────────┼──────────┼────┤
+#> │ Singapore--tmy--e2f20be5bf15 │ materially_drifted │ 145.139  │  ✔ │
+#> └──────────────────────────────┴────────────────────┴──────────┴────┘
 #> ── Details ─────────────────────────────────────────────────────────────────────
 #> • Singapore--tmy--e2f20be5bf15: max_diff = 145.139 (atmospheric_pressure) |
 #>   causes: package_or_recipe, spec_modified
@@ -813,16 +812,16 @@ res_tmy_tol <- shift_replay(
 res_tmy_tol
 #> ══ Workflow Replay [aggregate_epw · upgrade] ═══════════════════════════════════
 #> • Result: 1/1 output(s) equivalent (numerically_equivalent: 1)
-#> • Parent lock: 50f76cd52149
-#> • New lock: 4445ea4143f9
+#> • Parent lock: ee15a553c101
+#> • New lock: e51799123a62
 #> • Spec SHA-256: a723d83c39c5
 #> • Lock file: lock.json
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
-#> ┌──────────────────────────────┬────────────────────────┬──────────┬──────┐
-#> │ Product Id                   │ Classification         │ Max Diff │ Qa   │
-#> ├──────────────────────────────┼────────────────────────┼──────────┼──────┤
-#> │ Singapore--tmy--e2f20be5bf15 │ numerically_equivalent │ 145.139  │ pass │
-#> └──────────────────────────────┴────────────────────────┴──────────┴──────┘
+#> ┌──────────────────────────────┬────────────────────────┬──────────┬────┐
+#> │ Product Id                   │ Classification         │ Max Diff │ QA │
+#> ├──────────────────────────────┼────────────────────────┼──────────┼────┤
+#> │ Singapore--tmy--e2f20be5bf15 │ numerically_equivalent │ 145.139  │  ✔ │
+#> └──────────────────────────────┴────────────────────────┴──────────┴────┘
 #> ── Details ─────────────────────────────────────────────────────────────────────
 #> • Singapore--tmy--e2f20be5bf15: max_diff = 145.139 (atmospheric_pressure) |
 #>   causes: package_or_recipe, spec_modified
@@ -866,7 +865,7 @@ cmip6_ext_lock <- shift_lock(
 cmip6_ext_lock
 #> ══ Workflow Lock [extract_cmip6] ═══════════════════════════════════════════════
 #> • Schema: 1.0.0
-#> • Created: 2026-12-11T04:45:28Z
+#> • Created: 2026-12-11T05:36:58Z
 #> • Spec SHA-256: 2db62d9f2adc
 #> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
 #> ── CMIP6 Files (2) ─────────────────────────────────────────────────────────────
@@ -891,15 +890,15 @@ ver_cmip6_ext <- shift_verify(
 ver_cmip6_ext
 #> ══ Lock Verification [extract_cmip6] ═══════════════════════════════════════════
 #> • Result: 2/2 output(s) valid (ok: 2)
-#> • Lock SHA-256: a0dd39b12837
+#> • Lock SHA-256: b7ceee7796a2
 #> • Spec SHA-256: 2db62d9f2adc
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
-#> ┌────────────────────────┬────────┬─────────┬────────┬──────────┬────┐
-#> │ Product Id             │ Status │ Size Ok │ Sha Ok │ Readback │ Qa │
-#> ├────────────────────────┼────────┼─────────┼────────┼──────────┼────┤
-#> │ Singapore--tas--fa49a4 │ ok     │ yes     │ yes    │ yes      │ -  │
-#> │ Singapore--psl--a26562 │ ok     │ yes     │ yes    │ yes      │ -  │
-#> └────────────────────────┴────────┴─────────┴────────┴──────────┴────┘
+#> ┌────────────────────────┬────────┬──────┬─────┬──────────┬────┐
+#> │ Product Id             │ Status │ Size │ SHA │ Readback │ QA │
+#> ├────────────────────────┼────────┼──────┼─────┼──────────┼────┤
+#> │ Singapore--tas--fa49a4 │ ok     │   ✔  │  ✔  │     ✔    │  - │
+#> │ Singapore--psl--a26562 │ ok     │   ✔  │  ✔  │     ✔    │  - │
+#> └────────────────────────┴────────┴──────┴─────┴──────────┴────┘
 ```
 
 ## 7. Run the same lifecycle from the CLI

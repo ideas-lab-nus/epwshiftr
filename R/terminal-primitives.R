@@ -1120,17 +1120,23 @@ TERM_TABLE_BORDERS <- list(
     )
 )
 
+# Determine whether UTF-8 glyphs should be used for box borders and table icons.
+# term__is_utf8 {{{
+term__is_utf8 <- function(terminal = NULL) {
+    if (!is.null(terminal) && is.function(terminal$is_utf8)) {
+        isTRUE(terminal$is_utf8())
+    } else {
+        isTRUE(cli::is_utf8_output())
+    }
+}
+# }}}
+
 # Select box border glyphs, falling back from Unicode single-line to ASCII when
 # UTF-8 output is unavailable.
 # term__table_border {{{
 term__table_border <- function(border = "single", terminal = NULL) {
     border <- match.arg(border, names(TERM_TABLE_BORDERS))
-    utf8 <- if (!is.null(terminal) && is.function(terminal$is_utf8)) {
-        isTRUE(terminal$is_utf8())
-    } else {
-        isTRUE(cli::is_utf8_output())
-    }
-    if (identical(border, "single") && !utf8) {
+    if (identical(border, "single") && !term__is_utf8(terminal)) {
         border <- "ascii"
     }
     TERM_TABLE_BORDERS[[border]]
@@ -1153,17 +1159,24 @@ term__column_max_width <- function(name) {
 }
 # }}}
 
-# Infer left/right alignments from column types and numeric naming conventions.
+# Infer left/center/right alignments from column types and naming conventions.
 # term__table_alignments {{{
-term__table_alignments <- function(x) {
+term__table_alignments <- function(x, terminal = NULL) {
     num_pat <- paste0(
         "bytes|size|count|attempt|priority|latency|rate|total|done|",
         "missing|queued|error|cancelled|skipped"
     )
+    utf8 <- term__is_utf8(terminal)
     vapply(
         names(x),
         function(nm) {
             if (
+                utf8 &&
+                    (is.logical(x[[nm]]) ||
+                        grepl("^qa$", nm, ignore.case = TRUE))
+            ) {
+                "center"
+            } else if (
                 is.numeric(x[[nm]]) ||
                     (!is.logical(x[[nm]]) &&
                         grepl(num_pat, nm, ignore.case = TRUE))
@@ -1326,25 +1339,31 @@ term__format_cell <- function(x) {
 }
 # }}}
 
-# Colorize formatted boolean cells, inverting polarity for risk/warning columns.
+# Colorize formatted boolean cells, rendering compact UTF-8 check/cross glyphs
+# when supported and falling back to ASCII yes/no otherwise. Polarity is
+# inverted for risk/warning columns.
 # term__color_boolean {{{
-term__color_boolean <- function(x, name) {
+term__color_boolean <- function(x, name, terminal = NULL) {
     bad <- grepl(
         "incomplete|retryable|would_block|dry_run",
         name,
         ignore.case = TRUE
     )
+    utf8 <- term__is_utf8(terminal)
     vapply(
         tolower(as.character(x)),
         function(item) {
-            tok <- if (item %in% c("yes", "true", "1")) {
-                if (bad) "partial" else "completed"
+            if (item %in% c("yes", "true", "1")) {
+                tok <- if (bad) "partial" else "completed"
+                lbl <- if (utf8) "\u2714" else item
             } else if (item %in% c("no", "false", "0")) {
-                if (bad) "completed" else "failed"
+                tok <- if (bad) "completed" else "failed"
+                lbl <- if (utf8) "\u2716" else item
             } else {
-                "muted"
+                tok <- "muted"
+                lbl <- item
             }
-            term__colorize(tok, item)
+            term__colorize(tok, lbl)
         },
         character(1L),
         USE.NAMES = FALSE
@@ -1352,13 +1371,43 @@ term__color_boolean <- function(x, name) {
 }
 # }}}
 
-# Format a named column's values with semantic status, boolean, byte, and time
-# styling.
+# Format QA status cells (`pass`, `warn`, `fail`, `-`) using compact UTF-8
+# glyphs when supported and colored text fallback otherwise.
+# term__format_qa {{{
+term__format_qa <- function(x, terminal = NULL) {
+    utf8 <- term__is_utf8(terminal)
+    vapply(
+        term__format_cell(x),
+        function(v) {
+            key <- tolower(v)
+            if (identical(key, "pass")) {
+                term__colorize("completed", if (utf8) "\u2714" else v)
+            } else if (key %in% c("warn", "warning")) {
+                term__colorize("partial", if (utf8) "!" else v)
+            } else if (key %in% c("fail", "failed")) {
+                term__colorize("failed", if (utf8) "\u2716" else v)
+            } else if (identical(key, "-")) {
+                term__colorize("muted", "-")
+            } else {
+                term__colorize(term__status_token(v), v)
+            }
+        },
+        character(1L),
+        USE.NAMES = FALSE
+    )
+}
+# }}}
+
+# Format a named column's values with semantic status, boolean, QA, byte, and
+# time styling.
 # term__format_named_cell {{{
-term__format_named_cell <- function(x, name) {
+term__format_named_cell <- function(x, name, terminal = NULL) {
+    if (grepl("^qa$", name, ignore.case = TRUE)) {
+        return(term__format_qa(x, terminal = terminal))
+    }
     if (
         grepl(
-            "(^status$|change_type|check_status|event$|classification|^qa$)",
+            "(^status$|change_type|check_status|event$|classification)",
             name,
             ignore.case = TRUE
         )
@@ -1378,7 +1427,11 @@ term__format_named_cell <- function(x, name) {
                 ignore.case = TRUE
             )
     ) {
-        return(term__color_boolean(term__format_cell(x), name))
+        return(term__color_boolean(
+            term__format_cell(x),
+            name,
+            terminal = terminal
+        ))
     }
     if (grepl("bytes|size", name, ignore.case = TRUE)) {
         return(term__format_bytes(x, binary = FALSE, na = "-"))
@@ -1396,6 +1449,7 @@ term__format_named_cell <- function(x, name) {
 # Convert snake_case or kebab-case column names into Title Case headings.
 # term__title {{{
 term__title <- function(x) {
+    acronyms <- c(qa = "QA", sha = "SHA")
     x <- gsub("[_-]", " ", as.character(x))
     vapply(
         strsplit(x, " ", fixed = TRUE),
@@ -1404,10 +1458,13 @@ term__title <- function(x) {
             if (!length(parts)) {
                 return("")
             }
-            paste(
-                paste0(toupper(substring(parts, 1L, 1L)), substring(parts, 2L)),
-                collapse = " "
+            low <- tolower(parts)
+            formatted <- data.table::fifelse(
+                low %in% names(acronyms),
+                unname(acronyms[low]),
+                paste0(toupper(substring(parts, 1L, 1L)), substring(parts, 2L))
             )
+            paste(formatted, collapse = " ")
         },
         character(1L)
     )
@@ -1494,7 +1551,11 @@ term__render_table <- function(
         stats::setNames(
             lapply(names(shown), function(name) {
                 term__truncate(
-                    term__format_named_cell(shown[[name]], name),
+                    term__format_named_cell(
+                        shown[[name]],
+                        name,
+                        terminal = terminal
+                    ),
                     term__column_max_width(name)
                 )
             }),
@@ -1542,7 +1603,7 @@ term__render_table <- function(
         types = types,
         widths = widths,
         chars = chars,
-        align = term__table_alignments(shown),
+        align = term__table_alignments(shown, terminal = terminal),
         row_style = term__table_row_styles(shown)
     )
     cli::cli_verbatim(lines)
