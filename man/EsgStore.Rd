@@ -1433,8 +1433,9 @@ not certify provider availability or scientific acceptance.
   Execute pending or failed regional extraction plans.
 
 Independent remote reads run concurrently, with at most
-\code{getOption("epwshiftr.mirai_workers", 4L)} source tasks per call.
-Set \code{options(epwshiftr.mirai_workers = 1L)} for serial reads. The same
+\code{getOption("epwshiftr.workers", 4L)} source tasks per call (or
+\code{getOption("epwshiftr.workers.cmip6")} when set).
+Set \code{options(epwshiftr.workers = 1L)} for serial reads. The same
 limit applies to shared batch acquisition; separate R sessions have
 separate limits. The calling process owns manifest and Parquet writes.
 With shared caching enabled, pending plans for one physical file

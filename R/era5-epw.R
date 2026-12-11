@@ -630,7 +630,9 @@ era_epw__download <- function(
         )
     } else if (is.data.frame(acquired$failures) && nrow(acquired$failures)) {
         site_fail <- acquired$failures[
-            acquired$failures$site_id == site@id
+            acquired$failures$site_id == site@id,
+            ,
+            drop = FALSE
         ]
         if (nrow(site_fail)) {
             details <- paste(

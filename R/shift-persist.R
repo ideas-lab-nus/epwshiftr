@@ -653,6 +653,20 @@ shift_persist__stage_ref <- function(x) {
         )
         if (S7::S7_inherits(x@meta$source, ShiftReanalysisSpec)) {
             climate_meta$source <- reanalysis__spec_value(x@meta$source)
+            if (!is.null(x@meta$complete)) {
+                climate_meta$complete <- isTRUE(x@meta$complete)
+            }
+            if (!is.null(x@meta$acquired_series)) {
+                climate_meta$acquired_series <- as.integer(
+                    x@meta$acquired_series
+                )
+            }
+            if (!is.null(x@meta$reused_series)) {
+                climate_meta$reused_series <- as.integer(x@meta$reused_series)
+            }
+            if (!is.null(x@meta$failed_series)) {
+                climate_meta$failed_series <- as.integer(x@meta$failed_series)
+            }
         }
         if (identical(x@meta$storage, "subset_blocks")) {
             climate_meta$storage <- "subset_blocks"
@@ -818,11 +832,8 @@ shift_persist__stage_from_ref <- function(ref) {
         climate = {
             upstream <- shift_persist__stage_from_ref(meta$upstream)
             # Coverage is a computed store view rather than a persisted table.
-            # Subset-block stages have empty plan_id until materialized for morphing.
-            coverage <- if (
-                identical(meta$storage, "subset_blocks") &&
-                    !length(env$ids$plan_id)
-            ) {
+            # Subset-block and failed/partial reanalysis stages can have empty plan_id.
+            coverage <- if (!length(env$ids$plan_id)) {
                 data.table::data.table()
             } else {
                 shift_inspect__with_store(
@@ -874,6 +885,20 @@ shift_persist__stage_from_ref <- function(ref) {
                     NULL
                 }
                 stage_meta$source <- source_val
+                if (!is.null(meta$complete)) {
+                    stage_meta$complete <- isTRUE(meta$complete)
+                }
+                if (!is.null(meta$acquired_series)) {
+                    stage_meta$acquired_series <- as.integer(
+                        meta$acquired_series
+                    )
+                }
+                if (!is.null(meta$reused_series)) {
+                    stage_meta$reused_series <- as.integer(meta$reused_series)
+                }
+                if (!is.null(meta$failed_series)) {
+                    stage_meta$failed_series <- as.integer(meta$failed_series)
+                }
             }
             build(ShiftClimate, stage_meta)
         },

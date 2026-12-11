@@ -418,20 +418,13 @@ source__apply <- function(
     reporter = NULL,
     on_error = NULL,
     workers = NULL,
-    prefix = "epwshiftr-source",
-    allow_in_process_reporter = FALSE
+    prefix = "epwshiftr-source"
 ) {
     checkmate::assert_function(on_error, null.ok = TRUE)
     checkmate::assert_function(read)
     checkmate::assert_function(collect)
     checkmate::assert_string(prefix, min.chars = 1L)
-    checkmate::assert_flag(allow_in_process_reporter)
-    workers <- if (is.null(workers)) {
-        shift_execution__options()$epwshiftr.mirai_workers
-    } else {
-        workers
-    }
-    checkmate::assert_count(workers, positive = TRUE)
+    workers <- shift_execution__cmip6_workers(workers)
     workers <- min(as.integer(workers), length(jobs))
     if (!length(jobs)) {
         return(invisible(NULL))
@@ -447,16 +440,9 @@ source__apply <- function(
         }
     }
     # A visible workflow still needs one asynchronous reader so its caller can
-    # refresh progress and cancel while the native request is waiting, unless
-    # the caller explicitly permits synchronous in-process execution.
-    if (
-        workers == 1L &&
-            (is.null(reporter) || isTRUE(allow_in_process_reporter))
-    ) {
+    # refresh progress and cancel while the native request is waiting.
+    if (workers == 1L && is.null(reporter)) {
         for (job in jobs) {
-            if (!is.null(reporter)) {
-                reporter$check_cancel()
-            }
             dispatch(job, tryCatch(read(job), error = base::identity))
         }
         return(invisible(NULL))

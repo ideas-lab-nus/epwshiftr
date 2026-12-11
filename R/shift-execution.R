@@ -11,8 +11,9 @@ shift_execution__options <- function() {
         epwshiftr.dir_store = tools::R_user_dir("epwshiftr", "data"),
         epwshiftr.dir_cache = tools::R_user_dir("epwshiftr", "cache"),
         epwshiftr.ui_height = NULL,
-        epwshiftr.mirai_workers = 4L,
-        epwshiftr.reanalysis_workers = NULL,
+        epwshiftr.workers = 4L,
+        epwshiftr.workers.cmip6 = NULL,
+        epwshiftr.workers.reanalysis = NULL,
         epwshiftr.cache_max_size = 1024^3,
         epwshiftr.cache_max_age = 30 * 60,
         epwshiftr.cache_max_n = Inf,
@@ -23,14 +24,21 @@ shift_execution__options <- function() {
     # the persisted configuration, including when a default is NULL.
     defaults[] <- lapply(names(defaults), function(name) {
         val <- getOption(name, defaults[[name]])
+        # jsonlite serializes NULL option values as `{}` in detached job specs,
+        # which deserialize back as empty list(); restore NULL for nullable options.
         if (is.null(defaults[[name]]) && is.list(val) && !length(val)) {
             return(NULL)
         }
         val
     })
-    checkmate::assert_count(defaults$epwshiftr.mirai_workers, positive = TRUE)
+    checkmate::assert_count(defaults$epwshiftr.workers, positive = TRUE)
     checkmate::assert_count(
-        defaults$epwshiftr.reanalysis_workers,
+        defaults$epwshiftr.workers.cmip6,
+        positive = TRUE,
+        null.ok = TRUE
+    )
+    checkmate::assert_count(
+        defaults$epwshiftr.workers.reanalysis,
         positive = TRUE,
         null.ok = TRUE
     )
@@ -45,10 +53,27 @@ shift_execution__options <- function() {
 }
 # }}}
 
+# Resolve bounded concurrency for CMIP6/ESGF remote reads. Defaults to the
+# global `epwshiftr.workers` ceiling unless `epwshiftr.workers.cmip6` or an
+# explicit `workers` argument overrides it.
+# shift_execution__cmip6_workers {{{
+shift_execution__cmip6_workers <- function(workers = NULL) {
+    if (!is.null(workers)) {
+        checkmate::assert_count(workers, positive = TRUE)
+        return(as.integer(workers))
+    }
+    opts <- shift_execution__options()
+    if (!is.null(opts$epwshiftr.workers.cmip6)) {
+        return(as.integer(opts$epwshiftr.workers.cmip6))
+    }
+    as.integer(opts$epwshiftr.workers)
+}
+# }}}
+
 # Resolve bounded concurrency for ERA5/reanalysis remote retrieval. Defaults
-# conservatively to min(epwshiftr.mirai_workers, 3L) so single-account CDS
-# queues are not saturated while explicit serial mode (`mirai_workers = 1L`)
-# or explicit `epwshiftr.reanalysis_workers` overrides are respected verbatim.
+# conservatively to min(epwshiftr.workers, 3L) so single-account CDS queues
+# are not saturated while explicit serial mode (`epwshiftr.workers = 1L`) or
+# explicit `epwshiftr.workers.reanalysis` overrides are respected verbatim.
 # shift_execution__reanalysis_workers {{{
 shift_execution__reanalysis_workers <- function(workers = NULL) {
     if (!is.null(workers)) {
@@ -56,10 +81,10 @@ shift_execution__reanalysis_workers <- function(workers = NULL) {
         return(as.integer(workers))
     }
     opts <- shift_execution__options()
-    if (!is.null(opts$epwshiftr.reanalysis_workers)) {
-        return(as.integer(opts$epwshiftr.reanalysis_workers))
+    if (!is.null(opts$epwshiftr.workers.reanalysis)) {
+        return(as.integer(opts$epwshiftr.workers.reanalysis))
     }
-    min(as.integer(opts$epwshiftr.mirai_workers), 3L)
+    min(as.integer(opts$epwshiftr.workers), 3L)
 }
 # }}}
 

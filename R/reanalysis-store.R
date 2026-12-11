@@ -1289,11 +1289,14 @@ reanalysis_store__lookup_cached_assets <- function(store, asset_ids) {
             ))
         }
     )
-    if (!nrow(existing)) {
+    n_ex <- nrow(existing)
+    if (!n_ex) {
         return(list())
     }
-    out <- list()
-    for (i in seq_len(nrow(existing))) {
+    out <- vector("list", n_ex)
+    out_names <- character(n_ex)
+    n_ok <- 0L
+    for (i in seq_len(n_ex)) {
         row <- existing[i]
         cached_path <- store_abs_path(row$path[[1L]], root = root)
         if (
@@ -1301,7 +1304,9 @@ reanalysis_store__lookup_cached_assets <- function(store, asset_ids) {
                 !is.na(row$sha256[[1L]]) &&
                 identical(checksum_file(cached_path), row$sha256[[1L]])
         ) {
-            out[[row$asset_id[[1L]]]] <- list(
+            n_ok <- n_ok + 1L
+            out_names[[n_ok]] <- row$asset_id[[1L]]
+            out[[n_ok]] <- list(
                 path = normalizePath(
                     cached_path,
                     winslash = "/",
@@ -1314,7 +1319,166 @@ reanalysis_store__lookup_cached_assets <- function(store, asset_ids) {
             )
         }
     }
-    out
+    if (!n_ok) {
+        return(list())
+    }
+    stats::setNames(out[seq_len(n_ok)], out_names[seq_len(n_ok)])
+}
+# }}}
+
+# Read/write a file-local CDS submission state sidecar (<raw_abs>.state.json)
+# so ambiguous mid-POST drops are never blindly resubmitted on resume and live
+# remote CDS jobs can be resumed after transient poll/download interruptions.
+# reanalysis_store__asset_state_read {{{
+reanalysis_store__asset_state_read <- function(state_path) {
+    if (!file.exists(state_path)) {
+        return(NULL)
+    }
+    tryCatch(
+        jsonlite::read_json(state_path, simplifyVector = TRUE),
+        error = function(e) NULL
+    )
+}
+# }}}
+
+# reanalysis_store__asset_state_write {{{
+reanalysis_store__asset_state_write <- function(state_path, state) {
+    dir.create(dirname(state_path), recursive = TRUE, showWarnings = FALSE)
+    tmp <- paste0(state_path, ".tmp-", Sys.getpid())
+    jsonlite::write_json(
+        state,
+        tmp,
+        auto_unbox = TRUE,
+        null = "null",
+        pretty = FALSE
+    )
+    if (!file.rename(tmp, state_path)) {
+        unlink(tmp)
+    }
+    invisible(state_path)
+}
+# }}}
+
+# Construct one serializable ERA5 fetch job payload shared across ARCO and
+# gridded CDS requests. Carries only plain values + S7 site (never DuckDB).
+# reanalysis_store__make_fetch_job {{{
+reanalysis_store__make_fetch_job <- function(
+    asset_id,
+    store_path,
+    dataset_id,
+    request,
+    product,
+    access,
+    variable_id,
+    site,
+    site_key,
+    year_start,
+    year_end,
+    source,
+    overwrite,
+    extraction_method,
+    ref_field,
+    first_ref
+) {
+    job <- list(
+        asset_id = asset_id,
+        store_path = store_path,
+        dataset_id = dataset_id,
+        request = request,
+        product = product,
+        access = access,
+        variable_id = variable_id,
+        site = site,
+        site_key = site_key,
+        year_start = as.integer(year_start),
+        year_end = as.integer(year_end),
+        source = source,
+        overwrite = isTRUE(overwrite),
+        extraction_method = extraction_method,
+        cached_asset = NULL
+    )
+    job[[ref_field]] <- list(first_ref)
+    job
+}
+# }}}
+
+# Attach pre-verified cached raw assets from reanalysis_assets once in the
+# owning process before launching workers.
+# reanalysis_store__attach_cached_assets {{{
+reanalysis_store__attach_cached_assets <- function(jobs, store, overwrite) {
+    if (isTRUE(overwrite) || !length(jobs)) {
+        return(jobs)
+    }
+    cached_map <- reanalysis_store__lookup_cached_assets(
+        store,
+        vapply(jobs, `[[`, character(1L), "asset_id")
+    )
+    if (!length(cached_map)) {
+        return(jobs)
+    }
+    for (j_idx in seq_along(jobs)) {
+        aid <- jobs[[j_idx]]$asset_id
+        if (!is.null(cached_map[[aid]])) {
+            jobs[[j_idx]]$cached_asset <- cached_map[[aid]]
+        }
+    }
+    jobs
+}
+# }}}
+
+# Return TRUE when a slice error must abort the acquisition immediately rather
+# than recording a partial failure and continuing sibling slices.
+# reanalysis_store__should_abort {{{
+reanalysis_store__should_abort <- function(err, allow_partial) {
+    !isTRUE(allow_partial) || reanalysis_store__is_global_blocker(err)
+}
+# }}}
+
+# Dispatch planned ERA5 fetch jobs. Single-worker or single-job runs execute
+# synchronously in-process with the live reporter forwarded to cds__wait() so
+# progress heartbeats, cancellation, and in-process test mocks all work; multi-
+# worker runs delegate to source__apply() with main-process single-writer collect.
+# reanalysis_store__run_fetch_jobs {{{
+reanalysis_store__run_fetch_jobs <- function(
+    jobs,
+    collect,
+    on_error = NULL,
+    workers = 1L,
+    reporter = NULL
+) {
+    if (!length(jobs)) {
+        return(invisible(NULL))
+    }
+    effective_workers <- min(as.integer(workers), length(jobs))
+    if (effective_workers == 1L) {
+        for (job in jobs) {
+            if (!is.null(reporter)) {
+                reporter$check_cancel("reanalysis")
+            }
+            value <- tryCatch(
+                reanalysis_store__worker_fetch(job, reporter = reporter),
+                error = base::identity
+            )
+            if (inherits(value, "error")) {
+                if (is.null(on_error)) {
+                    stop(value)
+                }
+                on_error(job, value)
+            } else {
+                collect(job, value)
+            }
+        }
+        return(invisible(NULL))
+    }
+    source__apply(
+        jobs = jobs,
+        read = reanalysis_store__worker_fetch,
+        collect = collect,
+        reporter = reporter,
+        on_error = on_error,
+        workers = effective_workers,
+        prefix = "epwshiftr-reanalysis"
+    )
 }
 # }}}
 
@@ -1348,9 +1512,9 @@ reanalysis_store__record_asset <- function(store, asset_row) {
 # }}}
 
 # Execute one self-contained ERA5 raw fetch + NetCDF read inside a mirai worker
-# (or synchronously when workers == 1L). Workers never open reanalysis.duckdb.
+# (or synchronously in-process with the live reporter). Workers never open DuckDB.
 # reanalysis_store__worker_fetch {{{
-reanalysis_store__worker_fetch <- function(job) {
+reanalysis_store__worker_fetch <- function(job, reporter = NULL) {
     fetched <- reanalysis_store__fetch_raw_asset(
         store = job$store_path,
         dataset_id = job$dataset_id,
@@ -1363,7 +1527,7 @@ reanalysis_store__worker_fetch <- function(job) {
         year_end = job$year_end,
         source = job$source,
         overwrite = job$overwrite,
-        reporter = NULL,
+        reporter = reporter,
         check_db = FALSE,
         cached_asset = job$cached_asset
     )
@@ -1469,19 +1633,84 @@ reanalysis_store__fetch_raw_asset <- function(
     } else {
         5
     }
+    state_path <- paste0(raw_abs, ".state.json")
+    asset_state <- reanalysis_store__asset_state_read(state_path)
+    if (
+        isTRUE(overwrite) &&
+            is.list(asset_state) &&
+            identical(asset_state$status, "downloaded")
+    ) {
+        asset_state <- NULL
+    }
+    state_current <- if (is.list(asset_state)) asset_state else list()
+    update_state <- function(status, job = state_current$job, ...) {
+        state_current <<- utils::modifyList(
+            state_current,
+            c(list(status = status, job = job), list(...)),
+            keep.null = TRUE
+        )
+        reanalysis_store__asset_state_write(state_path, state_current)
+        invisible(NULL)
+    }
     res <- cds__retrieve_durable(
         dataset_id = dataset_id,
         request = request,
         target = raw_abs,
-        overwrite = TRUE,
+        state = asset_state,
+        overwrite = isTRUE(overwrite),
         lock_path = raw_abs,
         lock_timeout = max(30, as.numeric(wait_timeout)),
+        on_ambiguous = "abort",
+        ambiguous_detail = state_path,
         wait_timeout = wait_timeout,
         poll_interval = poll_interval,
         reporter = reporter,
         extract_zip = TRUE,
         compute_checksum = TRUE,
-        error_mode = "abort"
+        error_mode = "abort",
+        callbacks = list(
+            before_submit = function() {
+                update_state(status = "ambiguous", job = NULL)
+            },
+            on_submitted = function(submitted) {
+                update_state(status = "submitted", job = submitted)
+            },
+            on_downloaded = function(result) {
+                update_state(
+                    status = "downloaded",
+                    expected_sha256 = result$sha256,
+                    expected_bytes = result$bytes
+                )
+            },
+            on_failure = function(info) {
+                if (
+                    identical(info$phase, "submit") &&
+                        isTRUE(info$pre_job_rejected)
+                ) {
+                    update_state(
+                        status = "failed",
+                        job = NULL,
+                        error = info$redacted_message
+                    )
+                } else if (
+                    identical(info$phase, "retrieve") &&
+                        inherits(info$error, "epwshiftr_cds_processing_error")
+                ) {
+                    # Remote CDS job terminated in a failed/rejected state;
+                    # clear the dead locator so resume submits a fresh job.
+                    update_state(
+                        status = "failed",
+                        job = NULL,
+                        error = info$redacted_message
+                    )
+                } else if (identical(info$phase, "retrieve")) {
+                    update_state(
+                        status = "retrieval_error",
+                        error = info$redacted_message
+                    )
+                }
+            }
+        )
     )
     resolved_path <- normalizePath(res$path, winslash = "/", mustWork = TRUE)
     sha <- if (checkmate::test_string(res$sha256, min.chars = 1L)) {
@@ -1778,11 +2007,13 @@ reanalysis_store__acquire <- function(
             }
         }
 
+        total_blocks <- sum(unit_total_blocks)
         if (identical(access, "arco")) {
             # Deduplicate identical ARCO requests by content-addressed asset_id
             # so co-located sites never race on the same CDS request or file lock.
             job_index <- new.env(parent = emptyenv())
-            jobs <- list()
+            jobs <- vector("list", total_blocks)
+            n_jobs <- 0L
             for (u_idx in seq_len(n_planned_units)) {
                 u <- planned_units[[u_idx]]
                 mark_unit_started(u_idx)
@@ -1817,9 +2048,9 @@ reanalysis_store__acquire <- function(
                             length(jobs[[j_idx]]$targets) + 1L
                         ]] <- target
                     } else {
-                        j_idx <- length(jobs) + 1L
-                        assign(aid, j_idx, envir = job_index)
-                        jobs[[j_idx]] <- list(
+                        n_jobs <- n_jobs + 1L
+                        assign(aid, n_jobs, envir = job_index)
+                        jobs[[n_jobs]] <- reanalysis_store__make_fetch_job(
                             asset_id = aid,
                             store_path = store_path,
                             dataset_id = dataset_id,
@@ -1834,25 +2065,17 @@ reanalysis_store__acquire <- function(
                             source = source,
                             overwrite = overwrite,
                             extraction_method = extraction_method,
-                            cached_asset = NULL,
-                            targets = list(target)
+                            ref_field = "targets",
+                            first_ref = target
                         )
                     }
                 }
             }
-
-            if (!isTRUE(overwrite) && length(jobs)) {
-                cached_map <- reanalysis_store__lookup_cached_assets(
-                    store,
-                    vapply(jobs, `[[`, character(1L), "asset_id")
-                )
-                for (j_idx in seq_along(jobs)) {
-                    aid <- jobs[[j_idx]]$asset_id
-                    if (!is.null(cached_map[[aid]])) {
-                        jobs[[j_idx]]$cached_asset <- cached_map[[aid]]
-                    }
-                }
-            }
+            jobs <- reanalysis_store__attach_cached_assets(
+                jobs[seq_len(n_jobs)],
+                store,
+                overwrite
+            )
 
             collect_arco <- function(job, value) {
                 if (!isTRUE(value$fetched$reused)) {
@@ -1882,8 +2105,10 @@ reanalysis_store__acquire <- function(
                     )
                     if (inherits(ingest_err, "error")) {
                         if (
-                            !isTRUE(allow_partial) ||
-                                reanalysis_store__is_global_blocker(ingest_err)
+                            reanalysis_store__should_abort(
+                                ingest_err,
+                                allow_partial
+                            )
                         ) {
                             stop(ingest_err)
                         }
@@ -1921,37 +2146,24 @@ reanalysis_store__acquire <- function(
                 NULL
             }
 
-            source__apply(
+            reanalysis_store__run_fetch_jobs(
                 jobs = jobs,
-                read = reanalysis_store__worker_fetch,
                 collect = collect_arco,
-                reporter = reporter,
                 on_error = error_arco,
                 workers = resolved_workers,
-                prefix = "epwshiftr-reanalysis",
-                allow_in_process_reporter = TRUE
+                reporter = reporter
             )
         } else {
             # Gridded CDS: split each contiguous year block into monthly
             # single-variable requests with minimal enclosing bounding box
             # (+-0.125 or +-0.25 deg) and dispatch months across the bounded pool.
-            block_meta <- list()
-            job_index <- new.env(parent = emptyenv())
-            jobs <- list()
-
+            block_meta <- vector("list", total_blocks)
+            block_months <- vector("list", total_blocks)
+            b_idx <- 0L
+            total_months <- 0L
             for (u_idx in seq_len(n_planned_units)) {
                 u <- planned_units[[u_idx]]
                 mark_unit_started(u_idx)
-                era_var <- manifest[
-                    variable_id == u$variable & get(source@product) %in% TRUE,
-                    era_variable
-                ][[1L]]
-                area <- reanalysis_store__cds_area(
-                    lat = u$site@lat,
-                    lon = u$site@lon,
-                    product = source@product,
-                    extraction_method = extraction_method
-                )
                 for (block_years in u$blocks) {
                     pad_start <- as.Date(sprintf(
                         "%04d-01-01",
@@ -1966,87 +2178,101 @@ reanalysis_store__acquire <- function(
                     days <- seq(pad_start, pad_end, by = "day")
                     months <- split(days, format(days, "%Y-%m"))
                     n_months <- length(months)
-                    b_idx <- length(block_meta) + 1L
+                    b_idx <- b_idx + 1L
+                    total_months <- total_months + n_months
+                    block_months[[b_idx]] <- months
                     block_meta[[b_idx]] <- list(
                         u_idx = u_idx,
                         site = u$site,
+                        site_key = u$site_key,
                         variable_id = u$variable,
                         block_years = block_years,
                         n_months = n_months
                     )
-                    for (m_idx in seq_len(n_months)) {
-                        m_days <- months[[m_idx]]
-                        request <- list(
-                            variable = era_var,
-                            year = format(m_days[[1L]], "%Y"),
-                            month = format(m_days[[1L]], "%m"),
-                            day = format(m_days, "%d"),
-                            time = sprintf("%02d:00", 0:23),
-                            area = area,
-                            data_format = "netcdf",
-                            download_format = "unarchived"
-                        )
-                        if (identical(source@product, "single_levels")) {
-                            request$product_type <- "reanalysis"
-                        }
-                        m_year <- as.integer(request$year)
-                        req_hash <- state__hash(dataset_id, request)
-                        aid <- reanalysis_store__asset_id(
-                            source@product,
-                            "cds",
-                            u$variable,
-                            req_hash
-                        )
-                        slot_ref <- list(b_idx = b_idx, m_idx = m_idx)
-                        if (exists(aid, envir = job_index, inherits = FALSE)) {
-                            j_idx <- get(
-                                aid,
-                                envir = job_index,
-                                inherits = FALSE
-                            )
-                            jobs[[j_idx]]$slots[[
-                                length(jobs[[j_idx]]$slots) + 1L
-                            ]] <- slot_ref
-                        } else {
-                            j_idx <- length(jobs) + 1L
-                            assign(aid, j_idx, envir = job_index)
-                            jobs[[j_idx]] <- list(
-                                asset_id = aid,
-                                store_path = store_path,
-                                dataset_id = dataset_id,
-                                request = request,
-                                product = source@product,
-                                access = "cds",
-                                variable_id = u$variable,
-                                site = u$site,
-                                site_key = u$site_key,
-                                year_start = m_year,
-                                year_end = m_year,
-                                source = source,
-                                overwrite = overwrite,
-                                extraction_method = extraction_method,
-                                cached_asset = NULL,
-                                slots = list(slot_ref)
-                            )
-                        }
-                    }
                 }
             }
 
-            if (!isTRUE(overwrite) && length(jobs)) {
-                cached_map <- reanalysis_store__lookup_cached_assets(
-                    store,
-                    vapply(jobs, `[[`, character(1L), "asset_id")
+            job_index <- new.env(parent = emptyenv())
+            jobs <- vector("list", total_months)
+            n_jobs <- 0L
+            for (b_idx in seq_len(total_blocks)) {
+                b <- block_meta[[b_idx]]
+                era_var <- manifest[
+                    variable_id == b$variable_id &
+                        get(source@product) %in% TRUE,
+                    era_variable
+                ][[1L]]
+                area <- reanalysis_store__cds_area(
+                    lat = b$site@lat,
+                    lon = b$site@lon,
+                    product = source@product,
+                    extraction_method = extraction_method
                 )
-                for (j_idx in seq_along(jobs)) {
-                    aid <- jobs[[j_idx]]$asset_id
-                    if (!is.null(cached_map[[aid]])) {
-                        jobs[[j_idx]]$cached_asset <- cached_map[[aid]]
+                months <- block_months[[b_idx]]
+                for (m_idx in seq_len(b$n_months)) {
+                    m_days <- months[[m_idx]]
+                    request <- list(
+                        variable = era_var,
+                        year = format(m_days[[1L]], "%Y"),
+                        month = format(m_days[[1L]], "%m"),
+                        day = format(m_days, "%d"),
+                        time = sprintf("%02d:00", 0:23),
+                        area = area,
+                        data_format = "netcdf",
+                        download_format = "unarchived"
+                    )
+                    if (identical(source@product, "single_levels")) {
+                        request$product_type <- "reanalysis"
+                    }
+                    m_year <- as.integer(request$year)
+                    req_hash <- state__hash(dataset_id, request)
+                    aid <- reanalysis_store__asset_id(
+                        source@product,
+                        "cds",
+                        b$variable_id,
+                        req_hash
+                    )
+                    slot_ref <- list(b_idx = b_idx, m_idx = m_idx)
+                    if (exists(aid, envir = job_index, inherits = FALSE)) {
+                        j_idx <- get(
+                            aid,
+                            envir = job_index,
+                            inherits = FALSE
+                        )
+                        jobs[[j_idx]]$slots[[
+                            length(jobs[[j_idx]]$slots) + 1L
+                        ]] <- slot_ref
+                    } else {
+                        n_jobs <- n_jobs + 1L
+                        assign(aid, n_jobs, envir = job_index)
+                        jobs[[n_jobs]] <- reanalysis_store__make_fetch_job(
+                            asset_id = aid,
+                            store_path = store_path,
+                            dataset_id = dataset_id,
+                            request = request,
+                            product = source@product,
+                            access = "cds",
+                            variable_id = b$variable_id,
+                            site = b$site,
+                            site_key = b$site_key,
+                            year_start = m_year,
+                            year_end = m_year,
+                            source = source,
+                            overwrite = overwrite,
+                            extraction_method = extraction_method,
+                            ref_field = "slots",
+                            first_ref = slot_ref
+                        )
                     }
                 }
             }
+            jobs <- reanalysis_store__attach_cached_assets(
+                jobs[seq_len(n_jobs)],
+                store,
+                overwrite
+            )
 
-            n_blocks <- length(block_meta)
+            n_blocks <- total_blocks
             block_reads <- lapply(block_meta, function(b) {
                 vector("list", b$n_months)
             })
@@ -2170,10 +2396,10 @@ reanalysis_store__acquire <- function(
                         if (inherits(block_err, "error")) {
                             block_failed[[b_idx]] <<- TRUE
                             if (
-                                !isTRUE(allow_partial) ||
-                                    reanalysis_store__is_global_blocker(
-                                        block_err
-                                    )
+                                reanalysis_store__should_abort(
+                                    block_err,
+                                    allow_partial
+                                )
                             ) {
                                 stop(block_err)
                             }
@@ -2218,15 +2444,12 @@ reanalysis_store__acquire <- function(
                 NULL
             }
 
-            source__apply(
+            reanalysis_store__run_fetch_jobs(
                 jobs = jobs,
-                read = reanalysis_store__worker_fetch,
                 collect = collect_cds,
-                reporter = reporter,
                 on_error = error_cds,
                 workers = resolved_workers,
-                prefix = "epwshiftr-reanalysis",
-                allow_in_process_reporter = TRUE
+                reporter = reporter
             )
         }
     }

@@ -165,39 +165,62 @@ reanalysis_conc_test__http_server <- function(
     webfakes::new_app_process(app)
 }
 
-test_that("shift_execution__reanalysis_workers resolves conservative default cap and explicit overrides", {
+test_that("worker options resolve unified global and per-source defaults and overrides", {
     withr::local_options(
-        epwshiftr.mirai_workers = 4L,
-        epwshiftr.reanalysis_workers = NULL
+        epwshiftr.workers = 4L,
+        epwshiftr.workers.cmip6 = NULL,
+        epwshiftr.workers.reanalysis = NULL
     )
+    expect_identical(shift_execution__cmip6_workers(), 4L)
     expect_identical(shift_execution__reanalysis_workers(), 3L)
 
     withr::local_options(
-        epwshiftr.mirai_workers = 2L,
-        epwshiftr.reanalysis_workers = NULL
+        epwshiftr.workers = 2L,
+        epwshiftr.workers.cmip6 = NULL,
+        epwshiftr.workers.reanalysis = NULL
     )
+    expect_identical(shift_execution__cmip6_workers(), 2L)
     expect_identical(shift_execution__reanalysis_workers(), 2L)
 
     withr::local_options(
-        epwshiftr.mirai_workers = 1L,
-        epwshiftr.reanalysis_workers = NULL
+        epwshiftr.workers = 1L,
+        epwshiftr.workers.cmip6 = NULL,
+        epwshiftr.workers.reanalysis = NULL
     )
+    expect_identical(shift_execution__cmip6_workers(), 1L)
     expect_identical(shift_execution__reanalysis_workers(), 1L)
 
     withr::local_options(
-        epwshiftr.mirai_workers = 1L,
-        epwshiftr.reanalysis_workers = 4L
+        epwshiftr.workers = 1L,
+        epwshiftr.workers.cmip6 = 3L,
+        epwshiftr.workers.reanalysis = 4L
     )
+    expect_identical(shift_execution__cmip6_workers(), 3L)
     expect_identical(shift_execution__reanalysis_workers(), 4L)
     expect_identical(shift_execution__reanalysis_workers(workers = 2L), 2L)
 
-    # Worker settings pin both mirai_workers and reanalysis_workers to 1L.
-    ws <- mirai_runtime__worker_settings()
-    expect_identical(ws$epwshiftr.mirai_workers, 1L)
-    expect_identical(ws$epwshiftr.reanalysis_workers, 1L)
+    # Empty list() from JSON `{}` round-trips normalizes back to NULL.
+    withr::local_options(
+        epwshiftr.workers = 4L,
+        epwshiftr.workers.cmip6 = list(),
+        epwshiftr.workers.reanalysis = list()
+    )
+    expect_identical(shift_execution__cmip6_workers(), 4L)
+    expect_identical(shift_execution__reanalysis_workers(), 3L)
 
-    withr::local_options(epwshiftr.reanalysis_workers = 0L)
+    # Worker settings pin global, cmip6, and reanalysis workers to 1L.
+    ws <- mirai_runtime__worker_settings()
+    expect_identical(ws$epwshiftr.workers, 1L)
+    expect_identical(ws$epwshiftr.workers.cmip6, 1L)
+    expect_identical(ws$epwshiftr.workers.reanalysis, 1L)
+
+    withr::local_options(epwshiftr.workers.reanalysis = 0L)
     expect_error(shift_execution__reanalysis_workers(), "positive|>=|greater")
+    withr::local_options(
+        epwshiftr.workers.reanalysis = NULL,
+        epwshiftr.workers.cmip6 = 0L
+    )
+    expect_error(shift_execution__cmip6_workers(), "positive|>=|greater")
 })
 
 test_that("multi-process mirai ERA5 acquisition matches serial output bit-for-bit and deduplicates co-located sites", {
@@ -236,7 +259,7 @@ test_that("multi-process mirai ERA5 acquisition matches serial output bit-for-bi
 
     # Run with workers = 2L in real mirai worker processes + co-located alias.
     store_par <- withr::local_tempdir()
-    withr::local_options(epwshiftr.reanalysis_workers = 2L)
+    withr::local_options(epwshiftr.workers.reanalysis = 2L)
     res_par <- reanalysis_store__acquire(
         source = shift_era5(
             2020L,
@@ -257,7 +280,7 @@ test_that("multi-process mirai ERA5 acquisition matches serial output bit-for-bi
 
     # Compare against serial workers = 1L run: values must match bit-for-bit.
     store_ser <- withr::local_tempdir()
-    withr::local_options(epwshiftr.reanalysis_workers = 1L)
+    withr::local_options(epwshiftr.workers.reanalysis = 1L)
     res_ser <- reanalysis_store__acquire(
         source = shift_era5(
             2020L,
@@ -304,7 +327,7 @@ test_that("shift_extract(shift_era5()) continues past slice failures and resumes
         ECMWF_DATASTORES_URL = server$url("/api"),
         ECMWF_DATASTORES_KEY = "test-pat-token"
     )
-    withr::local_options(epwshiftr.reanalysis_workers = 2L)
+    withr::local_options(epwshiftr.workers.reanalysis = 2L)
 
     # Inject transient failure for bj's surface_pressure only.
     h <- curl::new_handle()
@@ -375,7 +398,7 @@ test_that("shift_extract(shift_era5()) continues past slice failures and resumes
 })
 
 test_that("shift_extract(shift_era5()) reports status 'failed' when all sites fail and fails fast on global auth/license blockers", {
-    withr::local_options(epwshiftr.reanalysis_workers = 1L)
+    withr::local_options(epwshiftr.workers.reanalysis = 1L)
     store_dir <- withr::local_tempdir()
     sites <- shift_sites(
         shift_site(
@@ -411,6 +434,10 @@ test_that("shift_extract(shift_era5()) reports status 'failed' when all sites fa
     expect_false(isTRUE(failed_climate@meta$complete))
     expect_identical(nrow(failed_climate@meta$failures), 2L)
     expect_length(failed_climate@ids$plan_id, 0L)
+
+    # shift_check() must handle empty plan_id cleanly without aborting.
+    diag_failed <- shift_check(failed_climate)
+    expect_true("reanalysis_incomplete_acquisition" %in% diag_failed$code)
 
     # Global auth blocker aborts immediately after first attempt (fail-fast).
     calls <- 0L
@@ -464,7 +491,7 @@ test_that("shift_extract(shift_era5()) reports status 'failed' when all sites fa
 })
 
 test_that("gridded CDS partial monthly failure persists completed raw assets for zero-redownload resume", {
-    withr::local_options(epwshiftr.reanalysis_workers = 1L)
+    withr::local_options(epwshiftr.workers.reanalysis = 1L)
     store_dir <- withr::local_tempdir()
     site <- shift_site(
         "gz",
@@ -555,7 +582,7 @@ test_that("gridded CDS partial monthly failure persists completed raw assets for
 })
 
 test_that("shift_epw_reanalysis isolates per-site partial acquisition failure and resumes cleanly", {
-    withr::local_options(epwshiftr.reanalysis_workers = 1L)
+    withr::local_options(epwshiftr.workers.reanalysis = 1L)
     store_dir <- withr::local_tempdir()
     out_dir <- withr::local_tempdir()
 
@@ -673,6 +700,314 @@ test_that("shift_epw_reanalysis isolates per-site partial acquisition failure an
     expect_true(all(res2$status == "complete"))
     expect_true(res2[site == "ok_city", reused][[1L]])
     expect_false(res2[site == "fail_city", reused][[1L]])
+})
+
+test_that("single-site partial ERA5 failure reports status 'partial', survives persist round-trip, and passes shift_check()", {
+    withr::local_options(epwshiftr.workers.reanalysis = 1L)
+    store_dir <- withr::local_tempdir()
+    gz <- shift_site(
+        "gz",
+        lon = 113.3,
+        lat = 23.1,
+        metadata = list(timezone = 8, elevation = 41)
+    )
+    bj <- shift_site(
+        "bj",
+        lon = 116.4,
+        lat = 39.9,
+        metadata = list(timezone = 8, elevation = 55)
+    )
+
+    local_mocked_bindings(
+        cds__retrieve_durable = function(dataset_id, request, target, ...) {
+            era_var <- as.character(request$variable)[[1L]]
+            if (identical(era_var, "surface_pressure")) {
+                cli::cli_abort(
+                    "transient ps failure",
+                    class = "epwshiftr_cds_processing_error"
+                )
+            }
+            parts <- strsplit(request$date, "/", fixed = TRUE)[[1L]]
+            utc <- seq(
+                as.POSIXct(paste0(parts[[1L]], " 00:00:00"), tz = "UTC"),
+                as.POSIXct(paste0(parts[[2L]], " 23:00:00"), tz = "UTC"),
+                by = "hour"
+            )
+            write_test_era5_point_nc(
+                path = target,
+                variable_nc = "t2m",
+                units = "K",
+                utc_time = utc,
+                values = rep(295.15, length(utc)),
+                grid_lat = round(as.numeric(request$location$latitude) * 4) / 4,
+                grid_lon = round(as.numeric(request$location$longitude) * 4) / 4
+            )
+            resolved <- normalizePath(target, winslash = "/", mustWork = TRUE)
+            list(
+                path = resolved,
+                sha256 = checksum_file(resolved),
+                reused = FALSE
+            )
+        }
+    )
+
+    # Single-site 1-of-2 slice failure: plan_id is empty, but tas persisted -> "partial" (not "failed").
+    single_partial <- shift_extract(
+        shift_era5(2020L, variables = c("tas", "ps")),
+        sites = gz,
+        store = store_dir,
+        ui = shift_ui("none")
+    )
+    expect_length(single_partial@ids$plan_id, 0L)
+    expect_identical(single_partial@meta$acquired_series, 1L)
+    expect_identical(shift_status(single_partial), "partial")
+    diag_single <- shift_check(single_partial)
+    expect_true("reanalysis_incomplete_acquisition" %in% diag_single$code)
+
+    # Persist + JSON round-trip preserves complete = FALSE and "partial" status.
+    ref <- shift_persist__stage_ref(single_partial)
+    reloaded <- shift_persist__stage_from_ref(jsonlite::fromJSON(
+        jsonlite::toJSON(ref, auto_unbox = TRUE, null = "null"),
+        simplifyVector = FALSE
+    ))
+    expect_false(isTRUE(reloaded@meta$complete))
+    expect_identical(shift_status(reloaded), "partial")
+
+    # Multi-site partial failure: gz complete (tas) while bj fails.
+    local_mocked_bindings(
+        cds__retrieve_durable = function(dataset_id, request, target, ...) {
+            if (as.numeric(request$location$latitude) > 35) {
+                cli::cli_abort(
+                    "bj failure",
+                    class = "epwshiftr_cds_processing_error"
+                )
+            }
+            parts <- strsplit(request$date, "/", fixed = TRUE)[[1L]]
+            utc <- seq(
+                as.POSIXct(paste0(parts[[1L]], " 00:00:00"), tz = "UTC"),
+                as.POSIXct(paste0(parts[[2L]], " 23:00:00"), tz = "UTC"),
+                by = "hour"
+            )
+            write_test_era5_point_nc(
+                path = target,
+                variable_nc = "t2m",
+                units = "K",
+                utc_time = utc,
+                values = rep(295.15, length(utc)),
+                grid_lat = 23.0,
+                grid_lon = 113.25
+            )
+            resolved <- normalizePath(target, winslash = "/", mustWork = TRUE)
+            list(
+                path = resolved,
+                sha256 = checksum_file(resolved),
+                reused = FALSE
+            )
+        }
+    )
+    multi_partial <- shift_extract(
+        shift_era5(2020L, variables = "tas"),
+        sites = shift_sites(gz, bj),
+        store = store_dir,
+        ui = shift_ui("none")
+    )
+    expect_identical(shift_status(multi_partial), "partial")
+    ref_m <- shift_persist__stage_ref(multi_partial)
+    reloaded_m <- shift_persist__stage_from_ref(jsonlite::fromJSON(
+        jsonlite::toJSON(ref_m, auto_unbox = TRUE, null = "null"),
+        simplifyVector = FALSE
+    ))
+    expect_false(isTRUE(reloaded_m@meta$complete))
+    expect_identical(shift_status(reloaded_m), "partial")
+})
+
+test_that("serial ERA5 fetch forwards live reporter and durable sidecar blocks ambiguous resubmission", {
+    withr::local_options(epwshiftr.workers.reanalysis = 1L)
+    store_dir <- withr::local_tempdir()
+    site <- shift_site(
+        "gz",
+        lon = 113.3,
+        lat = 23.1,
+        metadata = list(timezone = 8, elevation = 41)
+    )
+
+    seen_reporter <- FALSE
+    cancel_checks <- 0L
+    fake_reporter <- list(
+        unit_started = function(...) NULL,
+        unit_completed = function(...) NULL,
+        heartbeat = function(...) NULL,
+        check_cancel = function(...) {
+            cancel_checks <<- cancel_checks + 1L
+            invisible(NULL)
+        }
+    )
+    local_mocked_bindings(
+        cds__retrieve_durable = function(
+            dataset_id,
+            request,
+            target,
+            reporter = NULL,
+            ...
+        ) {
+            if (!is.null(reporter)) {
+                seen_reporter <<- TRUE
+            }
+            parts <- strsplit(request$date, "/", fixed = TRUE)[[1L]]
+            utc <- seq(
+                as.POSIXct(paste0(parts[[1L]], " 00:00:00"), tz = "UTC"),
+                as.POSIXct(paste0(parts[[2L]], " 23:00:00"), tz = "UTC"),
+                by = "hour"
+            )
+            write_test_era5_point_nc(
+                path = target,
+                variable_nc = "t2m",
+                units = "K",
+                utc_time = utc,
+                values = rep(295.15, length(utc)),
+                grid_lat = 23.0,
+                grid_lon = 113.25
+            )
+            resolved <- normalizePath(target, winslash = "/", mustWork = TRUE)
+            list(
+                path = resolved,
+                sha256 = checksum_file(resolved),
+                reused = FALSE
+            )
+        }
+    )
+    res <- reanalysis_store__acquire(
+        shift_era5(2020L, variables = "tas"),
+        sites = site,
+        store = store_dir,
+        reporter = fake_reporter
+    )
+    expect_true(res$complete)
+    expect_true(seen_reporter)
+    expect_gte(cancel_checks, 1L)
+})
+
+test_that("durable CDS asset sidecar blocks blind resubmission on ambiguous state", {
+    withr::local_options(epwshiftr.workers.reanalysis = 1L)
+    site <- shift_site(
+        "gz",
+        lon = 113.3,
+        lat = 23.1,
+        metadata = list(timezone = 8, elevation = 41)
+    )
+    store_amb <- withr::local_tempdir()
+    spec <- shift_era5(2020L, variables = "tas", access = "arco")
+    req <- era5__request(spec, "tas", site, "arco")
+    ds_id <- era5__dataset_id("single_levels", "arco")
+    req_hash <- state__hash(ds_id, req)
+    raw_abs <- reanalysis_store__raw_path(
+        reanalysis_store__root(store_amb),
+        "single_levels",
+        "arco",
+        "tas",
+        req_hash
+    )
+    reanalysis_store__asset_state_write(
+        paste0(raw_abs, ".state.json"),
+        list(status = "ambiguous", job = NULL)
+    )
+    submit_called <- FALSE
+    local_mocked_bindings(
+        cds__submit = function(...) {
+            submit_called <<- TRUE
+            stop("must not submit")
+        }
+    )
+    expect_error(
+        reanalysis_store__fetch_raw_asset(
+            store = store_amb,
+            dataset_id = ds_id,
+            request = req,
+            product = "single_levels",
+            access = "arco",
+            variable_id = "tas",
+            site_key = reanalysis_store__site_key(site@lat, site@lon),
+            year_start = 2020L,
+            year_end = 2020L,
+            source = spec,
+            check_db = FALSE
+        ),
+        "needs review"
+    )
+    expect_false(submit_called)
+})
+
+test_that("cold reanalysis__materialize acquires multiple variables concurrently via mirai and populates shared store", {
+    skip_on_cran()
+    fixture_dir <- withr::local_tempdir()
+    server <- reanalysis_conc_test__http_server(
+        fixture_dir,
+        year = 2020L,
+        delay_sec = 0.03
+    )
+    on.exit(server$stop(), add = TRUE)
+
+    withr::local_envvar(
+        ECMWF_DATASTORES_URL = server$url("/api"),
+        ECMWF_DATASTORES_KEY = "test-pat-token"
+    )
+    withr::local_options(
+        epwshiftr.workers.reanalysis = 2L,
+        epwshiftr.dir_cache = withr::local_tempdir()
+    )
+
+    store_dir <- withr::local_tempdir()
+    esg_store <- EsgStore$new(store_dir)
+    esg_store$close()
+    site <- shift_site(
+        "gz",
+        lon = 113.3,
+        lat = 23.1,
+        epw = get_cache_epw(),
+        metadata = list(timezone = 8, elevation = 41)
+    )
+    stage <- shift_stage__new(
+        ShiftFiles,
+        "files",
+        store_path = store_dir
+    )
+    spec <- shift_era5(
+        2020L,
+        variables = c("tas", "ps"),
+        poll_interval = 0.01
+    )
+    recipe <- transform__recipe(daily_transform("isimip3basd"))
+    local_mocked_bindings(
+        reanalysis__variables = function(spec, recipe) c("tas", "ps")
+    )
+
+    cal <- reanalysis__materialize(
+        stage,
+        recipe = recipe,
+        site = site,
+        spec = spec
+    )
+    expect_true(S7::S7_inherits(cal, ShiftClimate))
+    expect_true(reanalysis_store__has_series(store_dir, site, "tas", 2020L))
+    expect_true(reanalysis_store__has_series(store_dir, site, "ps", 2020L))
+
+    stats_after_cold <- jsonlite::fromJSON(rawToChar(
+        curl::curl_fetch_memory(server$url("/admin/stats"))$content
+    ))
+    expect_identical(as.integer(stats_after_cold$posts), 2L)
+
+    # Re-running on same store reuses persisted climate with 0 additional CDS posts.
+    cal2 <- reanalysis__materialize(
+        stage,
+        recipe = recipe,
+        site = site,
+        spec = spec
+    )
+    expect_true(isTRUE(cal2@meta$reused))
+    stats_after_warm <- jsonlite::fromJSON(rawToChar(
+        curl::curl_fetch_memory(server$url("/admin/stats"))$content
+    ))
+    expect_identical(as.integer(stats_after_warm$posts), 2L)
 })
 
 # vim: fdm=marker :

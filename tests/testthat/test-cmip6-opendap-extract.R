@@ -277,7 +277,7 @@ cmip6_opendap_test__mock_catalog <- function(file_docs_dt) {
 test_that("subset_adapter__corner_weights and interpolation match dataset$read_region bit-for-bit across all 4 methods and CF calendars", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.subset_workers = 1L)
+    withr::local_options(epwshiftr.workers.cmip6 = 1L)
 
     for (cal in c("proleptic_gregorian", "365_day", "360_day")) {
         nc_path <- file.path(tmp, sprintf("tas_day_%s_2060.nc", cal))
@@ -357,7 +357,7 @@ test_that("subset_adapter__corner_weights and interpolation match dataset$read_r
 test_that("subset_adapter propagates NA strictly matching dataset$read_region when a corner is NA", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.subset_workers = 1L)
+    withr::local_options(epwshiftr.workers.cmip6 = 1L)
 
     nc_path <- file.path(tmp, "tas_day_na_2060.nc")
     cmip6_opendap_test__write_nc(
@@ -401,7 +401,7 @@ test_that("subset_adapter propagates NA strictly matching dataset$read_region wh
 test_that("shift_extract(shift_cmip6()) acquires 10 cities x 2 SSPs + historical without EPWs, supports incremental append, and exposes shift_data()", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.subset_workers = 1L)
+    withr::local_options(epwshiftr.workers.cmip6 = 1L)
 
     nc_dir <- file.path(tmp, "nc")
     dir.create(nc_dir)
@@ -601,7 +601,7 @@ test_that("shift_extract(shift_cmip6()) acquires 10 cities x 2 SSPs + historical
 test_that("shift_extract(shift_cmip6()) supports acquisition = 'auto' HTTP fallback and acquisition = 'http' into subset_blocks", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.subset_workers = 1L)
+    withr::local_options(epwshiftr.workers.cmip6 = 1L)
 
     nc_path <- file.path(
         tmp,
@@ -694,7 +694,7 @@ test_that("shift_extract(shift_cmip6()) supports acquisition = 'auto' HTTP fallb
 test_that("strict frequency matching rejects day <-> mon mismatches across shift_extract, shift_morph, and shift_epw_future", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.subset_workers = 1L)
+    withr::local_options(epwshiftr.workers.cmip6 = 1L)
 
     # 1. Conflicting frequency in shift_extract(shift_cmip6(frequency = "day"), transform = monthly_transform(...))
     expect_error(
@@ -810,7 +810,7 @@ test_that("Stage 2 subset_blocks feeds shift_morph() and Stage 3 shift_epw_futur
     skip_on_cran()
     tmp <- withr::local_tempdir()
     withr::local_options(
-        epwshiftr.subset_workers = 1L,
+        epwshiftr.workers.cmip6 = 1L,
         epwshiftr.dir_cache = file.path(tmp, "cache")
     )
 
@@ -1041,7 +1041,7 @@ test_that("Stage 2 subset_blocks feeds shift_morph() and Stage 3 shift_epw_futur
 test_that("shift_extract(shift_cmip6()) fails over across OPeNDAP replicas when the first replica errors", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.subset_workers = 1L)
+    withr::local_options(epwshiftr.workers.cmip6 = 1L)
 
     good_nc <- file.path(
         tmp,
@@ -1183,7 +1183,7 @@ test_that("bilinear weights clamp safely on cell west boundary (x1 - 5e-7 and 0 
 test_that("shift_extract() accepts data.frame sites directly, splits non-contiguous year runs, and shift_status() persists cleanly", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.subset_workers = 1L)
+    withr::local_options(epwshiftr.workers.cmip6 = 1L)
 
     f1 <- file.path(
         tmp,
@@ -1253,7 +1253,7 @@ test_that("partial-coverage root store falls back cleanly to remote ESGF without
     skip_on_cran()
     tmp <- withr::local_tempdir()
     withr::local_options(
-        epwshiftr.subset_workers = 1L,
+        epwshiftr.workers.cmip6 = 1L,
         epwshiftr.dir_cache = file.path(tmp, "cache")
     )
 

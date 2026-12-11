@@ -2298,7 +2298,9 @@ shift_run__extract_reanalysis <- function(
             reanalysis_store = acquired,
             complete = isTRUE(acquired$complete),
             failures = acquired$failures,
-            failed_series = acquired$failed_series,
+            acquired_series = as.integer(acquired$acquired_series),
+            reused_series = as.integer(acquired$reused_series),
+            failed_series = as.integer(acquired$failed_series),
             workers = acquired$workers,
             reused = isTRUE(acquired$complete) &&
                 identical(acquired$acquired_series, 0L)
@@ -3064,10 +3066,11 @@ shift_run__extract_cmip6 <- function(
         use.names = FALSE
     )
     has_remote <- any(grepl("^https?://", all_urls, ignore.case = TRUE))
-    workers_val <- as.integer(getOption(
-        "epwshiftr.subset_workers",
-        if (has_remote) 4L else 1L
-    ))
+    workers_val <- if (has_remote) {
+        shift_execution__cmip6_workers()
+    } else {
+        1L
+    }
     retries_val <- if (has_remote) 2L else 0L
 
     fetch_res <- opendap__fetch(
