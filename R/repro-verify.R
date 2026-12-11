@@ -133,11 +133,30 @@ shift_verify <- function(
 
 #' @rdname shift_verify
 #' @param x A `shift_verify_result` object returned by [shift_verify()].
+#' @param n Maximum number of output rows to display in the compact receipt
+#'   table. Use `Inf` or `NULL` to show all rows. Default: `10L`.
+#' @param width Optional console width override in characters. Default: `NULL`.
+#' @param verbose Whether to display full SHA-256 digests and print the full
+#'   underlying `data.table` with all columns (including local file paths).
+#'   Default: `FALSE`.
 #' @param ... Additional arguments passed to the underlying `data.table`
-#'   `print()` method.
+#'   `print()` method when `verbose = TRUE`.
 #' @export
 # print.shift_verify_result {{{
-print.shift_verify_result <- function(x, ...) {
+print.shift_verify_result <- function(
+    x,
+    n = 10L,
+    width = NULL,
+    verbose = FALSE,
+    ...
+) {
+    if (is.null(n)) {
+        n <- Inf
+    }
+    checkmate::assert_number(n, lower = 1, finite = FALSE)
+    checkmate::assert_integerish(width, lower = 40L, len = 1L, null.ok = TRUE)
+    checkmate::assert_flag(verbose)
+
     pipeline <- state__chr1(
         attr(x, "pipeline", exact = TRUE),
         default = "unknown"
@@ -185,50 +204,88 @@ print.shift_verify_result <- function(x, ...) {
         "no outputs"
     }
 
-    lines <- cli::cli_fmt({
-        cli::cli_rule(
-            left = "epwshiftr Lock Verification",
-            right = "{.field {pipeline}}"
+    fmt_sha <- function(s) {
+        if (is.na(s) || !nzchar(s)) {
+            return(NULL)
+        }
+        if (isTRUE(verbose)) s else substr(s, 1L, 12L)
+    }
+
+    result_badge <- term__colorize(
+        if (all_valid) "completed" else "failed",
+        sprintf("%d/%d output(s) valid (%s)", n_valid, n_total, status_summary)
+    )
+    facts <- list(
+        "Result" = result_badge,
+        "Lock SHA-256" = fmt_sha(lock_sha),
+        "Spec SHA-256" = fmt_sha(spec_sha)
+    )
+    if (n_qa_warn > 0L) {
+        facts[["QA warnings"]] <- sprintf(
+            "%d output(s) carry recorded QA status 'warn'",
+            n_qa_warn
         )
-        if (all_valid) {
-            cli::cli_alert_success(
-                "{n_valid}/{n_total} output(s) valid ({status_summary})."
-            )
-        } else {
-            cli::cli_alert_danger(
-                "{n_valid}/{n_total} output(s) valid ({status_summary})."
-            )
-        }
-        if (n_qa_warn > 0L) {
-            cli::cli_alert_warning(
-                "{n_qa_warn} output(s) carry recorded QA status {.val warn}."
-            )
-        }
-        if (!is.na(lock_sha) || !is.na(spec_sha)) {
-            lock_short <- if (!is.na(lock_sha)) {
-                substr(lock_sha, 1L, 12L)
+    }
+
+    term__use_width(width)
+    lines <- cli::cli_fmt({
+        esg__print_header(sprintf("Lock Verification [%s]", pipeline))
+        esg__print_facts(facts)
+        if (!isTRUE(verbose)) {
+            cli::cli_rule("Outputs")
+            if (!n_total) {
+                cli::cli_alert_info("No outputs recorded in lock.")
             } else {
-                "NA"
+                max_rows <- if (is.infinite(n)) n_total else as.integer(n)
+                shown_dt <- x[seq_len(min(n_total, max_rows))]
+                disp <- data.frame(
+                    product_id = repro__display_product_id(
+                        shown_dt[["product_id"]],
+                        pipeline = pipeline,
+                        max_width = 28L
+                    ),
+                    status = as.character(shown_dt[["status"]]),
+                    size_ok = as.logical(shown_dt[["size_ok"]]),
+                    sha_ok = as.logical(shown_dt[["sha256_ok"]]),
+                    readback = as.logical(shown_dt[["readback_ok"]]),
+                    qa = as.character(shown_dt[["recorded_qa_status"]]),
+                    stringsAsFactors = FALSE
+                )
+                term__render_table(
+                    disp,
+                    max_rows = max_rows,
+                    show_types = FALSE,
+                    more_hint = "pass n = Inf or verbose = TRUE for all rows.",
+                    hidden_hint = "Pass verbose = TRUE for all columns.",
+                    total_rows = n_total,
+                    width = width
+                )
+                if ("message" %in% names(shown_dt)) {
+                    msgs <- as.character(shown_dt[["message"]])
+                    bad_idx <- which(!is.na(msgs) & nzchar(trimws(msgs)))
+                    if (length(bad_idx)) {
+                        cli::cli_rule("Details")
+                        for (i in bad_idx) {
+                            lbl <- disp$product_id[[i]]
+                            msg_i <- msgs[[i]]
+                            cli::cli_bullets(c("x" = "{lbl}: {msg_i}"))
+                        }
+                    }
+                }
             }
-            spec_short <- if (!is.na(spec_sha)) {
-                substr(spec_sha, 1L, 12L)
-            } else {
-                "NA"
-            }
-            cli::cli_text(
-                "lock: {.val {lock_short}} | spec: {.val {spec_short}}"
-            )
         }
     })
     cat(lines, sep = "\n")
 
-    out <- data.table::copy(x)
-    data.table::setattr(
-        out,
-        "class",
-        setdiff(class(out), "shift_verify_result")
-    )
-    print(out, ...)
+    if (isTRUE(verbose)) {
+        out <- data.table::copy(x)
+        data.table::setattr(
+            out,
+            "class",
+            setdiff(class(out), "shift_verify_result")
+        )
+        print(out, ...)
+    }
     invisible(x)
 }
 # }}}

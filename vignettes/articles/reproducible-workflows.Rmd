@@ -106,6 +106,8 @@ cmip6_ext_store <- file.path(work_dir, "cmip6-extract-store")
 
 
 
+
+
 ``` r
 cmip6_dir <- file.path(work_dir, "future-epw")
 batch <- shift_epw_future(
@@ -126,6 +128,24 @@ batch <- shift_epw_future(
 
 shift_status(batch)
 #> [1] "completed"
+```
+
+The portable delivery directory (`cmip6_dir`) stays cleanly separated from the
+local DuckDB `store`, containing only the generated EPW outputs alongside
+`spec.json` and `lock.json`:
+
+
+```
+#> future-epw/
+#> ├─Singapore-c96dd81db196/
+#> │ └─monthly-original_morphing-original_morphing_field_equations--MIROC6/
+#> │   └─MIROC6/
+#> │     └─ssp585/
+#> │       └─r1i1p1f1/
+#> │         └─2060s/
+#> │           └─2614f7b88616-SGP_Singapore.486980_IWEC.MIROC6.ssp585.r1i1p1f1.2060
+#> ├─lock.json
+#> └─spec.json
 ```
 
 Inspect the exported `spec.json` and `lock.json`. Notice that every upstream
@@ -235,18 +255,17 @@ single-token edit in the EPW header comment is caught as `"sha256_mismatch"`:
 
 ``` r
 ver_ok <- shift_verify(lock_path)
-as.data.frame(ver_ok[, .(
-    product_id,
-    status,
-    size_ok,
-    sha256_ok,
-    readback_ok,
-    recorded_qa_status
-)])
-#>                                                                                    product_id
-#> 1 future_epw--Singapore--MIROC6--r1i1p1f1--gn--ssp585--2060s--original_morphing--ac8587fb49d6
-#>   status size_ok sha256_ok readback_ok recorded_qa_status
-#> 1     ok    TRUE      TRUE        TRUE               pass
+ver_ok
+#> ══ Lock Verification [future_epw] ══════════════════════════════════════════════
+#> • Result: 1/1 output(s) valid (ok: 1)
+#> • Lock SHA-256: 3100245f3c72
+#> • Spec SHA-256: afddc2295374
+#> ── Outputs ─────────────────────────────────────────────────────────────────────
+#> ┌──────────────────────────────┬────────┬─────────┬────────┬──────────┬──────┐
+#> │ Product Id                   │ Status │ Size Ok │ Sha Ok │ Readback │ Qa   │
+#> ├──────────────────────────────┼────────┼─────────┼────────┼──────────┼──────┤
+#> │ Singapore--MIRO...8587fb49d6 │ ok     │ yes     │ yes    │ yes      │ pass │
+#> └──────────────────────────────┴────────┴─────────┴────────┴──────────┴──────┘
 attr(ver_ok, "all_valid")
 #> [1] TRUE
 
@@ -257,11 +276,17 @@ orig_future_epw <- file.path(cmip6_dir, out_entry$path_hint)
 moved_epw <- file.path(work_dir, "relocated-singapore-miroc6-2060s.epw")
 invisible(file.copy(orig_future_epw, moved_epw))
 ver_moved <- shift_verify(lock_path, files = stats::setNames(moved_epw, pid))
-as.data.frame(ver_moved[, .(product_id, status, sha256_ok, readback_ok)])
-#>                                                                                    product_id
-#> 1 future_epw--Singapore--MIROC6--r1i1p1f1--gn--ssp585--2060s--original_morphing--ac8587fb49d6
-#>   status sha256_ok readback_ok
-#> 1     ok      TRUE        TRUE
+ver_moved
+#> ══ Lock Verification [future_epw] ══════════════════════════════════════════════
+#> • Result: 1/1 output(s) valid (ok: 1)
+#> • Lock SHA-256: 3100245f3c72
+#> • Spec SHA-256: afddc2295374
+#> ── Outputs ─────────────────────────────────────────────────────────────────────
+#> ┌──────────────────────────────┬────────┬─────────┬────────┬──────────┬──────┐
+#> │ Product Id                   │ Status │ Size Ok │ Sha Ok │ Readback │ Qa   │
+#> ├──────────────────────────────┼────────┼─────────┼────────┼──────────┼──────┤
+#> │ Singapore--MIRO...8587fb49d6 │ ok     │ yes     │ yes    │ yes      │ pass │
+#> └──────────────────────────────┴────────┴─────────┴────────┴──────────┴──────┘
 
 # Same-length tampered copy -> caught as sha256_mismatch
 tampered_epw <- file.path(work_dir, "tampered-singapore-miroc6-2060s.epw")
@@ -270,13 +295,21 @@ txt[[6L]] <- sub("epwshiftr", "tampered!", txt[[6L]], fixed = TRUE)
 writeLines(txt, tampered_epw)
 
 ver_bad <- shift_verify(lock_path, files = stats::setNames(tampered_epw, pid))
-as.data.frame(ver_bad[, .(product_id, status, size_ok, sha256_ok, message)])
-#>                                                                                    product_id
-#> 1 future_epw--Singapore--MIROC6--r1i1p1f1--gn--ssp585--2060s--original_morphing--ac8587fb49d6
-#>            status size_ok sha256_ok
-#> 1 sha256_mismatch    TRUE     FALSE
-#>                                                         message
-#> 1 SHA-256 mismatch (expected 4dde33d8fbd4, actual 8705401943a7)
+ver_bad
+#> ══ Lock Verification [future_epw] ══════════════════════════════════════════════
+#> • Result: 0/1 output(s) valid (sha256_mismatch: 1)
+#> • Lock SHA-256: 3100245f3c72
+#> • Spec SHA-256: afddc2295374
+#> ── Outputs ─────────────────────────────────────────────────────────────────────
+#> ┌──────────────────────────────┬─────────────────┬─────────┬────────┬──────────┐
+#> │ Product Id                   │ Status          │ Size Ok │ Sha Ok │ Readback │
+#> ├──────────────────────────────┼─────────────────┼─────────┼────────┼──────────┤
+#> │ Singapore--MIRO...8587fb49d6 │ sha256_mismatch │ yes     │ no     │ yes      │
+#> └──────────────────────────────┴─────────────────┴─────────┴────────┴──────────┘
+#> ℹ Hidden columns for console width: qa. Pass verbose = TRUE for all columns.
+#> ── Details ─────────────────────────────────────────────────────────────────────
+#> ✖ Singapore--MIRO...8587fb49d6: SHA-256 mismatch (expected 4dde33d8fbd4, actual
+#>   8705401943a7)
 ```
 
 Calling `shift_replay(lock = lock_path, mode = "verify")` delegates directly to
@@ -328,16 +361,18 @@ res_cmip6_strict <- shift_replay(
     ui = shift_ui("none")
 )
 
-as.data.frame(res_cmip6_strict[, .(
-    product_id,
-    classification,
-    max_abs_diff,
-    qa_status
-)])
-#>                                                                                    product_id
-#> 1 future_epw--Singapore--MIROC6--r1i1p1f1--gn--ssp585--2060s--original_morphing--ac8587fb49d6
-#>   classification max_abs_diff qa_status
-#> 1      bit_exact            0      pass
+res_cmip6_strict
+#> ══ Workflow Replay [future_epw · strict] ═══════════════════════════════════════
+#> • Result: 1/1 output(s) bit-exact (bit_exact: 1)
+#> • Parent lock: 3100245f3c72
+#> • New lock: cf810806d310
+#> • Spec SHA-256: afddc2295374
+#> ── Outputs ─────────────────────────────────────────────────────────────────────
+#> ┌──────────────────────────────┬────────────────┬──────────┬──────┐
+#> │ Product Id                   │ Classification │ Max Diff │ Qa   │
+#> ├──────────────────────────────┼────────────────┼──────────┼──────┤
+#> │ Singapore--MIRO...8587fb49d6 │ bit_exact      │ 0        │ pass │
+#> └──────────────────────────────┴────────────────┴──────────┴──────┘
 attr(res_cmip6_strict, "all_bit_exact")
 #> [1] TRUE
 ```
@@ -385,7 +420,7 @@ era5_ext_lock <- shift_lock(
 )
 era5_ext_lock
 #> <shift_lock> pipeline=extract_era5 schema_version=1.0.0
-#>   created_at: 2026-12-11T03:14:13Z | spec_sha256: 37d214159833
+#>   created_at: 2026-12-11T04:06:54Z | spec_sha256: 37d214159833
 #>   outputs: 30 | baselines: 0 | cmip6_files: 0
 
 # Verify all 30 extracted Parquet partitions offline via DuckDB readback
@@ -393,20 +428,21 @@ ver_era5_ext <- shift_verify(
     file.path(era5_ext_dir, "lock.json"),
     dir = era5_store
 )
-c(n_partitions = nrow(ver_era5_ext), all_valid = attr(ver_era5_ext, "all_valid"))
-#> n_partitions    all_valid
-#>           30            1
-as.data.frame(ver_era5_ext[1:4, .(product_id, status, readback_ok)])
-#>                                                                        product_id
-#> 1  extract_era5--Singapore--single_levels--tas--hour--nearest--2020--470f825c06c0
-#> 2  extract_era5--Singapore--single_levels--tas--hour--nearest--2021--c8fede468aa4
-#> 3  extract_era5--Singapore--single_levels--tas--hour--nearest--2023--21907db193b5
-#> 4 extract_era5--Singapore--single_levels--tdps--hour--nearest--2020--136222bff5e5
-#>   status readback_ok
-#> 1     ok        TRUE
-#> 2     ok        TRUE
-#> 3     ok        TRUE
-#> 4     ok        TRUE
+print(ver_era5_ext, n = 4L)
+#> ══ Lock Verification [extract_era5] ════════════════════════════════════════════
+#> • Result: 30/30 output(s) valid (ok: 30)
+#> • Lock SHA-256: 788b36a3b032
+#> • Spec SHA-256: 37d214159833
+#> ── Outputs ─────────────────────────────────────────────────────────────────────
+#> ┌──────────────────────────────┬────────┬─────────┬────────┬──────────┬────┐
+#> │ Product Id                   │ Status │ Size Ok │ Sha Ok │ Readback │ Qa │
+#> ├──────────────────────────────┼────────┼─────────┼────────┼──────────┼────┤
+#> │ Singapore--tas--2020--470f82 │ ok     │ yes     │ yes    │ yes      │ -  │
+#> │ Singapore--tas--2021--c8fede │ ok     │ yes     │ yes    │ yes      │ -  │
+#> │ Singapore--tas--2023--21907d │ ok     │ yes     │ yes    │ yes      │ -  │
+#> │ Singapore--tdps...20--136222 │ ok     │ yes     │ yes    │ yes      │ -  │
+#> └──────────────────────────────┴────────┴─────────┴────────┴──────────┴────┘
+#> ℹ 26 more rows; pass n = Inf or verbose = TRUE for all rows.
 
 # Stage 2: reanalysis_epw (reuses shared store, zero extra downloads)
 era5_epw_dir <- file.path(work_dir, "era5-epw")
@@ -425,19 +461,23 @@ era5_epw_lock <- shift_lock(
 )
 era5_epw_lock
 #> <shift_lock> pipeline=reanalysis_epw schema_version=1.0.0
-#>   created_at: 2026-12-11T03:14:15Z | spec_sha256: 272b66658010
+#>   created_at: 2026-12-11T04:06:56Z | spec_sha256: 272b66658010
 #>   outputs: 3 | baselines: 0 | cmip6_files: 0
 
 ver_era5_epw <- shift_verify(file.path(era5_epw_dir, "lock.json"))
-as.data.frame(ver_era5_epw[, .(product_id, status, sha256_ok, readback_ok)])
-#>                                                                    product_id
-#> 1 reanalysis_epw--Singapore--era5--single_levels--2020--nearest--ae5ba86f34de
-#> 2 reanalysis_epw--Singapore--era5--single_levels--2021--nearest--918d8858a9ea
-#> 3 reanalysis_epw--Singapore--era5--single_levels--2023--nearest--5a65d6825a12
-#>   status sha256_ok readback_ok
-#> 1     ok      TRUE        TRUE
-#> 2     ok      TRUE        TRUE
-#> 3     ok      TRUE        TRUE
+ver_era5_epw
+#> ══ Lock Verification [reanalysis_epw] ══════════════════════════════════════════
+#> • Result: 3/3 output(s) valid (ok: 3)
+#> • Lock SHA-256: 3e111813e6e4
+#> • Spec SHA-256: 272b66658010
+#> ── Outputs ─────────────────────────────────────────────────────────────────────
+#> ┌─────────────────────────┬────────┬─────────┬────────┬──────────┬──────┐
+#> │ Product Id              │ Status │ Size Ok │ Sha Ok │ Readback │ Qa   │
+#> ├─────────────────────────┼────────┼─────────┼────────┼──────────┼──────┤
+#> │ Singapore--2020--ae5ba8 │ ok     │ yes     │ yes    │ yes      │ pass │
+#> │ Singapore--2021--918d88 │ ok     │ yes     │ yes    │ yes      │ pass │
+#> │ Singapore--2023--5a65d6 │ ok     │ yes     │ yes    │ yes      │ pass │
+#> └─────────────────────────┴────────┴─────────┴────────┴──────────┴──────┘
 ```
 
 Now synthesize a real ISO 15927-4 TMY EPW from the three Singapore ERA5 annual
@@ -459,13 +499,21 @@ tmy_spec <- shift_spec(tmy_res, path = tmy_spec_path)
 tmy_lock <- shift_lock(tmy_res, path = tmy_lock_path, spec = tmy_spec)
 tmy_lock
 #> <shift_lock> pipeline=aggregate_epw schema_version=1.0.0
-#>   created_at: 2026-12-11T03:14:16Z | spec_sha256: 3a35ed5f235d
+#>   created_at: 2026-12-11T04:06:57Z | spec_sha256: 3a35ed5f235d
 #>   outputs: 1 | baselines: 0 | cmip6_files: 0
 
 ver_tmy <- shift_verify(tmy_lock_path)
-as.data.frame(ver_tmy[, .(product_id, status, sha256_ok, readback_ok)])
-#>                                     product_id status sha256_ok readback_ok
-#> 1 aggregated_epw--Singapore--tmy--b387d5763bcc     ok      TRUE        TRUE
+ver_tmy
+#> ══ Lock Verification [aggregate_epw] ═══════════════════════════════════════════
+#> • Result: 1/1 output(s) valid (ok: 1)
+#> • Lock SHA-256: 02a3eaa5b61b
+#> • Spec SHA-256: 3a35ed5f235d
+#> ── Outputs ─────────────────────────────────────────────────────────────────────
+#> ┌──────────────────────────────┬────────┬─────────┬────────┬──────────┬──────┐
+#> │ Product Id                   │ Status │ Size Ok │ Sha Ok │ Readback │ Qa   │
+#> ├──────────────────────────────┼────────┼─────────┼────────┼──────────┼──────┤
+#> │ Singapore--tmy--b387d5763bcc │ ok     │ yes     │ yes    │ yes      │ pass │
+#> └──────────────────────────────┴────────┴─────────┴────────┴──────────┴──────┘
 
 res_tmy_strict <- shift_replay(
     spec = tmy_spec_path,
@@ -475,11 +523,64 @@ res_tmy_strict <- shift_replay(
     inputs = era5_epw_dir,
     ui = shift_ui("none")
 )
-as.data.frame(res_tmy_strict[, .(product_id, classification, max_abs_diff, qa_status)])
-#>                                     product_id classification max_abs_diff
-#> 1 aggregated_epw--Singapore--tmy--3c2d682b7811      bit_exact            0
-#>   qa_status
-#> 1      pass
+res_tmy_strict
+#> ══ Workflow Replay [aggregate_epw · strict] ════════════════════════════════════
+#> • Result: 1/1 output(s) bit-exact (bit_exact: 1)
+#> • Parent lock: 02a3eaa5b61b
+#> • New lock: f11154fa84ca
+#> • Spec SHA-256: 3a35ed5f235d
+#> ── Outputs ─────────────────────────────────────────────────────────────────────
+#> ┌──────────────────────────────┬────────────────┬──────────┬──────┐
+#> │ Product Id                   │ Classification │ Max Diff │ Qa   │
+#> ├──────────────────────────────┼────────────────┼──────────┼──────┤
+#> │ Singapore--tmy--3c2d682b7811 │ bit_exact      │ 0        │ pass │
+#> └──────────────────────────────┴────────────────┴──────────┴──────┘
+```
+
+Comparing the local `era5-store/` cache against the portable delivery
+directories (`era5-epw/` and `era5-tmy/`) makes the separation clear: the store
+keeps reusable DuckDB catalogs and Parquet/raw climate slices on one machine,
+while each delivery directory is self-contained with its own `spec.json`,
+`lock.json`, and EPW artifacts:
+
+
+```
+#> era5-store/
+#> ├─dicts/
+#> ├─downloads/
+#> ├─extracts/
+#> │ └─project=ERA5/
+#> ├─logs/
+#> │ └─shift/
+#> ├─outputs/
+#> ├─queries/
+#> ├─reanalysis/
+#> │ ├─parquet/
+#> │ ├─raw/
+#> │ └─reanalysis.duckdb
+#> ├─sources/
+#> ├─tmp/
+#> │ └─downloads/
+#> └─manifest.duckdb
+#> era5-epw/
+#> ├─jobs/
+#> │ ├─Singapore-2020-a75425930d47ed69a5b5f4cfaf102dc147f70fc8a28a6c3d1f02565213f42
+#> │ │ ├─attempt-001/
+#> │ │ └─receipt.json
+#> │ ├─Singapore-2021-5c79223a76597599c6b73e76fe2139aef4985cdd838b7bf45b137521f0e79
+#> │ │ ├─attempt-001/
+#> │ │ └─receipt.json
+#> │ └─Singapore-2023-6e5f394e7e3a5f7802d8aeac067fbf7c523cc5908fbb9f9bfa4e7f7f25559
+#> │   ├─attempt-001/
+#> │   └─receipt.json
+#> ├─last-run.csv
+#> ├─lock.json
+#> └─spec.json
+#> era5-tmy/
+#> ├─lock.json
+#> ├─Singapore-tmy.epw
+#> ├─Singapore-tmy.receipt.json
+#> └─spec.json
 ```
 
 ## 5. Drift-aware upgrades & 3-tier attribution (`mode = "upgrade"`)
@@ -572,18 +673,22 @@ res_cmip6_upg <- shift_replay(
     baselines = c(Singapore = era5_tmy_epw),
     ui = shift_ui("none")
 )
-
-as.data.frame(res_cmip6_upg[, .(
-    classification,
-    max_abs_diff,
-    max_abs_diff_field,
-    drift_causes = vapply(drift_causes, paste, character(1L), collapse = ", "),
-    qa_status
-)])
-#>       classification max_abs_diff            max_abs_diff_field drift_causes
-#> 1 materially_drifted          Inf global_horizontal_illuminance baseline_epw
-#>   qa_status
-#> 1      pass
+res_cmip6_upg
+#> ══ Workflow Replay [future_epw · upgrade] ══════════════════════════════════════
+#> • Result: 0/1 output(s) equivalent (materially_drifted: 1)
+#> • Parent lock: 3100245f3c72
+#> • New lock: 9b1180779c71
+#> • Spec SHA-256: afddc2295374
+#> • Lock file: lock.json
+#> ── Outputs ─────────────────────────────────────────────────────────────────────
+#> ┌──────────────────────────────┬────────────────────┬──────────┬──────┐
+#> │ Product Id                   │ Classification     │ Max Diff │ Qa   │
+#> ├──────────────────────────────┼────────────────────┼──────────┼──────┤
+#> │ Singapore--MIRO...1e08e04b54 │ materially_drifted │ Inf      │ pass │
+#> └──────────────────────────────┴────────────────────┴──────────┴──────┘
+#> ── Details ─────────────────────────────────────────────────────────────────────
+#> • Singapore--MIRO...1e08e04b54: max_diff = Inf (global_horizontal_illuminance)
+#>   | causes: baseline_epw
 
 cmip6_new_lock <- attr(res_cmip6_upg, "new_lock")
 str(list(
@@ -597,8 +702,8 @@ str(list(
 ))
 #> List of 4
 #>  $ new_lock_file       : chr "lock.json"
-#>  $ original_lock_sha256: chr "347cafe55423"
-#>  $ parent_lock_sha256  : chr "347cafe55423"
+#>  $ original_lock_sha256: chr "3100245f3c72"
+#>  $ parent_lock_sha256  : chr "3100245f3c72"
 #>  $ chain_linked        : logi TRUE
 ```
 
@@ -633,16 +738,22 @@ res_tmy_upg <- shift_replay(
     inputs = era5_epw_dir,
     ui = shift_ui("none")
 )
-as.data.frame(res_tmy_upg[, .(
-    classification,
-    max_abs_diff = round(max_abs_diff, 3),
-    max_abs_diff_field,
-    drift_causes = vapply(drift_causes, paste, character(1L), collapse = ", ")
-)])
-#>       classification max_abs_diff   max_abs_diff_field
-#> 1 materially_drifted      145.139 atmospheric_pressure
-#>                       drift_causes
-#> 1 package_or_recipe, spec_modified
+res_tmy_upg
+#> ══ Workflow Replay [aggregate_epw · upgrade] ═══════════════════════════════════
+#> • Result: 0/1 output(s) equivalent (materially_drifted: 1)
+#> • Parent lock: 02a3eaa5b61b
+#> • New lock: bf16282a66bc
+#> • Spec SHA-256: a723d83c39c5
+#> • Lock file: lock.json
+#> ── Outputs ─────────────────────────────────────────────────────────────────────
+#> ┌──────────────────────────────┬────────────────────┬──────────┬──────┐
+#> │ Product Id                   │ Classification     │ Max Diff │ Qa   │
+#> ├──────────────────────────────┼────────────────────┼──────────┼──────┤
+#> │ Singapore--tmy--e2f20be5bf15 │ materially_drifted │ 145.139  │ pass │
+#> └──────────────────────────────┴────────────────────┴──────────┴──────┘
+#> ── Details ─────────────────────────────────────────────────────────────────────
+#> • Singapore--tmy--e2f20be5bf15: max_diff = 145.139 (atmospheric_pressure) |
+#>   causes: package_or_recipe, spec_modified
 
 res_tmy_tol <- shift_replay(
     spec = tmy_nosmooth_path,
@@ -659,16 +770,22 @@ res_tmy_tol <- shift_replay(
     ),
     ui = shift_ui("none")
 )
-as.data.frame(res_tmy_tol[, .(
-    classification,
-    max_abs_diff = round(max_abs_diff, 3),
-    max_abs_diff_field,
-    drift_causes = vapply(drift_causes, paste, character(1L), collapse = ", ")
-)])
-#>           classification max_abs_diff   max_abs_diff_field
-#> 1 numerically_equivalent      145.139 atmospheric_pressure
-#>                       drift_causes
-#> 1 package_or_recipe, spec_modified
+res_tmy_tol
+#> ══ Workflow Replay [aggregate_epw · upgrade] ═══════════════════════════════════
+#> • Result: 1/1 output(s) equivalent (numerically_equivalent: 1)
+#> • Parent lock: 02a3eaa5b61b
+#> • New lock: c2e92ee1aad0
+#> • Spec SHA-256: a723d83c39c5
+#> • Lock file: lock.json
+#> ── Outputs ─────────────────────────────────────────────────────────────────────
+#> ┌──────────────────────────────┬────────────────────────┬──────────┬──────┐
+#> │ Product Id                   │ Classification         │ Max Diff │ Qa   │
+#> ├──────────────────────────────┼────────────────────────┼──────────┼──────┤
+#> │ Singapore--tmy--e2f20be5bf15 │ numerically_equivalent │ 145.139  │ pass │
+#> └──────────────────────────────┴────────────────────────┴──────────┴──────┘
+#> ── Details ─────────────────────────────────────────────────────────────────────
+#> • Singapore--tmy--e2f20be5bf15: max_diff = 145.139 (atmospheric_pressure) |
+#>   causes: package_or_recipe, spec_modified
 attr(res_tmy_tol, "all_equivalent")
 #> [1] TRUE
 ```
@@ -708,20 +825,25 @@ cmip6_ext_lock <- shift_lock(
 )
 cmip6_ext_lock
 #> <shift_lock> pipeline=extract_cmip6 schema_version=1.0.0
-#>   created_at: 2026-12-11T03:16:57Z | spec_sha256: 2db62d9f2adc
+#>   created_at: 2026-12-11T04:09:44Z | spec_sha256: 2db62d9f2adc
 #>   outputs: 2 | baselines: 0 | cmip6_files: 2
 
 ver_cmip6_ext <- shift_verify(
     file.path(cmip6_ext_dir, "lock.json"),
     dir = cmip6_ext_store
 )
-as.data.frame(ver_cmip6_ext[, .(product_id, status, sha256_ok, readback_ok)])
-#>                                                                       product_id
-#> 1 extract_cmip6--Singapore--MIROC6--r1i1p1f1--gn--ssp585--tas--mon--fa49a4f4011e
-#> 2 extract_cmip6--Singapore--MIROC6--r1i1p1f1--gn--ssp585--psl--mon--a265629e9490
-#>   status sha256_ok readback_ok
-#> 1     ok      TRUE        TRUE
-#> 2     ok      TRUE        TRUE
+ver_cmip6_ext
+#> ══ Lock Verification [extract_cmip6] ═══════════════════════════════════════════
+#> • Result: 2/2 output(s) valid (ok: 2)
+#> • Lock SHA-256: 6eeaa2b591d2
+#> • Spec SHA-256: 2db62d9f2adc
+#> ── Outputs ─────────────────────────────────────────────────────────────────────
+#> ┌────────────────────────┬────────┬─────────┬────────┬──────────┬────┐
+#> │ Product Id             │ Status │ Size Ok │ Sha Ok │ Readback │ Qa │
+#> ├────────────────────────┼────────┼─────────┼────────┼──────────┼────┤
+#> │ Singapore--tas--fa49a4 │ ok     │ yes     │ yes    │ yes      │ -  │
+#> │ Singapore--psl--a26562 │ ok     │ yes     │ yes    │ yes      │ -  │
+#> └────────────────────────┴────────┴─────────┴────────┴──────────┴────┘
 ```
 
 ## 7. Run the same lifecycle from the CLI

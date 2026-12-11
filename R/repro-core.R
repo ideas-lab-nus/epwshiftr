@@ -2485,4 +2485,79 @@ print.shift_lock <- function(x, ...) {
 }
 # }}}
 
+# Shorten product_id values for compact console receipt tables by stripping any
+# redundant `<pipeline>--` prefix (already shown in the receipt header) and,
+# when entries still exceed `max_width`, keeping distinguishing segments (plus
+# the trailing short content hash) so multi-row tables stay readable at a glance.
+# repro__display_product_id {{{
+repro__display_product_id <- function(pid, pipeline = NULL, max_width = 26L) {
+    vals <- as.character(pid)
+    if (!length(vals)) {
+        return(character())
+    }
+    out <- vals
+    pipe <- state__nonempty_chr1(pipeline, default = NULL)
+    if (!is.null(pipe)) {
+        prefix <- paste0(pipe, "--")
+        hit <- !is.na(out) & startsWith(out, prefix)
+        if (any(hit)) {
+            out[hit] <- substring(out[hit], nchar(prefix) + 1L)
+        }
+        if (identical(pipe, "aggregate_epw")) {
+            agg_pfx <- "aggregated_epw--"
+            hit_agg <- !is.na(out) & startsWith(out, agg_pfx)
+            if (any(hit_agg)) {
+                out[hit_agg] <- substring(out[hit_agg], nchar(agg_pfx) + 1L)
+            }
+        }
+    }
+    max_w <- max(16L, as.integer(max_width[[1L]]))
+    ok <- !is.na(out) & nzchar(out)
+    if (any(ok & nchar(out) > max_w)) {
+        parts_list <- strsplit(out[ok], "--", fixed = TRUE)
+        lens <- lengths(parts_list)
+        if (
+            length(parts_list) > 1L &&
+                length(unique(lens)) == 1L &&
+                lens[[1L]] >= 4L
+        ) {
+            k <- lens[[1L]]
+            mat <- do.call(rbind, parts_list)
+            varies <- vapply(
+                seq_len(k),
+                function(j) length(unique(mat[, j])) > 1L,
+                logical(1L)
+            )
+            keep_cols <- sort(unique(c(1L, which(varies), k)))
+            shortened <- vapply(
+                seq_len(nrow(mat)),
+                function(i) {
+                    toks <- mat[i, keep_cols]
+                    last <- toks[[length(toks)]]
+                    if (grepl("^[0-9a-f]{12}$", last)) {
+                        toks[[length(toks)]] <- substr(last, 1L, 6L)
+                    }
+                    paste(toks, collapse = "--")
+                },
+                character(1L)
+            )
+            over_ok <- nchar(out[ok]) > max_w
+            out[which(ok)[over_ok]] <- shortened[over_ok]
+        }
+    }
+    long <- !is.na(out) & nchar(out) > max_w
+    if (any(long)) {
+        tail_n <- min(10L, max(6L, floor((max_w - 3L) / 2L)))
+        head_n <- max(4L, max_w - tail_n - 3L)
+        out[long] <- paste0(
+            substr(out[long], 1L, head_n),
+            "...",
+            substr(out[long], nchar(out[long]) - tail_n + 1L, nchar(out[long]))
+        )
+    }
+    out[is.na(out) | !nzchar(out)] <- "-"
+    out
+}
+# }}}
+
 # vim: fdm=marker :

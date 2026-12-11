@@ -350,9 +350,30 @@ shift_replay <- function(
 
 #' @rdname shift_replay
 #' @param x A `shift_replay_result` object returned by [shift_replay()].
+#' @param n Maximum number of output rows to display in the compact receipt
+#'   table. Use `Inf` or `NULL` to show all rows. Default: `10L`.
+#' @param width Optional console width override in characters. Default: `NULL`.
+#' @param verbose Whether to display full SHA-256 digests, full local lock path,
+#'   and print the full underlying `data.table` with all columns. Default:
+#'   `FALSE`.
+#' @param ... Additional arguments passed to the underlying `data.table`
+#'   `print()` method when `verbose = TRUE`.
 #' @export
 # print.shift_replay_result {{{
-print.shift_replay_result <- function(x, ...) {
+print.shift_replay_result <- function(
+    x,
+    n = 10L,
+    width = NULL,
+    verbose = FALSE,
+    ...
+) {
+    if (is.null(n)) {
+        n <- Inf
+    }
+    checkmate::assert_number(n, lower = 1, finite = FALSE)
+    checkmate::assert_integerish(width, lower = 40L, len = 1L, null.ok = TRUE)
+    checkmate::assert_flag(verbose)
+
     mode <- state__chr1(attr(x, "mode", exact = TRUE), default = "unknown")
     pipeline <- state__chr1(
         attr(x, "pipeline", exact = TRUE),
@@ -395,44 +416,166 @@ print.shift_replay_result <- function(x, ...) {
         "no outputs"
     }
 
-    short_sha <- function(s) {
-        if (is.na(s) || !nzchar(s)) "NA" else substr(s, 1L, 12L)
+    fmt_sha <- function(s) {
+        if (is.na(s) || !nzchar(s)) {
+            return(NULL)
+        }
+        if (isTRUE(verbose)) s else substr(s, 1L, 12L)
     }
 
-    lines <- cli::cli_fmt({
-        cli::cli_rule(
-            left = "epwshiftr Workflow Replay ({.val {mode}})",
-            right = "{.field {pipeline}}"
-        )
-        if (all_bit) {
-            cli::cli_alert_success(
-                "{n_eq}/{n_total} output(s) bit-exact ({cls_summary})."
-            )
-        } else if (all_eq) {
-            cli::cli_alert_success(
-                "{n_eq}/{n_total} output(s) equivalent ({cls_summary})."
-            )
+    result_text <- if (all_bit) {
+        sprintf("%d/%d output(s) bit-exact (%s)", n_eq, n_total, cls_summary)
+    } else {
+        sprintf("%d/%d output(s) equivalent (%s)", n_eq, n_total, cls_summary)
+    }
+    result_badge <- term__colorize(
+        if (all_eq) "completed" else "failed",
+        result_text
+    )
+
+    facts <- list(
+        "Result" = result_badge,
+        "Parent lock" = fmt_sha(orig_sha),
+        "New lock" = fmt_sha(new_sha),
+        "Spec SHA-256" = fmt_sha(spec_sha)
+    )
+    if (!is.na(new_path) && nzchar(new_path)) {
+        facts[["Lock file"]] <- if (isTRUE(verbose)) {
+            new_path
         } else {
-            cli::cli_alert_danger(
-                "{n_eq}/{n_total} output(s) equivalent ({cls_summary})."
-            )
+            basename(new_path)
         }
-        cli::cli_text(
-            "parent lock: {.val {short_sha(orig_sha)}} | new lock: {.val {short_sha(new_sha)}} | spec: {.val {short_sha(spec_sha)}}"
-        )
-        if (!is.na(new_path) && nzchar(new_path)) {
-            cli::cli_text("lock file: {.path {new_path}}")
+    }
+
+    term__use_width(width)
+    lines <- cli::cli_fmt({
+        esg__print_header(sprintf(
+            "Workflow Replay [%s \u00b7 %s]",
+            pipeline,
+            mode
+        ))
+        esg__print_facts(facts)
+        if (!isTRUE(verbose)) {
+            cli::cli_rule("Outputs")
+            if (!n_total) {
+                cli::cli_alert_info("No outputs recorded.")
+            } else {
+                max_rows <- if (is.infinite(n)) n_total else as.integer(n)
+                shown_dt <- x[seq_len(min(n_total, max_rows))]
+                raw_pid <- as.character(shown_dt[["product_id"]])
+                if ("original_product_id" %in% names(shown_dt)) {
+                    orig_pid <- as.character(shown_dt[["original_product_id"]])
+                    miss_pid <- is.na(raw_pid) | !nzchar(raw_pid)
+                    raw_pid[miss_pid] <- orig_pid[miss_pid]
+                }
+                diffs <- suppressWarnings(as.numeric(shown_dt[[
+                    "max_abs_diff"
+                ]]))
+                diff_fields <- if ("max_abs_diff_field" %in% names(shown_dt)) {
+                    as.character(shown_dt[["max_abs_diff_field"]])
+                } else {
+                    rep(NA_character_, nrow(shown_dt))
+                }
+                diff_lbl <- vapply(
+                    seq_len(nrow(shown_dt)),
+                    function(i) {
+                        d <- diffs[[i]]
+                        if (is.na(d)) {
+                            return("-")
+                        }
+                        if (is.infinite(d)) {
+                            "Inf"
+                        } else if (d == 0) {
+                            "0"
+                        } else {
+                            formatC(round(d, 3), format = "fg", digits = 6)
+                        }
+                    },
+                    character(1L)
+                )
+                causes_lbl <- if ("drift_causes" %in% names(shown_dt)) {
+                    vapply(
+                        shown_dt[["drift_causes"]],
+                        function(v) {
+                            vals <- as.character(unlist(v, use.names = FALSE))
+                            vals <- vals[!is.na(vals) & nzchar(vals)]
+                            if (length(vals)) {
+                                paste(vals, collapse = ", ")
+                            } else {
+                                "-"
+                            }
+                        },
+                        character(1L)
+                    )
+                } else {
+                    rep("-", nrow(shown_dt))
+                }
+
+                disp <- data.frame(
+                    product_id = repro__display_product_id(
+                        raw_pid,
+                        pipeline = pipeline,
+                        max_width = 28L
+                    ),
+                    classification = as.character(shown_dt[["classification"]]),
+                    max_diff = diff_lbl,
+                    qa = as.character(shown_dt[["qa_status"]]),
+                    stringsAsFactors = FALSE
+                )
+
+                term__render_table(
+                    disp,
+                    max_rows = max_rows,
+                    show_types = FALSE,
+                    more_hint = "pass n = Inf or verbose = TRUE for all rows.",
+                    hidden_hint = "Pass verbose = TRUE for all columns.",
+                    total_rows = n_total,
+                    width = width
+                )
+                has_detail <- (!is.na(diff_fields) & nzchar(diff_fields)) |
+                    (causes_lbl != "-")
+                detail_idx <- which(has_detail)
+                if (length(detail_idx)) {
+                    cli::cli_rule("Details")
+                    for (i in detail_idx) {
+                        lbl <- disp$product_id[[i]]
+                        parts <- character()
+                        if (
+                            !is.na(diff_fields[[i]]) && nzchar(diff_fields[[i]])
+                        ) {
+                            parts <- c(
+                                parts,
+                                sprintf(
+                                    "max_diff = %s (%s)",
+                                    diff_lbl[[i]],
+                                    diff_fields[[i]]
+                                )
+                            )
+                        }
+                        if (causes_lbl[[i]] != "-") {
+                            parts <- c(
+                                parts,
+                                sprintf("causes: %s", causes_lbl[[i]])
+                            )
+                        }
+                        detail_txt <- paste(parts, collapse = " | ")
+                        cli::cli_bullets(c("*" = "{lbl}: {detail_txt}"))
+                    }
+                }
+            }
         }
     })
     cat(lines, sep = "\n")
 
-    out <- data.table::copy(x)
-    data.table::setattr(
-        out,
-        "class",
-        setdiff(class(out), "shift_replay_result")
-    )
-    print(out, ...)
+    if (isTRUE(verbose)) {
+        out <- data.table::copy(x)
+        data.table::setattr(
+            out,
+            "class",
+            setdiff(class(out), "shift_replay_result")
+        )
+        print(out, ...)
+    }
     invisible(x)
 }
 # }}}

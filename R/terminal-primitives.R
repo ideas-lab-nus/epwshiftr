@@ -521,6 +521,7 @@ TERM_TABLE_STATUS_TOKENS <- local({
     groups <- list(
         failed = c(
             "error",
+            "fail",
             "failed",
             "failure",
             "cancelled",
@@ -528,9 +529,15 @@ TERM_TABLE_STATUS_TOKENS <- local({
             "retracted",
             "invalid",
             "bad",
-            "blocked"
+            "blocked",
+            "size_mismatch",
+            "sha256_mismatch",
+            "readback_failed",
+            "qa_failed",
+            "materially_drifted"
         ),
         partial = c(
+            "warn",
             "warning",
             "stale",
             "changed",
@@ -542,12 +549,15 @@ TERM_TABLE_STATUS_TOKENS <- local({
         ),
         completed = c(
             "ok",
+            "pass",
             "done",
             "current",
             "success",
             "verified",
             "complete",
-            "completed"
+            "completed",
+            "bit_exact",
+            "numerically_equivalent"
         ),
         running = c(
             "queued",
@@ -1152,7 +1162,8 @@ term__table_alignments <- function(x) {
         function(nm) {
             if (
                 is.numeric(x[[nm]]) ||
-                    grepl(num_pat, nm, ignore.case = TRUE)
+                    (!is.logical(x[[nm]]) &&
+                        grepl(num_pat, nm, ignore.case = TRUE))
             ) {
                 "right"
             } else {
@@ -1344,7 +1355,7 @@ term__color_boolean <- function(x, name) {
 term__format_named_cell <- function(x, name) {
     if (
         grepl(
-            "(^status$|change_type|check_status|event$)",
+            "(^status$|change_type|check_status|event$|classification|^qa$)",
             name,
             ignore.case = TRUE
         )

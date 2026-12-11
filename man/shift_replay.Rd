@@ -25,7 +25,7 @@ shift_replay(
   ...
 )
 
-\method{print}{shift_replay_result}(x, ...)
+\method{print}{shift_replay_result}(x, n = 10L, width = NULL, verbose = FALSE, ...)
 }
 \arguments{
 \item{spec}{Path to a \code{spec.json} file (\code{character(1)}) or a parsed
@@ -96,10 +96,19 @@ overwrite an existing file at \code{lock_path} or \code{spec_path}.}
 
 \item{ui}{A \code{ShiftUiOptions} object created by \code{\link[=shift_ui]{shift_ui()}}.}
 
-\item{...}{Additional mode-specific arguments (in \code{mode = "verify"},
-optional \code{strict = FALSE} forwarded to \code{\link[=shift_verify]{shift_verify()}}).}
+\item{...}{Additional arguments passed to the underlying \code{data.table}
+\code{print()} method when \code{verbose = TRUE}.}
 
 \item{x}{A \code{shift_replay_result} object returned by \code{\link[=shift_replay]{shift_replay()}}.}
+
+\item{n}{Maximum number of output rows to display in the compact receipt
+table. Use \code{Inf} or \code{NULL} to show all rows. Default: \code{10L}.}
+
+\item{width}{Optional console width override in characters. Default: \code{NULL}.}
+
+\item{verbose}{Whether to display full SHA-256 digests, full local lock path,
+and print the full underlying \code{data.table} with all columns. Default:
+\code{FALSE}.}
 }
 \value{
 In \code{mode = "verify"}, returns a \code{shift_verify_result} object from

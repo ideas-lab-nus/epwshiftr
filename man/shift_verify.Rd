@@ -7,7 +7,7 @@
 \usage{
 shift_verify(lock, dir = NULL, files = NULL, readback = TRUE, strict = FALSE)
 
-\method{print}{shift_verify_result}(x, ...)
+\method{print}{shift_verify_result}(x, n = 10L, width = NULL, verbose = FALSE, ...)
 }
 \arguments{
 \item{lock}{Path to a \code{lock.json} file (\code{character(1)}) or an already-parsed
@@ -37,8 +37,17 @@ structured summary if any output has \code{status != "ok"}.}
 
 \item{x}{A \code{shift_verify_result} object returned by \code{\link[=shift_verify]{shift_verify()}}.}
 
+\item{n}{Maximum number of output rows to display in the compact receipt
+table. Use \code{Inf} or \code{NULL} to show all rows. Default: \code{10L}.}
+
+\item{width}{Optional console width override in characters. Default: \code{NULL}.}
+
+\item{verbose}{Whether to display full SHA-256 digests and print the full
+underlying \code{data.table} with all columns (including local file paths).
+Default: \code{FALSE}.}
+
 \item{...}{Additional arguments passed to the underlying \code{data.table}
-\code{print()} method.}
+\code{print()} method when \code{verbose = TRUE}.}
 }
 \value{
 A \code{\link[data.table:data.table]{data.table::data.table()}} with class

@@ -118,6 +118,50 @@ if (nzchar(seed_cmip6_ext) && dir.exists(seed_cmip6_ext)) {
 }
 ```
 
+```{r tree-helper, include = FALSE}
+show_dir_tree <- function(root, label = basename(root), max_depth = 4L, max_children = 8L) {
+    nodes <- list()
+    add_node <- function(id, children, text = id) {
+        nodes[[length(nodes) + 1L]] <<- list(id = id, children = children, text = text)
+    }
+    walk <- function(path, id, text, depth) {
+        if (!dir.exists(path) || depth >= max_depth) {
+            add_node(id, character(), text)
+            return(invisible(NULL))
+        }
+        entries <- sort(list.files(path, all.files = FALSE, full.names = TRUE, no.. = TRUE))
+        is_d <- dir.exists(entries)
+        entries <- c(entries[is_d], entries[!is_d])
+        extra <- 0L
+        if (length(entries) > max_children) {
+            extra <- length(entries) - max_children
+            entries <- entries[seq_len(max_children)]
+        }
+        child_ids <- paste0(id, "/", basename(entries))
+        if (extra > 0L) {
+            child_ids <- c(child_ids, paste0(id, "/...more"))
+        }
+        add_node(id, child_ids, text)
+        for (i in seq_along(entries)) {
+            ep <- entries[[i]]
+            nm <- basename(ep)
+            walk(ep, child_ids[[i]], if (dir.exists(ep)) paste0(nm, "/") else nm, depth + 1L)
+        }
+        if (extra > 0L) {
+            add_node(paste0(id, "/...more"), character(), sprintf("... (%d more)", extra))
+        }
+    }
+    walk(root, label, paste0(label, "/"), 0L)
+    df <- data.frame(
+        id = vapply(nodes, `[[`, character(1L), "id"),
+        stringsAsFactors = FALSE
+    )
+    df$children <- lapply(nodes, `[[`, "children")
+    df$label <- vapply(nodes, `[[`, character(1L), "text")
+    cat(cli::tree(df), sep = "\n")
+}
+```
+
 ```{r cmip6-future-run}
 cmip6_dir <- file.path(work_dir, "future-epw")
 batch <- shift_epw_future(
@@ -137,6 +181,14 @@ batch <- shift_epw_future(
 )
 
 shift_status(batch)
+```
+
+The portable delivery directory (`cmip6_dir`) stays cleanly separated from the
+local DuckDB `store`, containing only the generated EPW outputs alongside
+`spec.json` and `lock.json`:
+
+```{r cmip6-dir-tree, echo = FALSE}
+show_dir_tree(cmip6_dir, label = "future-epw", max_depth = 7L)
 ```
 
 Inspect the exported `spec.json` and `lock.json`. Notice that every upstream
@@ -220,14 +272,7 @@ single-token edit in the EPW header comment is caught as `"sha256_mismatch"`:
 
 ```{r cmip6-verify}
 ver_ok <- shift_verify(lock_path)
-as.data.frame(ver_ok[, .(
-    product_id,
-    status,
-    size_ok,
-    sha256_ok,
-    readback_ok,
-    recorded_qa_status
-)])
+ver_ok
 attr(ver_ok, "all_valid")
 
 pid <- out_entry$product_id
@@ -237,7 +282,7 @@ orig_future_epw <- file.path(cmip6_dir, out_entry$path_hint)
 moved_epw <- file.path(work_dir, "relocated-singapore-miroc6-2060s.epw")
 invisible(file.copy(orig_future_epw, moved_epw))
 ver_moved <- shift_verify(lock_path, files = stats::setNames(moved_epw, pid))
-as.data.frame(ver_moved[, .(product_id, status, sha256_ok, readback_ok)])
+ver_moved
 
 # Same-length tampered copy -> caught as sha256_mismatch
 tampered_epw <- file.path(work_dir, "tampered-singapore-miroc6-2060s.epw")
@@ -246,7 +291,7 @@ txt[[6L]] <- sub("epwshiftr", "tampered!", txt[[6L]], fixed = TRUE)
 writeLines(txt, tampered_epw)
 
 ver_bad <- shift_verify(lock_path, files = stats::setNames(tampered_epw, pid))
-as.data.frame(ver_bad[, .(product_id, status, size_ok, sha256_ok, message)])
+ver_bad
 ```
 
 Calling `shift_replay(lock = lock_path, mode = "verify")` delegates directly to
@@ -297,12 +342,7 @@ res_cmip6_strict <- shift_replay(
     ui = shift_ui("none")
 )
 
-as.data.frame(res_cmip6_strict[, .(
-    product_id,
-    classification,
-    max_abs_diff,
-    qa_status
-)])
+res_cmip6_strict
 attr(res_cmip6_strict, "all_bit_exact")
 ```
 
@@ -353,8 +393,7 @@ ver_era5_ext <- shift_verify(
     file.path(era5_ext_dir, "lock.json"),
     dir = era5_store
 )
-c(n_partitions = nrow(ver_era5_ext), all_valid = attr(ver_era5_ext, "all_valid"))
-as.data.frame(ver_era5_ext[1:4, .(product_id, status, readback_ok)])
+print(ver_era5_ext, n = 4L)
 
 # Stage 2: reanalysis_epw (reuses shared store, zero extra downloads)
 era5_epw_dir <- file.path(work_dir, "era5-epw")
@@ -374,7 +413,7 @@ era5_epw_lock <- shift_lock(
 era5_epw_lock
 
 ver_era5_epw <- shift_verify(file.path(era5_epw_dir, "lock.json"))
-as.data.frame(ver_era5_epw[, .(product_id, status, sha256_ok, readback_ok)])
+ver_era5_epw
 ```
 
 Now synthesize a real ISO 15927-4 TMY EPW from the three Singapore ERA5 annual
@@ -396,7 +435,7 @@ tmy_lock <- shift_lock(tmy_res, path = tmy_lock_path, spec = tmy_spec)
 tmy_lock
 
 ver_tmy <- shift_verify(tmy_lock_path)
-as.data.frame(ver_tmy[, .(product_id, status, sha256_ok, readback_ok)])
+ver_tmy
 
 res_tmy_strict <- shift_replay(
     spec = tmy_spec_path,
@@ -406,7 +445,21 @@ res_tmy_strict <- shift_replay(
     inputs = era5_epw_dir,
     ui = shift_ui("none")
 )
-as.data.frame(res_tmy_strict[, .(product_id, classification, max_abs_diff, qa_status)])
+res_tmy_strict
+```
+
+Comparing the local `era5-store/` cache against the portable delivery
+directories (`era5-epw/` and `era5-tmy/`) makes the separation clear: the store
+keeps reusable DuckDB catalogs and Parquet/raw climate slices on one machine,
+while each delivery directory is self-contained with its own `spec.json`,
+`lock.json`, and EPW artifacts:
+
+```{r era5-dir-trees, echo = FALSE}
+show_dir_tree(era5_store, label = "era5-store", max_depth = 2L, max_children = 12L)
+cat("\n")
+show_dir_tree(era5_epw_dir, label = "era5-epw", max_depth = 3L, max_children = 6L)
+cat("\n")
+show_dir_tree(tmy_dir, label = "era5-tmy", max_depth = 2L, max_children = 6L)
 ```
 
 ## 5. Drift-aware upgrades & 3-tier attribution (`mode = "upgrade"`)
@@ -490,14 +543,7 @@ res_cmip6_upg <- shift_replay(
     baselines = c(Singapore = era5_tmy_epw),
     ui = shift_ui("none")
 )
-
-as.data.frame(res_cmip6_upg[, .(
-    classification,
-    max_abs_diff,
-    max_abs_diff_field,
-    drift_causes = vapply(drift_causes, paste, character(1L), collapse = ", "),
-    qa_status
-)])
+res_cmip6_upg
 
 cmip6_new_lock <- attr(res_cmip6_upg, "new_lock")
 str(list(
@@ -541,12 +587,7 @@ res_tmy_upg <- shift_replay(
     inputs = era5_epw_dir,
     ui = shift_ui("none")
 )
-as.data.frame(res_tmy_upg[, .(
-    classification,
-    max_abs_diff = round(max_abs_diff, 3),
-    max_abs_diff_field,
-    drift_causes = vapply(drift_causes, paste, character(1L), collapse = ", ")
-)])
+res_tmy_upg
 
 res_tmy_tol <- shift_replay(
     spec = tmy_nosmooth_path,
@@ -563,12 +604,7 @@ res_tmy_tol <- shift_replay(
     ),
     ui = shift_ui("none")
 )
-as.data.frame(res_tmy_tol[, .(
-    classification,
-    max_abs_diff = round(max_abs_diff, 3),
-    max_abs_diff_field,
-    drift_causes = vapply(drift_causes, paste, character(1L), collapse = ", ")
-)])
+res_tmy_tol
 attr(res_tmy_tol, "all_equivalent")
 ```
 
@@ -610,7 +646,7 @@ ver_cmip6_ext <- shift_verify(
     file.path(cmip6_ext_dir, "lock.json"),
     dir = cmip6_ext_store
 )
-as.data.frame(ver_cmip6_ext[, .(product_id, status, sha256_ok, readback_ok)])
+ver_cmip6_ext
 ```
 
 ## 7. Run the same lifecycle from the CLI
