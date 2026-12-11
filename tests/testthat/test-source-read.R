@@ -1,6 +1,6 @@
 # Keep source-pool tests independent of machine defaults and global daemons.
 test_that("source workers overlap tasks and collect in the owning process", {
-    withr::local_options(epwshiftr.mirai_workers = 2L)
+    withr::local_options(epwshiftr.workers = 2L)
     owner <- Sys.getpid()
     result <- vector("list", 3L)
     source__apply(
@@ -25,7 +25,7 @@ test_that("source workers overlap tasks and collect in the owning process", {
         max(result[[1L]]$start, result[[2L]]$start),
         min(result[[1L]]$stop, result[[2L]]$stop)
     )
-    withr::local_options(epwshiftr.mirai_workers = 0L)
+    withr::local_options(epwshiftr.workers = 0L)
     expect_error(
         source__apply(list(1), identity, function(...) NULL),
         "positive|>=|greater"
@@ -33,7 +33,7 @@ test_that("source workers overlap tasks and collect in the owning process", {
 })
 
 test_that("fatal source failures drain active work without dispatching more", {
-    withr::local_options(epwshiftr.mirai_workers = 2L)
+    withr::local_options(epwshiftr.workers = 2L)
     paths <- file.path(
         tempdir(),
         paste0("source-pool-", Sys.getpid(), "-", 1:3)
@@ -68,7 +68,7 @@ test_that("fatal source failures drain active work without dispatching more", {
 
 test_that("native worker payloads preserve actual CF bounds and site results", {
     skip_on_cran()
-    withr::local_options(epwshiftr.mirai_workers = 2L, epwshiftr.cache = FALSE)
+    withr::local_options(epwshiftr.workers = 2L, epwshiftr.cache = FALSE)
     paths <- c(tempfile(fileext = ".nc"), tempfile(fileext = ".nc"))
     on.exit(unlink(paths), add = TRUE)
     jobs <- lapply(seq_along(paths), function(index) {
@@ -212,7 +212,7 @@ test_that("native worker payloads preserve actual CF bounds and site results", {
 
 # A one-file interactive workflow must retain cancellation and heartbeat polling.
 test_that("a single visible source read leaves the reporter responsive", {
-    withr::local_options(epwshiftr.mirai_workers = 1L)
+    withr::local_options(epwshiftr.workers = 1L)
     owner <- Sys.getpid()
     heartbeats <- 0L
     pid <- NULL
@@ -236,7 +236,7 @@ test_that("a single visible source read leaves the reporter responsive", {
 # A persistence error belongs to the owning process, but must not destroy the
 # other reader's already started work or dispatch an additional source.
 test_that("collector failures drain readers and stop dispatching", {
-    withr::local_options(epwshiftr.mirai_workers = 2L)
+    withr::local_options(epwshiftr.workers = 2L)
     root <- withr::local_tempdir()
     jobs <- lapply(1:3, function(index) list(index = index, root = root))
     expect_error(
@@ -270,7 +270,7 @@ test_that("collector failures drain readers and stop dispatching", {
 
 test_that("file isolation callbacks allow independent sources to finish", {
     for (workers in c(1L, 2L)) {
-        withr::local_options(epwshiftr.mirai_workers = workers)
+        withr::local_options(epwshiftr.workers = workers)
         done <- integer()
         failed <- integer()
         source__apply(

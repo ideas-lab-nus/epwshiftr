@@ -2500,6 +2500,35 @@ shift_status <- function(x, store = NULL, refresh = TRUE) {
                     }
                     return("partial")
                 }
+                if (isFALSE(x@meta$complete)) {
+                    has_persisted <- length(ids$plan_id) > 0L
+                    acq_n <- as.integer(state__coalesce(
+                        x@meta$acquired_series,
+                        0L
+                    ))
+                    reuse_n <- as.integer(state__coalesce(
+                        x@meta$reused_series,
+                        0L
+                    ))
+                    if (
+                        !has_persisted &&
+                            is.list(x@meta$reanalysis_store) &&
+                            identical(acq_n + reuse_n, 0L)
+                    ) {
+                        acq_n <- as.integer(state__coalesce(
+                            x@meta$reanalysis_store$acquired_series,
+                            0L
+                        ))
+                        reuse_n <- as.integer(state__coalesce(
+                            x@meta$reanalysis_store$reused_series,
+                            0L
+                        ))
+                    }
+                    if (has_persisted || (acq_n + reuse_n) > 0L) {
+                        return("partial")
+                    }
+                    return("failed")
+                }
                 coverage <- tryCatch(
                     store$coverage(plan_id = ids$plan_id),
                     error = function(e) data.table::data.table()

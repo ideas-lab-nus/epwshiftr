@@ -35,8 +35,15 @@ requests are made. Default: \code{TRUE}
 \item \code{epwshiftr.dir_cache}: The directory for disposable cache entries. Deleting
 this directory can require re-fetching or re-parsing data, but should not
 invalidate a persistent store.
-\item \code{epwshiftr.mirai_workers}: Maximum concurrent source readers, default \code{4}.
-Set to \code{1} for serial reads. Single-task and batch workflows share this limit.
+\item \code{epwshiftr.workers}: Default maximum concurrent remote source workers,
+default \code{4}. Set to \code{1} for serial reads across all remote sources.
+Single-task and batch workflows share this ceiling.
+\item \code{epwshiftr.workers.cmip6}: Optional CMIP6/ESGF remote worker override,
+default \code{NULL} (inheriting \code{epwshiftr.workers}).
+\item \code{epwshiftr.workers.reanalysis}: Optional ERA5/reanalysis remote worker
+override, default \code{NULL} (resolving to
+\code{min(getOption("epwshiftr.workers", 4L), 3L)} to respect Copernicus CDS
+per-account queue limits). Set to \code{1} for serial reanalysis downloads.
 \item \code{epwshiftr.ui_height}: Optional terminal display height; unset by default.
 \item \code{epwshiftr.cache_max_size}: Disposable cache capacity in bytes, default 1 GiB.
 \item \code{epwshiftr.cache_max_age}: Disposable cache lifetime in seconds, default 1800.

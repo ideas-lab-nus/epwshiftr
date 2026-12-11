@@ -387,7 +387,7 @@ test_that("open_pool captures worker identities and bootstraps single and multi 
                         pid = Sys.getpid(),
                         ns = isNamespaceLoaded("epwshiftr"),
                         dt_threads = data.table::getDTthreads(),
-                        workers_opt = getOption("epwshiftr.mirai_workers"),
+                        workers_opt = getOption("epwshiftr.workers"),
                         progress_opt = getOption("epwshiftr.progress")
                     ),
                     .compute = pool$profile
@@ -704,7 +704,7 @@ test_that("retire_workers guards against identity mismatch and concurrent exit r
 
 test_that("source__apply mid-flight reporter cancellation leaves zero orphaned workers", {
     skip_on_cran()
-    withr::local_options(epwshiftr.mirai_workers = 2L)
+    withr::local_options(epwshiftr.workers = 2L)
     baseline_children <- vapply(
         ps::ps_children(ps::ps_handle()),
         ps::ps_pid,

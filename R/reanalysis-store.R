@@ -1201,6 +1201,346 @@ reanalysis_store__read_series <- function(
 }
 # }}}
 
+# Build an empty typed failure table for partial ERA5 acquisition diagnostics.
+# reanalysis_store__empty_failures {{{
+reanalysis_store__empty_failures <- function() {
+    data.table::data.table(
+        site_id = character(),
+        variable_id = character(),
+        year_start = integer(),
+        year_end = integer(),
+        access = character(),
+        error_class = character(),
+        error = character()
+    )
+}
+# }}}
+
+# Record one structured slice-acquisition failure row.
+# reanalysis_store__failure_row {{{
+reanalysis_store__failure_row <- function(
+    site_id,
+    variable_id,
+    year_start,
+    year_end,
+    access,
+    error
+) {
+    err_class <- if (inherits(error, "condition")) {
+        class(error)[[1L]]
+    } else {
+        "error"
+    }
+    err_msg <- if (inherits(error, "condition")) {
+        conditionMessage(error)
+    } else {
+        as.character(error)[[1L]]
+    }
+    data.table::data.table(
+        site_id = as.character(site_id)[[1L]],
+        variable_id = as.character(variable_id)[[1L]],
+        year_start = as.integer(year_start)[[1L]],
+        year_end = as.integer(year_end)[[1L]],
+        access = as.character(access)[[1L]],
+        error_class = as.character(err_class)[[1L]],
+        error = as.character(err_msg)[[1L]]
+    )
+}
+# }}}
+
+# Auth and dataset-licence errors apply globally to the configured CDS account
+# and must abort immediately rather than dispatching doomed sibling requests.
+# reanalysis_store__is_global_blocker {{{
+reanalysis_store__is_global_blocker <- function(error) {
+    inherits(
+        error,
+        c("epwshiftr_cds_auth_error", "epwshiftr_cds_license_error")
+    )
+}
+# }}}
+
+# Pre-check cached raw NetCDF assets once in the owning process so parallel
+# mirai workers never open reanalysis.duckdb concurrently with the writer.
+# reanalysis_store__lookup_cached_assets {{{
+reanalysis_store__lookup_cached_assets <- function(store, asset_ids) {
+    asset_ids <- unique(as.character(asset_ids))
+    asset_ids <- asset_ids[!is.na(asset_ids) & nzchar(asset_ids)]
+    if (!length(asset_ids)) {
+        return(list())
+    }
+    root <- reanalysis_store__root(store)
+    existing <- reanalysis_store__with_db(
+        store,
+        read_only = TRUE,
+        create = FALSE,
+        lock = FALSE,
+        fn = function(conn, root) {
+            if (
+                is.null(conn) ||
+                    !"reanalysis_assets" %in% ddb_list_tables(conn)
+            ) {
+                return(data.table::data.table())
+            }
+            data.table::as.data.table(store_catalog__read_in(
+                conn,
+                "reanalysis_assets",
+                "asset_id",
+                asset_ids
+            ))
+        }
+    )
+    n_ex <- nrow(existing)
+    if (!n_ex) {
+        return(list())
+    }
+    out <- vector("list", n_ex)
+    out_names <- character(n_ex)
+    n_ok <- 0L
+    for (i in seq_len(n_ex)) {
+        row <- existing[i]
+        cached_path <- store_abs_path(row$path[[1L]], root = root)
+        if (
+            file.exists(cached_path) &&
+                !is.na(row$sha256[[1L]]) &&
+                identical(checksum_file(cached_path), row$sha256[[1L]])
+        ) {
+            n_ok <- n_ok + 1L
+            out_names[[n_ok]] <- row$asset_id[[1L]]
+            out[[n_ok]] <- list(
+                path = normalizePath(
+                    cached_path,
+                    winslash = "/",
+                    mustWork = TRUE
+                ),
+                sha256 = row$sha256[[1L]],
+                bytes = as.numeric(row$bytes[[1L]]),
+                asset_row = row,
+                reused = TRUE
+            )
+        }
+    }
+    if (!n_ok) {
+        return(list())
+    }
+    stats::setNames(out[seq_len(n_ok)], out_names[seq_len(n_ok)])
+}
+# }}}
+
+# Read/write a file-local CDS submission state sidecar (<raw_abs>.state.json)
+# so ambiguous mid-POST drops are never blindly resubmitted on resume and live
+# remote CDS jobs can be resumed after transient poll/download interruptions.
+# reanalysis_store__asset_state_read {{{
+reanalysis_store__asset_state_read <- function(state_path) {
+    if (!file.exists(state_path)) {
+        return(NULL)
+    }
+    tryCatch(
+        jsonlite::read_json(state_path, simplifyVector = TRUE),
+        error = function(e) NULL
+    )
+}
+# }}}
+
+# reanalysis_store__asset_state_write {{{
+reanalysis_store__asset_state_write <- function(state_path, state) {
+    dir.create(dirname(state_path), recursive = TRUE, showWarnings = FALSE)
+    tmp <- paste0(state_path, ".tmp-", Sys.getpid())
+    jsonlite::write_json(
+        state,
+        tmp,
+        auto_unbox = TRUE,
+        null = "null",
+        pretty = FALSE
+    )
+    if (!file.rename(tmp, state_path)) {
+        unlink(tmp)
+    }
+    invisible(state_path)
+}
+# }}}
+
+# Construct one serializable ERA5 fetch job payload shared across ARCO and
+# gridded CDS requests. Carries only plain values + S7 site (never DuckDB).
+# reanalysis_store__make_fetch_job {{{
+reanalysis_store__make_fetch_job <- function(
+    asset_id,
+    store_path,
+    dataset_id,
+    request,
+    product,
+    access,
+    variable_id,
+    site,
+    site_key,
+    year_start,
+    year_end,
+    source,
+    overwrite,
+    extraction_method,
+    ref_field,
+    first_ref
+) {
+    job <- list(
+        asset_id = asset_id,
+        store_path = store_path,
+        dataset_id = dataset_id,
+        request = request,
+        product = product,
+        access = access,
+        variable_id = variable_id,
+        site = site,
+        site_key = site_key,
+        year_start = as.integer(year_start),
+        year_end = as.integer(year_end),
+        source = source,
+        overwrite = isTRUE(overwrite),
+        extraction_method = extraction_method,
+        cached_asset = NULL
+    )
+    job[[ref_field]] <- list(first_ref)
+    job
+}
+# }}}
+
+# Attach pre-verified cached raw assets from reanalysis_assets once in the
+# owning process before launching workers.
+# reanalysis_store__attach_cached_assets {{{
+reanalysis_store__attach_cached_assets <- function(jobs, store, overwrite) {
+    if (isTRUE(overwrite) || !length(jobs)) {
+        return(jobs)
+    }
+    cached_map <- reanalysis_store__lookup_cached_assets(
+        store,
+        vapply(jobs, `[[`, character(1L), "asset_id")
+    )
+    if (!length(cached_map)) {
+        return(jobs)
+    }
+    for (j_idx in seq_along(jobs)) {
+        aid <- jobs[[j_idx]]$asset_id
+        if (!is.null(cached_map[[aid]])) {
+            jobs[[j_idx]]$cached_asset <- cached_map[[aid]]
+        }
+    }
+    jobs
+}
+# }}}
+
+# Return TRUE when a slice error must abort the acquisition immediately rather
+# than recording a partial failure and continuing sibling slices.
+# reanalysis_store__should_abort {{{
+reanalysis_store__should_abort <- function(err, allow_partial) {
+    !isTRUE(allow_partial) || reanalysis_store__is_global_blocker(err)
+}
+# }}}
+
+# Dispatch planned ERA5 fetch jobs. Single-worker or single-job runs execute
+# synchronously in-process with the live reporter forwarded to cds__wait() so
+# progress heartbeats, cancellation, and in-process test mocks all work; multi-
+# worker runs delegate to source__apply() with main-process single-writer collect.
+# reanalysis_store__run_fetch_jobs {{{
+reanalysis_store__run_fetch_jobs <- function(
+    jobs,
+    collect,
+    on_error = NULL,
+    workers = 1L,
+    reporter = NULL
+) {
+    if (!length(jobs)) {
+        return(invisible(NULL))
+    }
+    effective_workers <- min(as.integer(workers), length(jobs))
+    if (effective_workers == 1L) {
+        for (job in jobs) {
+            if (!is.null(reporter)) {
+                reporter$check_cancel("reanalysis")
+            }
+            value <- tryCatch(
+                reanalysis_store__worker_fetch(job, reporter = reporter),
+                error = base::identity
+            )
+            if (inherits(value, "error")) {
+                if (is.null(on_error)) {
+                    stop(value)
+                }
+                on_error(job, value)
+            } else {
+                collect(job, value)
+            }
+        }
+        return(invisible(NULL))
+    }
+    source__apply(
+        jobs = jobs,
+        read = reanalysis_store__worker_fetch,
+        collect = collect,
+        reporter = reporter,
+        on_error = on_error,
+        workers = effective_workers,
+        prefix = "epwshiftr-reanalysis"
+    )
+}
+# }}}
+
+# Upsert one verified raw asset row into reanalysis_assets immediately after
+# download so split monthly CDS jobs reuse already-fetched months on resume.
+# reanalysis_store__record_asset {{{
+reanalysis_store__record_asset <- function(store, asset_row) {
+    if (is.null(asset_row) || !nrow(asset_row)) {
+        return(invisible(NULL))
+    }
+    asset_df <- as.data.frame(asset_row)
+    reanalysis_store__with_db(
+        store,
+        read_only = FALSE,
+        create = TRUE,
+        lock = TRUE,
+        fn = function(conn, root) {
+            store_catalog__replace_rows_tx(
+                conn,
+                list(list(
+                    table = "reanalysis_assets",
+                    column = "asset_id",
+                    keys = unique(asset_df$asset_id),
+                    rows = asset_df
+                ))
+            )
+        }
+    )
+    invisible(NULL)
+}
+# }}}
+
+# Execute one self-contained ERA5 raw fetch + NetCDF read inside a mirai worker
+# (or synchronously in-process with the live reporter). Workers never open DuckDB.
+# reanalysis_store__worker_fetch {{{
+reanalysis_store__worker_fetch <- function(job, reporter = NULL) {
+    fetched <- reanalysis_store__fetch_raw_asset(
+        store = job$store_path,
+        dataset_id = job$dataset_id,
+        request = job$request,
+        product = job$product,
+        access = job$access,
+        variable_id = job$variable_id,
+        site_key = job$site_key,
+        year_start = job$year_start,
+        year_end = job$year_end,
+        source = job$source,
+        overwrite = job$overwrite,
+        reporter = reporter,
+        check_db = FALSE,
+        cached_asset = job$cached_asset
+    )
+    read <- reanalysis_store__read_raw_netcdf(
+        fetched$path,
+        job$variable_id,
+        job$site,
+        extraction_method = job$extraction_method
+    )
+    list(fetched = fetched, read = read)
+}
+# }}}
+
 # Retrieve one provider request into the content-addressed raw asset area,
 # reusing a checksum-verified raw asset from reanalysis_assets when present.
 # reanalysis_store__fetch_raw_asset {{{
@@ -1216,7 +1556,9 @@ reanalysis_store__fetch_raw_asset <- function(
     year_end,
     source = NULL,
     overwrite = FALSE,
-    reporter = NULL
+    reporter = NULL,
+    check_db = TRUE,
+    cached_asset = NULL
 ) {
     root <- reanalysis_store__root(store)
     request_hash <- state__hash(dataset_id, request)
@@ -1234,7 +1576,11 @@ reanalysis_store__fetch_raw_asset <- function(
         request_hash
     )
 
-    if (!isTRUE(overwrite)) {
+    if (!isTRUE(overwrite) && !is.null(cached_asset)) {
+        return(cached_asset)
+    }
+
+    if (!isTRUE(overwrite) && isTRUE(check_db)) {
         existing <- reanalysis_store__with_db(
             store,
             read_only = TRUE,
@@ -1287,19 +1633,84 @@ reanalysis_store__fetch_raw_asset <- function(
     } else {
         5
     }
+    state_path <- paste0(raw_abs, ".state.json")
+    asset_state <- reanalysis_store__asset_state_read(state_path)
+    if (
+        isTRUE(overwrite) &&
+            is.list(asset_state) &&
+            identical(asset_state$status, "downloaded")
+    ) {
+        asset_state <- NULL
+    }
+    state_current <- if (is.list(asset_state)) asset_state else list()
+    update_state <- function(status, job = state_current$job, ...) {
+        state_current <<- utils::modifyList(
+            state_current,
+            c(list(status = status, job = job), list(...)),
+            keep.null = TRUE
+        )
+        reanalysis_store__asset_state_write(state_path, state_current)
+        invisible(NULL)
+    }
     res <- cds__retrieve_durable(
         dataset_id = dataset_id,
         request = request,
         target = raw_abs,
-        overwrite = TRUE,
+        state = asset_state,
+        overwrite = isTRUE(overwrite),
         lock_path = raw_abs,
         lock_timeout = max(30, as.numeric(wait_timeout)),
+        on_ambiguous = "abort",
+        ambiguous_detail = state_path,
         wait_timeout = wait_timeout,
         poll_interval = poll_interval,
         reporter = reporter,
         extract_zip = TRUE,
         compute_checksum = TRUE,
-        error_mode = "abort"
+        error_mode = "abort",
+        callbacks = list(
+            before_submit = function() {
+                update_state(status = "ambiguous", job = NULL)
+            },
+            on_submitted = function(submitted) {
+                update_state(status = "submitted", job = submitted)
+            },
+            on_downloaded = function(result) {
+                update_state(
+                    status = "downloaded",
+                    expected_sha256 = result$sha256,
+                    expected_bytes = result$bytes
+                )
+            },
+            on_failure = function(info) {
+                if (
+                    identical(info$phase, "submit") &&
+                        isTRUE(info$pre_job_rejected)
+                ) {
+                    update_state(
+                        status = "failed",
+                        job = NULL,
+                        error = info$redacted_message
+                    )
+                } else if (
+                    identical(info$phase, "retrieve") &&
+                        inherits(info$error, "epwshiftr_cds_processing_error")
+                ) {
+                    # Remote CDS job terminated in a failed/rejected state;
+                    # clear the dead locator so resume submits a fresh job.
+                    update_state(
+                        status = "failed",
+                        job = NULL,
+                        error = info$redacted_message
+                    )
+                } else if (identical(info$phase, "retrieve")) {
+                    update_state(
+                        status = "retrieval_error",
+                        error = info$redacted_message
+                    )
+                }
+            }
+        )
     )
     resolved_path <- normalizePath(res$path, winslash = "/", mustWork = TRUE)
     sha <- if (checkmate::test_string(res$sha256, min.chars = 1L)) {
@@ -1334,8 +1745,9 @@ reanalysis_store__fetch_raw_asset <- function(
 # }}}
 
 # Incrementally acquire missing (site, raw_variable, year) ERA5 slices into the
-# unified store, downloading only missing slices and persisting normalized
-# hourly UTC Parquet partitions + DuckDB index rows atomically.
+# unified store, downloading only missing slices through a bounded worker pool
+# while persisting normalized hourly UTC Parquet partitions + DuckDB index rows
+# atomically from the owning process.
 # reanalysis_store__acquire {{{
 reanalysis_store__acquire <- function(
     source,
@@ -1345,7 +1757,9 @@ reanalysis_store__acquire <- function(
     extraction_method = c("nearest", "idw", "bilinear", "mean"),
     overwrite = FALSE,
     resume = TRUE,
-    reporter = NULL
+    reporter = NULL,
+    workers = NULL,
+    allow_partial = FALSE
 ) {
     if (
         !S7::S7_inherits(source, ShiftReanalysisSpec) ||
@@ -1356,6 +1770,8 @@ reanalysis_store__acquire <- function(
     extraction_method <- match.arg(extraction_method)
     checkmate::assert_flag(overwrite)
     checkmate::assert_flag(resume)
+    checkmate::assert_flag(allow_partial)
+    resolved_workers <- shift_execution__reanalysis_workers(workers)
     sites <- reanalysis_store__normalize_sites(sites)
     req_variables <- shift_stage__coalesce(
         shift_stage__coalesce(variables, source@variables),
@@ -1377,6 +1793,7 @@ reanalysis_store__acquire <- function(
     dataset_id <- era5__dataset_id(source@product, access)
     years <- sort(unique(as.integer(source@years)))
     site_ids <- vapply(sites, function(s) s@id, character(1L))
+    store_path <- reanalysis_store__base_dir(store)
     root <- reanalysis_store__root(store)
 
     # Ensure the database exists even when all slices are already present.
@@ -1442,6 +1859,10 @@ reanalysis_store__acquire <- function(
     total_units <- length(sites) * length(raw_variables)
     manifest <- era5__variable_manifest()
 
+    # Phase 1: determine all missing (site, variable, contiguous block_years)
+    # units up front before opening any worker pool.
+    planned_units <- vector("list", total_units)
+    n_planned_units <- 0L
     for (site in sites) {
         s_key <- reanalysis_store__site_key(site@lat, site@lon)
         for (variable in raw_variables) {
@@ -1494,74 +1915,256 @@ reanalysis_store__acquire <- function(
                 }
                 next
             }
-            if (!is.null(reporter)) {
-                reporter$unit_started(
-                    sprintf("ERA5 %s (%s)", variable, site@id),
-                    current = unit_idx,
-                    total = total_units,
-                    details = list(
-                        unit_type = "reanalysis_variable",
-                        site_id = site@id,
-                        variable = variable,
-                        access = access
-                    )
-                )
-            }
             blocks <- split(
                 missing_years,
                 cumsum(c(TRUE, diff(missing_years) != 1L))
             )
-            for (block_years in blocks) {
-                block_years <- sort(unique(as.integer(block_years)))
-                if (identical(access, "arco")) {
+            n_planned_units <- n_planned_units + 1L
+            planned_units[[n_planned_units]] <- list(
+                unit_idx = unit_idx,
+                site = site,
+                site_key = s_key,
+                variable = variable,
+                blocks = lapply(blocks, function(b) sort(unique(as.integer(b))))
+            )
+        }
+    }
+    planned_units <- planned_units[seq_len(n_planned_units)]
+
+    failure_list <- list()
+    failure_seen <- new.env(parent = emptyenv())
+    record_failure <- function(site_id, variable_id, block_years, error) {
+        y0 <- min(block_years)
+        y1 <- max(block_years)
+        fkey <- paste(site_id, variable_id, y0, y1, sep = "\r")
+        if (exists(fkey, envir = failure_seen, inherits = FALSE)) {
+            return(invisible(NULL))
+        }
+        assign(fkey, TRUE, envir = failure_seen)
+        failure_list[[
+            length(failure_list) + 1L
+        ]] <<- reanalysis_store__failure_row(
+            site_id = site_id,
+            variable_id = variable_id,
+            year_start = y0,
+            year_end = y1,
+            access = access,
+            error = error
+        )
+        invisible(NULL)
+    }
+
+    if (n_planned_units > 0L) {
+        # Track per-unit block completion so reporter$unit_completed() fires
+        # once every block belonging to a (site, variable) unit has settled.
+        unit_total_blocks <- vapply(
+            planned_units,
+            function(u) length(u$blocks),
+            integer(1L)
+        )
+        unit_done_blocks <- integer(n_planned_units)
+        unit_failed_blocks <- integer(n_planned_units)
+        unit_started <- logical(n_planned_units)
+
+        mark_unit_started <- function(u_idx) {
+            if (!is.null(reporter) && !isTRUE(unit_started[[u_idx]])) {
+                unit_started[[u_idx]] <<- TRUE
+                u <- planned_units[[u_idx]]
+                reporter$unit_started(
+                    sprintf("ERA5 %s (%s)", u$variable, u$site@id),
+                    current = u$unit_idx,
+                    total = total_units,
+                    details = list(
+                        unit_type = "reanalysis_variable",
+                        site_id = u$site@id,
+                        variable = u$variable,
+                        access = access
+                    )
+                )
+            }
+        }
+        mark_unit_block_settled <- function(u_idx, failed = FALSE) {
+            unit_done_blocks[[u_idx]] <<- unit_done_blocks[[u_idx]] + 1L
+            if (isTRUE(failed)) {
+                unit_failed_blocks[[u_idx]] <<- unit_failed_blocks[[u_idx]] + 1L
+            }
+            if (
+                !is.null(reporter) &&
+                    unit_done_blocks[[u_idx]] >= unit_total_blocks[[u_idx]]
+            ) {
+                u <- planned_units[[u_idx]]
+                outcome <- if (unit_failed_blocks[[u_idx]] > 0L) {
+                    "failed"
+                } else {
+                    "completed"
+                }
+                reporter$unit_completed(
+                    sprintf("Prepared ERA5 %s (%s)", u$variable, u$site@id),
+                    current = u$unit_idx,
+                    total = total_units,
+                    outcome = outcome
+                )
+            }
+        }
+
+        total_blocks <- sum(unit_total_blocks)
+        if (identical(access, "arco")) {
+            # Deduplicate identical ARCO requests by content-addressed asset_id
+            # so co-located sites never race on the same CDS request or file lock.
+            job_index <- new.env(parent = emptyenv())
+            jobs <- vector("list", total_blocks)
+            n_jobs <- 0L
+            for (u_idx in seq_len(n_planned_units)) {
+                u <- planned_units[[u_idx]]
+                mark_unit_started(u_idx)
+                for (block_years in u$blocks) {
                     block_spec <- shift_era5(
                         years = block_years,
                         product = source@product,
                         access = "arco"
                     )
-                    request <- era5__request(block_spec, variable, site, "arco")
-                    fetched <- reanalysis_store__fetch_raw_asset(
-                        store = store,
-                        dataset_id = dataset_id,
-                        request = request,
-                        product = source@product,
-                        access = "arco",
-                        variable_id = variable,
-                        site_key = s_key,
-                        year_start = min(block_years),
-                        year_end = max(block_years),
-                        source = source,
-                        overwrite = overwrite,
-                        reporter = reporter
+                    request <- era5__request(
+                        block_spec,
+                        u$variable,
+                        u$site,
+                        "arco"
                     )
-                    if (!isTRUE(fetched$reused)) {
-                        downloaded_requests <- downloaded_requests + 1L
+                    req_hash <- state__hash(dataset_id, request)
+                    aid <- reanalysis_store__asset_id(
+                        source@product,
+                        "arco",
+                        u$variable,
+                        req_hash
+                    )
+                    target <- list(
+                        u_idx = u_idx,
+                        site = u$site,
+                        variable_id = u$variable,
+                        block_years = block_years
+                    )
+                    if (exists(aid, envir = job_index, inherits = FALSE)) {
+                        j_idx <- get(aid, envir = job_index, inherits = FALSE)
+                        jobs[[j_idx]]$targets[[
+                            length(jobs[[j_idx]]$targets) + 1L
+                        ]] <- target
+                    } else {
+                        n_jobs <- n_jobs + 1L
+                        assign(aid, n_jobs, envir = job_index)
+                        jobs[[n_jobs]] <- reanalysis_store__make_fetch_job(
+                            asset_id = aid,
+                            store_path = store_path,
+                            dataset_id = dataset_id,
+                            request = request,
+                            product = source@product,
+                            access = "arco",
+                            variable_id = u$variable,
+                            site = u$site,
+                            site_key = u$site_key,
+                            year_start = min(block_years),
+                            year_end = max(block_years),
+                            source = source,
+                            overwrite = overwrite,
+                            extraction_method = extraction_method,
+                            ref_field = "targets",
+                            first_ref = target
+                        )
                     }
-                    read <- reanalysis_store__read_raw_netcdf(
-                        fetched$path,
-                        variable,
-                        site,
-                        extraction_method = extraction_method
+                }
+            }
+            jobs <- reanalysis_store__attach_cached_assets(
+                jobs[seq_len(n_jobs)],
+                store,
+                overwrite
+            )
+
+            collect_arco <- function(job, value) {
+                if (!isTRUE(value$fetched$reused)) {
+                    downloaded_requests <<- downloaded_requests + 1L
+                }
+                for (tgt in job$targets) {
+                    ingest_err <- tryCatch(
+                        {
+                            reanalysis_store__ingest_series(
+                                store = store,
+                                site = tgt$site,
+                                variable_id = tgt$variable_id,
+                                years = tgt$block_years,
+                                field_data = value$read$data,
+                                units = value$read$units,
+                                product = source@product,
+                                access = "arco",
+                                extraction_method = extraction_method,
+                                asset_rows = value$fetched$asset_row,
+                                asset_sha256 = value$fetched$sha256,
+                                overwrite = TRUE,
+                                grid_sources = value$read$grid_sources
+                            )
+                            NULL
+                        },
+                        error = base::identity
                     )
-                    reanalysis_store__ingest_series(
-                        store = store,
-                        site = site,
-                        variable_id = variable,
-                        years = block_years,
-                        field_data = read$data,
-                        units = read$units,
-                        product = source@product,
-                        access = "arco",
-                        extraction_method = extraction_method,
-                        asset_rows = fetched$asset_row,
-                        asset_sha256 = fetched$sha256,
-                        overwrite = TRUE,
-                        grid_sources = read$grid_sources
-                    )
-                    acquired_series <- acquired_series + length(block_years)
-                } else {
-                    # Gridded CDS: split into monthly single-variable requests
-                    # with minimal enclosing bounding box (+-0.125 or +-0.25 deg).
+                    if (inherits(ingest_err, "error")) {
+                        if (
+                            reanalysis_store__should_abort(
+                                ingest_err,
+                                allow_partial
+                            )
+                        ) {
+                            stop(ingest_err)
+                        }
+                        record_failure(
+                            tgt$site@id,
+                            tgt$variable_id,
+                            tgt$block_years,
+                            ingest_err
+                        )
+                        mark_unit_block_settled(tgt$u_idx, failed = TRUE)
+                    } else {
+                        acquired_series <<- acquired_series +
+                            length(tgt$block_years)
+                        mark_unit_block_settled(tgt$u_idx, failed = FALSE)
+                    }
+                }
+            }
+
+            error_arco <- if (isTRUE(allow_partial)) {
+                function(job, err) {
+                    if (reanalysis_store__is_global_blocker(err)) {
+                        stop(err)
+                    }
+                    for (tgt in job$targets) {
+                        record_failure(
+                            tgt$site@id,
+                            tgt$variable_id,
+                            tgt$block_years,
+                            err
+                        )
+                        mark_unit_block_settled(tgt$u_idx, failed = TRUE)
+                    }
+                }
+            } else {
+                NULL
+            }
+
+            reanalysis_store__run_fetch_jobs(
+                jobs = jobs,
+                collect = collect_arco,
+                on_error = error_arco,
+                workers = resolved_workers,
+                reporter = reporter
+            )
+        } else {
+            # Gridded CDS: split each contiguous year block into monthly
+            # single-variable requests with minimal enclosing bounding box
+            # (+-0.125 or +-0.25 deg) and dispatch months across the bounded pool.
+            block_meta <- vector("list", total_blocks)
+            block_months <- vector("list", total_blocks)
+            b_idx <- 0L
+            total_months <- 0L
+            for (u_idx in seq_len(n_planned_units)) {
+                u <- planned_units[[u_idx]]
+                mark_unit_started(u_idx)
+                for (block_years in u$blocks) {
                     pad_start <- as.Date(sprintf(
                         "%04d-01-01",
                         min(block_years)
@@ -1574,142 +2177,292 @@ reanalysis_store__acquire <- function(
                         1L
                     days <- seq(pad_start, pad_end, by = "day")
                     months <- split(days, format(days, "%Y-%m"))
-                    era_var <- manifest[
-                        variable_id == variable & get(source@product) %in% TRUE,
-                        era_variable
-                    ][[1L]]
-                    area <- reanalysis_store__cds_area(
-                        lat = site@lat,
-                        lon = site@lon,
-                        product = source@product,
-                        extraction_method = extraction_method
-                    )
                     n_months <- length(months)
-                    month_reads <- vector("list", n_months)
-                    month_assets <- vector("list", n_months)
-                    month_shas <- character(n_months)
-                    month_names <- names(months)
-                    for (m_idx in seq_len(n_months)) {
-                        m_days <- months[[m_idx]]
-                        request <- list(
-                            variable = era_var,
-                            year = format(m_days[[1L]], "%Y"),
-                            month = format(m_days[[1L]], "%m"),
-                            day = format(m_days, "%d"),
-                            time = sprintf("%02d:00", 0:23),
-                            area = area,
-                            data_format = "netcdf",
-                            download_format = "unarchived"
+                    b_idx <- b_idx + 1L
+                    total_months <- total_months + n_months
+                    block_months[[b_idx]] <- months
+                    block_meta[[b_idx]] <- list(
+                        u_idx = u_idx,
+                        site = u$site,
+                        site_key = u$site_key,
+                        variable_id = u$variable,
+                        block_years = block_years,
+                        n_months = n_months
+                    )
+                }
+            }
+
+            job_index <- new.env(parent = emptyenv())
+            jobs <- vector("list", total_months)
+            n_jobs <- 0L
+            for (b_idx in seq_len(total_blocks)) {
+                b <- block_meta[[b_idx]]
+                era_var <- manifest[
+                    variable_id == b$variable_id &
+                        get(source@product) %in% TRUE,
+                    era_variable
+                ][[1L]]
+                area <- reanalysis_store__cds_area(
+                    lat = b$site@lat,
+                    lon = b$site@lon,
+                    product = source@product,
+                    extraction_method = extraction_method
+                )
+                months <- block_months[[b_idx]]
+                for (m_idx in seq_len(b$n_months)) {
+                    m_days <- months[[m_idx]]
+                    request <- list(
+                        variable = era_var,
+                        year = format(m_days[[1L]], "%Y"),
+                        month = format(m_days[[1L]], "%m"),
+                        day = format(m_days, "%d"),
+                        time = sprintf("%02d:00", 0:23),
+                        area = area,
+                        data_format = "netcdf",
+                        download_format = "unarchived"
+                    )
+                    if (identical(source@product, "single_levels")) {
+                        request$product_type <- "reanalysis"
+                    }
+                    m_year <- as.integer(request$year)
+                    req_hash <- state__hash(dataset_id, request)
+                    aid <- reanalysis_store__asset_id(
+                        source@product,
+                        "cds",
+                        b$variable_id,
+                        req_hash
+                    )
+                    slot_ref <- list(b_idx = b_idx, m_idx = m_idx)
+                    if (exists(aid, envir = job_index, inherits = FALSE)) {
+                        j_idx <- get(
+                            aid,
+                            envir = job_index,
+                            inherits = FALSE
                         )
-                        if (identical(source@product, "single_levels")) {
-                            request$product_type <- "reanalysis"
-                        }
-                        m_year <- as.integer(request$year)
-                        fetched <- reanalysis_store__fetch_raw_asset(
-                            store = store,
+                        jobs[[j_idx]]$slots[[
+                            length(jobs[[j_idx]]$slots) + 1L
+                        ]] <- slot_ref
+                    } else {
+                        n_jobs <- n_jobs + 1L
+                        assign(aid, n_jobs, envir = job_index)
+                        jobs[[n_jobs]] <- reanalysis_store__make_fetch_job(
+                            asset_id = aid,
+                            store_path = store_path,
                             dataset_id = dataset_id,
                             request = request,
                             product = source@product,
                             access = "cds",
-                            variable_id = variable,
-                            site_key = s_key,
+                            variable_id = b$variable_id,
+                            site = b$site,
+                            site_key = b$site_key,
                             year_start = m_year,
                             year_end = m_year,
                             source = source,
                             overwrite = overwrite,
-                            reporter = reporter
-                        )
-                        if (!isTRUE(fetched$reused)) {
-                            downloaded_requests <- downloaded_requests + 1L
-                        }
-                        month_reads[[
-                            m_idx
-                        ]] <- reanalysis_store__read_raw_netcdf(
-                            fetched$path,
-                            variable,
-                            site,
-                            extraction_method = extraction_method
-                        )
-                        month_assets[[m_idx]] <- fetched$asset_row
-                        month_shas[[m_idx]] <- fetched$sha256
-                    }
-                    declared_units <- unique(vapply(
-                        month_reads,
-                        `[[`,
-                        character(1L),
-                        "units"
-                    ))
-                    if (length(declared_units) != 1L) {
-                        cli::cli_abort(
-                            "Split CDS assets changed units for {.val {variable}}."
+                            extraction_method = extraction_method,
+                            ref_field = "slots",
+                            first_ref = slot_ref
                         )
                     }
-                    month_lats <- vapply(
-                        month_reads,
-                        `[[`,
-                        numeric(1L),
-                        "grid_lat"
-                    )
-                    month_lons <- vapply(
-                        month_reads,
-                        `[[`,
-                        numeric(1L),
-                        "grid_lon"
-                    )
-                    if (
-                        !all(reanalysis_store__coords_equal(
-                            month_lats,
-                            month_lons,
-                            month_lats[[1L]],
-                            month_lons[[1L]]
-                        ))
-                    ) {
-                        cli::cli_abort(
-                            "Split CDS assets changed extraction grid coordinates for {.val {variable}}."
-                        )
-                    }
-                    combined_dt <- data.table::rbindlist(
-                        lapply(month_reads, `[[`, "data"),
-                        use.names = TRUE
-                    )
-                    data.table::setorderv(combined_dt, "utc_time")
-                    if (collapse::any_duplicated(combined_dt$utc_time)) {
-                        combined_dt <- combined_dt[
-                            !duplicated(combined_dt$utc_time)
-                        ]
-                    }
-                    asset_rows <- data.table::rbindlist(
-                        month_assets,
-                        use.names = TRUE
-                    )
-                    block_sha <- state__hash(month_shas)
-                    reanalysis_store__ingest_series(
-                        store = store,
-                        site = site,
-                        variable_id = variable,
-                        years = block_years,
-                        field_data = combined_dt,
-                        units = declared_units[[1L]],
-                        product = source@product,
-                        access = "cds",
-                        extraction_method = extraction_method,
-                        asset_rows = asset_rows,
-                        asset_sha256 = block_sha,
-                        overwrite = TRUE,
-                        grid_sources = month_reads[[1L]]$grid_sources
-                    )
-                    acquired_series <- acquired_series + length(block_years)
                 }
             }
-            if (!is.null(reporter)) {
-                reporter$unit_completed(
-                    sprintf("Prepared ERA5 %s (%s)", variable, site@id),
-                    current = unit_idx,
-                    total = total_units,
-                    outcome = "completed"
+            jobs <- reanalysis_store__attach_cached_assets(
+                jobs[seq_len(n_jobs)],
+                store,
+                overwrite
+            )
+
+            n_blocks <- total_blocks
+            block_reads <- lapply(block_meta, function(b) {
+                vector("list", b$n_months)
+            })
+            block_assets <- lapply(block_meta, function(b) {
+                vector("list", b$n_months)
+            })
+            block_shas <- lapply(block_meta, function(b) {
+                character(b$n_months)
+            })
+            block_received <- integer(n_blocks)
+            block_failed <- logical(n_blocks)
+            block_settled <- logical(n_blocks)
+
+            finalize_cds_block <- function(b_idx) {
+                b <- block_meta[[b_idx]]
+                month_reads <- block_reads[[b_idx]]
+                month_assets <- block_assets[[b_idx]]
+                month_shas <- block_shas[[b_idx]]
+                declared_units <- unique(vapply(
+                    month_reads,
+                    `[[`,
+                    character(1L),
+                    "units"
+                ))
+                if (length(declared_units) != 1L) {
+                    cli::cli_abort(
+                        "Split CDS assets changed units for {.val {b$variable_id}}."
+                    )
+                }
+                month_lats <- vapply(
+                    month_reads,
+                    `[[`,
+                    numeric(1L),
+                    "grid_lat"
                 )
+                month_lons <- vapply(
+                    month_reads,
+                    `[[`,
+                    numeric(1L),
+                    "grid_lon"
+                )
+                if (
+                    !all(reanalysis_store__coords_equal(
+                        month_lats,
+                        month_lons,
+                        month_lats[[1L]],
+                        month_lons[[1L]]
+                    ))
+                ) {
+                    cli::cli_abort(
+                        "Split CDS assets changed extraction grid coordinates for {.val {b$variable_id}}."
+                    )
+                }
+                combined_dt <- data.table::rbindlist(
+                    lapply(month_reads, `[[`, "data"),
+                    use.names = TRUE
+                )
+                data.table::setorderv(combined_dt, "utc_time")
+                if (collapse::any_duplicated(combined_dt$utc_time)) {
+                    combined_dt <- combined_dt[
+                        !duplicated(combined_dt$utc_time)
+                    ]
+                }
+                asset_rows <- data.table::rbindlist(
+                    month_assets,
+                    use.names = TRUE
+                )
+                block_sha <- state__hash(month_shas)
+                reanalysis_store__ingest_series(
+                    store = store,
+                    site = b$site,
+                    variable_id = b$variable_id,
+                    years = b$block_years,
+                    field_data = combined_dt,
+                    units = declared_units[[1L]],
+                    product = source@product,
+                    access = "cds",
+                    extraction_method = extraction_method,
+                    asset_rows = asset_rows,
+                    asset_sha256 = block_sha,
+                    overwrite = TRUE,
+                    grid_sources = month_reads[[1L]]$grid_sources
+                )
+                acquired_series <<- acquired_series + length(b$block_years)
+                invisible(NULL)
             }
+
+            collect_cds <- function(job, value) {
+                if (!isTRUE(value$fetched$reused)) {
+                    downloaded_requests <<- downloaded_requests + 1L
+                    reanalysis_store__record_asset(
+                        store,
+                        value$fetched$asset_row
+                    )
+                }
+                for (sl in job$slots) {
+                    b_idx <- sl$b_idx
+                    m_idx <- sl$m_idx
+                    if (isTRUE(block_failed[[b_idx]])) {
+                        next
+                    }
+                    block_reads[[b_idx]][[m_idx]] <<- value$read
+                    block_assets[[b_idx]][[m_idx]] <<- value$fetched$asset_row
+                    block_shas[[b_idx]][[m_idx]] <<- value$fetched$sha256
+                    block_received[[b_idx]] <<- block_received[[b_idx]] + 1L
+                    if (
+                        block_received[[b_idx]] >= block_meta[[b_idx]]$n_months
+                    ) {
+                        b <- block_meta[[b_idx]]
+                        block_err <- tryCatch(
+                            {
+                                finalize_cds_block(b_idx)
+                                NULL
+                            },
+                            error = base::identity
+                        )
+                        # Release per-month data frames once this block settles.
+                        block_reads[b_idx] <<- list(NULL)
+                        block_assets[b_idx] <<- list(NULL)
+                        block_settled[[b_idx]] <<- TRUE
+                        if (inherits(block_err, "error")) {
+                            block_failed[[b_idx]] <<- TRUE
+                            if (
+                                reanalysis_store__should_abort(
+                                    block_err,
+                                    allow_partial
+                                )
+                            ) {
+                                stop(block_err)
+                            }
+                            record_failure(
+                                b$site@id,
+                                b$variable_id,
+                                b$block_years,
+                                block_err
+                            )
+                            mark_unit_block_settled(b$u_idx, failed = TRUE)
+                        } else {
+                            mark_unit_block_settled(b$u_idx, failed = FALSE)
+                        }
+                    }
+                }
+            }
+
+            error_cds <- if (isTRUE(allow_partial)) {
+                function(job, err) {
+                    if (reanalysis_store__is_global_blocker(err)) {
+                        stop(err)
+                    }
+                    for (sl in job$slots) {
+                        b_idx <- sl$b_idx
+                        b <- block_meta[[b_idx]]
+                        record_failure(
+                            b$site@id,
+                            b$variable_id,
+                            b$block_years,
+                            err
+                        )
+                        block_failed[[b_idx]] <<- TRUE
+                        block_reads[b_idx] <<- list(NULL)
+                        block_assets[b_idx] <<- list(NULL)
+                        if (!isTRUE(block_settled[[b_idx]])) {
+                            block_settled[[b_idx]] <<- TRUE
+                            mark_unit_block_settled(b$u_idx, failed = TRUE)
+                        }
+                    }
+                }
+            } else {
+                NULL
+            }
+
+            reanalysis_store__run_fetch_jobs(
+                jobs = jobs,
+                collect = collect_cds,
+                on_error = error_cds,
+                workers = resolved_workers,
+                reporter = reporter
+            )
         }
+    }
+
+    failures_dt <- if (length(failure_list)) {
+        data.table::rbindlist(failure_list, use.names = TRUE)
+    } else {
+        reanalysis_store__empty_failures()
+    }
+    failed_series <- if (nrow(failures_dt)) {
+        sum(failures_dt$year_end - failures_dt$year_start + 1L)
+    } else {
+        0L
     }
 
     series_rows <- reanalysis_store__query_series(
@@ -1721,7 +2474,7 @@ reanalysis_store__acquire <- function(
         extraction_method = extraction_method
     )
     list(
-        store_path = reanalysis_store__base_dir(store),
+        store_path = store_path,
         reanalysis_root = root,
         product = source@product,
         access = access,
@@ -1735,7 +2488,11 @@ reanalysis_store__acquire <- function(
         total_series = as.integer(total_slices),
         reused_series = as.integer(reused_series),
         acquired_series = as.integer(acquired_series),
-        downloaded_requests = as.integer(downloaded_requests)
+        failed_series = as.integer(failed_series),
+        downloaded_requests = as.integer(downloaded_requests),
+        workers = as.integer(resolved_workers),
+        complete = nrow(failures_dt) == 0L,
+        failures = failures_dt
     )
 }
 # }}}

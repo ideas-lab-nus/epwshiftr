@@ -707,7 +707,8 @@ shift_collect <- S7::new_generic(
 #'   whether to launch a detached `Rscript` worker. Single plans return a queued
 #'   `ShiftRun`; batches return a queued `ShiftBatch` whose single coordinator
 #'   shares source reads and starts child workflows. Both modes honor the same
-#'   source-worker limit from `options(epwshiftr.mirai_workers = 4L)`. Use
+#'   source-worker limit from `options(epwshiftr.workers = 4L)` (or
+#'   `options(epwshiftr.workers.cmip6)`). Use
 #'   [shift_status()] or [shift_watch()] to follow source reading and newly
 #'   registered child runs.
 #' @param resume Whether to reuse complete existing downloads, extraction
@@ -1174,10 +1175,16 @@ S7::method(shift_check, ShiftClimate) <- function(
     network = FALSE,
     ...
 ) {
-    coverage <- shift_inspect__with_store(
-        x,
-        function(store) store$coverage(plan_id = x@ids$plan_id)
-    )
+    plan_ids <- as.character(x@ids$plan_id)
+    plan_ids <- plan_ids[!is.na(plan_ids) & nzchar(plan_ids)]
+    coverage <- if (length(plan_ids)) {
+        shift_inspect__with_store(
+            x,
+            function(store) store$coverage(plan_id = plan_ids)
+        )
+    } else {
+        data.table::data.table()
+    }
     shift_stage__finish_check(
         shift_stage__diagnostics_from_coverage(coverage),
         strict,

@@ -71,7 +71,7 @@ cli_shift_test_write_config <- function(
 # }}}
 
 # Under `pkgload::load_all()` (no installed `Meta/package.rds`), force
-# `source__apply()` to run serially (`mirai_workers = 1L`) so background
+# `source__apply()` to run serially (`epwshiftr.workers = 1L`) so background
 # mirai workers do not fail to load an uninstalled source tree.
 # test_local_serial_source_apply {{{
 test_local_serial_source_apply <- function(env = parent.frame()) {
@@ -94,7 +94,7 @@ test_local_serial_source_apply <- function(env = parent.frame()) {
             ...
         ) {
             withr::with_options(
-                list(epwshiftr.mirai_workers = 1L),
+                list(epwshiftr.workers = 1L),
                 orig_source_apply(
                     jobs = jobs,
                     read = read,

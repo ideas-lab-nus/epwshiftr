@@ -18,12 +18,12 @@ withr::defer(
 # mirai pools and data.table OpenMP threads to 1 per worker so tests do not
 # multiply into W x 4 background daemons; explicit concurrency tests still set
 # higher worker counts locally.
-old_mirai_workers <- options("epwshiftr.mirai_workers" = 1L)
+old_workers <- options("epwshiftr.workers" = 1L)
 old_dt_threads <- data.table::getDTthreads()
 data.table::setDTthreads(1L)
 withr::defer(
     {
-        options(old_mirai_workers)
+        options(old_workers)
         data.table::setDTthreads(old_dt_threads)
     },
     envir = testthat::teardown_env()

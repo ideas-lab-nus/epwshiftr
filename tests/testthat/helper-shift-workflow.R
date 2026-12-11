@@ -392,7 +392,7 @@ shared_inputs_test__fixture <- function(env = parent.frame()) {
     test_local_dependencies(
         list(
             epwshiftr.dir_cache = file.path(root, "cache"),
-            epwshiftr.mirai_workers = 1L,
+            epwshiftr.workers = 1L,
             availability = test_cmip6_availability,
             shift_resolve__cmip6_period_coverage = test_cmip6_period_coverage
         ),

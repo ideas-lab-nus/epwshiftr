@@ -607,22 +607,49 @@ era_epw__download <- function(
     store = NULL,
     extraction_method = "nearest",
     overwrite = FALSE,
-    resume = TRUE
+    resume = TRUE,
+    acquired = NULL
 ) {
     target_store <- if (!is.null(store)) {
         store
     } else {
         file.path(dirname(directory), "reanalysis-store")
     }
-    acquired <- reanalysis_store__acquire(
-        source = source,
-        sites = site,
-        store = target_store,
-        variables = ERA_EPW_VARIABLES,
-        extraction_method = extraction_method,
-        overwrite = overwrite,
-        resume = resume
-    )
+    if (inherits(acquired, "error")) {
+        stop(acquired)
+    }
+    if (is.null(acquired)) {
+        acquired <- reanalysis_store__acquire(
+            source = source,
+            sites = site,
+            store = target_store,
+            variables = ERA_EPW_VARIABLES,
+            extraction_method = extraction_method,
+            overwrite = overwrite,
+            resume = resume
+        )
+    } else if (is.data.frame(acquired$failures) && nrow(acquired$failures)) {
+        site_fail <- acquired$failures[
+            acquired$failures$site_id == site@id,
+            ,
+            drop = FALSE
+        ]
+        if (nrow(site_fail)) {
+            details <- paste(
+                sprintf(
+                    "%s (%d-%d): %s",
+                    site_fail$variable_id,
+                    site_fail$year_start,
+                    site_fail$year_end,
+                    site_fail$error
+                ),
+                collapse = "; "
+            )
+            cli::cli_abort(
+                "ERA5 acquisition failed for site {.val {site@id}}: {details}"
+            )
+        }
+    }
     reanalysis_store__read_epw_bundle(
         store = target_store,
         site = site,
@@ -1577,6 +1604,47 @@ shift_epw_reanalysis <- function(
                 )
                 geo
             }
+            geopotential_errors <- vector("list", length(sites))
+            prefetched <- NULL
+            if (is.null(data)) {
+                eligible_mask <- logical(length(sites))
+                for (i in seq_along(sites)) {
+                    if (is.null(metadata[[i]]$elevation)) {
+                        geo_res <- tryCatch(
+                            resolve_elevation(i, allow_network = TRUE),
+                            error = identity
+                        )
+                        if (inherits(geo_res, "error")) {
+                            geopotential_errors[[i]] <- geo_res
+                            next
+                        }
+                        metadata[[i]]$elevation <- geo_res$elevation_m
+                        metadata[[
+                            i
+                        ]]$elevation_source <- geo_res$elevation_source
+                        geopotential_info[[i]] <- geo_res
+                    }
+                    eligible_mask[[i]] <- TRUE
+                }
+                eligible_idx <- which(eligible_mask)
+                if (length(eligible_idx)) {
+                    # Acquire all eligible sites together across one bounded
+                    # worker pool so multi-site runs avoid per-site tail stalls
+                    # and continue sibling sites if one slice fails.
+                    prefetched <- tryCatch(
+                        reanalysis_store__acquire(
+                            source = source,
+                            sites = sites[eligible_idx],
+                            store = target_store,
+                            variables = ERA_EPW_VARIABLES,
+                            extraction_method = extraction_method,
+                            resume = resume,
+                            allow_partial = TRUE
+                        ),
+                        error = identity
+                    )
+                }
+            }
             for (i in seq_along(sites)) {
                 if (is.null(metadata[[i]]$elevation) && !is.null(data)) {
                     # Offline local inputs require explicit site elevation (or a
@@ -1595,16 +1663,8 @@ shift_epw_reanalysis <- function(
                 }
                 input <- tryCatch(
                     {
-                        if (is.null(metadata[[i]]$elevation)) {
-                            # Keep network geopotential fallback inside the
-                            # per-site boundary so one failing site produces a
-                            # failed row/receipt without aborting sibling sites.
-                            geo <- resolve_elevation(i, allow_network = TRUE)
-                            metadata[[i]]$elevation <- geo$elevation_m
-                            metadata[[
-                                i
-                            ]]$elevation_source <- geo$elevation_source
-                            geopotential_info[[i]] <- geo
+                        if (inherits(geopotential_errors[[i]], "error")) {
+                            stop(geopotential_errors[[i]])
                         }
                         if (is.null(selected) && !is.null(data)) {
                             cli::cli_abort(
@@ -1618,7 +1678,8 @@ shift_epw_reanalysis <- function(
                                 file.path(directory, "source"),
                                 store = target_store,
                                 extraction_method = extraction_method,
-                                resume = resume
+                                resume = resume,
+                                acquired = prefetched
                             )
                         } else if (is.character(selected)) {
                             selected <- era_epw__read_files(

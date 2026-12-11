@@ -4,7 +4,7 @@ test_that("execution snapshots preserve settings and restore caller state", {
     withr::local_options(
         epwshiftr.query.timeout = 37,
         epwshiftr.cache_max_n = Inf,
-        epwshiftr.mirai_workers = 3L
+        epwshiftr.workers = 3L
     )
     root <- withr::local_tempdir()
     job <- list(id = "execution-test", options = shift_execution__options())
@@ -56,7 +56,7 @@ test_that("independent reporters cannot inherit another execution's cancellation
 # pools. This is local IPC only and makes no remote data requests.
 test_that("source workers share the execution settings snapshot", {
     withr::local_options(
-        epwshiftr.mirai_workers = 2L,
+        epwshiftr.workers = 2L,
         epwshiftr.query.timeout = 47,
         epwshiftr.cache_max_age = 123,
         epwshiftr.cache_max_size = 4096,
@@ -71,7 +71,7 @@ test_that("source workers share the execution settings snapshot", {
                 "epwshiftr.cache_max_age",
                 "epwshiftr.cache_max_size",
                 "epwshiftr.cache_max_n",
-                "epwshiftr.mirai_workers"
+                "epwshiftr.workers"
             )]
         },
         function(job, value) actual[[job]] <<- value
@@ -81,10 +81,10 @@ test_that("source workers share the execution settings snapshot", {
         epwshiftr.cache_max_age = 123,
         epwshiftr.cache_max_size = 4096,
         epwshiftr.cache_max_n = 7,
-        epwshiftr.mirai_workers = 1L
+        epwshiftr.workers = 1L
     )
     expect_identical(actual, list(expected, expected))
-    expect_identical(getOption("epwshiftr.mirai_workers"), 2L)
+    expect_identical(getOption("epwshiftr.workers"), 2L)
 })
 
 # Cancellation before a stage starts must finish both durable records without
@@ -332,10 +332,10 @@ test_that("background batches share reads through one coordinator", {
     fixture <- shared_inputs_test__fixture()
     shift_test__mock_collect(fixture$docs)
     batch <- shift_batch_plan__resolve_inputs(fixture$batch)
-    withr::local_options(epwshiftr.mirai_workers = 2L)
+    withr::local_options(epwshiftr.workers = 2L)
     background <- shift_run(batch, background = TRUE, ui = shift_ui("none"))
     original <- shift_batch_execution__job_read(batch@store_path)
-    expect_equal(original$options$epwshiftr.mirai_workers, 2L)
+    expect_equal(original$options$epwshiftr.workers, 2L)
     shift_resume(background, background = TRUE, ui = shift_ui("none"))
     expect_identical(
         shift_batch_execution__job_read(batch@store_path)$id,

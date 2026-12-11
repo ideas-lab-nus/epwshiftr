@@ -1511,6 +1511,38 @@ reanalysis__retrieve_cached <- function(
 # Materialize an ERA5 source only when a method actually consumes the observed
 # reference role. Dry-run plans therefore remain network-free after CMIP model
 # discovery, while execution produces an ordinary ShiftClimate stage.
+# Execute one self-contained ERA5 calibration variable fetch + NetCDF read
+# inside a mirai worker (or in-process with the live reporter when serial).
+# reanalysis__worker_materialize_var {{{
+reanalysis__worker_materialize_var <- function(job, reporter = NULL) {
+    retrieved <- reanalysis__retrieve_cached(
+        cds__retrieve,
+        job$dataset_id,
+        job$request,
+        job$target,
+        job$spec,
+        job$access,
+        job$source_variable,
+        job$requested_years,
+        reporter = reporter,
+        overwrite = job$overwrite
+    )
+    read <- era__read_netcdf(retrieved$path, job$source_variable, job$site)
+    read$path <- retrieved$path
+    read$request_id <- if (is.null(retrieved$job)) {
+        NA_character_
+    } else {
+        retrieved$job$request_id
+    }
+    read$provider_variable <- era5__variable_manifest()[
+        variable_id == job$source_variable,
+        era_variable
+    ][[1L]]
+    read$requested_years <- job$requested_years
+    list(retrieved = retrieved, read = read)
+}
+# }}}
+
 # reanalysis__materialize {{{
 reanalysis__materialize <- function(
     x,
@@ -1582,10 +1614,11 @@ reanalysis__materialize <- function(
     }
 
     source_variables <- era5__source_variables(variables, spec@product)
-    retrieve <- cds__retrieve
-    reader <- era__read_netcdf
-    raw <- list()
-    for (index in seq_along(source_variables)) {
+    n_vars <- length(source_variables)
+    raw <- stats::setNames(vector("list", n_vars), source_variables)
+    missing_jobs <- vector("list", n_vars)
+    n_missing <- 0L
+    for (index in seq_len(n_vars)) {
         source_variable <- source_variables[[index]]
         request <- era5__request(spec, source_variable, site, access)
         padding_years <- attr(request, "requested_years", exact = TRUE)
@@ -1612,7 +1645,7 @@ reanalysis__materialize <- function(
             reporter$unit_started(
                 sprintf("ERA5 %s", source_variable),
                 current = index,
-                total = length(source_variables),
+                total = n_vars,
                 details = list(
                     unit_type = "reanalysis_variable",
                     variable = source_variable,
@@ -1655,73 +1688,94 @@ reanalysis__materialize <- function(
                 reporter$unit_completed(
                     sprintf("Prepared ERA5 %s", source_variable),
                     current = index,
-                    total = length(source_variables),
+                    total = n_vars,
                     outcome = "skipped"
                 )
             }
             next
         }
-        retrieved <- reanalysis__retrieve_cached(
-            retrieve,
-            dataset_id,
-            request,
-            target,
-            spec,
-            access,
-            source_variable,
-            requested_years,
-            reporter = reporter,
-            overwrite = overwrite
+        n_missing <- n_missing + 1L
+        missing_jobs[[n_missing]] <- list(
+            index = index,
+            dataset_id = dataset_id,
+            request = request,
+            target = target,
+            spec = spec,
+            access = access,
+            source_variable = source_variable,
+            requested_years = requested_years,
+            site = site,
+            overwrite = isTRUE(overwrite)
         )
-        read <- reader(retrieved$path, source_variable, site)
-        read$path <- retrieved$path
-        read$request_id <- if (is.null(retrieved$job)) {
-            NA_character_
-        } else {
-            retrieved$job$request_id
-        }
-        read$provider_variable <- era5__variable_manifest()[
-            variable_id == source_variable,
-            era_variable
-        ][[1L]]
-        read$requested_years <- requested_years
-        raw[[source_variable]] <- read
-        # Persist newly read hourly UTC data into the unified reanalysis store
-        # (shared root store when running inside a batch) so sibling children
-        # and downstream stages reuse it without re-downloading.
-        if (source_variable %in% names(REANALYSIS_STORE_CANONICAL_UNITS)) {
-            tryCatch(
-                reanalysis_store__ingest_series(
-                    store = write_store,
-                    site = site,
-                    variable_id = source_variable,
-                    years = spec@years,
-                    field_data = read$data,
-                    units = read$units,
-                    product = spec@product,
-                    access = access,
-                    extraction_method = "nearest",
-                    asset_sha256 = checksum_file(retrieved$path),
-                    overwrite = TRUE
-                ),
-                error = function(e) NULL
-            )
-        }
-        if (!is.null(reporter)) {
-            reporter$unit_completed(
-                sprintf("Prepared ERA5 %s", source_variable),
-                current = index,
-                total = length(source_variables),
-                outcome = if (isTRUE(retrieved$reused)) {
-                    "skipped"
-                } else {
-                    "completed"
-                },
-                details = list(
-                    unit_type = "reanalysis_variable",
-                    variable = source_variable,
-                    access = access
+    }
+
+    if (n_missing > 0L) {
+        missing_jobs <- missing_jobs[seq_len(n_missing)]
+        collect_var <- function(job, value) {
+            read <- value$read
+            retrieved <- value$retrieved
+            raw[[job$source_variable]] <<- read
+            # Persist newly read hourly UTC data into the unified reanalysis
+            # store (shared root store when running inside a batch) so sibling
+            # children and downstream stages reuse it without re-downloading.
+            if (
+                job$source_variable %in% names(REANALYSIS_STORE_CANONICAL_UNITS)
+            ) {
+                tryCatch(
+                    reanalysis_store__ingest_series(
+                        store = write_store,
+                        site = site,
+                        variable_id = job$source_variable,
+                        years = spec@years,
+                        field_data = read$data,
+                        units = read$units,
+                        product = spec@product,
+                        access = access,
+                        extraction_method = "nearest",
+                        asset_sha256 = checksum_file(retrieved$path),
+                        overwrite = TRUE
+                    ),
+                    error = function(e) NULL
                 )
+            }
+            if (!is.null(reporter)) {
+                reporter$unit_completed(
+                    sprintf("Prepared ERA5 %s", job$source_variable),
+                    current = job$index,
+                    total = n_vars,
+                    outcome = if (isTRUE(retrieved$reused)) {
+                        "skipped"
+                    } else {
+                        "completed"
+                    },
+                    details = list(
+                        unit_type = "reanalysis_variable",
+                        variable = job$source_variable,
+                        access = access
+                    )
+                )
+            }
+        }
+        resolved_workers <- shift_execution__reanalysis_workers()
+        effective_workers <- min(resolved_workers, n_missing)
+        if (effective_workers == 1L) {
+            for (job in missing_jobs) {
+                if (!is.null(reporter)) {
+                    reporter$check_cancel("reanalysis")
+                }
+                collect_var(
+                    job,
+                    reanalysis__worker_materialize_var(job, reporter = reporter)
+                )
+            }
+        } else {
+            source__apply(
+                jobs = missing_jobs,
+                read = reanalysis__worker_materialize_var,
+                collect = collect_var,
+                reporter = reporter,
+                workers = effective_workers,
+                prefix = "epwshiftr-reanalysis"
             )
         }
     }

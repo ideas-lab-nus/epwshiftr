@@ -416,14 +416,16 @@ source__apply <- function(
     read,
     collect,
     reporter = NULL,
-    on_error = NULL
+    on_error = NULL,
+    workers = NULL,
+    prefix = "epwshiftr-source"
 ) {
     checkmate::assert_function(on_error, null.ok = TRUE)
     checkmate::assert_function(read)
     checkmate::assert_function(collect)
-    workers <- shift_execution__options()$epwshiftr.mirai_workers
-    checkmate::assert_count(workers, positive = TRUE)
-    workers <- min(workers, length(jobs))
+    checkmate::assert_string(prefix, min.chars = 1L)
+    workers <- shift_execution__cmip6_workers(workers)
+    workers <- min(as.integer(workers), length(jobs))
     if (!length(jobs)) {
         return(invisible(NULL))
     }
@@ -450,7 +452,7 @@ source__apply <- function(
     pool <- mirai_runtime__open_pool(
         n = workers,
         dispatcher = workers > 1L,
-        prefix = "epwshiftr-source",
+        prefix = prefix,
         bootstrap = TRUE,
         output = FALSE
     )
