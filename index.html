@@ -121,54 +121,57 @@
 </h1></div>
 <!-- badges: start -->
 
-<p>epwshiftr is an R package for generating future EnergyPlus Weather (EPW) files from CMIP6 climate projections and baseline weather, for use in building simulation.</p>
+<p><strong>epwshiftr</strong> is an R package for generating future, ERA5 reference, and TMY EnergyPlus Weather (EPW) files from CMIP6 climate projections and reanalysis data for building simulation.</p>
 <div class="section level2">
 <h2 id="features">Features<a class="anchor" aria-label="anchor" href="#features"></a>
 </h2>
 <ul>
 <li>
-<strong>Discover climate data</strong> from ESGF for the variables, models and periods your method needs.</li>
+<strong>Generate future EPWs at scale</strong>: run monthly, daily, and hourly weather-generation methods across cities (<code><a href="reference/shift_api.html">shift_sites()</a></code>), CMIP6 models, and scenarios with automatic write-time EPW readback and QA checks.</li>
 <li>
-<strong>Extract site data</strong> through OPeNDAP where available, without downloading whole climate files, or cache multi-city hourly ERA5 data once in a shared incremental store with ARCO fast-path access.</li>
+<strong>Build ERA5 reference and TMY EPWs</strong>: download hourly ERA5 reanalysis once into a shared incremental store (with ARCO fast-path access), convert to annual EPWs (<code><a href="reference/shift_epw_reanalysis.html">shift_epw_reanalysis()</a></code>), and synthesize ISO 15927-4 TMY or Sandia TMY3 files (<code><a href="reference/shift_epw_aggregate.html">shift_epw_aggregate()</a></code>).</li>
 <li>
-<strong>Build reference and TMY EPWs</strong> from ERA5 reanalysis (<code><a href="reference/shift_epw_reanalysis.html">shift_epw_reanalysis()</a></code>) and aggregate multi-year EPWs into ISO 15927-4 TMY or Sandia TMY3 files (<code><a href="reference/shift_epw_aggregate.html">shift_epw_aggregate()</a></code>).</li>
+<strong>Extract only what you need</strong>: check ESGF CMIP6 coverage (<code><a href="reference/shift_cmip6_avail.html">shift_cmip6_avail()</a></code>) and pull site-level OPeNDAP neighborhoods into a local DuckDB/Parquet store without downloading whole climate files.</li>
 <li>
-<strong>Choose weather-generation methods</strong> at monthly, daily and hourly scales.</li>
+<strong>Reproduce and audit studies</strong>: export portable JSON Schema (Draft 2020-12) workflow specs and provenance locks (<code><a href="reference/shift_spec.html">shift_spec()</a></code>, <code><a href="reference/shift_lock.html">shift_lock()</a></code>), verify delivered artifacts offline (<code><a href="reference/shift_verify.html">shift_verify()</a></code>), and replay workflows in strict or drift-aware upgrade modes (<code><a href="reference/shift_replay.html">shift_replay()</a></code>).</li>
 <li>
-<strong>Run batches</strong> across locations (<code><a href="reference/shift_api.html">shift_sites()</a></code>), models, scenarios and methods.</li>
-<li>
-<strong>Reuse and inspect work</strong> with local caches, resumable workflows and source tracking, through R or the CLI.</li>
-<li>
-<strong>Export, verify and replay workflows</strong> as JSON specs and provenance locks (<code><a href="reference/shift_spec.html">shift_spec()</a></code>, <code><a href="reference/shift_lock.html">shift_lock()</a></code>, <code><a href="reference/shift_verify.html">shift_verify()</a></code>, <code><a href="reference/shift_replay.html">shift_replay()</a></code>).</li>
+<strong>Work from R or the CLI</strong>: run detached background jobs, monitor live progress, and resume interrupted runs identically from R or the standalone <code>epwshiftr</code> CLI (<code><a href="reference/epwshiftr_cli_install.html">epwshiftr_cli_install()</a></code>).</li>
 </ul>
 </div>
 <div class="section level2">
 <h2 id="installation">Installation<a class="anchor" aria-label="anchor" href="#installation"></a>
 </h2>
-<p>Install the development version used below:</p>
+<p>Install the development version from r-universe:</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/install.packages.html" class="external-link">install.packages</a></span><span class="op">(</span></span>
 <span>    <span class="st">"epwshiftr"</span>,</span>
 <span>    repos <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
-<span>        <span class="st">"https://ideas-lab-nus.r-universe.dev"</span>,</span>
+<span>        <span class="st">"https://hongyuanjia.r-universe.dev"</span>,</span>
 <span>        <span class="st">"https://cran.r-project.org"</span></span>
 <span>    <span class="op">)</span></span>
-<span><span class="op">)</span></span></code></pre></div>
-<p>For CRAN v0.1.4, see the <a href="https://ideas-lab-nus.github.io/epwshiftr/articles/legacy-migration.html">migration guide</a>.</p>
+<span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># Optional: install the standalone `epwshiftr` command-line executable</span></span>
+<span><span class="fu">epwshiftr</span><span class="fu">::</span><span class="fu"><a href="reference/epwshiftr_cli_install.html">epwshiftr_cli_install</a></span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
+<p>Upgrading from archived CRAN v0.1.4? See the <a href="https://ideas-lab-nus.github.io/epwshiftr/articles/legacy-migration.html">migration guide</a>.</p>
 </div>
 <div class="section level2">
-<h2 id="example">Example<a class="anchor" aria-label="anchor" href="#example"></a>
+<h2 id="examples">Examples<a class="anchor" aria-label="anchor" href="#examples"></a>
 </h2>
-<p>Generate weather for Singapore and San Francisco using two monthly methods. Place your baseline EPWs in the working directory; this example uses <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/inst/extdata/examples/SGP_Singapore.486980_IWEC.epw" class="external-link">Singapore IWEC</a> and <a href="https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/CA/USA_CA_San.Francisco.Intl.AP.724940_TMY3/USA_CA_San.Francisco.Intl.AP.724940_TMY3.epw" class="external-link">San Francisco TMY3</a>. Missing baseline precipitation is retained with <code>precipitation = "off"</code>.</p>
+<div class="section level3">
+<h3 id="future-epws-from-cmip6">Future EPWs from CMIP6<a class="anchor" aria-label="anchor" href="#future-epws-from-cmip6"></a>
+</h3>
+<p>Generate future weather files for Singapore and San Francisco using two monthly morphing methods and emit a portable provenance lock (<code>write_lock = TRUE</code>). Place your baseline EPWs in the working directory; this example uses <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/inst/extdata/examples/SGP_Singapore.486980_IWEC.epw" class="external-link">Singapore IWEC</a> and <a href="https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/CA/USA_CA_San.Francisco.Intl.AP.724940_TMY3/USA_CA_San.Francisco.Intl.AP.724940_TMY3.epw" class="external-link">San Francisco TMY3</a>. Missing baseline precipitation is retained with <code>precipitation = "off"</code>.</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://ideas-lab-nus.github.io/epwshiftr/">epwshiftr</a></span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">batch</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/shift_api.html">shift_epw_future</a></span><span class="op">(</span></span>
-<span>    sites <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
-<span>        <span class="fu"><a href="reference/shift_api.html">shift_site</a></span><span class="op">(</span><span class="st">"Singapore"</span>, epw <span class="op">=</span> <span class="st">"Singapore.epw"</span><span class="op">)</span>,</span>
-<span>        <span class="fu"><a href="reference/shift_api.html">shift_site</a></span><span class="op">(</span><span class="st">"SanFrancisco"</span>, epw <span class="op">=</span> <span class="st">"SanFrancisco.epw"</span><span class="op">)</span></span>
+<span>    sites <span class="op">=</span> <span class="fu"><a href="reference/shift_api.html">shift_sites</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"Singapore.epw"</span>, <span class="st">"SanFrancisco.epw"</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>    climate <span class="op">=</span> <span class="fu"><a href="reference/shift_api.html">shift_cmip6</a></span><span class="op">(</span></span>
+<span>        model <span class="op">=</span> <span class="st">"MIROC6"</span>,</span>
+<span>        scenarios <span class="op">=</span> <span class="st">"ssp585"</span>,</span>
+<span>        member <span class="op">=</span> <span class="st">"r1i1p1f1"</span></span>
 <span>    <span class="op">)</span>,</span>
-<span>    climate <span class="op">=</span> <span class="fu"><a href="reference/shift_api.html">shift_cmip6</a></span><span class="op">(</span>model <span class="op">=</span> <span class="st">"IPSL-CM6A-LR"</span>, scenarios <span class="op">=</span> <span class="st">"ssp245"</span><span class="op">)</span>,</span>
 <span>    periods <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>`2060s` <span class="op">=</span> <span class="fl">2055</span><span class="op">:</span><span class="fl">2065</span><span class="op">)</span>,</span>
 <span>    transform <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
 <span>        <span class="fu"><a href="reference/monthly_transform.html">monthly_transform</a></span><span class="op">(</span><span class="st">"original_morphing"</span>, precipitation <span class="op">=</span> <span class="st">"off"</span><span class="op">)</span>,</span>
@@ -177,41 +180,77 @@
 <span>    reference <span class="op">=</span> <span class="fu"><a href="reference/shift_api.html">shift_reference</a></span><span class="op">(</span><span class="fl">1995</span><span class="op">:</span><span class="fl">2014</span><span class="op">)</span>,</span>
 <span>    dir <span class="op">=</span> <span class="st">"future-epw-batch"</span>,</span>
 <span>    store <span class="op">=</span> <span class="st">"store"</span>,</span>
-<span>    control <span class="op">=</span> <span class="fu"><a href="reference/shift_api.html">shift_control</a></span><span class="op">(</span></span>
-<span>        download <span class="op">=</span> <span class="st">"never"</span>,</span>
-<span>        resume <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>        overwrite <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span>    <span class="op">)</span></span>
+<span>    control <span class="op">=</span> <span class="fu"><a href="reference/shift_api.html">shift_control</a></span><span class="op">(</span>write_lock <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
 <p><picture><source media="(prefers-color-scheme: dark)" srcset="reference/figures/README/example-dark.svg"><img src="reference/figures/README/example.svg" width="100%" alt="Actual terminal recording of two-city future EPW generation."></picture></p>
-<p><em>Actual terminal recording of <code><a href="reference/shift_api.html">shift_epw_future()</a></code>, regenerated from cached climate inputs. Playback is accelerated 4×, with long waits shortened.</em></p>
+<p><em>Actual terminal recording of <code><a href="reference/shift_api.html">shift_epw_future()</a></code>, condensed for playback.</em></p>
+<p>Verify every delivered EPW offline against <code>lock.json</code> and summarize weather statistics:</p>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="reference/shift_api.html">shift_status</a></span><span class="op">(</span><span class="va">batch</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] "completed"</span></span>
-<span><span class="va">outputs</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/shift_api.html">shift_outputs</a></span><span class="op">(</span><span class="va">batch</span><span class="op">)</span></span>
-<span><span class="va">outputs</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span></span>
-<span>    <span class="va">site_id</span>, <span class="va">method</span>, <span class="va">model</span>, <span class="va">period</span>,</span>
-<span>    epw_exists <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/files.html" class="external-link">file.exists</a></span><span class="op">(</span><span class="va">export_path</span><span class="op">)</span></span>
-<span><span class="op">)</span><span class="op">]</span></span>
-<span><span class="co">#&gt;         site_id            method        model period epw_exists</span></span>
-<span><span class="co">#&gt;          &lt;char&gt;            &lt;char&gt;       &lt;char&gt; &lt;char&gt;     &lt;lgcl&gt;</span></span>
-<span><span class="co">#&gt; 1: SanFrancisco original_morphing IPSL-CM6A-LR  2060s       TRUE</span></span>
-<span><span class="co">#&gt; 2: SanFrancisco          bws_btws IPSL-CM6A-LR  2060s       TRUE</span></span>
-<span><span class="co">#&gt; 3:    Singapore original_morphing IPSL-CM6A-LR  2060s       TRUE</span></span>
-<span><span class="co">#&gt; 4:    Singapore          bws_btws IPSL-CM6A-LR  2060s       TRUE</span></span>
+<code class="sourceCode R"><span><span class="fu"><a href="reference/shift_verify.html">shift_verify</a></span><span class="op">(</span><span class="st">"future-epw-batch/lock.json"</span><span class="op">)</span></span>
+<span><span class="co">#&gt; ══ Lock Verification [future_epw] ══════════════════════════════════════════════</span></span>
+<span><span class="co">#&gt; • Result: 4/4 output(s) valid (ok: 4)</span></span>
+<span><span class="co">#&gt; • Lock SHA-256: e434576abed6</span></span>
+<span><span class="co">#&gt; • Spec SHA-256: b6d9973f3459</span></span>
+<span><span class="co">#&gt; ── Outputs ─────────────────────────────────────────────────────────────────────</span></span>
+<span><span class="co">#&gt; ┌──────────────────────────────┬────────┬──────┬─────┬──────────┬────┐</span></span>
+<span><span class="co">#&gt; │ Product Id                   │ Status │ Size │ SHA │ Readback │ QA │</span></span>
+<span><span class="co">#&gt; ├──────────────────────────────┼────────┼──────┼─────┼──────────┼────┤</span></span>
+<span><span class="co">#&gt; │ SanFrancisco--b...ws--121fdc │ ok     │   ✔  │  ✔  │     ✔    │  ✔ │</span></span>
+<span><span class="co">#&gt; │ SanFrancisco--o...ng--c6de39 │ ok     │   ✔  │  ✔  │     ✔    │  ✔ │</span></span>
+<span><span class="co">#&gt; │ Singapore--bws_btws--328b12  │ ok     │   ✔  │  ✔  │     ✔    │  ✔ │</span></span>
+<span><span class="co">#&gt; │ Singapore--orig...ng--39a5a8 │ ok     │   ✔  │  ✔  │     ✔    │  ✔ │</span></span>
+<span><span class="co">#&gt; └──────────────────────────────┴────────┴──────┴─────┴──────────┴────┘</span></span>
+<span></span>
 <span><span class="va">summary</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/shift_summary.html">shift_summary</a></span><span class="op">(</span><span class="va">batch</span>, weather <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="va">summary</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span><span class="va">site_id</span>, <span class="va">method</span>, <span class="va">weather_hours</span>, <span class="va">mean_temperature_c</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt;         site_id            method weather_hours mean_temperature_c</span></span>
 <span><span class="co">#&gt;          &lt;char&gt;            &lt;char&gt;         &lt;int&gt;              &lt;num&gt;</span></span>
-<span><span class="co">#&gt; 1: SanFrancisco original_morphing          8760           15.42045</span></span>
-<span><span class="co">#&gt; 2: SanFrancisco          bws_btws          8760           15.42045</span></span>
-<span><span class="co">#&gt; 3:    Singapore original_morphing          8760           28.28410</span></span>
-<span><span class="co">#&gt; 4:    Singapore          bws_btws          8760           28.28410</span></span>
-<span><span class="fu"><a href="reference/shift_api.html">shift_inspect</a></span><span class="op">(</span><span class="va">batch</span>, <span class="st">"diagnostics"</span><span class="op">)</span><span class="op">[</span>, <span class="va">.N</span>, by <span class="op">=</span> <span class="va">severity</span><span class="op">]</span></span>
-<span><span class="co">#&gt;    severity     N</span></span>
-<span><span class="co">#&gt;      &lt;char&gt; &lt;int&gt;</span></span>
-<span><span class="co">#&gt; 1:  warning     1</span></span>
-<span><span class="co">#&gt; 2:     info     2</span></span></code></pre></div>
+<span><span class="co">#&gt; 1: SanFrancisco original_morphing          8760           15.75700</span></span>
+<span><span class="co">#&gt; 2: SanFrancisco          bws_btws          8760           15.75700</span></span>
+<span><span class="co">#&gt; 3:    Singapore original_morphing          8760           28.38965</span></span>
+<span><span class="co">#&gt; 4:    Singapore          bws_btws          8760           28.38965</span></span></code></pre></div>
+</div>
+<div class="section level3">
+<h3 id="era5-reference-and-tmy-epws">ERA5 reference and TMY EPWs<a class="anchor" aria-label="anchor" href="#era5-reference-and-tmy-epws"></a>
+</h3>
+<p>Build annual reference EPWs directly from ERA5 reanalysis (requires a Copernicus CDS personal access token in <code>ECMWF_DATASTORES_KEY</code>, <code>~/.ecmwfdatastoresrc</code>, or <code>~/.cdsapirc</code>) and synthesize an ISO 15927-4 TMY EPW with a provenance lock:</p>
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">sg</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/shift_api.html">shift_site</a></span><span class="op">(</span></span>
+<span>    <span class="st">"Singapore"</span>,</span>
+<span>    lon <span class="op">=</span> <span class="fl">103.9833</span>,</span>
+<span>    lat <span class="op">=</span> <span class="fl">1.3667</span>,</span>
+<span>    metadata <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>timezone <span class="op">=</span> <span class="fl">8</span>, elevation <span class="op">=</span> <span class="fl">16</span>, country <span class="op">=</span> <span class="st">"Singapore"</span><span class="op">)</span></span>
+<span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">era5_epws</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/shift_epw_reanalysis.html">shift_epw_reanalysis</a></span><span class="op">(</span></span>
+<span>    <span class="fu"><a href="reference/shift_era5.html">shift_era5</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">2020L</span>, <span class="fl">2021L</span>, <span class="fl">2023L</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>    sites <span class="op">=</span> <span class="va">sg</span>,</span>
+<span>    dir <span class="op">=</span> <span class="st">"era5-epw"</span>,</span>
+<span>    store <span class="op">=</span> <span class="st">"era5-store"</span></span>
+<span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">tmy</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/shift_epw_aggregate.html">shift_epw_aggregate</a></span><span class="op">(</span></span>
+<span>    <span class="va">era5_epws</span>,</span>
+<span>    method <span class="op">=</span> <span class="fu"><a href="reference/epw_aggregate.html">epw_aggregate</a></span><span class="op">(</span><span class="st">"tmy"</span><span class="op">)</span>,</span>
+<span>    dir <span class="op">=</span> <span class="st">"era5-tmy"</span>,</span>
+<span>    ui <span class="op">=</span> <span class="fu"><a href="reference/shift_api.html">shift_ui</a></span><span class="op">(</span><span class="st">"none"</span><span class="op">)</span></span>
+<span><span class="op">)</span></span>
+<span><span class="co">#&gt; Warning: Site 'Singapore' has only 3 input year(s); at least 10 years are recommended</span></span>
+<span><span class="co">#&gt; for stable TMY selection.</span></span>
+<span><span class="fu"><a href="reference/shift_lock.html">shift_lock</a></span><span class="op">(</span><span class="va">tmy</span>, path <span class="op">=</span> <span class="st">"era5-tmy/lock.json"</span><span class="op">)</span></span>
+<span><span class="co">#&gt; ══ Workflow Lock [aggregate_epw] ═══════════════════════════════════════════════</span></span>
+<span><span class="co">#&gt; • Schema: 1.0.0</span></span>
+<span><span class="co">#&gt; • Created: 2026-12-11T12:46:27Z</span></span>
+<span><span class="co">#&gt; • Spec SHA-256: 3a35ed5f235d</span></span>
+<span><span class="co">#&gt; • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)</span></span>
+<span><span class="co">#&gt; • Input EPWs: 3 files (2020, 2021, 2023)</span></span>
+<span><span class="co">#&gt; ── Outputs (1) ─────────────────────────────────────────────────────────────────</span></span>
+<span><span class="co">#&gt; ┌──────────────────────────┬────────┬──────────────────────┬────┬──────────┐</span></span>
+<span><span class="co">#&gt; │ Product Id               │ Size   │ Status               │ QA │ Readback │</span></span>
+<span><span class="co">#&gt; ├──────────────────────────┼────────┼──────────────────────┼────┼──────────┤</span></span>
+<span><span class="co">#&gt; │ Singapore--...87d5763bcc │ 2.3 MB │ usable_with_warnings │  ✔ │     ✔    │</span></span>
+<span><span class="co">#&gt; └──────────────────────────┴────────┴──────────────────────┴────┴──────────┘</span></span></code></pre></div>
+</div>
 </div>
 <div class="section level2">
 <h2 id="documentation">Documentation<a class="anchor" aria-label="anchor" href="#documentation"></a>
@@ -227,12 +266,16 @@
 </tr></thead>
 <tbody>
 <tr>
-<td>Plan, run, inspect, or resume a workflow</td>
+<td>Plan, run, monitor, or resume a future EPW workflow</td>
 <td><a href="https://ideas-lab-nus.github.io/epwshiftr/articles/future-epw-workflow.html">Future EPW workflow</a></td>
 </tr>
 <tr>
 <td>Build ERA5 reference and TMY/TMY3 EPW files</td>
 <td><a href="https://ideas-lab-nus.github.io/epwshiftr/articles/era5-reference-epw.html">ERA5 reference EPWs</a></td>
+</tr>
+<tr>
+<td>Export specs and locks, verify outputs, and replay workflows</td>
+<td><a href="https://ideas-lab-nus.github.io/epwshiftr/articles/reproducible-workflows.html">Reproducible workflows</a></td>
 </tr>
 <tr>
 <td>Acquire native four-corner climate values and resume</td>
@@ -241,14 +284,6 @@
 <tr>
 <td>Choose methods, settings, and required inputs</td>
 <td><a href="https://ideas-lab-nus.github.io/epwshiftr/articles/epw-morpher.html">Weather transformations</a></td>
-</tr>
-<tr>
-<td>Configure terminal output and background jobs</td>
-<td><a href="https://ideas-lab-nus.github.io/epwshiftr/articles/future-epw-workflow.html#live-feedback-and-background-runs">Live feedback</a></td>
-</tr>
-<tr>
-<td>Export specs and locks, verify outputs, and replay workflows</td>
-<td><a href="https://ideas-lab-nus.github.io/epwshiftr/articles/reproducible-workflows.html">Reproducible workflows</a></td>
 </tr>
 <tr>
 <td>Automate workflows from the shell</td>
@@ -269,7 +304,7 @@
 <h2 id="citation-and-license">Citation and license<a class="anchor" aria-label="anchor" href="#citation-and-license"></a>
 </h2>
 <p>Jia, H., Chong, A., and Ning, B. (2023). <em>Epwshiftr: Incorporating Open Data of Climate Change Prediction into Building Performance Simulation for Future Adaptation and Mitigation.</em> Building Simulation 2023, pp. 3201–3207. <a href="https://doi.org/10.26868/25222708.2023.1612" class="external-link">DOI: 10.26868/25222708.2023.1612</a>. Run <code>citation("epwshiftr")</code> for the full citation and BibTeX entry.</p>
-<p>Developed by Hongyuan Jia and Adrian Chong. The package is released under the <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/LICENSE.md" class="external-link">MIT license</a>. Climate data has separate terms: follow the official <a href="https://wcrp-cmip.org/cmip-data-citation-and-licenses/" class="external-link">CMIP licensing and citation guidance</a> and the terms of any calibration dataset you use.</p>
+<p>Developed by Hongyuan Jia and Adrian Chong. The package is released under the <a href="https://github.com/ideas-lab-nus/epwshiftr/blob/master/LICENSE.md" class="external-link">MIT license</a>. Climate data has separate terms: follow the official <a href="https://wcrp-cmip.org/cmip-data-citation-and-licenses/" class="external-link">CMIP licensing and citation guidance</a>, Copernicus CDS terms for ERA5, and the terms of any baseline dataset you use.</p>
 <p><a href="https://github.com/ideas-lab-nus/epwshiftr/issues" class="external-link">Report an issue</a>.</p>
 </div>
 </div>
@@ -315,8 +350,7 @@
 <h2 data-toc-skip>Dev status</h2>
 <ul class="list-unstyled">
 <li><a href="https://github.com/ideas-lab-nus/epwshiftr/actions/workflows/R-CMD-check.yaml" class="external-link"><img src="https://github.com/ideas-lab-nus/epwshiftr/actions/workflows/R-CMD-check.yaml/badge.svg" alt="R build status"></a></li>
-<li><a href="https://CRAN.R-project.org/package=epwshiftr" class="external-link"><img src="https://www.r-pkg.org/badges/version/epwshiftr" alt="CRAN status"></a></li>
-<li><a href="https://cran.r-project.org/package=epwshiftr" class="external-link"><img src="https://cranlogs.r-pkg.org/badges/epwshiftr" alt="CRAN Download Badge"></a></li>
+<li><a href="https://hongyuanjia.r-universe.dev/epwshiftr" class="external-link"><img src="https://hongyuanjia.r-universe.dev/badges/epwshiftr" alt="r-universe status"></a></li>
 </ul>
 </div>
 
