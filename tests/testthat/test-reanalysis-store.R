@@ -1,43 +1,5 @@
 # Offline mocked helpers for unified incremental ERA5 store tests.
 
-reanalysis_store_test__write_point_nc <- function(
-    path,
-    variable_nc,
-    units,
-    utc_time,
-    values,
-    grid_lat,
-    grid_lon
-) {
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    nc <- RNetCDF::create.nc(path)
-    on.exit(RNetCDF::close.nc(nc), add = TRUE)
-    RNetCDF::dim.def.nc(nc, "valid_time", length(utc_time))
-    RNetCDF::var.def.nc(nc, "valid_time", "NC_DOUBLE", "valid_time")
-    RNetCDF::att.put.nc(
-        nc,
-        "valid_time",
-        "units",
-        "NC_CHAR",
-        "seconds since 1970-01-01 00:00:00"
-    )
-    RNetCDF::att.put.nc(nc, "valid_time", "calendar", "NC_CHAR", "standard")
-    RNetCDF::var.put.nc(nc, "valid_time", as.numeric(utc_time))
-
-    RNetCDF::var.def.nc(nc, "latitude", "NC_DOUBLE", character())
-    RNetCDF::att.put.nc(nc, "latitude", "units", "NC_CHAR", "degrees_north")
-    RNetCDF::var.put.nc(nc, "latitude", grid_lat)
-
-    RNetCDF::var.def.nc(nc, "longitude", "NC_DOUBLE", character())
-    RNetCDF::att.put.nc(nc, "longitude", "units", "NC_CHAR", "degrees_east")
-    RNetCDF::var.put.nc(nc, "longitude", grid_lon)
-
-    RNetCDF::var.def.nc(nc, variable_nc, "NC_DOUBLE", "valid_time")
-    RNetCDF::att.put.nc(nc, variable_nc, "units", "NC_CHAR", units)
-    RNetCDF::var.put.nc(nc, variable_nc, values)
-    invisible(path)
-}
-
 reanalysis_store_test__write_geopot_nc <- function(
     path,
     z_value,
@@ -229,7 +191,7 @@ reanalysis_store_test__mock_cds <- function(
                     add = TRUE
                 )
                 nc_path <- file.path(tmp_zip_dir, "data.nc")
-                reanalysis_store_test__write_point_nc(
+                write_test_era5_point_nc(
                     nc_path,
                     variable_nc = nc_var,
                     units = unname(var_units[[cf_var]]),
@@ -242,7 +204,7 @@ reanalysis_store_test__mock_cds <- function(
                 on.exit(setwd(old_wd), add = TRUE)
                 utils::zip(target, "data.nc", flags = "-q")
             } else {
-                reanalysis_store_test__write_point_nc(
+                write_test_era5_point_nc(
                     target,
                     variable_nc = nc_var,
                     units = unname(var_units[[cf_var]]),

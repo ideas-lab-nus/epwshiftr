@@ -1,90 +1,6 @@
 # Offline unit and multi-process mirai tests for bounded ERA5 concurrency,
 # request deduplication, global-blocker fail-fast, and partial-failure recovery.
 
-reanalysis_conc_test__write_point_nc <- function(
-    path,
-    variable_nc,
-    units,
-    utc_time,
-    values,
-    grid_lat,
-    grid_lon
-) {
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    nc <- RNetCDF::create.nc(path)
-    on.exit(RNetCDF::close.nc(nc), add = TRUE)
-    RNetCDF::dim.def.nc(nc, "valid_time", length(utc_time))
-    RNetCDF::var.def.nc(nc, "valid_time", "NC_DOUBLE", "valid_time")
-    RNetCDF::att.put.nc(
-        nc,
-        "valid_time",
-        "units",
-        "NC_CHAR",
-        "seconds since 1970-01-01 00:00:00"
-    )
-    RNetCDF::att.put.nc(nc, "valid_time", "calendar", "NC_CHAR", "standard")
-    RNetCDF::var.put.nc(nc, "valid_time", as.numeric(utc_time))
-
-    RNetCDF::var.def.nc(nc, "latitude", "NC_DOUBLE", character())
-    RNetCDF::att.put.nc(nc, "latitude", "units", "NC_CHAR", "degrees_north")
-    RNetCDF::var.put.nc(nc, "latitude", grid_lat)
-
-    RNetCDF::var.def.nc(nc, "longitude", "NC_DOUBLE", character())
-    RNetCDF::att.put.nc(nc, "longitude", "units", "NC_CHAR", "degrees_east")
-    RNetCDF::var.put.nc(nc, "longitude", grid_lon)
-
-    RNetCDF::var.def.nc(nc, variable_nc, "NC_DOUBLE", "valid_time")
-    RNetCDF::att.put.nc(nc, variable_nc, "units", "NC_CHAR", units)
-    RNetCDF::var.put.nc(nc, variable_nc, values)
-    invisible(path)
-}
-
-reanalysis_conc_test__write_grid_nc <- function(
-    path,
-    variable_nc,
-    units,
-    utc_time,
-    grid_lats,
-    grid_lons,
-    base_value
-) {
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    nc <- RNetCDF::create.nc(path)
-    on.exit(RNetCDF::close.nc(nc), add = TRUE)
-    RNetCDF::dim.def.nc(nc, "longitude", length(grid_lons))
-    RNetCDF::dim.def.nc(nc, "latitude", length(grid_lats))
-    RNetCDF::dim.def.nc(nc, "valid_time", length(utc_time))
-    RNetCDF::var.def.nc(nc, "longitude", "NC_DOUBLE", "longitude")
-    RNetCDF::var.def.nc(nc, "latitude", "NC_DOUBLE", "latitude")
-    RNetCDF::var.def.nc(nc, "valid_time", "NC_DOUBLE", "valid_time")
-    RNetCDF::att.put.nc(nc, "longitude", "units", "NC_CHAR", "degrees_east")
-    RNetCDF::att.put.nc(nc, "latitude", "units", "NC_CHAR", "degrees_north")
-    RNetCDF::att.put.nc(
-        nc,
-        "valid_time",
-        "units",
-        "NC_CHAR",
-        "seconds since 1970-01-01 00:00:00"
-    )
-    RNetCDF::att.put.nc(nc, "valid_time", "calendar", "NC_CHAR", "standard")
-    RNetCDF::var.put.nc(nc, "longitude", grid_lons)
-    RNetCDF::var.put.nc(nc, "latitude", grid_lats)
-    RNetCDF::var.put.nc(nc, "valid_time", as.numeric(utc_time))
-    RNetCDF::var.def.nc(
-        nc,
-        variable_nc,
-        "NC_DOUBLE",
-        c("longitude", "latitude", "valid_time")
-    )
-    RNetCDF::att.put.nc(nc, variable_nc, "units", "NC_CHAR", units)
-    arr <- array(
-        base_value,
-        dim = c(length(grid_lons), length(grid_lats), length(utc_time))
-    )
-    RNetCDF::var.put.nc(nc, variable_nc, arr)
-    invisible(path)
-}
-
 # Local webfakes CDS/ARCO HTTP server serving real NetCDF payloads to separate
 # mirai worker processes over loopback TCP without in-process mocking.
 reanalysis_conc_test__http_server <- function(
@@ -139,7 +55,7 @@ reanalysis_conc_test__http_server <- function(
     for (sp in specs) {
         p <- file.path(fixture_dir, paste0(sp$key, ".nc"))
         vals <- sp$val + (seq_along(utc_time) %% 24L) * 0.1
-        reanalysis_conc_test__write_point_nc(
+        write_test_era5_point_nc(
             path = p,
             variable_nc = sp$nc_var,
             units = sp$units,
@@ -589,7 +505,7 @@ test_that("gridded CDS partial monthly failure persists completed raw assets for
                 tz = "UTC"
             )
             utc <- seq(t0, t1, by = "hour")
-            reanalysis_conc_test__write_grid_nc(
+            write_test_era5_grid_nc(
                 path = target,
                 variable_nc = "t2m",
                 units = "K",
@@ -709,7 +625,7 @@ test_that("shift_epw_reanalysis isolates per-site partial acquisition failure an
                 as.POSIXct(paste0(parts[[2L]], " 23:00:00"), tz = "UTC"),
                 by = "hour"
             )
-            reanalysis_conc_test__write_point_nc(
+            write_test_era5_point_nc(
                 path = target,
                 variable_nc = nc_var,
                 units = unname(var_units[[cf_var]]),
