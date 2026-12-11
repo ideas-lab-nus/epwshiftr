@@ -371,7 +371,8 @@ a background job. For <code>shift_epw_future()</code>, set
 whether to launch a detached <code>Rscript</code> worker. Single plans return a queued
 <code>ShiftRun</code>; batches return a queued <code>ShiftBatch</code> whose single coordinator
 shares source reads and starts child workflows. Both modes honor the same
-source-worker limit from <code>options(epwshiftr.mirai_workers = 4L)</code>. Use
+source-worker limit from <code>options(epwshiftr.workers = 4L)</code> (or
+<code>options(epwshiftr.workers.cmip6)</code>). Use
 <code>shift_status()</code> or <code>shift_watch()</code> to follow source reading and newly
 registered child runs.</p></dd>
 

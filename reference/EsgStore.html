@@ -1643,8 +1643,9 @@ not certify provider availability or scientific acceptance.</p>
 <h3 id="esgstore-extract-"><code>EsgStore$extract()</code><a class="anchor" aria-label="anchor" href="#esgstore-extract-"></a></h3>
 <p>Execute pending or failed regional extraction plans.</p>
 <p>Independent remote reads run concurrently, with at most
-<code>getOption("epwshiftr.mirai_workers", 4L)</code> source tasks per call.
-Set <code>options(epwshiftr.mirai_workers = 1L)</code> for serial reads. The same
+<code>getOption("epwshiftr.workers", 4L)</code> source tasks per call (or
+<code>getOption("epwshiftr.workers.cmip6")</code> when set).
+Set <code>options(epwshiftr.workers = 1L)</code> for serial reads. The same
 limit applies to shared batch acquisition; separate R sessions have
 separate limits. The calling process owns manifest and Parquet writes.
 With shared caching enabled, pending plans for one physical file
