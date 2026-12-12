@@ -320,16 +320,6 @@ availability__index_nodes <- function(index_nodes) {
 }
 # }}}
 
-# Resolve a public index-node name or URL to the endpoint used by EsgQuery.
-# availability__index_node {{{
-availability__index_node <- function(index_node) {
-    if (is.null(index_node)) {
-        index_node <- "DKRZ"
-    }
-    query__normalize_node(index_node)
-}
-# }}}
-
 # Attach the chosen future input specification to each public method row.
 # Full requirement diagnostics remain internal; rejected rows retain missing reasons.
 # availability__method_summary {{{

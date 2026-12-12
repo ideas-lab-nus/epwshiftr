@@ -280,7 +280,13 @@ test_that("subset_adapter__corner_weights and interpolation match dataset$read_r
     withr::local_options(epwshiftr.workers.cmip6 = 1L)
 
     for (cal in c("proleptic_gregorian", "365_day", "360_day")) {
-        nc_path <- file.path(tmp, sprintf("tas_day_%s_2060.nc", cal))
+        nc_path <- file.path(
+            tmp,
+            sprintf(
+                "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_%s_20600101-20601231.nc",
+                cal
+            )
+        )
         cmip6_opendap_test__write_nc(
             nc_path,
             year = 2060L,
@@ -359,7 +365,10 @@ test_that("subset_adapter propagates NA strictly matching dataset$read_region wh
     tmp <- withr::local_tempdir()
     withr::local_options(epwshiftr.workers.cmip6 = 1L)
 
-    nc_path <- file.path(tmp, "tas_day_na_2060.nc")
+    nc_path <- file.path(
+        tmp,
+        "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20600101-20601231.nc"
+    )
     cmip6_opendap_test__write_nc(
         nc_path,
         year = 2060L,
@@ -715,8 +724,14 @@ test_that("strict frequency matching rejects day <-> mon mismatches across shift
     )
 
     # 2. Daily data stored in subset_blocks cannot be silently fed to monthly_transform() in shift_morph() or shift_epw_future().
-    nc_day <- file.path(tmp, "tas_day_2060.nc")
-    nc_hist <- file.path(tmp, "tas_day_2019.nc")
+    nc_day <- file.path(
+        tmp,
+        "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20600101-20601231.nc"
+    )
+    nc_hist <- file.path(
+        tmp,
+        "tas_day_EC-Earth3_historical_r1i1p1f1_gr_20190101-20191231.nc"
+    )
     cmip6_opendap_test__write_nc(
         nc_day,
         2060L,
@@ -1545,10 +1560,12 @@ test_that("shift_extract(shift_cmip6()) omits remote datetime_range and filters 
         frequency = "mon"
     )
 
-    # Mimic ESGF File catalog responses: omit datetime_start/datetime_end on
-    # most records so local filtering parses DRS filename ranges, and include
-    # mid-month timestamps (2100-12-16) on chunk 2 to confirm end-of-year
-    # monthly datasets are retained.
+    # Mimic ESGF File catalog responses:
+    # - omit datetime_start/datetime_end on future chunks so 201501-206412 and
+    #   206501-210012 are matched purely via DRS filename parsing;
+    # - attach stale Dataset-level metadata (1850..2014) to f_hist_old
+    #   (185001-194912) to verify method = "drs" trusts the DRS filename range
+    #   and excludes it for 1995:2014.
     make_esgf_file_doc <- function(
         path,
         experiment_id,
@@ -1575,16 +1592,16 @@ test_that("shift_extract(shift_cmip6()) omits remote datetime_range and filters 
     }
     catalog <- data.table::rbindlist(
         list(
-            make_esgf_file_doc(f_hist_old, "historical", "-h1"),
+            make_esgf_file_doc(
+                f_hist_old,
+                "historical",
+                "-h1",
+                dt_start = "1850-01-16T12:00:00Z",
+                dt_end = "2014-12-16T12:00:00Z"
+            ),
             make_esgf_file_doc(f_hist_ok, "historical", "-h2"),
             make_esgf_file_doc(f_fut_1, "ssp585", "-f1"),
-            make_esgf_file_doc(
-                f_fut_2,
-                "ssp585",
-                "-f2",
-                dt_start = "2065-01-16T12:00:00Z",
-                dt_end = "2100-12-16T12:00:00Z"
-            ),
+            make_esgf_file_doc(f_fut_2, "ssp585", "-f2"),
             make_esgf_file_doc(f_fut_late, "ssp585", "-f3")
         ),
         use.names = TRUE,
@@ -1592,6 +1609,8 @@ test_that("shift_extract(shift_cmip6()) omits remote datetime_range and filters 
     )
 
     seen_dt_ranges <- list()
+    incomplete_exps <- character()
+    extra_docs <- catalog[0L]
     testthat::local_mocked_bindings(
         query__collect = function(
             index_node,
@@ -1605,14 +1624,23 @@ test_that("shift_extract(shift_cmip6()) omits remote datetime_range and filters 
                 params,
                 "experiment_id"
             ))
+            pool <- if (nrow(extra_docs)) {
+                data.table::rbindlist(
+                    list(catalog, extra_docs),
+                    use.names = TRUE,
+                    fill = TRUE
+                )
+            } else {
+                catalog
+            }
             # Simulate ORNL ESGF 1.5 Bridge returning 0 rows when remote
             # datetime_range is supplied on File queries.
             docs <- if (!is.null(dr$start) || !is.null(dr$stop)) {
-                catalog[0L]
+                pool[0L]
             } else if (length(exps)) {
-                catalog[catalog$experiment_id %in% exps]
+                pool[pool$experiment_id %in% exps]
             } else {
-                catalog
+                pool
             }
             fields <- query_param__value(params$fields())
             if (is.null(fields) || identical(fields, "*")) {
@@ -1620,6 +1648,13 @@ test_that("shift_extract(shift_cmip6()) omits remote datetime_range and filters 
             }
             params$fields(unique(c(fields, required_fields)))
             response <- esgf_test__response(as.data.frame(docs))
+            if (
+                length(incomplete_exps) &&
+                    nrow(docs) &&
+                    any(docs$experiment_id %in% incomplete_exps)
+            ) {
+                response$response$numFound <- as.integer(nrow(docs) + 3L)
+            }
             list(
                 response = response,
                 docs = response$response$docs,
@@ -1655,6 +1690,48 @@ test_that("shift_extract(shift_cmip6()) omits remote datetime_range and filters 
     expect_true(isTRUE(
         opendap__directory(collected$selection())$directory_complete
     ))
+
+    # Verify that an incomplete sub-query (numFound > nrow(docs)) is preserved
+    # as directory_complete = FALSE after multi-group merging.
+    incomplete_exps <- "ssp585"
+    collected_incomplete <- shift_run__cmip6_collect_files(
+        climate = climate,
+        exp_years = list(historical = 1995:2014, ssp585 = 2015:2100),
+        variables = "tas",
+        frequencies = c(tas = "mon")
+    )
+    incomplete_exps <- character()
+    expect_false(isTRUE(
+        opendap__directory(collected_incomplete$selection())$directory_complete
+    ))
+
+    # Verify that records without DRS date tokens are gracefully kept with a
+    # warning rather than silently dropped.
+    nodates_doc <- esgf_test__file_docs(
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_nodates.nc",
+        variable_id = "tas",
+        frequency = "mon",
+        table_id = "Amon"
+    )
+    nodates_doc$experiment_id <- "ssp585"
+    nodates_doc$activity_id <- "ScenarioMIP"
+    nodates_doc$datetime_start <- NULL
+    nodates_doc$datetime_end <- NULL
+    extra_docs <- nodates_doc
+    expect_warning(
+        collected_nodates <- shift_run__cmip6_collect_files(
+            climate = climate,
+            exp_years = list(ssp585 = 2015:2100),
+            variables = "tas",
+            frequencies = c(tas = "mon")
+        ),
+        "Could not parse a DRS time range"
+    )
+    extra_docs <- catalog[0L]
+    expect_true(
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_nodates.nc" %in%
+            collected_nodates$title
+    )
 
     # Also verify that if the first experiment group (future) filters down to
     # 0 rows while a later group (historical) has matches, the non-empty group
