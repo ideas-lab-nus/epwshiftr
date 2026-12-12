@@ -67,11 +67,13 @@
   year ranges (`years = list(historical = ..., future = ...)`), `transform`- or
   `variables`-driven selection, `acquisition = c("opendap", "auto", "http")`
   (OPeNDAP multi-replica failover with optional per-file HTTP fallback into the
-  unified 2x2 native grid `subset_blocks` store), strict frequency matching
-  with no silent cross-frequency resampling, and direct spatial resampling
-  (`"nearest"`, `"bilinear"`, `"idw"`, `"mean"`) into `shift_morph()` and
-  `shift_epw_future()` with zero duplicate remote calls (#107, #126, #334,
-  #340, #352).
+  unified 2x2 native grid `subset_blocks` store, configurable via
+  `epwshiftr.opendap.node_workers`, `epwshiftr.opendap.replica_cooldown`,
+  `epwshiftr.opendap.timeout`, and `epwshiftr.opendap.max_values`), strict
+  frequency matching with no silent cross-frequency resampling, and direct
+  spatial resampling (`"nearest"`, `"bilinear"`, `"idw"`, `"mean"`) into
+  `shift_morph()` and `shift_epw_future()` with zero duplicate remote calls
+  (#107, #126, #334, #340, #352, #355).
 
 * Added detached background execution, live terminal dashboards, and durable
   cross-session inspection and recovery via `shift_run()`, `shift_get()`,
