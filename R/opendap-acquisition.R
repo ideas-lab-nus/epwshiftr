@@ -1458,61 +1458,47 @@ opendap__collect_ticket <- function(ctx, state) {
     })
     if (identical(state$job$kind, "discover")) {
         state$discovered <- TRUE
-        if (is.null(state$error) && !is.null(state$result)) {
-            discovered_http <- attr(
-                state$result,
-                "http_replicas",
-                exact = TRUE
-            )
-            if (!is.null(discovered_http)) {
-                new_http <- as.character(discovered_http[[state$key]])
-                new_http <- new_http[!is.na(new_http) & nzchar(new_http)]
-                if (length(new_http)) {
-                    state$http_replicas <- unique(c(
-                        state$http_replicas,
-                        new_http
-                    ))
-                }
-            }
-            discovered_meta <- attr(
-                state$result,
-                "source_metadata",
-                exact = TRUE
-            )
-            if (is.data.frame(discovered_meta) && nrow(discovered_meta)) {
-                meta_idx <- collapse::whichv(
-                    discovered_meta$source_key,
-                    state$key
+        if (
+            is.null(state$error) &&
+                is.data.frame(state$result) &&
+                nrow(state$result)
+        ) {
+            add_idx <- collapse::whichv(state$result$source_key, state$key)
+            if (length(add_idx)) {
+                additions <- data.table::as.data.table(collapse::ss(
+                    state$result,
+                    add_idx,
+                    check = FALSE
+                ))
+                # Validate content identity before persisting candidates or
+                # admitting discovered mirrors into state.
+                opendap__record_content(ctx$conn, additions)
+                opendap__register_candidates(ctx$conn, additions)
+                discovered_http <- attr(
+                    state$result,
+                    "http_replicas",
+                    exact = TRUE
                 )
-                if (length(meta_idx)) {
-                    subset_store__record_sources(
-                        ctx$conn,
-                        collapse::ss(discovered_meta, meta_idx, check = FALSE),
-                        store = ctx$store
-                    )
-                }
-            }
-            if (is.data.frame(state$result) && nrow(state$result)) {
-                add_idx <- collapse::whichv(state$result$source_key, state$key)
-                if (length(add_idx)) {
-                    additions <- data.table::as.data.table(collapse::ss(
-                        state$result,
-                        add_idx,
-                        check = FALSE
-                    ))
-                    opendap__record_content(ctx$conn, additions)
-                    opendap__register_candidates(ctx$conn, additions)
-                    valid_additions <- opendap__valid_candidates(additions)
-                    if (nrow(valid_additions)) {
-                        state$candidates <- unique(
-                            data.table::rbindlist(
-                                list(state$candidates, valid_additions),
-                                fill = TRUE
-                            ),
-                            by = "candidate_id"
-                        )
-                        state$ranked <- NULL
+                if (!is.null(discovered_http)) {
+                    new_http <- as.character(discovered_http[[state$key]])
+                    new_http <- new_http[!is.na(new_http) & nzchar(new_http)]
+                    if (length(new_http)) {
+                        state$http_replicas <- unique(c(
+                            state$http_replicas,
+                            new_http
+                        ))
                     }
+                }
+                valid_additions <- opendap__valid_candidates(additions)
+                if (nrow(valid_additions)) {
+                    state$candidates <- unique(
+                        data.table::rbindlist(
+                            list(state$candidates, valid_additions),
+                            fill = TRUE
+                        ),
+                        by = "candidate_id"
+                    )
+                    state$ranked <- NULL
                 }
             }
         }
@@ -2763,24 +2749,15 @@ opendap__fetch_locked <- function(
                     src_rows <- saved_sources[
                         saved_sources$source_key == st$key
                     ]
-                    base_http <- if (!is.null(http_map)) {
-                        http_map[[st$key]]
-                    } else {
-                        character()
-                    }
-                    merged_http <- unique(c(
-                        as.character(base_http),
-                        as.character(st$http_replicas)
-                    ))
-                    merged_http <- merged_http[
-                        !is.na(merged_http) & nzchar(merged_http)
-                    ]
                     if (nrow(src_rows)) {
                         opendap__http_acquire_state(
                             ctx = ctx,
                             state = st,
                             source_row = src_rows[1L],
-                            http_urls = if (length(merged_http)) merged_http,
+                            http_urls = c(
+                                if (!is.null(http_map)) http_map[[st$key]],
+                                st$http_replicas
+                            ),
                             keep_downloads = keep_downloads
                         )
                     } else if (identical(acquisition, "http")) {
