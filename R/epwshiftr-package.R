@@ -46,6 +46,17 @@
 #' * `epwshiftr.query.timeout`: Catalog request timeout in seconds, default 300.
 #' * `epwshiftr.query.connect_timeout`: Catalog connection timeout in seconds,
 #'   default 30.
+#' * `epwshiftr.opendap.node_workers`: Optional maximum concurrent OPeNDAP
+#'   readers per ESGF data node for [shift_extract()] with [shift_cmip6()].
+#'   Default `NULL` (resolving to `min(workers, 4L)`).
+#' * `epwshiftr.opendap.replica_cooldown`: Seconds (`0` to `3600`) to cool down
+#'   a failed OPeNDAP endpoint or data node during remote [shift_extract()]
+#'   with [shift_cmip6()]. Default `60`; set to `0` to disable cooldown.
+#' * `epwshiftr.opendap.timeout`: Per-attempt OPeNDAP worker timeout in seconds
+#'   for [shift_extract()] with [shift_cmip6()]. Default `180`.
+#' * `epwshiftr.opendap.max_values`: Optional maximum native grid values per
+#'   OPeNDAP hyperslab request (integer `>= 4L`) for [shift_extract()] with
+#'   [shift_cmip6()]. Default `NULL` (uses the package default ceiling).
 #'
 #' Execution settings are captured when a workflow attempt starts and forwarded
 #' to detached processes and source workers. They do not change scientific plan

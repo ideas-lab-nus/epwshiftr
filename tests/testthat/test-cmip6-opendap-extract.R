@@ -1797,4 +1797,194 @@ test_that("shift_extract(shift_cmip6()) handles empty File catalogs without cras
     expect_true("subset_incomplete_acquisition" %in% diag_codes)
 })
 
+test_that("shift_run__cmip6_collect_files requests maximum page limit for File collection", {
+    skip_on_cran()
+    seen_limits <- list()
+    catalog <- esgf_test__file_docs(
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc",
+        variable_id = "tas",
+        frequency = "mon",
+        table_id = "Amon"
+    )
+    catalog$experiment_id <- "ssp585"
+    catalog$activity_id <- "ScenarioMIP"
+
+    local_mocked_bindings(
+        query__collect = function(
+            index_node,
+            params,
+            required_fields = NULL,
+            all = FALSE,
+            limit = TRUE,
+            ...
+        ) {
+            type_val <- query_param__value(params$type())
+            if (identical(type_val, "File")) {
+                seen_limits[[length(seen_limits) + 1L]] <<- list(
+                    all = all,
+                    limit = limit,
+                    param_limit = query_param__value(params$limit())
+                )
+            }
+            docs <- data.table::copy(catalog)
+            fields <- query_param__value(params$fields())
+            if (is.null(fields) || identical(fields, "*")) {
+                fields <- names(docs)
+            }
+            params$fields(unique(c(fields, required_fields)))
+            response <- esgf_test__response(as.data.frame(docs))
+            list(
+                response = response,
+                docs = response$response$docs,
+                parameter = params
+            )
+        }
+    )
+
+    climate <- shift_cmip6(
+        model = "EC-Earth3",
+        scenarios = "ssp585",
+        member = "r1i1p1f1",
+        grid = "gr",
+        frequency = "mon",
+        index_nodes = "ORNL"
+    )
+    res <- shift_run__cmip6_collect_files(
+        climate = climate,
+        exp_years = list(ssp585 = 2060L),
+        variables = "tas",
+        frequencies = c(tas = "mon")
+    )
+    expect_s3_class(res, "EsgResultFile")
+    expect_length(seen_limits, 1L)
+    expect_true(isTRUE(seen_limits[[1L]]$all))
+    expect_identical(
+        as.integer(seen_limits[[1L]]$param_limit),
+        as.integer(this$data_max_limit)
+    )
+})
+
+test_that("shift_run__extract_cmip6 forwards CMIP6 OPeNDAP transport options", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    captured <- NULL
+
+    remote_doc <- esgf_test__file_docs(
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc",
+        opendap_url = "https://esgf.example.org/thredds/dodsC/tas.nc",
+        download_url = "https://esgf.example.org/thredds/fileServer/tas.nc",
+        variable_id = "tas",
+        frequency = "mon",
+        table_id = "Amon",
+        datetime_start = "2060-01-01T00:00:00Z",
+        datetime_end = "2060-12-31T23:59:59Z"
+    )
+    remote_doc$experiment_id <- "ssp585"
+    remote_doc$activity_id <- "ScenarioMIP"
+    cmip6_opendap_test__mock_catalog(remote_doc)
+
+    local_mocked_bindings(
+        opendap__fetch = function(
+            files,
+            requests,
+            dest,
+            workers = 4L,
+            resume = TRUE,
+            timeout = 180,
+            retries = 2L,
+            discover = TRUE,
+            network_id = "default",
+            node_workers = 2L,
+            progress = NULL,
+            max_values = DATASET_REQUEST_MAX_VALUES,
+            replica_cooldown = 0,
+            session = NULL,
+            verified_replicas = NULL,
+            acquisition = c("opendap", "auto", "http"),
+            keep_downloads = FALSE
+        ) {
+            captured <<- list(
+                workers = workers,
+                node_workers = node_workers,
+                replica_cooldown = replica_cooldown,
+                timeout = timeout,
+                max_values = max_values,
+                retries = retries,
+                discover = discover,
+                acquisition = match.arg(acquisition)
+            )
+            list(
+                dest = dest,
+                jobs = data.frame(source_key = character()),
+                unmatched_requests = requests[0L],
+                directory_complete = TRUE,
+                complete = TRUE
+            )
+        }
+    )
+
+    climate <- shift_cmip6(
+        model = "EC-Earth3",
+        scenarios = "ssp585",
+        member = "r1i1p1f1",
+        grid = "gr",
+        frequency = "mon",
+        index_nodes = "ORNL"
+    )
+    site <- shift_site("OptCity", lon = 113.2644, lat = 23.1291)
+
+    # Default remote transport settings
+    withr::with_options(
+        list(
+            epwshiftr.workers = 4L,
+            epwshiftr.workers.cmip6 = NULL,
+            epwshiftr.opendap.node_workers = NULL,
+            epwshiftr.opendap.replica_cooldown = NULL,
+            epwshiftr.opendap.timeout = NULL,
+            epwshiftr.opendap.max_values = NULL
+        ),
+        {
+            shift_run__extract_cmip6(
+                x = climate,
+                sites = site,
+                years = 2060L,
+                variables = "tas",
+                acquisition = "auto",
+                store = file.path(tmp, "store-defaults")
+            )
+        }
+    )
+    expect_identical(captured$workers, 4L)
+    expect_identical(captured$node_workers, 4L)
+    expect_equal(captured$replica_cooldown, 60)
+    expect_equal(captured$timeout, 180)
+    expect_identical(captured$max_values, DATASET_REQUEST_MAX_VALUES)
+
+    # Explicit option overrides
+    withr::with_options(
+        list(
+            epwshiftr.workers.cmip6 = 6L,
+            epwshiftr.opendap.node_workers = 5L,
+            epwshiftr.opendap.replica_cooldown = 120,
+            epwshiftr.opendap.timeout = 90,
+            epwshiftr.opendap.max_values = 50000L
+        ),
+        {
+            shift_run__extract_cmip6(
+                x = climate,
+                sites = site,
+                years = 2060L,
+                variables = "tas",
+                acquisition = "auto",
+                store = file.path(tmp, "store-overrides")
+            )
+        }
+    )
+    expect_identical(captured$workers, 6L)
+    expect_identical(captured$node_workers, 5L)
+    expect_equal(captured$replica_cooldown, 120)
+    expect_equal(captured$timeout, 90)
+    expect_identical(captured$max_values, 50000L)
+})
+
 # vim: fdm=marker :

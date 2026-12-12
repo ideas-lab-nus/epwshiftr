@@ -571,4 +571,85 @@ test_that("missing and corrupt batch receipts remain distinguishable", {
     ))))
 })
 
+test_that("CMIP6 OPeNDAP transport options resolve defaults, overrides, and validation", {
+    withr::with_options(
+        list(
+            epwshiftr.workers = 4L,
+            epwshiftr.workers.cmip6 = NULL,
+            epwshiftr.opendap.node_workers = NULL,
+            epwshiftr.opendap.replica_cooldown = NULL,
+            epwshiftr.opendap.timeout = NULL,
+            epwshiftr.opendap.max_values = NULL
+        ),
+        {
+            opts <- shift_execution__options()
+            expect_null(opts$epwshiftr.opendap.node_workers)
+            expect_equal(opts$epwshiftr.opendap.replica_cooldown, 60)
+            expect_equal(opts$epwshiftr.opendap.timeout, 180)
+            expect_null(opts$epwshiftr.opendap.max_values)
+
+            remote_cfg <- shift_execution__cmip6_opendap_config(remote = TRUE)
+            expect_identical(remote_cfg$workers, 4L)
+            expect_identical(remote_cfg$node_workers, 4L)
+            expect_equal(remote_cfg$replica_cooldown, 60)
+            expect_equal(remote_cfg$timeout, 180)
+            expect_identical(remote_cfg$max_values, DATASET_REQUEST_MAX_VALUES)
+
+            local_cfg <- shift_execution__cmip6_opendap_config(remote = FALSE)
+            expect_identical(local_cfg$workers, 1L)
+            expect_identical(local_cfg$node_workers, 1L)
+            expect_equal(local_cfg$replica_cooldown, 0)
+            expect_equal(local_cfg$timeout, 180)
+        }
+    )
+
+    # Higher global worker ceiling caps default node_workers politely at 4L
+    withr::with_options(
+        list(
+            epwshiftr.workers.cmip6 = 8L,
+            epwshiftr.opendap.node_workers = NULL
+        ),
+        {
+            cfg <- shift_execution__cmip6_opendap_config(remote = TRUE)
+            expect_identical(cfg$workers, 8L)
+            expect_identical(cfg$node_workers, 4L)
+        }
+    )
+
+    # Explicit zero cooldown and custom ceilings are preserved verbatim
+    withr::with_options(
+        list(
+            epwshiftr.workers.cmip6 = 6L,
+            epwshiftr.opendap.node_workers = 6L,
+            epwshiftr.opendap.replica_cooldown = 0,
+            epwshiftr.opendap.timeout = 75,
+            epwshiftr.opendap.max_values = 25000L
+        ),
+        {
+            cfg <- shift_execution__cmip6_opendap_config(remote = TRUE)
+            expect_identical(cfg$node_workers, 6L)
+            expect_equal(cfg$replica_cooldown, 0)
+            expect_equal(cfg$timeout, 75)
+            expect_identical(cfg$max_values, 25000L)
+        }
+    )
+
+    # Invalid values fail fast at execution option boundary
+    withr::with_options(list(epwshiftr.opendap.node_workers = 0L), {
+        expect_error(shift_execution__options())
+    })
+    withr::with_options(list(epwshiftr.opendap.replica_cooldown = -1), {
+        expect_error(shift_execution__options())
+    })
+    withr::with_options(list(epwshiftr.opendap.replica_cooldown = 4000), {
+        expect_error(shift_execution__options())
+    })
+    withr::with_options(list(epwshiftr.opendap.timeout = 0), {
+        expect_error(shift_execution__options())
+    })
+    withr::with_options(list(epwshiftr.opendap.max_values = 2L), {
+        expect_error(shift_execution__options())
+    })
+})
+
 # vim: fdm=marker :

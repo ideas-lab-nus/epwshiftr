@@ -4254,6 +4254,229 @@ test_that("empty EsgResultFile returns typed access_plan() and unmatched request
     expect_identical(nrow(res$jobs), 0L)
     expect_identical(res$unmatched_requests$request_id, requests$request_id)
 })
+
+test_that("opendap__fetch cleans up tmp/attempt-* directories across success, failure, discover, and abort", {
+    skip_on_cran()
+    srv <- qr_test__dap_server()
+    files <- qr_test__dap_files(
+        srv,
+        c("fast.nc", "fast.nc"),
+        ids = c("cleanup-a", "cleanup-b")
+    )
+    requests <- qr_test__dap_request(
+        time_start = "2060-01-01",
+        time_stop = "2060-01-02",
+        request_id = "req-1"
+    )
+
+    # 1. Successful multi-source read via real worker pool leaves zero tmp/attempt-* dirs
+    dest_ok <- withr::local_tempdir("odap-cleanup-ok-")
+    res_ok <- qr_test__fetch(
+        files,
+        requests,
+        dest_ok,
+        workers = 1L,
+        discover = FALSE
+    )
+    expect_true(isTRUE(res_ok$complete))
+    attempt_dirs_ok <- list.files(
+        file.path(dest_ok, "tmp"),
+        pattern = "^attempt-",
+        full.names = TRUE
+    )
+    expect_length(attempt_dirs_ok, 0L)
+
+    # 2. Failed read + discover + abnormal abort via inline pool leave zero tmp/attempt-* dirs
+    bad_files <- qr_test__dap_files(
+        srv,
+        "missing.nc",
+        ids = "cleanup-bad"
+    )
+    discover_inbox <- "not-called"
+    inline_pool <- function(workers, timeout = 180) {
+        pending <- list()
+        list(
+            submit = function(jobs, fn, collect, on_error) {
+                job <- jobs[[1L]]
+                ticket <- new.env(parent = emptyenv())
+                ticket$status <- "pending"
+                ticket$error <- NULL
+                pending[[length(pending) + 1L]] <<- list(
+                    job = job,
+                    fn = fn,
+                    collect = collect,
+                    on_error = on_error,
+                    ticket = ticket
+                )
+                ticket
+            },
+            poll = function() {
+                if (!length(pending)) {
+                    return(invisible(NULL))
+                }
+                batch <- pending
+                pending <<- list()
+                for (item in batch) {
+                    res <- tryCatch(item$fn(item$job), error = identity)
+                    if (inherits(res, "error")) {
+                        item$on_error(item$job, res)
+                    } else {
+                        item$collect(item$job, res)
+                    }
+                    item$ticket$status <- "done"
+                }
+                invisible(NULL)
+            },
+            close = function(force = FALSE) invisible(NULL),
+            idle = function() !length(pending)
+        )
+    }
+
+    dest_fail <- withr::local_tempdir("odap-cleanup-fail-")
+    withr::local_envvar(c())
+    local_mocked_bindings(
+        source__pool = inline_pool,
+        opendap__read_source = function(job) {
+            expect_true(dir.exists(job$inbox))
+            stop("NetCDF: HTTP 503 Service Unavailable", call. = FALSE)
+        },
+        opendap__discover = function(job) {
+            discover_inbox <<- job$inbox
+            data.table::data.table()
+        }
+    )
+    res_fail <- qr_test__fetch(
+        bad_files,
+        requests,
+        dest_fail,
+        workers = 1L,
+        retries = 0L,
+        discover = TRUE
+    )
+    expect_false(isTRUE(res_fail$complete))
+    expect_null(discover_inbox)
+    attempt_dirs_fail <- list.files(
+        file.path(dest_fail, "tmp"),
+        pattern = "^attempt-",
+        full.names = TRUE
+    )
+    expect_length(attempt_dirs_fail, 0L)
+
+    # 3. Abnormal internal error abort cleans up in-flight tmp/attempt-* dir
+    dest_abort <- withr::local_tempdir("odap-cleanup-abort-")
+    local_mocked_bindings(
+        source__pool = inline_pool,
+        opendap__read_source = function(job) {
+            expect_true(dir.exists(job$inbox))
+            stop("unexpected internal boom", call. = FALSE)
+        }
+    )
+    expect_error(
+        qr_test__fetch(
+            bad_files,
+            requests,
+            dest_abort,
+            workers = 1L,
+            retries = 0L,
+            discover = FALSE
+        ),
+        "unexpected internal boom"
+    )
+    attempt_dirs_abort <- list.files(
+        file.path(dest_abort, "tmp"),
+        pattern = "^attempt-",
+        full.names = TRUE
+    )
+    expect_length(attempt_dirs_abort, 0L)
+})
+
+test_that("opendap__select_candidate honors precomputed occupied_counts identically to scanning states", {
+    make_state <- function(key, nodes, ticket_node = NULL) {
+        st <- new.env(parent = emptyenv())
+        st$key <- key
+        st$signature <- paste0("sig-", key)
+        st$candidates <- data.table::data.table(
+            candidate_id = paste0(key, "-", seq_along(nodes)),
+            source_key = key,
+            url = paste0("https://", nodes, "/", key, ".nc"),
+            data_node = nodes,
+            priority = seq_along(nodes),
+            variable_id = "tas",
+            version = "1"
+        )
+        st$tried <- new.env(hash = TRUE, parent = emptyenv())
+        st$ranked <- NULL
+        st$history_revision <- -1L
+        st$round <- 0L
+        st$discovered <- TRUE
+        st$finished <- FALSE
+        st$complete <- FALSE
+        st$error <- NULL
+        if (!is.null(ticket_node)) {
+            st$ticket <- list(status = "pending")
+            st$job <- list(kind = "read", data_node = ticket_node)
+        } else {
+            st$ticket <- NULL
+            st$job <- NULL
+        }
+        st
+    }
+
+    s1 <- make_state("k1", "node-a", ticket_node = "node-a")
+    s2 <- make_state("k2", "node-a", ticket_node = "node-a")
+    s3 <- make_state("k3", c("node-a", "node-b"))
+    s4 <- make_state("k4", "node-a")
+    states <- list(k1 = s1, k2 = s2, k3 = s3, k4 = s4)
+
+    ctx <- new.env(parent = emptyenv())
+    ctx$candidates <- data.table::rbindlist(lapply(states, `[[`, "candidates"))
+    ctx$client <- "test-client"
+    ctx$replica_cooldown <- 0
+    ctx$node_workers <- 2L
+    ctx$retries <- 0L
+    ctx$history_revision <- 0L
+    ctx$recovery_revision <- -1L
+    ctx$attempt_history <- function() {
+        data.table::data.table(
+            source_key = character(),
+            url = character(),
+            data_node = character(),
+            client = character(),
+            observed_at = numeric(),
+            open_seconds = numeric(),
+            elapsed_seconds = numeric(),
+            native_values = numeric(),
+            success = logical(),
+            error = character(),
+            error_kind = character()
+        )
+    }
+
+    occupied <- opendap__occupied_node_counts(states)
+    expect_identical(occupied[["node-a"]], 2L)
+
+    choice_s3 <- opendap__select_candidate(
+        ctx,
+        s3,
+        states,
+        occupied_counts = occupied
+    )
+    expect_identical(choice_s3$kind, "read")
+    expect_identical(choice_s3$row$data_node[[1L]], "node-b")
+
+    choice_s4 <- opendap__select_candidate(
+        ctx,
+        s4,
+        states,
+        occupied_counts = occupied
+    )
+    expect_null(choice_s4)
+
+    # Without precomputed occupied_counts, behavior matches identically
+    choice_s3_fallback <- opendap__select_candidate(ctx, s3, states)
+    expect_identical(choice_s3_fallback$row$data_node[[1L]], "node-b")
+    expect_null(opendap__select_candidate(ctx, s4, states))
+})
 # }}}
 
 # }}}

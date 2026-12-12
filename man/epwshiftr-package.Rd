@@ -52,6 +52,17 @@ Cache limits are applied when the session's cache is first initialized.
 \item \code{epwshiftr.query.timeout}: Catalog request timeout in seconds, default 300.
 \item \code{epwshiftr.query.connect_timeout}: Catalog connection timeout in seconds,
 default 30.
+\item \code{epwshiftr.opendap.node_workers}: Optional maximum concurrent OPeNDAP
+readers per ESGF data node for \code{\link[=shift_extract]{shift_extract()}} with \code{\link[=shift_cmip6]{shift_cmip6()}}.
+Default \code{NULL} (resolving to \code{min(workers, 4L)}).
+\item \code{epwshiftr.opendap.replica_cooldown}: Seconds (\code{0} to \code{3600}) to cool down
+a failed OPeNDAP endpoint or data node during remote \code{\link[=shift_extract]{shift_extract()}}
+with \code{\link[=shift_cmip6]{shift_cmip6()}}. Default \code{60}; set to \code{0} to disable cooldown.
+\item \code{epwshiftr.opendap.timeout}: Per-attempt OPeNDAP worker timeout in seconds
+for \code{\link[=shift_extract]{shift_extract()}} with \code{\link[=shift_cmip6]{shift_cmip6()}}. Default \code{180}.
+\item \code{epwshiftr.opendap.max_values}: Optional maximum native grid values per
+OPeNDAP hyperslab request (integer \verb{>= 4L}) for \code{\link[=shift_extract]{shift_extract()}} with
+\code{\link[=shift_cmip6]{shift_cmip6()}}. Default \code{NULL} (uses the package default ceiling).
 }
 
 Execution settings are captured when a workflow attempt starts and forwarded

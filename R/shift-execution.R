@@ -18,7 +18,11 @@ shift_execution__options <- function() {
         epwshiftr.cache_max_age = 30 * 60,
         epwshiftr.cache_max_n = Inf,
         epwshiftr.query.timeout = 300,
-        epwshiftr.query.connect_timeout = 30
+        epwshiftr.query.connect_timeout = 30,
+        epwshiftr.opendap.node_workers = NULL,
+        epwshiftr.opendap.replica_cooldown = 60,
+        epwshiftr.opendap.timeout = 180,
+        epwshiftr.opendap.max_values = NULL
     )
     # Read only supported settings; unrelated session options stay outside
     # the persisted configuration, including when a default is NULL.
@@ -40,6 +44,27 @@ shift_execution__options <- function() {
     checkmate::assert_count(
         defaults$epwshiftr.workers.reanalysis,
         positive = TRUE,
+        null.ok = TRUE
+    )
+    checkmate::assert_count(
+        defaults$epwshiftr.opendap.node_workers,
+        positive = TRUE,
+        null.ok = TRUE
+    )
+    checkmate::assert_number(
+        defaults$epwshiftr.opendap.replica_cooldown,
+        lower = 0,
+        upper = 3600,
+        finite = TRUE
+    )
+    checkmate::assert_number(
+        defaults$epwshiftr.opendap.timeout,
+        lower = 0.01,
+        finite = TRUE
+    )
+    checkmate::assert_int(
+        defaults$epwshiftr.opendap.max_values,
+        lower = 4L,
         null.ok = TRUE
     )
     for (name in c(
@@ -67,6 +92,57 @@ shift_execution__cmip6_workers <- function(workers = NULL) {
         return(as.integer(opts$epwshiftr.workers.cmip6))
     }
     as.integer(opts$epwshiftr.workers)
+}
+# }}}
+
+# Resolve OPeNDAP transport controls for CMIP6 subset acquisition from the
+# validated execution options snapshot. Remote runs default to up to 4
+# concurrent readers per data node (bounded by `workers`) and a 60s replica
+# cooldown so stalled nodes fail over promptly; local offline runs stay serial
+# with zero cooldown for deterministic tests and local NetCDF reads.
+# shift_execution__cmip6_opendap_config {{{
+shift_execution__cmip6_opendap_config <- function(
+    workers = NULL,
+    remote = TRUE
+) {
+    checkmate::assert_flag(remote)
+    opts <- shift_execution__options()
+    workers_val <- if (isTRUE(remote)) {
+        if (!is.null(workers)) {
+            checkmate::assert_count(workers, positive = TRUE)
+            as.integer(workers)
+        } else if (!is.null(opts$epwshiftr.workers.cmip6)) {
+            as.integer(opts$epwshiftr.workers.cmip6)
+        } else {
+            as.integer(opts$epwshiftr.workers)
+        }
+    } else {
+        1L
+    }
+    node_workers_val <- if (!isTRUE(remote)) {
+        1L
+    } else if (!is.null(opts$epwshiftr.opendap.node_workers)) {
+        as.integer(opts$epwshiftr.opendap.node_workers)
+    } else {
+        min(workers_val, 4L)
+    }
+    cooldown_val <- if (isTRUE(remote)) {
+        as.numeric(opts$epwshiftr.opendap.replica_cooldown)
+    } else {
+        0
+    }
+    max_values_val <- if (!is.null(opts$epwshiftr.opendap.max_values)) {
+        as.integer(opts$epwshiftr.opendap.max_values)
+    } else {
+        DATASET_REQUEST_MAX_VALUES
+    }
+    list(
+        workers = workers_val,
+        node_workers = node_workers_val,
+        replica_cooldown = cooldown_val,
+        timeout = as.numeric(opts$epwshiftr.opendap.timeout),
+        max_values = max_values_val
+    )
 }
 # }}}
 
