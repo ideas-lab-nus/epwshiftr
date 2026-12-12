@@ -180,14 +180,16 @@
     1990/preserve illuminance, wind `sfcWind`, total/opaque sky cover `clt`, and
     optional liquid precipitation `pr` via `precipitation = c("required",
     "off")`—plus `variables = "temperature"` for lightweight temperature-only
-    projection), `"sobie_curry"`, `"ek"`, `"qm_morphing"` (Arima et al.),
+    projection), `"sobie_curry"` (preferring published daily `(huss, ps)` inputs
+    while also supporting native daily `hurs` paired with `ps` or `psl`),
+    `"ek"`, `"qm_morphing"` (Arima et al.),
     and eight native R daily bias-adjustment methods (`"linear_scaling"`,
     `"delta_change"`, `"qm"`, `"qdm"`, `"sdm"`, `"cdf_t"`, `"edcdfm"`, and
     `"isimip3basd"`) supporting both representative-year (`output =
     "representative_year"`) and year-by-year multi-year (`output =
     "multi_year"`, preserving day-to-day sequence and event persistence across
     360-, 365-, and 366-day CF calendars) EPW generation (#137–#177, #341,
-    #342).
+    #342, #351).
   - `hourly_transform()`: experimental `"kernel_qdm"` supporting three- and
     six-hourly point-state, solar-radiation, and longwave temporal
     interpolation, optional daily `tasmin`/`tasmax` anchors, explicit

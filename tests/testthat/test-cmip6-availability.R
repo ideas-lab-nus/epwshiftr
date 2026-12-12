@@ -660,7 +660,7 @@ test_that("method queries share a union catalog and keep rejected identities", {
     expect_identical(calls[[1L]]$ui, "method-ui")
     expect_setequal(
         calls[[1L]]$request@meta$variables,
-        c("tas", "tasmin", "tasmax", "huss", "ps")
+        c("tas", "tasmin", "tasmax", "huss", "ps", "hurs", "psl")
     )
     expect_setequal(
         calls[[1L]]$request@meta$experiment,
@@ -1714,6 +1714,50 @@ test_that("shift_cmip6_avail fails over across multiple index_nodes", {
     expect_length(tried, 2L)
     expect_true(all(res$complete))
     expect_match(unique(res$index_node), "second.example", fixed = TRUE)
+})
+
+test_that("sobie_curry availability accepts (hurs, ps) and (hurs, psl), prefers (huss, ps), and rejects (huss, psl)", {
+    catalog <- data.table::rbindlist(list(
+        eligibility_test__catalog(
+            c("tas", "tasmin", "tasmax", "huss", "ps", "hurs", "psl"),
+            source = "Both-paths"
+        ),
+        eligibility_test__catalog(
+            c("tas", "tasmin", "tasmax", "hurs", "ps"),
+            source = "Hurs-ps"
+        ),
+        eligibility_test__catalog(
+            c("tas", "tasmin", "tasmax", "hurs", "psl"),
+            source = "Hurs-psl"
+        ),
+        eligibility_test__catalog(
+            c("tas", "tasmin", "tasmax", "huss", "psl"),
+            source = "Invalid-huss-psl"
+        )
+    ))
+    result <- eligibility_test__evaluate(
+        catalog,
+        methods = "sobie_curry",
+        scenarios = "ssp245"
+    )
+    mat <- availability__method_summary(result, "https://example.org")
+
+    expect_true(mat[source_id == "Both-paths"]$selected)
+    expect_setequal(
+        mat[source_id == "Both-paths"]$variables[[1L]],
+        c("tas", "tasmin", "tasmax", "huss", "ps")
+    )
+    expect_true(mat[source_id == "Hurs-ps"]$selected)
+    expect_setequal(
+        mat[source_id == "Hurs-ps"]$variables[[1L]],
+        c("tas", "tasmin", "tasmax", "hurs", "ps")
+    )
+    expect_true(mat[source_id == "Hurs-psl"]$selected)
+    expect_setequal(
+        mat[source_id == "Hurs-psl"]$variables[[1L]],
+        c("tas", "tasmin", "tasmax", "hurs", "psl")
+    )
+    expect_false(mat[source_id == "Invalid-huss-psl"]$selected)
 })
 
 # vim: fdm=marker :

@@ -20,6 +20,7 @@ morph_test__daily_climate <- function(
     dtr_shift = 0,
     relative_humidity_ratio = 1,
     pressure_shift = 0,
+    psl_offset = 1325,
     omit = character(),
     source_id = "EC-Earth3",
     institution_id = "EC-Earth-Consortium",
@@ -41,7 +42,9 @@ morph_test__daily_climate <- function(
         tasmin = "K",
         tasmax = "K",
         huss = "kg kg-1",
-        ps = "Pa"
+        hurs = "%",
+        ps = "Pa",
+        psl = "Pa"
     )
 
     rows <- lapply(seq_along(years), function(index) {
@@ -113,7 +116,7 @@ morph_test__daily_climate <- function(
             tasmin = minimum + 273.15,
             tasmax = maximum + 273.15
         )
-        if (any(c("huss", "ps") %in% selected)) {
+        if (any(c("huss", "hurs", "ps", "psl") %in% selected)) {
             pressure <- 100000 + 300 * cos(2 * pi * phase) + pressure_shift
             relative_humidity <- (62 +
                 8 * cos(2 * pi * phase) +
@@ -124,7 +127,9 @@ morph_test__daily_climate <- function(
                 relative_humidity,
                 pressure
             )
+            values$hurs <- relative_humidity
             values$ps <- pressure
+            values$psl <- pressure + psl_offset
         }
 
         data.table::rbindlist(lapply(selected, function(variable_id) {

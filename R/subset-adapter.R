@@ -1695,105 +1695,109 @@ subset_adapter__batch_discovery <- function(
                     rel_sources$variant_label == vl &
                     rel_sources$grid_label == gl
             ]
-            # Verify every required experiment has all required variables
-            # (respecting hurs alternatives such as huss+tas+ps) and covers
-            # the requested years across every site.
-            check_exp_years <- function(exps, yrs) {
-                for (ex in exps) {
-                    ex_s <- sub_s[sub_s$experiment_id == ex]
-                    if (!nrow(ex_s)) {
+            # Verify all required experiments (future scenarios plus historical
+            # when required) share one consistent variable alternative per
+            # canonical requirement and cover every requested year and site.
+            exp_specs <- lapply(climate@scenarios, function(ex) {
+                list(exp = ex, yrs = future_years)
+            })
+            if (needs_hist) {
+                exp_specs <- c(
+                    exp_specs,
+                    list(list(exp = hist_exp, yrs = hist_years))
+                )
+            }
+            exp_rows <- lapply(exp_specs, function(spec) {
+                sub_s[sub_s$experiment_id == spec$exp]
+            })
+            if (any(vapply(exp_rows, nrow, integer(1L)) == 0L)) {
+                next
+            }
+            var_covers_exp <- function(ex_s, av, yrs) {
+                av_keys <- ex_s$source_key[ex_s$variable_id == av]
+                if (!length(av_keys)) {
+                    return(FALSE)
+                }
+                for (si in seq_len(n_sites)) {
+                    s <- site_objs[[si]]
+                    sf <- data.table::data.table(
+                        site_id = s@id,
+                        lon = as.numeric(s@lon),
+                        lat = as.numeric(s@lat)
+                    )
+                    ml <- subset_adapter__match_links(
+                        links[links$source_key %in% av_keys],
+                        sf,
+                        tol = tol
+                    )
+                    if (!nrow(ml)) {
                         return(FALSE)
                     }
-                    # Verify every required variable (or alternative set) exists
-                    # and covers every requested year for every site.
-                    avail_vars <- unique(ex_s$variable_id)
-                    for (rv in req_vars) {
-                        alts <- reqs[[rv]]
-                        if (is.null(alts)) {
-                            alts <- list(rv)
-                        }
-                        satisfied <- FALSE
-                        for (alt in alts) {
-                            alt_vars <- as.character(alt)
-                            if (!all(alt_vars %in% avail_vars)) {
-                                next
-                            }
-                            # Check year coverage via stored links + demands.
-                            alt_ok <- TRUE
-                            for (av in alt_vars) {
-                                av_keys <- ex_s$source_key[
-                                    ex_s$variable_id == av
-                                ]
-                                for (si in seq_len(n_sites)) {
-                                    s <- site_objs[[si]]
-                                    sf <- data.table::data.table(
-                                        site_id = s@id,
-                                        lon = as.numeric(s@lon),
-                                        lat = as.numeric(s@lat)
-                                    )
-                                    ml <- subset_adapter__match_links(
-                                        links[links$source_key %in% av_keys],
-                                        sf,
-                                        tol = tol
-                                    )
-                                    if (!nrow(ml)) {
-                                        alt_ok <- FALSE
-                                        break
-                                    }
-                                    cov <- opendap__coverage(
-                                        ml,
-                                        demands,
-                                        membership,
-                                        valid_blocks
-                                    )
-                                    ml_ok <- ml[cov$complete]
-                                    if (!nrow(ml_ok)) {
-                                        alt_ok <- FALSE
-                                        break
-                                    }
-                                    # Confirm requested years fall inside the
-                                    # intersection of committed link windows and
-                                    # physical file spans (never certify beyond
-                                    # what the stored file actually contains).
-                                    bounds <- subset_adapter__link_year_bounds(
-                                        ml_ok,
-                                        ex_s
-                                    )
-                                    yrs_covered <- vapply(
-                                        yrs,
-                                        function(y) {
-                                            any(
-                                                y >= bounds$start &
-                                                    y <= bounds$stop
-                                            )
-                                        },
-                                        logical(1L)
-                                    )
-                                    if (!all(yrs_covered)) {
-                                        alt_ok <- FALSE
-                                        break
-                                    }
-                                }
-                                if (!alt_ok) {
-                                    break
-                                }
-                            }
-                            if (alt_ok) {
-                                satisfied <- TRUE
-                                break
-                            }
-                        }
-                        if (!satisfied) {
-                            return(FALSE)
-                        }
+                    cov <- opendap__coverage(
+                        ml,
+                        demands,
+                        membership,
+                        valid_blocks
+                    )
+                    ml_ok <- ml[cov$complete]
+                    if (!nrow(ml_ok)) {
+                        return(FALSE)
+                    }
+                    # Confirm requested years fall inside the intersection of
+                    # committed link windows and physical file spans (never
+                    # certify beyond what the stored file actually contains).
+                    bounds <- subset_adapter__link_year_bounds(ml_ok, ex_s)
+                    yrs_covered <- vapply(
+                        yrs,
+                        function(y) {
+                            any(y >= bounds$start & y <= bounds$stop)
+                        },
+                        logical(1L)
+                    )
+                    if (!all(yrs_covered)) {
+                        return(FALSE)
                     }
                 }
                 TRUE
             }
-            if (!check_exp_years(climate@scenarios, future_years)) {
-                next
+            all_reqs_ok <- TRUE
+            for (rv in req_vars) {
+                alts <- reqs[[rv]]
+                if (is.null(alts)) {
+                    alts <- list(rv)
+                }
+                satisfied <- FALSE
+                for (alt in alts) {
+                    alt_vars <- as.character(alt)
+                    alt_ok <- TRUE
+                    for (ei in seq_along(exp_specs)) {
+                        ex_s <- exp_rows[[ei]]
+                        yrs <- exp_specs[[ei]]$yrs
+                        if (!all(alt_vars %in% unique(ex_s$variable_id))) {
+                            alt_ok <- FALSE
+                            break
+                        }
+                        for (av in alt_vars) {
+                            if (!var_covers_exp(ex_s, av, yrs)) {
+                                alt_ok <- FALSE
+                                break
+                            }
+                        }
+                        if (!alt_ok) {
+                            break
+                        }
+                    }
+                    if (alt_ok) {
+                        satisfied <- TRUE
+                        break
+                    }
+                }
+                if (!satisfied) {
+                    all_reqs_ok <- FALSE
+                    break
+                }
             }
-            if (needs_hist && !check_exp_years(hist_exp, hist_years)) {
+            if (!all_reqs_ok) {
                 next
             }
             tbl_map <- stats::setNames(

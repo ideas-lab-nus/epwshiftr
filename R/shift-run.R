@@ -3271,7 +3271,7 @@ shift_run__case_fulfilment <- function(
     }
     future_coverage <- normalize_coverage(future_coverage)
     reference_coverage <- normalize_coverage(reference_coverage)
-    missing_for_role <- function(rows, case, prefix, include_experiment) {
+    role_status <- function(rows, case, prefix, include_experiment) {
         keep <- shift_resolve__catalog_match(
             rows$source_id,
             case$source_id[[1L]]
@@ -3305,31 +3305,64 @@ shift_run__case_fulfilment <- function(
             },
             logical(1L)
         )
-        if (any(missing)) {
-            sprintf("%s/%s", prefix, required_variables[missing])
-        } else {
-            character()
-        }
+        list(
+            complete_variables = complete_variables,
+            missing = if (any(missing)) {
+                sprintf("%s/%s", prefix, required_variables[missing])
+            } else {
+                character()
+            }
+        )
     }
 
+    has_alternatives <- !is.null(requirements) &&
+        any(lengths(requirements) > 1L)
     for (i in seq_len(nrow(cases))) {
         case <- cases[i]
-        missing <- missing_for_role(
+        fut_res <- role_status(
             future_coverage,
             case,
             "future",
             include_experiment = TRUE
         )
+        missing <- fut_res$missing
         if (isTRUE(requires_reference)) {
-            missing <- c(
-                missing,
-                missing_for_role(
-                    reference_coverage,
-                    case,
-                    "reference",
-                    include_experiment = FALSE
-                )
+            ref_res <- role_status(
+                reference_coverage,
+                case,
+                "reference",
+                include_experiment = FALSE
             )
+            missing <- c(missing, ref_res$missing)
+            # When both roles satisfy OR-alternatives individually, also verify
+            # they share one consistent alternative (e.g., never pair future
+            # hurs+psl with historical huss+ps).
+            if (!length(missing) && isTRUE(has_alternatives)) {
+                shared_vars <- intersect(
+                    fut_res$complete_variables,
+                    ref_res$complete_variables
+                )
+                pair_missing <- vapply(
+                    required_variables,
+                    function(variable) {
+                        alternatives <- shift_stage__coalesce(
+                            requirements[[variable]],
+                            list(variable)
+                        )
+                        !length(morpher__requirement_match(
+                            shared_vars,
+                            alternatives
+                        ))
+                    },
+                    logical(1L)
+                )
+                if (any(pair_missing)) {
+                    missing <- sprintf(
+                        "paired/%s",
+                        required_variables[pair_missing]
+                    )
+                }
+            }
         }
         cases$status[[i]] <- if (length(missing)) "missing" else "ready"
         cases$missing_reason[[i]] <- if (length(missing)) {
