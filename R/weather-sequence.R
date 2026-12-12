@@ -1035,28 +1035,64 @@ sequence__runtime_diagnostics <- function(physical, signal) {
     })
     signal_rows <- lapply(signal$groups, function(group) {
         months <- group$provenance$diagnostics$months
-        if (!is.data.frame(months) || !"clipped_values" %in% names(months)) {
-            return(list())
+        clipped <- if (
+            is.data.frame(months) && "clipped_values" %in% names(months)
+        ) {
+            lapply(which(months$clipped_values > 0), function(i) {
+                morpher__diagnostic(
+                    stage = "signal",
+                    severity = "warning",
+                    code = "signal_bounds_clipped",
+                    variable_id = paste(group$variables, collapse = ","),
+                    month = months$center_month[[i]],
+                    message = sprintf(
+                        "Signal group %d bounded %d value(s) in native calendar month %d.",
+                        group$group_index,
+                        months$clipped_values[[i]],
+                        months$center_month[[i]]
+                    ),
+                    action = sprintf(
+                        "Inspect parts$signal$groups[[%d]]$settings$bounds and provenance$mapping$rows for input, unbounded and adjusted values and native CF dates.",
+                        group$group_index
+                    )
+                )
+            })
+        } else {
+            list()
         }
-        lapply(which(months$clipped_values > 0), function(i) {
-            morpher__diagnostic(
+        impl <- group$provenance$diagnostics$implementation
+        refl <- if (is.list(impl)) impl$boundary_reflections else NULL
+        reflected <- if (
+            is.list(refl) &&
+                all(c("observed", "historical", "future") %in% names(refl)) &&
+                (refl$observed + refl$historical + refl$future) > 0L
+        ) {
+            policy <- state__nonempty_chr1(
+                impl$support_policy,
+                default = "lower_reflection"
+            )
+            list(morpher__diagnostic(
                 stage = "signal",
-                severity = "warning",
-                code = "signal_bounds_clipped",
+                severity = "info",
+                code = "signal_kde_boundary_reflection",
                 variable_id = paste(group$variables, collapse = ","),
-                month = months$center_month[[i]],
                 message = sprintf(
-                    "Signal group %d bounded %d value(s) in native calendar month %d.",
+                    "Signal group %d applied '%s' KDE boundary reflection across %d observed, %d historical, and %d future month(s).",
                     group$group_index,
-                    months$clipped_values[[i]],
-                    months$center_month[[i]]
+                    policy,
+                    as.integer(refl$observed),
+                    as.integer(refl$historical),
+                    as.integer(refl$future)
                 ),
                 action = sprintf(
-                    "Inspect parts$signal$groups[[%d]]$settings$bounds and provenance$mapping$rows for input, unbounded and adjusted values and native CF dates.",
+                    "Inspect parts$signal$groups[[%d]]$provenance$diagnostics for per-month boundary_applied, density_support, and zero_fraction.",
                     group$group_index
                 )
-            )
-        })
+            ))
+        } else {
+            list()
+        }
+        c(clipped, reflected)
     })
     rows <- c(
         unlist(physical_rows, recursive = FALSE),

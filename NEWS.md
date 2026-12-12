@@ -88,7 +88,7 @@
   `qa_warning_count`, `qa_abnormal_replaced`, `qa_physical_issues`, `qa_json`),
   and `shift_check()` validates file existence, readback verification, and QA
   diagnostics across `ShiftOutputs`, `ShiftRun`, and `ShiftBatch` (including
-  aggregated EPWs) (#344).
+  aggregated EPWs) (#344, #350).
 
 * Added standard JSON Schema (Draft 2020-12) reproducible workflow
   specifications (`Spec`) and execution provenance locks (`Lock`) spanning all
@@ -118,7 +118,8 @@
   for Draft 2020-12 declarative `Spec` workflow configuration (`epwshiftr shift
   config example|validate` and `epwshiftr shift run --config`) alongside
   `epwshiftr shift spec`, `shift lock`, `shift verify`, and `shift replay`
-  subcommands, documented in the new `reproducible-workflows` article (#346).
+  subcommands, documented in the new `reproducible-workflows` article (#346,
+  #350).
 
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
@@ -189,8 +190,14 @@
     #342).
   - `hourly_transform()`: experimental `"kernel_qdm"` supporting three- and
     six-hourly point-state, solar-radiation, and longwave temporal
-    interpolation, optional daily `tasmin`/`tasmax` anchors, native CF-calendar
-    mapping, and year-addressable multi-year EPW outputs (#181–#199, #238–#244).
+    interpolation, optional daily `tasmin`/`tasmax` anchors, explicit
+    kernel-density boundary support (`support_policy = c("lower_reflection",
+    "bounded_reflection", "unbounded")`, defaulting to Silverman non-negative
+    reflection for bounded variables such as diurnal solar radiation with
+    nighttime zeros while preserving `"unbounded"` strict zero-denominator
+    rejection and per-month reflection diagnostics), native CF-calendar
+    mapping, and year-addressable multi-year EPW outputs (#181–#199, #238–#244,
+    #350).
 
 * Added `climate_aggregate()` to configure signal-level multi-year climatology
   aggregation across monthly and daily transforms using `"mean"` (default,

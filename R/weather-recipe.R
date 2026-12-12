@@ -949,6 +949,8 @@ weather_method__hourly_kqdm_family <- function() {
                 options$include_longwave <- NULL
                 model_utc_offset_hours <- options$model_utc_offset_hours
                 options$model_utc_offset_hours <- NULL
+                support_policy <- options$support_policy
+                options$support_policy <- NULL
                 if (!is.null(include_longwave)) {
                     checkmate::assert_flag(include_longwave)
                 }
@@ -956,6 +958,26 @@ weather_method__hourly_kqdm_family <- function() {
                     EPW_MORPH_HOURLY_KQDM_VARIABLES,
                     if (isTRUE(include_longwave)) "rlds"
                 )
+                if (!is.null(support_policy)) {
+                    checkmate::assert_choice(
+                        support_policy,
+                        KQDM_SUPPORT_POLICIES
+                    )
+                    for (variable in variables) {
+                        var_opt <- options[[variable]]
+                        if (is.null(var_opt)) {
+                            options[[variable]] <- list(
+                                support_policy = support_policy
+                            )
+                        } else {
+                            checkmate::assert_list(var_opt, names = "unique")
+                            if (!"support_policy" %in% names(var_opt)) {
+                                var_opt$support_policy <- support_policy
+                                options[[variable]] <- var_opt
+                            }
+                        }
+                    }
+                }
                 signal_settings <- weather_method__validated_signal_settings(
                     recipe_spec,
                     variables,

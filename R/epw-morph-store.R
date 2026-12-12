@@ -67,7 +67,10 @@ morpher__json <- function(x) {
             components = x$components
         )
     }
-    jsonlite::toJSON(x, auto_unbox = TRUE, null = "null")
+    # Preserve full double precision (`digits = NA`) so small tolerances such as
+    # `sqrt(.Machine$double.eps)` survive DuckDB recipe_json round-trips without
+    # truncating to 0 and perturbing cross-entrypoint `product_id` hashes.
+    jsonlite::toJSON(x, auto_unbox = TRUE, null = "null", digits = NA)
 }
 # }}}
 

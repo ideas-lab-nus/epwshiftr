@@ -161,8 +161,11 @@ product_id__canonicalize <- function(x) {
 }
 # }}}
 
-# Encode a payload into canonical compact JSON with fixed floating precision
-# and deterministic ASCII key ordering.
+# Encode a payload into canonical compact JSON with full double precision
+# (`digits = NA` matches `repro__write_json_atomic()`, `morpher__json()`, and
+# `shift_persist__spec_json()`, preventing 1-ULP drift across Spec/Lock/DuckDB
+# JSON round-trips on values like `sqrt(.Machine$double.eps)`) and deterministic
+# ASCII key ordering.
 # product_id__canonical_json {{{
 product_id__canonical_json <- function(payload) {
     as.character(jsonlite::toJSON(
@@ -170,7 +173,7 @@ product_id__canonical_json <- function(payload) {
         auto_unbox = TRUE,
         null = "null",
         na = "null",
-        digits = 15
+        digits = NA
     ))
 }
 # }}}
