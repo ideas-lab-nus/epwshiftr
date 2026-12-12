@@ -155,7 +155,7 @@ test_that("native worker payloads preserve actual CF bounds and site results", {
     # Cache references cross the process boundary; a later offline read must
     # succeed even after the native sources have been removed.
     cache <- tempfile("source-cache-")
-    withr::local_options(epwshiftr.cache = TRUE, epwshiftr.dir_cache = cache)
+    withr::local_options(epwshiftr.cache = TRUE, epwshiftr.dir.cache = cache)
     on.exit(unlink(cache, recursive = TRUE), add = TRUE)
     # HTTP recovery can read valid native data yet fail to publish the cache.
     # Reuse these files to retain both causes and release the recovered handle.

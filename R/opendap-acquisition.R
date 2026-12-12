@@ -1020,6 +1020,8 @@ opendap__failure_kind <- function(error) {
 
 # Remove a per-attempt transport staging directory once its ticket finishes or
 # its owning pool shuts down, preventing empty tmp/attempt-* accumulation.
+# Disable wildcard expansion so store paths containing `[...]` or `*` never
+# resolve to sibling directories.
 opendap__cleanup_inbox <- function(path) {
     if (
         is.character(path) &&
@@ -1028,16 +1030,48 @@ opendap__cleanup_inbox <- function(path) {
             nzchar(path) &&
             dir.exists(path)
     ) {
-        unlink(path, recursive = TRUE, force = TRUE)
+        status <- unlink(
+            path,
+            recursive = TRUE,
+            force = TRUE,
+            expand = FALSE
+        )
+        if (!identical(as.integer(status), 0L) && dir.exists(path)) {
+            cli::cli_warn(
+                "Could not remove temporary attempt directory {.path {path}}."
+            )
+        }
     }
     invisible(NULL)
 }
 
+# Check whether `node` is a single non-empty ESGF data-node identifier.
+opendap__valid_node <- function(node) {
+    is.character(node) && length(node) == 1L && !is.na(node) && nzchar(node)
+}
+
 # Count currently pending read jobs per ESGF data node across `indices` so the
 # scheduler evaluates per-node concurrency ceilings in O(workers) per poll tick
-# instead of scanning all queued states for every candidate.
-opendap__occupied_node_counts <- function(states, indices = seq_along(states)) {
-    counts <- stats::setNames(integer(), character())
+# instead of scanning all queued states for every candidate. When `known_nodes`
+# is supplied, preallocate every known node at 0L so same-tick increments update
+# in place without growing the vector.
+opendap__occupied_node_counts <- function(
+    states,
+    indices = seq_along(states),
+    known_nodes = NULL
+) {
+    valid_known <- if (length(known_nodes)) {
+        vals <- as.character(known_nodes)
+        keep <- collapse::whichv(!is.na(vals) & nzchar(vals), TRUE)
+        if (length(keep)) {
+            collapse::funique(vals[keep], sort = FALSE)
+        } else {
+            character()
+        }
+    } else {
+        character()
+    }
+    counts <- stats::setNames(integer(length(valid_known)), valid_known)
     if (!length(indices)) {
         return(counts)
     }
@@ -1049,25 +1083,28 @@ opendap__occupied_node_counts <- function(states, indices = seq_along(states)) {
             !is.null(s$ticket) &&
                 identical(s$ticket$status, "pending") &&
                 !is.null(s$job) &&
-                identical(s$job$kind, "read")
+                identical(s$job$kind, "read") &&
+                opendap__valid_node(s$job$data_node)
         ) {
-            node <- s$job$data_node
-            if (
-                is.character(node) &&
-                    length(node) == 1L &&
-                    !is.na(node) &&
-                    nzchar(node)
-            ) {
-                n_nodes <- n_nodes + 1L
-                nodes[[n_nodes]] <- node
-            }
+            n_nodes <- n_nodes + 1L
+            nodes[[n_nodes]] <- s$job$data_node
         }
     }
     if (!n_nodes) {
         return(counts)
     }
     g <- collapse::GRP(nodes[seq_len(n_nodes)], sort = FALSE)
-    stats::setNames(as.integer(g$group.sizes), as.character(g$groups[[1L]]))
+    g_names <- as.character(g$groups[[1L]])
+    g_sizes <- as.integer(g$group.sizes)
+    if (!length(counts)) {
+        return(stats::setNames(g_sizes, g_names))
+    }
+    extra <- setdiff(g_names, names(counts))
+    if (length(extra)) {
+        counts <- c(counts, stats::setNames(integer(length(extra)), extra))
+    }
+    counts[g_names] <- g_sizes
+    counts
 }
 
 # Publish caller-owned completed blocks and their real data-read observations.
@@ -1868,7 +1905,19 @@ opendap__run_pool <- function(
             session$acquire(workers, timeout)
         }
     }
-    active_idx <- integer()
+    active_idx <- integer(workers)
+    n_active <- 0L
+    known_nodes <- if (is.data.frame(ctx$candidates) && nrow(ctx$candidates)) {
+        vals <- as.character(ctx$candidates$data_node)
+        keep <- collapse::whichv(!is.na(vals) & nzchar(vals), TRUE)
+        if (length(keep)) {
+            collapse::funique(vals[keep], sort = FALSE)
+        } else {
+            character()
+        }
+    } else {
+        character()
+    }
     # Each state has at most one active attempt. Queue only available worker
     # slots rather than serializing every File record into an unbounded queue.
     while (
@@ -1877,28 +1926,48 @@ opendap__run_pool <- function(
                 (is.null(directory_ticket) ||
                     directory_ticket$status == "pending"))
     ) {
-        for (idx in active_idx) {
-            opendap__drain(ctx$store, states[[idx]], ctx$client)
+        for (slot_i in seq_len(n_active)) {
+            opendap__drain(
+                ctx$store,
+                states[[active_idx[[slot_i]]]],
+                ctx$client
+            )
         }
         pool$poll()
-        next_active <- integer(length(active_idx))
-        n_active <- 0L
-        for (idx in active_idx) {
+        next_active <- integer(workers)
+        next_n <- 0L
+        for (slot_i in seq_len(n_active)) {
+            idx <- active_idx[[slot_i]]
             state <- states[[idx]]
             if (is.null(state$ticket)) {
                 next
             }
             opendap__drain(ctx$store, state, ctx$client)
             if (state$ticket$status == "pending") {
-                n_active <- n_active + 1L
-                next_active[[n_active]] <- idx
+                next_n <- next_n + 1L
+                next_active[[next_n]] <- idx
                 next
             }
+            is_discover <- !is.null(state$job) &&
+                identical(state$job$kind, "discover")
             opendap__collect_ticket(ctx, state)
+            if (is_discover && nrow(state$candidates)) {
+                cand_nodes <- as.character(state$candidates$data_node)
+                keep <- collapse::whichv(
+                    !is.na(cand_nodes) & nzchar(cand_nodes),
+                    TRUE
+                )
+                if (length(keep)) {
+                    known_nodes <- collapse::funique(
+                        c(known_nodes, cand_nodes[keep]),
+                        sort = FALSE
+                    )
+                }
+            }
         }
-        active_idx <- next_active[seq_len(n_active)]
-        active <- n_active
-        if (active < workers) {
+        active_idx <- next_active
+        n_active <- next_n
+        if (n_active < workers) {
             idle_mask <- vapply(
                 states,
                 function(s) !s$finished && is.null(s$ticket),
@@ -1908,7 +1977,8 @@ opendap__run_pool <- function(
             if (length(idle_idx)) {
                 occupied_counts <- opendap__occupied_node_counts(
                     states,
-                    active_idx
+                    active_idx[seq_len(n_active)],
+                    known_nodes = known_nodes
                 )
                 idle_rounds <- vapply(
                     states[idle_idx],
@@ -1916,7 +1986,7 @@ opendap__run_pool <- function(
                     integer(1L)
                 )
                 for (idx in idle_idx[order(idle_rounds)]) {
-                    if (active >= workers) {
+                    if (n_active >= workers) {
                         break
                     }
                     state <- states[[idx]]
@@ -1930,22 +2000,29 @@ opendap__run_pool <- function(
                         next
                     }
                     opendap__submit_job(ctx, pool, state, choice)
-                    active <- active + 1L
-                    active_idx <- c(active_idx, idx)
+                    n_active <- n_active + 1L
+                    active_idx[[n_active]] <- idx
+                    # Reflect newly submitted read slots immediately within the
+                    # same tick so later idle states cannot over-dispatch past
+                    # `node_workers` before the next pool poll.
                     if (identical(choice$kind, "read")) {
                         node <- choice$row$data_node[[1L]]
-                        if (
-                            is.character(node) &&
-                                length(node) == 1L &&
-                                !is.na(node) &&
-                                nzchar(node)
-                        ) {
-                            cur <- if (node %in% names(occupied_counts)) {
-                                occupied_counts[[node]]
+                        if (opendap__valid_node(node)) {
+                            pos <- collapse::fmatch(
+                                node,
+                                names(occupied_counts)
+                            )
+                            if (!is.na(pos)) {
+                                occupied_counts[[pos]] <- occupied_counts[[
+                                    pos
+                                ]] +
+                                    1L
                             } else {
-                                0L
+                                occupied_counts <- c(
+                                    occupied_counts,
+                                    stats::setNames(1L, node)
+                                )
                             }
-                            occupied_counts[[node]] <- as.integer(cur) + 1L
                         }
                     }
                 }
@@ -2043,10 +2120,11 @@ opendap__http_download_source <- function(
         owned <- TRUE
         # Use synchronous workers = 0L with explicit dest directory and handle
         # cleanup so real HTTP(S) fallback transfers cannot leak worker pools.
+        # Downloader requires an integer positive timeout (at least 30s).
         dl <- Downloader$new(
             dest = dest_dir,
             workers = 0L,
-            timeout = max(30, as.numeric(timeout)),
+            timeout = as.integer(ceiling(max(30, as.numeric(timeout)))),
             retries = 2L
         )
         on.exit(try(dl$close(), silent = TRUE), add = TRUE)
@@ -2177,7 +2255,7 @@ opendap__http_acquire_state <- function(
                 tmpdir = file.path(ctx$dest, "tmp")
             )
             dir.create(inbox, recursive = TRUE, showWarnings = FALSE)
-            on.exit(unlink(inbox, recursive = TRUE, force = TRUE), add = TRUE)
+            on.exit(opendap__cleanup_inbox(inbox), add = TRUE)
 
             identity <- opendap__saved_identity(ctx$conn, state$key)
             var_id <- if (

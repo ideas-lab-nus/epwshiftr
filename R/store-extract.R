@@ -137,7 +137,7 @@ store__extract_cache_path <- function(plan, file) {
         )
     )
     file.path(
-        cache__option("dir_cache", cache__default_dir()),
+        cache__option("dir.cache", cache__default_dir()),
         "site-extractions",
         substr(key, 1L, 2L),
         paste0(key, ".rds")

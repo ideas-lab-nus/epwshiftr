@@ -321,7 +321,7 @@ test_that("cache__set(), cache__get(), and cache__reset() manage the global cach
     d0 <- tempfile("epwshiftr-dir-cache-")
     d1 <- tempfile("cache-set1-")
     expected_dir <- normalizePath(d0, "/", mustWork = FALSE)
-    withr::local_options(list(epwshiftr.dir_cache = d0))
+    withr::local_options(list(epwshiftr.dir.cache = d0))
     withr::defer({
         cache__reset()
         unlink(c(d0, d1), recursive = TRUE)

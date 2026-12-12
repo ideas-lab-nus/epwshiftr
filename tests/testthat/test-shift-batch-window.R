@@ -14,7 +14,7 @@ window_test__fixture <- function(
     env = parent.frame()
 ) {
     withr::local_options(
-        list(epwshiftr.dir_cache = withr::local_tempdir(.local_envir = env)),
+        list(epwshiftr.dir.cache = withr::local_tempdir(.local_envir = env)),
         .local_envir = env
     )
     path <- withr::local_tempfile(fileext = ".nc", .local_envir = env)
@@ -353,7 +353,7 @@ test_that("partial site recovery excludes cached consumers", {
     )))
     # Distinct method children with the same native source demand share one
     # method-neutral cache entry and one recoverable window chunk.
-    withr::local_options(list(epwshiftr.dir_cache = withr::local_tempdir()))
+    withr::local_options(list(epwshiftr.dir.cache = withr::local_tempdir()))
     duplicate <- consumers[1L][rep(1L, 2L)]
     duplicate[, `:=`(
         demand_id = 3:4,

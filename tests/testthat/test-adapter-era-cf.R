@@ -140,7 +140,7 @@ test_that("reanalysis materialization persists and reuses ShiftClimate data", {
     test_local_dependencies(list(
         cds__retrieve = retrieve,
         era__read_netcdf = reader,
-        epwshiftr.dir_cache = tempfile("era-shared-cache-")
+        epwshiftr.dir.cache = tempfile("era-shared-cache-")
     ))
 
     climate <- reanalysis__materialize(
@@ -168,7 +168,7 @@ test_that("reanalysis materialization persists and reuses ShiftClimate data", {
 
 test_that("identical reanalysis requests are reused across child stores", {
     cache <- tempfile("era-shared-cache-")
-    withr::local_options(list(epwshiftr.dir_cache = cache))
+    withr::local_options(list(epwshiftr.dir.cache = cache))
     spec <- shift_era5(1999:2000)
     request <- list(
         product_type = "reanalysis",
@@ -341,7 +341,7 @@ test_that("era__convert_source requires explicit step_seconds and unit metadata 
 
 test_that("reanalysis__retrieve_cached respects state__with_lock and reclaims stale local locks", {
     cache <- withr::local_tempdir()
-    withr::local_options(list(epwshiftr.dir_cache = cache))
+    withr::local_options(list(epwshiftr.dir.cache = cache))
     spec <- shift_era5(2001)
     request <- list(
         product_type = "reanalysis",

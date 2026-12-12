@@ -67,13 +67,15 @@
   year ranges (`years = list(historical = ..., future = ...)`), `transform`- or
   `variables`-driven selection, `acquisition = c("opendap", "auto", "http")`
   (OPeNDAP multi-replica failover with optional per-file HTTP fallback into the
-  unified 2x2 native grid `subset_blocks` store, configurable via
-  `epwshiftr.opendap.node_workers`, `epwshiftr.opendap.replica_cooldown`,
-  `epwshiftr.opendap.timeout`, and `epwshiftr.opendap.max_values`), strict
-  frequency matching with no silent cross-frequency resampling, and direct
-  spatial resampling (`"nearest"`, `"bilinear"`, `"idw"`, `"mean"`) into
-  `shift_morph()` and `shift_epw_future()` with zero duplicate remote calls
-  (#107, #126, #334, #340, #352, #355).
+  unified 2x2 native grid `subset_blocks` store, configurable via unified
+  package options `epwshiftr.cmip6.workers`, `epwshiftr.cmip6.node_workers`,
+  `epwshiftr.cmip6.replica_cooldown`, and `epwshiftr.cmip6.timeout` alongside
+  `epwshiftr.dir.*`, `epwshiftr.cache.*`, `epwshiftr.ui.height`, and
+  `epwshiftr.reanalysis.workers`), strict frequency matching with no silent
+  cross-frequency resampling, and direct spatial resampling (`"nearest"`,
+  `"bilinear"`, `"idw"`, `"mean"`) into `shift_morph()` and
+  `shift_epw_future()` with zero duplicate remote calls (#107, #126, #334,
+  #340, #352, #355).
 
 * Added detached background execution, live terminal dashboards, and durable
   cross-session inspection and recovery via `shift_run()`, `shift_get()`,
@@ -142,7 +144,7 @@
   downloads. Supports both CDS and ERA5 ARCO sources (with the ARCO time-series
   fast path enabled by default for `extraction_method = "nearest"`), bounded
   `mirai` remote retrieval concurrency (`options(epwshiftr.workers)`,
-  `epwshiftr.workers.cmip6`, and `epwshiftr.workers.reanalysis` defaulting to
+  `epwshiftr.cmip6.workers`, and `epwshiftr.reanalysis.workers` defaulting to
   `min(epwshiftr.workers, 3L)` with single-writer store commits, request
   deduplication, and file-local ambiguous-submission state tracking), per-slice
   partial-failure recovery with fail-fast auth/licence checks and resumable

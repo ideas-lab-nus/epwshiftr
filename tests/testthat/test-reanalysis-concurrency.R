@@ -168,32 +168,32 @@ reanalysis_conc_test__http_server <- function(
 test_that("worker options resolve unified global and per-source defaults and overrides", {
     withr::local_options(
         epwshiftr.workers = 4L,
-        epwshiftr.workers.cmip6 = NULL,
-        epwshiftr.workers.reanalysis = NULL
+        epwshiftr.cmip6.workers = NULL,
+        epwshiftr.reanalysis.workers = NULL
     )
     expect_identical(shift_execution__cmip6_workers(), 4L)
     expect_identical(shift_execution__reanalysis_workers(), 3L)
 
     withr::local_options(
         epwshiftr.workers = 2L,
-        epwshiftr.workers.cmip6 = NULL,
-        epwshiftr.workers.reanalysis = NULL
+        epwshiftr.cmip6.workers = NULL,
+        epwshiftr.reanalysis.workers = NULL
     )
     expect_identical(shift_execution__cmip6_workers(), 2L)
     expect_identical(shift_execution__reanalysis_workers(), 2L)
 
     withr::local_options(
         epwshiftr.workers = 1L,
-        epwshiftr.workers.cmip6 = NULL,
-        epwshiftr.workers.reanalysis = NULL
+        epwshiftr.cmip6.workers = NULL,
+        epwshiftr.reanalysis.workers = NULL
     )
     expect_identical(shift_execution__cmip6_workers(), 1L)
     expect_identical(shift_execution__reanalysis_workers(), 1L)
 
     withr::local_options(
         epwshiftr.workers = 1L,
-        epwshiftr.workers.cmip6 = 3L,
-        epwshiftr.workers.reanalysis = 4L
+        epwshiftr.cmip6.workers = 3L,
+        epwshiftr.reanalysis.workers = 4L
     )
     expect_identical(shift_execution__cmip6_workers(), 3L)
     expect_identical(shift_execution__reanalysis_workers(), 4L)
@@ -202,8 +202,8 @@ test_that("worker options resolve unified global and per-source defaults and ove
     # Empty list() from JSON `{}` round-trips normalizes back to NULL.
     withr::local_options(
         epwshiftr.workers = 4L,
-        epwshiftr.workers.cmip6 = list(),
-        epwshiftr.workers.reanalysis = list()
+        epwshiftr.cmip6.workers = list(),
+        epwshiftr.reanalysis.workers = list()
     )
     expect_identical(shift_execution__cmip6_workers(), 4L)
     expect_identical(shift_execution__reanalysis_workers(), 3L)
@@ -211,14 +211,14 @@ test_that("worker options resolve unified global and per-source defaults and ove
     # Worker settings pin global, cmip6, and reanalysis workers to 1L.
     ws <- mirai_runtime__worker_settings()
     expect_identical(ws$epwshiftr.workers, 1L)
-    expect_identical(ws$epwshiftr.workers.cmip6, 1L)
-    expect_identical(ws$epwshiftr.workers.reanalysis, 1L)
+    expect_identical(ws$epwshiftr.cmip6.workers, 1L)
+    expect_identical(ws$epwshiftr.reanalysis.workers, 1L)
 
-    withr::local_options(epwshiftr.workers.reanalysis = 0L)
+    withr::local_options(epwshiftr.reanalysis.workers = 0L)
     expect_error(shift_execution__reanalysis_workers(), "positive|>=|greater")
     withr::local_options(
-        epwshiftr.workers.reanalysis = NULL,
-        epwshiftr.workers.cmip6 = 0L
+        epwshiftr.reanalysis.workers = NULL,
+        epwshiftr.cmip6.workers = 0L
     )
     expect_error(shift_execution__cmip6_workers(), "positive|>=|greater")
 })
@@ -259,7 +259,7 @@ test_that("multi-process mirai ERA5 acquisition matches serial output bit-for-bi
 
     # Run with workers = 2L in real mirai worker processes + co-located alias.
     store_par <- withr::local_tempdir()
-    withr::local_options(epwshiftr.workers.reanalysis = 2L)
+    withr::local_options(epwshiftr.reanalysis.workers = 2L)
     res_par <- reanalysis_store__acquire(
         source = shift_era5(
             2020L,
@@ -280,7 +280,7 @@ test_that("multi-process mirai ERA5 acquisition matches serial output bit-for-bi
 
     # Compare against serial workers = 1L run: values must match bit-for-bit.
     store_ser <- withr::local_tempdir()
-    withr::local_options(epwshiftr.workers.reanalysis = 1L)
+    withr::local_options(epwshiftr.reanalysis.workers = 1L)
     res_ser <- reanalysis_store__acquire(
         source = shift_era5(
             2020L,
@@ -327,7 +327,7 @@ test_that("shift_extract(shift_era5()) continues past slice failures and resumes
         ECMWF_DATASTORES_URL = server$url("/api"),
         ECMWF_DATASTORES_KEY = "test-pat-token"
     )
-    withr::local_options(epwshiftr.workers.reanalysis = 2L)
+    withr::local_options(epwshiftr.reanalysis.workers = 2L)
 
     # Inject transient failure for bj's surface_pressure only.
     h <- curl::new_handle()
@@ -398,7 +398,7 @@ test_that("shift_extract(shift_era5()) continues past slice failures and resumes
 })
 
 test_that("shift_extract(shift_era5()) reports status 'failed' when all sites fail and fails fast on global auth/license blockers", {
-    withr::local_options(epwshiftr.workers.reanalysis = 1L)
+    withr::local_options(epwshiftr.reanalysis.workers = 1L)
     store_dir <- withr::local_tempdir()
     sites <- shift_sites(
         shift_site(
@@ -491,7 +491,7 @@ test_that("shift_extract(shift_era5()) reports status 'failed' when all sites fa
 })
 
 test_that("gridded CDS partial monthly failure persists completed raw assets for zero-redownload resume", {
-    withr::local_options(epwshiftr.workers.reanalysis = 1L)
+    withr::local_options(epwshiftr.reanalysis.workers = 1L)
     store_dir <- withr::local_tempdir()
     site <- shift_site(
         "gz",
@@ -582,7 +582,7 @@ test_that("gridded CDS partial monthly failure persists completed raw assets for
 })
 
 test_that("shift_epw_reanalysis isolates per-site partial acquisition failure and resumes cleanly", {
-    withr::local_options(epwshiftr.workers.reanalysis = 1L)
+    withr::local_options(epwshiftr.reanalysis.workers = 1L)
     store_dir <- withr::local_tempdir()
     out_dir <- withr::local_tempdir()
 
@@ -703,7 +703,7 @@ test_that("shift_epw_reanalysis isolates per-site partial acquisition failure an
 })
 
 test_that("single-site partial ERA5 failure reports status 'partial', survives persist round-trip, and passes shift_check()", {
-    withr::local_options(epwshiftr.workers.reanalysis = 1L)
+    withr::local_options(epwshiftr.reanalysis.workers = 1L)
     store_dir <- withr::local_tempdir()
     gz <- shift_site(
         "gz",
@@ -822,7 +822,7 @@ test_that("single-site partial ERA5 failure reports status 'partial', survives p
 })
 
 test_that("serial ERA5 fetch forwards live reporter and durable sidecar blocks ambiguous resubmission", {
-    withr::local_options(epwshiftr.workers.reanalysis = 1L)
+    withr::local_options(epwshiftr.reanalysis.workers = 1L)
     store_dir <- withr::local_tempdir()
     site <- shift_site(
         "gz",
@@ -888,7 +888,7 @@ test_that("serial ERA5 fetch forwards live reporter and durable sidecar blocks a
 })
 
 test_that("durable CDS asset sidecar blocks blind resubmission on ambiguous state", {
-    withr::local_options(epwshiftr.workers.reanalysis = 1L)
+    withr::local_options(epwshiftr.reanalysis.workers = 1L)
     site <- shift_site(
         "gz",
         lon = 113.3,
@@ -952,8 +952,8 @@ test_that("cold reanalysis__materialize acquires multiple variables concurrently
         ECMWF_DATASTORES_KEY = "test-pat-token"
     )
     withr::local_options(
-        epwshiftr.workers.reanalysis = 2L,
-        epwshiftr.dir_cache = withr::local_tempdir()
+        epwshiftr.reanalysis.workers = 2L,
+        epwshiftr.dir.cache = withr::local_tempdir()
     )
 
     store_dir <- withr::local_tempdir()

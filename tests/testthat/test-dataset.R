@@ -3010,7 +3010,7 @@ test_that("native coordinates are reused only within a dataset object", {
     write_local_cmip6_netcdf_fixture(path, 2060L)
     withr::defer(unlink(path))
     root <- withr::local_tempdir()
-    withr::local_options(list(epwshiftr.dir_cache = root))
+    withr::local_options(list(epwshiftr.dir.cache = root))
     original <- RNetCDF::var.get.nc
     reads <- character()
     testthat::local_mocked_bindings(
@@ -3045,7 +3045,7 @@ test_that("native coordinates are reused only within a dataset object", {
 # period does not add one metadata round trip per window.
 test_that("batch prefetch shares selected bounds across value windows", {
     cache <- withr::local_tempdir()
-    withr::local_options(list(epwshiftr.dir_cache = cache))
+    withr::local_options(list(epwshiftr.dir.cache = cache))
     path <- tempfile(fileext = ".nc")
     write_local_cmip6_netcdf_fixture(
         path,

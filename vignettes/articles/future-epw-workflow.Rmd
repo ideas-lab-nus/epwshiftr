@@ -134,7 +134,7 @@ if (dir.exists(workflow_root)) {
 dir.create(workflow_root, recursive = TRUE, showWarnings = FALSE)
 
 options(
-    epwshiftr.dir_cache = file.path(workflow_root, "cache")
+    epwshiftr.dir.cache = file.path(workflow_root, "cache")
 )
 ```
 
@@ -422,7 +422,7 @@ rows under `Workflow` and `Activity`; narrow terminals keep the same content
 with less decoration. A final `Results` receipt stays in scrollback with
 completed cases, EPW file counts, warnings, the output directory, and filenames.
 
-Dynamic height uses `options(epwshiftr.ui_height = 24L)` when set; otherwise it
+Dynamic height uses `options(epwshiftr.ui.height = 24L)` when set; otherwise it
 reads native POSIX terminal dimensions, then `LINES`, with a 24-row fallback. One row is reserved for
 the prompt. Set the option for a smaller IDE pane; oversized generic frames
 fall back to a compact status row, and static detail receipts remain complete.

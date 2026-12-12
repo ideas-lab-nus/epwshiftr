@@ -107,7 +107,7 @@ test_that("CMIP6 subset_blocks extraction persists provenance, exports valid Spe
 
     store_dir <- file.path(root, "store")
     site <- shift_site("Singapore", lon = 103.98, lat = 1.37)
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
     clim <- shift_extract(
         shift_cmip6(
             model = "EC-Earth3",
@@ -923,7 +923,7 @@ test_that("subset_adapter__materialize_to_store() propagates real remote OPeNDAP
 
     store_dir <- file.path(root, "src-store")
     site <- shift_site("Singapore", lon = 103.98, lat = 1.37)
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
     shift_extract(
         shift_cmip6(
             model = "EC-Earth3",

@@ -511,7 +511,7 @@ spec_test__shared_fixtures <- local({
 spec_test__scenario_inputs <- function(.local_envir = parent.frame()) {
     fx <- spec_test__shared_fixtures()
     withr::local_options(
-        list(epwshiftr.dir_cache = fx$cache_dir),
+        list(epwshiftr.dir.cache = fx$cache_dir),
         .local_envir = .local_envir
     )
     future_docs <- fx$future_docs

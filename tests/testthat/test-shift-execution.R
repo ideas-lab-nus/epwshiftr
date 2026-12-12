@@ -3,7 +3,7 @@
 test_that("execution snapshots preserve settings and restore caller state", {
     withr::local_options(
         epwshiftr.query.timeout = 37,
-        epwshiftr.cache_max_n = Inf,
+        epwshiftr.cache.max_n = Inf,
         epwshiftr.workers = 3L
     )
     root <- withr::local_tempdir()
@@ -18,7 +18,7 @@ test_that("execution snapshots preserve settings and restore caller state", {
     expect_error(
         shift_execution__run(context, {
             expect_identical(getOption("epwshiftr.query.timeout"), 37L)
-            expect_identical(getOption("epwshiftr.cache_max_n"), Inf)
+            expect_identical(getOption("epwshiftr.cache.max_n"), Inf)
             stop("execution failure")
         }),
         "execution failure"
@@ -58,9 +58,9 @@ test_that("source workers share the execution settings snapshot", {
     withr::local_options(
         epwshiftr.workers = 2L,
         epwshiftr.query.timeout = 47,
-        epwshiftr.cache_max_age = 123,
-        epwshiftr.cache_max_size = 4096,
-        epwshiftr.cache_max_n = 7
+        epwshiftr.cache.max_age = 123,
+        epwshiftr.cache.max_size = 4096,
+        epwshiftr.cache.max_n = 7
     )
     actual <- vector("list", 2L)
     source__apply(
@@ -68,9 +68,9 @@ test_that("source workers share the execution settings snapshot", {
         function(job) {
             options()[c(
                 "epwshiftr.query.timeout",
-                "epwshiftr.cache_max_age",
-                "epwshiftr.cache_max_size",
-                "epwshiftr.cache_max_n",
+                "epwshiftr.cache.max_age",
+                "epwshiftr.cache.max_size",
+                "epwshiftr.cache.max_n",
                 "epwshiftr.workers"
             )]
         },
@@ -78,9 +78,9 @@ test_that("source workers share the execution settings snapshot", {
     )
     expected <- list(
         epwshiftr.query.timeout = 47,
-        epwshiftr.cache_max_age = 123,
-        epwshiftr.cache_max_size = 4096,
-        epwshiftr.cache_max_n = 7,
+        epwshiftr.cache.max_age = 123,
+        epwshiftr.cache.max_size = 4096,
+        epwshiftr.cache.max_n = 7,
         epwshiftr.workers = 1L
     )
     expect_identical(actual, list(expected, expected))
@@ -202,18 +202,18 @@ test_that("execution snapshots read only supported options", {
     withr::local_options(
         epwshiftr.query.timeout = NULL,
         epwshiftr.query.connect_timeout = 11,
-        epwshiftr.ui_height = NULL,
+        epwshiftr.ui.height = NULL,
         epwshiftr.cache = FALSE,
-        epwshiftr.cache_max_n = 0,
+        epwshiftr.cache.max_n = 0,
         unrelated_execution_setting = "keep"
     )
     actual <- shift_execution__options()
     expect_identical(actual$epwshiftr.query.timeout, 300)
     expect_identical(actual$epwshiftr.query.connect_timeout, 11)
-    expect_true("epwshiftr.ui_height" %in% names(actual))
-    expect_null(actual$epwshiftr.ui_height)
+    expect_true("epwshiftr.ui.height" %in% names(actual))
+    expect_null(actual$epwshiftr.ui.height)
     expect_identical(actual$epwshiftr.cache, FALSE)
-    expect_identical(actual$epwshiftr.cache_max_n, 0)
+    expect_identical(actual$epwshiftr.cache.max_n, 0)
     expect_false("unrelated_execution_setting" %in% names(actual))
     expect_null(getOption("epwshiftr.query.timeout"))
     expect_identical(getOption("unrelated_execution_setting"), "keep")
@@ -571,85 +571,53 @@ test_that("missing and corrupt batch receipts remain distinguishable", {
     ))))
 })
 
-test_that("CMIP6 OPeNDAP transport options resolve defaults, overrides, and validation", {
+test_that("CMIP6 transport options resolve defaults, overrides, and validation", {
     withr::with_options(
         list(
-            epwshiftr.workers = 4L,
-            epwshiftr.workers.cmip6 = NULL,
-            epwshiftr.opendap.node_workers = NULL,
-            epwshiftr.opendap.replica_cooldown = NULL,
-            epwshiftr.opendap.timeout = NULL,
-            epwshiftr.opendap.max_values = NULL
+            epwshiftr.workers = 8L,
+            epwshiftr.cmip6.workers = NULL,
+            epwshiftr.cmip6.node_workers = NULL,
+            epwshiftr.cmip6.replica_cooldown = NULL,
+            epwshiftr.cmip6.timeout = NULL
         ),
         {
-            opts <- shift_execution__options()
-            expect_null(opts$epwshiftr.opendap.node_workers)
-            expect_equal(opts$epwshiftr.opendap.replica_cooldown, 60)
-            expect_equal(opts$epwshiftr.opendap.timeout, 180)
-            expect_null(opts$epwshiftr.opendap.max_values)
-
             remote_cfg <- shift_execution__cmip6_opendap_config(remote = TRUE)
-            expect_identical(remote_cfg$workers, 4L)
+            expect_identical(remote_cfg$workers, 8L)
             expect_identical(remote_cfg$node_workers, 4L)
             expect_equal(remote_cfg$replica_cooldown, 60)
             expect_equal(remote_cfg$timeout, 180)
-            expect_identical(remote_cfg$max_values, DATASET_REQUEST_MAX_VALUES)
 
             local_cfg <- shift_execution__cmip6_opendap_config(remote = FALSE)
             expect_identical(local_cfg$workers, 1L)
             expect_identical(local_cfg$node_workers, 1L)
             expect_equal(local_cfg$replica_cooldown, 0)
-            expect_equal(local_cfg$timeout, 180)
         }
     )
 
-    # Higher global worker ceiling caps default node_workers politely at 4L
     withr::with_options(
         list(
-            epwshiftr.workers.cmip6 = 8L,
-            epwshiftr.opendap.node_workers = NULL
-        ),
-        {
-            cfg <- shift_execution__cmip6_opendap_config(remote = TRUE)
-            expect_identical(cfg$workers, 8L)
-            expect_identical(cfg$node_workers, 4L)
-        }
-    )
-
-    # Explicit zero cooldown and custom ceilings are preserved verbatim
-    withr::with_options(
-        list(
-            epwshiftr.workers.cmip6 = 6L,
-            epwshiftr.opendap.node_workers = 6L,
-            epwshiftr.opendap.replica_cooldown = 0,
-            epwshiftr.opendap.timeout = 75,
-            epwshiftr.opendap.max_values = 25000L
+            epwshiftr.cmip6.workers = 6L,
+            epwshiftr.cmip6.node_workers = 6L,
+            epwshiftr.cmip6.replica_cooldown = 0,
+            epwshiftr.cmip6.timeout = 0.1
         ),
         {
             cfg <- shift_execution__cmip6_opendap_config(remote = TRUE)
             expect_identical(cfg$node_workers, 6L)
             expect_equal(cfg$replica_cooldown, 0)
-            expect_equal(cfg$timeout, 75)
-            expect_identical(cfg$max_values, 25000L)
+            expect_equal(cfg$timeout, 0.1)
         }
     )
 
-    # Invalid values fail fast at execution option boundary
-    withr::with_options(list(epwshiftr.opendap.node_workers = 0L), {
-        expect_error(shift_execution__options())
-    })
-    withr::with_options(list(epwshiftr.opendap.replica_cooldown = -1), {
-        expect_error(shift_execution__options())
-    })
-    withr::with_options(list(epwshiftr.opendap.replica_cooldown = 4000), {
-        expect_error(shift_execution__options())
-    })
-    withr::with_options(list(epwshiftr.opendap.timeout = 0), {
-        expect_error(shift_execution__options())
-    })
-    withr::with_options(list(epwshiftr.opendap.max_values = 2L), {
-        expect_error(shift_execution__options())
-    })
+    bad <- list(
+        list(epwshiftr.cmip6.node_workers = 0L),
+        list(epwshiftr.cmip6.replica_cooldown = -1),
+        list(epwshiftr.cmip6.replica_cooldown = 4000),
+        list(epwshiftr.cmip6.timeout = 0.05)
+    )
+    for (opt in bad) {
+        withr::with_options(opt, expect_error(shift_execution__options()))
+    }
 })
 
 # vim: fdm=marker :

@@ -232,6 +232,7 @@ cmip6_opendap_test__file_doc <- function(
 cmip6_opendap_test__mock_catalog <- function(file_docs_dt) {
     counter <- new.env(parent = emptyenv())
     counter$n <- 0L
+    counter$file_limits <- integer()
     testthat::local_mocked_bindings(
         query__collect = function(
             index_node,
@@ -240,6 +241,13 @@ cmip6_opendap_test__mock_catalog <- function(file_docs_dt) {
             ...
         ) {
             counter$n <- counter$n + 1L
+            if (identical(query_param__value(params$type()), "File")) {
+                lim <- query_param__value(params$limit())
+                counter$file_limits <- c(
+                    counter$file_limits,
+                    if (is.null(lim)) NA_integer_ else as.integer(lim)
+                )
+            }
             exps <- as.character(shift_test__param_value(
                 params,
                 "experiment_id"
@@ -277,7 +285,7 @@ cmip6_opendap_test__mock_catalog <- function(file_docs_dt) {
 test_that("subset_adapter__corner_weights and interpolation match dataset$read_region bit-for-bit across all 4 methods and CF calendars", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
 
     for (cal in c("proleptic_gregorian", "365_day", "360_day")) {
         nc_path <- file.path(
@@ -363,7 +371,7 @@ test_that("subset_adapter__corner_weights and interpolation match dataset$read_r
 test_that("subset_adapter propagates NA strictly matching dataset$read_region when a corner is NA", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
 
     nc_path <- file.path(
         tmp,
@@ -410,7 +418,7 @@ test_that("subset_adapter propagates NA strictly matching dataset$read_region wh
 test_that("shift_extract(shift_cmip6()) acquires 10 cities x 2 SSPs + historical without EPWs, supports incremental append, and exposes shift_data()", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
 
     nc_dir <- file.path(tmp, "nc")
     dir.create(nc_dir)
@@ -610,7 +618,7 @@ test_that("shift_extract(shift_cmip6()) acquires 10 cities x 2 SSPs + historical
 test_that("shift_extract(shift_cmip6()) supports acquisition = 'auto' HTTP fallback and acquisition = 'http' into subset_blocks", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
 
     nc_path <- file.path(
         tmp,
@@ -703,7 +711,7 @@ test_that("shift_extract(shift_cmip6()) supports acquisition = 'auto' HTTP fallb
 test_that("strict frequency matching rejects day <-> mon mismatches across shift_extract, shift_morph, and shift_epw_future", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
 
     # 1. Conflicting frequency in shift_extract(shift_cmip6(frequency = "day"), transform = monthly_transform(...))
     expect_error(
@@ -825,8 +833,8 @@ test_that("Stage 2 subset_blocks feeds shift_morph() and Stage 3 shift_epw_futur
     skip_on_cran()
     tmp <- withr::local_tempdir()
     withr::local_options(
-        epwshiftr.workers.cmip6 = 1L,
-        epwshiftr.dir_cache = file.path(tmp, "cache")
+        epwshiftr.cmip6.workers = 1L,
+        epwshiftr.dir.cache = file.path(tmp, "cache")
     )
 
     nc_dir <- file.path(tmp, "nc")
@@ -1056,7 +1064,7 @@ test_that("Stage 2 subset_blocks feeds shift_morph() and Stage 3 shift_epw_futur
 test_that("shift_extract(shift_cmip6()) fails over across OPeNDAP replicas when the first replica errors", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
 
     good_nc <- file.path(
         tmp,
@@ -1198,7 +1206,7 @@ test_that("bilinear weights clamp safely on cell west boundary (x1 - 5e-7 and 0 
 test_that("shift_extract() accepts data.frame sites directly, splits non-contiguous year runs, and shift_status() persists cleanly", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
 
     f1 <- file.path(
         tmp,
@@ -1268,8 +1276,8 @@ test_that("partial-coverage root store falls back cleanly to remote ESGF without
     skip_on_cran()
     tmp <- withr::local_tempdir()
     withr::local_options(
-        epwshiftr.workers.cmip6 = 1L,
-        epwshiftr.dir_cache = file.path(tmp, "cache")
+        epwshiftr.cmip6.workers = 1L,
+        epwshiftr.dir.cache = file.path(tmp, "cache")
     )
 
     # Store ONLY year 2060 in shared_store; Stage 3 requests 2060:2061.
@@ -1495,7 +1503,7 @@ test_that("partial-coverage root store falls back cleanly to remote ESGF without
 test_that("shift_extract(shift_cmip6()) omits remote datetime_range and filters multi-file monthly catalogs locally", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
 
     nc_dir <- file.path(tmp, "nc-chunked")
     dir.create(nc_dir)
@@ -1766,7 +1774,7 @@ test_that("shift_extract(shift_cmip6()) omits remote datetime_range and filters 
 test_that("shift_extract(shift_cmip6()) handles empty File catalogs without crashing", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
 
     empty_catalog <- esgf_test__file_docs(
         "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc",
@@ -1797,74 +1805,7 @@ test_that("shift_extract(shift_cmip6()) handles empty File catalogs without cras
     expect_true("subset_incomplete_acquisition" %in% diag_codes)
 })
 
-test_that("shift_run__cmip6_collect_files requests maximum page limit for File collection", {
-    skip_on_cran()
-    seen_limits <- list()
-    catalog <- esgf_test__file_docs(
-        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc",
-        variable_id = "tas",
-        frequency = "mon",
-        table_id = "Amon"
-    )
-    catalog$experiment_id <- "ssp585"
-    catalog$activity_id <- "ScenarioMIP"
-
-    local_mocked_bindings(
-        query__collect = function(
-            index_node,
-            params,
-            required_fields = NULL,
-            all = FALSE,
-            limit = TRUE,
-            ...
-        ) {
-            type_val <- query_param__value(params$type())
-            if (identical(type_val, "File")) {
-                seen_limits[[length(seen_limits) + 1L]] <<- list(
-                    all = all,
-                    limit = limit,
-                    param_limit = query_param__value(params$limit())
-                )
-            }
-            docs <- data.table::copy(catalog)
-            fields <- query_param__value(params$fields())
-            if (is.null(fields) || identical(fields, "*")) {
-                fields <- names(docs)
-            }
-            params$fields(unique(c(fields, required_fields)))
-            response <- esgf_test__response(as.data.frame(docs))
-            list(
-                response = response,
-                docs = response$response$docs,
-                parameter = params
-            )
-        }
-    )
-
-    climate <- shift_cmip6(
-        model = "EC-Earth3",
-        scenarios = "ssp585",
-        member = "r1i1p1f1",
-        grid = "gr",
-        frequency = "mon",
-        index_nodes = "ORNL"
-    )
-    res <- shift_run__cmip6_collect_files(
-        climate = climate,
-        exp_years = list(ssp585 = 2060L),
-        variables = "tas",
-        frequencies = c(tas = "mon")
-    )
-    expect_s3_class(res, "EsgResultFile")
-    expect_length(seen_limits, 1L)
-    expect_true(isTRUE(seen_limits[[1L]]$all))
-    expect_identical(
-        as.integer(seen_limits[[1L]]$param_limit),
-        as.integer(this$data_max_limit)
-    )
-})
-
-test_that("shift_run__extract_cmip6 forwards CMIP6 OPeNDAP transport options", {
+test_that("shift_run__extract_cmip6 uses max File page limit and forwards OPeNDAP transport options", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
     captured <- NULL
@@ -1881,38 +1822,11 @@ test_that("shift_run__extract_cmip6 forwards CMIP6 OPeNDAP transport options", {
     )
     remote_doc$experiment_id <- "ssp585"
     remote_doc$activity_id <- "ScenarioMIP"
-    cmip6_opendap_test__mock_catalog(remote_doc)
+    cat_counter <- cmip6_opendap_test__mock_catalog(remote_doc)
 
     local_mocked_bindings(
-        opendap__fetch = function(
-            files,
-            requests,
-            dest,
-            workers = 4L,
-            resume = TRUE,
-            timeout = 180,
-            retries = 2L,
-            discover = TRUE,
-            network_id = "default",
-            node_workers = 2L,
-            progress = NULL,
-            max_values = DATASET_REQUEST_MAX_VALUES,
-            replica_cooldown = 0,
-            session = NULL,
-            verified_replicas = NULL,
-            acquisition = c("opendap", "auto", "http"),
-            keep_downloads = FALSE
-        ) {
-            captured <<- list(
-                workers = workers,
-                node_workers = node_workers,
-                replica_cooldown = replica_cooldown,
-                timeout = timeout,
-                max_values = max_values,
-                retries = retries,
-                discover = discover,
-                acquisition = match.arg(acquisition)
-            )
+        opendap__fetch = function(files, requests, dest, ...) {
+            captured <<- list(...)
             list(
                 dest = dest,
                 jobs = data.frame(source_key = character()),
@@ -1923,68 +1837,33 @@ test_that("shift_run__extract_cmip6 forwards CMIP6 OPeNDAP transport options", {
         }
     )
 
-    climate <- shift_cmip6(
-        model = "EC-Earth3",
-        scenarios = "ssp585",
-        member = "r1i1p1f1",
-        grid = "gr",
-        frequency = "mon",
-        index_nodes = "ORNL"
+    withr::local_options(
+        epwshiftr.cmip6.workers = 6L,
+        epwshiftr.cmip6.node_workers = 5L,
+        epwshiftr.cmip6.replica_cooldown = 120,
+        epwshiftr.cmip6.timeout = 90
     )
-    site <- shift_site("OptCity", lon = 113.2644, lat = 23.1291)
-
-    # Default remote transport settings
-    withr::with_options(
-        list(
-            epwshiftr.workers = 4L,
-            epwshiftr.workers.cmip6 = NULL,
-            epwshiftr.opendap.node_workers = NULL,
-            epwshiftr.opendap.replica_cooldown = NULL,
-            epwshiftr.opendap.timeout = NULL,
-            epwshiftr.opendap.max_values = NULL
+    shift_run__extract_cmip6(
+        x = shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "mon",
+            index_nodes = "ORNL"
         ),
-        {
-            shift_run__extract_cmip6(
-                x = climate,
-                sites = site,
-                years = 2060L,
-                variables = "tas",
-                acquisition = "auto",
-                store = file.path(tmp, "store-defaults")
-            )
-        }
+        sites = shift_site("OptCity", lon = 113.2644, lat = 23.1291),
+        years = 2060L,
+        variables = "tas",
+        acquisition = "auto",
+        store = file.path(tmp, "store-opts")
     )
-    expect_identical(captured$workers, 4L)
-    expect_identical(captured$node_workers, 4L)
-    expect_equal(captured$replica_cooldown, 60)
-    expect_equal(captured$timeout, 180)
-    expect_identical(captured$max_values, DATASET_REQUEST_MAX_VALUES)
 
-    # Explicit option overrides
-    withr::with_options(
-        list(
-            epwshiftr.workers.cmip6 = 6L,
-            epwshiftr.opendap.node_workers = 5L,
-            epwshiftr.opendap.replica_cooldown = 120,
-            epwshiftr.opendap.timeout = 90,
-            epwshiftr.opendap.max_values = 50000L
-        ),
-        {
-            shift_run__extract_cmip6(
-                x = climate,
-                sites = site,
-                years = 2060L,
-                variables = "tas",
-                acquisition = "auto",
-                store = file.path(tmp, "store-overrides")
-            )
-        }
-    )
+    expect_identical(cat_counter$file_limits, as.integer(this$data_max_limit))
     expect_identical(captured$workers, 6L)
     expect_identical(captured$node_workers, 5L)
     expect_equal(captured$replica_cooldown, 120)
     expect_equal(captured$timeout, 90)
-    expect_identical(captured$max_values, 50000L)
 })
 
 # vim: fdm=marker :

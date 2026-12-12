@@ -1375,7 +1375,7 @@ reanalysis__cache_path <- function(
     requested_years
 ) {
     file.path(
-        cache__option("dir_cache", cache__default_dir()),
+        cache__option("dir.cache", cache__default_dir()),
         "reanalysis",
         spec@dataset,
         spec@product,

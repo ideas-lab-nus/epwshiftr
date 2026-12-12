@@ -467,7 +467,7 @@ test_that("static ERA5 geopotential fallback computes z / 9.80665, caches once, 
 
 test_that("shift_extract(shift_era5()) produces ShiftClimate and Stage 3 reanalysis__materialize reuses store with zero network calls", {
     store_dir <- withr::local_tempdir()
-    withr::local_options(list(epwshiftr.dir_store = store_dir))
+    withr::local_options(list(epwshiftr.dir.store = store_dir))
     mock <- reanalysis_store_test__mock_cds()
 
     site <- shift_site(epw = get_cache_epw(), id = "SIN")
@@ -727,7 +727,7 @@ test_that("Phase 1 end-to-end chain: shift_sites -> shift_extract(store) -> shif
     expect_identical(length(sites), 2L)
 
     # 1) Stage 1 extraction directly into an explicit shared_store without
-    #    setting global epwshiftr.dir_store options.
+    #    setting global epwshiftr.dir.store options.
     climate <- shift_extract(
         shift_era5(2019:2020),
         sites = sites,
@@ -1236,7 +1236,7 @@ test_that("Stage 1 -> Stage 3 shift_epw_future(calibration = shift_era5(), store
     cache_dir <- file.path(tmp, "cache")
     dir.create(nc_dir, recursive = TRUE, showWarnings = FALSE)
     dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
-    withr::local_options(epwshiftr.dir_cache = cache_dir)
+    withr::local_options(epwshiftr.dir.cache = cache_dir)
 
     mock_cds <- reanalysis_store_test__mock_cds()
 

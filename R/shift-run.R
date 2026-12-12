@@ -2749,6 +2749,9 @@ shift_run__cmip6_collect_files <- function(
                         )
                     }
                 }
+                # Pass limit = FALSE so EsgQuery$collect() uses the maximum
+                # Solr page size (this$data_max_limit) rather than the default
+                # 10-record page limit, which stalls high-file-count models.
                 res <- tryCatch(
                     q$collect(
                         type = "File",
@@ -3153,7 +3156,6 @@ shift_run__extract_cmip6 <- function(
         retries = retries_val,
         discover = has_remote && is.null(shift_run__scope_get("cmip6_pin")),
         node_workers = transport$node_workers,
-        max_values = transport$max_values,
         replica_cooldown = transport$replica_cooldown,
         acquisition = acquisition
     )
