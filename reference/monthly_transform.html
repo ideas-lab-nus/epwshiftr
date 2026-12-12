@@ -140,7 +140,10 @@ or <code>"custom"</code>). For <code>daily_transform("epwshiftr")</code>, <code>
 <code>illuminance_model = c("perez_1990", "preserve")</code>), wind speed (<code>sfcWind</code>),
 sky cover (<code>clt</code>), and liquid precipitation (<code>precipitation = c("required", "off")</code>) with full ASHRAE thermodynamic and radiative closure; set
 <code>variables = "temperature"</code> to morph only dry-bulb temperature while
-preserving all other baseline EPW fields. Daily bias-adjustment methods
+preserving all other baseline EPW fields. For <code>daily_transform("sobie_curry")</code>,
+published daily <code>(huss, ps)</code> inputs are preferred when available, and
+native daily <code>hurs</code> paired with <code>ps</code> or <code>psl</code> is also accepted (without
+pairing <code>huss</code> with sea-level pressure <code>psl</code>). Daily bias-adjustment methods
 (<code>"linear_scaling"</code>,
 <code>"delta_change"</code>, <code>"qm"</code>, <code>"qdm"</code>, <code>"sdm"</code>, <code>"cdf_t"</code>, <code>"edcdfm"</code>,
 <code>"isimip3basd"</code>) accept <code>output = c("representative_year", "multi_year")</code>
