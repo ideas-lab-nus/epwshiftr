@@ -1325,4 +1325,48 @@ test_that("epw_aggregate reports unknown weight index names cleanly without cli 
     )
 })
 
+test_that("epw_agg__close_physical records sky-cover, dew-point, wind-direction, and night-radiation clamps in receipt corrections", {
+    tmp <- withr::local_tempdir()
+    cal <- epw_agg__canonical_calendar()
+    f <- epw_agg_test__write_year_epw(
+        file.path(tmp, "yr_2020.epw"),
+        year = 2020L
+    )
+    rec <- epw_agg__read_annual_epw(f, 2020L, cal)
+    assembled <- data.table::copy(rec$raw)
+    calc <- data.table::copy(rec$calc)
+
+    # Inject out-of-range sky cover, opaque > total sky cover, out-of-range
+    # dew point, out-of-range wind direction, and positive nighttime DNI.
+    data.table::set(calc, i = 1L, j = "total_sky_cover", value = 12)
+    data.table::set(calc, i = 2L, j = "total_sky_cover", value = 10)
+    data.table::set(calc, i = 2L, j = "opaque_sky_cover", value = 11)
+    data.table::set(calc, i = 3L, j = "total_sky_cover", value = 5)
+    data.table::set(calc, i = 3L, j = "opaque_sky_cover", value = 8)
+    data.table::set(calc, i = 4L, j = "dew_point_temperature", value = -100)
+    data.table::set(calc, i = 5L, j = "wind_direction", value = 400)
+    data.table::set(calc, i = 6L, j = "global_horizontal_radiation", value = 0)
+    data.table::set(calc, i = 6L, j = "direct_normal_radiation", value = 50)
+    data.table::set(
+        calc,
+        i = 6L,
+        j = "diffuse_horizontal_radiation",
+        value = 20
+    )
+
+    res <- epw_agg__close_physical(assembled, calc)
+    expect_equal(res$weather$total_sky_cover[[1L]], 10)
+    expect_equal(res$weather$opaque_sky_cover[[2L]], 10)
+    expect_equal(res$weather$opaque_sky_cover[[3L]], 5)
+    expect_equal(res$weather$direct_normal_radiation[[6L]], 0)
+    expect_equal(res$weather$diffuse_horizontal_radiation[[6L]], 0)
+
+    expect_identical(res$corrections$total_sky_cover_clipped, 1L)
+    expect_identical(res$corrections$opaque_sky_cover_clipped, 1L)
+    expect_identical(res$corrections$opaque_above_total_sky_cover_clipped, 1L)
+    expect_identical(res$corrections$dew_point_clipped, 1L)
+    expect_identical(res$corrections$wind_direction_clipped, 1L)
+    expect_identical(res$corrections$radiation_night_zeroed, 1L)
+})
+
 # vim: fdm=marker :

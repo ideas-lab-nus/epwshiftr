@@ -653,7 +653,13 @@ shift_resolve__choose_cmip6_candidates <- function(
             available <- available[required_native_grid %in% TRUE]
         }
         if ("case_count" %in% names(available) && nrow(available)) {
-            available <- available[case_count == max(case_count)]
+            valid_counts <- collapse::na_rm(available$case_count)
+            if (length(valid_counts)) {
+                max_cases <- max(valid_counts)
+                available <- available[
+                    !is.na(case_count) & case_count == max_cases
+                ]
+            }
         }
         if (nrow(available) != 1L) {
             labels <- sprintf(
@@ -693,49 +699,17 @@ shift_resolve__cmip6_partial_candidates <- function(
     requirements = NULL,
     grid = NULL
 ) {
-    parts <- lapply(experiments, function(experiment) {
-        rows <- shift_resolve__cmip6_candidates(
-            catalog,
-            models = models,
-            experiments = experiment,
-            variables = variables,
-            years = years,
-            frequency = frequency,
-            table = table,
-            requirements = requirements,
-            grid = grid
-        )
-        data.table::set(
-            rows,
-            j = "requested_experiment",
-            value = rep(experiment, nrow(rows))
-        )
-        rows
-    })
-    rows <- data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
-    if (!nrow(rows)) {
-        return(rows)
-    }
-    rows[,
-        .(
-            complete = any(complete %in% TRUE),
-            case_count = sum(complete %in% TRUE),
-            missing = paste(stats::na.omit(missing), collapse = "; ")
-        ),
-        by = .(
-            source_id,
-            variant_label,
-            grid_label,
-            frequency,
-            table_id,
-            required_partition_key,
-            requirement_key,
-            partition_key,
-            partitions_json,
-            required_native_grid,
-            all_native_grid
-        )
-    ]
+    eligibility__partial_file_candidates(
+        catalog = catalog,
+        models = models,
+        experiments = experiments,
+        variables = variables,
+        years = years,
+        frequency = frequency,
+        table = table,
+        requirements = requirements,
+        grid = grid
+    )
 }
 # }}}
 
@@ -1020,7 +994,8 @@ shift_resolve__cmip6_paired_alternatives <- function(
     frequency,
     table,
     requirements,
-    grid
+    grid,
+    allow_partial = "case_count" %in% names(future)
 ) {
     eligibility__pair_candidates(
         future = future,
@@ -1036,7 +1011,8 @@ shift_resolve__cmip6_paired_alternatives <- function(
         frequency = frequency,
         table = table,
         requirements = requirements,
-        grid = grid
+        grid = grid,
+        allow_partial = allow_partial
     )
 }
 # }}}
@@ -1283,7 +1259,8 @@ shift_resolve__resolve_cmip6_selection <- function(
             frequency,
             table,
             requirements,
-            grid
+            grid,
+            allow_partial = isTRUE(meta$control@allow_partial)
         )
         future <- paired$future
         historical_candidates <- paired$reference

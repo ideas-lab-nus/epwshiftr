@@ -203,14 +203,22 @@ Instantaneous variables remain at that endpoint. Accumulated radiation and
 precipitation cover its preceding hour. Supply boundary hours around the local
 year; the converter checks the full year before applying the leap-day policy.
 No daylight saving time is inferred; fractional fixed standard UTC offsets use
-explicit interval-overlap and endpoint interpolation recorded in
-`time-alignment.csv`.
+explicit interval-overlap and endpoint interpolation (with endpoint times and
+linear overlap weights recorded in `time-alignment.csv`, and shortwave fluxes
+split across sub-intervals by extraterrestrial solar projection to avoid
+dark-hour leakage).
 
 FDIR is direct horizontal radiation. Diffuse horizontal radiation is
 `rsds - fdir`. DNI uses the shared hourly solar projection, including partially
-sunlit hours. The converter rejects negative energy, direct energy greater than
-total energy, missing records and impossible DNI. Source corrections, when
-justified, belong in an explicitly documented preprocessing step.
+sunlit hours. Tightly bounded ERA5 float32/packing quantization artefacts
+(`tdps - tas <= 0.01 K`, negative radiation or `fdir - rsds <= 1e-3 W/m²`,
+`clt`/`pr <= 1e-6`), bounded convex saturation overshoots from fractional-offset
+interpolation (`<= 0.25 K`), and tiny twilight-boundary refraction slivers
+(`<= 0.1 W/m²` adjacent to daylight) are clamped audibly and logged under
+`quantization_adjustments` in `receipt.json`. Any violation exceeding these
+tolerances, missing records, deep-night direct radiation, or impossible DNI
+still aborts strictly. Source corrections, when justified, belong in an
+explicitly documented preprocessing step.
 
 Relative humidity uses the IFS liquid-water saturation relation and preserves
 the source dew point. EnergyPlus's below-freezing saturation relation can produce

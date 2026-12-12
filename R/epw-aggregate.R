@@ -1867,9 +1867,11 @@ epw_agg__close_physical <- function(
     dni[is.finite(dni) & dni < 0] <- 0
     dhi[is.finite(dhi) & dhi < 0] <- 0
     night_zero_ghi <- is.finite(ghi) & ghi <= 0
+    radiation_night_zeroed <- 0L
     if (any(night_zero_ghi)) {
         dni_night <- night_zero_ghi & is.finite(dni) & dni > 0
         dhi_night <- night_zero_ghi & is.finite(dhi) & dhi > 0
+        radiation_night_zeroed <- as.integer(sum(dni_night | dhi_night))
         if (any(dni_night)) {
             dni[dni_night] <- 0
         }
@@ -1891,6 +1893,7 @@ epw_agg__close_physical <- function(
     opq_sky_val <- opq_sky_bound$value
     both_sky <- is.finite(tot_sky_val) & is.finite(opq_sky_val)
     opq_over <- both_sky & opq_sky_val > tot_sky_val
+    opq_over_clipped <- as.integer(sum(opq_over))
     if (any(opq_over)) {
         opq_sky_val[opq_over] <- tot_sky_val[opq_over]
     }
@@ -1948,13 +1951,19 @@ epw_agg__close_physical <- function(
         corrections = list(
             boundaries_smoothed = as.integer(boundaries_smoothed),
             hours_smoothed = as.integer(sum(smoothed_hours)),
+            dew_point_clipped = tdp_bound$clipped,
             dew_point_above_dry_bulb_clipped = tdp_clipped,
             relative_humidity_clipped = rh_clipped,
             temperature_clipped = tdb_bound$clipped,
             pressure_clipped = pres_bound$clipped,
             wind_speed_clipped = wind_bound$clipped,
+            wind_direction_clipped = wdir_bound$clipped,
             radiation_negative_clipped = ghi_neg + dni_neg + dhi_neg,
-            radiation_dhi_above_ghi_clipped = dhi_clipped
+            radiation_night_zeroed = radiation_night_zeroed,
+            radiation_dhi_above_ghi_clipped = dhi_clipped,
+            total_sky_cover_clipped = tot_sky_bound$clipped,
+            opaque_sky_cover_clipped = opq_sky_bound$clipped,
+            opaque_above_total_sky_cover_clipped = opq_over_clipped
         )
     )
 }
