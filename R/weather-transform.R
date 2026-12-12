@@ -1155,7 +1155,10 @@ transform__validate_execution_inputs <- function(
 #'   sky cover (`clt`), and liquid precipitation (`precipitation = c("required",
 #'   "off")`) with full ASHRAE thermodynamic and radiative closure; set
 #'   `variables = "temperature"` to morph only dry-bulb temperature while
-#'   preserving all other baseline EPW fields. Daily bias-adjustment methods
+#'   preserving all other baseline EPW fields. For `daily_transform("sobie_curry")`,
+#'   published daily `(huss, ps)` inputs are preferred when available, and
+#'   native daily `hurs` paired with `ps` or `psl` is also accepted (without
+#'   pairing `huss` with sea-level pressure `psl`). Daily bias-adjustment methods
 #'   (`"linear_scaling"`,
 #'   `"delta_change"`, `"qm"`, `"qdm"`, `"sdm"`, `"cdf_t"`, `"edcdfm"`,
 #'   `"isimip3basd"`) accept `output = c("representative_year", "multi_year")`

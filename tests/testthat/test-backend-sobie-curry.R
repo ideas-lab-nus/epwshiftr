@@ -5,13 +5,15 @@ sobie_test__context <- function(
     dtr_shift = 0,
     relative_humidity_ratio = 1,
     pressure_shift = 0,
+    psl_offset = 1325,
     historical_days = 365L,
     future_days = 365L,
+    variables = c("tas", "tasmin", "tasmax", "huss", "ps"),
+    historical_variables = variables,
     omit_future = character(),
     policy = "paper_faithful",
     recipe_name = "sobie_curry_daily"
 ) {
-    variables <- c("tas", "tasmin", "tasmax", "huss", "ps")
     morph_test__context(
         climate = morph_test__daily_climate(
             2061:2063,
@@ -27,6 +29,7 @@ sobie_test__context <- function(
             dtr_shift = dtr_shift,
             relative_humidity_ratio = relative_humidity_ratio,
             pressure_shift = pressure_shift,
+            psl_offset = psl_offset,
             omit = omit_future,
             source_id = "TestModel",
             institution_id = "PCIC-test",
@@ -37,12 +40,13 @@ sobie_test__context <- function(
             2001:2003,
             period = "reference",
             experiment = "historical",
-            variables = variables,
+            variables = historical_variables,
             calendar_days = historical_days,
             base_temp = 12,
             seasonal_amp = 9,
             replicate_step = 0.4,
             dtr_base = 8,
+            psl_offset = psl_offset,
             source_id = "TestModel",
             institution_id = "PCIC-test",
             lon = -123,
@@ -286,6 +290,285 @@ test_that("Sobie-Curry rejects incomplete daily thermodynamic inputs", {
     expect_error(
         morpher__run_context(context),
         "lacks variable alternative.*huss"
+    )
+})
+
+test_that("Sobie-Curry exposes ordered (huss,ps), (hurs,ps), and (hurs,psl) contracts", {
+    transform <- daily_transform("sobie_curry")
+    vsets <- transform@required_inputs$model_future@variable_sets
+    expect_identical(
+        vsets,
+        list(
+            c("tas", "tasmin", "tasmax", "huss", "ps"),
+            c("tas", "tasmin", "tasmax", "hurs", "ps"),
+            c("tas", "tasmin", "tasmax", "hurs", "psl")
+        )
+    )
+
+    reqs <- morpher__variable_requirements(epw_morph_recipe(
+        "sobie_curry_daily"
+    ))
+    expect_true(
+        length(morpher__requirement_match(
+            c("tas", "tasmin", "tasmax", "huss", "ps"),
+            reqs[["huss"]]
+        )) >
+            0L
+    )
+    expect_true(
+        length(morpher__requirement_match(
+            c("tas", "tasmin", "tasmax", "hurs", "psl"),
+            reqs[["huss"]]
+        )) >
+            0L
+    )
+    expect_true(
+        length(morpher__requirement_match(
+            c("tas", "tasmin", "tasmax", "hurs", "psl"),
+            reqs[["ps"]]
+        )) >
+            0L
+    )
+    # Pairing huss with psl (without ps or hurs) must fail requirement matching.
+    expect_identical(
+        morpher__requirement_match(
+            c("tas", "tasmin", "tasmax", "huss", "psl"),
+            reqs[["huss"]]
+        ),
+        character()
+    )
+})
+
+test_that("Sobie-Curry native (hurs, ps) matches (huss, ps) across both policies", {
+    for (pol in c("paper_faithful", "harmonized")) {
+        ref <- morpher__run_context(sobie_test__context(
+            temperature_shift = 2,
+            dtr_shift = 1.5,
+            relative_humidity_ratio = 0.9,
+            pressure_shift = 125,
+            variables = c("tas", "tasmin", "tasmax", "huss", "ps"),
+            policy = pol
+        ))
+        alt <- morpher__run_context(sobie_test__context(
+            temperature_shift = 2,
+            dtr_shift = 1.5,
+            relative_humidity_ratio = 0.9,
+            pressure_shift = 125,
+            variables = c("tas", "tasmin", "tasmax", "hurs", "ps"),
+            policy = pol
+        ))
+
+        expect_equal(
+            alt$data$dry_bulb_temperature,
+            ref$data$dry_bulb_temperature,
+            tolerance = 1e-10
+        )
+        expect_equal(
+            alt$data$dew_point_temperature,
+            ref$data$dew_point_temperature,
+            tolerance = 1e-9
+        )
+        expect_equal(
+            alt$data$relative_humidity,
+            ref$data$relative_humidity,
+            tolerance = 1e-9
+        )
+        expect_equal(
+            alt$data$atmospheric_pressure,
+            ref$data$atmospheric_pressure,
+            tolerance = 1e-10
+        )
+        expect_identical(alt$parts$settings$humidity_source, "hurs")
+        expect_identical(alt$parts$settings$pressure_source, "ps")
+        expect_identical(
+            alt$parts$settings$specific_humidity_source,
+            "derived_from_hurs_ps"
+        )
+    }
+})
+
+test_that("Sobie-Curry (hurs, psl) matches paper-faithful outputs without elevation pressure bias", {
+    # Large psl_offset simulates a high-altitude station (~15 kPa below sea level).
+    paper_ps <- morpher__run_context(sobie_test__context(
+        temperature_shift = 2,
+        dtr_shift = 1.5,
+        relative_humidity_ratio = 0.9,
+        pressure_shift = 125,
+        psl_offset = 15000,
+        variables = c("tas", "tasmin", "tasmax", "huss", "ps"),
+        policy = "paper_faithful"
+    ))
+    paper_psl <- morpher__run_context(sobie_test__context(
+        temperature_shift = 2,
+        dtr_shift = 1.5,
+        relative_humidity_ratio = 0.9,
+        pressure_shift = 125,
+        psl_offset = 15000,
+        variables = c("tas", "tasmin", "tasmax", "hurs", "psl"),
+        policy = "paper_faithful"
+    ))
+
+    expect_equal(
+        paper_psl$data$dry_bulb_temperature,
+        paper_ps$data$dry_bulb_temperature,
+        tolerance = 1e-10
+    )
+    expect_equal(
+        paper_psl$data$dew_point_temperature,
+        paper_ps$data$dew_point_temperature,
+        tolerance = 1e-9
+    )
+    expect_equal(
+        paper_psl$data$relative_humidity,
+        paper_ps$data$relative_humidity,
+        tolerance = 1e-9
+    )
+    expect_equal(
+        paper_psl$data$atmospheric_pressure,
+        paper_ps$data$atmospheric_pressure,
+        tolerance = 1e-10
+    )
+    expect_identical(paper_psl$parts$settings$humidity_source, "hurs")
+    expect_identical(paper_psl$parts$settings$pressure_source, "psl")
+    expect_identical(
+        paper_psl$parts$settings$specific_humidity_source,
+        "derived_from_hurs_station_pressure"
+    )
+
+    # Zero climate change under (hurs, psl) remains an exact hourly identity.
+    for (pol in c("paper_faithful", "harmonized")) {
+        ctx_id <- sobie_test__context(
+            variables = c("tas", "tasmin", "tasmax", "hurs", "psl"),
+            psl_offset = 15000,
+            policy = pol
+        )
+        base_w <- morph_test__baseline_weather(ctx_id)
+        res_id <- morpher__run_context(ctx_id)
+        expect_equal(
+            res_id$data$dry_bulb_temperature,
+            base_w$dry_bulb_temperature,
+            tolerance = 1e-10
+        )
+        expect_equal(
+            res_id$data$relative_humidity,
+            base_w$relative_humidity,
+            tolerance = 1e-8
+        )
+        expect_equal(
+            res_id$data$atmospheric_pressure,
+            base_w$atmospheric_pressure,
+            tolerance = 1e-10
+        )
+        expect_identical(nrow(res_id$diagnostics), 0L)
+    }
+})
+
+test_that("Sobie-Curry harmonized (hurs, psl) closes HUSS at station elevation and uses native huss when supplied", {
+    ctx_psl <- sobie_test__context(
+        temperature_shift = 2,
+        dtr_shift = 1.5,
+        relative_humidity_ratio = 0.9,
+        pressure_shift = 125,
+        psl_offset = 15000,
+        variables = c("tas", "tasmin", "tasmax", "hurs", "psl"),
+        policy = "harmonized"
+    )
+    res_psl <- morpher__run_context(ctx_psl)
+    expect_true(all(
+        res_psl$data$relative_humidity >= 0 &
+            res_psl$data$relative_humidity <= 100
+    ))
+    expect_true(all(
+        res_psl$data$dew_point_temperature <= res_psl$data$dry_bulb_temperature
+    ))
+    expect_identical(
+        res_psl$parts$settings$specific_humidity_source,
+        "derived_from_hurs_station_pressure"
+    )
+
+    # When daily huss is also present alongside (hurs, psl), harmonized uses it directly.
+    ctx_with_huss <- sobie_test__context(
+        temperature_shift = 2,
+        dtr_shift = 1.5,
+        relative_humidity_ratio = 0.9,
+        pressure_shift = 125,
+        psl_offset = 15000,
+        variables = c("tas", "tasmin", "tasmax", "hurs", "psl", "huss"),
+        policy = "harmonized"
+    )
+    res_with_huss <- morpher__run_context(ctx_with_huss)
+    expect_identical(res_with_huss$parts$settings$humidity_source, "hurs")
+    expect_identical(res_with_huss$parts$settings$pressure_source, "psl")
+    expect_identical(
+        res_with_huss$parts$settings$specific_humidity_source,
+        "huss"
+    )
+
+    # When both (huss, ps) and (hurs, psl) exist, published (huss, ps) takes priority.
+    ctx_all <- sobie_test__context(
+        temperature_shift = 2,
+        variables = c("tas", "tasmin", "tasmax", "huss", "hurs", "ps", "psl"),
+        policy = "paper_faithful"
+    )
+    res_all <- morpher__run_context(ctx_all)
+    expect_identical(res_all$parts$settings$humidity_source, "huss")
+    expect_identical(res_all$parts$settings$pressure_source, "ps")
+    expect_identical(res_all$parts$settings$specific_humidity_source, "huss")
+})
+
+test_that("Sobie-Curry rejects physically invalid (huss, psl) and mismatched future/historical pairs", {
+    # (huss, psl) without hurs or ps is rejected at input validation and resolver.
+    ctx_bad <- sobie_test__context(
+        variables = c("tas", "tasmin", "tasmax", "huss", "psl")
+    )
+    expect_error(
+        morpher__run_context(ctx_bad),
+        "lacks variable alternative"
+    )
+    expect_error(
+        sobie__resolve_inputs(
+            weather__get_input(ctx_bad$inputs, "model_future")@source,
+            weather__get_input(ctx_bad$inputs, "model_historical")@source
+        ),
+        "cannot pair daily.*huss.*psl"
+    )
+
+    # Future (hurs, psl) vs historical (huss, ps) shares no valid pair and must fail.
+    ctx_asym <- sobie_test__context(
+        variables = c("tas", "tasmin", "tasmax", "hurs", "psl"),
+        historical_variables = c("tas", "tasmin", "tasmax", "huss", "ps")
+    )
+    expect_error(
+        morpher__run_context(ctx_asym),
+        "requires aligned daily tas, tasmin, tasmax paired with"
+    )
+
+    # Negative hurs and non-positive psl are rejected.
+    ctx_neg <- sobie_test__context(
+        variables = c("tas", "tasmin", "tasmax", "hurs", "psl")
+    )
+    fut_dt <- data.table::copy(
+        weather__get_input(ctx_neg$inputs, "model_future")@source
+    )
+    fut_dt[variable_id == "hurs", value := -1]
+    expect_error(
+        sobie__climate(
+            fut_dt,
+            "future climate",
+            input_spec = list(
+                humidity_source = "hurs",
+                pressure_source = "psl",
+                required_variables = c(
+                    "tas",
+                    "tasmin",
+                    "tasmax",
+                    "hurs",
+                    "psl"
+                ),
+                optional_huss = FALSE
+            )
+        ),
+        "negative or non-finite daily.*hurs"
     )
 })
 

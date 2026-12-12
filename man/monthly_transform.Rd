@@ -29,7 +29,10 @@ or \code{"custom"}). For \code{daily_transform("epwshiftr")}, \code{variables = 
 \code{illuminance_model = c("perez_1990", "preserve")}), wind speed (\code{sfcWind}),
 sky cover (\code{clt}), and liquid precipitation (\code{precipitation = c("required", "off")}) with full ASHRAE thermodynamic and radiative closure; set
 \code{variables = "temperature"} to morph only dry-bulb temperature while
-preserving all other baseline EPW fields. Daily bias-adjustment methods
+preserving all other baseline EPW fields. For \code{daily_transform("sobie_curry")},
+published daily \verb{(huss, ps)} inputs are preferred when available, and
+native daily \code{hurs} paired with \code{ps} or \code{psl} is also accepted (without
+pairing \code{huss} with sea-level pressure \code{psl}). Daily bias-adjustment methods
 (\code{"linear_scaling"},
 \code{"delta_change"}, \code{"qm"}, \code{"qdm"}, \code{"sdm"}, \code{"cdf_t"}, \code{"edcdfm"},
 \code{"isimip3basd"}) accept \code{output = c("representative_year", "multi_year")}

@@ -52,22 +52,120 @@ sobie__backend_options <- function(options = NULL) {
 }
 # }}}
 
+# Resolve one consistent humidity and pressure variable pair shared by both
+# future and historical daily climate data. Prefers the published (huss, ps)
+# path when available, then falls back to native daily `hurs` paired with `ps`
+# or `psl`. Rejects pairing `huss` with `psl` because sea-level pressure is
+# physically invalid when deriving surface relative humidity from HUSS.
+# sobie__resolve_inputs {{{
+sobie__resolve_inputs <- function(future_data, historical_data) {
+    extract_vars <- function(x, label) {
+        if (!is.data.frame(x) || !"variable_id" %in% names(x)) {
+            cli::cli_abort(
+                "{.arg {label}} must be a climate table with a {.field variable_id} column."
+            )
+        }
+        collapse::funique(as.character(x[["variable_id"]]))
+    }
+    fut_vars <- extract_vars(future_data, "future climate")
+    hist_vars <- extract_vars(historical_data, "historical climate")
+    both_vars <- intersect(fut_vars, hist_vars)
+    core <- c("tas", "tasmin", "tasmax")
+    missing_core <- setdiff(core, both_vars)
+    if (length(missing_core)) {
+        cli::cli_abort(
+            "Sobie-Curry requires aligned daily {.val {core}} in both future and historical climate data (missing: {.val {missing_core}})."
+        )
+    }
+
+    if (all(c("huss", "ps") %in% both_vars)) {
+        return(list(
+            humidity_source = "huss",
+            pressure_source = "ps",
+            required_variables = c(core, "huss", "ps"),
+            optional_huss = FALSE
+        ))
+    }
+    if (all(c("hurs", "ps") %in% both_vars)) {
+        return(list(
+            humidity_source = "hurs",
+            pressure_source = "ps",
+            required_variables = c(core, "hurs", "ps"),
+            optional_huss = "huss" %in% both_vars
+        ))
+    }
+    if (all(c("hurs", "psl") %in% both_vars)) {
+        return(list(
+            humidity_source = "hurs",
+            pressure_source = "psl",
+            required_variables = c(core, "hurs", "psl"),
+            optional_huss = "huss" %in% both_vars
+        ))
+    }
+    if (all(c("huss", "psl") %in% both_vars)) {
+        cli::cli_abort(c(
+            "Sobie-Curry cannot pair daily {.val huss} with sea-level pressure {.val psl}.",
+            "i" = "Deriving surface relative humidity from {.val huss} requires surface pressure {.val ps}; otherwise provide native daily {.val hurs} with {.val psl} or {.val ps}."
+        ))
+    }
+    cli::cli_abort(
+        paste(
+            "Sobie-Curry requires aligned daily tas, tasmin, tasmax paired with",
+            "(huss, ps), (hurs, ps), or (hurs, psl) in both future and historical climate data."
+        )
+    )
+}
+# }}}
+
 # Normalize daily CMIP rows and derive daily relative humidity and dew point
-# from aligned tas, huss, and surface pressure before factor estimation.
+# from either (tas, huss, ps) or native (tas, hurs) plus surface/sea-level
+# pressure before factor estimation.
 # sobie__climate {{{
-sobie__climate <- function(data, name) {
-    variables <- c("tas", "tasmin", "tasmax", "huss", "ps")
+sobie__climate <- function(
+    data,
+    name,
+    input_spec = NULL
+) {
+    if (is.null(input_spec)) {
+        input_spec <- list(
+            humidity_source = "huss",
+            pressure_source = "ps",
+            required_variables = c("tas", "tasmin", "tasmax", "huss", "ps"),
+            optional_huss = FALSE
+        )
+    }
+    variables <- input_spec$required_variables
+    humidity_source <- input_spec$humidity_source
+    pressure_source <- input_spec$pressure_source
+    all_target_units <- c(
+        tas = "K",
+        tasmin = "K",
+        tasmax = "K",
+        huss = "1",
+        hurs = "%",
+        ps = "Pa",
+        psl = "Pa"
+    )
+    normalize_vars <- if (isTRUE(input_spec$optional_huss)) {
+        unique(c(variables, "huss"))
+    } else {
+        variables
+    }
+    target_units <- all_target_units[normalize_vars]
+
+    # Restrict rows to the resolved variable set so unused alternative variables
+    # cannot trigger irrelevant unit checks or pivot overhead.
+    raw_dt <- data.table::as.data.table(data)
+    keep_rows <- raw_dt[["variable_id"]] %iin% normalize_vars
+    if (length(keep_rows) < nrow(raw_dt)) {
+        raw_dt <- collapse::ss(raw_dt, keep_rows, check = FALSE)
+    }
+
     normalized <- weather__normalize_climate_units(
-        data,
+        raw_dt,
         name = name,
         expected_frequency = "day",
-        target_units = c(
-            tas = "K",
-            tasmin = "K",
-            tasmax = "K",
-            huss = "1",
-            ps = "Pa"
-        ),
+        target_units = target_units,
         required_cols = c(
             "variable_id",
             "time",
@@ -135,7 +233,7 @@ sobie__climate <- function(data, name) {
     ))
     if (incomplete) {
         cli::cli_abort(
-            "{.arg {name}} requires aligned daily tas, tasmin, tasmax, huss, and ps values."
+            "{.arg {name}} requires aligned daily {.val {variables}} values."
         )
     }
     if (any(wide[["tasmax"]] < wide[["tasmin"]])) {
@@ -144,11 +242,13 @@ sobie__climate <- function(data, name) {
         )
     }
 
-    relative_humidity <- epwphys__hurs_from_huss_si(
-        wide[["huss"]],
-        wide[["tas"]],
-        wide[["ps"]]
-    )
+    pressure_vals <- as.numeric(wide[[pressure_source]])
+    if (any(!is.finite(pressure_vals) | pressure_vals <= 0)) {
+        cli::cli_abort(
+            "{.arg {name}} contains non-positive or non-finite {.val {pressure_source}} values."
+        )
+    }
+
     to_celsius <- function(x) {
         converted <- physical_units__convert_checked(
             x,
@@ -165,6 +265,42 @@ sobie__climate <- function(data, name) {
     dry_minimum <- to_celsius(wide[["tasmin"]])
     dry_maximum <- to_celsius(wide[["tasmax"]])
     dry_temperature <- to_celsius(wide[["tas"]])
+
+    if (identical(humidity_source, "huss")) {
+        relative_humidity <- epwphys__hurs_from_huss_si(
+            wide[["huss"]],
+            wide[["tas"]],
+            pressure_vals
+        )
+        direct_huss <- as.numeric(wide[["huss"]])
+        has_direct_huss <- TRUE
+    } else {
+        relative_humidity <- as.numeric(wide[["hurs"]])
+        if (any(!is.finite(relative_humidity) | relative_humidity < 0)) {
+            cli::cli_abort(
+                "{.arg {name}} contains negative or non-finite daily {.val hurs} values."
+            )
+        }
+        has_direct_huss <- isTRUE(input_spec$optional_huss) &&
+            "huss" %in% names(wide) &&
+            all(
+                is.finite(wide[["huss"]]) &
+                    wide[["huss"]] >= 0 &
+                    wide[["huss"]] < 1
+            )
+        direct_huss <- if (has_direct_huss) {
+            as.numeric(wide[["huss"]])
+        } else if (identical(pressure_source, "ps")) {
+            epwphys__huss_from_rh_si(
+                dry_temperature,
+                relative_humidity,
+                pressure_vals
+            )
+        } else {
+            rep.int(NA_real_, nrow(wide))
+        }
+    }
+
     dew_point <- epwphys__dew_point_from_rh(
         dry_temperature,
         relative_humidity / 100
@@ -180,18 +316,21 @@ sobie__climate <- function(data, name) {
     } else {
         as.integer(format(wide[["time"]], "%Y", tz = "UTC"))
     }
-    data.table::data.table(
+    out <- data.table::data.table(
         time = wide[["time"]],
         year = years_col,
         annual_phase = wide[["annual_phase"]],
+        dry_temperature = dry_temperature,
         dry_mean = dry_mean,
         dry_minimum = dry_minimum,
         dry_maximum = dry_maximum,
-        specific_humidity = wide[["huss"]],
+        specific_humidity = direct_huss,
         dew_point = dew_point,
         relative_humidity = relative_humidity,
-        pressure = wide[["ps"]]
+        pressure = pressure_vals
     )
+    attr(out, "sobie_has_direct_huss") <- has_direct_huss
+    out
 }
 # }}}
 
@@ -752,7 +891,8 @@ sobie__hourly_reconstruct <- function(data) {
         baseline = baseline,
         hourly = hourly,
         factors = factors,
-        options = data$options
+        options = data$options,
+        input_provenance = data$input_provenance
     )
 }
 # }}}
@@ -909,6 +1049,13 @@ sobie__physics_apply <- function(data, context) {
         dew_fallback <- factors[["dew_point_sd_status"]] ==
             "inherited_zero_historical"
         if (any(dew_fallback)) {
+            dew_vars <- if (
+                identical(data$input_provenance$humidity_source, "hurs")
+            ) {
+                "tas,hurs"
+            } else {
+                "tas,huss,ps"
+            }
             diagnostics[[length(diagnostics) + 1L]] <- morpher__diagnostic(
                 stage = "runtime",
                 severity = "warning",
@@ -917,7 +1064,7 @@ sobie__physics_apply <- function(data, context) {
                     "Dew-point anomaly change was inherited for %d target day(s) with zero historical variability.",
                     sum(dew_fallback)
                 ),
-                variable_id = "tas,huss,ps",
+                variable_id = dew_vars,
                 epw_field = "dew_point_temperature",
                 action = "Inspect sobie_curry_dew_point_sd_status."
             )
@@ -973,7 +1120,10 @@ sobie__physics_apply <- function(data, context) {
             "independent_paper_transforms"
         } else {
             "specific_humidity_delta_closure"
-        }
+        },
+        humidity_source = data$input_provenance$humidity_source,
+        pressure_source = data$input_provenance$pressure_source,
+        specific_humidity_source = data$input_provenance$specific_humidity_source
     )
     if (identical(policy, "harmonized")) {
         settings$humidity_signal <-
@@ -990,6 +1140,108 @@ sobie__physics_apply <- function(data, context) {
 }
 # }}}
 
+# Ensure both historical and future daily climate tables carry symmetric
+# specific-humidity series when native `hurs` is paired with `ps` or `psl`.
+# When neither `huss` nor `ps` is available, center daily effective pressure on
+# the baseline EPW's station atmospheric pressure shifted by daily sea-level
+# pressure anomalies so high-elevation stations avoid sea-level moisture bias.
+# sobie__populate_specific_humidity {{{
+sobie__populate_specific_humidity <- function(
+    future_clim,
+    historical_clim,
+    baseline,
+    input_spec
+) {
+    if (identical(input_spec$humidity_source, "huss")) {
+        return(list(
+            future = future_clim,
+            historical = historical_clim,
+            specific_humidity_source = "huss"
+        ))
+    }
+    direct_ok <- isTRUE(attr(future_clim, "sobie_has_direct_huss")) &&
+        isTRUE(attr(historical_clim, "sobie_has_direct_huss"))
+    if (direct_ok) {
+        return(list(
+            future = future_clim,
+            historical = historical_clim,
+            specific_humidity_source = "huss"
+        ))
+    }
+
+    future_out <- data.table::copy(future_clim)
+    hist_out <- data.table::copy(historical_clim)
+    if (identical(input_spec$pressure_source, "ps")) {
+        data.table::set(
+            future_out,
+            j = "specific_humidity",
+            value = epwphys__huss_from_rh_si(
+                future_out[["dry_temperature"]],
+                future_out[["relative_humidity"]],
+                future_out[["pressure"]]
+            )
+        )
+        data.table::set(
+            hist_out,
+            j = "specific_humidity",
+            value = epwphys__huss_from_rh_si(
+                hist_out[["dry_temperature"]],
+                hist_out[["relative_humidity"]],
+                hist_out[["pressure"]]
+            )
+        )
+        return(list(
+            future = future_out,
+            historical = hist_out,
+            specific_humidity_source = "derived_from_hurs_ps"
+        ))
+    }
+
+    base_p <- as.numeric(baseline$weather[["atmospheric_pressure"]])
+    base_p_valid <- base_p[is.finite(base_p) & base_p > 0]
+    if (!length(base_p_valid)) {
+        cli::cli_abort(
+            "Baseline EPW must provide positive atmospheric pressure to derive specific humidity from daily `hurs` and `psl`."
+        )
+    }
+    station_p_mean <- mean(base_p_valid)
+    hist_psl_mean <- mean(hist_out[["pressure"]])
+    hist_eff_p <- station_p_mean + (hist_out[["pressure"]] - hist_psl_mean)
+    fut_eff_p <- station_p_mean + (future_out[["pressure"]] - hist_psl_mean)
+    if (
+        any(!is.finite(hist_eff_p) | hist_eff_p <= 0) ||
+            any(!is.finite(fut_eff_p) | fut_eff_p <= 0)
+    ) {
+        cli::cli_abort(
+            "Effective station pressure derived from baseline EPW pressure and daily `psl` anomalies must remain positive."
+        )
+    }
+    data.table::set(
+        hist_out,
+        j = "specific_humidity",
+        value = epwphys__huss_from_rh_si(
+            hist_out[["dry_temperature"]],
+            hist_out[["relative_humidity"]],
+            hist_eff_p
+        )
+    )
+    data.table::set(
+        future_out,
+        j = "specific_humidity",
+        value = epwphys__huss_from_rh_si(
+            future_out[["dry_temperature"]],
+            future_out[["relative_humidity"]],
+            fut_eff_p
+        )
+    )
+    list(
+        future = future_out,
+        historical = hist_out,
+        specific_humidity_source = "derived_from_hurs_station_pressure"
+    )
+}
+# }}}
+
 # Execute the Sobie-Curry daily thermodynamic workflow directly on a canonical
 # morphing context and return a standard epw_morph_result.
 # sobie__run {{{
@@ -1000,10 +1252,34 @@ sobie__run <- function(context, backend = NULL) {
     baseline <- temperature__epw_template(
         weather__get_input(inputs, "weather_template")@source
     )
-    future_clim <- sobie__climate(
-        weather__get_input(inputs, "model_future")@source,
-        "future climate"
+    future_source <- weather__get_input(inputs, "model_future")@source
+    historical_source <- weather__get_input(inputs, "model_historical")@source
+    input_spec <- sobie__resolve_inputs(future_source, historical_source)
+
+    future_clim_raw <- sobie__climate(
+        future_source,
+        "future climate",
+        input_spec = input_spec
     )
+    historical_clim_raw <- sobie__climate(
+        historical_source,
+        "historical climate",
+        input_spec = input_spec
+    )
+    hydrated <- sobie__populate_specific_humidity(
+        future_clim = future_clim_raw,
+        historical_clim = historical_clim_raw,
+        baseline = baseline,
+        input_spec = input_spec
+    )
+    future_clim <- hydrated$future
+    historical_clim <- hydrated$historical
+    input_provenance <- list(
+        humidity_source = input_spec$humidity_source,
+        pressure_source = input_spec$pressure_source,
+        specific_humidity_source = hydrated$specific_humidity_source
+    )
+
     future <- sobie__daily_statistics_set(
         future_clim,
         climate_aggregate = climate_agg__for_role(
@@ -1011,10 +1287,6 @@ sobie__run <- function(context, backend = NULL) {
             role = "model_future",
             available_years = climate_agg__resolve_years(future_clim)
         )
-    )
-    historical_clim <- sobie__climate(
-        weather__get_input(inputs, "model_historical")@source,
-        "historical climate"
     )
     historical <- sobie__daily_statistics_set(
         historical_clim,
@@ -1031,7 +1303,12 @@ sobie__run <- function(context, backend = NULL) {
         options$tolerance
     )
     hourly <- sobie__hourly_reconstruct(
-        list(baseline = baseline, factors = factors, options = options)
+        list(
+            baseline = baseline,
+            factors = factors,
+            options = options,
+            input_provenance = input_provenance
+        )
     )
     closed <- sobie__physics_apply(hourly, context = context)
     epw_morph_result(

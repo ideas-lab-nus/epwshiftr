@@ -514,6 +514,24 @@ recipe__daily_full_inputs <- function(btws = FALSE) {
 }
 # }}}
 
+# Declare the daily Sobie-Curry thermodynamic inputs once. Preserves the
+# published (huss, ps) path as the preferred first alternative while also
+# accepting native daily relative humidity (`hurs`) with either surface
+# pressure (`ps`) or sea-level pressure (`psl`). Pairing `huss` with `psl`
+# is intentionally excluded because sea-level pressure is physically invalid
+# when deriving surface relative humidity from specific humidity.
+# recipe__sobie_curry_inputs {{{
+recipe__sobie_curry_inputs <- function() {
+    core <- c("tas", "tasmin", "tasmax")
+    variables <- list(
+        c(core, "huss", "ps"),
+        c(core, "hurs", "ps"),
+        c(core, "hurs", "psl")
+    )
+    recipe__role_inputs("day", variables)
+}
+# }}}
+
 # Return the default capability flags applied to standard and custom backends.
 # Built-in method families override only the flags where their execution,
 # padding, pre-morph derivation, or physical-policy boundary differs.
@@ -1217,6 +1235,42 @@ weather_method__daily_epwshiftr_family <- function() {
 }
 # }}}
 
+# Build shared contract hooks and capability flags for the Sobie-Curry daily
+# thermodynamic backend. Enforces the physical coupling between HUSS and PS
+# so sea-level pressure (`psl`) is accepted only alongside native `hurs`.
+# weather_method__sobie_curry_family {{{
+weather_method__sobie_curry_family <- function() {
+    utils::modifyList(
+        weather_method__standard_family(sobie__backend_options),
+        list(
+            capabilities = weather_method__capabilities_spec(
+                supports_monthly_factors = FALSE,
+                pre_morph_hurs = FALSE
+            ),
+            resolve_variable_requirements = function(
+                canonical,
+                profile,
+                methods,
+                options
+            ) {
+                requirements <- stats::setNames(
+                    lapply(canonical, function(variable) list(variable)),
+                    canonical
+                )
+                if ("huss" %in% canonical) {
+                    requirements[["huss"]] <- list(c("huss", "ps"), "hurs")
+                }
+                if ("ps" %in% canonical) {
+                    requirements[["ps"]] <- list("ps", "psl")
+                }
+                requirements
+            }
+        ),
+        keep.null = TRUE
+    )
+}
+# }}}
+
 # Build the unified internal backend descriptor table pairing each built-in
 # backend with its lazy EpwMorphBackend constructor, contract hooks, and
 # capability flags.
@@ -1243,7 +1297,7 @@ weather_method__backend_descriptors <- function() {
     qm_morph <- weather_method__standard_family(
         quantile_mapping_morphing__temperature_options
     )
-    sobie <- weather_method__standard_family(sobie__backend_options)
+    sobie <- weather_method__sobie_curry_family()
     hourly_kqdm <- weather_method__hourly_kqdm_family()
     daily_adj <- weather_method__daily_adjustment_family()
 
@@ -2204,13 +2258,14 @@ weather_method__catalog <- function() {
                             equation_note = paste(
                                 "Dew-point alpha is implemented as sigma_future /",
                                 "sigma_historical - 1 so zero change is an identity,",
-                                "consistent with the paper's difference wording."
+                                "consistent with the paper's difference wording.",
+                                "Prefers published (huss, ps) inputs when available",
+                                "and also accepts native daily hurs paired with ps",
+                                "or psl (using sea-level pressure anomalies for",
+                                "pressure deltas without converting huss with psl)."
                             )
                         ),
-                        required_inputs = recipe__role_inputs(
-                            "day",
-                            c("tas", "tasmin", "tasmax", "huss", "ps")
-                        ),
+                        required_inputs = recipe__sobie_curry_inputs(),
                         calendar_policy = "cf_annual_phase_365",
                         target_calendar = "epw_365_day",
                         policy_profiles = c(
