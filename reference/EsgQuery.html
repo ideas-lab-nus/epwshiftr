@@ -130,7 +130,8 @@ data.table-oriented API is available from the <code>legacy</code> branch or v0.1
 
 
 <dl><dt id="arg-index-node">index_node<a class="anchor" aria-label="anchor" href="#arg-index-node"></a></dt>
-<dd><p>The URL to the ESGF Index Node. Default is to use the
+<dd><p>The ESGF Index Node URL or short alias (such as <code>"ORNL"</code>,
+<code>"DKRZ"</code>, <code>"NCI"</code>, case-insensitive). Default is to use the
 <a href="https://esgf-node.ornl.gov" class="external-link">ORNL (Oak Ridge National Laboratory) Index Node</a>.
 Current possible values could be:</p><ul><li><p>ORNL (Oak Ridge National Laboratory), USA:
 <code>https://esgf-node.ornl.gov</code>. The default value.</p></li>
@@ -340,7 +341,9 @@ and all query parameters.</p></li>
 </div><p></p><div class="section">
 <h4 id="arguments">Arguments<a class="anchor" aria-label="anchor" href="#arguments"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>index_node</code></dt>
-<dd><p>The URL to the ESGF Index Node. Default is to use the
+<dd><p>The ESGF Index Node URL or short alias (such as
+<code>"ORNL"</code>, <code>"DKRZ"</code>, <code>"NCI"</code>, case-insensitive). Default is to
+use the
 <a href="https://esgf-node.ornl.gov" class="external-link">ORNL (Oak Ridge National Laboratory)</a>
 Index Node. Current possible values could be:</p><ul><li><p>ORNL (Oak Ridge National Laboratory), USA:
 <code>https://esgf-node.ornl.gov</code>. The default value.</p></li>
@@ -383,8 +386,9 @@ Existing query parameters are kept unchanged.</p><div class="section">
 </div><p></p><div class="section">
 <h4 id="arguments-1">Arguments<a class="anchor" aria-label="anchor" href="#arguments-1"></a></h4>
 <p></p><div class="arguments"><dl><dt><code>value</code></dt>
-<dd><p>A string giving the new index node URL. If omitted, the
-current index node is returned.</p></dd>
+<dd><p>A string giving the new index node URL or short alias
+(such as <code>"ORNL"</code>, <code>"DKRZ"</code>). If omitted, the current index
+node is returned.</p></dd>
 
 
 </dl><p></p></div>
