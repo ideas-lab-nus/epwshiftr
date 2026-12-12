@@ -54,7 +54,7 @@
   epw_aggregate(...)` chains multi-year EPW synthesis automatically after
   foreground completion and exposes the persisted aggregated manifest via
   `shift_outputs(batch, aggregated = TRUE)` (#254, #271, #273, #338, #339,
-  #340, #341).
+  #340, #341, #353).
 
 * Added composable standalone stages—`shift_request()`, `shift_collect()`,
   `shift_download()`, `shift_extract()`, `shift_morph()`, and `shift_write()`—
@@ -147,9 +147,10 @@
   `"partial"`/`"failed"` status tracking, diffuse shortwave radiation and total cloud cover, cached static
   ERA5 `geopotential` (`z / 9.80665`) elevation fallback, default
   `precipitation = "total_water_equivalent"` (with `"missing"` available to
-  leave EPW liquid precipitation unset), fractional fixed UTC offsets,
-  multi-site/multi-year requests, and durable resumable downloads (#283, #319,
-  #334, #335, #339, #349).
+  leave EPW liquid precipitation unset), fractional fixed UTC offsets (with
+  solar-projection-weighted shortwave splitting and audited float32 packing
+  tolerances recorded in `receipt.json`), multi-site/multi-year requests, and
+  durable resumable downloads (#283, #319, #334, #335, #339, #349, #353).
 
 * Added `epw_aggregate()` and `shift_epw_aggregate()` to synthesize 8760-hour
   EPW files from multi-year annual EPWs using ISO 15927-4 (`"tmy"`), Sandia /
@@ -159,8 +160,9 @@
   (`"select_year"`), or user-supplied functions (`"custom"` with explicit `id`,
   supporting 12-row month selection or 8760-row hourly weather), with smooth
   cosine month-boundary blending (disabled by default for intact-year methods),
-  mandatory ASHRAE physical closure, recalculated EPW headers, and
-  content-addressed receipt caching (#339, #341).
+  mandatory ASHRAE physical closure with full per-field clamp auditing in
+  receipts, recalculated EPW headers, and content-addressed receipt caching
+  (#339, #341, #353).
 
 ### Weather generation methods & physical closure
 
