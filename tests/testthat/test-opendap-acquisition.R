@@ -4225,6 +4225,14 @@ test_that("empty EsgResultFile returns typed access_plan() and unmatched request
         names(attr(ref_plan, "source_metadata", exact = TRUE))
     )
     expect_identical(
+        names(attr(empty_plan, "content_evidence", exact = TRUE)),
+        names(attr(ref_plan, "content_evidence", exact = TRUE))
+    )
+    expect_identical(
+        nrow(attr(empty_plan, "content_evidence", exact = TRUE)),
+        0L
+    )
+    expect_identical(
         attr(empty_plan, "http_replicas", exact = TRUE),
         stats::setNames(list(), character())
     )
@@ -4782,6 +4790,135 @@ test_that("HTTP fallback fails over after unreadable initial mirror and enforces
     expect_identical(res_bad$jobs$status, "failed")
     expect_match(res_bad$jobs$error, "checksum mismatch", ignore.case = TRUE)
     expect_identical(nrow(read_subset(dest_bad, variables = "tas")$values), 0L)
+})
+
+test_that("access_plan retains all HTTPServer URLs on one record and pre-dedup content evidence for NA-URL collisions", {
+    tmp <- withr::local_tempdir("odap-access-plan-http-ev-")
+    nc_good <- file.path(
+        tmp,
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc"
+    )
+    nc_corrupt <- file.path(
+        tmp,
+        "corrupt_tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc"
+    )
+    write_local_cmip6_netcdf_fixture(
+        nc_good,
+        year = 2060L,
+        variable_id = "tas",
+        frequency = "mon"
+    )
+    writeBin(charToRaw("not-a-netcdf-file"), nc_corrupt)
+
+    # Case 1: One File record advertising two HTTPServer URLs preserves both
+    # in attr(plan, "http_replicas") and fails over from URL 1 to URL 2.
+    doc_multi_http <- esgf_test__file_docs(
+        nc_good,
+        opendap_url = nc_good,
+        download_url = nc_corrupt,
+        variable_id = "tas",
+        include_opendap = FALSE,
+        include_download = FALSE,
+        datetime_start = "2060-01-01T00:00:00Z",
+        datetime_end = "2060-12-31T23:59:59Z",
+        frequency = "mon",
+        table_id = "Amon"
+    )
+    doc_multi_http$url <- I(list(c(
+        sprintf("%s|application/netcdf|HTTPServer", nc_corrupt),
+        sprintf("%s|application/netcdf|HTTPServer", nc_good)
+    )))
+    doc_multi_http$checksum <- NA_character_
+    doc_multi_http$checksum_type <- NA_character_
+    doc_multi_http$size <- NA_real_
+    files_multi_http <- query_result_test_object("File", doc_multi_http)
+
+    plan_multi <- opendap__access_plan(files_multi_http, expand = FALSE)
+    expect_identical(
+        attr(plan_multi, "http_replicas", exact = TRUE)[[
+            plan_multi$source_key[[1L]]
+        ]],
+        c(nc_corrupt, nc_good)
+    )
+
+    req <- qr_test__dap_request(
+        time_start = "2060-01-01",
+        time_stop = "2060-03-31",
+        request_id = "multi-http-one-doc",
+        site_id = "city-a",
+        lon = 103.75,
+        lat = 1.5
+    )
+    dest_multi <- withr::local_tempdir("odap-multi-http-store-")
+    res_multi <- opendap__fetch(
+        files = files_multi_http,
+        requests = req,
+        dest = dest_multi,
+        workers = 1L,
+        retries = 0L,
+        discover = FALSE,
+        acquisition = "auto"
+    )
+    expect_true(isTRUE(res_multi$complete))
+    expect_identical(
+        nrow(read_subset(dest_multi, variables = "tas")$values),
+        12L
+    )
+
+    # Case 2: Two HTTP-only replicas share url = NA (colliding on candidate_id):
+    # doc 1 has size = NA, doc 2 has size = 200 conflicting with saved size = 100.
+    # Pre-dedup content_evidence must still catch the size conflict on discover.
+    doc_saved <- data.table::copy(doc_multi_http)
+    doc_saved$url <- I(list(
+        "https://mirror0.example/tas.nc|application/netcdf|HTTPServer"
+    ))
+    doc_saved$size <- 100
+    files_saved <- query_result_test_object("File", doc_saved)
+
+    doc_r1 <- data.table::copy(doc_saved)
+    doc_r1$id <- paste0(doc_saved$id, "|r1")
+    doc_r1$data_node <- "mirror1.example"
+    doc_r1$url <- I(list(sprintf("%s|application/netcdf|HTTPServer", nc_good)))
+    doc_r1$size <- NA_real_
+
+    doc_r2 <- data.table::copy(doc_saved)
+    doc_r2$id <- paste0(doc_saved$id, "|r2")
+    doc_r2$data_node <- "mirror2.example"
+    doc_r2$url <- I(list(
+        "https://mirror2.example/tas.nc|application/netcdf|HTTPServer"
+    ))
+    doc_r2$size <- 200
+
+    discovered_colliding <- opendap__access_plan(
+        query_result_test_object(
+            "File",
+            data.table::rbindlist(list(doc_r1, doc_r2), use.names = TRUE)
+        ),
+        expand = FALSE
+    )
+    # Candidate deduplication collapses both url = NA rows to doc_r1 (size = NA),
+    # while content_evidence retains doc_r2 (size = 200).
+    expect_identical(nrow(discovered_colliding), 1L)
+    expect_true(is.na(discovered_colliding$size[[1L]]))
+    expect_true(
+        "200" %in%
+            attr(discovered_colliding, "content_evidence", exact = TRUE)$size
+    )
+
+    qr_test__mock_discover(discovered_colliding)
+    dest_conflict <- withr::local_tempdir("odap-na-collision-conflict-store-")
+    expect_error(
+        opendap__fetch(
+            files = files_saved,
+            requests = req,
+            dest = dest_conflict,
+            workers = 1L,
+            retries = 0L,
+            discover = TRUE,
+            acquisition = "auto"
+        ),
+        "Conflicting published content metadata"
+    )
 })
 
 test_that("prior NA-URL rows in subset_candidates are not inherited into runnable state candidates", {

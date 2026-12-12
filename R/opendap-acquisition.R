@@ -131,8 +131,55 @@ opendap__empty_access_plan <- function(selection, directory_complete) {
     attr(out, "selection") <- selection
     attr(out, "directory_complete") <- directory_complete
     attr(out, "source_metadata") <- opendap__empty_source_metadata()
+    attr(out, "content_evidence") <- data.table::data.table(
+        source_key = character(),
+        version = character(),
+        checksum_type = character(),
+        checksum = character(),
+        size = character()
+    )
     attr(out, "http_replicas") <- stats::setNames(list(), character())
     out[]
+}
+
+# Combine candidate rows with pre-deduplication content evidence attached by
+# opendap__access_plan() so colliding NA-URL replicas never hide size/checksum
+# evidence or conflicts from opendap__record_content().
+opendap__content_rows <- function(plan, rows = plan, source_key = NULL) {
+    cols <- c("source_key", "version", "checksum_type", "checksum", "size")
+    parts <- list()
+    if (is.data.frame(rows) && nrow(rows) && all(cols %in% names(rows))) {
+        parts[[length(parts) + 1L]] <- data.table::as.data.table(
+            collapse::ss(rows, j = cols, check = FALSE)
+        )
+    }
+    evidence <- attr(plan, "content_evidence", exact = TRUE)
+    if (
+        is.data.frame(evidence) &&
+            nrow(evidence) &&
+            all(cols %in% names(evidence))
+    ) {
+        if (!is.null(source_key)) {
+            ev_idx <- collapse::whichv(evidence$source_key, source_key)
+            evidence <- if (length(ev_idx)) {
+                collapse::ss(evidence, ev_idx, check = FALSE)
+            } else {
+                evidence[0L]
+            }
+        }
+        if (nrow(evidence)) {
+            parts[[length(parts) + 1L]] <- data.table::as.data.table(
+                collapse::ss(evidence, j = cols, check = FALSE)
+            )
+        }
+    }
+    if (!length(parts)) {
+        return(rows)
+    }
+    data.table::as.data.table(collapse::funique(
+        data.table::rbindlist(parts, use.names = TRUE),
+        sort = FALSE
+    ))
 }
 
 # Keep endpoint inventory separate from immutable climate content identity.
@@ -158,12 +205,16 @@ opendap__access_plan <- function(files, expand = TRUE) {
         matches <- service$url[service$service == "OPENDAP"]
         if (!length(matches)) NA_character_ else sub("[.]html$", "", matches)
     })
+    http_url_lists <- lapply(seq_len(nrow(docs)), function(i) {
+        service <- services[[i]]
+        matches <- as.character(service$url[service$service == "HTTPServer"])
+        matches <- matches[!is.na(matches) & nzchar(matches)]
+        unique(matches)
+    })
     http_urls <- vapply(
-        seq_len(nrow(docs)),
-        function(i) {
-            service <- services[[i]]
-            matches <- service$url[service$service == "HTTPServer"]
-            if (!length(matches)) NA_character_ else as.character(matches[[1L]])
+        http_url_lists,
+        function(matches) {
+            if (!length(matches)) NA_character_ else matches[[1L]]
         },
         character(1L)
     )
@@ -348,6 +399,25 @@ opendap__access_plan <- function(files, expand = TRUE) {
             candidate_id = u_cids[g_cand$group.id]
         )
     )
+    # Capture un-deduplicated content evidence before candidate_id deduplication
+    # so multiple HTTP-only replicas colliding on url = NA never drop size or
+    # checksum metadata from downstream opendap__record_content() validation.
+    content_evidence <- data.table::as.data.table(data.table::copy(
+        collapse::funique(
+            collapse::ss(
+                out,
+                j = c(
+                    "source_key",
+                    "version",
+                    "checksum_type",
+                    "checksum",
+                    "size"
+                ),
+                check = FALSE
+            ),
+            sort = FALSE
+        )
+    ))
     out <- unique(out, by = "candidate_id")
     data.table::setcolorder(
         out,
@@ -358,15 +428,18 @@ opendap__access_plan <- function(files, expand = TRUE) {
             "record_index"
         )
     )
-    # Preserve all unique HTTPServer replica URLs per source_key so HTTP
-    # fallback can fail over across mirrors when replica 1 fails.
-    http_by_key <- split(http_urls, keys)
-    http_by_key <- lapply(http_by_key, function(u) {
-        unique(u[!is.na(u) & nzchar(u)])
+    # Preserve all unique HTTPServer replica URLs per source_key (including
+    # multiple HTTPServer services on one File record) so HTTP fallback can
+    # fail over across every advertised mirror.
+    http_by_key <- split(http_url_lists, keys)
+    http_by_key <- lapply(http_by_key, function(entries) {
+        u <- unlist(entries, use.names = FALSE)
+        if (!length(u)) character() else unique(u[!is.na(u) & nzchar(u)])
     })
     attr(out, "selection") <- files$selection()
     attr(out, "directory_complete") <- directory$directory_complete
     attr(out, "source_metadata") <- source_meta
+    attr(out, "content_evidence") <- content_evidence
     attr(out, "http_replicas") <- http_by_key
     out[]
 }
@@ -1475,9 +1548,17 @@ opendap__collect_ticket <- function(ctx, state) {
                         add_idx,
                         check = FALSE
                     ))
-                    # Validate content identity before persisting candidates or
-                    # admitting discovered mirrors into state.
-                    opendap__record_content(ctx$conn, additions)
+                    # Validate content identity (including all pre-dedup docs
+                    # that may have collided on url = NA) before persisting
+                    # candidates or admitting discovered mirrors into state.
+                    opendap__record_content(
+                        ctx$conn,
+                        opendap__content_rows(
+                            state$result,
+                            rows = additions,
+                            source_key = state$key
+                        )
+                    )
                     opendap__register_candidates(ctx$conn, additions)
                     discovered_http <- attr(
                         state$result,
@@ -2535,7 +2616,10 @@ opendap__fetch_locked <- function(
             )
         }
         links <- opendap__requests(requests, candidates)
-        opendap__record_content(conn, candidates)
+        opendap__record_content(
+            conn,
+            opendap__content_rows(base_candidates, rows = candidates)
+        )
         source_meta <- if (!is.null(files)) {
             attr(base_candidates, "source_metadata", exact = TRUE)
         } else {
