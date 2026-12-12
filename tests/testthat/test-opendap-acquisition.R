@@ -4225,6 +4225,14 @@ test_that("empty EsgResultFile returns typed access_plan() and unmatched request
         names(attr(ref_plan, "source_metadata", exact = TRUE))
     )
     expect_identical(
+        names(attr(empty_plan, "content_evidence", exact = TRUE)),
+        names(attr(ref_plan, "content_evidence", exact = TRUE))
+    )
+    expect_identical(
+        nrow(attr(empty_plan, "content_evidence", exact = TRUE)),
+        0L
+    )
+    expect_identical(
         attr(empty_plan, "http_replicas", exact = TRUE),
         stats::setNames(list(), character())
     )
@@ -4253,6 +4261,377 @@ test_that("empty EsgResultFile returns typed access_plan() and unmatched request
     expect_false(isTRUE(res$complete))
     expect_identical(nrow(res$jobs), 0L)
     expect_identical(res$unmatched_requests$request_id, requests$request_id)
+})
+
+# Shared monthly NetCDF fixture and discover mock helpers for NA-URL/HTTP tests.
+qr_test__monthly_doc <- function(
+    path,
+    variable_id = "tas",
+    include_opendap = FALSE,
+    include_download = FALSE,
+    download_url = path,
+    with_checksum = TRUE
+) {
+    doc <- esgf_test__file_docs(
+        path,
+        opendap_url = path,
+        download_url = download_url,
+        variable_id = variable_id,
+        include_opendap = include_opendap,
+        include_download = include_download,
+        datetime_start = "2060-01-01T00:00:00Z",
+        datetime_end = "2060-12-31T23:59:59Z",
+        frequency = "mon",
+        table_id = "Amon"
+    )
+    doc$checksum <- if (with_checksum) checksum_file(path) else NA_character_
+    doc$checksum_type <- if (with_checksum) "SHA256" else NA_character_
+    doc$size <- if (with_checksum) file.size(path) else NA_real_
+    doc
+}
+
+qr_test__monthly_req <- function(request_id = "mon-req") {
+    qr_test__dap_request(
+        time_start = "2060-01-01",
+        time_stop = "2060-03-31",
+        request_id = request_id,
+        site_id = "city-a",
+        lon = 103.75,
+        lat = 1.5
+    )
+}
+
+# Pin the mocked discover closure to a minimal environment rooted at baseenv()
+# so mirai worker serialization stays self-contained without shipping test state.
+qr_test__mock_discover <- function(plan, marker = NULL, env = parent.frame()) {
+    discover <- function(job) {
+        if (!is.null(marker)) {
+            writeLines("discovered", marker)
+        }
+        plan
+    }
+    environment(discover) <- list2env(
+        list(plan = plan, marker = marker),
+        parent = baseenv()
+    )
+    local_mocked_bindings(opendap__discover = discover, .env = env)
+}
+
+test_that("candidate URL filter, read guard, and access_plan HTTP/content metadata handle edge cases", {
+    tmp_file <- withr::local_tempfile(fileext = ".nc")
+    writeBin(raw(1L), tmp_file)
+    missing_file <- file.path(tempdir(), "does-not-exist-opendap-cand.nc")
+
+    expect_null(opendap__valid_candidates(NULL))
+    cands <- data.table::data.table(
+        candidate_id = c("c1", "c2", "c3", "c4", "c5", "c6"),
+        source_key = rep("sk-1", 6L),
+        url = c(
+            NA_character_,
+            "",
+            missing_file,
+            "https://node-a.example/file.nc",
+            "HTTP://node-b.example/file.nc",
+            tmp_file
+        )
+    )
+    expect_identical(
+        opendap__valid_candidates(cands)$candidate_id,
+        c("c4", "c5", "c6")
+    )
+    expect_identical(nrow(opendap__valid_candidates(cands[0L])), 0L)
+    expect_identical(nrow(opendap__valid_candidates(cands[1:3])), 0L)
+    expect_identical(
+        nrow(opendap__valid_candidates(
+            cands[, c("candidate_id", "source_key"), with = FALSE]
+        )),
+        0L
+    )
+
+    for (bad_url in list(NA_character_, "")) {
+        err <- tryCatch(
+            opendap__read_source(list(url = bad_url)),
+            error = identity
+        )
+        expect_s3_class(err, "error")
+        expect_identical(opendap__failure_kind(err), "source_metadata")
+    }
+
+    # Single File record with multiple HTTPServer URLs retains every URL.
+    doc <- qr_test__monthly_doc(tmp_file, with_checksum = FALSE)
+    doc$url <- I(list(c(
+        "https://m1.example/a.nc|application/netcdf|HTTPServer",
+        "https://m2.example/a.nc|application/netcdf|HTTPServer"
+    )))
+    plan <- opendap__access_plan(
+        query_result_test_object("File", doc),
+        expand = FALSE
+    )
+    expect_identical(
+        attr(plan, "http_replicas", exact = TRUE)[[plan$source_key[[1L]]]],
+        c("https://m1.example/a.nc", "https://m2.example/a.nc")
+    )
+})
+
+test_that("discover NA-only OPeNDAP URL falls back across discovered HTTP mirrors, slices 2x2 cells, and enforces discovered checksums", {
+    tmp <- withr::local_tempdir("odap-discover-auto-")
+    nc_good <- file.path(
+        tmp,
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc"
+    )
+    nc_corrupt <- file.path(tmp, "corrupt.nc")
+    write_local_cmip6_netcdf_fixture(
+        nc_good,
+        year = 2060L,
+        variable_id = "tas",
+        frequency = "mon"
+    )
+    writeBin(charToRaw("not-a-netcdf-file"), nc_corrupt)
+
+    # Initial record has neither OPENDAP nor HTTPServer URL and no checksum;
+    # discover supplies NA OPeNDAP + two HTTP mirrors (corrupt then valid).
+    doc <- qr_test__monthly_doc(nc_good, with_checksum = FALSE)
+    files <- query_result_test_object("File", doc)
+    plan_ok <- opendap__access_plan(files, expand = FALSE)
+    sk <- plan_ok$source_key[[1L]]
+    expect_true(is.na(plan_ok$url[[1L]]))
+    attr(plan_ok, "http_replicas") <- stats::setNames(
+        list(c(nc_corrupt, nc_good)),
+        sk
+    )
+
+    marker <- file.path(tmp, "discover-ran.txt")
+    qr_test__mock_discover(plan_ok, marker = marker)
+
+    req <- qr_test__monthly_req("auto-failover")
+    dest_ok <- withr::local_tempdir("odap-discover-auto-ok-")
+    res_ok <- opendap__fetch(
+        files,
+        req,
+        dest_ok,
+        workers = 1L,
+        retries = 0L,
+        discover = TRUE,
+        acquisition = "auto"
+    )
+
+    expect_true(file.exists(marker))
+    expect_true(isTRUE(res_ok$complete))
+    expect_identical(res_ok$jobs$status, "done")
+    raw <- read_subset(dest_ok, variables = "tas")
+    expect_identical(nrow(raw$gaps$incomplete_requests), 0L)
+
+    # Verify exact 2x2 native corners (103.5/104.0 x 1.0/2.0) across Jan-Mar.
+    cells <- merge(
+        raw$values[,
+            c("ind_lat", "ind_lon", "cf_year", "cf_month", "value"),
+            with = FALSE
+        ],
+        unique(raw$neighborhoods[,
+            c("ind_lat", "ind_lon", "grid_lat", "grid_lon"),
+            with = FALSE
+        ]),
+        by = c("ind_lat", "ind_lon"),
+        all.x = TRUE
+    )
+    expected <- data.table::CJ(
+        grid_lon = c(103.5, 104.0),
+        grid_lat = c(1.0, 2.0),
+        cf_year = 2060L,
+        cf_month = 1:3,
+        sorted = FALSE
+    )
+    actual <- cells[,
+        c("grid_lon", "grid_lat", "cf_year", "cf_month"),
+        with = FALSE
+    ]
+    data.table::setorderv(expected, names(expected))
+    data.table::setorderv(actual, names(actual))
+    expect_identical(nrow(cells), 12L)
+    expect_equal(actual, expected)
+    expect_true(all(is.finite(cells$value)))
+
+    store <- esg_store(dest_ok)
+    withr::defer(store$close())
+    src_tbl <- subset_store__read_sources(store__conn(store))
+    expect_identical(src_tbl$acquisition_method, "http")
+    expect_true(is.na(src_tbl$url_download))
+
+    # When discovery adds a mismatched SHA-256 digest to a previously
+    # checksum-less source, HTTP fallback must reject the mismatching file.
+    plan_bad_chk <- opendap__access_plan(files, expand = FALSE)
+    data.table::set(plan_bad_chk, j = "checksum_type", value = "SHA256")
+    data.table::set(plan_bad_chk, j = "checksum", value = strrep("0", 64L))
+    attr(plan_bad_chk, "http_replicas") <- stats::setNames(list(nc_good), sk)
+    qr_test__mock_discover(plan_bad_chk)
+
+    dest_bad <- withr::local_tempdir("odap-discover-auto-chk-")
+    res_bad <- opendap__fetch(
+        files,
+        req,
+        dest_bad,
+        workers = 1L,
+        retries = 0L,
+        discover = TRUE,
+        acquisition = "auto"
+    )
+    expect_false(isTRUE(res_bad$complete))
+    expect_match(res_bad$jobs$error, "checksum mismatch", ignore.case = TRUE)
+    expect_identical(nrow(read_subset(dest_bad, variables = "tas")$values), 0L)
+})
+
+test_that("NA-only discovery records explicit gap under acquisition = 'opendap' and stored NA candidates are not inherited", {
+    tmp <- withr::local_tempdir("odap-discover-dap-")
+    nc_na <- file.path(
+        tmp,
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc"
+    )
+    nc_ok <- file.path(
+        tmp,
+        "tasmax_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc"
+    )
+    write_local_cmip6_netcdf_fixture(nc_na, 2060L, "tas", frequency = "mon")
+    write_local_cmip6_netcdf_fixture(nc_ok, 2060L, "tasmax", frequency = "mon")
+
+    doc_na <- qr_test__monthly_doc(nc_na, "tas", include_download = TRUE)
+    doc_ok <- qr_test__monthly_doc(
+        nc_ok,
+        "tasmax",
+        include_opendap = TRUE,
+        include_download = TRUE
+    )
+    files <- query_result_test_object(
+        "File",
+        data.table::rbindlist(list(doc_na, doc_ok), use.names = TRUE)
+    )
+    na_plan <- opendap__access_plan(
+        query_result_test_object("File", doc_na),
+        expand = FALSE
+    )
+    ok_plan <- opendap__access_plan(
+        query_result_test_object("File", doc_ok),
+        expand = FALSE
+    )
+    qr_test__mock_discover(na_plan)
+
+    req <- qr_test__monthly_req("mixed-dap")
+    dest <- withr::local_tempdir("odap-discover-dap-store-")
+    res <- opendap__fetch(
+        files,
+        req,
+        dest,
+        workers = 1L,
+        retries = 0L,
+        discover = TRUE,
+        acquisition = "opendap"
+    )
+
+    expect_false(isTRUE(res$complete))
+    na_job <- res$jobs[res$jobs$source_key == na_plan$source_key[[1L]], ]
+    ok_job <- res$jobs[res$jobs$source_key == ok_plan$source_key[[1L]], ]
+    expect_identical(na_job$status, "failed")
+    expect_identical(na_job$error, "No compatible OPeNDAP candidate.")
+    expect_identical(ok_job$status, "done")
+    expect_identical(nrow(read_subset(dest, variables = "tasmax")$values), 12L)
+
+    # Reusing the same store (which now holds tas's NA-URL placeholder in
+    # subset_candidates) with a failing OPeNDAP URL must not inherit the NA row.
+    doc_fail <- data.table::copy(doc_na)
+    doc_fail$url <- I(list(
+        "https://offline.example/tas.nc|application/netcdf|OPENDAP"
+    ))
+    reader <- function(job) {
+        if (is.na(job$url) || !nzchar(job$url)) {
+            stop(
+                "Assertion on 'urls' failed: Contains missing values (element 1)."
+            )
+        }
+        stop("NetCDF: DAP failure")
+    }
+    environment(reader) <- baseenv()
+    local_mocked_bindings(opendap__read_source = reader)
+
+    res2 <- opendap__fetch(
+        query_result_test_object("File", doc_fail),
+        req,
+        dest,
+        workers = 1L,
+        retries = 0L,
+        discover = FALSE,
+        acquisition = "opendap"
+    )
+    expect_false(isTRUE(res2$complete))
+    expect_identical(res2$jobs$error, "NetCDF: DAP failure")
+})
+
+test_that("colliding NA-URL discovery rejects conflicting size and preserves stored provenance", {
+    tmp <- withr::local_tempdir("odap-discover-conflict-")
+    nc_path <- file.path(
+        tmp,
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc"
+    )
+    write_local_cmip6_netcdf_fixture(nc_path, 2060L, "tas", frequency = "mon")
+
+    doc_saved <- qr_test__monthly_doc(
+        nc_path,
+        include_download = TRUE,
+        download_url = "https://original.example/tas.nc",
+        with_checksum = FALSE
+    )
+    doc_saved$size <- 100
+    doc_saved$tracking_id <- "hdl:21.14100/original-provenance"
+    files_saved <- query_result_test_object("File", doc_saved)
+
+    # Two HTTP-only replicas collide on url = NA (candidate_id): doc 1 has
+    # size = NA while doc 2 has size = 200 conflicting with saved size = 100.
+    doc_r1 <- data.table::copy(doc_saved)
+    doc_r1$id <- paste0(doc_saved$id, "|r1")
+    doc_r1$data_node <- "mirror1.example"
+    doc_r1$url <- I(list(sprintf("%s|application/netcdf|HTTPServer", nc_path)))
+    doc_r1$size <- NA_real_
+    doc_r1$tracking_id <- "hdl:21.14100/tampered-provenance"
+
+    doc_r2 <- data.table::copy(doc_saved)
+    doc_r2$id <- paste0(doc_saved$id, "|r2")
+    doc_r2$data_node <- "mirror2.example"
+    doc_r2$url <- I(list(
+        "https://tampered.example/tas.nc|application/netcdf|HTTPServer"
+    ))
+    doc_r2$size <- 200
+
+    bad_plan <- opendap__access_plan(
+        query_result_test_object(
+            "File",
+            data.table::rbindlist(list(doc_r1, doc_r2), use.names = TRUE)
+        ),
+        expand = FALSE
+    )
+    expect_identical(nrow(bad_plan), 1L)
+    expect_true(is.na(bad_plan$size[[1L]]))
+    expect_true(
+        "200" %in% attr(bad_plan, "content_evidence", exact = TRUE)$size
+    )
+
+    qr_test__mock_discover(bad_plan)
+    dest <- withr::local_tempdir("odap-discover-conflict-store-")
+    expect_error(
+        opendap__fetch(
+            files_saved,
+            qr_test__monthly_req("conflict-check"),
+            dest,
+            workers = 1L,
+            retries = 0L,
+            discover = TRUE,
+            acquisition = "auto"
+        ),
+        "Conflicting published content metadata"
+    )
+
+    store <- esg_store(dest)
+    withr::defer(store$close())
+    src_tbl <- subset_store__read_sources(store__conn(store))
+    expect_identical(src_tbl$url_download, "https://original.example/tas.nc")
+    expect_identical(src_tbl$tracking_id, "hdl:21.14100/original-provenance")
 })
 # }}}
 
