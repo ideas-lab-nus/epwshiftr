@@ -61,6 +61,8 @@
   that carry persisted run and step lineage automatically and accept piped
   `ShiftRun` handles. `shift_extract()` supports both catalog-backed extraction
   and direct independent multi-city CMIP6 acquisition from `shift_cmip6()`
+  (accepting named ESGF index-node aliases such as `"ORNL"` and `"DKRZ"` as
+  well as full URLs, with local time filtering of multi-file CMIP6 catalogs)
   without requiring baseline EPWs, including separate historical and scenario
   year ranges (`years = list(historical = ..., future = ...)`), `transform`- or
   `variables`-driven selection, `acquisition = c("opendap", "auto", "http")`
@@ -69,7 +71,7 @@
   with no silent cross-frequency resampling, and direct spatial resampling
   (`"nearest"`, `"bilinear"`, `"idw"`, `"mean"`) into `shift_morph()` and
   `shift_epw_future()` with zero duplicate remote calls (#107, #126, #334,
-  #340).
+  #340, #352).
 
 * Added detached background execution, live terminal dashboards, and durable
   cross-session inspection and recovery via `shift_run()`, `shift_get()`,

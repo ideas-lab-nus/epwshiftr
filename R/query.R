@@ -405,7 +405,8 @@ cache__read_json <- function(
 #'
 #' @name EsgQuery
 #'
-#' @param index_node The URL to the ESGF Index Node. Default is to use the
+#' @param index_node The ESGF Index Node URL or short alias (such as `"ORNL"`,
+#'        `"DKRZ"`, `"NCI"`, case-insensitive). Default is to use the
 #'        [ORNL (Oak Ridge National Laboratory) Index Node](https://esgf-node.ornl.gov).
 #'        Current possible values could be:
 #'
@@ -441,7 +442,9 @@ EsgQuery <- R6::R6Class(
         #' @description
         #' Create a new EsgQuery object
         #'
-        #' @param index_node The URL to the ESGF Index Node. Default is to use the
+        #' @param index_node The ESGF Index Node URL or short alias (such as
+        #'        `"ORNL"`, `"DKRZ"`, `"NCI"`, case-insensitive). Default is to
+        #'        use the
         #'        [ORNL (Oak Ridge National Laboratory)](https://esgf-node.ornl.gov)
         #'        Index Node. Current possible values could be:
         #'
@@ -486,8 +489,9 @@ EsgQuery <- R6::R6Class(
         #' normalization used by \href{#method-EsgQuery-initialize}{\code{EsgQuery$new()}}.
         #' Existing query parameters are kept unchanged.
         #'
-        #' @param value A string giving the new index node URL. If omitted, the
-        #'        current index node is returned.
+        #' @param value A string giving the new index node URL or short alias
+        #'        (such as `"ORNL"`, `"DKRZ"`). If omitted, the current index
+        #'        node is returned.
         #'
         #' @return If `value` is supplied, the modified `EsgQuery` object.
         #'         Otherwise, a string.
@@ -1716,6 +1720,15 @@ query__assert_bridge_type <- function(index_node, params) {
 # query__normalize_node {{{
 query__normalize_node <- function(index_node, raw = FALSE) {
     index_node <- curl::curl_unescape(index_node)
+    node_name <- toupper(index_node)
+    if (
+        !grepl("://", index_node, fixed = TRUE) &&
+            node_name %in% names(INDEX_NODES)
+    ) {
+        # Known short aliases resolve via INDEX_NODES before URL normalization,
+        # so ORNL and LLNL both map to the shared ESGF 1.5 Bridge endpoint.
+        index_node <- unname(INDEX_NODES[[node_name]])
+    }
     # curl::curl_parse_url() requires scheme and host to present
     if (!grepl("://", index_node, fixed = TRUE)) {
         index_node <- paste0("https://", index_node)
@@ -1745,6 +1758,24 @@ query__normalize_node <- function(index_node, raw = FALSE) {
         url <- sub("/$", "", url)
     }
     url
+}
+# }}}
+# Resolve one or more public ESGF index-node names or URLs to unique normalized
+# endpoints, preserving caller priority order.
+# query__normalize_nodes {{{
+query__normalize_nodes <- function(index_nodes, default = NULL) {
+    if (is.null(index_nodes)) {
+        index_nodes <- default
+    }
+    checkmate::assert_character(
+        index_nodes,
+        any.missing = FALSE,
+        min.len = 1L,
+        min.chars = 1L
+    )
+    # Normalize before de-duplication because ORNL and legacy LLNL aliases/URLs
+    # resolve to the same operational ORNL bridge and must not retry twice.
+    unique(vapply(index_nodes, query__normalize_node, character(1L)))
 }
 # }}}
 # query__build

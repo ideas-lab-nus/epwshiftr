@@ -1041,4 +1041,33 @@ test_that("shift_reference__resolve_historical() forwards sites and normalizes e
     expect_false("method" %in% names(call2))
 })
 
+test_that("shift_cmip6() resolves ESGF index-node short aliases consistently with shift_cmip6_avail() and esg_query()", {
+    bridge_url <- "https://esgf-node.ornl.gov/esgf-1-5-bridge"
+    dkrz_url <- "https://esgf-data.dkrz.de"
+    nci_url <- "https://esgf.nci.org.au"
+
+    climate <- shift_cmip6(
+        model = "ACCESS-CM2",
+        scenarios = "ssp585",
+        index_nodes = c(
+            "ORNL",
+            "llnl",
+            "DKRZ",
+            "https://esgf-data.dkrz.de/",
+            "nci"
+        )
+    )
+    expect_identical(
+        climate@index_nodes,
+        c(bridge_url, dkrz_url, nci_url)
+    )
+    expect_identical(
+        climate@index_nodes,
+        availability__index_nodes(c("ORNL", "LLNL", "dkrz", "NCI"))
+    )
+    expect_identical(esg_query(index_node = "ORNL")$index_node(), bridge_url)
+    expect_identical(esg_query(index_node = "dkrz")$index_node(), dkrz_url)
+    expect_error(shift_cmip6("ACCESS-CM2", "ssp585", index_nodes = ""))
+})
+
 # vim: fdm=marker :

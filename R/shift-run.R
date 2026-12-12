@@ -2672,7 +2672,12 @@ shift_run__cmip6_collect_files <- function(
     freq_groups <- split(variables, unname(frequencies[variables]))
     docs_list <- vector("list", length(groups) * length(freq_groups))
     first_result <- NULL
+    first_nonempty_result <- NULL
+    n_queries <- 0L
     n_collected <- 0L
+    total_source_count <- 0L
+    total_source_found <- 0L
+    dir_known <- TRUE
     errors <- character(
         length(groups) * length(freq_groups) * length(climate@index_nodes)
     )
@@ -2727,7 +2732,10 @@ shift_run__cmip6_collect_files <- function(
                 if (is.null(cmip6_pin) && length(climate@data_node)) {
                     shift_resolve__query_set(q, "data_node", climate@data_node)
                 }
-                q$datetime_range(start = dt_start, stop = dt_stop)
+                # Omit remote datetime_range() on File queries: ESGF nodes
+                # (including ORNL ESGF 1.5 Bridge) return 0 rows or drop
+                # multi-file time-chunked outputs and mid-month monthly bounds.
+                # Filter locally after collection via $filter_time() instead.
                 all_filters <- utils::modifyList(climate@filters, extra_filters)
                 if (!is.null(cmip6_pin)) {
                     all_filters[c("latest", "replica", "data_node")] <- NULL
@@ -2763,6 +2771,27 @@ shift_run__cmip6_collect_files <- function(
                     stats::setNames(err_slice, rep("x", length(err_slice)))
                 ))
             }
+            # Apply local DRS time filtering after collection so multi-file
+            # chunked CMIP6 outputs and monthly end-of-year ranges (e.g.,
+            # 210012) are matched by filename range rather than stale or
+            # Gregorian-surrogate Solr metadata; records without DRS tokens are
+            # kept with a warning.
+            collected_one <- collected_one$filter_time(
+                start = dt_start,
+                stop = dt_stop,
+                method = "drs"
+            )
+            n_queries <- n_queries + 1L
+            dir_one <- opendap__directory(collected_one$selection())
+            if (
+                is.na(dir_one$source_count) || is.na(dir_one$source_num_found)
+            ) {
+                dir_known <- FALSE
+            } else {
+                total_source_count <- total_source_count + dir_one$source_count
+                total_source_found <- total_source_found +
+                    dir_one$source_num_found
+            }
             if (is.null(first_result)) {
                 first_result <- collected_one
             }
@@ -2770,31 +2799,58 @@ shift_run__cmip6_collect_files <- function(
             if (nrow(st_docs)) {
                 n_collected <- n_collected + 1L
                 docs_list[[n_collected]] <- data.table::as.data.table(st_docs)
+                if (is.null(first_nonempty_result)) {
+                    first_nonempty_result <- collected_one
+                }
             }
         }
     }
 
     cmip6_pin <- shift_run__scope_get("cmip6_pin")
-    combined <- if (!n_collected) {
-        first_result
-    } else if (n_collected == 1L) {
+    combined <- if (n_queries <= 1L) {
         first_result
     } else {
-        merged_docs <- data.table::rbindlist(
-            docs_list[seq_len(n_collected)],
-            use.names = TRUE,
-            fill = TRUE
-        )
-        if ("id" %in% names(merged_docs)) {
-            merged_docs <- unique(merged_docs, by = "id")
+        merged_docs <- if (!n_collected) {
+            query_result__state(first_result)$docs()[0L, , drop = FALSE]
+        } else if (n_collected == 1L) {
+            docs_list[[1L]]
+        } else {
+            dt <- data.table::rbindlist(
+                docs_list[seq_len(n_collected)],
+                use.names = TRUE,
+                fill = TRUE
+            )
+            if ("id" %in% names(dt)) {
+                dt <- unique(dt, by = "id")
+            }
+            dt
         }
-        st <- query_result__state(first_result)
+        base_res <- if (!is.null(first_nonempty_result)) {
+            first_nonempty_result
+        } else {
+            first_result
+        }
+        st <- query_result__state(base_res)
         resp <- shift_run__solr_response_envelope(merged_docs)
+        # Preserve aggregated directory completeness across all sub-queries so
+        # an incomplete experiment/frequency group cannot be masked as complete.
+        merged_context <- if (isTRUE(dir_known)) {
+            list(
+                selection = list(
+                    source_count = as.integer(total_source_count),
+                    source_num_found = as.integer(total_source_found),
+                    source_indices = seq_len(nrow(merged_docs))
+                )
+            )
+        } else {
+            list()
+        }
         query_result__new(
             EsgResultFile,
             index_node = st$index_node,
             params = st$parameter,
-            result = resp
+            result = resp,
+            context = merged_context
         )
     }
     if (!is.null(cmip6_pin)) {

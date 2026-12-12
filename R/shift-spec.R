@@ -1301,7 +1301,8 @@ shift_sites <- function(
 #'   scalar pins every variable to one table; a named character vector
 #'   overrides individual variables.
 #' @param activity CMIP6 activity ID.
-#' @param index_nodes Ordered ESGF index nodes used for failover.
+#' @param index_nodes Ordered ESGF index-node names (such as `"ORNL"`, `"DKRZ"`,
+#'   `"NCI"`) or URLs used for failover.
 #' @param data_node Optional ESGF data-node filter.
 #' @export
 # shift_cmip6 {{{
@@ -1334,15 +1335,9 @@ shift_cmip6 <- function(
         frequency <- shift_spec__cmip6_frequency_spec(frequency)
     }
     table <- shift_spec__cmip6_table_spec(table)
-    checkmate::assert_character(
+    index_nodes <- query__normalize_nodes(
         index_nodes,
-        any.missing = FALSE,
-        min.len = 1L,
-        null.ok = TRUE
-    )
-
-    if (is.null(index_nodes)) {
-        index_nodes <- unname(INDEX_NODES[c(
+        default = c(
             "DKRZ",
             "CEDA",
             "ORNL",
@@ -1350,15 +1345,8 @@ shift_cmip6 <- function(
             "NCI",
             "IPSL",
             "LIU"
-        )])
-    }
-    # Normalize before de-duplication because the legacy LLNL endpoint resolves
-    # to the same operational ORNL bridge and must not create a second attempt.
-    index_nodes <- unique(vapply(
-        index_nodes,
-        query__normalize_node,
-        character(1L)
-    ))
+        )
+    )
     ShiftCmip6Spec(
         model = model,
         n_models = n_models,

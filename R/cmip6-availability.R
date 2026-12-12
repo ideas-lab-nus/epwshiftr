@@ -316,36 +316,7 @@ availability__collect <- function(request, store, ui) {
 # Resolve one or more public index-node names/URLs to unique normalized endpoints.
 # availability__index_nodes {{{
 availability__index_nodes <- function(index_nodes) {
-    if (is.null(index_nodes)) {
-        return(availability__index_node(NULL))
-    }
-    checkmate::assert_character(
-        index_nodes,
-        any.missing = FALSE,
-        min.len = 1L,
-        min.chars = 1L
-    )
-    unique(vapply(index_nodes, availability__index_node, character(1L)))
-}
-# }}}
-
-# Resolve a public index-node name or URL to the endpoint used by EsgQuery.
-# availability__index_node {{{
-availability__index_node <- function(index_node) {
-    if (is.null(index_node)) {
-        index_node <- "DKRZ"
-    }
-
-    node_name <- toupper(index_node)
-    if (
-        !grepl("://", index_node, fixed = TRUE) &&
-            node_name %in% names(INDEX_NODES)
-    ) {
-        # Known names use the package node registry; ORNL and LLNL are then
-        # normalized by the query layer to the shared ESGF 1.5 Bridge endpoint.
-        index_node <- unname(INDEX_NODES[[node_name]])
-    }
-    query__normalize_node(index_node)
+    query__normalize_nodes(index_nodes, default = "DKRZ")
 }
 # }}}
 
