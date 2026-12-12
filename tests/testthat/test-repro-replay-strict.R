@@ -373,7 +373,7 @@ test_that("strict replay handles cross-node CMIP6 replica failover, ignores newe
 test_that("strict replay covers extract_cmip6 with cross-node replica failover via webfakes HTTP and DAP2 servers", {
     skip_if_not_installed("webfakes")
     tmp <- withr::local_tempdir("replay-strict-extract-cmip6-")
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
 
     # --- A. In-process webfakes HTTP server failover (always runs without mirai) ---
     nc_path <- file.path(

@@ -1222,7 +1222,7 @@ shift_path__validate_delivery_store_paths <- function(dir, store) {
             "{.arg dir} and {.arg store} must be separate, non-overlapping directories.",
             "x" = "{.arg dir} resolves to {.path {paths$dir}} and {.arg store} resolves to {.path {paths$store}}.",
             "i" = "{.arg dir} receives exported EPW files only.",
-            "i" = "Use a separate {.arg store} directory, or omit {.arg store} to use {.code epwshiftr.dir_store}."
+            "i" = "Use a separate {.arg store} directory, or omit {.arg store} to use {.code epwshiftr.dir.store}."
         ))
     }
     invisible(paths)

@@ -93,7 +93,7 @@ cli_shift_test__mock_monthly_shared <- local({
             )
         }
         withr::local_options(
-            list(epwshiftr.dir_cache = cache_dir),
+            list(epwshiftr.dir.cache = cache_dir),
             .local_envir = env
         )
         test_local_serial_source_apply(env = env)

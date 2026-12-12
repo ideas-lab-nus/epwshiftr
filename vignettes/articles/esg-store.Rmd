@@ -35,7 +35,7 @@ if (dir.exists(workflow_root)) {
 dir.create(workflow_root, recursive = TRUE, showWarnings = FALSE)
 
 options(
-    epwshiftr.dir_cache = file.path(workflow_root, "cache")
+    epwshiftr.dir.cache = file.path(workflow_root, "cache")
 )
 
 select_cols <- function(x, cols, n = 10L) {
@@ -591,7 +591,7 @@ esg_store_reset(backup = FALSE, force = TRUE)
 
 Close open store handles and stop active jobs before resetting. To retain
 the old store in place, pass a new directory through the `store` argument or
-change `epwshiftr.dir_store` instead.
+change `epwshiftr.dir.store` instead.
 
 # Store Boundaries
 

@@ -77,11 +77,11 @@
         "epwshiftr.threshold_alpha" = 3,
         # TRUE = normal caching, FALSE = no caching, "offline" = cache-only (no network)
         "epwshiftr.cache" = TRUE,
-        "epwshiftr.dir_store" = store_normalize_path(tools::R_user_dir(
+        "epwshiftr.dir.store" = store_normalize_path(tools::R_user_dir(
             "epwshiftr",
             "data"
         )),
-        "epwshiftr.dir_cache" = store_normalize_path(tools::R_user_dir(
+        "epwshiftr.dir.cache" = store_normalize_path(tools::R_user_dir(
             "epwshiftr",
             "cache"
         ))

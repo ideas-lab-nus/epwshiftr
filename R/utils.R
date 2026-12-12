@@ -624,7 +624,7 @@ esg_store_dir <- function(init = TRUE) {
     checkmate::assert_flag(init)
 
     path <- getOption(
-        "epwshiftr.dir_store",
+        "epwshiftr.dir.store",
         tools::R_user_dir("epwshiftr", "data")
     )
     checkmate::assert_string(path, min.chars = 1L)

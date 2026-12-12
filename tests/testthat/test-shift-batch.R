@@ -2477,7 +2477,7 @@ test_that("multi-site batches execute locally and reuse each site's outputs", {
     skip_on_cran()
     # Fixture catalog identities must not reuse another test's disk cache.
     local_test_cache()
-    withr::local_options(epwshiftr.dir_cache = withr::local_tempdir())
+    withr::local_options(epwshiftr.dir.cache = withr::local_tempdir())
     test_local_dependencies(list(
         availability = function(...) {
             args <- list(...)

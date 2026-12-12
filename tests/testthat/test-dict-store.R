@@ -2,7 +2,7 @@
 test_that("EsgDict$save() writes typed schema-validated JSON", {
     dict <- local_test_esgdict()
     dir <- withr::local_tempdir()
-    withr::local_options(list(epwshiftr.dir_store = dir))
+    withr::local_options(list(epwshiftr.dir.store = dir))
 
     expect_error(EsgDict$new()$save(), "Cannot save an empty")
     empty_path <- file.path(dir, "empty.json")
@@ -53,7 +53,7 @@ test_that("EsgDict$save() writes typed schema-validated JSON", {
 test_that("EsgDict$load() reads stored dictionary entries", {
     dict <- local_test_esgdict()
     dir <- withr::local_tempdir()
-    withr::local_options(list(epwshiftr.dir_store = dir))
+    withr::local_options(list(epwshiftr.dir.store = dir))
     dict$save()
 
     loaded <- EsgDict$new()
@@ -70,7 +70,7 @@ test_that("EsgDict$load() reads stored dictionary entries", {
 
 test_that("EsgDict$load() handles missing entries and malformed JSON", {
     dir <- withr::local_tempdir()
-    withr::local_options(list(epwshiftr.dir_store = dir))
+    withr::local_options(list(epwshiftr.dir.store = dir))
 
     old <- EsgDict$new()
     expect_message(old$load(), "Failed to find a stored ESG Dictionary")

@@ -2749,8 +2749,16 @@ shift_run__cmip6_collect_files <- function(
                         )
                     }
                 }
+                # Pass limit = FALSE so EsgQuery$collect() uses the maximum
+                # Solr page size (this$data_max_limit) rather than the default
+                # 10-record page limit, which stalls high-file-count models.
                 res <- tryCatch(
-                    q$collect(type = "File", all = TRUE, progress = FALSE),
+                    q$collect(
+                        type = "File",
+                        all = TRUE,
+                        limit = FALSE,
+                        progress = FALSE
+                    ),
                     error = identity
                 )
                 if (!inherits(res, "error")) {
@@ -3135,21 +3143,20 @@ shift_run__extract_cmip6 <- function(
         use.names = FALSE
     )
     has_remote <- any(grepl("^https?://", all_urls, ignore.case = TRUE))
-    workers_val <- if (has_remote) {
-        shift_execution__cmip6_workers()
-    } else {
-        1L
-    }
+    transport <- shift_execution__cmip6_opendap_config(remote = has_remote)
     retries_val <- if (has_remote) 2L else 0L
 
     fetch_res <- opendap__fetch(
         files = files,
         requests = requests,
         dest = store_path,
-        workers = workers_val,
+        workers = transport$workers,
         resume = isTRUE(resume) && !isTRUE(overwrite),
+        timeout = transport$timeout,
         retries = retries_val,
         discover = has_remote && is.null(shift_run__scope_get("cmip6_pin")),
+        node_workers = transport$node_workers,
+        replica_cooldown = transport$replica_cooldown,
         acquisition = acquisition
     )
 

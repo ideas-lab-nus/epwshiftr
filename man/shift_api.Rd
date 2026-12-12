@@ -259,7 +259,7 @@ whether to launch a detached \code{Rscript} worker. Single plans return a queued
 \code{ShiftRun}; batches return a queued \code{ShiftBatch} whose single coordinator
 shares source reads and starts child workflows. Both modes honor the same
 source-worker limit from \code{options(epwshiftr.workers = 4L)} (or
-\code{options(epwshiftr.workers.cmip6)}). Use
+\code{options(epwshiftr.cmip6.workers)}). Use
 \code{\link[=shift_status]{shift_status()}} or \code{\link[=shift_watch]{shift_watch()}} to follow source reading and newly
 registered child runs.}
 

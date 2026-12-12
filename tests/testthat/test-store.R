@@ -616,7 +616,7 @@ test_that("EsgStore$new(), metadata, and close lifecycle", {
 
 test_that("site extraction cache is shared without store-local identities", {
     cache_dir <- withr::local_tempdir()
-    withr::local_options(list(epwshiftr.dir_cache = cache_dir))
+    withr::local_options(list(epwshiftr.dir.cache = cache_dir))
     plan <- data.table::data.table(
         plan_id = "plan-a",
         query_id = "query-a",
@@ -2622,7 +2622,7 @@ test_that("EsgStore$plan_region() isolates plans by query while sharing scientif
     expect_equal(nrow(ddb_read_table(priv(store)$conn, "extraction_plan")), 2L)
 
     cache_dir <- withr::local_tempdir()
-    withr::local_options(list(epwshiftr.dir_cache = cache_dir))
+    withr::local_options(list(epwshiftr.dir.cache = cache_dir))
     file <- data.table::as.data.table(ddb_read_table(
         priv(store)$conn,
         "file_catalog"
@@ -3629,7 +3629,7 @@ test_that("Store recovery isolates same-record sources in both extraction modes"
     )
     withr::defer(pool$close(force = TRUE))
     for (mode in c("ordinary", "pooled")) {
-        withr::local_options(epwshiftr.dir_cache = tempfile("recovery-cache-"))
+        withr::local_options(epwshiftr.dir.cache = tempfile("recovery-cache-"))
         receipts <- vector("list", 2L)
         keys <- character(2L)
         for (index in 1:2) {
@@ -5715,7 +5715,7 @@ test_that("esg_store() opens and creates stores using esg_store_dir() by default
     root <- tempfile("epwshiftr-esg-store-")
     on.exit(unlink(root, recursive = TRUE), add = TRUE)
     withr::local_options(list(
-        epwshiftr.dir_store = root,
+        epwshiftr.dir.store = root,
         epwshiftr.verbose = FALSE
     ))
 

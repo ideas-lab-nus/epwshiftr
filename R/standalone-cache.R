@@ -775,12 +775,12 @@ cache__missing <- function(x) {
 # cache__get {{{
 cache__get <- function() {
     if (is.null(cache__env$cache)) {
-        cache_dir <- cache__option("dir_cache", cache__default_dir())
+        cache_dir <- cache__option("dir.cache", cache__default_dir())
         cache__env$cache <- DiskCache$new(
             dir = cache_dir,
-            max_size = cache__option("cache_max_size", 1024^3),
-            max_age = cache__option("cache_max_age", 30 * 60),
-            max_n = cache__option("cache_max_n", Inf)
+            max_size = cache__option("cache.max_size", 1024^3),
+            max_age = cache__option("cache.max_age", 30 * 60),
+            max_n = cache__option("cache.max_n", Inf)
         )
     }
     cache__env$cache

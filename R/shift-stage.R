@@ -708,7 +708,7 @@ shift_collect <- S7::new_generic(
 #'   `ShiftRun`; batches return a queued `ShiftBatch` whose single coordinator
 #'   shares source reads and starts child workflows. Both modes honor the same
 #'   source-worker limit from `options(epwshiftr.workers = 4L)` (or
-#'   `options(epwshiftr.workers.cmip6)`). Use
+#'   `options(epwshiftr.cmip6.workers)`). Use
 #'   [shift_status()] or [shift_watch()] to follow source reading and newly
 #'   registered child runs.
 #' @param resume Whether to reuse complete existing downloads, extraction

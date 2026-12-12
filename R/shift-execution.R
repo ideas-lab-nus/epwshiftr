@@ -8,17 +8,20 @@ shift_execution__options <- function() {
         epwshiftr.progress = interactive(),
         epwshiftr.threshold_alpha = 3,
         epwshiftr.cache = TRUE,
-        epwshiftr.dir_store = tools::R_user_dir("epwshiftr", "data"),
-        epwshiftr.dir_cache = tools::R_user_dir("epwshiftr", "cache"),
-        epwshiftr.ui_height = NULL,
+        epwshiftr.dir.store = tools::R_user_dir("epwshiftr", "data"),
+        epwshiftr.dir.cache = tools::R_user_dir("epwshiftr", "cache"),
+        epwshiftr.ui.height = NULL,
         epwshiftr.workers = 4L,
-        epwshiftr.workers.cmip6 = NULL,
-        epwshiftr.workers.reanalysis = NULL,
-        epwshiftr.cache_max_size = 1024^3,
-        epwshiftr.cache_max_age = 30 * 60,
-        epwshiftr.cache_max_n = Inf,
+        epwshiftr.cmip6.workers = NULL,
+        epwshiftr.reanalysis.workers = NULL,
+        epwshiftr.cache.max_size = 1024^3,
+        epwshiftr.cache.max_age = 30 * 60,
+        epwshiftr.cache.max_n = Inf,
         epwshiftr.query.timeout = 300,
-        epwshiftr.query.connect_timeout = 30
+        epwshiftr.query.connect_timeout = 30,
+        epwshiftr.cmip6.node_workers = NULL,
+        epwshiftr.cmip6.replica_cooldown = 60,
+        epwshiftr.cmip6.timeout = 180
     )
     # Read only supported settings; unrelated session options stay outside
     # the persisted configuration, including when a default is NULL.
@@ -33,19 +36,35 @@ shift_execution__options <- function() {
     })
     checkmate::assert_count(defaults$epwshiftr.workers, positive = TRUE)
     checkmate::assert_count(
-        defaults$epwshiftr.workers.cmip6,
+        defaults$epwshiftr.cmip6.workers,
         positive = TRUE,
         null.ok = TRUE
     )
     checkmate::assert_count(
-        defaults$epwshiftr.workers.reanalysis,
+        defaults$epwshiftr.reanalysis.workers,
         positive = TRUE,
         null.ok = TRUE
     )
+    checkmate::assert_count(
+        defaults$epwshiftr.cmip6.node_workers,
+        positive = TRUE,
+        null.ok = TRUE
+    )
+    checkmate::assert_number(
+        defaults$epwshiftr.cmip6.replica_cooldown,
+        lower = 0,
+        upper = 3600,
+        finite = TRUE
+    )
+    checkmate::assert_number(
+        defaults$epwshiftr.cmip6.timeout,
+        lower = 0.1,
+        finite = TRUE
+    )
     for (name in c(
-        "epwshiftr.cache_max_size",
-        "epwshiftr.cache_max_age",
-        "epwshiftr.cache_max_n"
+        "epwshiftr.cache.max_size",
+        "epwshiftr.cache.max_age",
+        "epwshiftr.cache.max_n"
     )) {
         checkmate::assert_number(defaults[[name]], lower = 0)
     }
@@ -54,26 +73,66 @@ shift_execution__options <- function() {
 # }}}
 
 # Resolve bounded concurrency for CMIP6/ESGF remote reads. Defaults to the
-# global `epwshiftr.workers` ceiling unless `epwshiftr.workers.cmip6` or an
+# global `epwshiftr.workers` ceiling unless `epwshiftr.cmip6.workers` or an
 # explicit `workers` argument overrides it.
 # shift_execution__cmip6_workers {{{
-shift_execution__cmip6_workers <- function(workers = NULL) {
+shift_execution__cmip6_workers <- function(workers = NULL, opts = NULL) {
     if (!is.null(workers)) {
         checkmate::assert_count(workers, positive = TRUE)
         return(as.integer(workers))
     }
-    opts <- shift_execution__options()
-    if (!is.null(opts$epwshiftr.workers.cmip6)) {
-        return(as.integer(opts$epwshiftr.workers.cmip6))
+    if (is.null(opts)) {
+        opts <- shift_execution__options()
+    }
+    if (!is.null(opts$epwshiftr.cmip6.workers)) {
+        return(as.integer(opts$epwshiftr.cmip6.workers))
     }
     as.integer(opts$epwshiftr.workers)
+}
+# }}}
+
+# Resolve transport controls for CMIP6 subset acquisition from the validated
+# execution options snapshot. Remote runs default to up to 4 concurrent readers
+# per data node (bounded by `workers`) and a 60s replica cooldown so stalled
+# nodes fail over promptly; local offline runs stay serial with zero cooldown
+# for deterministic tests and local NetCDF reads.
+# shift_execution__cmip6_opendap_config {{{
+shift_execution__cmip6_opendap_config <- function(
+    workers = NULL,
+    remote = TRUE
+) {
+    checkmate::assert_flag(remote)
+    opts <- shift_execution__options()
+    workers_val <- if (isTRUE(remote)) {
+        shift_execution__cmip6_workers(workers = workers, opts = opts)
+    } else {
+        1L
+    }
+    node_workers_val <- if (!isTRUE(remote)) {
+        1L
+    } else if (!is.null(opts$epwshiftr.cmip6.node_workers)) {
+        as.integer(opts$epwshiftr.cmip6.node_workers)
+    } else {
+        min(workers_val, 4L)
+    }
+    cooldown_val <- if (isTRUE(remote)) {
+        as.numeric(opts$epwshiftr.cmip6.replica_cooldown)
+    } else {
+        0
+    }
+    list(
+        workers = workers_val,
+        node_workers = node_workers_val,
+        replica_cooldown = cooldown_val,
+        timeout = as.numeric(opts$epwshiftr.cmip6.timeout)
+    )
 }
 # }}}
 
 # Resolve bounded concurrency for ERA5/reanalysis remote retrieval. Defaults
 # conservatively to min(epwshiftr.workers, 3L) so single-account CDS queues
 # are not saturated while explicit serial mode (`epwshiftr.workers = 1L`) or
-# explicit `epwshiftr.workers.reanalysis` overrides are respected verbatim.
+# explicit `epwshiftr.reanalysis.workers` overrides are respected verbatim.
 # shift_execution__reanalysis_workers {{{
 shift_execution__reanalysis_workers <- function(workers = NULL) {
     if (!is.null(workers)) {
@@ -81,8 +140,8 @@ shift_execution__reanalysis_workers <- function(workers = NULL) {
         return(as.integer(workers))
     }
     opts <- shift_execution__options()
-    if (!is.null(opts$epwshiftr.workers.reanalysis)) {
-        return(as.integer(opts$epwshiftr.workers.reanalysis))
+    if (!is.null(opts$epwshiftr.reanalysis.workers)) {
+        return(as.integer(opts$epwshiftr.reanalysis.workers))
     }
     min(as.integer(opts$epwshiftr.workers), 3L)
 }
@@ -185,9 +244,9 @@ shift_execution__context <- function(root, job, store = NULL, parent = NULL) {
         jsonlite::fromJSON(job$ui_json[[1L]], simplifyVector = TRUE)$execution
     }
     for (name in c(
-        "epwshiftr.cache_max_size",
-        "epwshiftr.cache_max_age",
-        "epwshiftr.cache_max_n"
+        "epwshiftr.cache.max_size",
+        "epwshiftr.cache.max_age",
+        "epwshiftr.cache.max_n"
     )) {
         if (is.null(context$options[[name]])) context$options[[name]] <- Inf
     }

@@ -1223,7 +1223,7 @@ test_that("EsgQuery$collect() checks local dictionary only when present", {
     expect_s3_class(res, "EsgResultDataset")
 
     local_esgdict_default(NULL)
-    withr::local_options(epwshiftr.dir_store = withr::local_tempdir())
+    withr::local_options(epwshiftr.dir.store = withr::local_tempdir())
     expect_warning(res2 <- q$collect(), NA)
     expect_s3_class(res2, "EsgResultDataset")
 })

@@ -1434,7 +1434,7 @@ not certify provider availability or scientific acceptance.
 
 Independent remote reads run concurrently, with at most
 \code{getOption("epwshiftr.workers", 4L)} source tasks per call (or
-\code{getOption("epwshiftr.workers.cmip6")} when set).
+\code{getOption("epwshiftr.cmip6.workers")} when set).
 Set \code{options(epwshiftr.workers = 1L)} for serial reads. The same
 limit applies to shared batch acquisition; separate R sessions have
 separate limits. The calling process owns manifest and Parquet writes.

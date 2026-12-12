@@ -3,7 +3,7 @@ get_cache_epw()
 # Isolate the default store directory per test worker so parallel runs never
 # collide across workers or write into the user's package data directory.
 test_store_dir <- tempfile("epwshiftr-test-store-")
-old_store_option <- options("epwshiftr.dir_store" = test_store_dir)
+old_store_option <- options("epwshiftr.dir.store" = test_store_dir)
 withr::defer(
     {
         options(old_store_option)
@@ -33,7 +33,7 @@ withr::defer(
 # reuse. Keep those disposable entries inside the test session so package
 # checks never write to, or reuse state from, the user's normal cache.
 test_cache_dir <- tempfile("epwshiftr-test-cache-")
-old_cache_option <- options("epwshiftr.dir_cache" = test_cache_dir)
+old_cache_option <- options("epwshiftr.dir.cache" = test_cache_dir)
 withr::defer(
     {
         options(old_cache_option)
