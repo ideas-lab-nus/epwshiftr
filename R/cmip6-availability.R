@@ -2854,6 +2854,81 @@ eligibility__complete_pairs <- function(
 }
 # }}}
 
+# For partial-enabled runs, retain identities that cover at least one complete
+# scenario and record how many requested scenarios each identity can fulfil.
+# Reuses a pre-indexed File catalog when supplied.
+# eligibility__partial_file_candidates {{{
+eligibility__partial_file_candidates <- function(
+    catalog,
+    models,
+    experiments,
+    variables,
+    years,
+    frequency,
+    table,
+    requirements = NULL,
+    grid = NULL,
+    coverage_index = NULL
+) {
+    if (is.null(coverage_index)) {
+        coverage_index <- eligibility__file_year_index(
+            eligibility__file_catalog(catalog),
+            years
+        )
+    }
+    parts <- lapply(experiments, function(experiment) {
+        rows <- eligibility__file_candidates(
+            catalog = catalog,
+            models = models,
+            experiments = experiment,
+            variables = variables,
+            years = years,
+            frequency = frequency,
+            table = table,
+            requirements = requirements,
+            grid = grid,
+            coverage_index = coverage_index
+        )
+        data.table::set(
+            rows,
+            j = "requested_experiment",
+            value = rep(experiment, nrow(rows))
+        )
+        rows
+    })
+    rows <- data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
+    if (!nrow(rows)) {
+        if ("requested_experiment" %in% names(rows)) {
+            data.table::set(rows, j = "requested_experiment", value = NULL)
+        }
+        if (!"case_count" %in% names(rows)) {
+            data.table::set(rows, j = "case_count", value = integer())
+        }
+        return(rows)
+    }
+    rows[,
+        .(
+            complete = any(complete %in% TRUE),
+            case_count = as.integer(sum(complete %in% TRUE)),
+            missing = paste(stats::na.omit(missing), collapse = "; ")
+        ),
+        by = .(
+            source_id,
+            variant_label,
+            grid_label,
+            frequency,
+            table_id,
+            required_partition_key,
+            requirement_key,
+            partition_key,
+            partitions_json,
+            required_native_grid,
+            all_native_grid
+        )
+    ]
+}
+# }}}
+
 # Select one common, ordered source alternative for each complete native
 # identity across future and historical roles, indexing each catalog once.
 # eligibility__pair_candidates {{{
@@ -2871,12 +2946,14 @@ eligibility__pair_candidates <- function(
     frequency,
     table,
     requirements,
-    grid
+    grid,
+    allow_partial = "case_count" %in% names(future)
 ) {
     original <- list(future = future, reference = reference)
     if (all(lengths(requirements) == 1L)) {
         return(original)
     }
+    allow_partial <- isTRUE(allow_partial)
 
     # Enumerate AND-sets in the recipe's existing OR preference order. Each
     # forced set is applied to both roles, never stitched across identities.
@@ -2936,18 +3013,33 @@ eligibility__pair_candidates <- function(
             value <- table[intersect(names(table), selected_variables)]
             if (length(value)) value else NULL
         }
-        selected_future <- eligibility__file_candidates(
-            catalog = future_catalog,
-            models = models,
-            experiments = scenarios,
-            variables = selected_variables,
-            years = future_years,
-            frequency = selected_frequency,
-            table = selected_table,
-            requirements = sets[[i]],
-            grid = grid,
-            coverage_index = future_index
-        )
+        selected_future <- if (allow_partial) {
+            eligibility__partial_file_candidates(
+                catalog = future_catalog,
+                models = models,
+                experiments = scenarios,
+                variables = selected_variables,
+                years = future_years,
+                frequency = selected_frequency,
+                table = selected_table,
+                requirements = sets[[i]],
+                grid = grid,
+                coverage_index = future_index
+            )
+        } else {
+            eligibility__file_candidates(
+                catalog = future_catalog,
+                models = models,
+                experiments = scenarios,
+                variables = selected_variables,
+                years = future_years,
+                frequency = selected_frequency,
+                table = selected_table,
+                requirements = sets[[i]],
+                grid = grid,
+                coverage_index = future_index
+            )
+        }
         selected_reference <- eligibility__file_candidates(
             catalog = reference_catalog,
             models = models,
@@ -2960,9 +3052,18 @@ eligibility__pair_candidates <- function(
             grid = grid,
             coverage_index = reference_index
         )
+        pair_tbl <- eligibility__complete_pairs(
+            selected_future,
+            selected_reference
+        )
+        keep_cols <- if (allow_partial && "case_count" %in% names(pair_tbl)) {
+            c(identity, "case_count")
+        } else {
+            identity
+        }
         common <- data.table::as.data.table(data.table::copy(collapse::ss(
-            eligibility__complete_pairs(selected_future, selected_reference),
-            j = identity,
+            pair_tbl,
+            j = keep_cols,
             check = FALSE
         )))
         data.table::set(
@@ -2976,13 +3077,22 @@ eligibility__pair_candidates <- function(
             reference = selected_reference
         )
     }
-    common <- data.table::rbindlist(pairs, use.names = TRUE)
+    common <- data.table::rbindlist(pairs, use.names = TRUE, fill = TRUE)
     if (!nrow(common)) {
         # Keep the original failed candidates so diagnostics retain the actual
         # missing-role/variable evidence instead of turning failure into empty input.
         return(original)
     }
-    data.table::setorderv(common, "alternative_rank")
+    if (allow_partial && "case_count" %in% names(common)) {
+        data.table::setorderv(
+            common,
+            cols = c("case_count", "alternative_rank"),
+            order = c(-1L, 1L),
+            na.last = TRUE
+        )
+    } else {
+        data.table::setorderv(common, "alternative_rank")
+    }
     native_identity <- setdiff(identity, "requirement_key")
     common <- collapse::ss(
         common,
@@ -3022,7 +3132,8 @@ eligibility__pair_candidates <- function(
     result <- lapply(c("future", "reference"), function(role) {
         paired_rows <- data.table::rbindlist(
             lapply(selected, `[[`, role),
-            use.names = TRUE
+            use.names = TRUE,
+            fill = TRUE
         )
         # Retain failed native identities in inspection records. Replace only
         # identities with a valid common alternative, not the diagnostic history.
@@ -3034,7 +3145,11 @@ eligibility__pair_candidates <- function(
             verbose = 0L,
             overid = 2L
         )
-        data.table::rbindlist(list(paired_rows, retained), use.names = TRUE)
+        data.table::rbindlist(
+            list(paired_rows, retained),
+            use.names = TRUE,
+            fill = TRUE
+        )
     })
     names(result) <- c("future", "reference")
     result

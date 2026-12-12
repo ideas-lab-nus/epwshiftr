@@ -640,13 +640,14 @@ shift_batch_plan__resolve_inputs <- function(batch, reporter = NULL) {
                     shift_inspect__file_catalog(store, ref$ids$query_id)
                 }
             ),
-            use.names = TRUE
+            use.names = TRUE,
+            fill = TRUE
         )
         data.table::set(rows, j = "input_id", value = input$input_id)
         rows
     })
     batch@meta$shared_plan <- shift_batch_plan__shared_plan(
-        data.table::rbindlist(catalogs, use.names = TRUE),
+        data.table::rbindlist(catalogs, use.names = TRUE, fill = TRUE),
         shift_batch_plan__consumers(plans, batch@meta$manifest)
     )
     shift_batch__receipt_write(batch)

@@ -1537,4 +1537,139 @@ test_that("period coverage accepts neutral progress and catalog_reader ports wit
     expect_identical(shift_resolve__error_summary(NULL), "Unknown error.")
 })
 
+test_that("allow_partial paired OR alternatives preserve case_count and never crash with 13-vs-14 rbindlist mismatch", {
+    requirements <- list(
+        hurs = list("hurs", c("huss", "tas", "ps")),
+        psl = list("psl", "ps")
+    )
+    variables <- unique(unlist(requirements, recursive = TRUE))
+    scenarios <- c("ssp126", "ssp585")
+
+    # Member r1i1p1f2: complete across both scenarios via hurs + psl (case_count = 2)
+    # Member r2i1p1f2: partial (ssp126 only via huss + tas + ps, missing ssp585; case_count = 1)
+    # Member r3i1p1f2: incomplete in future (tas only; retained via anti-join with case_count = 0)
+    future_catalog <- data.table::rbindlist(list(
+        resolvecheck__paired_catalog(
+            c("hurs", "psl"),
+            "ssp126",
+            member = "r1i1p1f2"
+        ),
+        resolvecheck__paired_catalog(
+            c("hurs", "psl"),
+            "ssp585",
+            member = "r1i1p1f2"
+        ),
+        resolvecheck__paired_catalog(
+            c("huss", "tas", "ps"),
+            "ssp126",
+            member = "r2i1p1f2"
+        ),
+        resolvecheck__paired_catalog("tas", "ssp126", member = "r3i1p1f2")
+    ))
+    reference_catalog <- data.table::rbindlist(list(
+        resolvecheck__paired_catalog(
+            c("hurs", "psl"),
+            "historical",
+            member = "r1i1p1f2"
+        ),
+        resolvecheck__paired_catalog(
+            c("huss", "tas", "ps"),
+            "historical",
+            member = "r2i1p1f2"
+        ),
+        resolvecheck__paired_catalog(
+            c("hurs", "psl"),
+            "historical",
+            member = "r3i1p1f2"
+        )
+    ))
+
+    future_partial <- shift_resolve__cmip6_partial_candidates(
+        future_catalog,
+        models = "Model-A",
+        experiments = scenarios,
+        variables = variables,
+        years = 2055:2065,
+        frequency = "mon",
+        table = "Amon",
+        requirements = requirements,
+        grid = "gn"
+    )
+    reference_cand <- shift_resolve__cmip6_candidates(
+        reference_catalog,
+        models = "Model-A",
+        experiments = "historical",
+        variables = variables,
+        years = 1995:2014,
+        frequency = "mon",
+        table = "Amon",
+        requirements = requirements,
+        grid = "gn"
+    )
+
+    paired <- shift_resolve__cmip6_paired_alternatives(
+        future = future_partial,
+        reference = reference_cand,
+        future_catalog = future_catalog,
+        reference_catalog = reference_catalog,
+        models = "Model-A",
+        scenarios = scenarios,
+        reference_experiment = "historical",
+        future_years = 2055:2065,
+        reference_years = 1995:2014,
+        variables = variables,
+        frequency = "mon",
+        table = "Amon",
+        requirements = requirements,
+        grid = "gn",
+        allow_partial = TRUE
+    )
+
+    expect_true("case_count" %in% names(paired$future))
+    expect_false(anyNA(paired$future$case_count))
+    expect_identical(
+        paired$future[variant_label == "r1i1p1f2"]$case_count,
+        2L
+    )
+    expect_identical(
+        paired$future[variant_label == "r2i1p1f2"]$case_count,
+        1L
+    )
+    expect_true(paired$future[variant_label == "r2i1p1f2"]$complete)
+    expect_identical(
+        paired$future[variant_label == "r3i1p1f2"]$case_count,
+        0L
+    )
+    expect_false(paired$future[variant_label == "r3i1p1f2"]$complete)
+
+    # Downstream shift_resolve__cmip6_select() prefers max(case_count) and
+    # survives NA entries in case_count without silently dropping valid rows.
+    complete_pairs <- shift_resolve__cmip6_complete_pairs(
+        paired$future,
+        paired$reference
+    )
+    picked <- shift_resolve__choose_cmip6_candidates(
+        complete_pairs,
+        models = "Model-A",
+        member = NULL,
+        grid = "gn"
+    )
+    expect_identical(picked$variant_label, "r1i1p1f2")
+
+    with_na <- data.table::copy(complete_pairs)
+    data.table::set(
+        with_na,
+        i = which(with_na$variant_label == "r2i1p1f2"),
+        j = "case_count",
+        value = NA_integer_
+    )
+    picked_na <- shift_resolve__choose_cmip6_candidates(
+        with_na,
+        models = "Model-A",
+        member = NULL,
+        grid = "gn"
+    )
+    expect_identical(picked_na$variant_label, "r1i1p1f2")
+})
+
 # vim: fdm=marker :

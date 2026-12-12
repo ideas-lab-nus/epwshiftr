@@ -187,14 +187,14 @@ test_that("reference inputs reject implicit repairs and ambiguous units or times
     }
     for (field in c("rsds", "clt", "pr")) {
         input <- era_epw__normalize(reference_test__bundle())
-        input$data[[field]][1] <- -1e-9
+        input$data[[field]][1] <- -0.05
         expect_error(
             reference_test__annual(normalized = input),
             "physical inconsistency"
         )
     }
     input <- era_epw__normalize(reference_test__bundle())
-    input$data$tdps[1] <- input$data$tas[1] + 0.0001
+    input$data$tdps[1] <- input$data$tas[1] + 0.05
     expect_error(
         reference_test__annual(normalized = input),
         "physical inconsistency"
@@ -698,18 +698,26 @@ test_that("fractional reference calendars preserve overlap energy and leap hours
     expect_true(reused$reused)
 })
 
-# Two individually unsaturated endpoints can yield supersaturation under T/e
-# interpolation. This is a physical failure, never a reason to silently clip.
-test_that("fractional alignment exposes moisture conflicts and invalid endpoints", {
+# Two individually unsaturated endpoints can slightly overshoot saturation under
+# linear T/e interpolation due to convexity of e_s(T). Fractional alignment
+# clamps that convexity overshoot to saturation (Td = T) and audits it
+# explicitly, while genuinely invalid endpoints still abort strictly.
+test_that("fractional alignment audits convex saturation overshoot and rejects invalid endpoints", {
     input <- era_epw__normalize(fractional_test__bundle())$data[1:2]
     data.table::set(input, j = "tas", value = c(293.0739746, 291.6134949))
     data.table::set(input, j = "tdps", value = c(293.057251, 291.6097412))
     calendar <- era_epw__calendar(2000, 9.5, "keep")[1]
     calendar$utc_time <- input$utc_time[1] + 1800
     expect_true(all(input$tdps < input$tas))
-    expect_error(
-        era_epw__align_local(input, calendar),
-        "physical inconsistency"
+    aligned <- era_epw__align_local(input, calendar)
+    expect_equal(aligned$data$tdps, aligned$data$tas)
+    expect_identical(
+        aligned$adjustments$fractional_interpolation_saturation_clamped$hours,
+        1L
+    )
+    expect_gt(
+        aligned$adjustments$fractional_interpolation_saturation_clamped$max_delta,
+        0
     )
     input$tdps <- 270
     input$rsds <- c(-1, 3)
@@ -1325,6 +1333,138 @@ test_that("era_epw__job keeps its 7-parameter signature, preserves provenance$ge
         simplifyVector = FALSE
     )
     expect_true(grepl(rfc3339_pat, rec_fail$time))
+})
+
+test_that("ERA5 packing quantization tolerances clamp audibly, preserve strict above-tolerance aborts, and handle fractional solar/saturation alignment", {
+    # 1. Within-tolerance ERA5 ARCO float32/packing noise clamps cleanly and
+    #    is audited in receipt$quantization_adjustments.
+    bundle <- reference_test__bundle(2001L)
+    cal <- era_epw__calendar(2001L, 8, "drop")
+    noon_idx <- which(cal$month == 6L & cal$day == 21L & cal$hour == 13L)
+    bundle$data$tdps[1L] <- bundle$data$tas[1L] + 0.00275
+    bundle$data$rsds[2L] <- -3.24e-4 * 3600
+    bundle$data$fdir[2L] <- 0
+    bundle$data$rsds[noon_idx] <- 400 * 3600
+    bundle$data$fdir[noon_idx] <- (400 + 5e-4) * 3600
+    bundle$data$clt[3L] <- -5e-7
+    bundle$data$clt[4L] <- 1 + 5e-7
+    bundle$data$pr[5L] <- -5e-7 / 1000
+
+    dir <- withr::local_tempdir()
+    res <- reference_test__run(dir, data = bundle)
+    expect_identical(res$status, "complete")
+    rec <- jsonlite::read_json(res$receipt[[1L]], simplifyVector = TRUE)
+    adj <- rec$quantization_adjustments
+    expect_true(is.list(adj))
+    expect_identical(as.integer(adj$tdps_above_tas$hours), 1L)
+    expect_equal(adj$tdps_above_tas$max_delta, 0.00275, tolerance = 1e-6)
+    expect_identical(as.integer(adj$rsds_negative$hours), 1L)
+    expect_identical(as.integer(adj$fdir_above_rsds$hours), 1L)
+    expect_identical(as.integer(adj$clt_bounds$hours), 2L)
+    expect_identical(as.integer(adj$pr_negative$hours), 1L)
+
+    # 2. Above-tolerance violations abort with diagnostic variable & magnitude.
+    bad_td <- era_epw__normalize(reference_test__bundle(2001L))
+    bad_td$data$tdps[1L] <- bad_td$data$tas[1L] + 0.05
+    expect_error(
+        reference_test__annual(normalized = bad_td),
+        "tdps > tas"
+    )
+    bad_rsds <- era_epw__normalize(reference_test__bundle(2001L))
+    bad_rsds$data$rsds[1L] <- -0.05
+    expect_error(
+        reference_test__annual(normalized = bad_rsds),
+        "rsds < 0"
+    )
+
+    # 3. Twilight sunrise/sunset boundary hour with tiny refraction sliver
+    #    reclassifies to diffuse conserving GHI = rsds; deep-night still aborts.
+    geom <- solar__epw_interval_geometry(cal, 23.2, 113.3, 8)
+    proj <- geom$effective_solar_projection
+    # Find a dark hour immediately preceding a sunlit hour (sunrise boundary).
+    sunrise_adj <- which(
+        proj <= 0 & c(proj[-1L], proj[[1L]]) > 0
+    )[[1L]]
+    twi_bundle <- reference_test__bundle(2001L)
+    twi_bundle$data$rsds[sunrise_adj] <- 0.06 * 3600
+    twi_bundle$data$fdir[sunrise_adj] <- 0.02 * 3600
+    twi_annual <- reference_test__annual(twi_bundle)
+    expect_equal(
+        twi_annual$weather$global_horizontal_radiation[sunrise_adj],
+        0.06,
+        tolerance = 1e-12
+    )
+    expect_equal(
+        twi_annual$weather$diffuse_horizontal_radiation[sunrise_adj],
+        0.06,
+        tolerance = 1e-12
+    )
+    expect_equal(
+        twi_annual$weather$direct_normal_radiation[sunrise_adj],
+        0
+    )
+    expect_identical(
+        twi_annual$adjustments$twilight_zero_projection_fdir$hours,
+        1L
+    )
+    # Boundary hour exceeding twilight threshold still aborts strictly.
+    twi_big <- reference_test__bundle(2001L)
+    twi_big$data$rsds[sunrise_adj] <- 5 * 3600
+    twi_big$data$fdir[sunrise_adj] <- 2 * 3600
+    expect_error(
+        reference_test__annual(twi_big),
+        "without solar projection"
+    )
+
+    # 4. Fractional UTC+9.5 (Darwin): convex saturation interpolation and
+    #    solar-projection-weighted shortwave splitting prevent dark-hour beam
+    #    smearing and conserve shortwave energy.
+    frac <- fractional_test__bundle()
+    # Set saturated alternating hours (295 K and 300 K) to trigger Jensen
+    # vapour-pressure convexity overshoot on fractional interpolation.
+    frac$data$tas <- ifelse(
+        (as.numeric(frac$data$utc_time) / 3600) %% 2 == 0,
+        295,
+        300
+    )
+    frac$data$tdps <- frac$data$tas
+    # Inject realistic sunlit shortwave on a single Darwin daytime day.
+    darwin <- shift_site(
+        "darwin",
+        lat = -12.415,
+        lon = 130.877,
+        metadata = list(timezone = 9.5, elevation = 31.4)
+    )
+    darwin_utc <- frac$data$utc_time
+    sun_hours <- format(darwin_utc, "%Y-%m-%d", tz = "UTC") == "2000-06-15" &
+        as.integer(format(darwin_utc, "%H", tz = "UTC")) %in% 0:9
+    # Assign 200 Wh/m2 GHI and 100 Wh/m2 FDIR on sunlit UTC hours (including
+    # sunset UTC hour 09:00 covering 17:30-18:30 local, straddling sunset).
+    frac$data$rsds[sun_hours] <- 200
+    frac$data$fdir[sun_hours] <- 100
+    norm_frac <- era_epw__normalize(frac)
+    annual_frac <- reference_test__annual(
+        normalized = norm_frac,
+        year = 2000L,
+        leap_day = "drop",
+        site = darwin
+    )
+    expect_true(all(
+        annual_frac$weather$dew_point_temperature <=
+            annual_frac$weather$dry_bulb_temperature + 1e-12
+    ))
+    expect_gt(
+        annual_frac$adjustments$fractional_interpolation_saturation_clamped$hours,
+        0L
+    )
+    # Total shortwave energy across June 15 local day is conserved exactly.
+    june_mask <- annual_frac$weather$month == 6L &
+        annual_frac$weather$day %in% 15:16
+    expect_equal(
+        sum(annual_frac$weather$global_horizontal_radiation[june_mask]),
+        sum(frac$data$rsds[sun_hours]),
+        tolerance = 1e-9
+    )
 })
 
 # vim: fdm=marker :

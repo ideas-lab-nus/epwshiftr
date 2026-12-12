@@ -1761,4 +1761,94 @@ test_that("sobie_curry availability accepts (hurs, ps) and (hurs, psl), prefers 
     expect_false(mat[source_id == "Invalid-huss-psl"]$selected)
 })
 
+test_that("eligibility__pair_candidates preserves case_count under allow_partial with OR alternatives and retained incomplete members", {
+    requirements <- list(hurs = list("hurs", c("huss", "tas", "ps")))
+    variables <- c("hurs", "huss", "tas", "ps")
+    scenarios <- c("ssp126", "ssp585")
+
+    make_rows <- function(vars, exp, member) {
+        is_hist <- identical(exp, "historical")
+        dt <- eligibility_test__catalog(
+            vars,
+            source = "UKESM1-0-LL",
+            experiments = exp,
+            member = member,
+            frequency = "mon",
+            table = "Amon",
+            grid = "gn"
+        )
+        dt$datetime_start <- if (is_hist) {
+            "1995-01-01T00:00:00Z"
+        } else {
+            "2041-01-01T00:00:00Z"
+        }
+        dt$datetime_end <- if (is_hist) {
+            "2014-12-31T23:59:59Z"
+        } else {
+            "2060-12-31T23:59:59Z"
+        }
+        dt
+    }
+
+    future_cat <- data.table::rbindlist(list(
+        make_rows("hurs", "ssp126", "r1i1p1f2"),
+        make_rows("hurs", "ssp585", "r1i1p1f2"),
+        make_rows(c("huss", "tas", "ps"), "ssp126", "r2i1p1f2"),
+        make_rows("tas", "ssp126", "r3i1p1f2")
+    ))
+    ref_cat <- data.table::rbindlist(list(
+        make_rows("hurs", "historical", "r1i1p1f2"),
+        make_rows(c("huss", "tas", "ps"), "historical", "r2i1p1f2"),
+        make_rows("hurs", "historical", "r3i1p1f2")
+    ))
+
+    future_partial <- shift_resolve__cmip6_partial_candidates(
+        future_cat,
+        models = "UKESM1-0-LL",
+        experiments = scenarios,
+        variables = variables,
+        years = 2041:2060,
+        frequency = "mon",
+        table = "Amon",
+        requirements = requirements,
+        grid = "gn"
+    )
+    ref_cand <- eligibility__file_candidates(
+        ref_cat,
+        models = "UKESM1-0-LL",
+        experiments = "historical",
+        variables = variables,
+        years = 1995:2014,
+        frequency = "mon",
+        table = "Amon",
+        requirements = requirements,
+        grid = "gn"
+    )
+
+    paired <- eligibility__pair_candidates(
+        future = future_partial,
+        reference = ref_cand,
+        future_catalog = future_cat,
+        reference_catalog = ref_cat,
+        models = "UKESM1-0-LL",
+        scenarios = scenarios,
+        reference_experiment = "historical",
+        future_years = 2041:2060,
+        reference_years = 1995:2014,
+        variables = variables,
+        frequency = "mon",
+        table = "Amon",
+        requirements = requirements,
+        grid = "gn"
+    )
+    expect_identical(
+        sort(paired$future$variant_label),
+        c("r1i1p1f2", "r2i1p1f2", "r3i1p1f2")
+    )
+    expect_false(anyNA(paired$future$case_count))
+    expect_identical(paired$future[variant_label == "r1i1p1f2"]$case_count, 2L)
+    expect_identical(paired$future[variant_label == "r2i1p1f2"]$case_count, 1L)
+    expect_identical(paired$future[variant_label == "r3i1p1f2"]$case_count, 0L)
+})
+
 # vim: fdm=marker :
