@@ -663,6 +663,19 @@ shift_run__task_execute <- function(
                         last_error = NA_character_
                     )
                 )
+                # Persist stage diagnostics on standalone staged runs just as
+                # `shift_epw_future()` does, so `shift_get()` -> `shift_inspect()`
+                # exposes scientific warnings and info records across sessions.
+                if (
+                    is.data.frame(result@diagnostics) &&
+                        nrow(result@diagnostics)
+                ) {
+                    shift_run_store__diagnostics_record(
+                        opened,
+                        run_id,
+                        result@diagnostics
+                    )
+                }
                 report_method <- if (isTRUE(detached)) {
                     "operation_detached"
                 } else if (isTRUE(empty_collection)) {

@@ -298,42 +298,34 @@ kqdm__density_cdf <- function(values, resolved, label) {
         if (reflect_upper) {
             reflected <- c(reflected, list(2 * upper_bound - values))
         }
-        density_values <- unlist(reflected, use.names = FALSE)
-        estimate <- tryCatch(
-            stats::density(
-                density_values,
-                bw = base_bw,
-                adjust = resolved$bandwidth_adjust,
-                kernel = resolved$kernel,
-                n = resolved$grid_points,
-                from = from,
-                to = to,
-                na.rm = FALSE
-            ),
-            error = function(error) {
-                cli::cli_abort(
-                    "Kernel-density Quantile Delta Mapping could not fit {.val {label}} with bandwidth method {.val {resolved$bandwidth_method}}: {conditionMessage(error)}"
-                )
-            }
+        density_args <- list(
+            x = unlist(reflected, use.names = FALSE),
+            from = from,
+            to = to
         )
     } else {
-        estimate <- tryCatch(
-            stats::density(
-                values,
-                bw = base_bw,
-                adjust = resolved$bandwidth_adjust,
-                kernel = resolved$kernel,
-                n = resolved$grid_points,
-                cut = 3,
-                na.rm = FALSE
-            ),
-            error = function(error) {
-                cli::cli_abort(
-                    "Kernel-density Quantile Delta Mapping could not fit {.val {label}} with bandwidth method {.val {resolved$bandwidth_method}}: {conditionMessage(error)}"
-                )
-            }
-        )
+        density_args <- list(x = values, cut = 3)
     }
+    estimate <- tryCatch(
+        do.call(
+            stats::density,
+            c(
+                density_args,
+                list(
+                    bw = base_bw,
+                    adjust = resolved$bandwidth_adjust,
+                    kernel = resolved$kernel,
+                    n = resolved$grid_points,
+                    na.rm = FALSE
+                )
+            )
+        ),
+        error = function(error) {
+            cli::cli_abort(
+                "Kernel-density Quantile Delta Mapping could not fit {.val {label}} with bandwidth method {.val {resolved$bandwidth_method}}: {conditionMessage(error)}"
+            )
+        }
+    )
     bandwidth <- estimate$bw
     if (!is.finite(bandwidth) || bandwidth <= 0) {
         cli::cli_abort(

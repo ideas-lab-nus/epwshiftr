@@ -146,6 +146,10 @@ repro_replay__decode_options <- function(opts) {
     if (is.null(opts) || !is.list(opts) || !length(opts)) {
         return(list())
     }
+    # First simplification collapses JSON list arrays (e.g. mixed numeric and
+    # infinity sentinel strings like `[0, "__epwshiftr_positive_infinity__"]`)
+    # into character vectors that `transform__options_from_spec()` can parse into
+    # numeric `c(0, Inf)`; the second pass simplifies any remaining atomic lists.
     decoded <- repro_replay__json_simplify_atomic(opts)
     decoded <- transform__options_from_spec(decoded)
     decoded <- repro_replay__json_simplify_atomic(decoded)
@@ -498,22 +502,12 @@ repro_replay__transforms_from_spec_lock <- function(
         record <- repro_replay__resolve_transform_record(str_item)
 
         if (identical(mode, "upgrade")) {
-            opts <- repro_replay__decode_options(str_item$options)
-            if ("signal_overrides" %in% names(opts)) {
-                sig_ov <- opts$signal_overrides
-                opts$signal_overrides <- NULL
-                if (
-                    is.list(sig_ov) &&
-                        !is.null(names(sig_ov)) &&
-                        length(sig_ov)
-                ) {
-                    for (sig_nm in names(sig_ov)) {
-                        if (is.null(opts[[sig_nm]])) {
-                            opts[[sig_nm]] <- sig_ov[[sig_nm]]
-                        }
-                    }
-                }
-            }
+            # Upgrade mode rebuilds transforms via public `transform__new()`,
+            # which expects per-variable signal overrides at the top level
+            # rather than nested under internal `signal_overrides`.
+            opts <- transform__options_to_public(
+                repro_replay__decode_options(str_item$options)
+            )
             item_recon <- state__nonempty_chr1(
                 str_item$reconstruction,
                 default = NULL

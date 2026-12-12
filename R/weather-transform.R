@@ -840,7 +840,8 @@ transform__snapshot_json <- function(snapshot) {
         transform__snapshot_from_value(snapshot),
         auto_unbox = TRUE,
         null = "null",
-        na = "null"
+        na = "null",
+        digits = NA
     ))
 }
 # }}}
@@ -894,6 +895,30 @@ transform__options_from_spec <- function(value) {
     decoded[positive] <- Inf
     decoded[negative] <- -Inf
     decoded
+}
+# }}}
+
+# Convert internal resolved recipe options (where per-variable signal settings
+# live under `signal_overrides`) back into the public constructor option shape
+# accepted by `transform__new()` (e.g., during `shift_replay(..., mode = "upgrade")`).
+# transform__options_to_public {{{
+transform__options_to_public <- function(options) {
+    if (is.null(options) || !is.list(options) || !length(options)) {
+        return(list())
+    }
+    out <- options
+    if ("signal_overrides" %in% names(out)) {
+        sig_ov <- out$signal_overrides
+        out$signal_overrides <- NULL
+        if (is.list(sig_ov) && !is.null(names(sig_ov)) && length(sig_ov)) {
+            for (sig_nm in names(sig_ov)) {
+                if (is.null(out[[sig_nm]])) {
+                    out[[sig_nm]] <- sig_ov[[sig_nm]]
+                }
+            }
+        }
+    }
+    out
 }
 # }}}
 

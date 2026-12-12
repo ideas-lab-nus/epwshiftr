@@ -335,7 +335,7 @@ shift_persist__spec_json <- function(spec) {
         auto_unbox = TRUE,
         null = "null",
         na = "null",
-        digits = 15,
+        digits = NA,
         POSIXt = "ISO8601"
     ))
 }
