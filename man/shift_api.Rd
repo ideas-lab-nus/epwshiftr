@@ -483,7 +483,8 @@ overrides individual variables.}
 
 \item{activity}{CMIP6 activity ID.}
 
-\item{index_nodes}{Ordered ESGF index nodes used for failover.}
+\item{index_nodes}{Ordered ESGF index-node names (such as \code{"ORNL"}, \code{"DKRZ"},
+\code{"NCI"}) or URLs used for failover.}
 
 \item{data_node}{Optional ESGF data-node filter.}
 

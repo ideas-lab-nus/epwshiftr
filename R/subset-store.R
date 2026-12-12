@@ -758,11 +758,20 @@ opendap__save_membership <- function(conn, source_key, neighborhoods) {
 # Existing pinned candidates win, matching the former first-row deduplication.
 # opendap__register_candidates {{{
 opendap__register_candidates <- function(conn, candidates) {
+    has_rows <- is.data.frame(candidates) && nrow(candidates) > 0L
+    keys <- if (has_rows && "source_key" %in% names(candidates)) {
+        unique(candidates$source_key)
+    } else {
+        character()
+    }
     prior <- subset_store__read_source_rows(
         conn,
         "subset_candidates",
-        unique(candidates$source_key)
+        keys
     )
+    if (!has_rows) {
+        return(prior)
+    }
     incoming <- unique(
         candidates[, names(prior), with = FALSE],
         by = "candidate_id"

@@ -74,19 +74,81 @@ opendap__file_periods <- function(labels) {
     )
 }
 
+# Typed 0-row source metadata table matching the non-empty access plan attribute.
+opendap__empty_source_metadata <- function() {
+    data.table::data.table(
+        source_key = character(),
+        logical_id = character(),
+        source_id = character(),
+        experiment_id = character(),
+        variant_label = character(),
+        grid_label = character(),
+        table_id = character(),
+        frequency = character(),
+        variable_id = character(),
+        activity_id = character(),
+        institution_id = character(),
+        version = character(),
+        filename = character(),
+        datetime_start = character(),
+        datetime_end = character(),
+        url_download = character(),
+        acquisition_method = character(),
+        dataset_id = character(),
+        instance_id = character(),
+        tracking_id = character(),
+        calendar = character()
+    )
+}
+
+# Typed 0-row candidate plan preserving full schema and attributes so empty
+# File catalogs flow cleanly through subset registration and unmatched reporting.
+opendap__empty_access_plan <- function(selection, directory_complete) {
+    out <- data.table::data.table(
+        source_id = character(),
+        experiment_id = character(),
+        member_id = character(),
+        grid_label = character(),
+        table_id = character(),
+        variable_id = character(),
+        version = character(),
+        checksum_type = character(),
+        checksum = character(),
+        size = character(),
+        data_node = character(),
+        url = character(),
+        logical_id = character(),
+        content_group = integer(),
+        source_key = character(),
+        file_start_year = integer(),
+        file_stop_year = integer(),
+        file_start_key = character(),
+        file_stop_key = character(),
+        priority = integer(),
+        candidate_id = character(),
+        record_index = integer()
+    )
+    attr(out, "selection") <- selection
+    attr(out, "directory_complete") <- directory_complete
+    attr(out, "source_metadata") <- opendap__empty_source_metadata()
+    attr(out, "http_replicas") <- stats::setNames(list(), character())
+    out[]
+}
+
 # Keep endpoint inventory separate from immutable climate content identity.
 opendap__access_plan <- function(files, expand = TRUE) {
     checkmate::assert_flag(expand)
     directory <- opendap__directory(files$selection())
-    if (expand) {
-        files <- files$expand_replicas(service = "OPENDAP", all = TRUE)
-    }
     docs <- query_result__state(files)$docs()
+    if (nrow(docs) && expand) {
+        files <- files$expand_replicas(service = "OPENDAP", all = TRUE)
+        docs <- query_result__state(files)$docs()
+    }
     if (!nrow(docs)) {
-        out <- data.table::data.table()
-        attr(out, "selection") <- files$selection()
-        attr(out, "directory_complete") <- directory$directory_complete
-        return(out)
+        return(opendap__empty_access_plan(
+            files$selection(),
+            directory$directory_complete
+        ))
     }
     # Public parsed services retain every address; the legacy single-URL getter
     # deliberately selects only one and must keep that behavior for old callers.

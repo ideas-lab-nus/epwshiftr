@@ -2672,6 +2672,7 @@ shift_run__cmip6_collect_files <- function(
     freq_groups <- split(variables, unname(frequencies[variables]))
     docs_list <- vector("list", length(groups) * length(freq_groups))
     first_result <- NULL
+    first_nonempty_result <- NULL
     n_collected <- 0L
     errors <- character(
         length(groups) * length(freq_groups) * length(climate@index_nodes)
@@ -2727,7 +2728,10 @@ shift_run__cmip6_collect_files <- function(
                 if (is.null(cmip6_pin) && length(climate@data_node)) {
                     shift_resolve__query_set(q, "data_node", climate@data_node)
                 }
-                q$datetime_range(start = dt_start, stop = dt_stop)
+                # Omit remote datetime_range() on File queries: ESGF nodes
+                # (including ORNL ESGF 1.5 Bridge) return 0 rows or drop
+                # multi-file time-chunked outputs and mid-month monthly bounds.
+                # Filter locally after collection via $filter_time() instead.
                 all_filters <- utils::modifyList(climate@filters, extra_filters)
                 if (!is.null(cmip6_pin)) {
                     all_filters[c("latest", "replica", "data_node")] <- NULL
@@ -2763,6 +2767,14 @@ shift_run__cmip6_collect_files <- function(
                     stats::setNames(err_slice, rep("x", length(err_slice)))
                 ))
             }
+            # Match shift_collect() / shift_resolve__as_esg_query(): prefer
+            # File metadata timestamps when present and parse DRS filename
+            # ranges for ESGF File records that omit datetime_start/end.
+            collected_one <- collected_one$filter_time(
+                start = dt_start,
+                stop = dt_stop,
+                method = "auto"
+            )
             if (is.null(first_result)) {
                 first_result <- collected_one
             }
@@ -2770,6 +2782,9 @@ shift_run__cmip6_collect_files <- function(
             if (nrow(st_docs)) {
                 n_collected <- n_collected + 1L
                 docs_list[[n_collected]] <- data.table::as.data.table(st_docs)
+                if (is.null(first_nonempty_result)) {
+                    first_nonempty_result <- collected_one
+                }
             }
         }
     }
@@ -2778,7 +2793,7 @@ shift_run__cmip6_collect_files <- function(
     combined <- if (!n_collected) {
         first_result
     } else if (n_collected == 1L) {
-        first_result
+        first_nonempty_result
     } else {
         merged_docs <- data.table::rbindlist(
             docs_list[seq_len(n_collected)],
@@ -2788,7 +2803,7 @@ shift_run__cmip6_collect_files <- function(
         if ("id" %in% names(merged_docs)) {
             merged_docs <- unique(merged_docs, by = "id")
         }
-        st <- query_result__state(first_result)
+        st <- query_result__state(first_nonempty_result)
         resp <- shift_run__solr_response_envelope(merged_docs)
         query_result__new(
             EsgResultFile,

@@ -4199,6 +4199,61 @@ test_that("EsgStore$read_subset(), $subset_status(), and $import_subsets() deleg
         raw$values$value
     )
 })
+
+test_that("empty EsgResultFile returns typed access_plan() and unmatched requests from fetch_subset()", {
+    nonempty_docs <- query_result_test_file_docs()
+    nonempty_files <- query_result_test_object("File", nonempty_docs)
+    empty_files <- query_result_test_object(
+        "File",
+        nonempty_docs[0L, , drop = FALSE]
+    )
+
+    ref_plan <- nonempty_files$access_plan(expand = FALSE)
+    empty_plan <- empty_files$access_plan(expand = FALSE)
+    empty_plan_exp <- empty_files$access_plan(expand = TRUE)
+
+    expect_s3_class(empty_plan, "data.table")
+    expect_identical(nrow(empty_plan), 0L)
+    expect_identical(names(empty_plan), names(ref_plan))
+    expect_identical(
+        vapply(empty_plan, typeof, character(1L)),
+        vapply(ref_plan, typeof, character(1L))
+    )
+    expect_identical(names(empty_plan_exp), names(ref_plan))
+    expect_identical(
+        names(attr(empty_plan, "source_metadata", exact = TRUE)),
+        names(attr(ref_plan, "source_metadata", exact = TRUE))
+    )
+    expect_identical(
+        attr(empty_plan, "http_replicas", exact = TRUE),
+        stats::setNames(list(), character())
+    )
+
+    store_dir <- withr::local_tempdir("odap-empty-catalog-")
+    store <- esg_store(store_dir)
+    withr::defer(store$close())
+    conn <- subset_store__init_schema(store)
+    prior_typed <- opendap__register_candidates(conn, empty_plan)
+    prior_untyped <- opendap__register_candidates(
+        conn,
+        data.table::data.table()
+    )
+    expect_identical(nrow(prior_typed), 0L)
+    expect_identical(nrow(prior_untyped), 0L)
+    expect_true("candidate_id" %in% names(prior_typed))
+    expect_identical(names(prior_untyped), names(prior_typed))
+
+    requests <- qr_test__dap_request(
+        time_start = c("2015-01-01", "2065-01-01"),
+        time_stop = c("2064-12-31", "2100-12-31"),
+        request_id = c("req-1", "req-2")
+    )
+    dest <- withr::local_tempdir("odap-empty-fetch-")
+    res <- empty_files$fetch_subset(requests, dest = dest, discover = FALSE)
+    expect_false(isTRUE(res$complete))
+    expect_identical(nrow(res$jobs), 0L)
+    expect_identical(res$unmatched_requests$request_id, requests$request_id)
+})
 # }}}
 
 # }}}

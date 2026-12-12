@@ -1477,4 +1477,247 @@ test_that("partial-coverage root store falls back cleanly to remote ESGF without
     expect_identical(shift_status(batch), "completed")
 })
 
+test_that("shift_extract(shift_cmip6()) omits remote datetime_range and filters multi-file monthly catalogs locally", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+
+    nc_dir <- file.path(tmp, "nc-chunked")
+    dir.create(nc_dir)
+    f_hist_old <- file.path(
+        nc_dir,
+        "tas_Amon_EC-Earth3_historical_r1i1p1f1_gr_185001-194912.nc"
+    )
+    f_hist_ok <- file.path(
+        nc_dir,
+        "tas_Amon_EC-Earth3_historical_r1i1p1f1_gr_199501-199612.nc"
+    )
+    f_fut_1 <- file.path(
+        nc_dir,
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_201501-206412.nc"
+    )
+    f_fut_2 <- file.path(
+        nc_dir,
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206501-210012.nc"
+    )
+    f_fut_late <- file.path(
+        nc_dir,
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_210101-215012.nc"
+    )
+    cmip6_opendap_test__write_nc(
+        f_hist_old,
+        year = 1850L,
+        variable_id = "tas",
+        experiment_id = "historical",
+        n_years = 1L,
+        frequency = "mon"
+    )
+    cmip6_opendap_test__write_nc(
+        f_hist_ok,
+        year = 1995L,
+        variable_id = "tas",
+        experiment_id = "historical",
+        n_years = 2L,
+        frequency = "mon"
+    )
+    cmip6_opendap_test__write_nc(
+        f_fut_1,
+        year = 2064L,
+        variable_id = "tas",
+        experiment_id = "ssp585",
+        n_years = 1L,
+        frequency = "mon"
+    )
+    cmip6_opendap_test__write_nc(
+        f_fut_2,
+        year = 2065L,
+        variable_id = "tas",
+        experiment_id = "ssp585",
+        n_years = 1L,
+        frequency = "mon"
+    )
+    cmip6_opendap_test__write_nc(
+        f_fut_late,
+        year = 2101L,
+        variable_id = "tas",
+        experiment_id = "ssp585",
+        n_years = 1L,
+        frequency = "mon"
+    )
+
+    # Mimic ESGF File catalog responses: omit datetime_start/datetime_end on
+    # most records so local filtering parses DRS filename ranges, and include
+    # mid-month timestamps (2100-12-16) on chunk 2 to confirm end-of-year
+    # monthly datasets are retained.
+    make_esgf_file_doc <- function(
+        path,
+        experiment_id,
+        suffix,
+        dt_start = NULL,
+        dt_end = NULL
+    ) {
+        doc <- cmip6_opendap_test__file_doc(
+            path,
+            variable_id = "tas",
+            experiment_id = experiment_id,
+            frequency = "mon",
+            dt_start = if (is.null(dt_start)) NA_character_ else dt_start,
+            dt_end = if (is.null(dt_end)) NA_character_ else dt_end,
+            suffix = suffix
+        )
+        if (is.null(dt_start)) {
+            doc$datetime_start <- NULL
+        }
+        if (is.null(dt_end)) {
+            doc$datetime_end <- NULL
+        }
+        doc
+    }
+    catalog <- data.table::rbindlist(
+        list(
+            make_esgf_file_doc(f_hist_old, "historical", "-h1"),
+            make_esgf_file_doc(f_hist_ok, "historical", "-h2"),
+            make_esgf_file_doc(f_fut_1, "ssp585", "-f1"),
+            make_esgf_file_doc(
+                f_fut_2,
+                "ssp585",
+                "-f2",
+                dt_start = "2065-01-16T12:00:00Z",
+                dt_end = "2100-12-16T12:00:00Z"
+            ),
+            make_esgf_file_doc(f_fut_late, "ssp585", "-f3")
+        ),
+        use.names = TRUE,
+        fill = TRUE
+    )
+
+    seen_dt_ranges <- list()
+    testthat::local_mocked_bindings(
+        query__collect = function(
+            index_node,
+            params,
+            required_fields = NULL,
+            ...
+        ) {
+            dr <- params$datetime_range()
+            seen_dt_ranges[[length(seen_dt_ranges) + 1L]] <<- dr
+            exps <- as.character(shift_test__param_value(
+                params,
+                "experiment_id"
+            ))
+            # Simulate ORNL ESGF 1.5 Bridge returning 0 rows when remote
+            # datetime_range is supplied on File queries.
+            docs <- if (!is.null(dr$start) || !is.null(dr$stop)) {
+                catalog[0L]
+            } else if (length(exps)) {
+                catalog[catalog$experiment_id %in% exps]
+            } else {
+                catalog
+            }
+            fields <- query_param__value(params$fields())
+            if (is.null(fields) || identical(fields, "*")) {
+                fields <- names(docs)
+            }
+            params$fields(unique(c(fields, required_fields)))
+            response <- esgf_test__response(as.data.frame(docs))
+            list(
+                response = response,
+                docs = response$response$docs,
+                parameter = params
+            )
+        }
+    )
+
+    climate <- shift_cmip6(
+        model = "EC-Earth3",
+        scenarios = "ssp585",
+        member = "r1i1p1f1",
+        grid = "gr",
+        frequency = "mon",
+        index_nodes = "ORNL"
+    )
+    collected <- shift_run__cmip6_collect_files(
+        climate = climate,
+        exp_years = list(historical = 1995:2014, ssp585 = 2015:2100),
+        variables = "tas",
+        frequencies = c(tas = "mon")
+    )
+    expect_true(length(seen_dt_ranges) >= 2L)
+    expect_true(all(vapply(
+        seen_dt_ranges,
+        function(dr) is.null(dr$start) && is.null(dr$stop),
+        logical(1L)
+    )))
+    expect_setequal(
+        collected$title,
+        basename(c(f_hist_ok, f_fut_1, f_fut_2))
+    )
+    expect_true(isTRUE(
+        opendap__directory(collected$selection())$directory_complete
+    ))
+
+    # Also verify that if the first experiment group (future) filters down to
+    # 0 rows while a later group (historical) has matches, the non-empty group
+    # is preserved instead of returning the empty first_result.
+    collected_hist_only <- shift_run__cmip6_collect_files(
+        climate = climate,
+        exp_years = list(historical = 1995:2014, ssp585 = 2200:2210),
+        variables = "tas",
+        frequencies = c(tas = "mon")
+    )
+    expect_identical(collected_hist_only$title, basename(f_hist_ok))
+    expect_true(isTRUE(
+        opendap__directory(collected_hist_only$selection())$directory_complete
+    ))
+
+    # End-to-end extraction across both future monthly chunks + historical.
+    store_dir <- file.path(tmp, "store-chunked")
+    gcm <- shift_extract(
+        climate,
+        sites = shift_site("ChunkCity", lon = 113.2644, lat = 23.1291),
+        years = list(historical = 1995:1996, future = 2064:2065),
+        variables = "tas",
+        store = store_dir,
+        ui = shift_ui(progress = "none")
+    )
+    expect_identical(shift_status(gcm), "extracted")
+    out_dt <- shift_data(gcm, n = Inf, spatial = "nearest")
+    expect_identical(nrow(out_dt[experiment_id == "historical"]), 24L)
+    expect_identical(nrow(out_dt[experiment_id == "ssp585"]), 24L)
+})
+
+test_that("shift_extract(shift_cmip6()) handles empty File catalogs without crashing", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+
+    empty_catalog <- esgf_test__file_docs(
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc",
+        variable_id = "tas",
+        frequency = "mon",
+        table_id = "Amon"
+    )[0L]
+    cmip6_opendap_test__mock_catalog(empty_catalog)
+
+    gcm <- shift_extract(
+        shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "mon",
+            index_nodes = "ORNL"
+        ),
+        sites = shift_site("EmptyCity", lon = 113.2644, lat = 23.1291),
+        years = 2060L,
+        variables = "tas",
+        store = file.path(tmp, "store-empty"),
+        ui = shift_ui(progress = "none")
+    )
+    expect_s7_class(gcm, ShiftClimate)
+    diag_codes <- gcm@diagnostics$code
+    expect_true("subset_unmatched_requests" %in% diag_codes)
+    expect_true("subset_incomplete_acquisition" %in% diag_codes)
+})
+
 # vim: fdm=marker :

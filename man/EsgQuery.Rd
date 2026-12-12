@@ -8,7 +8,8 @@
 esg_query(index_node = "https://esgf-node.ornl.gov")
 }
 \arguments{
-\item{index_node}{The URL to the ESGF Index Node. Default is to use the
+\item{index_node}{The ESGF Index Node URL or short alias (such as \code{"ORNL"},
+\code{"DKRZ"}, \code{"NCI"}, case-insensitive). Default is to use the
 \href{https://esgf-node.ornl.gov}{ORNL (Oak Ridge National Laboratory) Index Node}.
 Current possible values could be:
 \itemize{
@@ -418,7 +419,9 @@ Hongyuan Jia
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{index_node}}{The URL to the ESGF Index Node. Default is to use the
+      \item{\code{index_node}}{The ESGF Index Node URL or short alias (such as
+\code{"ORNL"}, \code{"DKRZ"}, \code{"NCI"}, case-insensitive). Default is to
+use the
 \href{https://esgf-node.ornl.gov}{ORNL (Oak Ridge National Laboratory)}
 Index Node. Current possible values could be:
 \itemize{
@@ -470,8 +473,9 @@ Existing query parameters are kept unchanged.
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{value}}{A string giving the new index node URL. If omitted, the
-current index node is returned.}
+      \item{\code{value}}{A string giving the new index node URL or short alias
+(such as \code{"ORNL"}, \code{"DKRZ"}). If omitted, the current index
+node is returned.}
     }
     \if{html}{\out{</div>}}
   }
