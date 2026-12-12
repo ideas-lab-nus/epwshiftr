@@ -791,6 +791,8 @@ opendap__commit <- function(store, job, path, progress, received = NULL) {
 # One source reader keeps its connection while writing bounded transfer files.
 # These are transport artifacts; only the parent commits durable public results.
 opendap__read_source <- function(job) {
+    # The "missing required" wording classifies this guard as "source_metadata"
+    # in opendap__failure_kind() instead of aborting the pool as "internal".
     if (
         !is.character(job$url) ||
             length(job$url) != 1L ||
@@ -1458,47 +1460,53 @@ opendap__collect_ticket <- function(ctx, state) {
     })
     if (identical(state$job$kind, "discover")) {
         state$discovered <- TRUE
-        if (
-            is.null(state$error) &&
-                is.data.frame(state$result) &&
-                nrow(state$result)
-        ) {
-            add_idx <- collapse::whichv(state$result$source_key, state$key)
-            if (length(add_idx)) {
-                additions <- data.table::as.data.table(collapse::ss(
-                    state$result,
-                    add_idx,
-                    check = FALSE
-                ))
-                # Validate content identity before persisting candidates or
-                # admitting discovered mirrors into state.
-                opendap__record_content(ctx$conn, additions)
-                opendap__register_candidates(ctx$conn, additions)
-                discovered_http <- attr(
-                    state$result,
-                    "http_replicas",
-                    exact = TRUE
+        if (is.null(state$error) && !is.null(state$result)) {
+            if (!is.data.frame(state$result)) {
+                stop(
+                    "Replica discovery returned an unexpected result.",
+                    call. = FALSE
                 )
-                if (!is.null(discovered_http)) {
-                    new_http <- as.character(discovered_http[[state$key]])
-                    new_http <- new_http[!is.na(new_http) & nzchar(new_http)]
-                    if (length(new_http)) {
-                        state$http_replicas <- unique(c(
-                            state$http_replicas,
-                            new_http
-                        ))
-                    }
-                }
-                valid_additions <- opendap__valid_candidates(additions)
-                if (nrow(valid_additions)) {
-                    state$candidates <- unique(
-                        data.table::rbindlist(
-                            list(state$candidates, valid_additions),
-                            fill = TRUE
-                        ),
-                        by = "candidate_id"
+            }
+            if (nrow(state$result)) {
+                add_idx <- collapse::whichv(state$result$source_key, state$key)
+                if (length(add_idx)) {
+                    additions <- data.table::as.data.table(collapse::ss(
+                        state$result,
+                        add_idx,
+                        check = FALSE
+                    ))
+                    # Validate content identity before persisting candidates or
+                    # admitting discovered mirrors into state.
+                    opendap__record_content(ctx$conn, additions)
+                    opendap__register_candidates(ctx$conn, additions)
+                    discovered_http <- attr(
+                        state$result,
+                        "http_replicas",
+                        exact = TRUE
                     )
-                    state$ranked <- NULL
+                    if (!is.null(discovered_http)) {
+                        new_http <- as.character(discovered_http[[state$key]])
+                        new_http <- new_http[
+                            !is.na(new_http) & nzchar(new_http)
+                        ]
+                        if (length(new_http)) {
+                            state$http_replicas <- unique(c(
+                                state$http_replicas,
+                                new_http
+                            ))
+                        }
+                    }
+                    valid_additions <- opendap__valid_candidates(additions)
+                    if (nrow(valid_additions)) {
+                        state$candidates <- unique(
+                            data.table::rbindlist(
+                                list(state$candidates, valid_additions),
+                                fill = TRUE
+                            ),
+                            by = "candidate_id"
+                        )
+                        state$ranked <- NULL
+                    }
                 }
             }
         }
@@ -2058,15 +2066,23 @@ opendap__http_acquire_state <- function(
         "subset_content",
         state$key
     )
-    chk <- if (nrow(content_rows)) {
-        content_rows$checksum[[1L]]
-    } else {
-        NA_character_
-    }
-    chk_type <- if (nrow(content_rows)) {
-        content_rows$checksum_type[[1L]]
-    } else {
-        NA_character_
+    chk <- NA_character_
+    chk_type <- NA_character_
+    if (nrow(content_rows)) {
+        # Select the first supported digest/algorithm pair from the same row so
+        # a later discovered checksum is not masked by an earlier NA row.
+        row_chk <- as.character(content_rows$checksum)
+        row_type <- as.character(content_rows$checksum_type)
+        row_algo <- gsub("-", "", tolower(row_type), fixed = TRUE)
+        has_chk <- !is.na(row_chk) &
+            nzchar(row_chk) &
+            !is.na(row_algo) &
+            row_algo %in% c("sha256", "md5")
+        chk_idx <- collapse::whichv(has_chk, TRUE)
+        if (length(chk_idx)) {
+            chk <- row_chk[[chk_idx[[1L]]]]
+            chk_type <- row_type[[chk_idx[[1L]]]]
+        }
     }
     dl_dir <- if (isTRUE(keep_downloads)) {
         file.path(ctx$dest, "downloads", "subsets")
@@ -2085,7 +2101,7 @@ opendap__http_acquire_state <- function(
                     checksum_type = chk_type,
                     timeout = ctx$timeout
                 ),
-                error = identity
+                error = base::identity
             )
             if (inherits(downloaded, "error")) {
                 last_error <<- downloaded
@@ -2113,7 +2129,7 @@ opendap__http_acquire_state <- function(
             dir.create(inbox, recursive = TRUE, showWarnings = FALSE)
             on.exit(unlink(inbox, recursive = TRUE, force = TRUE), add = TRUE)
 
-            identity <- opendap__saved_identity(ctx$conn, state$key)
+            saved_identity <- opendap__saved_identity(ctx$conn, state$key)
             var_id <- if (
                 !is.na(source_row$variable_id[[1L]]) &&
                     nzchar(source_row$variable_id[[1L]])
@@ -2147,8 +2163,8 @@ opendap__http_acquire_state <- function(
                     opendap__valid_blocks(ctx$store, state$key)
                 ),
                 max_values = ctx$max_values,
-                expected_bounds = identity$bounds,
-                contract = identity$contract,
+                expected_bounds = saved_identity$bounds,
+                contract = saved_identity$contract,
                 inbox = inbox,
                 subset_progress = file.path(inbox, "progress.json"),
                 began = as.double(Sys.time()),
@@ -2156,7 +2172,7 @@ opendap__http_acquire_state <- function(
             )
             state$job <- job
             state$coverage_changed <- FALSE
-            res <- tryCatch(opendap__read_source(job), error = identity)
+            res <- tryCatch(opendap__read_source(job), error = base::identity)
             opendap__drain(ctx$store, state, ctx$client)
             if (inherits(res, "error")) {
                 last_error <<- res

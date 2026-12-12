@@ -4305,10 +4305,17 @@ test_that("opendap__valid_candidates filters NA, empty, and missing local paths 
     expect_identical(opendap__failure_kind(err_empty), "source_metadata")
 })
 
-qr_test__mock_discover <- function(plan, env = parent.frame()) {
-    discover <- function(job) plan
+# Pin the mocked discover closure to a minimal environment rooted at baseenv()
+# so mirai worker serialization stays self-contained without shipping test state.
+qr_test__mock_discover <- function(plan, marker = NULL, env = parent.frame()) {
+    discover <- function(job) {
+        if (!is.null(marker)) {
+            writeLines("discovered", marker)
+        }
+        plan
+    }
     environment(discover) <- list2env(
-        list(plan = plan),
+        list(plan = plan, marker = marker),
         parent = baseenv()
     )
     local_mocked_bindings(opendap__discover = discover, .env = env)
@@ -4345,7 +4352,8 @@ test_that("discover returning NA-only OPeNDAP URL falls back cleanly under acqui
     expect_identical(nrow(discovered_plan), 1L)
     expect_true(is.na(discovered_plan$url[[1L]]))
 
-    qr_test__mock_discover(discovered_plan)
+    marker <- file.path(tmp, "discover-ran.txt")
+    qr_test__mock_discover(discovered_plan, marker = marker)
 
     req <- qr_test__dap_request(
         time_start = "2060-01-01",
@@ -4366,6 +4374,7 @@ test_that("discover returning NA-only OPeNDAP URL falls back cleanly under acqui
         acquisition = "auto"
     )
 
+    expect_true(file.exists(marker))
     expect_true(isTRUE(res$complete))
     expect_identical(res$jobs$status, "done")
     raw <- read_subset(dest, variables = "tas")
@@ -4676,6 +4685,103 @@ test_that("rejected discovery with conflicting checksum preserves stored provena
     src_tbl <- subset_store__read_sources(store__conn(store))
     expect_identical(src_tbl$url_download, "https://original.example/tas.nc")
     expect_identical(src_tbl$tracking_id, "hdl:21.14100/original-provenance")
+})
+
+test_that("HTTP fallback fails over after unreadable initial mirror and enforces discovered checksums", {
+    tmp <- withr::local_tempdir("odap-http-failover-chk-")
+    nc_good <- file.path(
+        tmp,
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc"
+    )
+    nc_corrupt <- file.path(
+        tmp,
+        "corrupt_tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc"
+    )
+    write_local_cmip6_netcdf_fixture(
+        nc_good,
+        year = 2060L,
+        variable_id = "tas",
+        frequency = "mon"
+    )
+    writeBin(charToRaw("not-a-netcdf-file"), nc_corrupt)
+
+    # Case A: initial HTTPServer mirror exists locally (no checksum pinned) but
+    # fails NetCDF open; fallback must cleanly fail over to discovered mirror.
+    doc_failover <- esgf_test__file_docs(
+        nc_good,
+        opendap_url = nc_good,
+        download_url = nc_corrupt,
+        variable_id = "tas",
+        include_opendap = FALSE,
+        include_download = TRUE,
+        datetime_start = "2060-01-01T00:00:00Z",
+        datetime_end = "2060-12-31T23:59:59Z",
+        frequency = "mon",
+        table_id = "Amon"
+    )
+    doc_failover$checksum <- NA_character_
+    doc_failover$checksum_type <- NA_character_
+    doc_failover$size <- NA_real_
+    files_failover <- query_result_test_object("File", doc_failover)
+
+    discovered_good <- opendap__access_plan(files_failover, expand = FALSE)
+    attr(discovered_good, "http_replicas") <- stats::setNames(
+        list(nc_good),
+        discovered_good$source_key[[1L]]
+    )
+    qr_test__mock_discover(discovered_good)
+
+    req <- qr_test__dap_request(
+        time_start = "2060-01-01",
+        time_stop = "2060-03-31",
+        request_id = "http-failover",
+        site_id = "city-a",
+        lon = 103.75,
+        lat = 1.5
+    )
+    dest_ok <- withr::local_tempdir("odap-http-failover-store-")
+    res_ok <- opendap__fetch(
+        files = files_failover,
+        requests = req,
+        dest = dest_ok,
+        workers = 1L,
+        retries = 0L,
+        discover = TRUE,
+        acquisition = "auto"
+    )
+    expect_true(isTRUE(res_ok$complete))
+    expect_identical(nrow(read_subset(dest_ok, variables = "tas")$values), 12L)
+
+    # Case B: initial record lacks checksum, while discovery supplies a SHA-256
+    # digest that disagrees with the readable NetCDF fixture; HTTP fallback must
+    # enforce the discovered checksum rather than committing unchecked values.
+    discovered_bad_chk <- opendap__access_plan(files_failover, expand = FALSE)
+    data.table::set(discovered_bad_chk, j = "checksum_type", value = "SHA256")
+    data.table::set(
+        discovered_bad_chk,
+        j = "checksum",
+        value = strrep("0", 64L)
+    )
+    attr(discovered_bad_chk, "http_replicas") <- stats::setNames(
+        list(nc_good),
+        discovered_bad_chk$source_key[[1L]]
+    )
+    qr_test__mock_discover(discovered_bad_chk)
+
+    dest_bad <- withr::local_tempdir("odap-http-chk-store-")
+    res_bad <- opendap__fetch(
+        files = files_failover,
+        requests = req,
+        dest = dest_bad,
+        workers = 1L,
+        retries = 0L,
+        discover = TRUE,
+        acquisition = "auto"
+    )
+    expect_false(isTRUE(res_bad$complete))
+    expect_identical(res_bad$jobs$status, "failed")
+    expect_match(res_bad$jobs$error, "checksum mismatch", ignore.case = TRUE)
+    expect_identical(nrow(read_subset(dest_bad, variables = "tas")$values), 0L)
 })
 
 test_that("prior NA-URL rows in subset_candidates are not inherited into runnable state candidates", {
