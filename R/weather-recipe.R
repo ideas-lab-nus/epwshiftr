@@ -514,20 +514,25 @@ recipe__daily_full_inputs <- function(btws = FALSE) {
 }
 # }}}
 
-# Declare the daily Sobie-Curry thermodynamic inputs once. Preserves the
-# published (huss, ps) path as the preferred first alternative while also
-# accepting native daily relative humidity (`hurs`) with either surface
-# pressure (`ps`) or sea-level pressure (`psl`). Pairing `huss` with `psl`
-# is intentionally excluded because sea-level pressure is physically invalid
-# when deriving surface relative humidity from specific humidity.
+# Single source of truth for Sobie-Curry daily thermodynamic input alternatives.
+# Preserves the published (huss, ps) path as the preferred first alternative
+# while also accepting native daily relative humidity (`hurs`) with either
+# surface pressure (`ps`) or sea-level pressure (`psl`). Pairing `huss` with
+# `psl` is intentionally excluded because sea-level pressure is physically
+# invalid when deriving surface relative humidity from specific humidity.
+SOBIE_CURRY_CORE_VARIABLES <- c("tas", "tasmin", "tasmax")
+SOBIE_CURRY_THERMO_PAIRS <- list(
+    list(humidity = "huss", pressure = "ps"),
+    list(humidity = "hurs", pressure = "ps"),
+    list(humidity = "hurs", pressure = "psl")
+)
+
+# Declare the daily Sobie-Curry thermodynamic inputs from the shared pair list.
 # recipe__sobie_curry_inputs {{{
 recipe__sobie_curry_inputs <- function() {
-    core <- c("tas", "tasmin", "tasmax")
-    variables <- list(
-        c(core, "huss", "ps"),
-        c(core, "hurs", "ps"),
-        c(core, "hurs", "psl")
-    )
+    variables <- lapply(SOBIE_CURRY_THERMO_PAIRS, function(pair) {
+        c(SOBIE_CURRY_CORE_VARIABLES, pair$humidity, pair$pressure)
+    })
     recipe__role_inputs("day", variables)
 }
 # }}}

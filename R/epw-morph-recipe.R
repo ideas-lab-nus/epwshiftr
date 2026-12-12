@@ -574,10 +574,12 @@ morpher__preflight_variables <- function(recipe, input_role) {
 # }}}
 
 # Resolve effective required preflight variables against the actual variables
-# present in an extraction or climate summary so backends that declare dynamic
+# present in an extraction or climate summary so backends that declare
 # OR-alternatives without pre-morph HURS derivation (such as daily full-variable
-# morphing accepting huss/hurs and psl/ps) validate the satisfied alternative
-# rather than rejecting valid datasets on an unselected canonical alias.
+# morphing and Sobie-Curry accepting huss/hurs and ps/psl) validate the
+# satisfied alternative rather than rejecting valid datasets on an unselected
+# canonical alias, while still flagging incomplete coupled alternatives (such as
+# huss paired with psl without ps).
 # morpher__resolve_preflight_variables {{{
 morpher__resolve_preflight_variables <- function(
     recipe,
@@ -588,29 +590,32 @@ morpher__resolve_preflight_variables <- function(
     if (
         !inherits(recipe, "epw_morph_recipe") ||
             identical(input_role, "observed_reference") ||
-            !isTRUE(weather_method__capability(
+            isTRUE(weather_method__capability(
                 recipe,
-                "dynamic_input_contracts"
+                "preflight_raw_model_variables"
             )) ||
             isTRUE(weather_method__capability(recipe, "pre_morph_hurs"))
     ) {
         return(base_vars)
     }
     requirements <- morpher__variable_requirements(recipe)
-    if (!length(requirements)) {
+    if (!length(requirements) || !any(lengths(requirements) > 1L)) {
         return(base_vars)
     }
     present <- collapse::funique(as.character(present_variables))
     resolved <- character()
     for (canonical in names(requirements)) {
-        matched <- morpher__requirement_match(
-            present,
-            requirements[[canonical]]
-        )
+        alternatives <- requirements[[canonical]]
+        matched <- morpher__requirement_match(present, alternatives)
         if (length(matched)) {
             resolved <- c(resolved, matched)
         } else {
-            resolved <- c(resolved, canonical)
+            preferred <- if (length(alternatives)) {
+                as.character(alternatives[[1L]])
+            } else {
+                canonical
+            }
+            resolved <- c(resolved, preferred)
         }
     }
     collapse::funique(resolved)

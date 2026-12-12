@@ -53,10 +53,9 @@ sobie__backend_options <- function(options = NULL) {
 # }}}
 
 # Resolve one consistent humidity and pressure variable pair shared by both
-# future and historical daily climate data. Prefers the published (huss, ps)
-# path when available, then falls back to native daily `hurs` paired with `ps`
-# or `psl`. Rejects pairing `huss` with `psl` because sea-level pressure is
-# physically invalid when deriving surface relative humidity from HUSS.
+# future and historical daily climate data using the canonical priority list
+# `SOBIE_CURRY_THERMO_PAIRS`. Rejects pairing `huss` with `psl` because
+# sea-level pressure is physically invalid when deriving surface RH from HUSS.
 # sobie__resolve_inputs {{{
 sobie__resolve_inputs <- function(future_data, historical_data) {
     extract_vars <- function(x, label) {
@@ -70,7 +69,7 @@ sobie__resolve_inputs <- function(future_data, historical_data) {
     fut_vars <- extract_vars(future_data, "future climate")
     hist_vars <- extract_vars(historical_data, "historical climate")
     both_vars <- intersect(fut_vars, hist_vars)
-    core <- c("tas", "tasmin", "tasmax")
+    core <- SOBIE_CURRY_CORE_VARIABLES
     missing_core <- setdiff(core, both_vars)
     if (length(missing_core)) {
         cli::cli_abort(
@@ -78,29 +77,17 @@ sobie__resolve_inputs <- function(future_data, historical_data) {
         )
     }
 
-    if (all(c("huss", "ps") %in% both_vars)) {
-        return(list(
-            humidity_source = "huss",
-            pressure_source = "ps",
-            required_variables = c(core, "huss", "ps"),
-            optional_huss = FALSE
-        ))
-    }
-    if (all(c("hurs", "ps") %in% both_vars)) {
-        return(list(
-            humidity_source = "hurs",
-            pressure_source = "ps",
-            required_variables = c(core, "hurs", "ps"),
-            optional_huss = "huss" %in% both_vars
-        ))
-    }
-    if (all(c("hurs", "psl") %in% both_vars)) {
-        return(list(
-            humidity_source = "hurs",
-            pressure_source = "psl",
-            required_variables = c(core, "hurs", "psl"),
-            optional_huss = "huss" %in% both_vars
-        ))
+    for (pair in SOBIE_CURRY_THERMO_PAIRS) {
+        if (all(c(pair$humidity, pair$pressure) %in% both_vars)) {
+            return(list(
+                humidity_source = pair$humidity,
+                pressure_source = pair$pressure,
+                required_variables = c(core, pair$humidity, pair$pressure),
+                optional_huss = identical(pair$humidity, "hurs") &&
+                    identical(pair$pressure, "psl") &&
+                    "huss" %in% both_vars
+            ))
+        }
     }
     if (all(c("huss", "psl") %in% both_vars)) {
         cli::cli_abort(c(
@@ -114,6 +101,85 @@ sobie__resolve_inputs <- function(future_data, historical_data) {
             "(huss, ps), (hurs, ps), or (hurs, psl) in both future and historical climate data."
         )
     )
+}
+# }}}
+
+# Align optional daily `huss` onto an already-validated (time, annual_phase)
+# grid without risking failures or NAs in required variables when `huss` has
+# extra, shifted, or invalid rows. Returns NULL whenever complete alignment is
+# not achieved so callers can fall back symmetrically to derived HUSS.
+# sobie__align_optional_huss {{{
+sobie__align_optional_huss <- function(data, target_time, target_phase, name) {
+    raw_dt <- data.table::as.data.table(data)
+    huss_idx <- collapse::whichv(raw_dt[["variable_id"]], "huss")
+    if (!length(huss_idx)) {
+        return(NULL)
+    }
+    huss_raw <- collapse::ss(raw_dt, huss_idx, check = FALSE)
+    huss_norm <- tryCatch(
+        weather__normalize_climate_units(
+            huss_raw,
+            name = name,
+            expected_frequency = "day",
+            target_units = c(huss = "1"),
+            required_cols = c(
+                "variable_id",
+                "time",
+                "annual_phase",
+                "value",
+                "units",
+                "frequency"
+            ),
+            required_variables = "huss"
+        ),
+        error = function(e) NULL
+    )
+    if (is.null(huss_norm) || !nrow(huss_norm)) {
+        return(NULL)
+    }
+    key_cols <- c("time", "annual_phase")
+    dup_mask <- collapse::fduplicated(
+        collapse::ss(huss_norm, j = key_cols, check = FALSE),
+        all = TRUE
+    )
+    if (any(dup_mask)) {
+        dup_rows <- collapse::ss(
+            huss_norm,
+            collapse::whichv(dup_mask, TRUE),
+            c(key_cols, "value"),
+            check = FALSE
+        )
+        conflicts <- dup_rows[,
+            .(values = collapse::fnunique(.SD[["value"]])),
+            by = key_cols
+        ]
+        if (any(conflicts[["values"]] > 1L)) {
+            return(NULL)
+        }
+        keep_idx <- collapse::whichv(
+            collapse::fduplicated(collapse::ss(
+                huss_norm,
+                j = key_cols,
+                check = FALSE
+            )),
+            FALSE
+        )
+        huss_norm <- collapse::ss(huss_norm, keep_idx, check = FALSE)
+    }
+    pos <- collapse::fmatch(
+        list(target_time, target_phase),
+        list(huss_norm[["time"]], huss_norm[["annual_phase"]]),
+        nomatch = NA_integer_,
+        overid = 2L
+    )
+    if (anyNA(pos)) {
+        return(NULL)
+    }
+    vals <- as.numeric(huss_norm[["value"]][pos])
+    if (any(!is.finite(vals) | vals < 0 | vals >= 1)) {
+        return(NULL)
+    }
+    vals
 }
 # }}}
 
@@ -146,17 +212,13 @@ sobie__climate <- function(
         ps = "Pa",
         psl = "Pa"
     )
-    normalize_vars <- if (isTRUE(input_spec$optional_huss)) {
-        unique(c(variables, "huss"))
-    } else {
-        variables
-    }
-    target_units <- all_target_units[normalize_vars]
+    target_units <- all_target_units[variables]
 
-    # Restrict rows to the resolved variable set so unused alternative variables
-    # cannot trigger irrelevant unit checks or pivot overhead.
+    # Restrict rows strictly to the required variable set before normalization
+    # and pivoting so optional or unused variables can never inject NAs or
+    # timestamp mismatches into required columns.
     raw_dt <- data.table::as.data.table(data)
-    keep_rows <- raw_dt[["variable_id"]] %iin% normalize_vars
+    keep_rows <- raw_dt[["variable_id"]] %iin% variables
     if (length(keep_rows) < nrow(raw_dt)) {
         raw_dt <- collapse::ss(raw_dt, keep_rows, check = FALSE)
     }
@@ -281,21 +343,22 @@ sobie__climate <- function(
                 "{.arg {name}} contains negative or non-finite daily {.val hurs} values."
             )
         }
-        has_direct_huss <- isTRUE(input_spec$optional_huss) &&
-            "huss" %in% names(wide) &&
-            all(
-                is.finite(wide[["huss"]]) &
-                    wide[["huss"]] >= 0 &
-                    wide[["huss"]] < 1
+        aligned_huss <- if (isTRUE(input_spec$optional_huss)) {
+            sobie__align_optional_huss(
+                data = data,
+                target_time = wide[["time"]],
+                target_phase = wide[["annual_phase"]],
+                name = name
             )
+        } else {
+            NULL
+        }
+        has_direct_huss <- !is.null(aligned_huss)
+        # Defer derived specific humidity computation to
+        # sobie__populate_specific_humidity() so (hurs, ps) and (hurs, psl)
+        # share one symmetric calculation path without duplicated work.
         direct_huss <- if (has_direct_huss) {
-            as.numeric(wide[["huss"]])
-        } else if (identical(pressure_source, "ps")) {
-            epwphys__huss_from_rh_si(
-                dry_temperature,
-                relative_humidity,
-                pressure_vals
-            )
+            aligned_huss
         } else {
             rep.int(NA_real_, nrow(wide))
         }
@@ -1098,6 +1161,23 @@ sobie__physics_apply <- function(data, context) {
     } else {
         clipped <- physical@corrections$specific_humidity_clipped
         if (clipped > 0L) {
+            huss_var_id <- if (
+                identical(
+                    data$input_provenance$specific_humidity_source,
+                    "derived_from_hurs_ps"
+                )
+            ) {
+                "tas,hurs,ps"
+            } else if (
+                identical(
+                    data$input_provenance$specific_humidity_source,
+                    "derived_from_hurs_station_pressure"
+                )
+            ) {
+                "tas,hurs,psl"
+            } else {
+                "huss"
+            }
             diagnostics[[length(diagnostics) + 1L]] <- morpher__diagnostic(
                 stage = "runtime",
                 severity = "warning",
@@ -1106,7 +1186,7 @@ sobie__physics_apply <- function(data, context) {
                     "Harmonized HUSS closure clipped %d hourly target(s) to a physical bound.",
                     clipped
                 ),
-                variable_id = "huss",
+                variable_id = huss_var_id,
                 epw_field = "dew_point_temperature,relative_humidity",
                 action = "Inspect sobie_curry_humidity_closure_status."
             )

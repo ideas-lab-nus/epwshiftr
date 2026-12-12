@@ -547,28 +547,348 @@ test_that("Sobie-Curry rejects physically invalid (huss, psl) and mismatched fut
     ctx_neg <- sobie_test__context(
         variables = c("tas", "tasmin", "tasmax", "hurs", "psl")
     )
+    hurs_psl_spec <- list(
+        humidity_source = "hurs",
+        pressure_source = "psl",
+        required_variables = c(
+            "tas",
+            "tasmin",
+            "tasmax",
+            "hurs",
+            "psl"
+        ),
+        optional_huss = FALSE
+    )
     fut_dt <- data.table::copy(
         weather__get_input(ctx_neg$inputs, "model_future")@source
     )
     fut_dt[variable_id == "hurs", value := -1]
     expect_error(
-        sobie__climate(
-            fut_dt,
-            "future climate",
-            input_spec = list(
-                humidity_source = "hurs",
-                pressure_source = "psl",
-                required_variables = c(
-                    "tas",
-                    "tasmin",
-                    "tasmax",
-                    "hurs",
-                    "psl"
-                ),
-                optional_huss = FALSE
-            )
-        ),
+        sobie__climate(fut_dt, "future climate", input_spec = hurs_psl_spec),
         "negative or non-finite daily.*hurs"
+    )
+
+    fut_psl0 <- data.table::copy(
+        weather__get_input(ctx_neg$inputs, "model_future")@source
+    )
+    fut_psl0[variable_id == "psl", value := 0]
+    expect_error(
+        sobie__climate(fut_psl0, "future climate", input_spec = hurs_psl_spec),
+        "non-positive or non-finite.*psl"
+    )
+
+    # Missing/non-positive baseline EPW pressure and non-positive derived
+    # effective station pressure under (hurs, psl) are explicitly rejected.
+    clim_ok <- sobie__climate(
+        weather__get_input(ctx_neg$inputs, "model_future")@source,
+        "future climate",
+        input_spec = hurs_psl_spec
+    )
+    base_ok <- temperature__epw_template(
+        weather__get_input(ctx_neg$inputs, "weather_template")@source
+    )
+    base_bad <- list(weather = data.table::copy(base_ok$weather))
+    data.table::set(base_bad$weather, j = "atmospheric_pressure", value = 0)
+    expect_error(
+        sobie__populate_specific_humidity(
+            clim_ok,
+            clim_ok,
+            base_bad,
+            hurs_psl_spec
+        ),
+        "Baseline EPW must provide positive atmospheric pressure"
+    )
+
+    clim_drop <- data.table::copy(clim_ok)
+    data.table::set(clim_drop, i = 1L, j = "pressure", value = 1)
+    base_low <- list(weather = data.table::copy(base_ok$weather))
+    data.table::set(
+        base_low$weather,
+        j = "atmospheric_pressure",
+        value = 50000
+    )
+    expect_error(
+        sobie__populate_specific_humidity(
+            clim_drop,
+            clim_ok,
+            base_low,
+            hurs_psl_spec
+        ),
+        "Effective station pressure.*must remain positive"
+    )
+})
+
+test_that("Sobie-Curry falls back cleanly when optional huss under (hurs, psl) is unaligned", {
+    ctx <- sobie_test__context(
+        temperature_shift = 2,
+        relative_humidity_ratio = 0.9,
+        pressure_shift = 125,
+        psl_offset = 15000,
+        variables = c("tas", "tasmin", "tasmax", "hurs", "psl", "huss"),
+        policy = "harmonized"
+    )
+    # Drop one day of future huss and shift another timestamp so optional huss
+    # is unaligned with the required (hurs, psl) lattice.
+    fut_src <- data.table::copy(
+        weather__get_input(ctx$inputs, "model_future")@source
+    )
+    hist_src <- data.table::copy(
+        weather__get_input(ctx$inputs, "model_historical")@source
+    )
+    huss_rows <- which(fut_src$variable_id == "huss")
+    fut_src[huss_rows[[2L]], time := time + 3600]
+    fut_src <- fut_src[-huss_rows[[1L]]]
+    ctx_unaligned <- morph_test__context(
+        climate = fut_src,
+        reference_climate = hist_src,
+        recipe = epw_morph_recipe("sobie_curry_daily", policy = "harmonized")
+    )
+
+    res <- morpher__run_context(ctx_unaligned)
+    expect_identical(res$parts$settings$humidity_source, "hurs")
+    expect_identical(res$parts$settings$pressure_source, "psl")
+    expect_identical(
+        res$parts$settings$specific_humidity_source,
+        "derived_from_hurs_station_pressure"
+    )
+    expect_true(all(
+        res$data$relative_humidity >= 0 & res$data$relative_humidity <= 100
+    ))
+
+    # Harmonized clipping diagnostic reports the active humidity/pressure source.
+    ctx_clip <- sobie_test__context(
+        temperature_shift = -15,
+        relative_humidity_ratio = 1.5,
+        variables = c("tas", "tasmin", "tasmax", "hurs", "psl"),
+        policy = "harmonized"
+    )
+    res_clip <- morpher__run_context(ctx_clip)
+    clip_diag <- res_clip$diagnostics[
+        res_clip$diagnostics$code == "sobie_curry_humidity_clipped"
+    ]
+    expect_gt(nrow(clip_diag), 0L)
+    expect_identical(clip_diag$variable_id[[1L]], "tas,hurs,psl")
+})
+
+test_that("Sobie-Curry preflight, case fulfilment, and EpwMorpher workflow work end-to-end with (hurs, psl)", {
+    recipe <- epw_morph_recipe("sobie_curry_daily")
+
+    # Preflight variable resolution accepts valid sets and rejects (huss, psl).
+    expect_setequal(
+        morpher__resolve_preflight_variables(
+            recipe,
+            c("tas", "tasmin", "tasmax", "huss", "ps")
+        ),
+        c("tas", "tasmin", "tasmax", "huss", "ps")
+    )
+    expect_setequal(
+        morpher__resolve_preflight_variables(
+            recipe,
+            c("tas", "tasmin", "tasmax", "hurs", "ps")
+        ),
+        c("tas", "tasmin", "tasmax", "hurs", "ps")
+    )
+    expect_setequal(
+        morpher__resolve_preflight_variables(
+            recipe,
+            c("tas", "tasmin", "tasmax", "hurs", "psl")
+        ),
+        c("tas", "tasmin", "tasmax", "hurs", "psl")
+    )
+    bad_preflight <- morpher__resolve_preflight_variables(
+        recipe,
+        c("tas", "tasmin", "tasmax", "huss", "psl")
+    )
+    expect_true("ps" %in% bad_preflight)
+
+    # Case fulfilment enforces symmetric pairs across future and reference.
+    reqs <- morpher__variable_requirements(recipe)
+    req_vars <- epw_morph_variables(recipe)
+    make_cov <- function(vars, exp) {
+        data.table::data.table(
+            source_id = "ModelA",
+            experiment_id = exp,
+            variant_label = "r1i1p1f1",
+            grid_label = "gn",
+            variable_id = vars,
+            plan_id = paste0("p_", vars),
+            complete = TRUE
+        )
+    }
+    cases <- data.table::data.table(
+        source_id = "ModelA",
+        experiment_id = "ssp585",
+        variant_label = "r1i1p1f1",
+        grid_label = "gn",
+        period = "2060s"
+    )
+    sym_ok <- shift_run__case_fulfilment(
+        cases = cases,
+        future_coverage = make_cov(
+            c("tas", "tasmin", "tasmax", "hurs", "psl"),
+            "ssp585"
+        ),
+        reference_coverage = make_cov(
+            c("tas", "tasmin", "tasmax", "hurs", "psl"),
+            "historical"
+        ),
+        required_variables = req_vars,
+        requires_reference = TRUE,
+        requirements = reqs
+    )
+    expect_identical(sym_ok$status[[1L]], "ready")
+
+    asym_bad <- shift_run__case_fulfilment(
+        cases = cases,
+        future_coverage = make_cov(
+            c("tas", "tasmin", "tasmax", "hurs", "psl"),
+            "ssp585"
+        ),
+        reference_coverage = make_cov(
+            c("tas", "tasmin", "tasmax", "huss", "ps"),
+            "historical"
+        ),
+        required_variables = req_vars,
+        requires_reference = TRUE,
+        requirements = reqs
+    )
+    expect_identical(asym_bad$status[[1L]], "missing")
+    expect_match(asym_bad$missing_reason[[1L]], "paired/")
+
+    invalid_huss_psl <- shift_run__case_fulfilment(
+        cases = cases,
+        future_coverage = make_cov(
+            c("tas", "tasmin", "tasmax", "huss", "psl"),
+            "ssp585"
+        ),
+        reference_coverage = make_cov(
+            c("tas", "tasmin", "tasmax", "huss", "psl"),
+            "historical"
+        ),
+        required_variables = req_vars,
+        requires_reference = TRUE,
+        requirements = reqs
+    )
+    expect_identical(invalid_huss_psl$status[[1L]], "missing")
+
+    # End-to-end store-backed EpwMorpher$workflow() with strict = TRUE on (hurs, psl).
+    skip_on_cran()
+    build_store_plan <- function(vars, label) {
+        tmp_dir <- tempfile(paste0("sobie-e2e-", label, "-"))
+        dir.create(tmp_dir, recursive = TRUE)
+        ncs <- vapply(
+            vars,
+            function(v) {
+                p <- file.path(
+                    tmp_dir,
+                    sprintf(
+                        "%s_day_TestModel_ssp585_r1i1p1f1_gn_20610101-20621231.nc",
+                        v
+                    )
+                )
+                write_local_cmip6_netcdf_fixture(
+                    p,
+                    year = 2061L,
+                    variable_id = v,
+                    n_years = 2L
+                )
+                p
+            },
+            character(1L)
+        )
+        store <- EsgStore$new(file.path(tmp_dir, "store"))
+        docs <- data.table::rbindlist(
+            lapply(seq_along(vars), function(i) {
+                esgf_test__file_docs(
+                    basename(ncs[[i]]),
+                    opendap_url = ncs[[i]],
+                    download_url = ncs[[i]],
+                    variable_id = vars[[i]],
+                    datetime_start = "2061-01-01T00:00:00Z",
+                    datetime_end = "2062-12-31T23:59:59Z"
+                )
+            }),
+            use.names = TRUE,
+            fill = TRUE
+        )
+        query_id <- store$add_files(esgf_test__file_result(docs))
+        extraction <- store$plan_region(
+            query_id = query_id,
+            lon = 103.98,
+            lat = 1.37,
+            time = c("2061-01-01T00:00:00Z", "2062-12-31T23:59:59Z"),
+            site_id = "SIN",
+            variable_id = vars
+        )
+        expect_true(all(
+            store$extract(plan_id = extraction$plan_id)$status == "done"
+        ))
+        list(store = store, plan_id = extraction$plan_id, tmp_dir = tmp_dir)
+    }
+
+    env_hurs_psl <- build_store_plan(
+        c("tas", "tasmin", "tasmax", "hurs", "psl"),
+        "hurs-psl"
+    )
+    on.exit(
+        {
+            env_hurs_psl$store$close()
+            unlink(env_hurs_psl$tmp_dir, recursive = TRUE)
+        },
+        add = TRUE
+    )
+    morpher_ok <- epw_morpher(
+        env_hurs_psl$store,
+        epw = get_cache_epw(),
+        site_id = "SIN",
+        transform = daily_transform("sobie_curry")
+    )
+    periods <- epw_morph_periods(`2060s` = 2061L:2062L)
+    wf_ok <- suppressWarnings(morpher_ok$workflow(
+        plan_id = env_hurs_psl$plan_id,
+        periods = periods,
+        reference_plan_id = env_hurs_psl$plan_id,
+        reference_periods = periods,
+        strict = TRUE,
+        dir = "outputs/sobie-hurs-psl",
+        separate = FALSE,
+        overwrite = TRUE
+    ))
+    epw_out <- store_abs_path(
+        wf_ok$outputs$path,
+        root = env_hurs_psl$store$path
+    )
+    expect_true(file.exists(epw_out))
+
+    # Store-backed strict preflight must reject invalid (huss, psl).
+    env_huss_psl <- build_store_plan(
+        c("tas", "tasmin", "tasmax", "huss", "psl"),
+        "huss-psl"
+    )
+    on.exit(
+        {
+            env_huss_psl$store$close()
+            unlink(env_huss_psl$tmp_dir, recursive = TRUE)
+        },
+        add = TRUE
+    )
+    morpher_bad <- epw_morpher(
+        env_huss_psl$store,
+        epw = get_cache_epw(),
+        site_id = "SIN",
+        transform = daily_transform("sobie_curry")
+    )
+    expect_error(
+        morpher_bad$workflow(
+            plan_id = env_huss_psl$plan_id,
+            periods = periods,
+            reference_plan_id = env_huss_psl$plan_id,
+            reference_periods = periods,
+            strict = TRUE,
+            dir = NULL,
+            overwrite = TRUE
+        ),
+        "ps"
     )
 })
 
