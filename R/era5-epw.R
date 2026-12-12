@@ -743,7 +743,12 @@ ERA_EPW_PACKING_TOLERANCES <- list(
 # Upper bound (W/m2) for reclassifying tiny sunrise/sunset refraction or
 # ephemeris slivers into diffuse radiation when geometric projection is zero
 # on an hour adjacent to daylight. Deep-night hours or larger fluxes abort.
-ERA_EPW_TWILIGHT_FDIR_MAX <- 1.0
+ERA_EPW_TWILIGHT_FDIR_MAX <- 0.1
+
+# Upper bound (K) for clamping convex vapour-pressure saturation overshoot
+# introduced by linear T/e interpolation across fractional UTC offsets (e.g.,
+# Darwin UTC+9.5 during tropical rain showers). Larger overshoots still abort.
+ERA_EPW_FRACTIONAL_SAT_MAX <- 0.25
 
 # Clamp only tiny float32/packing quantization artefacts within documented
 # tolerances on contributing native hours and return per-field audit summaries.
@@ -753,104 +758,67 @@ era_epw__sanitize_hours <- function(all) {
     out <- data.table::copy(all)
     data.table::setDT(out)
     tol <- ERA_EPW_PACKING_TOLERANCES
-    audit_entry <- function(mask, delta) {
-        idx <- collapse::whichv(mask, TRUE)
+    clamp_nonneg <- function(col, limit) {
+        vals <- out[[col]]
+        idx <- collapse::whichv(
+            is.finite(vals) & vals < 0 & vals >= -limit,
+            TRUE
+        )
         if (!length(idx)) {
             return(list(hours = 0L, max_delta = 0))
         }
-        list(hours = as.integer(length(idx)), max_delta = max(delta[idx]))
+        max_delta <- max(-vals[idx])
+        data.table::set(out, i = idx, j = col, value = 0)
+        list(hours = as.integer(length(idx)), max_delta = max_delta)
+    }
+    clamp_above <- function(col, cap_col, limit) {
+        vals <- out[[col]]
+        caps <- out[[cap_col]]
+        delta <- vals - caps
+        idx <- collapse::whichv(
+            is.finite(vals) & is.finite(caps) & delta > 0 & delta <= limit,
+            TRUE
+        )
+        if (!length(idx)) {
+            return(list(hours = 0L, max_delta = 0))
+        }
+        max_delta <- max(delta[idx])
+        data.table::set(out, i = idx, j = col, value = caps[idx])
+        list(hours = as.integer(length(idx)), max_delta = max_delta)
     }
 
     # Clamp tiny negative radiation fluxes first so a slightly negative rsds
     # paired with fdir == 0 does not double-count as fdir > rsds.
-    rsds_neg <- is.finite(out$rsds) &
-        out$rsds < 0 &
-        out$rsds >= -tol$rsds_negative
-    rsds_audit <- audit_entry(rsds_neg, -out$rsds)
-    if (rsds_audit$hours > 0L) {
-        data.table::set(
-            out,
-            i = collapse::whichv(rsds_neg, TRUE),
-            j = "rsds",
-            value = 0
-        )
-    }
+    rsds_audit <- clamp_nonneg("rsds", tol$rsds_negative)
+    fdir_audit <- clamp_nonneg("fdir", tol$fdir_negative)
+    rlds_audit <- clamp_nonneg("rlds", tol$rlds_negative)
+    fdir_over_audit <- clamp_above("fdir", "rsds", tol$fdir_above_rsds)
+    td_audit <- clamp_above("tdps", "tas", tol$tdps_above_tas)
 
-    fdir_neg <- is.finite(out$fdir) &
-        out$fdir < 0 &
-        out$fdir >= -tol$fdir_negative
-    fdir_audit <- audit_entry(fdir_neg, -out$fdir)
-    if (fdir_audit$hours > 0L) {
-        data.table::set(
-            out,
-            i = collapse::whichv(fdir_neg, TRUE),
-            j = "fdir",
-            value = 0
-        )
+    clt_vals <- out$clt
+    idx_low <- collapse::whichv(
+        is.finite(clt_vals) & clt_vals < 0 & clt_vals >= -tol$clt_bounds,
+        TRUE
+    )
+    idx_high <- collapse::whichv(
+        is.finite(clt_vals) & clt_vals > 1 & clt_vals <= 1 + tol$clt_bounds,
+        TRUE
+    )
+    clt_max <- 0
+    if (length(idx_low)) {
+        clt_max <- max(clt_max, max(-clt_vals[idx_low]))
+        data.table::set(out, i = idx_low, j = "clt", value = 0)
     }
+    if (length(idx_high)) {
+        clt_max <- max(clt_max, max(clt_vals[idx_high] - 1))
+        data.table::set(out, i = idx_high, j = "clt", value = 1)
+    }
+    clt_audit <- list(
+        hours = as.integer(length(idx_low) + length(idx_high)),
+        max_delta = clt_max
+    )
 
-    rlds_neg <- is.finite(out$rlds) &
-        out$rlds < 0 &
-        out$rlds >= -tol$rlds_negative
-    rlds_audit <- audit_entry(rlds_neg, -out$rlds)
-    if (rlds_audit$hours > 0L) {
-        data.table::set(
-            out,
-            i = collapse::whichv(rlds_neg, TRUE),
-            j = "rlds",
-            value = 0
-        )
-    }
-
-    fdir_over_delta <- out$fdir - out$rsds
-    fdir_over <- is.finite(out$fdir) &
-        is.finite(out$rsds) &
-        fdir_over_delta > 0 &
-        fdir_over_delta <= tol$fdir_above_rsds
-    fdir_over_audit <- audit_entry(fdir_over, fdir_over_delta)
-    if (fdir_over_audit$hours > 0L) {
-        idx <- collapse::whichv(fdir_over, TRUE)
-        data.table::set(out, i = idx, j = "fdir", value = out$rsds[idx])
-    }
-
-    td_over_delta <- out$tdps - out$tas
-    td_over <- is.finite(out$tdps) &
-        is.finite(out$tas) &
-        td_over_delta > 0 &
-        td_over_delta <= tol$tdps_above_tas
-    td_audit <- audit_entry(td_over, td_over_delta)
-    if (td_audit$hours > 0L) {
-        idx <- collapse::whichv(td_over, TRUE)
-        data.table::set(out, i = idx, j = "tdps", value = out$tas[idx])
-    }
-
-    clt_low <- is.finite(out$clt) & out$clt < 0 & out$clt >= -tol$clt_bounds
-    clt_high <- is.finite(out$clt) &
-        out$clt > 1 &
-        out$clt <= 1 + tol$clt_bounds
-    clt_delta <- numeric(nrow(out))
-    if (any(clt_low)) {
-        idx <- collapse::whichv(clt_low, TRUE)
-        clt_delta[idx] <- -out$clt[idx]
-        data.table::set(out, i = idx, j = "clt", value = 0)
-    }
-    if (any(clt_high)) {
-        idx <- collapse::whichv(clt_high, TRUE)
-        clt_delta[idx] <- out$clt[idx] - 1
-        data.table::set(out, i = idx, j = "clt", value = 1)
-    }
-    clt_audit <- audit_entry(clt_low | clt_high, clt_delta)
-
-    pr_neg <- is.finite(out$pr) & out$pr < 0 & out$pr >= -tol$pr_negative
-    pr_audit <- audit_entry(pr_neg, -out$pr)
-    if (pr_audit$hours > 0L) {
-        data.table::set(
-            out,
-            i = collapse::whichv(pr_neg, TRUE),
-            j = "pr",
-            value = 0
-        )
-    }
+    pr_audit <- clamp_nonneg("pr", tol$pr_negative)
 
     list(
         data = out,
@@ -933,8 +901,18 @@ era_epw__subinterval_solar_weights <- function(
 # Validate both contributing native hours and resampled local states. Invalid
 # endpoints exceeding packing tolerances must abort with field-level details.
 era_epw__validate_hours <- function(all) {
-    if (any(!is.finite(as.matrix(all[, ERA_EPW_VARIABLES, with = FALSE])))) {
-        cli::cli_abort("Required ERA5 hours contain non-finite weather values.")
+    bad_nf <- vapply(
+        ERA_EPW_VARIABLES,
+        function(v) sum(!is.finite(all[[v]])),
+        integer(1L)
+    )
+    if (any(bad_nf > 0L)) {
+        nf_vars <- bad_nf[bad_nf > 0L]
+        nf_details <- sprintf("%s (%d hour(s))", names(nf_vars), nf_vars)
+        cli::cli_abort(c(
+            "Required ERA5 hours contain non-finite weather values.",
+            stats::setNames(nf_details, rep("x", length(nf_details)))
+        ))
     }
     issues <- character()
     add_issue <- function(label, mask, detail) {
@@ -1133,12 +1111,16 @@ era_epw__align_local <- function(data, calendar, site = NULL) {
         dewpoint <- (17.502 * 273.16 - q * 32.19) / (17.502 - q)
         # Because saturation vapour pressure e_s(T) is strictly convex, linear
         # interpolation of two valid near-saturated endpoints with T1 != T2 can
-        # yield e > e_s(T_mid) (Jensen's inequality). Clamp only that overshoot
-        # to saturation and record it in the receipt audit.
-        overshoot <- dewpoint > aligned$tas | vapour >= sat_vapour
+        # yield e > e_s(T_mid) (Jensen's inequality). Clamp only bounded
+        # convexity overshoots (<= ERA_EPW_FRACTIONAL_SAT_MAX K) to saturation
+        # and record them in the receipt audit; larger overshoots still abort.
+        ov_delta_all <- dewpoint - aligned$tas
+        overshoot <- (ov_delta_all > 0 &
+            ov_delta_all <= ERA_EPW_FRACTIONAL_SAT_MAX) |
+            (vapour == sat_vapour)
         if (any(overshoot)) {
             idx_ov <- collapse::whichv(overshoot, TRUE)
-            ov_delta <- pmax(0, dewpoint[idx_ov] - aligned$tas[idx_ov])
+            ov_delta <- pmax(0, ov_delta_all[idx_ov])
             pos_ov <- ov_delta > 0
             if (any(pos_ov)) {
                 frac_sat_audit <- list(
@@ -1217,7 +1199,8 @@ era_epw__annual <- function(input, site, year, leap_day, precipitation) {
     data.table::set(weather, j = "atmospheric_pressure", value = data$ps)
 
     # Integrate the same hour used by ERA5. FDIR is horizontal direct energy.
-    # There is no fallback partition or redistribution of beam into diffuse.
+    # Only tiny twilight-boundary refraction slivers (<= ERA_EPW_TWILIGHT_FDIR_MAX
+    # adjacent to daylight) reclassify into diffuse; deep night or larger fluxes abort.
     geometry <- solar__epw_interval_geometry(
         weather,
         site$latitude,
@@ -1492,7 +1475,8 @@ era_epw__implementation <- function() {
         unit_quantities = PHYSICAL_UNITS_QUANTITY_ALLOWED,
         unit_variable_specs = PHYSICAL_UNITS_VARIABLE_SPECS,
         packing_tolerances = ERA_EPW_PACKING_TOLERANCES,
-        twilight_fdir_max = ERA_EPW_TWILIGHT_FDIR_MAX
+        twilight_fdir_max = ERA_EPW_TWILIGHT_FDIR_MAX,
+        fractional_sat_max = ERA_EPW_FRACTIONAL_SAT_MAX
     ))
 }
 
@@ -1764,10 +1748,16 @@ era_epw__job <- function(
 #' Supports hourly ERA5 single-level data and fixed standard timezone offsets,
 #' including fractional offsets, without daylight saving time.
 #' Fractional offsets interpolate instantaneous T, vapour pressure, pressure,
-#' wind components and cloud fraction between UTC endpoints; radiation and
-#' precipitation use exact overlap of preceding-hour intervals. Endpoint times
-#' and weights are saved in `time-alignment.csv`. Native and interpolated states
-#' must both satisfy physical constraints; no saturation clipping is performed.
+#' wind components and cloud fraction between UTC endpoints; accumulated
+#' longwave radiation and precipitation use exact overlap of preceding-hour
+#' intervals, while shortwave fluxes (`rsds`, `fdir`) are split across
+#' sub-intervals in proportion to extraterrestrial solar projection so daylight
+#' energy does not leak into dark hours. Endpoint times and linear overlap
+#' weights are saved in `time-alignment.csv`. Tightly bounded ERA5
+#' float32/packing artefacts, bounded convex saturation overshoots from
+#' fractional interpolation, and tiny twilight-boundary refraction slivers are
+#' clamped audibly and recorded in `receipt$quantization_adjustments`; any
+#' larger violation aborts strictly.
 #'
 #' @param source A [shift_era5()] specification for `product = "single_levels"`.
 #'   Leave `variables` and `frequency` unset. Its years select local calendar years.
@@ -1826,8 +1816,10 @@ era_epw__job <- function(
 #' hourly mean W/m2 and hourly Wh/m2 have the same numeric EPW value.
 #' FDIR is direct *horizontal* radiation. Diffuse radiation is SSRD minus FDIR;
 #' DNI uses the shared hourly solar projection at the target site's coordinates.
-#' Negative energy, inconsistent fields, missing hours and impossible DNI fail
-#' that annual job without clipping or substituting weather.
+#' Violations exceeding the documented float32/packing and twilight tolerances,
+#' missing hours, deep-night direct radiation, and impossible DNI fail that
+#' annual job strictly; any within-tolerance clamps are audited in
+#' `receipt$quantization_adjustments`.
 #'
 #' Relative humidity uses the ECMWF liquid-water saturation relation, including
 #' below freezing. Original dew point is retained. EnergyPlus interprets RH

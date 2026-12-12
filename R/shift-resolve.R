@@ -653,7 +653,7 @@ shift_resolve__choose_cmip6_candidates <- function(
             available <- available[required_native_grid %in% TRUE]
         }
         if ("case_count" %in% names(available) && nrow(available)) {
-            valid_counts <- available$case_count[!is.na(available$case_count)]
+            valid_counts <- collapse::na_rm(available$case_count)
             if (length(valid_counts)) {
                 max_cases <- max(valid_counts)
                 available <- available[

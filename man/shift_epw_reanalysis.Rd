@@ -90,10 +90,16 @@ Create independent annual weather files without a baseline EPW or GCM.
 Supports hourly ERA5 single-level data and fixed standard timezone offsets,
 including fractional offsets, without daylight saving time.
 Fractional offsets interpolate instantaneous T, vapour pressure, pressure,
-wind components and cloud fraction between UTC endpoints; radiation and
-precipitation use exact overlap of preceding-hour intervals. Endpoint times
-and weights are saved in \code{time-alignment.csv}. Native and interpolated states
-must both satisfy physical constraints; no saturation clipping is performed.
+wind components and cloud fraction between UTC endpoints; accumulated
+longwave radiation and precipitation use exact overlap of preceding-hour
+intervals, while shortwave fluxes (\code{rsds}, \code{fdir}) are split across
+sub-intervals in proportion to extraterrestrial solar projection so daylight
+energy does not leak into dark hours. Endpoint times and linear overlap
+weights are saved in \code{time-alignment.csv}. Tightly bounded ERA5
+float32/packing artefacts, bounded convex saturation overshoots from
+fractional interpolation, and tiny twilight-boundary refraction slivers are
+clamped audibly and recorded in \code{receipt$quantization_adjustments}; any
+larger violation aborts strictly.
 }
 \details{
 Instantaneous variables are assigned at hour end. Radiation and precipitation
@@ -101,8 +107,10 @@ cover the preceding hour: accumulated radiation in J/m2 is divided by 3600;
 hourly mean W/m2 and hourly Wh/m2 have the same numeric EPW value.
 FDIR is direct \emph{horizontal} radiation. Diffuse radiation is SSRD minus FDIR;
 DNI uses the shared hourly solar projection at the target site's coordinates.
-Negative energy, inconsistent fields, missing hours and impossible DNI fail
-that annual job without clipping or substituting weather.
+Violations exceeding the documented float32/packing and twilight tolerances,
+missing hours, deep-night direct radiation, and impossible DNI fail that
+annual job strictly; any within-tolerance clamps are audited in
+\code{receipt$quantization_adjustments}.
 
 Relative humidity uses the ECMWF liquid-water saturation relation, including
 below freezing. Original dew point is retained. EnergyPlus interprets RH

@@ -3013,33 +3013,23 @@ eligibility__pair_candidates <- function(
             value <- table[intersect(names(table), selected_variables)]
             if (length(value)) value else NULL
         }
-        selected_future <- if (allow_partial) {
-            eligibility__partial_file_candidates(
-                catalog = future_catalog,
-                models = models,
-                experiments = scenarios,
-                variables = selected_variables,
-                years = future_years,
-                frequency = selected_frequency,
-                table = selected_table,
-                requirements = sets[[i]],
-                grid = grid,
-                coverage_index = future_index
-            )
+        cand_fn <- if (allow_partial) {
+            eligibility__partial_file_candidates
         } else {
-            eligibility__file_candidates(
-                catalog = future_catalog,
-                models = models,
-                experiments = scenarios,
-                variables = selected_variables,
-                years = future_years,
-                frequency = selected_frequency,
-                table = selected_table,
-                requirements = sets[[i]],
-                grid = grid,
-                coverage_index = future_index
-            )
+            eligibility__file_candidates
         }
+        selected_future <- cand_fn(
+            catalog = future_catalog,
+            models = models,
+            experiments = scenarios,
+            variables = selected_variables,
+            years = future_years,
+            frequency = selected_frequency,
+            table = selected_table,
+            requirements = sets[[i]],
+            grid = grid,
+            coverage_index = future_index
+        )
         selected_reference <- eligibility__file_candidates(
             catalog = reference_catalog,
             models = models,
