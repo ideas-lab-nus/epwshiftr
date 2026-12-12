@@ -714,11 +714,14 @@ test_that("shift_check() accurately distinguishes clean, warning, failed-readbac
         prefix = "check-case"
     )
 
-    # 1. Healthy output: 0 diagnostic rows; strict = TRUE succeeds.
+    # 1. Healthy output: 0 output-stage QA diagnostics; strict = TRUE succeeds.
+    # Persisted morphing diagnostics from the tas-only fixture (inherited DTR)
+    # remain visible on the re-opened ShiftRun.
     diag_ok_stage <- shift_check(res$epws, strict = TRUE)
     diag_ok_run <- shift_check(res$run, strict = TRUE)
     expect_identical(nrow(diag_ok_stage), 0L)
-    expect_identical(nrow(diag_ok_run), 0L)
+    expect_identical(nrow(diag_ok_run[diag_ok_run$stage == "outputs"]), 0L)
+    expect_true(all(diag_ok_run$code == "daily_temperature_dtr_inherited"))
 
     # 2. Inject an abnormal value into morphed Parquet and rewrite EPW so
     # write-time QA records qa_status = "warning" with abnormal replacement count.
@@ -946,8 +949,16 @@ test_that("ShiftBatch shift_outputs(), shift_check(), and aggregated outputs exp
         batch_out$product_id[[2L]]
     ))
 
-    # Clean batch check passes with 0 diagnostics.
-    expect_identical(nrow(shift_check(batch, strict = TRUE)), 0L)
+    # Clean batch check passes with 0 output-stage QA diagnostics (only the
+    # persisted tas-only DTR inheritance warnings from the two child runs).
+    diag_batch_clean <- shift_check(batch, strict = TRUE)
+    expect_identical(
+        nrow(diag_batch_clean[diag_batch_clean$stage == "outputs"]),
+        0L
+    )
+    expect_true(all(
+        diag_batch_clean$code == "daily_temperature_dtr_inherited"
+    ))
 
     # Aggregated EPW outputs also carry deterministic path-independent product_id
     # across separate output directories and reuse calls.
@@ -1094,7 +1105,14 @@ test_that("ShiftBatch shift_outputs(), shift_check(), and aggregated outputs exp
     expect_true(all(agg_qa_cols %in% names(batch_agg_out)))
     expect_identical(batch_agg_out$qa_status[[1L]], "ok")
     expect_true(isTRUE(batch_agg_out$readback_verified[[1L]]))
-    expect_identical(nrow(shift_check(batch, strict = TRUE)), 0L)
+    diag_batch_agg_clean <- shift_check(batch, strict = TRUE)
+    expect_identical(
+        nrow(diag_batch_agg_clean[diag_batch_agg_clean$stage == "outputs"]),
+        0L
+    )
+    expect_true(all(
+        diag_batch_agg_clean$code == "daily_temperature_dtr_inherited"
+    ))
 
     # Custom aggregation introducing a non-finite hour triggers write-time QA
     # warning on shift_epw_aggregate() and epw_qa_warning on shift_check(batch).
