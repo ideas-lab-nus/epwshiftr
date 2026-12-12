@@ -150,7 +150,16 @@ corrects <code>rlds</code> in all three climate roles using an experimental pack
 extension. Its interval-mean reconstruction conserves source energy without
 solar weighting. <code>model_utc_offset_hours</code> (default <code>0</code>) shifts
 reconstructed UTC model series to the site's fixed standard clock before
-year selection; observed-reference data must already use that clock. All
+year selection; observed-reference data must already use that clock.
+<code>support_policy</code> (<code>"lower_reflection"</code>, <code>"bounded_reflection"</code>, or
+<code>"unbounded"</code>) controls kernel-density boundary handling across all
+variables (or per variable, e.g., <code>rsds = list(support_policy = "unbounded")</code>). By default, non-negative variables (<code>rsds</code>, <code>rsdsdiff</code>,
+<code>sfcWind</code>, <code>ps</code>, <code>psl</code>, <code>rlds</code>, <code>hurs</code>) apply Silverman boundary
+reflection at <code>bounds[1]</code> when <code>min(x) - 3 * bw &lt; bounds[1]</code> so diurnal
+radiation series with nighttime zeros remain on <code>[0, Inf)</code>, while <code>tas</code>
+uses <code>"unbounded"</code>. Setting <code>support_policy = "unbounded"</code> retains the
+unbounded Gaussian kernel (<code>cut = 3</code>) and its strict zero-denominator
+rejection for multiplicative variables. All
 options are persisted in transform specifications and cache identities.</p></dd>
 
 </dl></div>
