@@ -1822,7 +1822,7 @@ shift_export__export_outputs <- function(
     resume = TRUE,
     reporter = NULL
 ) {
-    dir <- normalizePath(path.expand(dir), winslash = "/", mustWork = FALSE)
+    dir <- store_normalize_path(dir)
     outputs <- data.table::copy(shift_outputs(x))
     if (!nrow(outputs)) {
         return(x)

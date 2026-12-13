@@ -78,6 +78,11 @@ test_that("shift_verify verifies valid EPW and Parquet outputs across all 5 nati
         attr(res_mem, "lock_sha256"),
         repro__canonical_sha256(fut_s3)
     )
+    # Passing `store` for a delivered future_epw lock must preserve dirname(lock).
+    expect_true(isTRUE(attr(
+        shift_verify(fut_lock_path, store = tmp, strict = TRUE),
+        "all_valid"
+    )))
 
     # 2 & 3. extract_cmip6 & extract_era5 (real DuckDB Parquet)
     for (p in c("extract_cmip6", "extract_era5")) {
@@ -87,12 +92,13 @@ test_that("shift_verify verifies valid EPW and Parquet outputs across all 5 nati
             "blocks",
             "data.parquet"
         ))
+        pid_p <- paste0(p, "--singapore--item--abcdef012345")
         lk <- repro_test__lock(
             p,
             outputs = list(repro_test__output_for_file(
                 pq,
                 "blocks/data.parquet",
-                paste0(p, "--singapore--item--abcdef012345"),
+                pid_p,
                 pipeline = p,
                 artifact_type = "parquet",
                 usability_status = "not_evaluated",
@@ -113,6 +119,31 @@ test_that("shift_verify verifies valid EPW and Parquet outputs across all 5 nati
             "not_evaluated",
             info = p
         )
+        if (identical(p, "extract_era5")) {
+            ext_lock <- repro_test__write_lock(
+                lk,
+                file.path(tmp, "outside", "extract-era5-lock.json")
+            )
+            expect_match(shift_verify(ext_lock)$message, "store-relative")
+            shift_verify(ext_lock, store = file.path(tmp, p), strict = TRUE)
+            shift_replay(
+                lock = ext_lock,
+                mode = "verify",
+                store = file.path(tmp, p),
+                strict = TRUE
+            )
+            expect_false(grepl(
+                "store-relative",
+                shift_verify(
+                    ext_lock,
+                    files = stats::setNames(
+                        file.path(tmp, "nope.parquet"),
+                        pid_p
+                    )
+                )$message,
+                fixed = TRUE
+            ))
+        }
     }
 
     # 4. reanalysis_epw (valid EPW with QA warn -> lenient status = "ok")
