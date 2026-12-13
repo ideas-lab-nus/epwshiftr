@@ -427,7 +427,7 @@ all items will be printed. Default: <code>10L</code>.</p></dd>
 <span>  fallback <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"ask"</span>, <span class="st">"auto"</span>, <span class="st">"error"</span><span class="op">)</span>,</span>
 <span>  store <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  downloader <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"epwshiftr.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
+<span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"epwshiftr.ui.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div><p></p><div class="section">
 <h4 id="arguments-6">Arguments<a class="anchor" aria-label="anchor" href="#arguments-6"></a></h4>
@@ -452,7 +452,7 @@ recoverable HTTP fallback.</p></dd>
       <dt><code>progress</code></dt>
 <dd><p>Whether to show progress bars while opening
 OPeNDAP records and any HTTP fallback downloads. By default
-the package option <code>epwshiftr.progress</code> is used, falling back
+the package option <code>epwshiftr.ui.progress</code> is used, falling back
 to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">base::interactive()</a></code>.</p></dd>
 
 

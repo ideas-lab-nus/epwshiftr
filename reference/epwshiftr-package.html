@@ -112,44 +112,57 @@ adjusted from climate changes using data from Global Climate Models (GCM).</p>
     <h2>Package options</h2>
 
 
-<ul><li><p><code>epwshiftr.verbose</code>: If <code>TRUE</code>, more detailed message will be printed.
-Default: <code>FALSE</code>.</p></li>
-<li><p><code>epwshiftr.progress</code>: If <code>TRUE</code>, progress bars are shown for long-running
-operations that support them. Default: <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">base::interactive()</a></code>.</p></li>
-<li><p><code>epwshiftr.threshold_alpha</code>: the threshold of the absolute value for alpha,
-i.e. monthly-mean fractional change, when performing morphing operations.
-The default value is set to <code>3</code>. If the morphing methods are set
-<code>"stretch"</code> or <code>"combined"</code>, and the absolute alpha exceeds the threshold
-value, warnings are issued and the morphing method fallbacks to
-<code>"shift"</code> to avoid unrealistic morphed values.</p></li>
-<li><p><code>epwshiftr.dir_store</code>: The persistent store directory for query snapshots,
+
+<p>All package options use a uniform <code>epwshiftr.&lt;domain&gt;.&lt;key&gt;</code> naming scheme:</p><ul><li><p><code>epwshiftr.dir.store</code>: The persistent store directory for query snapshots,
 dictionaries, source mirrors, downloads, extraction results, outputs, and
 the store manifest. If not set, <code><a href="https://rdrr.io/r/tools/userdir.html" class="external-link">tools::R_user_dir()</a></code> with type <code>"data"</code>
 will be used.</p></li>
-<li><p><code>epwshiftr.cache</code>: Controls caching behavior. <code>TRUE</code> enables normal
-caching (default), <code>FALSE</code> disables caching entirely, and <code>"offline"</code>
-enables offline mode where only cached data is used and no network
-requests are made. Default: <code>TRUE</code></p></li>
-<li><p><code>epwshiftr.dir_cache</code>: The directory for disposable cache entries. Deleting
+<li><p><code>epwshiftr.dir.cache</code>: The directory for disposable cache entries. Deleting
 this directory can require re-fetching or re-parsing data, but should not
 invalidate a persistent store.</p></li>
-<li><p><code>epwshiftr.workers</code>: Default maximum concurrent remote source workers,
-default <code>4</code>. Set to <code>1</code> for serial reads across all remote sources.
-Single-task and batch workflows share this ceiling.</p></li>
-<li><p><code>epwshiftr.workers.cmip6</code>: Optional CMIP6/ESGF remote worker override,
-default <code>NULL</code> (inheriting <code>epwshiftr.workers</code>).</p></li>
-<li><p><code>epwshiftr.workers.reanalysis</code>: Optional ERA5/reanalysis remote worker
-override, default <code>NULL</code> (resolving to
-<code>min(getOption("epwshiftr.workers", 4L), 3L)</code> to respect Copernicus CDS
-per-account queue limits). Set to <code>1</code> for serial reanalysis downloads.</p></li>
-<li><p><code>epwshiftr.ui_height</code>: Optional terminal display height; unset by default.</p></li>
-<li><p><code>epwshiftr.cache_max_size</code>: Disposable cache capacity in bytes, default 1 GiB.</p></li>
-<li><p><code>epwshiftr.cache_max_age</code>: Disposable cache lifetime in seconds, default 1800.</p></li>
-<li><p><code>epwshiftr.cache_max_n</code>: Maximum cache entries, default <code>Inf</code>.
+<li><p><code>epwshiftr.cache.mode</code>: Controls caching behavior. <code>TRUE</code> enables normal
+caching (default), <code>FALSE</code> disables caching entirely, and <code>"offline"</code>
+enables offline mode where only cached data is used and no network
+requests are made. Default: <code>TRUE</code>.</p></li>
+<li><p><code>epwshiftr.cache.max_size</code>: Disposable cache capacity in bytes, default 1 GiB.</p></li>
+<li><p><code>epwshiftr.cache.max_age</code>: Disposable cache lifetime in seconds, default 1800.</p></li>
+<li><p><code>epwshiftr.cache.max_n</code>: Maximum cache entries, default <code>Inf</code>.
 Cache limits are applied when the session's cache is first initialized.</p></li>
+<li><p><code>epwshiftr.ui.verbose</code>: If <code>TRUE</code>, more detailed messages will be printed.
+Default: <code>FALSE</code>.</p></li>
+<li><p><code>epwshiftr.ui.progress</code>: If <code>TRUE</code>, progress bars are shown for long-running
+operations that support them. Default: <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">base::interactive()</a></code>.</p></li>
+<li><p><code>epwshiftr.ui.height</code>: Optional terminal display height; unset by default.</p></li>
+<li><p><code>epwshiftr.execution.workers</code>: Default maximum concurrent remote source
+workers, default <code>4</code>. Set to <code>1</code> for serial reads across all remote
+sources. Single-task and batch workflows share this ceiling.</p></li>
 <li><p><code>epwshiftr.query.timeout</code>: Catalog request timeout in seconds, default 300.</p></li>
 <li><p><code>epwshiftr.query.connect_timeout</code>: Catalog connection timeout in seconds,
 default 30.</p></li>
+<li><p><code>epwshiftr.cmip6.workers</code>: Optional CMIP6/ESGF remote worker override,
+default <code>NULL</code> (inheriting <code>epwshiftr.execution.workers</code>).</p></li>
+<li><p><code>epwshiftr.cmip6.node_workers</code>: Optional maximum concurrent OPeNDAP
+readers per ESGF data node for <code><a href="shift_api.html">shift_extract()</a></code> with <code><a href="shift_api.html">shift_cmip6()</a></code>.
+Default <code>NULL</code> (resolving to <code>min(workers, 4L)</code>).</p></li>
+<li><p><code>epwshiftr.cmip6.replica_cooldown</code>: Seconds (<code>0</code> to <code>3600</code>) to cool down
+a failed OPeNDAP endpoint or data node during remote <code><a href="shift_api.html">shift_extract()</a></code>
+with <code><a href="shift_api.html">shift_cmip6()</a></code>. Default <code>60</code>; set to <code>0</code> to disable cooldown.</p></li>
+<li><p><code>epwshiftr.cmip6.timeout</code>: Inactivity timeout in seconds (<code>&gt;= 0.1</code>) for
+remote <code><a href="shift_api.html">shift_extract()</a></code> with <code><a href="shift_api.html">shift_cmip6()</a></code>. Default <code>180</code>. During
+OPeNDAP reads, the timer resets whenever a subset block is saved; HTTP
+fallback downloads enforce a minimum integer timeout of <code>30</code> seconds via
+<code><a href="https://rdrr.io/r/base/Round.html" class="external-link">ceiling()</a></code>.</p></li>
+<li><p><code>epwshiftr.reanalysis.workers</code>: Optional ERA5/reanalysis remote worker
+override, default <code>NULL</code> (resolving to
+<code>min(getOption("epwshiftr.execution.workers", 4L), 3L)</code> to respect
+Copernicus CDS per-account queue limits). Set to <code>1</code> for serial reanalysis
+downloads.</p></li>
+<li><p><code>epwshiftr.morph.threshold_alpha</code>: Threshold of the absolute value for
+alpha, i.e. monthly-mean fractional change, when performing morphing
+operations. Default: <code>3</code>. If the morphing methods are set <code>"stretch"</code> or
+<code>"combined"</code>, and the absolute alpha exceeds the threshold value, warnings
+are issued and the morphing method falls back to <code>"shift"</code> to avoid
+unrealistic morphed values.</p></li>
 </ul><p>Execution settings are captured when a workflow attempt starts and forwarded
 to detached processes and source workers. They do not change scientific plan
 identities. Development and test dependency substitutions are not options.</p>

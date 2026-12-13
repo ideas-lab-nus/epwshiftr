@@ -1070,7 +1070,7 @@ Missing local dictionaries are ignored and never downloaded.</p><div class="sect
 <span>  params <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  type <span class="op">=</span> <span class="st">"Dataset"</span>,</span>
 <span>  fields <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"epwshiftr.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"epwshiftr.ui.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div><p></p><div class="section">
@@ -1108,7 +1108,7 @@ or <code>"Aggregation"</code>. Default: <code>"Dataset"</code>.</p></dd>
       <dt><code>progress</code></dt>
 <dd><p>Whether to show a progress bar while collecting ESGF
 JSON search pages. By default, the value of option
-<code>epwshiftr.progress</code> is used, falling back to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">base::interactive()</a></code>.</p></dd>
+<code>epwshiftr.ui.progress</code> is used, falling back to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">base::interactive()</a></code>.</p></dd>
 
       <dt><code>...</code></dt>
 <dd><p>Arguments passed to <a href="EsgResultDataset.html">EsgResultDataset</a> child collection

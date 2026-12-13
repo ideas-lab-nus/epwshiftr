@@ -208,7 +208,7 @@ datasets and returns an
 <span>  limit <span class="op">=</span> <span class="fl">100L</span>,</span>
 <span>  type <span class="op">=</span> <span class="st">"File"</span>,</span>
 <span>  index_node <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"epwshiftr.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"epwshiftr.ui.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div><p></p><div class="section">
@@ -247,7 +247,7 @@ used. Default: <code>NULL</code>.</p></dd>
       <dt><code>progress</code></dt>
 <dd><p>Whether to show a progress bar while collecting ESGF
 child search pages. By default, the value of option
-<code>epwshiftr.progress</code> is used, falling back to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">base::interactive()</a></code>.</p></dd>
+<code>epwshiftr.ui.progress</code> is used, falling back to <code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">base::interactive()</a></code>.</p></dd>
 
       <dt><code>...</code></dt>
 <dd><p>Optional child-result scope filter <code>data_node</code>, plus the

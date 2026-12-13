@@ -237,7 +237,7 @@ replace this with a persistent project cache path.</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/files2.html" class="external-link">dir.create</a></span><span class="op">(</span><span class="va">workflow_root</span>, recursive <span class="op">=</span> <span class="cn">TRUE</span>, showWarnings <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">options</a></span><span class="op">(</span></span>
-<span>    epwshiftr.dir_cache <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">workflow_root</span>, <span class="st">"cache"</span><span class="op">)</span></span>
+<span>    epwshiftr.dir.cache <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">workflow_root</span>, <span class="st">"cache"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
 <div class="section level2">
 <h2 id="recommended-task-api">Recommended Task API<a class="anchor" aria-label="anchor" href="#recommended-task-api"></a>
@@ -513,7 +513,7 @@ and <code>Activity</code>; narrow terminals keep the same content with
 less decoration. A final <code>Results</code> receipt stays in
 scrollback with completed cases, EPW file counts, warnings, the output
 directory, and filenames.</p>
-<p>Dynamic height uses <code>options(epwshiftr.ui_height = 24L)</code>
+<p>Dynamic height uses <code>options(epwshiftr.ui.height = 24L)</code>
 when set; otherwise it reads native POSIX terminal dimensions, then
 <code>LINES</code>, with a 24-row fallback. One row is reserved for the
 prompt. Set the option for a smaller IDE pane; oversized generic frames

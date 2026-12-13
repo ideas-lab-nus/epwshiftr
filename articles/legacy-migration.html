@@ -258,6 +258,179 @@ references; EPW entry points execute generation or delivery. The CLI
 command names and persisted workflow stage names are unchanged.</p>
 </div>
 <div class="section level2">
+<h2 id="package-option-migration">Package Option Migration<a class="anchor" aria-label="anchor" href="#package-option-migration"></a>
+</h2>
+<p>All package options now use a uniform
+<code>epwshiftr.&lt;domain&gt;.&lt;key&gt;</code> hierarchy with no
+legacy option aliases. Update <code>options(...)</code> and
+<code>getOption(...)</code> calls from both <strong>CRAN v0.1.4</strong>
+and earlier development versions using the mapping below:</p>
+<table class="table">
+<colgroup>
+<col width="25%">
+<col width="25%">
+<col width="25%">
+<col width="25%">
+</colgroup>
+<thead><tr class="header">
+<th>Previous option</th>
+<th>Current option</th>
+<th>Default</th>
+<th>Responsibility</th>
+</tr></thead>
+<tbody>
+<tr class="odd">
+<td>
+<code>epwshiftr.dir</code> <em>(v0.1.4)</em> /
+<code>epwshiftr.dir_store</code>
+</td>
+<td><code>epwshiftr.dir.store</code></td>
+<td><code>R_user_dir("epwshiftr", "data")</code></td>
+<td>Persistent store directory for manifests, downloads, subsets, and
+outputs.</td>
+</tr>
+<tr class="even">
+<td><code>epwshiftr.dir_cache</code></td>
+<td><code>epwshiftr.dir.cache</code></td>
+<td><code>R_user_dir("epwshiftr", "cache")</code></td>
+<td>Disposable cache directory for catalog and metadata responses.</td>
+</tr>
+<tr class="odd">
+<td><code>epwshiftr.cache</code></td>
+<td><code>epwshiftr.cache.mode</code></td>
+<td><code>TRUE</code></td>
+<td>Cache policy: <code>TRUE</code> (normal), <code>FALSE</code>
+(disabled), or <code>"offline"</code> (cache-only).</td>
+</tr>
+<tr class="even">
+<td><code>epwshiftr.cache_max_size</code></td>
+<td><code>epwshiftr.cache.max_size</code></td>
+<td><code>1024^3</code></td>
+<td>Disposable cache capacity in bytes (1 GiB).</td>
+</tr>
+<tr class="odd">
+<td><code>epwshiftr.cache_max_age</code></td>
+<td><code>epwshiftr.cache.max_age</code></td>
+<td><code>1800</code></td>
+<td>Disposable cache entry lifetime in seconds.</td>
+</tr>
+<tr class="even">
+<td><code>epwshiftr.cache_max_n</code></td>
+<td><code>epwshiftr.cache.max_n</code></td>
+<td><code>Inf</code></td>
+<td>Maximum number of cached entries.</td>
+</tr>
+<tr class="odd">
+<td>
+<code>epwshiftr.verbose</code> <em>(v0.1.4)</em>
+</td>
+<td><code>epwshiftr.ui.verbose</code></td>
+<td><code>FALSE</code></td>
+<td>Print detailed diagnostic messages.</td>
+</tr>
+<tr class="even">
+<td><code>epwshiftr.progress</code></td>
+<td><code>epwshiftr.ui.progress</code></td>
+<td><code><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive()</a></code></td>
+<td>Show progress bars for long-running operations.</td>
+</tr>
+<tr class="odd">
+<td><code>epwshiftr.ui_height</code></td>
+<td><code>epwshiftr.ui.height</code></td>
+<td><code>NULL</code></td>
+<td>Optional terminal display height override.</td>
+</tr>
+<tr class="even">
+<td><code>epwshiftr.workers</code></td>
+<td><code>epwshiftr.execution.workers</code></td>
+<td><code>4L</code></td>
+<td>Default maximum concurrent remote source workers across
+workflows.</td>
+</tr>
+<tr class="odd">
+<td><code>epwshiftr.query.timeout</code></td>
+<td><code>epwshiftr.query.timeout</code></td>
+<td><code>300</code></td>
+<td>ESGF catalog request timeout in seconds (unchanged).</td>
+</tr>
+<tr class="even">
+<td><code>epwshiftr.query.connect_timeout</code></td>
+<td><code>epwshiftr.query.connect_timeout</code></td>
+<td><code>30</code></td>
+<td>ESGF catalog connection timeout in seconds (unchanged).</td>
+</tr>
+<tr class="odd">
+<td><code>epwshiftr.workers.cmip6</code></td>
+<td><code>epwshiftr.cmip6.workers</code></td>
+<td><code>NULL</code></td>
+<td>Optional CMIP6/ESGF worker ceiling (inherits
+<code>epwshiftr.execution.workers</code>).</td>
+</tr>
+<tr class="even">
+<td><em>(new)</em></td>
+<td><code>epwshiftr.cmip6.node_workers</code></td>
+<td><code>NULL</code></td>
+<td>Max concurrent OPeNDAP readers per ESGF data node (defaults to
+<code>min(workers, 4L)</code>).</td>
+</tr>
+<tr class="odd">
+<td><em>(new)</em></td>
+<td><code>epwshiftr.cmip6.replica_cooldown</code></td>
+<td><code>60</code></td>
+<td>Cooldown seconds (<code>0</code>–<code>3600</code>) for failed
+OPeNDAP endpoints/nodes; <code>0</code> disables.</td>
+</tr>
+<tr class="even">
+<td><em>(new)</em></td>
+<td><code>epwshiftr.cmip6.timeout</code></td>
+<td><code>180</code></td>
+<td>Inactivity timeout in seconds (<code>&gt;= 0.1</code>) for remote
+CMIP6 acquisition.</td>
+</tr>
+<tr class="odd">
+<td><code>epwshiftr.workers.reanalysis</code></td>
+<td><code>epwshiftr.reanalysis.workers</code></td>
+<td><code>NULL</code></td>
+<td>Optional ERA5/reanalysis worker override (defaults to
+<code>min(workers, 3L)</code>).</td>
+</tr>
+<tr class="even">
+<td>
+<code>epwshiftr.threshold_alpha</code> <em>(v0.1.4)</em>
+</td>
+<td><code>epwshiftr.morph.threshold_alpha</code></td>
+<td><code>3</code></td>
+<td>Absolute alpha threshold before
+<code>"stretch"</code>/<code>"combined"</code> morphing falls back to
+<code>"shift"</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>Example migration for session options:</p>
+<div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Before (v0.1.4 / earlier dev)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">options</a></span><span class="op">(</span></span>
+<span>    epwshiftr.dir <span class="op">=</span> <span class="st">"~/epwshiftr-store"</span>,</span>
+<span>    epwshiftr.verbose <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>    epwshiftr.threshold_alpha <span class="op">=</span> <span class="fl">3</span>,</span>
+<span>    epwshiftr.workers <span class="op">=</span> <span class="fl">4L</span>,</span>
+<span>    epwshiftr.workers.cmip6 <span class="op">=</span> <span class="fl">6L</span>,</span>
+<span>    epwshiftr.cache <span class="op">=</span> <span class="cn">TRUE</span></span>
+<span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># After (current unified &lt;domain&gt;.&lt;key&gt; options)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">options</a></span><span class="op">(</span></span>
+<span>    epwshiftr.dir.store <span class="op">=</span> <span class="st">"~/epwshiftr-store"</span>,</span>
+<span>    epwshiftr.ui.verbose <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>    epwshiftr.morph.threshold_alpha <span class="op">=</span> <span class="fl">3</span>,</span>
+<span>    epwshiftr.execution.workers <span class="op">=</span> <span class="fl">4L</span>,</span>
+<span>    epwshiftr.cmip6.workers <span class="op">=</span> <span class="fl">6L</span>,</span>
+<span>    epwshiftr.cmip6.node_workers <span class="op">=</span> <span class="fl">4L</span>,</span>
+<span>    epwshiftr.cmip6.replica_cooldown <span class="op">=</span> <span class="fl">60</span>,</span>
+<span>    epwshiftr.cache.mode <span class="op">=</span> <span class="cn">TRUE</span></span>
+<span><span class="op">)</span></span></code></pre></div>
+</div>
+<div class="section level2">
 <h2 id="concept-map">Concept Map<a class="anchor" aria-label="anchor" href="#concept-map"></a>
 </h2>
 <table class="table">
@@ -324,7 +497,7 @@ provenance.</td>
 <h2 id="old-shape">Old Shape<a class="anchor" aria-label="anchor" href="#old-shape"></a>
 </h2>
 <p>A simplified legacy script looked like this:</p>
-<div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">index</span> <span class="op">&lt;-</span> <span class="fu">init_cmip6_index</span><span class="op">(</span><span class="va">...</span><span class="op">)</span></span>
 <span><span class="va">summary</span> <span class="op">&lt;-</span> <span class="fu">summary_database</span><span class="op">(</span><span class="va">...</span><span class="op">)</span></span>
 <span><span class="va">coord</span> <span class="op">&lt;-</span> <span class="fu">match_coord</span><span class="op">(</span><span class="va">epw</span>, <span class="va">summary</span><span class="op">)</span></span>
@@ -339,7 +512,7 @@ objects between steps.</p>
 </h2>
 <p>The store-native path keeps durable state in the store and passes
 small stage objects between steps.</p>
-<div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">transform</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/monthly_transform.html">monthly_transform</a></span><span class="op">(</span><span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">variables</span> <span class="op">&lt;-</span> <span class="va">transform</span><span class="op">@</span><span class="va">required_inputs</span><span class="op">$</span><span class="va">model_future</span><span class="op">@</span><span class="va">variable_sets</span><span class="op">[[</span><span class="fl">1L</span><span class="op">]</span><span class="op">]</span></span>
 <span></span>
@@ -387,7 +560,7 @@ stage state.</p>
 <p>Select the original morphing transform published by Belcher et
 al. when matching historical model data are available. The reference
 belongs to this run and is not stored inside the reusable transform:</p>
-<div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">run</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_epw_future</a></span><span class="op">(</span></span>
 <span>    sites <span class="op">=</span> <span class="fu"><a href="../reference/shift_api.html">shift_site</a></span><span class="op">(</span>epw <span class="op">=</span> <span class="va">epw</span><span class="op">)</span>,</span>
 <span>    climate <span class="op">=</span> <span class="fu"><a href="../reference/shift_api.html">shift_cmip6</a></span><span class="op">(</span></span>
@@ -412,7 +585,7 @@ switch that mixes them.</p>
 <p>If your legacy script needed tight control over indexing, downloads,
 extraction, or morphing, split it into the lower-level engines instead
 of recreating the old global index.</p>
-<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">transform</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/monthly_transform.html">monthly_transform</a></span><span class="op">(</span><span class="st">"epwshiftr"</span><span class="op">)</span></span>
 <span><span class="va">variables</span> <span class="op">&lt;-</span> <span class="va">transform</span><span class="op">@</span><span class="va">required_inputs</span><span class="op">$</span><span class="va">model_future</span><span class="op">@</span><span class="va">variable_sets</span><span class="op">[[</span><span class="fl">1L</span><span class="op">]</span><span class="op">]</span></span>
 <span></span>
