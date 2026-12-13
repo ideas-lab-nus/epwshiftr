@@ -77,13 +77,16 @@
   (OPeNDAP multi-replica failover with optional per-file HTTP fallback into the
   unified 2x2 native grid `subset_blocks` store—deferring transiently cooling
   OPeNDAP replicas for OPeNDAP retry under `"auto"` while falling back
-  immediately on absent `404`/`410` or retry-exhausted endpoints—configurable
-  via `epwshiftr.cmip6.workers`, `epwshiftr.cmip6.node_workers`,
-  `epwshiftr.cmip6.replica_cooldown`, and `epwshiftr.cmip6.timeout`), strict
-  frequency matching with no silent cross-frequency resampling, and direct
-  spatial resampling (`"nearest"`, `"bilinear"`, `"idw"`, `"mean"`) into
-  `shift_morph()` and `shift_epw_future()` with zero duplicate remote calls
-  (#107, #126, #334, #340, #352, #354, #355, #358).
+  immediately when errors explicitly indicate a missing resource or the retry
+  budget is exhausted, and exposing per-source `status`, `acquisition_method`,
+  `gap_kind`, and `retry_after` via `shift_inspect(..., "coverage")` and
+  `subset_status(..., "coverage")`—configurable via `epwshiftr.cmip6.workers`,
+  `epwshiftr.cmip6.node_workers`, `epwshiftr.cmip6.replica_cooldown`, and
+  `epwshiftr.cmip6.timeout`), strict frequency matching with no silent
+  cross-frequency resampling, and direct spatial resampling (`"nearest"`,
+  `"bilinear"`, `"idw"`, `"mean"`) into `shift_morph()` and `shift_epw_future()`
+  with zero duplicate remote calls (#107, #126, #334, #340, #352, #354, #355,
+  #358).
 
 * Added detached background execution, live terminal dashboards, and durable
   cross-session inspection and recovery via `shift_run()`, `shift_get()`,

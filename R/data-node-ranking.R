@@ -934,6 +934,30 @@ data_node_ranking__is_absent_error <- function(error) {
 }
 # }}}
 
+# Extract failed attempt rows strictly after the latest native-value success,
+# optionally restricted to specific error_kind categories.
+# data_node_ranking__post_success_failures {{{
+data_node_ranking__post_success_failures <- function(rows, kinds = NULL) {
+    rows <- data.table::as.data.table(rows)
+    if (!nrow(rows)) {
+        return(rows)
+    }
+    success <- !is.na(rows$success) &
+        rows$success &
+        !is.na(rows$native_values) &
+        rows$native_values > 0
+    last_success <- max(c(-Inf, rows$observed_at[success]), na.rm = TRUE)
+    failed <- !is.na(rows$success) &
+        !rows$success &
+        !is.na(rows$observed_at) &
+        rows$observed_at > last_success
+    if (!is.null(kinds)) {
+        failed <- failed & !is.na(rows$error_kind) & rows$error_kind %in% kinds
+    }
+    rows[failed]
+}
+# }}}
+
 # Compute an endpoint or corroborated node cooldown deadline from recent failed
 # reads after the last native-value success.
 # data_node_ranking__cooldown_deadline {{{
@@ -950,19 +974,8 @@ data_node_ranking__cooldown_deadline <- function(
     if (!nrow(rows)) {
         return(0)
     }
-    success <- !is.na(rows$success) &
-        rows$success &
-        !is.na(rows$native_values) &
-        rows$native_values > 0
-    last_success <- max(c(-Inf, rows$observed_at[success]), na.rm = TRUE)
     kinds <- if (node) "transport" else c("transport", "source_coordinate")
-    failed <- !is.na(rows$success) &
-        !rows$success &
-        !is.na(rows$error_kind) &
-        rows$error_kind %in% kinds &
-        !is.na(rows$observed_at) &
-        rows$observed_at > last_success
-    rows <- rows[failed]
+    rows <- data_node_ranking__post_success_failures(rows, kinds = kinds)
     if (!nrow(rows)) {
         return(0)
     }
@@ -1170,6 +1183,103 @@ data_node_ranking__recovery_limits <- function(
         limits[hit] <- 1L
     }
     limits
+}
+# }}}
+
+# Evaluate whether one (source_key, url) endpoint's recent attempt history is
+# still plausibly live (within retry budget on non-absent failures, or cooling
+# solely due to corroborated node-wide quarantine).
+# data_node_ranking__endpoint_cooling_live {{{
+data_node_ranking__endpoint_cooling_live <- function(rows, max_attempts) {
+    failed_after <- data_node_ranking__post_success_failures(rows)
+    if (!nrow(failed_after)) {
+        return(TRUE)
+    }
+    if (
+        any(
+            !is.na(failed_after$error_kind) &
+                failed_after$error_kind == "source_metadata"
+        )
+    ) {
+        return(FALSE)
+    }
+    tr_fail <- failed_after[
+        !is.na(failed_after$error_kind) &
+            failed_after$error_kind %in% c("transport", "source_coordinate")
+    ]
+    if (!nrow(tr_fail)) {
+        return(TRUE)
+    }
+    latest_err <- tr_fail$error[[which.max(tr_fail$observed_at)]]
+    if (isTRUE(data_node_ranking__is_absent_error(latest_err))) {
+        return(FALSE)
+    }
+    nrow(tr_fail) < max_attempts
+}
+# }}}
+
+# Return a logical vector in candidate row order indicating whether each cooling
+# OPeNDAP endpoint remains plausibly live rather than metadata-conflicted,
+# explicitly absent, or retry-exhausted on its own (source_key, url) identity.
+# data_node_ranking__candidate_cooling_live {{{
+data_node_ranking__candidate_cooling_live <- function(
+    candidates,
+    attempts,
+    client,
+    retries,
+    now = as.double(Sys.time()),
+    recent = NULL
+) {
+    if (is.null(candidates) || !nrow(candidates)) {
+        return(logical(0L))
+    }
+    n_cand <- nrow(candidates)
+    max_attempts <- as.integer(retries) + 1L
+    if (is.null(recent)) {
+        if (
+            is.null(attempts) ||
+                !nrow(attempts) ||
+                !any(
+                    !is.na(attempts$success) &
+                        !attempts$success &
+                        !is.na(attempts$observed_at)
+                )
+        ) {
+            return(rep.int(TRUE, n_cand))
+        }
+        recent <- data.table::as.data.table(data_node_ranking__recent_attempts(
+            attempts,
+            client,
+            now
+        ))
+    } else {
+        recent <- data.table::as.data.table(recent)
+    }
+    if (!nrow(recent)) {
+        return(rep.int(TRUE, n_cand))
+    }
+    cand_dt <- data.table::as.data.table(candidates)
+    cand_ep <- unique(collapse::ss(
+        cand_dt,
+        j = c("source_key", "url"),
+        check = FALSE
+    ))
+    ep_rows <- recent[cand_ep, on = c("source_key", "url"), nomatch = NULL]
+    if (!nrow(ep_rows)) {
+        return(rep.int(TRUE, n_cand))
+    }
+    ep_live <- ep_rows[,
+        list(
+            live = data_node_ranking__endpoint_cooling_live(.SD, max_attempts)
+        ),
+        by = c("source_key", "url")
+    ]
+    live <- ep_live[
+        collapse::ss(cand_dt, j = c("source_key", "url"), check = FALSE),
+        on = c("source_key", "url")
+    ]$live
+    collapse::setv(live, NA, TRUE)
+    as.logical(live)
 }
 # }}}
 

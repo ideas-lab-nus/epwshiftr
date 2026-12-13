@@ -3268,28 +3268,38 @@ shift_run__extract_cmip6 <- function(
         )
     }
     if (!isTRUE(fetch_res$complete)) {
+        jobs_tbl <- fetch_res$jobs
         job_errs <- if (
-            is.data.frame(fetch_res$jobs) && "error" %in% names(fetch_res$jobs)
+            is.data.frame(jobs_tbl) && "error" %in% names(jobs_tbl)
         ) {
-            as.character(fetch_res$jobs$error)
+            keep_jobs <- if ("status" %in% names(jobs_tbl)) {
+                is.na(jobs_tbl$status) | jobs_tbl$status != "done"
+            } else {
+                rep.int(TRUE, nrow(jobs_tbl))
+            }
+            as.character(jobs_tbl$error[keep_jobs])
         } else {
             character()
         }
-        has_cooling <- any(
-            !is.na(job_errs) &
-                startsWith(
-                    job_errs,
-                    "Compatible OPeNDAP replicas are cooling until "
-                )
+        job_errs <- job_errs[!is.na(job_errs) & nzchar(job_errs)]
+        reasons <- vapply(
+            job_errs,
+            function(e) {
+                k <- opendap__gap_reason(e)$kind
+                if (is.na(k)) "" else k
+            },
+            character(1L)
         )
-        incomplete_action <- if (
-            identical(acquisition, "auto") && has_cooling
-        ) {
-            "Re-run `shift_extract()` after the OPeNDAP cooldown expires, set `options(epwshiftr.cmip6.replica_cooldown = 0)`, or pass `acquisition = \"http\"` to force HTTP download."
-        } else if (identical(acquisition, "auto")) {
-            "Re-run `shift_extract()` on the same store to resume failed sources."
+        has_cooling <- any(reasons == "deferred")
+        only_empty <- length(reasons) > 0L && all(reasons == "empty_selection")
+        incomplete_action <- if (only_empty) {
+            "Check requested years and catalog source coverage with `shift_inspect(..., \"coverage\")`; empty native selections are not retryable."
+        } else if (has_cooling && acquisition %in% c("auto", "opendap")) {
+            "Inspect per-source status with `shift_inspect(..., \"coverage\")`, then re-run `shift_extract()` after the OPeNDAP cooldown expires, set `options(epwshiftr.cmip6.replica_cooldown = 0)`, or pass `acquisition = \"http\"` to bypass OPeNDAP."
+        } else if (identical(acquisition, "opendap")) {
+            "Inspect per-source status with `shift_inspect(..., \"coverage\")`, re-run `shift_extract()` on the same store to resume, or pass `acquisition = \"auto\"` for HTTP fallback."
         } else {
-            "Re-run `shift_extract()` on the same store to resume, or pass `acquisition = \"auto\"` for HTTP fallback."
+            "Inspect per-source status with `shift_inspect(..., \"coverage\")` and re-run `shift_extract()` on the same store to resume failed sources."
         }
         diagnostics <- shift_stage__bind_diagnostics(
             diagnostics,

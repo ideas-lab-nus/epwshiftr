@@ -52,8 +52,9 @@ a failed OPeNDAP endpoint or data node during remote \code{\link[=shift_extract]
 with \code{\link[=shift_cmip6]{shift_cmip6()}}. Default \code{60}; set to \code{0} to disable cooldown. Under
 \code{acquisition = "auto"}, sources whose compatible OPeNDAP replicas are merely
 cooling on transient failures remain deferred for OPeNDAP retry until the
-retry budget is exhausted, whereas absent (\code{404}/\code{410}) or exhausted
-OPeNDAP endpoints fall back to \code{HTTPServer}.
+retry budget is exhausted, whereas endpoints whose error explicitly
+indicates a missing resource (e.g., HTTP \code{404}/\code{410} or \code{"file not found"})
+or whose retry budget is exhausted fall back to \code{HTTPServer}.
 \item \code{epwshiftr.cmip6.timeout}: Inactivity timeout in seconds (\verb{>= 0.1}) for
 remote \code{\link[=shift_extract]{shift_extract()}} with \code{\link[=shift_cmip6]{shift_cmip6()}}. Default \code{180}. During
 OPeNDAP reads, the timer resets whenever a subset block is saved; HTTP

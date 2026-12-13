@@ -46,8 +46,9 @@
 #'   with [shift_cmip6()]. Default `60`; set to `0` to disable cooldown. Under
 #'   `acquisition = "auto"`, sources whose compatible OPeNDAP replicas are merely
 #'   cooling on transient failures remain deferred for OPeNDAP retry until the
-#'   retry budget is exhausted, whereas absent (`404`/`410`) or exhausted
-#'   OPeNDAP endpoints fall back to `HTTPServer`.
+#'   retry budget is exhausted, whereas endpoints whose error explicitly
+#'   indicates a missing resource (e.g., HTTP `404`/`410` or `"file not found"`)
+#'   or whose retry budget is exhausted fall back to `HTTPServer`.
 #' * `epwshiftr.cmip6.timeout`: Inactivity timeout in seconds (`>= 0.1`) for
 #'   remote [shift_extract()] with [shift_cmip6()]. Default `180`. During
 #'   OPeNDAP reads, the timer resets whenever a subset block is saved; HTTP

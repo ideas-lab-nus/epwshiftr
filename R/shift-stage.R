@@ -769,9 +769,10 @@ shift_download <- S7::new_generic(
 #'   extraction: `"opendap"` (OPeNDAP multi-replica subsetting only), `"auto"`
 #'   (OPeNDAP first with per-file HTTP download fallback into the same 2x2
 #'   neighborhood store; transiently cooling OPeNDAP replicas stay deferred for
-#'   OPeNDAP retry until the retry budget is exhausted, while absent `404`/`410`
-#'   or exhausted endpoints fall back immediately), or `"http"` (HTTP download
-#'   sliced into 2x2 neighborhoods).
+#'   OPeNDAP retry until the retry budget is exhausted, while endpoints whose
+#'   error explicitly indicates a missing resource (e.g., HTTP `404`/`410` or
+#'   `"file not found"`) or whose retry budget is exhausted fall back
+#'   immediately), or `"http"` (HTTP download sliced into 2x2 neighborhoods).
 #' @param fallback Extraction fallback policy.
 #' @export
 shift_extract <- S7::new_generic(

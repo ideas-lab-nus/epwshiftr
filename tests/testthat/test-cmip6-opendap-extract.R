@@ -1982,7 +1982,7 @@ test_that("shift_extract(acquisition = 'auto') falls back across discovered HTTP
     expect_true("subset_incomplete_acquisition" %in% gcm_bad@diagnostics$code)
 })
 
-test_that("shift_extract(acquisition = 'auto') defers cooling OPeNDAP replicas until retry budget exhausts and still falls back on 404 or explicit http", {
+test_that("shift_extract(acquisition = 'auto') handles cooling, mixed-replica recovery, empty windows, and exposes coverage outcomes", {
     skip_on_cran()
     skip_if_not_installed("webfakes")
     tmp <- withr::local_tempdir()
@@ -2022,21 +2022,10 @@ test_that("shift_extract(acquisition = 'auto') defers cooling OPeNDAP replicas u
     srv <- webfakes::new_app_process(app)
     withr::defer(srv$stop())
 
-    doc_cool <- cmip6_opendap_test__file_doc(
-        nc_path,
-        variable_id = "tas",
-        experiment_id = "ssp585",
-        frequency = "mon",
-        opendap_url = paste0(srv$url(), "/tas.nc"),
-        download_url = nc_path,
-        include_opendap = TRUE,
-        include_download = TRUE,
-        data_node = "cooling.example.org"
-    )
-    cmip6_opendap_test__mock_catalog(doc_cool)
-    plan_empty <- query_result_test_object("File", doc_cool)$access_plan(
-        expand = FALSE
-    )[0L]
+    plan_empty <- query_result_test_object(
+        "File",
+        cmip6_opendap_test__file_doc(nc_path)
+    )$access_plan(expand = FALSE)[0L]
     fn_empty <- function(job) plan_empty
     environment(fn_empty) <- list2env(
         list(plan_empty = plan_empty),
@@ -2054,218 +2043,272 @@ test_that("shift_extract(acquisition = 'auto') defers cooling OPeNDAP replicas u
     )
     site <- shift_site("Guangzhou", lon = 113.2644, lat = 23.1291)
 
-    # 1. Transient HTTP 503 enters replica cooldown under acquisition = "auto":
-    #    must stay deferred for OPeNDAP retry rather than falling back to HTTPServer.
-    store_cool <- file.path(tmp, "store-cool")
-    gcm_1 <- shift_extract(
-        clim,
-        sites = site,
-        years = 2060L,
-        variables = "tas",
-        acquisition = "auto",
-        store = store_cool,
-        ui = shift_ui(progress = "none")
-    )
-    expect_false(isTRUE(gcm_1@meta$complete))
-    expect_true("subset_incomplete_acquisition" %in% gcm_1@diagnostics$code)
-    inc_idx <- match("subset_incomplete_acquisition", gcm_1@diagnostics$code)
-    expect_match(gcm_1@diagnostics$action[[inc_idx]], "replica_cooldown")
-    cov_1 <- subset_status(store_cool, "coverage")
-    expect_identical(cov_1$gap_kind[[1L]], "deferred")
-    expect_match(
-        cov_1$error[[1L]],
-        "^Compatible OPeNDAP replicas are cooling until "
-    )
-    expect_identical(nrow(subset_status(store_cool, "attempts")), 1L)
-    st_1 <- esg_store(store_cool, create = FALSE)
-    expect_true(is.na(
-        subset_store__read_sources(store__conn(st_1))$acquisition_method[[1L]]
-    ))
-    st_1$close()
-
-    # 2. Retry budget (1 initial + 2 retries = 3 failures) across cooldown cycles:
-    #    after 2nd failure (observed_at backdated >60s), still deferred;
-    #    after 3rd failure (observed_at backdated >120s), exhausted OPeNDAP falls back to HTTP.
-    backdate_attempts <- function(store_dir, shift_sec) {
-        conn <- ddb_connect(file.path(store_dir, "manifest.duckdb"))
-        on.exit(ddb_disconnect(conn), add = TRUE)
-        ddb_exec(
-            conn,
-            sprintf(
-                "UPDATE subset_attempts SET observed_at = observed_at - %s",
-                shift_sec
-            )
+    run_extract <- function(
+        store_dir,
+        acq = "auto",
+        vars = "tas",
+        yrs = 2060L
+    ) {
+        shift_extract(
+            clim,
+            sites = site,
+            years = yrs,
+            variables = vars,
+            acquisition = acq,
+            store = store_dir,
+            ui = shift_ui(progress = "none")
         )
     }
-    backdate_attempts(store_cool, 65)
-    gcm_2 <- shift_extract(
-        clim,
-        sites = site,
-        years = 2060L,
-        variables = "tas",
-        acquisition = "auto",
-        store = store_cool,
-        ui = shift_ui(progress = "none")
+    backdate_attempts <- function(store_dir, shift_sec, node = NULL) {
+        conn <- ddb_connect(file.path(store_dir, "manifest.duckdb"))
+        on.exit(ddb_disconnect(conn), add = TRUE)
+        sql <- sprintf(
+            "UPDATE subset_attempts SET observed_at = observed_at - %s",
+            shift_sec
+        )
+        if (!is.null(node)) {
+            sql <- paste0(
+                sql,
+                sprintf(" WHERE data_node = %s", ddb_literal(conn, node))
+            )
+        }
+        ddb_exec(conn, sql)
+    }
+    diag_action <- function(stage) {
+        idx <- match("subset_incomplete_acquisition", stage@diagnostics$code)
+        stage@diagnostics$action[[idx]]
+    }
+
+    # 1. Transient 503 cooling defers under "auto", then falls back after 3 failures;
+    #    both shift_inspect(..., "coverage") and subset_status(..., "coverage") align.
+    doc_cool <- cmip6_opendap_test__file_doc(
+        nc_path,
+        variable_id = "tas",
+        experiment_id = "ssp585",
+        frequency = "mon",
+        opendap_url = paste0(srv$url(), "/tas.nc"),
+        download_url = nc_path,
+        include_opendap = TRUE,
+        include_download = TRUE,
+        data_node = "cooling.example.org"
     )
+    cmip6_opendap_test__mock_catalog(doc_cool)
+
+    store_cool <- file.path(tmp, "store-cool")
+    gcm_1 <- run_extract(store_cool, "auto")
+    expect_false(isTRUE(gcm_1@meta$complete))
+    expect_match(diag_action(gcm_1), "replica_cooldown")
+    insp_1 <- shift_inspect(gcm_1, "coverage")
+    cov_1 <- subset_status(store_cool, "coverage")
+    expect_identical(
+        c(insp_1$status[[1L]], insp_1$gap_kind[[1L]]),
+        c("deferred", "deferred")
+    )
+    expect_identical(insp_1$acquisition_method[[1L]], NA_character_)
+    expect_identical(cov_1$status[[1L]], insp_1$status[[1L]])
+    expect_identical(cov_1$acquisition_method[[1L]], NA_character_)
+    expect_identical(nrow(subset_status(store_cool, "attempts")), 1L)
+
+    backdate_attempts(store_cool, 65)
+    gcm_2 <- run_extract(store_cool, "auto")
     expect_false(isTRUE(gcm_2@meta$complete))
     expect_identical(nrow(subset_status(store_cool, "attempts")), 2L)
 
     backdate_attempts(store_cool, 130)
-    gcm_3 <- shift_extract(
-        clim,
-        sites = site,
-        years = 2060L,
-        variables = "tas",
-        acquisition = "auto",
-        store = store_cool,
-        ui = shift_ui(progress = "none")
-    )
+    gcm_3 <- run_extract(store_cool, "auto")
     expect_true(isTRUE(gcm_3@meta$complete))
     expect_identical(
-        nrow(shift_data(gcm_3, n = Inf, spatial = "bilinear")),
-        12L
+        sum(!subset_status(store_cool, "attempts")$success),
+        3L
     )
-    st_3 <- esg_store(store_cool, create = FALSE)
     expect_identical(
-        subset_store__read_sources(store__conn(st_3))$acquisition_method[[1L]],
+        shift_inspect(gcm_3, "coverage")$acquisition_method[[1L]],
         "http"
     )
-    st_3$close()
+    expect_identical(
+        subset_status(store_cool, "coverage")$acquisition_method[[1L]],
+        "http"
+    )
 
-    # 3. Permanent HTTP 404 absence on OPeNDAP falls back immediately to HTTPServer on call 1.
+    # 2. HTTP 404 falls back immediately after exactly 1 failed OPeNDAP attempt.
     curl::curl_fetch_memory(paste0(srv$url(), "/set-404"))
     store_404 <- file.path(tmp, "store-404")
-    gcm_404 <- shift_extract(
-        clim,
-        sites = site,
-        years = 2060L,
-        variables = "tas",
-        acquisition = "auto",
-        store = store_404,
-        ui = shift_ui(progress = "none")
-    )
+    gcm_404 <- run_extract(store_404, "auto")
     expect_true(isTRUE(gcm_404@meta$complete))
     expect_identical(
-        nrow(shift_data(gcm_404, n = Inf, spatial = "bilinear")),
-        12L
+        sum(!subset_status(store_404, "attempts")$success),
+        1L
     )
-    st_404 <- esg_store(store_404, create = FALSE)
     expect_identical(
-        subset_store__read_sources(store__conn(st_404))$acquisition_method[[
-            1L
-        ]],
+        shift_inspect(gcm_404, "coverage")$acquisition_method[[1L]],
         "http"
     )
-    st_404$close()
 
-    # 4. Sibling source quarantined solely by corroborated node-wide cooldown (0 endpoint attempts)
-    #    skips HTTP fallback under acquisition = "auto", while acquisition = "http" bypasses it.
-    curl::curl_fetch_memory(paste0(srv$url(), "/set-503"))
-    sib_paths <- file.path(
-        tmp,
-        sprintf(
-            "%s_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc",
-            c("tasmax", "tasmin", "hurs")
+    # 3. Mixed replicas: A returns 404 (480s) + B returns 503 (60s -> 120s -> 200 OK).
+    #    Validates URL-isolated counting and cross-round cooling of already-tried B.
+    doc_mix <- data.table::rbindlist(list(
+        cmip6_opendap_test__file_doc(
+            nc_path,
+            variable_id = "tas",
+            experiment_id = "ssp585",
+            frequency = "mon",
+            opendap_url = "https://a-absent.example.org/thredds/dodsC/a.nc",
+            download_url = nc_path,
+            include_opendap = TRUE,
+            include_download = FALSE,
+            data_node = "a-absent.example.org",
+            replica = FALSE,
+            suffix = "-a",
+            same_logical = TRUE
+        ),
+        cmip6_opendap_test__file_doc(
+            nc_path,
+            variable_id = "tas",
+            experiment_id = "ssp585",
+            frequency = "mon",
+            opendap_url = nc_path,
+            download_url = nc_path,
+            include_opendap = TRUE,
+            include_download = TRUE,
+            data_node = "b-cooling.example.org",
+            replica = TRUE,
+            suffix = "-b",
+            same_logical = TRUE
         )
-    )
-    for (p in sib_paths) {
-        file.copy(nc_path, p, overwrite = TRUE)
-    }
-    doc_seed <- data.table::rbindlist(list(
-        cmip6_opendap_test__file_doc(
-            sib_paths[[1L]],
-            variable_id = "tasmax",
-            experiment_id = "ssp585",
-            frequency = "mon",
-            opendap_url = paste0(srv$url(), "/sib-tasmax.nc"),
-            include_opendap = TRUE,
-            include_download = FALSE,
-            data_node = "cooling.example.org"
-        ),
-        cmip6_opendap_test__file_doc(
-            sib_paths[[2L]],
-            variable_id = "tasmin",
-            experiment_id = "ssp585",
-            frequency = "mon",
-            opendap_url = paste0(srv$url(), "/sib-tasmin.nc"),
-            include_opendap = TRUE,
-            include_download = FALSE,
-            data_node = "cooling.example.org"
-        ),
-        cmip6_opendap_test__file_doc(
-            sib_paths[[3L]],
-            variable_id = "hurs",
-            experiment_id = "ssp585",
-            frequency = "mon",
-            opendap_url = paste0(srv$url(), "/sib-hurs.nc"),
-            include_opendap = TRUE,
-            include_download = FALSE,
-            data_node = "cooling.example.org"
-        ),
-        doc_cool
     ))
-    cmip6_opendap_test__mock_catalog(doc_seed)
+    cmip6_opendap_test__mock_catalog(doc_mix)
+
+    store_mix <- file.path(tmp, "store-mix")
+    fail_mix <- function(job) {
+        if (grepl("/a\\.nc$", job$url)) {
+            stop("NetCDF: file not found; HTTP/1.1 404 Not Found")
+        }
+        stop("NetCDF: DAP server error")
+    }
+    environment(fail_mix) <- baseenv()
+    t0 <- as.double(Sys.time())
+    local({
+        local_mocked_bindings(opendap__read_source = fail_mix)
+        gcm_m1 <- run_extract(store_mix, "auto")
+        expect_false(isTRUE(gcm_m1@meta$complete))
+        expect_lt(shift_inspect(gcm_m1, "coverage")$retry_after[[1L]], t0 + 180)
+        expect_identical(
+            shift_inspect(gcm_m1, "coverage")$acquisition_method[[1L]],
+            NA_character_
+        )
+
+        backdate_attempts(store_mix, 65, node = "b-cooling.example.org")
+        gcm_m2 <- run_extract(store_mix, "auto")
+        expect_false(isTRUE(gcm_m2@meta$complete))
+        expect_lt(shift_inspect(gcm_m2, "coverage")$retry_after[[1L]], t0 + 240)
+        expect_identical(
+            shift_inspect(gcm_m2, "coverage")$acquisition_method[[1L]],
+            NA_character_
+        )
+    })
+    backdate_attempts(store_mix, 130, node = "b-cooling.example.org")
+    gcm_m3 <- run_extract(store_mix, "auto")
+    expect_true(isTRUE(gcm_m3@meta$complete))
+    expect_identical(
+        shift_inspect(gcm_m3, "coverage")$acquisition_method[[1L]],
+        "opendap"
+    )
+    expect_identical(
+        subset_status(store_mix, "coverage")$acquisition_method[[1L]],
+        "opendap"
+    )
+
+    # 4. Node-wide quarantine defers untouched sibling under "opendap" and "auto"
+    #    with accurate cooling advice, while explicit "http" succeeds immediately.
+    curl::curl_fetch_memory(paste0(srv$url(), "/set-503"))
+    sib_vars <- c("tasmax", "tasmin", "hurs")
+    sib_docs <- lapply(sib_vars, function(v) {
+        p <- file.path(
+            tmp,
+            sprintf("%s_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc", v)
+        )
+        file.copy(nc_path, p, overwrite = TRUE)
+        cmip6_opendap_test__file_doc(
+            p,
+            variable_id = v,
+            experiment_id = "ssp585",
+            frequency = "mon",
+            opendap_url = paste0(srv$url(), "/sib-", v, ".nc"),
+            include_opendap = TRUE,
+            include_download = FALSE,
+            data_node = "cooling.example.org"
+        )
+    })
+    cmip6_opendap_test__mock_catalog(
+        data.table::rbindlist(c(sib_docs, list(doc_cool)))
+    )
 
     store_node <- file.path(tmp, "store-node")
     local({
         seed_fail <- function(job) stop("NetCDF: DAP failure")
         environment(seed_fail) <- baseenv()
         local_mocked_bindings(opendap__read_source = seed_fail)
-        shift_extract(
-            clim,
-            sites = site,
-            years = 2060L,
-            variables = c("tasmax", "tasmin", "hurs"),
-            acquisition = "opendap",
-            store = store_node,
-            ui = shift_ui(progress = "none")
-        )
+        run_extract(store_node, "opendap", vars = sib_vars)
     })
 
-    gcm_node_auto <- shift_extract(
-        clim,
-        sites = site,
-        years = 2060L,
-        variables = "tas",
-        acquisition = "auto",
-        store = store_node,
-        ui = shift_ui(progress = "none")
-    )
-    expect_false(isTRUE(gcm_node_auto@meta$complete))
-    st_node_chk <- esg_store(store_node, create = FALSE)
-    src_node <- subset_store__read_sources(store__conn(st_node_chk))
-    new_sk <- src_node$source_key[src_node$variable_id == "tas"][[1L]]
-    expect_true(is.na(
-        src_node$acquisition_method[src_node$source_key == new_sk][[1L]]
-    ))
-    st_node_chk$close()
-    cov_tas <- subset_status(store_node, "coverage", source_key = new_sk)
-    expect_identical(cov_tas$gap_kind[[1L]], "deferred")
-    att_node <- subset_status(store_node, "attempts")
-    expect_identical(sum(att_node$source_key == new_sk), 0L)
+    gcm_node_dap <- run_extract(store_node, "opendap")
+    expect_false(isTRUE(gcm_node_dap@meta$complete))
+    expect_match(diag_action(gcm_node_dap), "replica_cooldown")
+    expect_no_match(diag_action(gcm_node_dap), "acquisition = \"auto\"")
 
-    gcm_node_http <- shift_extract(
-        clim,
-        sites = site,
-        years = 2060L,
-        variables = "tas",
-        acquisition = "http",
-        store = store_node,
-        ui = shift_ui(progress = "none")
-    )
-    expect_true(isTRUE(gcm_node_http@meta$complete))
-    st_node_http <- esg_store(store_node, create = FALSE)
-    src_node_http <- subset_store__read_sources(store__conn(st_node_http))
+    gcm_node_auto <- run_extract(store_node, "auto")
+    expect_false(isTRUE(gcm_node_auto@meta$complete))
+    insp_auto <- shift_inspect(gcm_node_auto, "coverage")
     expect_identical(
-        src_node_http$acquisition_method[src_node_http$source_key == new_sk][[
-            1L
-        ]],
+        insp_auto$gap_kind[insp_auto$variable_id == "tas"][[1L]],
+        "deferred"
+    )
+    expect_identical(
+        sum(
+            subset_status(store_node, "attempts")$source_key ==
+                insp_auto$source_key[insp_auto$variable_id == "tas"][[1L]]
+        ),
+        0L
+    )
+
+    gcm_node_http <- run_extract(store_node, "http")
+    expect_true(isTRUE(gcm_node_http@meta$complete))
+    insp_http <- shift_inspect(gcm_node_http, "coverage")
+    expect_identical(
+        insp_http$acquisition_method[insp_http$variable_id == "tas"][[1L]],
         "http"
     )
-    st_node_http$close()
     expect_identical(
         nrow(shift_data(gcm_node_http, n = Inf, spatial = "bilinear")),
         12L
     )
+
+    # 5. Empty native window under "auto" stays non-retryable without HTTP fallback.
+    empty_path <- file.path(
+        tmp,
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206112.nc"
+    )
+    file.copy(nc_path, empty_path, overwrite = TRUE)
+    cmip6_opendap_test__mock_catalog(cmip6_opendap_test__file_doc(
+        empty_path,
+        variable_id = "tas",
+        experiment_id = "ssp585",
+        frequency = "mon",
+        dt_start = "2060-01-01T00:00:00Z",
+        dt_end = "2061-12-31T23:59:59Z",
+        opendap_url = empty_path,
+        download_url = empty_path,
+        include_opendap = TRUE,
+        include_download = TRUE,
+        data_node = "empty.example.org"
+    ))
+    store_empty <- file.path(tmp, "store-empty")
+    gcm_empty <- run_extract(store_empty, "auto", yrs = 2061L)
+    expect_false(isTRUE(gcm_empty@meta$complete))
+    expect_match(diag_action(gcm_empty), "not retryable")
+    insp_empty <- shift_inspect(gcm_empty, "coverage")
+    expect_identical(insp_empty$gap_kind[[1L]], "empty_selection")
+    expect_false(insp_empty$retryable[[1L]])
+    expect_identical(insp_empty$acquisition_method[[1L]], NA_character_)
 })
 # vim: fdm=marker :
