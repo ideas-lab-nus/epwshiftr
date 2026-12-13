@@ -707,7 +707,7 @@ shift_collect <- S7::new_generic(
 #'   whether to launch a detached `Rscript` worker. Single plans return a queued
 #'   `ShiftRun`; batches return a queued `ShiftBatch` whose single coordinator
 #'   shares source reads and starts child workflows. Both modes honor the same
-#'   source-worker limit from `options(epwshiftr.workers = 4L)` (or
+#'   source-worker limit from `options(epwshiftr.execution.workers = 4L)` (or
 #'   `options(epwshiftr.cmip6.workers)`). Use
 #'   [shift_status()] or [shift_watch()] to follow source reading and newly
 #'   registered child runs.

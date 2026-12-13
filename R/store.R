@@ -1564,9 +1564,9 @@ EsgStore <- R6::R6Class(
         #' Execute pending or failed regional extraction plans.
         #'
         #' Independent remote reads run concurrently, with at most
-        #' `getOption("epwshiftr.workers", 4L)` source tasks per call (or
+        #' `getOption("epwshiftr.execution.workers", 4L)` source tasks per call (or
         #' `getOption("epwshiftr.cmip6.workers")` when set).
-        #' Set `options(epwshiftr.workers = 1L)` for serial reads. The same
+        #' Set `options(epwshiftr.execution.workers = 1L)` for serial reads. The same
         #' limit applies to shared batch acquisition; separate R sessions have
         #' separate limits. The calling process owns manifest and Parquet writes.
         #' With shared caching enabled, pending plans for one physical file

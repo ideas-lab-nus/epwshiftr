@@ -2250,7 +2250,7 @@ EsgResultDataset <- R6::R6Class(
         #'
         #' @param progress Whether to show a progress bar while collecting ESGF
         #'        child search pages. By default, the value of option
-        #'        `epwshiftr.progress` is used, falling back to [base::interactive()].
+        #'        `epwshiftr.ui.progress` is used, falling back to [base::interactive()].
         #'
         #' @param ... Optional child-result scope filter `data_node`, plus the
         #'        control parameters `replica`, `distrib`, `latest`, and `shards`.
@@ -2285,7 +2285,7 @@ EsgResultDataset <- R6::R6Class(
             limit = 100L,
             type = "File",
             index_node = NULL,
-            progress = getOption("epwshiftr.progress", interactive()),
+            progress = getOption("epwshiftr.ui.progress", interactive()),
             ...
         ) {
             type <- query_result__type(type, choices = c("File", "Aggregation"))
@@ -2889,7 +2889,7 @@ EsgResultService <- R6::R6Class(
         #'        recoverable HTTP fallback.
         #' @param progress Whether to show progress bars while opening
         #'        OPeNDAP records and any HTTP fallback downloads. By default
-        #'        the package option `epwshiftr.progress` is used, falling back
+        #'        the package option `epwshiftr.ui.progress` is used, falling back
         #'        to [base::interactive()].
         #'
         #' @return An `EsgDataset` object with the connection already opened.
@@ -2899,7 +2899,7 @@ EsgResultService <- R6::R6Class(
             fallback = c("ask", "auto", "error"),
             store = NULL,
             downloader = NULL,
-            progress = getOption("epwshiftr.progress", interactive())
+            progress = getOption("epwshiftr.ui.progress", interactive())
         ) {
             noun <- private$result_label
             query_result__open_dataset(

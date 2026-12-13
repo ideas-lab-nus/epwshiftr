@@ -655,7 +655,7 @@ EsgDataset <- R6::R6Class(
         #'        returned dataset stay opened.
         #' @param progress Whether to show a progress bar while opening
         #'        NetCDF/OPeNDAP handles. By default the package option
-        #'        `epwshiftr.progress` is used, falling back to [base::interactive()].
+        #'        `epwshiftr.ui.progress` is used, falling back to [base::interactive()].
         #'
         #' @return The `EsgDataset` object itself, invisibly.
         #'
@@ -669,7 +669,7 @@ EsgDataset <- R6::R6Class(
         open = function(
             async = FALSE,
             timeout = NULL,
-            progress = getOption("epwshiftr.progress", interactive())
+            progress = getOption("epwshiftr.ui.progress", interactive())
         ) {
             private$validate_async_request(async, timeout)
             checkmate::assert_flag(progress)

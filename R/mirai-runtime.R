@@ -470,8 +470,8 @@ mirai_runtime__start_pool <- function(
 mirai_runtime__worker_settings <- function(output = FALSE) {
     checkmate::assert_flag(output)
     settings <- shift_execution__options()
-    settings$epwshiftr.progress <- FALSE
-    settings$epwshiftr.workers <- 1L
+    settings$epwshiftr.ui.progress <- FALSE
+    settings$epwshiftr.execution.workers <- 1L
     settings$epwshiftr.cmip6.workers <- 1L
     settings$epwshiftr.reanalysis.workers <- 1L
     if (isTRUE(output)) {

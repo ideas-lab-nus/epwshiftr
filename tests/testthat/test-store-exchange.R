@@ -479,7 +479,10 @@ test_that("exchange reads a legacy Parquet at its original long path", {
         .Platform$OS.type == "windows",
         "Windows compact output is covered by its native path test"
     )
-    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    withr::local_options(
+        epwshiftr.cache.mode = FALSE,
+        epwshiftr.ui.progress = FALSE
+    )
     root <- file.path(withr::local_tempdir(), strrep("nested", 22L))
     f <- ex__setup(root = root)
     private <- priv(f$source)
@@ -641,7 +644,10 @@ test_that("file identity only qualifies a confirmed dataset-scoped master ID", {
 
 # Edge cases: >2000L SQL chunking, missing columns, and Parquet filename collision {{{
 test_that("store_catalog__read_in replaces store_exchange__rows and handles >2000L IDs", {
-    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    withr::local_options(
+        epwshiftr.cache.mode = FALSE,
+        epwshiftr.ui.progress = FALSE
+    )
     expect_false(exists(
         "store_exchange__rows",
         envir = asNamespace("epwshiftr")
@@ -710,7 +716,10 @@ test_that("store__file_keys handles NULL and missing optional identity columns",
 })
 
 test_that("store_exchange__import handles Parquet files with a pre-existing filename column via store_parquet__read_chunks", {
-    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    withr::local_options(
+        epwshiftr.cache.mode = FALSE,
+        epwshiftr.ui.progress = FALSE
+    )
     f <- ex__setup()
     private <- priv(f$source)
     unlockBinding("write_parquet", private)

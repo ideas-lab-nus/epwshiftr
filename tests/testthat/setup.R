@@ -18,7 +18,7 @@ withr::defer(
 # mirai pools and data.table OpenMP threads to 1 per worker so tests do not
 # multiply into W x 4 background daemons; explicit concurrency tests still set
 # higher worker counts locally.
-old_workers <- options("epwshiftr.workers" = 1L)
+old_workers <- options("epwshiftr.execution.workers" = 1L)
 old_dt_threads <- data.table::getDTthreads()
 data.table::setDTthreads(1L)
 withr::defer(
@@ -62,7 +62,7 @@ withr::defer(
 )
 
 if (!identical(Sys.getenv("NOT_CRAN"), "true")) {
-    old_verbose <- options("epwshiftr.verbose" = TRUE)
+    old_verbose <- options("epwshiftr.ui.verbose" = TRUE)
 
     withr::defer(
         {

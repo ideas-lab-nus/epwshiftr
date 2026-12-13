@@ -167,7 +167,7 @@ reanalysis_conc_test__http_server <- function(
 
 test_that("worker options resolve unified global and per-source defaults and overrides", {
     withr::local_options(
-        epwshiftr.workers = 4L,
+        epwshiftr.execution.workers = 4L,
         epwshiftr.cmip6.workers = NULL,
         epwshiftr.reanalysis.workers = NULL
     )
@@ -175,7 +175,7 @@ test_that("worker options resolve unified global and per-source defaults and ove
     expect_identical(shift_execution__reanalysis_workers(), 3L)
 
     withr::local_options(
-        epwshiftr.workers = 2L,
+        epwshiftr.execution.workers = 2L,
         epwshiftr.cmip6.workers = NULL,
         epwshiftr.reanalysis.workers = NULL
     )
@@ -183,7 +183,7 @@ test_that("worker options resolve unified global and per-source defaults and ove
     expect_identical(shift_execution__reanalysis_workers(), 2L)
 
     withr::local_options(
-        epwshiftr.workers = 1L,
+        epwshiftr.execution.workers = 1L,
         epwshiftr.cmip6.workers = NULL,
         epwshiftr.reanalysis.workers = NULL
     )
@@ -191,7 +191,7 @@ test_that("worker options resolve unified global and per-source defaults and ove
     expect_identical(shift_execution__reanalysis_workers(), 1L)
 
     withr::local_options(
-        epwshiftr.workers = 1L,
+        epwshiftr.execution.workers = 1L,
         epwshiftr.cmip6.workers = 3L,
         epwshiftr.reanalysis.workers = 4L
     )
@@ -201,7 +201,7 @@ test_that("worker options resolve unified global and per-source defaults and ove
 
     # Empty list() from JSON `{}` round-trips normalizes back to NULL.
     withr::local_options(
-        epwshiftr.workers = 4L,
+        epwshiftr.execution.workers = 4L,
         epwshiftr.cmip6.workers = list(),
         epwshiftr.reanalysis.workers = list()
     )
@@ -210,7 +210,7 @@ test_that("worker options resolve unified global and per-source defaults and ove
 
     # Worker settings pin global, cmip6, and reanalysis workers to 1L.
     ws <- mirai_runtime__worker_settings()
-    expect_identical(ws$epwshiftr.workers, 1L)
+    expect_identical(ws$epwshiftr.execution.workers, 1L)
     expect_identical(ws$epwshiftr.cmip6.workers, 1L)
     expect_identical(ws$epwshiftr.reanalysis.workers, 1L)
 

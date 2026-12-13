@@ -1264,7 +1264,7 @@ Missing local dictionaries are ignored and never downloaded.
   params = TRUE,
   type = "Dataset",
   fields = NULL,
-  progress = getOption("epwshiftr.progress", interactive()),
+  progress = getOption("epwshiftr.ui.progress", interactive()),
   ...
 )}
     \if{html}{\out{</div>}}
@@ -1294,7 +1294,7 @@ or \code{"Aggregation"}. Default: \code{"Dataset"}.}
 \verb{$fields()} before collecting.}
       \item{\code{progress}}{Whether to show a progress bar while collecting ESGF
 JSON search pages. By default, the value of option
-\code{epwshiftr.progress} is used, falling back to \code{\link[base:interactive]{base::interactive()}}.}
+\code{epwshiftr.ui.progress} is used, falling back to \code{\link[base:interactive]{base::interactive()}}.}
       \item{\code{...}}{Arguments passed to \link{EsgResultDataset} child collection
 when \code{type} is \code{"File"} or \code{"Aggregation"}, including the
 \code{data_node} scope filter and child-query controls.

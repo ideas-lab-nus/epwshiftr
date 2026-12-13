@@ -32,7 +32,7 @@ priv <- function(x) {
 
 # verbose {{{
 verbose <- function(...) {
-    if (!getOption("epwshiftr.verbose", FALSE)) {
+    if (!getOption("epwshiftr.ui.verbose", FALSE)) {
         return()
     }
 

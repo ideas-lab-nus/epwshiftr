@@ -1867,7 +1867,7 @@ query_result__open_dataset <- function(
     fallback = c("ask", "auto", "error"),
     store = NULL,
     downloader = NULL,
-    progress = getOption("epwshiftr.progress", interactive()),
+    progress = getOption("epwshiftr.ui.progress", interactive()),
     result_label = "File",
     empty_message,
     unavailable_message,

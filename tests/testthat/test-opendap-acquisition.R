@@ -1,6 +1,6 @@
 # OPeNDAP Subset Acquisition & Frozen Recovery {{{
 local_test_cache(scope = "persist")
-withr::local_options(list(epwshiftr.progress = FALSE))
+withr::local_options(list(epwshiftr.ui.progress = FALSE))
 
 # Shared DAP, ESGF index, DuckDB, and recovery test helpers {{{
 qr_test__file_env <- environment()

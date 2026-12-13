@@ -8,19 +8,8 @@
 #'
 #' @section Package options:
 #'
-#' * `epwshiftr.verbose`: If `TRUE`, more detailed message will be printed.
-#'   Default: `FALSE`.
-#' * `epwshiftr.progress`: If `TRUE`, progress bars are shown for long-running
-#'   operations that support them. Default: [base::interactive()].
-#' * `epwshiftr.threshold_alpha`: the threshold of the absolute value for alpha,
-#'   i.e. monthly-mean fractional change, when performing morphing operations.
-#'   The default value is set to `3`. If the morphing methods are set
-#'   `"stretch"` or `"combined"`, and the absolute alpha exceeds the threshold
-#'   value, warnings are issued and the morphing method fallbacks to
-#'   `"shift"` to avoid unrealistic morphed values.
-#' * `epwshiftr.workers`: Default maximum concurrent remote source workers,
-#'   default `4`. Set to `1` for serial reads across all remote sources.
-#'   Single-task and batch workflows share this ceiling.
+#' All package options use a uniform `epwshiftr.<domain>.<key>` naming scheme:
+#'
 #' * `epwshiftr.dir.store`: The persistent store directory for query snapshots,
 #'   dictionaries, source mirrors, downloads, extraction results, outputs, and
 #'   the store manifest. If not set, [tools::R_user_dir()] with type `"data"`
@@ -28,20 +17,27 @@
 #' * `epwshiftr.dir.cache`: The directory for disposable cache entries. Deleting
 #'   this directory can require re-fetching or re-parsing data, but should not
 #'   invalidate a persistent store.
-#' * `epwshiftr.cache`: Controls caching behavior. `TRUE` enables normal
+#' * `epwshiftr.cache.mode`: Controls caching behavior. `TRUE` enables normal
 #'   caching (default), `FALSE` disables caching entirely, and `"offline"`
 #'   enables offline mode where only cached data is used and no network
-#'   requests are made. Default: `TRUE`
+#'   requests are made. Default: `TRUE`.
 #' * `epwshiftr.cache.max_size`: Disposable cache capacity in bytes, default 1 GiB.
 #' * `epwshiftr.cache.max_age`: Disposable cache lifetime in seconds, default 1800.
 #' * `epwshiftr.cache.max_n`: Maximum cache entries, default `Inf`.
 #'   Cache limits are applied when the session's cache is first initialized.
+#' * `epwshiftr.ui.verbose`: If `TRUE`, more detailed messages will be printed.
+#'   Default: `FALSE`.
+#' * `epwshiftr.ui.progress`: If `TRUE`, progress bars are shown for long-running
+#'   operations that support them. Default: [base::interactive()].
 #' * `epwshiftr.ui.height`: Optional terminal display height; unset by default.
+#' * `epwshiftr.execution.workers`: Default maximum concurrent remote source
+#'   workers, default `4`. Set to `1` for serial reads across all remote
+#'   sources. Single-task and batch workflows share this ceiling.
 #' * `epwshiftr.query.timeout`: Catalog request timeout in seconds, default 300.
 #' * `epwshiftr.query.connect_timeout`: Catalog connection timeout in seconds,
 #'   default 30.
 #' * `epwshiftr.cmip6.workers`: Optional CMIP6/ESGF remote worker override,
-#'   default `NULL` (inheriting `epwshiftr.workers`).
+#'   default `NULL` (inheriting `epwshiftr.execution.workers`).
 #' * `epwshiftr.cmip6.node_workers`: Optional maximum concurrent OPeNDAP
 #'   readers per ESGF data node for [shift_extract()] with [shift_cmip6()].
 #'   Default `NULL` (resolving to `min(workers, 4L)`).
@@ -55,8 +51,15 @@
 #'   `ceiling()`.
 #' * `epwshiftr.reanalysis.workers`: Optional ERA5/reanalysis remote worker
 #'   override, default `NULL` (resolving to
-#'   `min(getOption("epwshiftr.workers", 4L), 3L)` to respect Copernicus CDS
-#'   per-account queue limits). Set to `1` for serial reanalysis downloads.
+#'   `min(getOption("epwshiftr.execution.workers", 4L), 3L)` to respect
+#'   Copernicus CDS per-account queue limits). Set to `1` for serial reanalysis
+#'   downloads.
+#' * `epwshiftr.morph.threshold_alpha`: Threshold of the absolute value for
+#'   alpha, i.e. monthly-mean fractional change, when performing morphing
+#'   operations. Default: `3`. If the morphing methods are set `"stretch"` or
+#'   `"combined"`, and the absolute alpha exceeds the threshold value, warnings
+#'   are issued and the morphing method falls back to `"shift"` to avoid
+#'   unrealistic morphed values.
 #'
 #' Execution settings are captured when a workflow attempt starts and forwarded
 #' to detached processes and source workers. They do not change scientific plan

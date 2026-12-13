@@ -210,7 +210,7 @@ test_that("esg_store_dir() resolves and creates the persistent store root", {
     root <- tempfile("epwshiftr-store-")
     withr::local_options(list(
         epwshiftr.dir.store = root,
-        epwshiftr.verbose = FALSE
+        epwshiftr.ui.verbose = FALSE
     ))
 
     expect_false(dir.exists(root))

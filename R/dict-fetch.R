@@ -211,7 +211,7 @@ dict__resolve_tag_cache <- function(repo, tag = NULL, token = NULL, policy) {
                     sprintf(
                         paste(
                             "Cannot resolve the latest CMIP6 tag for `%s` in offline mode.",
-                            "Supply explicit `cv_tag`/`request_tag`, or build once with `epwshiftr.cache = TRUE`."
+                            "Supply explicit `cv_tag`/`request_tag`, or build once with `epwshiftr.cache.mode = TRUE`."
                         ),
                         repo
                     ),

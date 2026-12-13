@@ -1,6 +1,6 @@
 # EsgResult {{{
 local_test_cache(scope = "persist")
-withr::local_options(list(epwshiftr.progress = FALSE))
+withr::local_options(list(epwshiftr.ui.progress = FALSE))
 
 # query_result_test_response {{{
 query_result_test_response <- function(docs) {
@@ -323,7 +323,7 @@ qr_test__fake_dataset_class <- function(calls = NULL) {
                 private$opened <- FALSE
             },
             open = function(
-                progress = getOption("epwshiftr.progress", interactive())
+                progress = getOption("epwshiftr.ui.progress", interactive())
             ) {
                 missing <- vapply(private$nc_handles, is.null, logical(1L))
                 if (!is.null(calls)) {

@@ -4,14 +4,14 @@
 # shift_execution__options {{{
 shift_execution__options <- function() {
     defaults <- list(
-        epwshiftr.verbose = FALSE,
-        epwshiftr.progress = interactive(),
-        epwshiftr.threshold_alpha = 3,
-        epwshiftr.cache = TRUE,
+        epwshiftr.ui.verbose = FALSE,
+        epwshiftr.ui.progress = interactive(),
+        epwshiftr.morph.threshold_alpha = 3,
+        epwshiftr.cache.mode = TRUE,
         epwshiftr.dir.store = tools::R_user_dir("epwshiftr", "data"),
         epwshiftr.dir.cache = tools::R_user_dir("epwshiftr", "cache"),
         epwshiftr.ui.height = NULL,
-        epwshiftr.workers = 4L,
+        epwshiftr.execution.workers = 4L,
         epwshiftr.cmip6.workers = NULL,
         epwshiftr.reanalysis.workers = NULL,
         epwshiftr.cache.max_size = 1024^3,
@@ -34,7 +34,10 @@ shift_execution__options <- function() {
         }
         val
     })
-    checkmate::assert_count(defaults$epwshiftr.workers, positive = TRUE)
+    checkmate::assert_count(
+        defaults$epwshiftr.execution.workers,
+        positive = TRUE
+    )
     checkmate::assert_count(
         defaults$epwshiftr.cmip6.workers,
         positive = TRUE,
@@ -73,7 +76,7 @@ shift_execution__options <- function() {
 # }}}
 
 # Resolve bounded concurrency for CMIP6/ESGF remote reads. Defaults to the
-# global `epwshiftr.workers` ceiling unless `epwshiftr.cmip6.workers` or an
+# global `epwshiftr.execution.workers` ceiling unless `epwshiftr.cmip6.workers` or an
 # explicit `workers` argument overrides it.
 # shift_execution__cmip6_workers {{{
 shift_execution__cmip6_workers <- function(workers = NULL, opts = NULL) {
@@ -87,7 +90,7 @@ shift_execution__cmip6_workers <- function(workers = NULL, opts = NULL) {
     if (!is.null(opts$epwshiftr.cmip6.workers)) {
         return(as.integer(opts$epwshiftr.cmip6.workers))
     }
-    as.integer(opts$epwshiftr.workers)
+    as.integer(opts$epwshiftr.execution.workers)
 }
 # }}}
 
@@ -130,8 +133,8 @@ shift_execution__cmip6_opendap_config <- function(
 # }}}
 
 # Resolve bounded concurrency for ERA5/reanalysis remote retrieval. Defaults
-# conservatively to min(epwshiftr.workers, 3L) so single-account CDS queues
-# are not saturated while explicit serial mode (`epwshiftr.workers = 1L`) or
+# conservatively to min(epwshiftr.execution.workers, 3L) so single-account CDS queues
+# are not saturated while explicit serial mode (`epwshiftr.execution.workers = 1L`) or
 # explicit `epwshiftr.reanalysis.workers` overrides are respected verbatim.
 # shift_execution__reanalysis_workers {{{
 shift_execution__reanalysis_workers <- function(workers = NULL) {
@@ -143,7 +146,7 @@ shift_execution__reanalysis_workers <- function(workers = NULL) {
     if (!is.null(opts$epwshiftr.reanalysis.workers)) {
         return(as.integer(opts$epwshiftr.reanalysis.workers))
     }
-    min(as.integer(opts$epwshiftr.workers), 3L)
+    min(as.integer(opts$epwshiftr.execution.workers), 3L)
 }
 # }}}
 

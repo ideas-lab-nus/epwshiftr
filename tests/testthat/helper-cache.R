@@ -152,8 +152,8 @@ test_external_epw <- function(path) {
 # Scoped cache mode switch for tests
 # local_cache_mode {{{
 local_cache_mode <- function(mode, env = parent.frame()) {
-    old <- getOption("epwshiftr.cache")
-    withr::defer(options(epwshiftr.cache = old), envir = env)
+    old <- getOption("epwshiftr.cache.mode")
+    withr::defer(options(epwshiftr.cache.mode = old), envir = env)
     opt_val <- switch(
         mode,
         "normal" = TRUE,
@@ -161,7 +161,7 @@ local_cache_mode <- function(mode, env = parent.frame()) {
         "offline" = "offline",
         stop(sprintf("Unknown cache mode: '%s'", mode))
     )
-    options(epwshiftr.cache = opt_val)
+    options(epwshiftr.cache.mode = opt_val)
 }
 # }}}
 
