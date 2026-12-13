@@ -75,7 +75,7 @@
   cross-frequency resampling, and direct spatial resampling (`"nearest"`,
   `"bilinear"`, `"idw"`, `"mean"`) into `shift_morph()` and
   `shift_epw_future()` with zero duplicate remote calls (#107, #126, #334,
-  #340, #352, #355).
+  #340, #352, #354, #355).
 
 * Added detached background execution, live terminal dashboards, and durable
   cross-session inspection and recovery via `shift_run()`, `shift_get()`,
@@ -99,18 +99,20 @@
 * Added standard JSON Schema (Draft 2020-12) reproducible workflow
   specifications (`Spec`) and execution provenance locks (`Lock`) spanning all
   four native pipelines—independent CMIP6/ERA5 extraction, ERA5 reanalysis
-  annual EPW generation, future EPW generation (including built-in multi-year
-  aggregation), and independent multi-year EPW aggregation—exported on demand
-  via `shift_spec()` and `shift_lock()`, optionally emitted automatically on
-  terminal completion (foreground, resumed, and background runs) via
-  `shift_control(write_lock = TRUE)`, and checked offline via `shift_verify()`.
-  Locks bind `spec_sha256`, software environment
-  versions, baseline EPW metadata and SHA-256 digests, CMIP6 climate file
-  identities separated from file replica candidates, 2x2 spatial neighborhoods
-  with native CF calendars, ERA5 provenance and raw asset hashes, expanded
-  transform/aggregation settings, deterministic `product_id` identifiers, and
-  distinct acquisition vs. research-usability statuses without serializing
-  credentials or mandatory absolute paths (#345).
+  annual EPW generation, future EPW generation (including multi-year annual EPW
+  sequences and built-in multi-year aggregation), and independent multi-year
+  EPW aggregation—exported on demand via `shift_spec()` and `shift_lock()`,
+  optionally emitted automatically on terminal completion (foreground, resumed,
+  and background runs) via `shift_control(write_lock = TRUE)`, and checked
+  offline via `shift_verify()` (accepting `dir` or `store` for store-relative
+  extraction locks saved outside the store root). Locks bind `spec_sha256`,
+  software environment versions, baseline EPW metadata and SHA-256 digests,
+  CMIP6 climate file identities separated from file replica candidates, 2x2
+  spatial neighborhoods with native CF calendars, ERA5 provenance and raw asset
+  hashes, expanded transform/aggregation settings, deterministic `product_id`
+  identifiers, per-member exported paths, and distinct acquisition vs.
+  research-usability statuses without serializing credentials or mandatory
+  absolute paths (#345, #356).
 
 * Added `shift_replay()` supporting `"strict"`, `"upgrade"`, and `"verify"`
   reproduction modes across all four native pipelines, with cross-machine

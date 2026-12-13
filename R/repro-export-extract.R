@@ -1243,7 +1243,12 @@ repro_extract__cmip6_spatial_neighborhoods <- function(ctx) {
 
 # Build Lock `outputs` items for CMIP6 `subset_blocks` mode.
 # repro_extract__cmip6_subset_outputs {{{
-repro_extract__cmip6_subset_outputs <- function(ctx, meta, base_dir) {
+repro_extract__cmip6_subset_outputs <- function(
+    ctx,
+    meta,
+    store_path = NULL,
+    base_dir = NULL
+) {
     if (!nrow(ctx$blocks_dt)) {
         return(list())
     }
@@ -1420,7 +1425,11 @@ repro_extract__cmip6_subset_outputs <- function(ctx, meta, base_dir) {
                 site_ids = repro__json_array(matched_sites)
             ),
             baseline_epw_sha256 = NULL,
-            path_hint = repro__rel_path_hint(pq_path, base_dir = base_dir),
+            path_hint = repro__rel_path_hint(
+                pq_path,
+                base_dir = store_path,
+                fallback_base_dir = base_dir
+            ),
             file_size = fsize,
             sha256 = sha_val,
             created_at = created_at_val,
@@ -1541,7 +1550,11 @@ repro_extract__cmip6_staged_outputs <- function(ctx, store_path, base_dir) {
                 calendar = cal_val
             ),
             baseline_epw_sha256 = NULL,
-            path_hint = repro__rel_path_hint(pq_abs, base_dir = base_dir),
+            path_hint = repro__rel_path_hint(
+                pq_abs,
+                base_dir = store_path,
+                fallback_base_dir = base_dir
+            ),
             file_size = fsize,
             sha256 = sha_val,
             created_at = repro__iso_utc(r$completed_at[[1L]]),
@@ -1561,6 +1574,7 @@ repro_extract__cmip6_outputs <- function(ctx, meta, store_path, base_dir) {
         return(repro_extract__cmip6_subset_outputs(
             ctx,
             meta = meta,
+            store_path = store_path,
             base_dir = base_dir
         ))
     }
@@ -2168,7 +2182,8 @@ repro_extract__build_lock_era5 <- function(
                 baseline_epw_sha256 = NULL,
                 path_hint = repro__rel_path_hint(
                     pq_abs,
-                    base_dir = base_dir
+                    base_dir = store_path,
+                    fallback_base_dir = base_dir
                 ),
                 file_size = fsize,
                 sha256 = sha_val,

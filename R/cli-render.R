@@ -1050,6 +1050,30 @@ cli_render__shift_verify <- function(result) {
         ),
         show_types = FALSE
     )
+    if (n_total > 0L && all(c("status", "message") %in% names(result))) {
+        msgs <- as.character(result[["message"]])
+        bad <- which(
+            as.character(result[["status"]]) != "ok" &
+                !is.na(msgs) &
+                nzchar(trimws(msgs))
+        )
+        if (length(bad)) {
+            cli::cli_h2("Details")
+            max_show <- 10L
+            shown <- bad[seq_len(min(length(bad), max_show))]
+            for (i in shown) {
+                lbl <- state__chr1(result[["product_id"]][[i]], default = "?")
+                msg_i <- msgs[[i]]
+                cli::cli_bullets(c("x" = "{lbl}: {msg_i}"))
+            }
+            if (length(bad) > max_show) {
+                n_more <- length(bad) - max_show
+                cli::cli_bullets(c(
+                    "i" = "... and {n_more} more failing output(s)."
+                ))
+            }
+        }
+    }
     invisible(NULL)
 }
 # }}}

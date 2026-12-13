@@ -144,6 +144,157 @@ shift_outputs_enrich__backfill_years <- function(
 }
 # }}}
 
+# Expand `shift_run_case.exports_json` + scalar compatibility columns into a
+# unified `output_id -> export_path` lookup table.
+# shift_outputs_enrich__case_export_map {{{
+shift_outputs_enrich__case_export_map <- function(cases_dt) {
+    empty <- data.table::data.table(
+        output_id = character(),
+        export_path = character()
+    )
+    if (is.null(cases_dt) || !is.data.frame(cases_dt) || !nrow(cases_dt)) {
+        return(empty)
+    }
+    cases_dt <- data.table::as.data.table(cases_dt)
+    parts <- list()
+    if ("exports_json" %in% names(cases_dt)) {
+        raw <- as.character(cases_dt[["exports_json"]])
+        has <- collapse::whichv(!is.na(raw) & nzchar(raw), TRUE)
+        if (length(has)) {
+            parts <- lapply(raw[has], shift_run_store__decode_case_exports)
+        }
+    }
+    if (all(c("output_id", "export_path") %in% names(cases_dt))) {
+        ids <- as.character(cases_dt[["output_id"]])
+        paths <- as.character(cases_dt[["export_path"]])
+        keep <- !is.na(ids) & nzchar(ids) & !is.na(paths) & nzchar(paths)
+        if (any(keep)) {
+            parts[[length(parts) + 1L]] <- data.table::data.table(
+                output_id = ids[keep],
+                export_path = paths[keep]
+            )
+        }
+    }
+    if (!length(parts)) {
+        return(empty)
+    }
+    data.table::rbindlist(parts, use.names = TRUE)
+}
+# }}}
+
+# Attach per-member `export_path` entries from `shift_run_case` (`exports_json`
+# + scalar compatibility fields) and recover remaining multi-year paths for
+# legacy rows without `exports_json` from `export_dir` + actual case layout.
+# shift_outputs_enrich__attach_case_exports {{{
+shift_outputs_enrich__attach_case_exports <- function(
+    outputs,
+    cases_dt,
+    export_dir = NULL
+) {
+    n <- nrow(outputs)
+    if (
+        !n ||
+            is.null(cases_dt) ||
+            !is.data.frame(cases_dt) ||
+            !nrow(cases_dt)
+    ) {
+        return(outputs)
+    }
+    if ("export_path" %in% names(outputs)) {
+        existing <- as.character(outputs[["export_path"]])
+        if (!anyNA(existing) && all(nzchar(existing))) {
+            return(outputs)
+        }
+    }
+    cases_dt <- data.table::as.data.table(cases_dt)
+    shift_outputs_enrich__attach_export_path(
+        outputs,
+        shift_outputs_enrich__case_export_map(cases_dt),
+        overwrite = FALSE
+    )
+
+    if (
+        is.null(export_dir) ||
+            !"path" %in% names(outputs) ||
+            !"export_path" %in% names(cases_dt)
+    ) {
+        return(outputs)
+    }
+    cur_exp <- if ("export_path" %in% names(outputs)) {
+        as.character(outputs[["export_path"]])
+    } else {
+        rep.int(NA_character_, n)
+    }
+    miss_idx <- collapse::whichv(is.na(cur_exp) | !nzchar(cur_exp), TRUE)
+    if (!length(miss_idx)) {
+        return(outputs)
+    }
+    case_exp <- as.character(cases_dt[["export_path"]])
+    has_json <- if ("exports_json" %in% names(cases_dt)) {
+        ej <- as.character(cases_dt[["exports_json"]])
+        !is.na(ej) & nzchar(ej)
+    } else {
+        rep.int(FALSE, nrow(cases_dt))
+    }
+    is_done <- if ("status" %in% names(cases_dt)) {
+        as.character(cases_dt[["status"]]) %in% "completed"
+    } else {
+        rep.int(TRUE, nrow(cases_dt))
+    }
+    legacy <- cases_dt[
+        is_done & !is.na(case_exp) & nzchar(case_exp) & !has_json
+    ]
+    if (!nrow(legacy)) {
+        return(outputs)
+    }
+    m <- shift_outputs_enrich__match_rows(
+        outputs[miss_idx],
+        legacy,
+        c("source_id", "experiment_id", "variant_label", "period")
+    )
+    matched <- collapse::whichNA(m, invert = TRUE)
+    if (!length(matched)) {
+        return(outputs)
+    }
+    dir_vec <- if (length(export_dir) == n) {
+        as.character(export_dir)
+    } else {
+        rep.int(state__chr1(export_dir[[1L]]), n)
+    }
+    uniq_dirs <- unique(state__chr_nonempty(dir_vec[miss_idx[matched]]))
+    norm_dirs <- stats::setNames(store_normalize_path(uniq_dirs), uniq_dirs)
+    leg_dirnames <- dirname(as.character(legacy[["export_path"]]))
+    uniq_leg <- unique(state__chr_nonempty(leg_dirnames[m[matched]]))
+    norm_leg <- stats::setNames(store_normalize_path(uniq_leg), uniq_leg)
+
+    updated <- FALSE
+    for (k in matched) {
+        row_i <- miss_idx[[k]]
+        dir_i <- state__nonempty_chr1(dir_vec[[row_i]], default = NULL)
+        if (is.null(dir_i)) {
+            next
+        }
+        leg_dir <- leg_dirnames[[m[[k]]]]
+        sep_i <- !identical(
+            unname(norm_leg[[leg_dir]]),
+            unname(norm_dirs[[dir_i]])
+        )
+        cur_exp[[row_i]] <- store_normalize_path(
+            shift_export__export_target_path(
+                outputs[row_i],
+                dir = dir_i,
+                separate = sep_i
+            )
+        )
+        updated <- TRUE
+    }
+    if (isTRUE(updated)) {
+        data.table::set(outputs, j = "export_path", value = cur_exp)
+    }
+    outputs
+}
+# }}}
+
 # Attach `export_path` onto `outputs` by matching `output_id` against
 # `source_dt` (e.g., shift_run_case or cached ShiftOutputs metadata).
 # shift_outputs_enrich__attach_export_path {{{
@@ -918,6 +1069,20 @@ shift_outputs_enrich__run_context <- function(
         } else {
             list()
         }
+        if ("output_dir" %in% names(row_dt)) {
+            exp_dir <- state__nonempty_chr1(
+                row_dt[["output_dir"]][[1L]],
+                default = NULL
+            )
+            if (!is.null(exp_dir)) {
+                ctx$run_export_dir[
+                    target_idx
+                ] <- shift_outputs_enrich__fill_na_chr(
+                    ctx$run_export_dir[target_idx],
+                    rep.int(exp_dir, length(target_idx))
+                )
+            }
+        }
         # For standalone staged runs whose root task is not future_epw, also
         # read the morph step spec so reference/calibration specs stay aligned.
         task_name <- if ("task" %in% names(row_dt)) {
@@ -1071,10 +1236,10 @@ shift_outputs_enrich__cases <- function(outputs, cases, ctx) {
         return(ctx)
     }
     cases_dt <- data.table::as.data.table(cases)
-    shift_outputs_enrich__attach_export_path(
+    shift_outputs_enrich__attach_case_exports(
         outputs,
         cases_dt,
-        overwrite = FALSE
+        export_dir = ctx$run_export_dir
     )
 
     key_sets <- list(
@@ -1749,6 +1914,7 @@ shift_outputs_enrich__epw_outputs <- function(
         db_calibration = vector("list", n),
         spec_reference = vector("list", n),
         spec_calibration = vector("list", n),
+        run_export_dir = rep.int(NA_character_, n),
         run_transform_spec = NULL
     )
 
@@ -1847,12 +2013,23 @@ shift_outputs_enrich__outputs_for_stage <- function(stage, run = NULL) {
             )
         },
         allow_error = TRUE,
-        default = shift_outputs_enrich__epw_outputs(
-            store = NULL,
-            outputs = cached,
-            run = run,
-            stage = stage
-        )
+        default = if (
+            nrow(cached) &&
+                "product_id" %in% names(cached) &&
+                !anyNA(cached[["product_id"]]) &&
+                all(nzchar(as.character(cached[["product_id"]]))) &&
+                is.null(run) &&
+                is.null(shift_outputs_enrich__unwrap_morphed(stage))
+        ) {
+            cached[]
+        } else {
+            shift_outputs_enrich__epw_outputs(
+                store = NULL,
+                outputs = cached,
+                run = run,
+                stage = stage
+            )
+        }
     )
 }
 # }}}

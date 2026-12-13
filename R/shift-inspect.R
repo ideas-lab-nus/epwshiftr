@@ -1684,6 +1684,13 @@ shift_inspect__result <- function(x, store = NULL) {
                     if (is.na(export_dir) || !nzchar(export_dir)) {
                         export_dir <- NULL
                     }
+                    outputs <- shift_outputs_enrich__epw_outputs(
+                        store = opened,
+                        outputs = outputs,
+                        run = run,
+                        cases = run@meta$cases,
+                        stage = run
+                    )
                     return(shift_stage__new(
                         ShiftOutputs,
                         "outputs",
@@ -2319,12 +2326,25 @@ shift_outputs <- function(x, store = NULL, refresh = TRUE, aggregated = FALSE) {
                     return(shift_outputs_enrich__empty_epw_outputs())
                 }
                 cases <- shift_cases(stage, refresh = FALSE)
+                in_mem_outputs <- if (
+                    S7::S7_inherits(stage@meta$output_stage, ShiftOutputs) &&
+                        is.data.frame(stage@meta$output_stage@meta$outputs)
+                ) {
+                    stage@meta$output_stage@meta$outputs
+                } else {
+                    NULL
+                }
                 return(shift_run_store__with_store(
                     stage,
                     function(run_store) {
                         raw <- shift_inspect__epw_output_rows(
                             run_store,
                             morph_id
+                        )
+                        shift_outputs_enrich__attach_export_path(
+                            raw,
+                            in_mem_outputs,
+                            overwrite = FALSE
                         )
                         shift_outputs_enrich__epw_outputs(
                             store = run_store,
@@ -2339,8 +2359,11 @@ shift_outputs <- function(x, store = NULL, refresh = TRUE, aggregated = FALSE) {
                         store = NULL,
                         outputs = data.table::as.data.table(
                             shift_stage__coalesce(
-                                stage@meta$outputs,
-                                data.table::data.table()
+                                in_mem_outputs,
+                                shift_stage__coalesce(
+                                    stage@meta$outputs,
+                                    data.table::data.table()
+                                )
                             )
                         ),
                         run = stage,

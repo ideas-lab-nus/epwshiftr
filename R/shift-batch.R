@@ -1540,11 +1540,7 @@ shift_batch__future_epw <- function(
         cli::cli_abort("`climate` must be created by {.fn shift_cmip6}.")
     }
     periods <- shift_spec__periods_from_input(periods)
-    output_root <- normalizePath(
-        path.expand(dir),
-        winslash = "/",
-        mustWork = FALSE
-    )
+    output_root <- store_normalize_path(dir)
     store_root <- shift_batch__store_root(store)
     shift_path__validate_delivery_store_paths(output_root, store_root)
     references <- lapply(transforms, function(transform) {

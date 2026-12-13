@@ -315,6 +315,65 @@ test_that("shift verify works offline without EsgStore across valid, tampered, m
     ))
     expect_equal(replay_verify_ok$status, 1L)
     expect_s3_class(replay_verify_ok$result, "shift_verify_result")
+
+    # --store forwards store root for external extract_era5 locks without opening
+    # EsgStore, surfaces store-relative Details when omitted, and leaves
+    # delivered future_epw locks anchored to dirname(lock).
+    ext_store <- file.path(tmp, "ext-store")
+    ext_pq <- repro_test__write_parquet(file.path(
+        ext_store,
+        "extracts",
+        "part-0.parquet"
+    ))
+    ext_lock_path <- repro_test__write_lock(
+        repro_test__lock(
+            "extract_era5",
+            outputs = list(repro_test__output_for_file(
+                path = ext_pq,
+                path_hint = "extracts/part-0.parquet",
+                product_id = "extract_era5--singapore--tas--0123456789ab",
+                pipeline = "extract_era5",
+                artifact_type = "parquet",
+                site_id = "singapore",
+                usability_status = "not_evaluated",
+                qa = NULL
+            ))
+        ),
+        file.path(tmp, "outside-locks", "extract-era5-lock.json")
+    )
+    expect_equal(
+        epwshiftr_cli(c(
+            "--quiet",
+            "--store",
+            ext_store,
+            "shift",
+            "verify",
+            "--lock",
+            ext_lock_path
+        ))$status,
+        0L
+    )
+    ext_miss_out <- withr::with_options(
+        list(width = 80L),
+        capture.output(
+            epwshiftr_cli(c("shift", "verify", "--lock", ext_lock_path)),
+            type = "message"
+        )
+    )
+    expect_true(any(grepl("store-relative", ext_miss_out, fixed = TRUE)))
+    file.copy(get_cache_epw(), epw_path, overwrite = TRUE)
+    expect_equal(
+        epwshiftr_cli(c(
+            "--quiet",
+            "--store",
+            ext_store,
+            "shift",
+            "verify",
+            "--lock",
+            lock_path
+        ))$status,
+        0L
+    )
 })
 
 test_that("shift run --write-lock, shift spec/lock, and shift replay strict/upgrade/verify work end-to-end", {

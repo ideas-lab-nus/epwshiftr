@@ -443,11 +443,16 @@ repro__environment <- function(saved_json = NULL) {
 
 # Convert a file path into a forward-slash relative path hint strictly
 # satisfying `rel_path` in spec.schema.json and lock.schema.json (never
-# starting with `/`, `\`, or a Windows drive letter). Falls back to
-# `basename(path)` when outside `base_dir` or when `path` is absolute with no
-# matching `base_dir`. Returns NULL for NA/empty inputs.
+# starting with `/`, `\`, or a Windows drive letter). Tries `base_dir` then
+# optional `fallback_base_dir` with a single normalization pass on `path`,
+# preserves clean relative paths without `..`, and falls back to
+# `basename(path)` for absolute or `..`-escaping paths outside all roots.
 # repro__rel_path_hint {{{
-repro__rel_path_hint <- function(path, base_dir = NULL) {
+repro__rel_path_hint <- function(
+    path,
+    base_dir = NULL,
+    fallback_base_dir = NULL
+) {
     val <- state__nonempty_chr1(path, default = NULL)
     if (is.null(val)) {
         return(NULL)
@@ -458,20 +463,39 @@ repro__rel_path_hint <- function(path, base_dir = NULL) {
         return(NULL)
     }
 
-    hint <- NULL
     base <- state__nonempty_chr1(base_dir, default = NULL)
-    if (!is.null(base)) {
-        norm_path <- sub("/+$", "", store_normalize_path(clean))
-        norm_base <- sub("/+$", "", store_normalize_path(base))
-        prefix <- paste0(norm_base, "/")
+    fallback <- state__nonempty_chr1(fallback_base_dir, default = NULL)
+    strip_from <- function(norm_p, root) {
+        if (is.null(root)) {
+            return(NULL)
+        }
+        norm_r <- sub("/+$", "", store_normalize_path(root))
+        prefix <- paste0(norm_r, "/")
         if (
-            nzchar(norm_base) &&
-                nchar(norm_path) > nchar(prefix) &&
-                identical(substr(norm_path, 1L, nchar(prefix)), prefix)
+            nzchar(norm_r) &&
+                nchar(norm_p) > nchar(prefix) &&
+                identical(substr(norm_p, 1L, nchar(prefix)), prefix)
         ) {
-            hint <- substr(norm_path, nchar(prefix) + 1L, nchar(norm_path))
-        } else {
-            hint <- basename(clean)
+            return(substr(norm_p, nchar(prefix) + 1L, nchar(norm_p)))
+        }
+        NULL
+    }
+
+    hint <- NULL
+    if (!is.null(base) || !is.null(fallback)) {
+        norm_path <- sub("/+$", "", store_normalize_path(clean))
+        hint <- strip_from(norm_path, base)
+        if (is.null(hint)) {
+            hint <- strip_from(norm_path, fallback)
+        }
+        if (is.null(hint)) {
+            hint <- if (
+                !store_is_abs_path(clean) && !grepl("(^|/)\\.\\.(/|$)", clean)
+            ) {
+                clean
+            } else {
+                basename(clean)
+            }
         }
     } else if (store_is_abs_path(clean)) {
         hint <- basename(clean)
