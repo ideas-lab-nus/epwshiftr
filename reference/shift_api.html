@@ -459,8 +459,12 @@ required CMIP6 variables and enforce strict frequency matching).</p></dd>
 <dd><p>Acquisition transport for independent CMIP6 subset
 extraction: <code>"opendap"</code> (OPeNDAP multi-replica subsetting only), <code>"auto"</code>
 (OPeNDAP first with per-file HTTP download fallback into the same 2x2
-neighborhood store), or <code>"http"</code> (HTTP download sliced into 2x2
-neighborhoods).</p></dd>
+neighborhood store; when <code>epwshiftr.cmip6.replica_cooldown &gt; 0</code>,
+transiently cooling OPeNDAP replicas stay deferred for OPeNDAP retry until
+the retry budget is exhausted, while endpoints whose error explicitly
+indicates a missing resource such as HTTP <code>404</code>/<code>410</code> or <code>"file not found"</code>,
+or whose retry budget is exhausted, fall back immediately), or <code>"http"</code>
+(HTTP download sliced into 2x2 neighborhoods).</p></dd>
 
 
 <dt id="arg-baseline">baseline<a class="anchor" aria-label="anchor" href="#arg-baseline"></a></dt>
@@ -562,7 +566,10 @@ ID in <code>shift_get()</code>.</p></dd>
 <dt id="arg-what">what<a class="anchor" aria-label="anchor" href="#arg-what"></a></dt>
 <dd><p>Diagnostic or troubleshooting view to inspect in
 <code>shift_inspect()</code>: <code>"diagnostics"</code>, <code>"cases"</code>, <code>"missing"</code>, <code>"coverage"</code>,
-<code>"selection"</code>, <code>"explain"</code>, <code>"logs"</code>, or <code>"files"</code>.</p></dd>
+<code>"selection"</code>, <code>"explain"</code>, <code>"logs"</code>, or <code>"files"</code>. On CMIP6
+<code>subset_blocks</code> extractions, <code>"coverage"</code> reports per-source <code>status</code>,
+<code>acquisition_method</code> (<code>"opendap"</code> or <code>"http"</code>), <code>gap_kind</code>, and
+<code>retry_after</code>.</p></dd>
 
 
 <dt id="arg-severity">severity<a class="anchor" aria-label="anchor" href="#arg-severity"></a></dt>

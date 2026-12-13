@@ -146,7 +146,14 @@ readers per ESGF data node for <code><a href="shift_api.html">shift_extract()</a
 Default <code>NULL</code> (resolving to <code>min(workers, 4L)</code>).</p></li>
 <li><p><code>epwshiftr.cmip6.replica_cooldown</code>: Seconds (<code>0</code> to <code>3600</code>) to cool down
 a failed OPeNDAP endpoint or data node during remote <code><a href="shift_api.html">shift_extract()</a></code>
-with <code><a href="shift_api.html">shift_cmip6()</a></code>. Default <code>60</code>; set to <code>0</code> to disable cooldown.</p></li>
+with <code><a href="shift_api.html">shift_cmip6()</a></code>. Default <code>60</code>; set to <code>0</code> to disable cooldown (all
+endpoints stay eligible for immediate retry across rounds without deferral
+or early absence bypass). When <code>&gt; 0</code> under <code>acquisition = "auto"</code>, sources
+whose compatible OPeNDAP replicas are merely cooling on transient failures
+remain deferred for OPeNDAP retry until the retry budget is exhausted,
+whereas endpoints whose error explicitly indicates a missing resource (e.g.,
+HTTP <code>404</code>/<code>410</code> or <code>"file not found"</code>) or whose retry budget is exhausted
+fall back to <code>HTTPServer</code>.</p></li>
 <li><p><code>epwshiftr.cmip6.timeout</code>: Inactivity timeout in seconds (<code>&gt;= 0.1</code>) for
 remote <code><a href="shift_api.html">shift_extract()</a></code> with <code><a href="shift_api.html">shift_cmip6()</a></code>. Default <code>180</code>. During
 OPeNDAP reads, the timer resets whenever a subset block is saved; HTTP
