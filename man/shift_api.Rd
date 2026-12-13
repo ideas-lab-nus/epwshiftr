@@ -320,8 +320,10 @@ required CMIP6 variables and enforce strict frequency matching).}
 \item{acquisition}{Acquisition transport for independent CMIP6 subset
 extraction: \code{"opendap"} (OPeNDAP multi-replica subsetting only), \code{"auto"}
 (OPeNDAP first with per-file HTTP download fallback into the same 2x2
-neighborhood store), or \code{"http"} (HTTP download sliced into 2x2
-neighborhoods).}
+neighborhood store; transiently cooling OPeNDAP replicas stay deferred for
+OPeNDAP retry until the retry budget is exhausted, while absent \code{404}/\code{410}
+or exhausted endpoints fall back immediately), or \code{"http"} (HTTP download
+sliced into 2x2 neighborhoods).}
 
 \item{baseline}{Optional baseline EPW path or
 \code{shift_site()} object containing \code{epw}.}

@@ -768,8 +768,10 @@ shift_download <- S7::new_generic(
 #' @param acquisition Acquisition transport for independent CMIP6 subset
 #'   extraction: `"opendap"` (OPeNDAP multi-replica subsetting only), `"auto"`
 #'   (OPeNDAP first with per-file HTTP download fallback into the same 2x2
-#'   neighborhood store), or `"http"` (HTTP download sliced into 2x2
-#'   neighborhoods).
+#'   neighborhood store; transiently cooling OPeNDAP replicas stay deferred for
+#'   OPeNDAP retry until the retry budget is exhausted, while absent `404`/`410`
+#'   or exhausted endpoints fall back immediately), or `"http"` (HTTP download
+#'   sliced into 2x2 neighborhoods).
 #' @param fallback Extraction fallback policy.
 #' @export
 shift_extract <- S7::new_generic(

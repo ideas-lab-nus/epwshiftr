@@ -1064,6 +1064,83 @@ opendap__cooling_until <- function(
     )
 }
 
+# Determine whether at least one untried cooling OPeNDAP candidate remains
+# plausibly live (deferred on transient failures or node-wide quarantine within
+# the retry budget) rather than permanently absent, metadata-conflicted, or
+# retry-exhausted on its own endpoint.
+# opendap__has_live_cooling_candidate {{{
+opendap__has_live_cooling_candidate <- function(
+    candidates,
+    attempts,
+    client,
+    retries,
+    now = as.double(Sys.time())
+) {
+    if (is.null(candidates) || !nrow(candidates)) {
+        return(FALSE)
+    }
+    recent <- data_node_ranking__recent_attempts(attempts, client, now)
+    if (!nrow(recent)) {
+        return(TRUE)
+    }
+    cand_dt <- data.table::as.data.table(candidates)
+    cand_ep <- unique(collapse::ss(
+        cand_dt,
+        j = c("source_key", "url"),
+        check = FALSE
+    ))
+    recent_dt <- data.table::as.data.table(recent)
+    ep_rows <- recent_dt[cand_ep, on = c("source_key", "url"), nomatch = NULL]
+    max_attempts <- as.integer(retries) + 1L
+
+    for (i in seq_len(nrow(cand_dt))) {
+        sk <- cand_dt$source_key[[i]]
+        url <- cand_dt$url[[i]]
+        r <- ep_rows[ep_rows$source_key == sk & ep_rows$url == url]
+        if (!nrow(r)) {
+            return(TRUE)
+        }
+        success <- !is.na(r$success) &
+            r$success &
+            !is.na(r$native_values) &
+            r$native_values > 0
+        last_success <- max(c(-Inf, r$observed_at[success]), na.rm = TRUE)
+        failed_after <- r[
+            !is.na(r$success) &
+                !r$success &
+                !is.na(r$observed_at) &
+                r$observed_at > last_success
+        ]
+        if (!nrow(failed_after)) {
+            return(TRUE)
+        }
+        if (
+            any(
+                !is.na(failed_after$error_kind) &
+                    failed_after$error_kind == "source_metadata"
+            )
+        ) {
+            next
+        }
+        tr_fail <- failed_after[
+            !is.na(failed_after$error_kind) &
+                failed_after$error_kind %in% c("transport", "source_coordinate")
+        ]
+        if (!nrow(tr_fail)) {
+            return(TRUE)
+        }
+        latest_err <- tr_fail$error[[which.max(tr_fail$observed_at)]]
+        if (isTRUE(data_node_ranking__is_absent_error(latest_err))) {
+            next
+        }
+        if (nrow(tr_fail) < max_attempts) {
+            return(TRUE)
+        }
+    }
+    FALSE
+}
+# }}}
+
 # Separate transport failures from metadata conflicts and implementation errors.
 # Only actual transport failures contribute to data-node reliability ranking.
 opendap__failure_kind <- function(error) {
@@ -1581,6 +1658,7 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
         state$round <- 0L
         state$discovered <- !ctx$discover
         state$finished <- state$complete <- FALSE
+        state$http_fallback_blocked <- FALSE
         complete <- slice_grp(saved_blocks, g_blocks, p_blocks[[i]])
         if (nrow(complete)) {
             state$complete <- opendap__source_complete(
@@ -1746,6 +1824,7 @@ opendap__collect_ticket <- function(ctx, state) {
                 "failed",
                 "No native values in the requested windows."
             )
+            state$http_fallback_blocked <- TRUE
             state$finished <- TRUE
             return(TRUE)
         }
@@ -1885,13 +1964,29 @@ opendap__select_candidate <- function(
     } else {
         !opendap__env_has(state$ranked$candidate_id, state$tried)
     }
-    ready <- state$cooling_until <= as.double(Sys.time())
+    now <- as.double(Sys.time())
+    ready <- state$cooling_until <= now
     if (!any(untried & ready)) {
         if (!state$discovered) {
             # Cooling known URLs is not evidence that no other
             # compatible Replica exists in the published catalogue.
             return(list(kind = "discover", row = cand[0L]))
         }
+        # Preserve transiently cooling OPeNDAP sources for a later OPeNDAP retry
+        # under acquisition = "auto" instead of falling back to full-file HTTP;
+        # absent (404/410) or retry-exhausted endpoints remain fallback-eligible.
+        untried_cands <- collapse::ss(
+            state$ranked,
+            collapse::whichv(untried, TRUE),
+            check = FALSE
+        )
+        state$http_fallback_blocked <- opendap__has_live_cooling_candidate(
+            candidates = untried_cands,
+            attempts = attempts,
+            client = ctx$client,
+            retries = ctx$retries,
+            now = now
+        )
         # No worker sleeps through cooling. Keep the missing
         # source explicit for a later call after the deadline.
         deadline <- format(
@@ -3040,9 +3135,13 @@ opendap__fetch_locked <- function(
         # store for incomplete sources when acquisition is "auto" or "http".
         if (acquisition %in% c("auto", "http") && length(states)) {
             pending_idx <- which(
-                !vapply(
+                vapply(
                     states,
-                    function(s) isTRUE(s$complete),
+                    function(s) {
+                        !isTRUE(s$complete) &&
+                            (identical(acquisition, "http") ||
+                                !isTRUE(s$http_fallback_blocked))
+                    },
                     logical(1L)
                 )
             )

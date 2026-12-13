@@ -912,6 +912,28 @@ data_node_ranking__rank_opendap_candidates <- function(
 }
 # }}}
 
+# Identify HTTP 404/410 or explicit file-not-found errors indicating a missing
+# remote resource rather than a transient node outage.
+# data_node_ranking__is_absent_error {{{
+data_node_ranking__is_absent_error <- function(error) {
+    if (!length(error)) {
+        return(logical())
+    }
+    vals <- as.character(error)
+    out <- logical(length(vals))
+    ok <- !is.na(vals) & nzchar(vals)
+    if (any(ok)) {
+        out[ok] <- grepl(
+            "(HTTP(/[0-9]+([.][0-9]+)?)?[^0-9]*|status[=: ]+)(404|410)\\b|404 Not Found|410 Gone|file not found|no such file",
+            vals[ok],
+            ignore.case = TRUE,
+            perl = TRUE
+        )
+    }
+    out
+}
+# }}}
+
 # Compute an endpoint or corroborated node cooldown deadline from recent failed
 # reads after the last native-value success.
 # data_node_ranking__cooldown_deadline {{{
@@ -944,12 +966,7 @@ data_node_ranking__cooldown_deadline <- function(
     if (!nrow(rows)) {
         return(0)
     }
-    absent <- grepl(
-        "(HTTP(/[0-9]+([.][0-9]+)?)?[^0-9]*|status[=: ]+)(404|410)\\b|404 Not Found|410 Gone|file not found|no such file",
-        rows$error,
-        ignore.case = TRUE,
-        perl = TRUE
-    )
+    absent <- data_node_ranking__is_absent_error(rows$error)
     if (node) {
         rows <- rows[
             !absent &

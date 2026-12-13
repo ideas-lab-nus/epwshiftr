@@ -3268,6 +3268,29 @@ shift_run__extract_cmip6 <- function(
         )
     }
     if (!isTRUE(fetch_res$complete)) {
+        job_errs <- if (
+            is.data.frame(fetch_res$jobs) && "error" %in% names(fetch_res$jobs)
+        ) {
+            as.character(fetch_res$jobs$error)
+        } else {
+            character()
+        }
+        has_cooling <- any(
+            !is.na(job_errs) &
+                startsWith(
+                    job_errs,
+                    "Compatible OPeNDAP replicas are cooling until "
+                )
+        )
+        incomplete_action <- if (
+            identical(acquisition, "auto") && has_cooling
+        ) {
+            "Re-run `shift_extract()` after the OPeNDAP cooldown expires, set `options(epwshiftr.cmip6.replica_cooldown = 0)`, or pass `acquisition = \"http\"` to force HTTP download."
+        } else if (identical(acquisition, "auto")) {
+            "Re-run `shift_extract()` on the same store to resume failed sources."
+        } else {
+            "Re-run `shift_extract()` on the same store to resume, or pass `acquisition = \"auto\"` for HTTP fallback."
+        }
         diagnostics <- shift_stage__bind_diagnostics(
             diagnostics,
             shift_stage__diagnostic(
@@ -3275,7 +3298,7 @@ shift_run__extract_cmip6 <- function(
                 "warning",
                 "subset_incomplete_acquisition",
                 "Not all requested CMIP6 2x2 neighborhoods completed.",
-                action = "Re-run `shift_extract()` on the same store to resume, or pass `acquisition = \"auto\"` for HTTP fallback."
+                action = incomplete_action
             )
         )
     }

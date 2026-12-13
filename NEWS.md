@@ -75,8 +75,10 @@
   year ranges (`years = list(historical = ..., future = ...)`), `transform`- or
   `variables`-driven selection, `acquisition = c("opendap", "auto", "http")`
   (OPeNDAP multi-replica failover with optional per-file HTTP fallback into the
-  unified 2x2 native grid `subset_blocks` store, configurable via
-  `epwshiftr.cmip6.workers`, `epwshiftr.cmip6.node_workers`,
+  unified 2x2 native grid `subset_blocks` store—deferring transiently cooling
+  OPeNDAP replicas for OPeNDAP retry under `"auto"` while falling back
+  immediately on absent `404`/`410` or retry-exhausted endpoints—configurable
+  via `epwshiftr.cmip6.workers`, `epwshiftr.cmip6.node_workers`,
   `epwshiftr.cmip6.replica_cooldown`, and `epwshiftr.cmip6.timeout`), strict
   frequency matching with no silent cross-frequency resampling, and direct
   spatial resampling (`"nearest"`, `"bilinear"`, `"idw"`, `"mean"`) into

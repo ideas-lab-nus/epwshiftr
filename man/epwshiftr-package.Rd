@@ -49,7 +49,11 @@ readers per ESGF data node for \code{\link[=shift_extract]{shift_extract()}} wit
 Default \code{NULL} (resolving to \code{min(workers, 4L)}).
 \item \code{epwshiftr.cmip6.replica_cooldown}: Seconds (\code{0} to \code{3600}) to cool down
 a failed OPeNDAP endpoint or data node during remote \code{\link[=shift_extract]{shift_extract()}}
-with \code{\link[=shift_cmip6]{shift_cmip6()}}. Default \code{60}; set to \code{0} to disable cooldown.
+with \code{\link[=shift_cmip6]{shift_cmip6()}}. Default \code{60}; set to \code{0} to disable cooldown. Under
+\code{acquisition = "auto"}, sources whose compatible OPeNDAP replicas are merely
+cooling on transient failures remain deferred for OPeNDAP retry until the
+retry budget is exhausted, whereas absent (\code{404}/\code{410}) or exhausted
+OPeNDAP endpoints fall back to \code{HTTPServer}.
 \item \code{epwshiftr.cmip6.timeout}: Inactivity timeout in seconds (\verb{>= 0.1}) for
 remote \code{\link[=shift_extract]{shift_extract()}} with \code{\link[=shift_cmip6]{shift_cmip6()}}. Default \code{180}. During
 OPeNDAP reads, the timer resets whenever a subset block is saved; HTTP
