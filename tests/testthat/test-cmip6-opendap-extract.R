@@ -1805,7 +1805,7 @@ test_that("shift_extract(shift_cmip6()) handles empty File catalogs without cras
     expect_true("subset_incomplete_acquisition" %in% diag_codes)
 })
 
-test_that("shift_run__extract_cmip6 uses max File page limit and forwards OPeNDAP transport options", {
+test_that("shift_extract(shift_cmip6()) uses max File page limit and honors epwshiftr.cmip6.* options", {
     skip_on_cran()
     tmp <- withr::local_tempdir()
     captured <- NULL
@@ -1837,26 +1837,31 @@ test_that("shift_run__extract_cmip6 uses max File page limit and forwards OPeNDA
         }
     )
 
-    withr::local_options(
-        epwshiftr.cmip6.workers = 6L,
-        epwshiftr.cmip6.node_workers = 5L,
-        epwshiftr.cmip6.replica_cooldown = 120,
-        epwshiftr.cmip6.timeout = 90
+    clim <- shift_cmip6(
+        model = "EC-Earth3",
+        scenarios = "ssp585",
+        member = "r1i1p1f1",
+        grid = "gr",
+        frequency = "mon",
+        index_nodes = "ORNL"
     )
-    shift_run__extract_cmip6(
-        x = shift_cmip6(
-            model = "EC-Earth3",
-            scenarios = "ssp585",
-            member = "r1i1p1f1",
-            grid = "gr",
-            frequency = "mon",
-            index_nodes = "ORNL"
+    site <- shift_site("OptCity", lon = 113.2644, lat = 23.1291)
+    withr::with_options(
+        list(
+            epwshiftr.cmip6.workers = 6L,
+            epwshiftr.cmip6.node_workers = 5L,
+            epwshiftr.cmip6.replica_cooldown = 120,
+            epwshiftr.cmip6.timeout = 90
         ),
-        sites = shift_site("OptCity", lon = 113.2644, lat = 23.1291),
-        years = 2060L,
-        variables = "tas",
-        acquisition = "auto",
-        store = file.path(tmp, "store-opts")
+        shift_extract(
+            x = clim,
+            sites = site,
+            years = 2060L,
+            variables = "tas",
+            acquisition = "auto",
+            store = file.path(tmp, "store-opts"),
+            ui = shift_ui(progress = "none")
+        )
     )
 
     expect_identical(cat_counter$file_limits, as.integer(this$data_max_limit))
@@ -1864,6 +1869,20 @@ test_that("shift_run__extract_cmip6 uses max File page limit and forwards OPeNDA
     expect_identical(captured$node_workers, 5L)
     expect_equal(captured$replica_cooldown, 120)
     expect_equal(captured$timeout, 90)
+    expect_error(
+        withr::with_options(
+            list(epwshiftr.cmip6.timeout = 0.05),
+            shift_extract(
+                x = clim,
+                sites = site,
+                years = 2060L,
+                variables = "tas",
+                acquisition = "auto",
+                store = file.path(tmp, "store-bad-opt"),
+                ui = shift_ui(progress = "none")
+            )
+        )
+    )
 })
 
 test_that("shift_extract(acquisition = 'auto') falls back across discovered HTTP mirrors and enforces discovered checksums", {
