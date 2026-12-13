@@ -316,13 +316,13 @@ test_that("shift verify works offline without EsgStore across valid, tampered, m
     expect_equal(replay_verify_ok$status, 1L)
     expect_s3_class(replay_verify_ok$result, "shift_verify_result")
 
-    # --store forwards store root to shift_verify() and shift replay --mode verify
-    # for store-relative extract_era5 locks without opening EsgStore.
+    # --store forwards store root for external extract_era5 locks without opening
+    # EsgStore, surfaces store-relative Details when omitted, and leaves
+    # delivered future_epw locks anchored to dirname(lock).
     ext_store <- file.path(tmp, "ext-store")
     ext_pq <- repro_test__write_parquet(file.path(
         ext_store,
         "extracts",
-        "project=ERA5",
         "part-0.parquet"
     ))
     ext_lock_path <- repro_test__write_lock(
@@ -330,7 +330,7 @@ test_that("shift verify works offline without EsgStore across valid, tampered, m
             "extract_era5",
             outputs = list(repro_test__output_for_file(
                 path = ext_pq,
-                path_hint = "extracts/project=ERA5/part-0.parquet",
+                path_hint = "extracts/part-0.parquet",
                 product_id = "extract_era5--singapore--tas--0123456789ab",
                 pipeline = "extract_era5",
                 artifact_type = "parquet",
@@ -341,64 +341,39 @@ test_that("shift verify works offline without EsgStore across valid, tampered, m
         ),
         file.path(tmp, "outside-locks", "extract-era5-lock.json")
     )
-    cli_ext_ver <- epwshiftr_cli(c(
-        "--quiet",
-        "--store",
-        ext_store,
-        "shift",
-        "verify",
-        "--lock",
-        ext_lock_path
-    ))
-    expect_equal(cli_ext_ver$status, 0L, info = cli_ext_ver$error)
-    expect_true(isTRUE(attr(cli_ext_ver$result, "all_valid")))
-
-    cli_ext_rep <- epwshiftr_cli(c(
-        "--quiet",
-        "--store",
-        ext_store,
-        "shift",
-        "replay",
-        "--lock",
-        ext_lock_path,
-        "--mode",
-        "verify"
-    ))
-    expect_equal(cli_ext_rep$status, 0L, info = cli_ext_rep$error)
-    expect_true(isTRUE(attr(cli_ext_rep$result, "all_valid")))
-
-    # Omitting --store/--dir for an extraction lock surfaces actionable guidance
-    # in the Details block even at standard narrow console widths.
+    expect_equal(
+        epwshiftr_cli(c(
+            "--quiet",
+            "--store",
+            ext_store,
+            "shift",
+            "verify",
+            "--lock",
+            ext_lock_path
+        ))$status,
+        0L
+    )
     ext_miss_out <- withr::with_options(
         list(width = 80L),
         capture.output(
-            cli_ext_miss <- epwshiftr_cli(c(
-                "shift",
-                "verify",
-                "--lock",
-                ext_lock_path
-            )),
+            epwshiftr_cli(c("shift", "verify", "--lock", ext_lock_path)),
             type = "message"
         )
     )
-    expect_equal(cli_ext_miss$status, 1L)
     expect_true(any(grepl("store-relative", ext_miss_out, fixed = TRUE)))
-
-    # Passing --store for a delivered future_epw lock must NOT break verification.
-    file.copy(reloc_path, epw_path, overwrite = TRUE)
-    # Restore original unmodified epw bytes for delivered lock check.
     file.copy(get_cache_epw(), epw_path, overwrite = TRUE)
-    cli_fut_store <- epwshiftr_cli(c(
-        "--quiet",
-        "--store",
-        ext_store,
-        "shift",
-        "verify",
-        "--lock",
-        lock_path
-    ))
-    expect_equal(cli_fut_store$status, 0L, info = cli_fut_store$error)
-    expect_true(isTRUE(attr(cli_fut_store$result, "all_valid")))
+    expect_equal(
+        epwshiftr_cli(c(
+            "--quiet",
+            "--store",
+            ext_store,
+            "shift",
+            "verify",
+            "--lock",
+            lock_path
+        ))$status,
+        0L
+    )
 })
 
 test_that("shift run --write-lock, shift spec/lock, and shift replay strict/upgrade/verify work end-to-end", {

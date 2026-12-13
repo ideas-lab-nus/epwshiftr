@@ -1684,30 +1684,10 @@ shift_inspect__result <- function(x, store = NULL) {
                     if (is.na(export_dir) || !nzchar(export_dir)) {
                         export_dir <- NULL
                     }
-                    run_cases <- if (is.data.frame(run@meta$cases)) {
-                        run@meta$cases
-                    } else {
-                        data.table::data.table()
-                    }
-                    run_spec <- if (
-                        is.data.frame(run@meta$run) &&
-                            nrow(run@meta$run) &&
-                            "spec_json" %in% names(run@meta$run)
-                    ) {
-                        shift_run_store__decode_json(
-                            run@meta$run$spec_json[[1L]],
-                            default = list()
-                        )
-                    } else {
-                        list()
-                    }
                     shift_outputs_enrich__attach_case_exports(
                         outputs,
-                        run_cases,
-                        export_dir = export_dir,
-                        export_separate = shift_outputs_enrich__spec_export_separate(
-                            run_spec
-                        )
+                        run@meta$cases,
+                        export_dir = export_dir
                     )
                     return(shift_stage__new(
                         ShiftOutputs,

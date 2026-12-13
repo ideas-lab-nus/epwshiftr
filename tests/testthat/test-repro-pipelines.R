@@ -215,13 +215,10 @@ test_that("CMIP6 subset_blocks extraction persists provenance, exports valid Spe
             all(vr$status == "ok") &&
             all(vr$readback_ok)
     )
-    vr_store <- shift_verify(lock_path, store = store_dir, strict = TRUE)
-    expect_true(
-        isTRUE(attr(vr_store, "all_valid")) && all(vr_store$status == "ok")
-    )
-    vr_miss <- shift_verify(lock_path)
-    expect_identical(vr_miss$status, "missing")
-    expect_match(vr_miss$message, "store-relative")
+    expect_true(isTRUE(attr(
+        shift_verify(lock_path, store = store_dir, strict = TRUE),
+        "all_valid"
+    )))
 })
 
 test_that("Staged CMIP6 extraction_plan ShiftClimate exports valid Spec+Lock and passes shift_verify()", {
@@ -284,13 +281,10 @@ test_that("Staged CMIP6 extraction_plan ShiftClimate exports valid Spec+Lock and
     shift_lock(clim_staged, path = staged_lock_path, spec = spec)
     vr <- shift_verify(lock, dir = store_dir)
     expect_true(isTRUE(attr(vr, "all_valid")) && all(vr$status == "ok"))
-    vr_store <- shift_verify(staged_lock_path, store = store_dir, strict = TRUE)
-    expect_true(
-        isTRUE(attr(vr_store, "all_valid")) && all(vr_store$status == "ok")
-    )
-    vr_miss <- shift_verify(staged_lock_path)
-    expect_identical(vr_miss$status, "missing")
-    expect_match(vr_miss$message, "store-relative")
+    expect_true(isTRUE(attr(
+        shift_verify(staged_lock_path, store = store_dir, strict = TRUE),
+        "all_valid"
+    )))
 })
 
 test_that("ERA5 reanalysis store persists grid_sources_json and extract_era5 exports valid Spec+Lock", {
@@ -384,13 +378,10 @@ test_that("ERA5 reanalysis store persists grid_sources_json and extract_era5 exp
     ))
     vr <- shift_verify(lock, dir = store_dir)
     expect_true(isTRUE(attr(vr, "all_valid")) && all(vr$status == "ok"))
-    vr_store <- shift_verify(era_lock_path, store = store_dir, strict = TRUE)
-    expect_true(
-        isTRUE(attr(vr_store, "all_valid")) && all(vr_store$status == "ok")
-    )
-    vr_miss <- shift_verify(era_lock_path)
-    expect_identical(vr_miss$status, "missing")
-    expect_match(vr_miss$message, "store-relative")
+    expect_true(isTRUE(attr(
+        shift_verify(era_lock_path, store = store_dir, strict = TRUE),
+        "all_valid"
+    )))
 })
 
 test_that("shift_epw_reanalysis() persists QA/product_id/geopotential, exports valid Spec+Lock from table and dir, and passes shift_verify()", {

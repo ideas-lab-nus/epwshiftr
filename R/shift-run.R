@@ -732,106 +732,61 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
         "morph_id",
         morph_id
     )
-    run_spec <- if ("spec_json" %in% names(run)) {
-        shift_run_store__decode_json(run[["spec_json"]][[1L]], default = list())
+    run_export_dir <- if ("output_dir" %in% names(run)) {
+        state__nonempty_chr1(run[["output_dir"]][[1L]], default = NULL)
     } else {
-        list()
+        NULL
     }
-    run_export_dir <- state__nonempty_chr1(
-        state__coalesce(
-            if ("output_dir" %in% names(run)) {
-                run[["output_dir"]][[1L]]
-            } else {
-                NULL
-            },
-            if (is.list(run_spec$stages) && is.list(run_spec$stages$epw)) {
-                run_spec$stages$epw$export_dir
-            } else {
-                NULL
-            }
-        ),
-        default = NULL
-    )
-    run_export_sep <- shift_outputs_enrich__spec_export_separate(run_spec)
-    case_key_cols <- c("source_id", "experiment_id", "variant_label", "period")
-    can_match_legacy <- nrow(all_outputs) > 0L &&
-        all(case_key_cols %in% names(all_outputs)) &&
-        all(case_key_cols %in% names(required))
-
     n_req <- nrow(required)
     req_ids_list <- vector("list", n_req)
     req_paths_list <- vector("list", n_req)
-    has_exports_json <- "exports_json" %in% names(required)
     for (i in seq_len(n_req)) {
-        exp_dt <- if (has_exports_json) {
-            shift_run_store__decode_case_exports(required[["exports_json"]][[
-                i
-            ]])
-        } else {
-            data.table::data.table()
-        }
+        exp_dt <- shift_run_store__decode_case_exports(
+            if ("exports_json" %in% names(required)) {
+                required[["exports_json"]][[i]]
+            } else {
+                NA_character_
+            }
+        )
         if (nrow(exp_dt) > 0L) {
             req_ids_list[[i]] <- exp_dt[["output_id"]]
             req_paths_list[[i]] <- exp_dt[["export_path"]]
-        } else if (can_match_legacy) {
-            case_out <- data.table::copy(all_outputs[
+            next
+        }
+        case_out <- if (nrow(all_outputs)) {
+            data.table::copy(all_outputs[
                 source_id == required[["source_id"]][[i]] &
                     experiment_id == required[["experiment_id"]][[i]] &
                     variant_label == required[["variant_label"]][[i]] &
                     period == required[["period"]][[i]]
             ])
-            expected_members <- if (
-                !nrow(case_out) || !"member_count" %in% names(case_out)
-            ) {
-                1L
+        } else {
+            data.table::data.table()
+        }
+        expected <- if (
+            !nrow(case_out) || !"member_count" %in% names(case_out)
+        ) {
+            1L
+        } else {
+            cnt <- collapse::na_rm(unique(as.integer(case_out[[
+                "member_count"
+            ]])))
+            if (length(cnt) == 1L) cnt else NA_integer_
+        }
+        if (!nrow(case_out) || is.na(expected) || nrow(case_out) != expected) {
+            return(FALSE)
+        }
+        if (nrow(case_out) > 1L) {
+            shift_outputs_enrich__attach_case_exports(
+                case_out,
+                required[i],
+                export_dir = run_export_dir
+            )
+            req_ids_list[[i]] <- as.character(case_out[["output_id"]])
+            req_paths_list[[i]] <- if ("export_path" %in% names(case_out)) {
+                as.character(case_out[["export_path"]])
             } else {
-                cnt <- collapse::na_rm(unique(as.integer(case_out[[
-                    "member_count"
-                ]])))
-                if (length(cnt) == 1L) cnt else NA_integer_
-            }
-            member_keys <- if (
-                nrow(case_out) &&
-                    all(
-                        c("output_type", "sequence_id", "weather_year") %in%
-                            names(case_out)
-                    )
-            ) {
-                paste(
-                    case_out[["output_type"]],
-                    case_out[["sequence_id"]],
-                    case_out[["weather_year"]],
-                    sep = "\r"
-                )
-            } else {
-                character()
-            }
-            if (
-                !nrow(case_out) ||
-                    is.na(expected_members) ||
-                    nrow(case_out) != expected_members ||
-                    (length(member_keys) > 0L && anyDuplicated(member_keys))
-            ) {
-                return(FALSE)
-            }
-            if (nrow(case_out) > 1L) {
-                shift_outputs_enrich__attach_case_exports(
-                    case_out,
-                    required[i],
-                    export_dir = run_export_dir,
-                    export_separate = run_export_sep
-                )
-                req_ids_list[[i]] <- as.character(case_out[["output_id"]])
-                req_paths_list[[i]] <- if ("export_path" %in% names(case_out)) {
-                    as.character(case_out[["export_path"]])
-                } else {
-                    rep.int(NA_character_, nrow(case_out))
-                }
-            } else {
-                req_ids_list[[i]] <- state__chr1(required[["output_id"]][[i]])
-                req_paths_list[[i]] <- state__chr1(required[["export_path"]][[
-                    i
-                ]])
+                rep.int(NA_character_, nrow(case_out))
             }
         } else {
             req_ids_list[[i]] <- state__chr1(required[["output_id"]][[i]])

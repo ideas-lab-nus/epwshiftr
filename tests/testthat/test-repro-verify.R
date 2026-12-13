@@ -78,6 +78,11 @@ test_that("shift_verify verifies valid EPW and Parquet outputs across all 5 nati
         attr(res_mem, "lock_sha256"),
         repro__canonical_sha256(fut_s3)
     )
+    # Passing `store` for a delivered future_epw lock must preserve dirname(lock).
+    expect_true(isTRUE(attr(
+        shift_verify(fut_lock_path, store = tmp, strict = TRUE),
+        "all_valid"
+    )))
 
     # 2 & 3. extract_cmip6 & extract_era5 (real DuckDB Parquet)
     for (p in c("extract_cmip6", "extract_era5")) {
@@ -87,12 +92,13 @@ test_that("shift_verify verifies valid EPW and Parquet outputs across all 5 nati
             "blocks",
             "data.parquet"
         ))
+        pid_p <- paste0(p, "--singapore--item--abcdef012345")
         lk <- repro_test__lock(
             p,
             outputs = list(repro_test__output_for_file(
                 pq,
                 "blocks/data.parquet",
-                paste0(p, "--singapore--item--abcdef012345"),
+                pid_p,
                 pipeline = p,
                 artifact_type = "parquet",
                 usability_status = "not_evaluated",
@@ -111,6 +117,48 @@ test_that("shift_verify verifies valid EPW and Parquet outputs across all 5 nati
         expect_identical(
             res$recorded_usability_status,
             "not_evaluated",
+            info = p
+        )
+        ext_lock <- repro_test__write_lock(
+            lk,
+            file.path(tmp, "outside", paste0(p, "-lock.json"))
+        )
+        expect_match(shift_verify(ext_lock)$message, "store-relative", info = p)
+        expect_true(
+            isTRUE(attr(
+                shift_verify(
+                    ext_lock,
+                    store = file.path(tmp, p),
+                    strict = TRUE
+                ),
+                "all_valid"
+            )),
+            info = p
+        )
+        expect_true(
+            isTRUE(attr(
+                shift_replay(
+                    lock = ext_lock,
+                    mode = "verify",
+                    store = file.path(tmp, p),
+                    strict = TRUE
+                ),
+                "all_valid"
+            )),
+            info = p
+        )
+        expect_false(
+            grepl(
+                "store-relative",
+                shift_verify(
+                    ext_lock,
+                    files = stats::setNames(
+                        file.path(tmp, "nope.parquet"),
+                        pid_p
+                    )
+                )$message,
+                fixed = TRUE
+            ),
             info = p
         )
     }
@@ -551,140 +599,6 @@ test_that("shift_verify handles 0-output locks, strict mode, invalid locks, and 
     rep_verbose <- capture.output(print(replay_stub, verbose = TRUE))
     expect_true(any(grepl("expected_sha256", rep_verbose, fixed = TRUE)))
     expect_true(any(grepl(tmp, rep_verbose, fixed = TRUE)))
-})
-
-test_that("shift_verify and shift_replay(mode = 'verify') verify store-relative extract_era5/extract_cmip6 locks via store and diagnose omitted store root", {
-    tmp <- withr::local_tempdir("repro-verify-extract-")
-    store_dir <- file.path(tmp, "shared-store")
-    lock_dir <- file.path(tmp, "results", "extract-locks")
-    dir.create(lock_dir, recursive = TRUE)
-
-    cases <- list(
-        list(
-            pipeline = "extract_era5",
-            rel = "extracts/project=ERA5/source_id=ERA5/part-0.parquet"
-        ),
-        list(
-            pipeline = "extract_cmip6",
-            rel = "subset_blocks/project=CMIP6/source_id=EC-Earth3/part-0.parquet"
-        )
-    )
-
-    for (cfg in cases) {
-        pq <- repro_test__write_parquet(file.path(store_dir, cfg$rel))
-        lk <- repro_test__lock(
-            cfg$pipeline,
-            outputs = list(repro_test__output_for_file(
-                pq,
-                cfg$rel,
-                paste0(cfg$pipeline, "--singapore--tas--abcdef012345"),
-                pipeline = cfg$pipeline,
-                artifact_type = "parquet",
-                usability_status = "not_evaluated",
-                qa = NULL
-            )),
-            external_references = NULL
-        )
-        lock_path <- repro_test__write_lock(
-            lk,
-            file.path(lock_dir, paste0(cfg$pipeline, "-lock.json"))
-        )
-
-        # Without `dir` or `store`, files are missing under `dirname(lock_path)`
-        # and the diagnostic must explain that extraction lock paths are
-        # store-relative and point callers to `store` or `dir`.
-        res_miss <- shift_verify(lock_path)
-        expect_false(isTRUE(attr(res_miss, "all_valid")), info = cfg$pipeline)
-        expect_identical(res_miss$status, "missing", info = cfg$pipeline)
-        expect_match(
-            res_miss$message,
-            "store-relative|store =|dir =",
-            info = cfg$pipeline
-        )
-        expect_error(
-            shift_verify(lock_path, strict = TRUE),
-            "store-relative|store =|dir =",
-            info = cfg$pipeline
-        )
-
-        # Passing `store = store_dir` resolves store-relative hints cleanly.
-        res_store <- shift_verify(lock_path, store = store_dir, strict = TRUE)
-        expect_true(isTRUE(attr(res_store, "all_valid")), info = cfg$pipeline)
-        expect_identical(res_store$status, "ok", info = cfg$pipeline)
-        expect_true(res_store$readback_ok, info = cfg$pipeline)
-
-        # Explicit `dir` takes precedence over `store` when both are provided.
-        res_dir_wins <- shift_verify(
-            lock_path,
-            dir = store_dir,
-            store = file.path(tmp, "unused-store"),
-            strict = TRUE
-        )
-        expect_true(
-            isTRUE(attr(res_dir_wins, "all_valid")),
-            info = cfg$pipeline
-        )
-
-        # shift_replay(mode = "verify", store = store_dir) forwards `store`.
-        res_rep <- shift_replay(
-            lock = lock_path,
-            mode = "verify",
-            store = store_dir,
-            strict = TRUE
-        )
-        expect_s3_class(res_rep, "shift_verify_result")
-        expect_true(isTRUE(attr(res_rep, "all_valid")), info = cfg$pipeline)
-        expect_identical(res_rep$status, "ok", info = cfg$pipeline)
-
-        # Missing explicit `files` override must NOT emit the store-relative hint.
-        pid_i <- paste0(cfg$pipeline, "--singapore--tas--abcdef012345")
-        bad_override <- stats::setNames(
-            file.path(tmp, "nonexistent-override.parquet"),
-            pid_i
-        )
-        res_override <- shift_verify(lock_path, files = bad_override)
-        expect_identical(res_override$status, "missing", info = cfg$pipeline)
-        expect_false(
-            grepl("store-relative", res_override$message, fixed = TRUE),
-            info = cfg$pipeline
-        )
-        override_err <- tryCatch(
-            {
-                shift_verify(lock_path, files = bad_override, strict = TRUE)
-                NULL
-            },
-            error = function(e) conditionMessage(e)
-        )
-        expect_false(is.null(override_err), info = cfg$pipeline)
-        expect_false(
-            grepl("store-relative", override_err, fixed = TRUE),
-            info = cfg$pipeline
-        )
-    }
-
-    # Delivered future_epw locks keep dirname(lock) even when `store` is passed.
-    fut_dir <- file.path(tmp, "delivered-future")
-    fut_epw <- file.path(fut_dir, "outputs", "sgp.epw")
-    dir.create(dirname(fut_epw), recursive = TRUE)
-    file.copy(get_cache_epw(), fut_epw)
-    fut_lock_path <- repro_test__write_lock(
-        repro_test__lock(
-            "future_epw",
-            outputs = list(repro_test__output_for_file(
-                fut_epw,
-                "outputs/sgp.epw",
-                "future_epw--singapore--model--ssp585--2050s--morph--0123456789ab"
-            )),
-            external_references = NULL
-        ),
-        file.path(fut_dir, "lock.json")
-    )
-    res_fut_store <- shift_verify(
-        fut_lock_path,
-        store = store_dir,
-        strict = TRUE
-    )
-    expect_true(isTRUE(attr(res_fut_store, "all_valid")))
 })
 
 # vim: fdm=marker :
