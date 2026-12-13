@@ -116,10 +116,11 @@ shift_verify <- function(
         ddb_conn
     }
 
+    show_extract_hint <- FALSE
     res <- if (n > 0L) {
         rows <- vector("list", n)
         for (i in seq_len(n)) {
-            rows[[i]] <- repro_verify__check_one(
+            checked <- repro_verify__check_one(
                 item = outputs[[i]],
                 base_dir = base_dir,
                 files = files,
@@ -127,6 +128,17 @@ shift_verify <- function(
                 get_ddb_conn = get_ddb_conn,
                 base_dir_defaulted = base_dir_defaulted
             )
+            if (
+                isTRUE(attr(
+                    checked,
+                    "missing_default_extract_root",
+                    exact = TRUE
+                ))
+            ) {
+                show_extract_hint <- TRUE
+                attr(checked, "missing_default_extract_root") <- NULL
+            }
+            rows[[i]] <- checked
         }
         data.table::rbindlist(rows, use.names = TRUE)
     } else {
@@ -145,18 +157,6 @@ shift_verify <- function(
     data.table::setattr(res, "all_valid", all_valid)
 
     if (isTRUE(strict) && !isTRUE(all_valid)) {
-        show_extract_hint <- isTRUE(base_dir_defaulted) &&
-            state__chr1(lock_obj$pipeline, default = "") %in%
-                REPRO_VERIFY_EXTRACT_PIPELINES &&
-            any(
-                res[["status"]] == "missing" &
-                    !is.na(res[["message"]]) &
-                    grepl(
-                        REPRO_VERIFY_EXTRACT_STORE_HINT,
-                        res[["message"]],
-                        fixed = TRUE
-                    )
-            )
         repro_verify__abort_strict(
             res,
             show_extract_store_hint = show_extract_hint
@@ -575,13 +575,13 @@ repro_verify__check_one <- function(
         from_files_override <- !is.null(files) &&
             length(files) > 0L &&
             pid %in% names(files)
+        missing_default_extract <- !is_dir &&
+            isTRUE(base_dir_defaulted) &&
+            !isTRUE(from_files_override) &&
+            pipe %in% REPRO_VERIFY_EXTRACT_PIPELINES
         msg <- if (is_dir) {
             sprintf("Resolved path is a directory, not a file: %s", resolved)
-        } else if (
-            isTRUE(base_dir_defaulted) &&
-                !isTRUE(from_files_override) &&
-                pipe %in% REPRO_VERIFY_EXTRACT_PIPELINES
-        ) {
+        } else if (isTRUE(missing_default_extract)) {
             sprintf(
                 "File not found: %s (%s)",
                 resolved,
@@ -590,11 +590,15 @@ repro_verify__check_one <- function(
         } else {
             sprintf("File not found: %s", resolved)
         }
-        return(make_row(
+        row <- make_row(
             status = "missing",
             path = resolved,
             message = msg
-        ))
+        )
+        if (isTRUE(missing_default_extract)) {
+            attr(row, "missing_default_extract_root") <- TRUE
+        }
+        return(row)
     }
 
     issues <- character()

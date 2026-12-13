@@ -422,13 +422,21 @@ shift_run_store__task_run_register <- function(
         plan_ids_json = NA_character_,
         reference_plan_ids_json = NA_character_,
         morph_id = NA_character_,
-        output_dir = state__chr1(
-            if (task == "future_epw") {
-                spec$stages$epw$export_dir
+        output_dir = {
+            raw_out_dir <- state__nonempty_chr1(
+                if (task == "future_epw") {
+                    spec$stages$epw$export_dir
+                } else {
+                    spec$output_dir
+                },
+                default = NULL
+            )
+            if (is.null(raw_out_dir)) {
+                NA_character_
             } else {
-                spec$output_dir
+                store_normalize_path(raw_out_dir)
             }
-        ),
+        },
         package_version = as.character(utils::packageVersion("epwshiftr")),
         environment_json = shift_persist__spec_json(repro__environment()),
         write_lock = isTRUE(write_lock),

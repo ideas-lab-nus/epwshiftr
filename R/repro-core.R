@@ -441,6 +441,28 @@ repro__environment <- function(saved_json = NULL) {
 }
 # }}}
 
+# Strip `base_dir` prefix from `path` after path normalization, returning NULL
+# when `path` is not nested strictly inside `base_dir`.
+# repro__path_strip_prefix {{{
+repro__path_strip_prefix <- function(path, base_dir) {
+    base <- state__nonempty_chr1(base_dir, default = NULL)
+    if (is.null(base)) {
+        return(NULL)
+    }
+    norm_path <- sub("/+$", "", store_normalize_path(path))
+    norm_base <- sub("/+$", "", store_normalize_path(base))
+    prefix <- paste0(norm_base, "/")
+    if (
+        nzchar(norm_base) &&
+            nchar(norm_path) > nchar(prefix) &&
+            identical(substr(norm_path, 1L, nchar(prefix)), prefix)
+    ) {
+        return(substr(norm_path, nchar(prefix) + 1L, nchar(norm_path)))
+    }
+    NULL
+}
+# }}}
+
 # Convert a file path into a forward-slash relative path hint strictly
 # satisfying `rel_path` in spec.schema.json and lock.schema.json (never
 # starting with `/`, `\`, or a Windows drive letter). Preserves already-relative
@@ -463,15 +485,9 @@ repro__rel_path_hint <- function(path, base_dir = NULL) {
     hint <- NULL
     base <- state__nonempty_chr1(base_dir, default = NULL)
     if (!is.null(base)) {
-        norm_path <- sub("/+$", "", store_normalize_path(clean))
-        norm_base <- sub("/+$", "", store_normalize_path(base))
-        prefix <- paste0(norm_base, "/")
-        if (
-            nzchar(norm_base) &&
-                nchar(norm_path) > nchar(prefix) &&
-                identical(substr(norm_path, 1L, nchar(prefix)), prefix)
-        ) {
-            hint <- substr(norm_path, nchar(prefix) + 1L, nchar(norm_path))
+        stripped <- repro__path_strip_prefix(clean, base)
+        if (!is.null(stripped)) {
+            hint <- stripped
         } else if (
             !store_is_abs_path(clean) && !grepl("(^|/)\\.\\.(/|$)", clean)
         ) {
@@ -518,21 +534,9 @@ repro__rel_path_hint_with_fallback <- function(
     if (is.null(val)) {
         return(NULL)
     }
-    is_under <- function(p, root) {
-        r <- state__nonempty_chr1(root, default = NULL)
-        if (is.null(r)) {
-            return(FALSE)
-        }
-        norm_p <- sub("/+$", "", store_normalize_path(p))
-        norm_r <- sub("/+$", "", store_normalize_path(r))
-        prefix <- paste0(norm_r, "/")
-        nzchar(norm_r) &&
-            nchar(norm_p) > nchar(prefix) &&
-            identical(substr(norm_p, 1L, nchar(prefix)), prefix)
-    }
-    chosen_base <- if (is_under(val, base_dir)) {
+    chosen_base <- if (!is.null(repro__path_strip_prefix(val, base_dir))) {
         base_dir
-    } else if (is_under(val, fallback_base_dir)) {
+    } else if (!is.null(repro__path_strip_prefix(val, fallback_base_dir))) {
         fallback_base_dir
     } else {
         state__coalesce(base_dir, fallback_base_dir)

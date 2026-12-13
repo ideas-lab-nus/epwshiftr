@@ -780,6 +780,40 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
                     variant_label == required[["variant_label"]][[i]] &
                     period == required[["period"]][[i]]
             ])
+            expected_members <- if (
+                !nrow(case_out) || !"member_count" %in% names(case_out)
+            ) {
+                1L
+            } else {
+                cnt <- collapse::na_rm(unique(as.integer(case_out[[
+                    "member_count"
+                ]])))
+                if (length(cnt) == 1L) cnt else NA_integer_
+            }
+            member_keys <- if (
+                nrow(case_out) &&
+                    all(
+                        c("output_type", "sequence_id", "weather_year") %in%
+                            names(case_out)
+                    )
+            ) {
+                paste(
+                    case_out[["output_type"]],
+                    case_out[["sequence_id"]],
+                    case_out[["weather_year"]],
+                    sep = "\r"
+                )
+            } else {
+                character()
+            }
+            if (
+                !nrow(case_out) ||
+                    is.na(expected_members) ||
+                    nrow(case_out) != expected_members ||
+                    (length(member_keys) > 0L && anyDuplicated(member_keys))
+            ) {
+                return(FALSE)
+            }
             if (nrow(case_out) > 1L) {
                 shift_outputs_enrich__attach_case_exports(
                     case_out,

@@ -1319,22 +1319,27 @@ test_that("multi_year QDM preserves export_path for all years across ShiftRun/Sh
         store = store_root,
         ui = shift_ui("none")
     )
-    batch <- suppressWarnings(shift_epw_future(
-        sites = fix$site,
-        climate = fix$climate,
-        periods = epw_morph_periods(`2050-2052` = 2050:2052),
-        transform = tr,
-        reference = shift_reference(2018:2019),
-        calibration = shift_era5(2018:2019),
-        dir = out_root,
-        store = store_root,
-        control = shift_control(
-            strict = FALSE,
-            write_lock = TRUE,
-            output_layout = "nested"
-        ),
-        ui = shift_ui("none")
-    ))
+    # Pass a nonexistent relative `dir` so persisted output_dir normalization
+    # is exercised across working-directory changes before shift_get()/shift_lock().
+    batch <- withr::with_dir(
+        tmp,
+        suppressWarnings(shift_epw_future(
+            sites = fix$site,
+            climate = fix$climate,
+            periods = epw_morph_periods(`2050-2052` = 2050:2052),
+            transform = tr,
+            reference = shift_reference(2018:2019),
+            calibration = shift_era5(2018:2019),
+            dir = "out-multi-year",
+            store = store_root,
+            control = shift_control(
+                strict = FALSE,
+                write_lock = TRUE,
+                output_layout = "nested"
+            ),
+            ui = shift_ui("none")
+        ))
+    )
 
     expect_identical(shift_status(batch, refresh = FALSE), "completed")
 
@@ -1583,6 +1588,20 @@ test_that("multi_year QDM preserves export_path for all years across ShiftRun/Sh
         "path_hint"
     )
     expect_true(all(grepl("/year_205[0-2]/205[0-2]/", legacy_hints)))
+
+    # Removing a catalog row from a legacy multi-year case must fail reuse
+    # completeness via member_count validation.
+    store_obj2 <- EsgStore$new(child_store, create = FALSE)
+    on.exit(try(store_obj2$close(), silent = TRUE), add = TRUE)
+    ddb_exec(
+        store__conn(store_obj2),
+        "DELETE FROM epw_output WHERE weather_year = 2051"
+    )
+    expect_false(shift_run__run_artifacts_complete(
+        store_obj2,
+        child_run@ids$run_id
+    ))
+    store_obj2$close()
 })
 
 # vim: fdm=marker :

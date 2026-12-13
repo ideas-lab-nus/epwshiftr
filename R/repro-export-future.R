@@ -3135,18 +3135,28 @@ repro_future__build_future_outputs <- function(
         }
     }
 
-    store_by_morph <- list()
     n_ctx <- length(contexts)
     store_paths <- rep.int(NA_character_, n_ctx)
+    morph_keys_list <- vector("list", n_ctx)
+    morph_vals_list <- vector("list", n_ctx)
     for (k in seq_len(n_ctx)) {
         ctx <- contexts[[k]]
         sp <- state__nonempty_chr1(ctx$store_path, default = NULL)
         if (!is.null(sp)) {
             store_paths[[k]] <- sp
-            for (mid in state__chr_nonempty(ctx$morph_ids)) {
-                store_by_morph[[mid]] <- sp
+            mids <- state__chr_nonempty(ctx$morph_ids)
+            if (length(mids)) {
+                morph_keys_list[[k]] <- mids
+                morph_vals_list[[k]] <- rep.int(sp, length(mids))
             }
         }
+    }
+    morph_keys <- unlist(morph_keys_list, use.names = FALSE)
+    morph_vals <- unlist(morph_vals_list, use.names = FALSE)
+    store_by_morph <- if (length(morph_keys)) {
+        stats::setNames(morph_vals, morph_keys)
+    } else {
+        stats::setNames(character(), character())
     }
     unique_stores <- unique(state__chr_nonempty(store_paths))
     default_store_path <- if (length(unique_stores) == 1L) {
@@ -3182,10 +3192,8 @@ repro_future__build_future_outputs <- function(
             col_val(out_dt, "morph_id", i),
             default = NULL
         )
-        unit_store <- if (
-            !is.null(mid_i) && !is.null(store_by_morph[[mid_i]])
-        ) {
-            store_by_morph[[mid_i]]
+        unit_store <- if (!is.null(mid_i) && mid_i %in% names(store_by_morph)) {
+            unname(store_by_morph[[mid_i]])
         } else {
             default_store_path
         }
