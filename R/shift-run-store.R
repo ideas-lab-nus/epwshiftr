@@ -566,22 +566,18 @@ shift_run_store__run_finish <- function(store, run_id, status, ...) {
 # shift_run_store__normalize_case_rows {{{
 shift_run_store__normalize_case_rows <- function(rows) {
     rows <- data.table::as.data.table(data.table::copy(rows))
-    n_rows <- nrow(rows)
-    defaults <- list(
-        exports_json = NA_character_
-    )
-    for (name in names(defaults)) {
-        if (!name %in% names(rows)) {
-            data.table::set(
-                rows,
-                j = name,
-                value = rep(defaults[[name]], n_rows)
-            )
-        } else if (
-            identical(name, "exports_json") && !is.character(rows[[name]])
-        ) {
-            data.table::set(rows, j = name, value = as.character(rows[[name]]))
-        }
+    if (!"exports_json" %in% names(rows)) {
+        data.table::set(
+            rows,
+            j = "exports_json",
+            value = rep(NA_character_, nrow(rows))
+        )
+    } else if (!is.character(rows[["exports_json"]])) {
+        data.table::set(
+            rows,
+            j = "exports_json",
+            value = as.character(rows[["exports_json"]])
+        )
     }
     rows[]
 }
@@ -668,13 +664,7 @@ shift_run_store__cases_read <- function(store, run_id) {
 # this run. Each run owns independent rows even when its spec hash is reused.
 # shift_run_store__cases_write {{{
 shift_run_store__cases_write <- function(store, run_id, cases) {
-    cases <- data.table::as.data.table(data.table::copy(cases))
-    n_cases <- nrow(cases)
-    exports_json <- if ("exports_json" %in% names(cases)) {
-        as.character(cases$exports_json)
-    } else {
-        rep(NA_character_, n_cases)
-    }
+    cases <- shift_run_store__normalize_case_rows(cases)
     rows <- data.table::data.table(
         run_case_id = vapply(
             cases$case_id,
@@ -697,7 +687,7 @@ shift_run_store__cases_write <- function(store, run_id, cases) {
         status = cases$status,
         output_id = cases$output_id,
         export_path = cases$export_path,
-        exports_json = exports_json,
+        exports_json = cases$exports_json,
         missing_reason = cases$missing_reason,
         updated_at = state__now_utc()
     )

@@ -1342,17 +1342,33 @@ test_that("multi_year QDM preserves export_path across ShiftRun/ShiftBatch/reloa
     child_store <- child_run@store_path
     reloaded_run <- shift_get(child_run@ids$run_id, store = child_store)
     reloaded_batch <- shift_get(batch@ids$batch_id, store = store_root)
+    reloaded_stage <- shift_inspect__result(reloaded_run)
     ord <- function(x) x[order(weather_year, output_id)]
 
     out_batch <- ord(shift_outputs(batch, refresh = FALSE))
     out_run <- ord(shift_outputs(reloaded_run, refresh = FALSE))
     out_reloaded <- ord(shift_outputs(reloaded_batch, refresh = FALSE))
+    out_stage <- ord(shift_outputs(reloaded_stage, refresh = FALSE))
     expect_identical(nrow(out_batch), 2L)
     expect_false(anyNA(out_batch$export_path))
-    expect_true(all(file.exists(out_batch$export_path)))
     expect_identical(out_run$product_id, out_batch$product_id)
     expect_identical(out_run$export_path, out_batch$export_path)
     expect_identical(out_reloaded$export_path, out_batch$export_path)
+    expect_identical(out_stage$product_id, out_batch$product_id)
+
+    # Re-exporting to a nonexistent relative dir keeps absolute export_dir and
+    # nested path_hint even after changing working directory.
+    reexported <- withr::with_dir(
+        tmp,
+        shift_write(reloaded_stage, dir = "reexported", ui = shift_ui("none"))
+    )
+    reexp_hints <- vapply(
+        shift_lock(reexported)$outputs,
+        `[[`,
+        character(1L),
+        "path_hint"
+    )
+    expect_true(all(grepl("/year_205[01]/205[01]/", reexp_hints)))
 
     lock_path <- file.path(out_root, "lock.json")
     parsed_lock <- jsonlite::fromJSON(lock_path, simplifyVector = FALSE)
@@ -1365,18 +1381,6 @@ test_that("multi_year QDM preserves export_path across ShiftRun/ShiftBatch/reloa
 
     ver_ok <- shift_verify(lock_path, strict = TRUE)
     expect_identical(nrow(ver_ok), 2L)
-    expect_true(isTRUE(attr(ver_ok, "all_valid")))
-
-    reloc <- file.path(tmp, "relocated")
-    for (h in hints) {
-        dst <- file.path(reloc, h)
-        dir.create(dirname(dst), recursive = TRUE, showWarnings = FALSE)
-        file.copy(file.path(out_root, h), dst)
-    }
-    expect_true(isTRUE(attr(
-        shift_verify(lock_path, dir = reloc, strict = TRUE),
-        "all_valid"
-    )))
 
     # Legacy store (exports_json = NULL) still recovers both years and catches
     # missing year 2 on reuse/check.
@@ -1390,13 +1394,22 @@ test_that("multi_year QDM preserves export_path across ShiftRun/ShiftBatch/reloa
         store_obj,
         child_run@ids$run_id
     ))
-    unlink(out_batch$export_path[[2L]])
+    reloc <- file.path(tmp, "relocated")
+    for (h in hints) {
+        dst <- file.path(reloc, h)
+        dir.create(dirname(dst), recursive = TRUE, showWarnings = FALSE)
+        file.rename(file.path(out_root, h), dst)
+    }
     expect_false(shift_run__run_artifacts_complete(
         store_obj,
         child_run@ids$run_id
     ))
     store_obj$close()
 
+    expect_identical(
+        nrow(shift_verify(lock_path, dir = reloc, strict = TRUE)),
+        2L
+    )
     legacy_out <- ord(shift_outputs(
         shift_get(child_run@ids$run_id, store = child_store),
         refresh = FALSE

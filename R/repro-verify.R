@@ -116,11 +116,10 @@ shift_verify <- function(
         ddb_conn
     }
 
-    show_extract_hint <- FALSE
     res <- if (n > 0L) {
         rows <- vector("list", n)
         for (i in seq_len(n)) {
-            checked <- repro_verify__check_one(
+            rows[[i]] <- repro_verify__check_one(
                 item = outputs[[i]],
                 base_dir = base_dir,
                 files = files,
@@ -128,17 +127,6 @@ shift_verify <- function(
                 get_ddb_conn = get_ddb_conn,
                 base_dir_defaulted = base_dir_defaulted
             )
-            if (
-                isTRUE(attr(
-                    checked,
-                    "missing_default_extract_root",
-                    exact = TRUE
-                ))
-            ) {
-                show_extract_hint <- TRUE
-                attr(checked, "missing_default_extract_root") <- NULL
-            }
-            rows[[i]] <- checked
         }
         data.table::rbindlist(rows, use.names = TRUE)
     } else {
@@ -157,10 +145,7 @@ shift_verify <- function(
     data.table::setattr(res, "all_valid", all_valid)
 
     if (isTRUE(strict) && !isTRUE(all_valid)) {
-        repro_verify__abort_strict(
-            res,
-            show_extract_store_hint = show_extract_hint
-        )
+        repro_verify__abort_strict(res)
     }
 
     res
@@ -590,15 +575,11 @@ repro_verify__check_one <- function(
         } else {
             sprintf("File not found: %s", resolved)
         }
-        row <- make_row(
+        return(make_row(
             status = "missing",
             path = resolved,
             message = msg
-        )
-        if (isTRUE(missing_default_extract)) {
-            attr(row, "missing_default_extract_root") <- TRUE
-        }
-        return(row)
+        ))
     }
 
     issues <- character()
@@ -792,7 +773,7 @@ repro_verify__readback_parquet <- function(path, conn) {
 
 # Abort with a structured failure summary when strict = TRUE.
 # repro_verify__abort_strict {{{
-repro_verify__abort_strict <- function(res, show_extract_store_hint = FALSE) {
+repro_verify__abort_strict <- function(res) {
     bad <- which(res[["status"]] != "ok")
     n_fail <- length(bad)
     n_total <- nrow(res)
@@ -832,13 +813,6 @@ repro_verify__abort_strict <- function(res, show_extract_store_hint = FALSE) {
         bullets <- c(
             bullets,
             "i" = "... and {n_more} more failing output(s)."
-        )
-    }
-
-    if (isTRUE(show_extract_store_hint)) {
-        bullets <- c(
-            bullets,
-            "i" = "{REPRO_VERIFY_EXTRACT_STORE_HINT}"
         )
     }
 

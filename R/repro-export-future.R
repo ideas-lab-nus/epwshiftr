@@ -3153,26 +3153,36 @@ repro_future__build_future_outputs <- function(
     }
     morph_keys <- unlist(morph_keys_list, use.names = FALSE)
     morph_vals <- unlist(morph_vals_list, use.names = FALSE)
-    store_by_morph <- if (length(morph_keys)) {
-        stats::setNames(morph_vals, morph_keys)
-    } else {
-        stats::setNames(character(), character())
-    }
     unique_stores <- unique(state__chr_nonempty(store_paths))
     default_store_path <- if (length(unique_stores) == 1L) {
         unique_stores[[1L]]
     } else {
         NULL
     }
+    n_out <- nrow(out_dt)
+    row_stores <- rep.int(
+        state__coalesce(default_store_path, NA_character_),
+        n_out
+    )
+    if (length(morph_keys) && "morph_id" %in% names(out_dt)) {
+        m_idx <- collapse::fmatch(
+            as.character(out_dt[["morph_id"]]),
+            morph_keys
+        )
+        hit <- collapse::whichNA(m_idx, invert = TRUE)
+        if (length(hit)) {
+            row_stores[hit] <- morph_vals[m_idx[hit]]
+        }
+    }
 
     col_val <- function(dt, name, idx) {
         if (name %in% names(dt)) dt[[name]][[idx]] else NULL
     }
 
-    items <- vector("list", nrow(out_dt))
-    keep <- logical(nrow(out_dt))
+    items <- vector("list", n_out)
+    keep <- logical(n_out)
 
-    for (i in seq_len(nrow(out_dt))) {
+    for (i in seq_len(n_out)) {
         pid <- state__nonempty_chr1(
             col_val(out_dt, "product_id", i),
             default = NULL
@@ -3188,50 +3198,51 @@ repro_future__build_future_outputs <- function(
             col_val(out_dt, "path", i),
             default = NULL
         )
-        mid_i <- state__nonempty_chr1(
-            col_val(out_dt, "morph_id", i),
-            default = NULL
-        )
-        unit_store <- if (!is.null(mid_i) && mid_i %in% names(store_by_morph)) {
-            unname(store_by_morph[[mid_i]])
-        } else {
-            default_store_path
+        unit_store <- state__nonempty_chr1(row_stores[[i]], default = NULL)
+        resolve_int <- function() {
+            if (
+                !is.null(int_p) &&
+                    !store_is_abs_path(int_p) &&
+                    !is.null(unit_store)
+            ) {
+                store_abs_path(int_p, root = unit_store)
+            } else {
+                int_p
+            }
         }
-        int_abs_p <- if (
-            !is.null(int_p) && !store_is_abs_path(int_p) && !is.null(unit_store)
-        ) {
-            store_abs_path(int_p, root = unit_store)
-        } else {
-            int_p
-        }
-        eff_p <- state__coalesce(exp_p, int_abs_p)
-        disk_p <- if (!is.null(exp_p) && file.exists(exp_p)) {
-            exp_p
-        } else if (!is.null(int_abs_p) && file.exists(int_abs_p)) {
-            int_abs_p
-        } else {
-            NULL
-        }
+        eff_p <- if (!is.null(exp_p)) exp_p else resolve_int()
 
         sha <- repro__sha256_or_null(col_val(out_dt, "sha256", i))
-        if (is.null(sha) && !is.null(disk_p)) {
-            sha <- tryCatch(repro__sha256_file(disk_p), error = function(e) {
-                NULL
-            })
-        }
-        if (is.null(sha)) {
-            next
-        }
-
         fsize <- repro__int_or_null(
             col_val(out_dt, "file_size", i),
             lower = 0L
         )
-        if (is.null(fsize) && !is.null(disk_p)) {
-            fsize <- repro__int_or_null(
-                file.info(disk_p, extra_cols = FALSE)$size,
-                lower = 0L
-            )
+        if (is.null(sha) || is.null(fsize)) {
+            disk_p <- if (!is.null(exp_p) && file.exists(exp_p)) {
+                exp_p
+            } else {
+                int_abs_p <- resolve_int()
+                if (!is.null(int_abs_p) && file.exists(int_abs_p)) {
+                    int_abs_p
+                } else {
+                    NULL
+                }
+            }
+            if (is.null(sha) && !is.null(disk_p)) {
+                sha <- tryCatch(
+                    repro__sha256_file(disk_p),
+                    error = function(e) NULL
+                )
+            }
+            if (is.null(fsize) && !is.null(disk_p)) {
+                fsize <- repro__int_or_null(
+                    file.info(disk_p, extra_cols = FALSE)$size,
+                    lower = 0L
+                )
+            }
+        }
+        if (is.null(sha)) {
+            next
         }
         fsize <- state__coalesce(fsize, 0L)
 
@@ -3356,7 +3367,7 @@ repro_future__build_future_outputs <- function(
             site_id = sid,
             dimensions = dims,
             baseline_epw_sha256 = bsha,
-            path_hint = repro__rel_path_hint_with_fallback(
+            path_hint = repro__rel_path_hint(
                 eff_p,
                 base_dir = base_dir,
                 fallback_base_dir = if (is.null(exp_p)) unit_store else NULL

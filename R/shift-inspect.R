@@ -1684,10 +1684,12 @@ shift_inspect__result <- function(x, store = NULL) {
                     if (is.na(export_dir) || !nzchar(export_dir)) {
                         export_dir <- NULL
                     }
-                    shift_outputs_enrich__attach_case_exports(
-                        outputs,
-                        run@meta$cases,
-                        export_dir = export_dir
+                    outputs <- shift_outputs_enrich__epw_outputs(
+                        store = opened,
+                        outputs = outputs,
+                        run = run,
+                        cases = run@meta$cases,
+                        stage = run
                     )
                     return(shift_stage__new(
                         ShiftOutputs,

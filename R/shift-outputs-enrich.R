@@ -178,11 +178,7 @@ shift_outputs_enrich__case_export_map <- function(cases_dt) {
     if (!length(parts)) {
         return(empty)
     }
-    mapped <- data.table::rbindlist(parts, use.names = TRUE)
-    if (!nrow(mapped)) {
-        return(empty)
-    }
-    unique(mapped, by = "output_id")
+    data.table::rbindlist(parts, use.names = TRUE)
 }
 # }}}
 
@@ -195,13 +191,20 @@ shift_outputs_enrich__attach_case_exports <- function(
     cases_dt,
     export_dir = NULL
 ) {
+    n <- nrow(outputs)
     if (
-        !nrow(outputs) ||
+        !n ||
             is.null(cases_dt) ||
             !is.data.frame(cases_dt) ||
             !nrow(cases_dt)
     ) {
         return(outputs)
+    }
+    if ("export_path" %in% names(outputs)) {
+        existing <- as.character(outputs[["export_path"]])
+        if (!anyNA(existing) && all(nzchar(existing))) {
+            return(outputs)
+        }
     }
     cases_dt <- data.table::as.data.table(cases_dt)
     shift_outputs_enrich__attach_export_path(
@@ -210,7 +213,6 @@ shift_outputs_enrich__attach_case_exports <- function(
         overwrite = FALSE
     )
 
-    n <- nrow(outputs)
     if (
         is.null(export_dir) ||
             !"path" %in% names(outputs) ||
@@ -259,6 +261,12 @@ shift_outputs_enrich__attach_case_exports <- function(
     } else {
         rep.int(state__chr1(export_dir[[1L]]), n)
     }
+    uniq_dirs <- unique(state__chr_nonempty(dir_vec[miss_idx[matched]]))
+    norm_dirs <- stats::setNames(store_normalize_path(uniq_dirs), uniq_dirs)
+    leg_dirnames <- dirname(as.character(legacy[["export_path"]]))
+    uniq_leg <- unique(state__chr_nonempty(leg_dirnames[m[matched]]))
+    norm_leg <- stats::setNames(store_normalize_path(uniq_leg), uniq_leg)
+
     updated <- FALSE
     for (k in matched) {
         row_i <- miss_idx[[k]]
@@ -266,9 +274,10 @@ shift_outputs_enrich__attach_case_exports <- function(
         if (is.null(dir_i)) {
             next
         }
+        leg_dir <- leg_dirnames[[m[[k]]]]
         sep_i <- !identical(
-            store_normalize_path(dirname(legacy[["export_path"]][[m[[k]]]])),
-            store_normalize_path(dir_i)
+            unname(norm_leg[[leg_dir]]),
+            unname(norm_dirs[[dir_i]])
         )
         cur_exp[[row_i]] <- store_normalize_path(
             shift_export__export_target_path(
@@ -2004,12 +2013,23 @@ shift_outputs_enrich__outputs_for_stage <- function(stage, run = NULL) {
             )
         },
         allow_error = TRUE,
-        default = shift_outputs_enrich__epw_outputs(
-            store = NULL,
-            outputs = cached,
-            run = run,
-            stage = stage
-        )
+        default = if (
+            nrow(cached) &&
+                "product_id" %in% names(cached) &&
+                !anyNA(cached[["product_id"]]) &&
+                all(nzchar(as.character(cached[["product_id"]]))) &&
+                is.null(run) &&
+                is.null(shift_outputs_enrich__unwrap_morphed(stage))
+        ) {
+            cached[]
+        } else {
+            shift_outputs_enrich__epw_outputs(
+                store = NULL,
+                outputs = cached,
+                run = run,
+                stage = stage
+            )
+        }
     )
 }
 # }}}

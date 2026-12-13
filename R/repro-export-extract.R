@@ -1425,10 +1425,10 @@ repro_extract__cmip6_subset_outputs <- function(
                 site_ids = repro__json_array(matched_sites)
             ),
             baseline_epw_sha256 = NULL,
-            path_hint = repro__rel_path_hint_with_fallback(
+            path_hint = repro__rel_path_hint(
                 pq_path,
-                base_dir = base_dir,
-                fallback_base_dir = store_path
+                base_dir = store_path,
+                fallback_base_dir = base_dir
             ),
             file_size = fsize,
             sha256 = sha_val,
@@ -1550,10 +1550,10 @@ repro_extract__cmip6_staged_outputs <- function(ctx, store_path, base_dir) {
                 calendar = cal_val
             ),
             baseline_epw_sha256 = NULL,
-            path_hint = repro__rel_path_hint_with_fallback(
+            path_hint = repro__rel_path_hint(
                 pq_abs,
-                base_dir = base_dir,
-                fallback_base_dir = store_path
+                base_dir = store_path,
+                fallback_base_dir = base_dir
             ),
             file_size = fsize,
             sha256 = sha_val,
@@ -2180,10 +2180,10 @@ repro_extract__build_lock_era5 <- function(
                     year = repro__int_or_null(r$year[[1L]])
                 ),
                 baseline_epw_sha256 = NULL,
-                path_hint = repro__rel_path_hint_with_fallback(
+                path_hint = repro__rel_path_hint(
                     pq_abs,
-                    base_dir = base_dir,
-                    fallback_base_dir = store_path
+                    base_dir = store_path,
+                    fallback_base_dir = base_dir
                 ),
                 file_size = fsize,
                 sha256 = sha_val,

@@ -726,75 +726,89 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
     if (is.na(morph_id) || !nzchar(morph_id)) {
         return(FALSE)
     }
-    all_outputs <- store_catalog__read_in(
-        store__conn(store),
-        "epw_output",
-        "morph_id",
-        morph_id
+    all_outputs <- morph_store__normalize_result_manifest(
+        store_catalog__read_in(
+            store__conn(store),
+            "epw_output",
+            "morph_id",
+            morph_id
+        )
     )
     run_export_dir <- if ("output_dir" %in% names(run)) {
         state__nonempty_chr1(run[["output_dir"]][[1L]], default = NULL)
     } else {
         NULL
     }
-    n_req <- nrow(required)
-    req_ids_list <- vector("list", n_req)
-    req_paths_list <- vector("list", n_req)
-    for (i in seq_len(n_req)) {
-        exp_dt <- shift_run_store__decode_case_exports(
-            if ("exports_json" %in% names(required)) {
-                required[["exports_json"]][[i]]
-            } else {
-                NA_character_
-            }
+    has_json <- if ("exports_json" %in% names(required)) {
+        ej <- as.character(required[["exports_json"]])
+        !is.na(ej) & nzchar(ej)
+    } else {
+        rep.int(FALSE, nrow(required))
+    }
+
+    req_parts <- list()
+    if (any(has_json)) {
+        json_idx <- collapse::whichv(has_json, TRUE)
+        decoded <- lapply(
+            as.character(required[["exports_json"]][json_idx]),
+            shift_run_store__decode_case_exports
         )
-        if (nrow(exp_dt) > 0L) {
-            req_ids_list[[i]] <- exp_dt[["output_id"]]
-            req_paths_list[[i]] <- exp_dt[["export_path"]]
-            next
-        }
-        case_out <- if (nrow(all_outputs)) {
-            data.table::copy(all_outputs[
-                source_id == required[["source_id"]][[i]] &
-                    experiment_id == required[["experiment_id"]][[i]] &
-                    variant_label == required[["variant_label"]][[i]] &
-                    period == required[["period"]][[i]]
-            ])
-        } else {
-            data.table::data.table()
-        }
-        expected <- if (
-            !nrow(case_out) || !"member_count" %in% names(case_out)
-        ) {
-            1L
-        } else {
-            cnt <- collapse::na_rm(unique(as.integer(case_out[[
-                "member_count"
-            ]])))
-            if (length(cnt) == 1L) cnt else NA_integer_
-        }
-        if (!nrow(case_out) || is.na(expected) || nrow(case_out) != expected) {
+        if (any(vapply(decoded, nrow, integer(1L)) == 0L)) {
             return(FALSE)
         }
-        if (nrow(case_out) > 1L) {
-            shift_outputs_enrich__attach_case_exports(
-                case_out,
-                required[i],
-                export_dir = run_export_dir
-            )
-            req_ids_list[[i]] <- as.character(case_out[["output_id"]])
-            req_paths_list[[i]] <- if ("export_path" %in% names(case_out)) {
-                as.character(case_out[["export_path"]])
-            } else {
-                rep.int(NA_character_, nrow(case_out))
-            }
-        } else {
-            req_ids_list[[i]] <- state__chr1(required[["output_id"]][[i]])
-            req_paths_list[[i]] <- state__chr1(required[["export_path"]][[i]])
-        }
+        req_parts <- c(req_parts, decoded)
     }
-    req_ids <- unlist(req_ids_list, use.names = FALSE)
-    req_paths <- unlist(req_paths_list, use.names = FALSE)
+    if (any(!has_json)) {
+        legacy_req <- required[!has_json]
+        if (!nrow(all_outputs)) {
+            return(FALSE)
+        }
+        m_out <- shift_outputs_enrich__match_rows(
+            all_outputs,
+            legacy_req,
+            c("source_id", "experiment_id", "variant_label", "period")
+        )
+        matched_rows <- collapse::whichNA(m_out, invert = TRUE)
+        if (!length(matched_rows)) {
+            return(FALSE)
+        }
+        legacy_out <- data.table::copy(all_outputs[matched_rows])
+        grp <- m_out[matched_rows]
+        counts <- tabulate(grp, nbins = nrow(legacy_req))
+        if (any(counts == 0L)) {
+            return(FALSE)
+        }
+        mc <- as.integer(legacy_out[["member_count"]])
+        for (g_i in seq_len(nrow(legacy_req))) {
+            g_mc <- collapse::na_rm(unique(mc[grp == g_i]))
+            if (length(g_mc) != 1L || counts[[g_i]] != g_mc) {
+                return(FALSE)
+            }
+        }
+        shift_outputs_enrich__attach_case_exports(
+            legacy_out,
+            legacy_req,
+            export_dir = run_export_dir
+        )
+        req_parts[[length(req_parts) + 1L]] <- data.table::data.table(
+            output_id = as.character(legacy_out[["output_id"]]),
+            export_path = if ("export_path" %in% names(legacy_out)) {
+                as.character(legacy_out[["export_path"]])
+            } else {
+                rep.int(NA_character_, nrow(legacy_out))
+            }
+        )
+    }
+    req_dt <- if (length(req_parts)) {
+        data.table::rbindlist(req_parts, use.names = TRUE)
+    } else {
+        data.table::data.table(
+            output_id = character(),
+            export_path = character()
+        )
+    }
+    req_ids <- req_dt[["output_id"]]
+    req_paths <- req_dt[["export_path"]]
     if (
         !length(req_ids) ||
             anyNA(req_ids) ||

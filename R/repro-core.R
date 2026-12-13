@@ -441,37 +441,18 @@ repro__environment <- function(saved_json = NULL) {
 }
 # }}}
 
-# Strip `base_dir` prefix from `path` after path normalization, returning NULL
-# when `path` is not nested strictly inside `base_dir`.
-# repro__path_strip_prefix {{{
-repro__path_strip_prefix <- function(path, base_dir) {
-    base <- state__nonempty_chr1(base_dir, default = NULL)
-    if (is.null(base)) {
-        return(NULL)
-    }
-    norm_path <- sub("/+$", "", store_normalize_path(path))
-    norm_base <- sub("/+$", "", store_normalize_path(base))
-    prefix <- paste0(norm_base, "/")
-    if (
-        nzchar(norm_base) &&
-            nchar(norm_path) > nchar(prefix) &&
-            identical(substr(norm_path, 1L, nchar(prefix)), prefix)
-    ) {
-        return(substr(norm_path, nchar(prefix) + 1L, nchar(norm_path)))
-    }
-    NULL
-}
-# }}}
-
 # Convert a file path into a forward-slash relative path hint strictly
 # satisfying `rel_path` in spec.schema.json and lock.schema.json (never
-# starting with `/`, `\`, or a Windows drive letter). Preserves already-relative
-# paths without parent traversal (`..`) when not nested under `base_dir`, and
-# falls back to `basename(path)` for absolute or `..`-escaping paths outside
-# `base_dir` (or absolute paths with no `base_dir`). Returns NULL for NA/empty
-# inputs.
+# starting with `/`, `\`, or a Windows drive letter). Tries `base_dir` then
+# optional `fallback_base_dir` with a single normalization pass on `path`,
+# preserves clean relative paths without `..`, and falls back to
+# `basename(path)` for absolute or `..`-escaping paths outside all roots.
 # repro__rel_path_hint {{{
-repro__rel_path_hint <- function(path, base_dir = NULL) {
+repro__rel_path_hint <- function(
+    path,
+    base_dir = NULL,
+    fallback_base_dir = NULL
+) {
     val <- state__nonempty_chr1(path, default = NULL)
     if (is.null(val)) {
         return(NULL)
@@ -482,18 +463,39 @@ repro__rel_path_hint <- function(path, base_dir = NULL) {
         return(NULL)
     }
 
-    hint <- NULL
     base <- state__nonempty_chr1(base_dir, default = NULL)
-    if (!is.null(base)) {
-        stripped <- repro__path_strip_prefix(clean, base)
-        if (!is.null(stripped)) {
-            hint <- stripped
-        } else if (
-            !store_is_abs_path(clean) && !grepl("(^|/)\\.\\.(/|$)", clean)
+    fallback <- state__nonempty_chr1(fallback_base_dir, default = NULL)
+    strip_from <- function(norm_p, root) {
+        if (is.null(root)) {
+            return(NULL)
+        }
+        norm_r <- sub("/+$", "", store_normalize_path(root))
+        prefix <- paste0(norm_r, "/")
+        if (
+            nzchar(norm_r) &&
+                nchar(norm_p) > nchar(prefix) &&
+                identical(substr(norm_p, 1L, nchar(prefix)), prefix)
         ) {
-            hint <- clean
-        } else {
-            hint <- basename(clean)
+            return(substr(norm_p, nchar(prefix) + 1L, nchar(norm_p)))
+        }
+        NULL
+    }
+
+    hint <- NULL
+    if (!is.null(base) || !is.null(fallback)) {
+        norm_path <- sub("/+$", "", store_normalize_path(clean))
+        hint <- strip_from(norm_path, base)
+        if (is.null(hint)) {
+            hint <- strip_from(norm_path, fallback)
+        }
+        if (is.null(hint)) {
+            hint <- if (
+                !store_is_abs_path(clean) && !grepl("(^|/)\\.\\.(/|$)", clean)
+            ) {
+                clean
+            } else {
+                basename(clean)
+            }
         }
     } else if (store_is_abs_path(clean)) {
         hint <- basename(clean)
@@ -517,31 +519,6 @@ repro__rel_path_hint <- function(path, base_dir = NULL) {
         return(NULL)
     }
     hint
-}
-# }}}
-
-# Relativize a path against `base_dir` when nested inside it, falling back to
-# `fallback_base_dir` (e.g., store root) before dropping directory prefixes so
-# store-backed artifacts never collapse to bare basenames when an unrelated
-# external `output_dir` is supplied.
-# repro__rel_path_hint_with_fallback {{{
-repro__rel_path_hint_with_fallback <- function(
-    path,
-    base_dir = NULL,
-    fallback_base_dir = NULL
-) {
-    val <- state__nonempty_chr1(path, default = NULL)
-    if (is.null(val)) {
-        return(NULL)
-    }
-    chosen_base <- if (!is.null(repro__path_strip_prefix(val, base_dir))) {
-        base_dir
-    } else if (!is.null(repro__path_strip_prefix(val, fallback_base_dir))) {
-        fallback_base_dir
-    } else {
-        state__coalesce(base_dir, fallback_base_dir)
-    }
-    repro__rel_path_hint(val, base_dir = chosen_base)
 }
 # }}}
 

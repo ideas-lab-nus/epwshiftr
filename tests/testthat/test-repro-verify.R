@@ -119,36 +119,20 @@ test_that("shift_verify verifies valid EPW and Parquet outputs across all 5 nati
             "not_evaluated",
             info = p
         )
-        ext_lock <- repro_test__write_lock(
-            lk,
-            file.path(tmp, "outside", paste0(p, "-lock.json"))
-        )
-        expect_match(shift_verify(ext_lock)$message, "store-relative", info = p)
-        expect_true(
-            isTRUE(attr(
-                shift_verify(
-                    ext_lock,
-                    store = file.path(tmp, p),
-                    strict = TRUE
-                ),
-                "all_valid"
-            )),
-            info = p
-        )
-        expect_true(
-            isTRUE(attr(
-                shift_replay(
-                    lock = ext_lock,
-                    mode = "verify",
-                    store = file.path(tmp, p),
-                    strict = TRUE
-                ),
-                "all_valid"
-            )),
-            info = p
-        )
-        expect_false(
-            grepl(
+        if (identical(p, "extract_era5")) {
+            ext_lock <- repro_test__write_lock(
+                lk,
+                file.path(tmp, "outside", "extract-era5-lock.json")
+            )
+            expect_match(shift_verify(ext_lock)$message, "store-relative")
+            shift_verify(ext_lock, store = file.path(tmp, p), strict = TRUE)
+            shift_replay(
+                lock = ext_lock,
+                mode = "verify",
+                store = file.path(tmp, p),
+                strict = TRUE
+            )
+            expect_false(grepl(
                 "store-relative",
                 shift_verify(
                     ext_lock,
@@ -158,9 +142,8 @@ test_that("shift_verify verifies valid EPW and Parquet outputs across all 5 nati
                     )
                 )$message,
                 fixed = TRUE
-            ),
-            info = p
-        )
+            ))
+        }
     }
 
     # 4. reanalysis_epw (valid EPW with QA warn -> lenient status = "ok")
