@@ -3292,7 +3292,12 @@ shift_run__extract_cmip6 <- function(
         )
         has_cooling <- any(reasons == "deferred")
         only_empty <- length(reasons) > 0L && all(reasons == "empty_selection")
-        incomplete_action <- if (only_empty) {
+        only_unmatched <- !length(job_errs) &&
+            is.data.frame(fetch_res$unmatched_requests) &&
+            nrow(fetch_res$unmatched_requests) > 0L
+        incomplete_action <- if (only_unmatched) {
+            "Inspect unmatched requests with `shift_inspect(..., \"coverage\")` and check catalog coverage with `shift_cmip6_avail()`."
+        } else if (only_empty) {
             "Check requested years and catalog source coverage with `shift_inspect(..., \"coverage\")`; empty native selections are not retryable."
         } else if (has_cooling && acquisition %in% c("auto", "opendap")) {
             "Inspect per-source status with `shift_inspect(..., \"coverage\")`, then re-run `shift_extract()` after the OPeNDAP cooldown expires, set `options(epwshiftr.cmip6.replica_cooldown = 0)`, or pass `acquisition = \"http\"` to bypass OPeNDAP."

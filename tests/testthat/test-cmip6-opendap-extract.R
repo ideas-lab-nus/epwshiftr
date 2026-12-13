@@ -1803,6 +1803,13 @@ test_that("shift_extract(shift_cmip6()) handles empty File catalogs without cras
     diag_codes <- gcm@diagnostics$code
     expect_true("subset_unmatched_requests" %in% diag_codes)
     expect_true("subset_incomplete_acquisition" %in% diag_codes)
+    expect_match(
+        gcm@diagnostics$action[[match(
+            "subset_incomplete_acquisition",
+            diag_codes
+        )]],
+        "unmatched"
+    )
 })
 
 test_that("shift_extract(shift_cmip6()) uses max File page limit and honors epwshiftr.cmip6.* options", {
@@ -2130,7 +2137,17 @@ test_that("shift_extract(acquisition = 'auto') handles cooling, mixed-replica re
         "http"
     )
 
-    # 2. HTTP 404 falls back immediately after exactly 1 failed OPeNDAP attempt.
+    expect_identical(
+        nrow(shift_inspect(gcm_3, "coverage")),
+        1L
+    )
+    expect_match(
+        paste(capture_messages(print(gcm_3)), collapse = "\n"),
+        "EC-Earth3"
+    )
+
+    # 2. HTTP 404 falls back immediately after 1 OPeNDAP attempt, and overwrite = TRUE
+    #    with OPeNDAP updates acquisition_method provenance from "http" to "opendap".
     curl::curl_fetch_memory(paste0(srv$url(), "/set-404"))
     store_404 <- file.path(tmp, "store-404")
     gcm_404 <- run_extract(store_404, "auto")
@@ -2143,9 +2160,35 @@ test_that("shift_extract(acquisition = 'auto') handles cooling, mixed-replica re
         shift_inspect(gcm_404, "coverage")$acquisition_method[[1L]],
         "http"
     )
+    cmip6_opendap_test__mock_catalog(cmip6_opendap_test__file_doc(
+        nc_path,
+        variable_id = "tas",
+        experiment_id = "ssp585",
+        frequency = "mon",
+        opendap_url = nc_path,
+        download_url = nc_path,
+        include_opendap = TRUE,
+        include_download = FALSE,
+        data_node = "cooling.example.org"
+    ))
+    gcm_404_ov <- shift_extract(
+        clim,
+        sites = site,
+        years = 2060L,
+        variables = "tas",
+        acquisition = "opendap",
+        overwrite = TRUE,
+        store = store_404,
+        ui = shift_ui(progress = "none")
+    )
+    expect_identical(
+        shift_inspect(gcm_404_ov, "coverage")$acquisition_method[[1L]],
+        "opendap"
+    )
 
     # 3. Mixed replicas: A returns 404 (480s) + B returns 503 (60s -> 120s -> 200 OK).
-    #    Validates URL-isolated counting and cross-round cooling of already-tried B.
+    #    Validates URL-isolated counting, live-only retry_after when A expires first,
+    #    cross-round cooling of already-tried B, and discovery-expired retry of B.
     doc_mix <- data.table::rbindlist(list(
         cmip6_opendap_test__file_doc(
             nc_path,
@@ -2197,6 +2240,15 @@ test_that("shift_extract(acquisition = 'auto') handles cooling, mixed-replica re
             NA_character_
         )
 
+        # Backdate absent A so its deadline expires sooner (~20s) than live B (~60s);
+        # both public coverage views must still report B's ~60s deadline.
+        backdate_attempts(store_mix, 460, node = "a-absent.example.org")
+        expect_gt(shift_inspect(gcm_m1, "coverage")$retry_after[[1L]], t0 + 35)
+        expect_gt(
+            subset_status(store_mix, "coverage")$retry_after[[1L]],
+            t0 + 35
+        )
+
         backdate_attempts(store_mix, 65, node = "b-cooling.example.org")
         gcm_m2 <- run_extract(store_mix, "auto")
         expect_false(isTRUE(gcm_m2@meta$complete))
@@ -2217,6 +2269,38 @@ test_that("shift_extract(acquisition = 'auto') handles cooling, mixed-replica re
         subset_status(store_mix, "coverage")$acquisition_method[[1L]],
         "opendap"
     )
+
+    # Discovery outlasts B's cooldown while A stays cooling: B must be retried in next round.
+    local({
+        withr::local_options(epwshiftr.cmip6.replica_cooldown = 0.4)
+        fn_slow <- function(job) {
+            Sys.sleep(0.5)
+            plan_empty
+        }
+        environment(fn_slow) <- list2env(
+            list(plan_empty = plan_empty),
+            parent = baseenv()
+        )
+        local_mocked_bindings(
+            opendap__discover = fn_slow,
+            opendap__read_source = fail_mix
+        )
+        store_disc <- file.path(tmp, "store-disc")
+        gcm_disc <- run_extract(store_disc, "auto")
+        expect_false(isTRUE(gcm_disc@meta$complete))
+        att_disc <- subset_status(store_disc, "attempts")
+        expect_identical(
+            sum(
+                att_disc$data_node == "b-cooling.example.org" &
+                    !att_disc$success
+            ),
+            2L
+        )
+        expect_identical(
+            sum(att_disc$data_node == "local-http"),
+            0L
+        )
+    })
 
     # 4. Node-wide quarantine defers untouched sibling under "opendap" and "auto"
     #    with accurate cooling advice, while explicit "http" succeeds immediately.
@@ -2283,7 +2367,8 @@ test_that("shift_extract(acquisition = 'auto') handles cooling, mixed-replica re
         12L
     )
 
-    # 5. Empty native window under "auto" stays non-retryable without HTTP fallback.
+    # 5. Empty native window under "auto" stays non-retryable without HTTP fallback;
+    #    reopened matched + unmatched coverage preserves identical rows & typed schema.
     empty_path <- file.path(
         tmp,
         "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206112.nc"
@@ -2303,12 +2388,39 @@ test_that("shift_extract(acquisition = 'auto') handles cooling, mixed-replica re
         data_node = "empty.example.org"
     ))
     store_empty <- file.path(tmp, "store-empty")
-    gcm_empty <- run_extract(store_empty, "auto", yrs = 2061L)
+    gcm_empty <- run_extract(
+        store_empty,
+        "auto",
+        vars = c("tas", "pr"),
+        yrs = 2061L
+    )
     expect_false(isTRUE(gcm_empty@meta$complete))
     expect_match(diag_action(gcm_empty), "not retryable")
+    expect_identical(nrow(subset_status(store_empty, "attempts")), 1L)
     insp_empty <- shift_inspect(gcm_empty, "coverage")
-    expect_identical(insp_empty$gap_kind[[1L]], "empty_selection")
-    expect_false(insp_empty$retryable[[1L]])
-    expect_identical(insp_empty$acquisition_method[[1L]], NA_character_)
+    expect_identical(
+        insp_empty$gap_kind[
+            insp_empty$source_key %in% gcm_empty@ids$source_keys
+        ][[1L]],
+        "empty_selection"
+    )
+    expect_true("unmatched" %in% insp_empty$gap_kind)
+    expect_false(any(insp_empty$retryable))
+    expect_identical(unique(insp_empty$acquisition_method), NA_character_)
+    reopened_empty <- shift_persist__stage_from_ref(
+        shift_persist__stage_ref(gcm_empty)
+    )
+    expect_identical(shift_inspect(reopened_empty, "coverage"), insp_empty)
+    empty_schema <- shift_inspect__empty_subset_coverage()
+    expect_identical(names(empty_schema), names(insp_empty))
+    expect_identical(
+        vapply(empty_schema, typeof, character(1L)),
+        vapply(insp_empty, typeof, character(1L))
+    )
+    unlink(file.path(store_empty, "manifest.duckdb"))
+    expect_error(
+        shift_inspect(gcm_empty, "coverage"),
+        "Acquisition manifest not found"
+    )
 })
 # vim: fdm=marker :

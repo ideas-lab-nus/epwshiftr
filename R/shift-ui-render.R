@@ -551,6 +551,36 @@ shift_print__print_climate <- function(
         0L
     }
     n_rows <- shift_print__col_sum(cov, "output_rows")
+    preview_cols <- if (identical(x@meta$storage, "subset_blocks")) {
+        c(
+            "source_id",
+            "site_id",
+            "complete",
+            "status",
+            "acquisition_method",
+            "gap_kind",
+            "retry_after",
+            "experiment_id",
+            "variable_id",
+            "variant_label",
+            "grid_label",
+            "error"
+        )
+    } else {
+        c(
+            "complete",
+            "status",
+            "experiment_id",
+            "variable_id",
+            "variant_label",
+            "grid_label",
+            "time_start",
+            "time_stop",
+            "output_time_count",
+            "output_rows",
+            "last_error"
+        )
+    }
     shift_print__print_stage_receipt(
         x,
         title = "Extracted Climate",
@@ -567,23 +597,7 @@ shift_print__print_climate <- function(
         ),
         table = cov,
         table_title = "Coverage",
-        columns = c(
-            "complete",
-            "status",
-            "acquisition_method",
-            "gap_kind",
-            "retry_after",
-            "experiment_id",
-            "variable_id",
-            "variant_label",
-            "grid_label",
-            "time_start",
-            "time_stop",
-            "output_time_count",
-            "output_rows",
-            "last_error",
-            "error"
-        ),
+        columns = preview_cols,
         n = n,
         empty = "No extraction coverage is available.",
         more_hint = "use `shift_inspect(..., \"coverage\")` for all extraction plans.",

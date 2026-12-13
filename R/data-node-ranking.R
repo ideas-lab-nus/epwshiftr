@@ -1234,7 +1234,7 @@ data_node_ranking__candidate_cooling_live <- function(
         return(logical(0L))
     }
     n_cand <- nrow(candidates)
-    max_attempts <- as.integer(retries) + 1L
+    max_attempts <- if (is.infinite(retries)) Inf else as.integer(retries) + 1L
     if (is.null(recent)) {
         if (
             is.null(attempts) ||
@@ -1252,7 +1252,7 @@ data_node_ranking__candidate_cooling_live <- function(
             client,
             now
         ))
-    } else {
+    } else if (!data.table::is.data.table(recent)) {
         recent <- data.table::as.data.table(recent)
     }
     if (!nrow(recent)) {

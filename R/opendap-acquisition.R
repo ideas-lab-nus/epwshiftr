@@ -1247,7 +1247,7 @@ opendap__drain <- function(store, state, client) {
         chunk <- readRDS(path)
         received <- list(chunk = chunk, sha256 = receipt$sha256)
         if (opendap__commit(store, state$job, path, state$progress, received)) {
-            changed <- state$coverage_changed <- TRUE
+            changed <- state$coverage_changed <- state$acquired_blocks <- TRUE
             opendap__attempt(
                 store,
                 state$job,
@@ -1582,7 +1582,7 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
         state$history_revision <- -1L
         state$round <- 0L
         state$discovered <- !ctx$discover
-        state$finished <- state$complete <- FALSE
+        state$finished <- state$complete <- state$acquired_blocks <- FALSE
         state$http_fallback_blocked <- FALSE
         complete <- slice_grp(saved_blocks, g_blocks, p_blocks[[i]])
         if (nrow(complete)) {
@@ -1899,6 +1899,54 @@ opendap__select_candidate <- function(
             # compatible Replica exists in the published catalogue.
             return(list(kind = "discover", row = cand[0L]))
         }
+        need_recent <- identical(ctx$acquisition, "auto") ||
+            (any(!untried & ready) && state$round < ctx$retries)
+        if (
+            need_recent &&
+                (is.null(ctx$recent_attempts) ||
+                    !identical(
+                        ctx$recent_attempts_revision,
+                        ctx$history_revision
+                    ) ||
+                    (now - ctx$recent_attempts_at) > 60)
+        ) {
+            cached_recent <- data.table::as.data.table(
+                data_node_ranking__recent_attempts(
+                    attempts,
+                    ctx$client,
+                    now
+                )
+            )
+            if (nrow(cached_recent)) {
+                data.table::setindexv(cached_recent, c("source_key", "url"))
+            }
+            ctx$recent_attempts <- cached_recent
+            ctx$recent_attempts_revision <- ctx$history_revision
+            ctx$recent_attempts_at <- now
+        }
+        # If an already-tried replica recovered out of cooldown (e.g., while
+        # slow replica discovery ran) and still has retry budget, advance the
+        # round to retry it instead of dropping into cooling or HTTP fallback.
+        tried_ready_idx <- collapse::whichv(!untried & ready, TRUE)
+        if (length(tried_ready_idx) && state$round < ctx$retries) {
+            live_tried <- data_node_ranking__candidate_cooling_live(
+                candidates = collapse::ss(
+                    state$ranked,
+                    tried_ready_idx,
+                    check = FALSE
+                ),
+                attempts = attempts,
+                client = ctx$client,
+                retries = ctx$retries,
+                now = now,
+                recent = ctx$recent_attempts
+            )
+            if (any(live_tried)) {
+                state$round <- state$round + 1L
+                state$tried <- new.env(hash = TRUE, parent = emptyenv())
+                return(NULL)
+            }
+        }
         # Preserve transiently cooling OPeNDAP sources for a later OPeNDAP retry
         # under acquisition = "auto" instead of falling back to full-file HTTP;
         # evaluate all currently cooling replicas (including endpoints already tried
@@ -1908,24 +1956,6 @@ opendap__select_candidate <- function(
             cooling_idx <- collapse::whichv(untried, TRUE)
         }
         if (identical(ctx$acquisition, "auto")) {
-            if (
-                is.null(ctx$recent_attempts) ||
-                    !identical(
-                        ctx$recent_attempts_revision,
-                        ctx$history_revision
-                    ) ||
-                    (now - ctx$recent_attempts_at) > 60
-            ) {
-                ctx$recent_attempts <- data.table::as.data.table(
-                    data_node_ranking__recent_attempts(
-                        attempts,
-                        ctx$client,
-                        now
-                    )
-                )
-                ctx$recent_attempts_revision <- ctx$history_revision
-                ctx$recent_attempts_at <- now
-            }
             cooling_cands <- collapse::ss(
                 state$ranked,
                 cooling_idx,
@@ -3064,7 +3094,8 @@ opendap__fetch_locked <- function(
                 session
             )
         }
-        # Record "opendap" acquisition method on sources completed via OPeNDAP.
+        # Record "opendap" acquisition method on sources completed via OPeNDAP,
+        # overwriting stale methods when blocks were newly acquired or forced.
         if (!identical(acquisition, "http") && length(states)) {
             dap_done <- vapply(
                 states,
@@ -3072,14 +3103,23 @@ opendap__fetch_locked <- function(
                 logical(1L)
             )
             if (any(dap_done)) {
+                done_states <- states[dap_done]
                 done_keys <- vapply(
-                    states[dap_done],
+                    done_states,
                     function(s) s$key,
                     character(1L)
                 )
+                done_acquired <- vapply(
+                    done_states,
+                    function(s) !isTRUE(resume) || isTRUE(s$acquired_blocks),
+                    logical(1L)
+                )
                 done_meta <- subset_store__read_sources(conn, done_keys)
                 if (nrow(done_meta)) {
-                    need_tag <- is.na(done_meta$acquisition_method) |
+                    pos <- collapse::fmatch(done_meta$source_key, done_keys)
+                    force_tag <- !is.na(pos) & done_acquired[pos]
+                    need_tag <- force_tag |
+                        is.na(done_meta$acquisition_method) |
                         !nzchar(done_meta$acquisition_method)
                     if (any(need_tag)) {
                         data.table::set(

@@ -379,20 +379,31 @@ subset_read__retry_times <- function(conn, keys, now = as.double(Sys.time())) {
             policy$replica_cooldown,
             now
         )
+        live <- data_node_ranking__candidate_cooling_live(
+            selected,
+            history,
+            policy$client,
+            retries = Inf,
+            now = now
+        )
         deadlines <- data.table::data.table(
             source_key = selected$source_key,
-            deadline = times
+            deadline = times,
+            live = live
         )
         eligibility <- deadlines[,
             list(
-                retry_after = if (all(.SD[["deadline"]] > now)) {
-                    min(.SD[["deadline"]])
+                retry_after = if (
+                    any(.SD[["live"]]) &&
+                        all(.SD[["deadline"]][.SD[["live"]]] > now)
+                ) {
+                    min(.SD[["deadline"]][.SD[["live"]]])
                 } else {
                     NA_real_
                 }
             ),
             by = "source_key",
-            .SDcols = "deadline"
+            .SDcols = c("deadline", "live")
         ]
         out[eligibility$source_key] <- eligibility$retry_after
     }
@@ -504,8 +515,15 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
         err <- out$error[[pos1]]
         jstatus <- out$job_status[[pos1]]
         reason <- opendap__gap_reason(err)
+        http_failed <- !is.na(err) &&
+            grepl(
+                "HTTP fallback|No HTTPServer download URL",
+                err,
+                ignore.case = TRUE
+            )
         if (
             !is.na(sk) &&
+                !http_failed &&
                 reason$retryable &&
                 is.finite(retry_times[[sk]])
         ) {
