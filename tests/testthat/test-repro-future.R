@@ -1419,4 +1419,55 @@ test_that("multi_year QDM preserves export_path across ShiftRun/ShiftBatch/reloa
     expect_error(shift_check(reloaded_run, strict = TRUE), "missing|export|EPW")
 })
 
+test_that("shift_lock() and shift_verify() accept >2 GiB CMIP6 file sizes above 32-bit INT_MAX", {
+    skip_on_cran()
+    local_test_cache()
+
+    tmp <- withr::local_tempdir()
+    fix <- repro_test__future_fixture(
+        tmp,
+        site_id = "sgp_large_size",
+        label = "Singapore"
+    )
+    large_size <- 2580000000
+    fix$docs$size[[1L]] <- large_size
+    shift_test__mock_collect_filtered(fix$docs, new.env(parent = emptyenv()))
+
+    store_path <- file.path(tmp, "store-large-size")
+    export_dir <- file.path(tmp, "export-large-size")
+    plan <- repro_test__future_plan(
+        fix,
+        store = store_path,
+        export_dir = export_dir,
+        control = shift_control(strict = FALSE)
+    )
+    run <- suppressWarnings(shift_run(plan, ui = shift_ui("none")))
+
+    lock_file <- file.path(export_dir, "lock.json")
+    spec_file <- file.path(export_dir, "spec.json")
+    lock <- shift_lock(
+        run,
+        path = lock_file,
+        spec_path = spec_file,
+        overwrite = TRUE
+    )
+    sizes <- vapply(
+        lock$inputs$cmip6_files,
+        function(x) as.numeric(x$size),
+        numeric(1L)
+    )
+    expect_true(any(sizes == large_size))
+
+    reloaded <- shift_lock(lock_file)
+    reloaded_sizes <- vapply(
+        reloaded$inputs$cmip6_files,
+        function(x) as.numeric(x$size),
+        numeric(1L)
+    )
+    expect_identical(reloaded_sizes, sizes)
+
+    ver <- shift_verify(lock_file, strict = TRUE)
+    expect_identical(nrow(ver), 1L)
+})
+
 # vim: fdm=marker :
