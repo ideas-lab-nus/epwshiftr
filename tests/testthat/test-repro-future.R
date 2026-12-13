@@ -1303,7 +1303,7 @@ test_that("multi_year QDM preserves export_path across ShiftRun/ShiftBatch/reloa
         units = "K",
         product = "single_levels",
         access = "cds",
-        extraction_method = "bilinear",
+        extraction_method = "nearest",
         asset_sha256 = repro_test__sha("5"),
         overwrite = TRUE
     )
@@ -1337,6 +1337,7 @@ test_that("multi_year QDM preserves export_path across ShiftRun/ShiftBatch/reloa
             ui = shift_ui("none")
         ))
     )
+    expect_identical(shift_status(batch, refresh = FALSE), "completed")
 
     child_run <- batch@meta$children[[1L]]
     child_store <- child_run@store_path
