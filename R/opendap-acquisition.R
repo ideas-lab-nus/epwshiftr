@@ -131,8 +131,55 @@ opendap__empty_access_plan <- function(selection, directory_complete) {
     attr(out, "selection") <- selection
     attr(out, "directory_complete") <- directory_complete
     attr(out, "source_metadata") <- opendap__empty_source_metadata()
+    attr(out, "content_evidence") <- data.table::data.table(
+        source_key = character(),
+        version = character(),
+        checksum_type = character(),
+        checksum = character(),
+        size = character()
+    )
     attr(out, "http_replicas") <- stats::setNames(list(), character())
     out[]
+}
+
+# Combine candidate rows with pre-deduplication content evidence attached by
+# opendap__access_plan() so colliding NA-URL replicas never hide size/checksum
+# evidence or conflicts from opendap__record_content().
+opendap__content_rows <- function(plan, rows = plan, source_key = NULL) {
+    cols <- c("source_key", "version", "checksum_type", "checksum", "size")
+    parts <- list()
+    if (is.data.frame(rows) && nrow(rows) && all(cols %in% names(rows))) {
+        parts[[length(parts) + 1L]] <- data.table::as.data.table(
+            collapse::ss(rows, j = cols, check = FALSE)
+        )
+    }
+    evidence <- attr(plan, "content_evidence", exact = TRUE)
+    if (
+        is.data.frame(evidence) &&
+            nrow(evidence) &&
+            all(cols %in% names(evidence))
+    ) {
+        if (!is.null(source_key)) {
+            ev_idx <- collapse::whichv(evidence$source_key, source_key)
+            evidence <- if (length(ev_idx)) {
+                collapse::ss(evidence, ev_idx, check = FALSE)
+            } else {
+                evidence[0L]
+            }
+        }
+        if (nrow(evidence)) {
+            parts[[length(parts) + 1L]] <- data.table::as.data.table(
+                collapse::ss(evidence, j = cols, check = FALSE)
+            )
+        }
+    }
+    if (!length(parts)) {
+        return(rows)
+    }
+    data.table::as.data.table(collapse::funique(
+        data.table::rbindlist(parts, use.names = TRUE),
+        sort = FALSE
+    ))
 }
 
 # Keep endpoint inventory separate from immutable climate content identity.
@@ -158,12 +205,16 @@ opendap__access_plan <- function(files, expand = TRUE) {
         matches <- service$url[service$service == "OPENDAP"]
         if (!length(matches)) NA_character_ else sub("[.]html$", "", matches)
     })
+    http_url_lists <- lapply(seq_len(nrow(docs)), function(i) {
+        service <- services[[i]]
+        matches <- as.character(service$url[service$service == "HTTPServer"])
+        matches <- matches[!is.na(matches) & nzchar(matches)]
+        unique(matches)
+    })
     http_urls <- vapply(
-        seq_len(nrow(docs)),
-        function(i) {
-            service <- services[[i]]
-            matches <- service$url[service$service == "HTTPServer"]
-            if (!length(matches)) NA_character_ else as.character(matches[[1L]])
+        http_url_lists,
+        function(matches) {
+            if (!length(matches)) NA_character_ else matches[[1L]]
         },
         character(1L)
     )
@@ -348,6 +399,25 @@ opendap__access_plan <- function(files, expand = TRUE) {
             candidate_id = u_cids[g_cand$group.id]
         )
     )
+    # Capture un-deduplicated content evidence before candidate_id deduplication
+    # so multiple HTTP-only replicas colliding on url = NA never drop size or
+    # checksum metadata from downstream opendap__record_content() validation.
+    content_evidence <- data.table::as.data.table(data.table::copy(
+        collapse::funique(
+            collapse::ss(
+                out,
+                j = c(
+                    "source_key",
+                    "version",
+                    "checksum_type",
+                    "checksum",
+                    "size"
+                ),
+                check = FALSE
+            ),
+            sort = FALSE
+        )
+    ))
     out <- unique(out, by = "candidate_id")
     data.table::setcolorder(
         out,
@@ -358,15 +428,18 @@ opendap__access_plan <- function(files, expand = TRUE) {
             "record_index"
         )
     )
-    # Preserve all unique HTTPServer replica URLs per source_key so HTTP
-    # fallback can fail over across mirrors when replica 1 fails.
-    http_by_key <- split(http_urls, keys)
-    http_by_key <- lapply(http_by_key, function(u) {
-        unique(u[!is.na(u) & nzchar(u)])
+    # Preserve all unique HTTPServer replica URLs per source_key (including
+    # multiple HTTPServer services on one File record) so HTTP fallback can
+    # fail over across every advertised mirror.
+    http_by_key <- split(http_url_lists, keys)
+    http_by_key <- lapply(http_by_key, function(entries) {
+        u <- unlist(entries, use.names = FALSE)
+        if (!length(u)) character() else unique(u[!is.na(u) & nzchar(u)])
     })
     attr(out, "selection") <- files$selection()
     attr(out, "directory_complete") <- directory$directory_complete
     attr(out, "source_metadata") <- source_meta
+    attr(out, "content_evidence") <- content_evidence
     attr(out, "http_replicas") <- http_by_key
     out[]
 }
@@ -791,6 +864,16 @@ opendap__commit <- function(store, job, path, progress, received = NULL) {
 # One source reader keeps its connection while writing bounded transfer files.
 # These are transport artifacts; only the parent commits durable public results.
 opendap__read_source <- function(job) {
+    # The "missing required" wording classifies this guard as "source_metadata"
+    # in opendap__failure_kind() instead of aborting the pool as "internal".
+    if (
+        !is.character(job$url) ||
+            length(job$url) != 1L ||
+            is.na(job$url) ||
+            !nzchar(job$url)
+    ) {
+        stop("OPeNDAP candidate is missing required URL.", call. = FALSE)
+    }
     began <- proc.time()[["elapsed"]]
     # netCDF-C otherwise prefetches small variables during nc_open(), before
     # any requested hyperslab. Only append DAP2 client flags to HTTP(S) URLs so
@@ -1247,6 +1330,31 @@ opendap__resolve_directory <- function(files, dest, discover) {
     list(files = files, needed = needed, path = path)
 }
 
+# Filter candidate rows to usable OPeNDAP HTTP(S) URLs or existing local paths,
+# excluding placeholder NA/empty/unresolvable rows kept for demand inventory.
+opendap__valid_candidates <- function(candidates) {
+    if (is.null(candidates) || !nrow(candidates)) {
+        return(candidates)
+    }
+    if (!"url" %in% names(candidates)) {
+        return(candidates[0L])
+    }
+    cand_urls <- candidates$url
+    non_na <- !is.na(cand_urls) & nzchar(cand_urls)
+    is_valid_url <- rep(FALSE, length(cand_urls))
+    if (any(non_na)) {
+        u <- cand_urls[non_na]
+        is_valid_url[non_na] <- grepl("^https?://", u, ignore.case = TRUE) |
+            file.exists(u)
+    }
+    valid_url_idx <- collapse::whichv(is_valid_url, TRUE)
+    if (length(valid_url_idx)) {
+        collapse::ss(candidates, valid_url_idx, check = FALSE)
+    } else {
+        candidates[0L]
+    }
+}
+
 opendap__init_states <- function(ctx, keys, links, prior_candidates) {
     # This startup snapshot precedes source work and is immutable during state
     # initialization. Read the selected sources once, then use GRP+gsplit slices;
@@ -1268,20 +1376,8 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
         keys
     )
 
-    cand_urls <- ctx$candidates$url
-    non_na <- !is.na(cand_urls) & nzchar(cand_urls)
-    is_valid_url <- rep(FALSE, length(cand_urls))
-    if (any(non_na)) {
-        u <- cand_urls[non_na]
-        is_valid_url[non_na] <- grepl("^https?://", u, ignore.case = TRUE) |
-            file.exists(u)
-    }
-    valid_url_idx <- collapse::whichv(is_valid_url, TRUE)
-    valid_cands <- if (length(valid_url_idx)) {
-        collapse::ss(ctx$candidates, valid_url_idx, check = FALSE)
-    } else {
-        ctx$candidates[0L]
-    }
+    valid_cands <- opendap__valid_candidates(ctx$candidates)
+    valid_prior <- opendap__valid_candidates(prior_candidates)
 
     group_by_sk <- function(tbl) {
         if (is.null(tbl) || !nrow(tbl)) {
@@ -1310,7 +1406,7 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
 
     g_links <- group_by_sk(links)
     g_cands <- group_by_sk(valid_cands)
-    g_prior <- group_by_sk(prior_candidates)
+    g_prior <- group_by_sk(valid_prior)
     g_blocks <- group_by_sk(saved_blocks)
     g_demands <- group_by_sk(saved_demands)
     g_member <- group_by_sk(saved_membership)
@@ -1363,7 +1459,7 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
         state$candidates <- slice_grp(valid_cands, g_cands, p_cands[[i]])
         # Reuse previously discovered endpoint inventory only under the exact
         # pinned source identity; directory rows never create a new demand.
-        known <- slice_grp(prior_candidates, g_prior, p_prior[[i]])
+        known <- slice_grp(valid_prior, g_prior, p_prior[[i]])
         if (nrow(known) && nrow(state$candidates)) {
             inherited <- dataset__set_cols(
                 data.table::as.data.table(data.table::copy(
@@ -1384,6 +1480,7 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
         } else {
             NULL
         }
+        state$http_replicas <- character()
         state$ticket <- state$job <- state$result <- state$error <- NULL
         state$tried <- new.env(hash = TRUE, parent = emptyenv())
         state$ranked <- NULL
@@ -1436,18 +1533,63 @@ opendap__collect_ticket <- function(ctx, state) {
     })
     if (identical(state$job$kind, "discover")) {
         state$discovered <- TRUE
-        if (is.null(state$error) && nrow(state$result)) {
-            additions <- state$result[state$result$source_key == state$key]
-            opendap__record_content(ctx$conn, additions)
-            opendap__register_candidates(ctx$conn, additions)
-            state$candidates <- unique(
-                data.table::rbindlist(
-                    list(state$candidates, additions),
-                    fill = TRUE
-                ),
-                by = "candidate_id"
-            )
-            state$ranked <- NULL
+        if (is.null(state$error) && !is.null(state$result)) {
+            if (!is.data.frame(state$result)) {
+                stop(
+                    "Replica discovery returned an unexpected result.",
+                    call. = FALSE
+                )
+            }
+            if (nrow(state$result)) {
+                add_idx <- collapse::whichv(state$result$source_key, state$key)
+                if (length(add_idx)) {
+                    additions <- data.table::as.data.table(collapse::ss(
+                        state$result,
+                        add_idx,
+                        check = FALSE
+                    ))
+                    # Validate content identity (including all pre-dedup docs
+                    # that may have collided on url = NA) before persisting
+                    # candidates or admitting discovered mirrors into state.
+                    opendap__record_content(
+                        ctx$conn,
+                        opendap__content_rows(
+                            state$result,
+                            rows = additions,
+                            source_key = state$key
+                        )
+                    )
+                    opendap__register_candidates(ctx$conn, additions)
+                    discovered_http <- attr(
+                        state$result,
+                        "http_replicas",
+                        exact = TRUE
+                    )
+                    if (!is.null(discovered_http)) {
+                        new_http <- as.character(discovered_http[[state$key]])
+                        new_http <- new_http[
+                            !is.na(new_http) & nzchar(new_http)
+                        ]
+                        if (length(new_http)) {
+                            state$http_replicas <- unique(c(
+                                state$http_replicas,
+                                new_http
+                            ))
+                        }
+                    }
+                    valid_additions <- opendap__valid_candidates(additions)
+                    if (nrow(valid_additions)) {
+                        state$candidates <- unique(
+                            data.table::rbindlist(
+                                list(state$candidates, valid_additions),
+                                fill = TRUE
+                            ),
+                            by = "candidate_id"
+                        )
+                        state$ranked <- NULL
+                    }
+                }
+            }
         }
         return(FALSE)
     }
@@ -1538,14 +1680,32 @@ opendap__collect_ticket <- function(ctx, state) {
 }
 
 opendap__select_candidate <- function(ctx, state, states) {
-    available <- state$candidates[
-        !opendap__env_has(state$candidates$candidate_id, state$tried)
+    # Guard against any NA/empty URL reaching read scheduling without doing
+    # filesystem syscalls on every 20ms scheduler tick.
+    valid_candidates <- if (nrow(state$candidates)) {
+        urls <- state$candidates$url
+        keep <- !is.na(urls) & nzchar(urls)
+        if (all(keep)) {
+            state$candidates
+        } else {
+            idx <- collapse::whichv(keep, TRUE)
+            if (length(idx)) {
+                collapse::ss(state$candidates, idx, check = FALSE)
+            } else {
+                state$candidates[0L]
+            }
+        }
+    } else {
+        state$candidates
+    }
+    available <- valid_candidates[
+        !opendap__env_has(valid_candidates$candidate_id, state$tried)
     ]
     if (!nrow(available)) {
         if (!state$discovered) {
             return(list(kind = "discover", row = state$candidates[0L]))
         }
-        if (state$round < ctx$retries && nrow(state$candidates)) {
+        if (state$round < ctx$retries && nrow(valid_candidates)) {
             state$round <- state$round + 1L
             state$tried <- new.env(hash = TRUE, parent = emptyenv())
             return(NULL)
@@ -1605,7 +1765,7 @@ opendap__select_candidate <- function(ctx, state, states) {
         is.null(state$ranked) || state$history_revision != ctx$history_revision
     ) {
         state$ranked <- data_node_ranking__rank_opendap_candidates(
-            state$candidates,
+            valid_candidates,
             attempts,
             ctx$client
         )
@@ -1987,15 +2147,23 @@ opendap__http_acquire_state <- function(
         "subset_content",
         state$key
     )
-    chk <- if (nrow(content_rows)) {
-        content_rows$checksum[[1L]]
-    } else {
-        NA_character_
-    }
-    chk_type <- if (nrow(content_rows)) {
-        content_rows$checksum_type[[1L]]
-    } else {
-        NA_character_
+    chk <- NA_character_
+    chk_type <- NA_character_
+    if (nrow(content_rows)) {
+        # Select the first supported digest/algorithm pair from the same row so
+        # a later discovered checksum is not masked by an earlier NA row.
+        row_chk <- as.character(content_rows$checksum)
+        row_type <- as.character(content_rows$checksum_type)
+        row_algo <- gsub("-", "", tolower(row_type), fixed = TRUE)
+        has_chk <- !is.na(row_chk) &
+            nzchar(row_chk) &
+            !is.na(row_algo) &
+            row_algo %in% c("sha256", "md5")
+        chk_idx <- collapse::whichv(has_chk, TRUE)
+        if (length(chk_idx)) {
+            chk <- row_chk[[chk_idx[[1L]]]]
+            chk_type <- row_type[[chk_idx[[1L]]]]
+        }
     }
     dl_dir <- if (isTRUE(keep_downloads)) {
         file.path(ctx$dest, "downloads", "subsets")
@@ -2014,7 +2182,7 @@ opendap__http_acquire_state <- function(
                     checksum_type = chk_type,
                     timeout = ctx$timeout
                 ),
-                error = identity
+                error = base::identity
             )
             if (inherits(downloaded, "error")) {
                 last_error <<- downloaded
@@ -2042,7 +2210,7 @@ opendap__http_acquire_state <- function(
             dir.create(inbox, recursive = TRUE, showWarnings = FALSE)
             on.exit(unlink(inbox, recursive = TRUE, force = TRUE), add = TRUE)
 
-            identity <- opendap__saved_identity(ctx$conn, state$key)
+            saved_identity <- opendap__saved_identity(ctx$conn, state$key)
             var_id <- if (
                 !is.na(source_row$variable_id[[1L]]) &&
                     nzchar(source_row$variable_id[[1L]])
@@ -2076,8 +2244,8 @@ opendap__http_acquire_state <- function(
                     opendap__valid_blocks(ctx$store, state$key)
                 ),
                 max_values = ctx$max_values,
-                expected_bounds = identity$bounds,
-                contract = identity$contract,
+                expected_bounds = saved_identity$bounds,
+                contract = saved_identity$contract,
                 inbox = inbox,
                 subset_progress = file.path(inbox, "progress.json"),
                 began = as.double(Sys.time()),
@@ -2085,7 +2253,7 @@ opendap__http_acquire_state <- function(
             )
             state$job <- job
             state$coverage_changed <- FALSE
-            res <- tryCatch(opendap__read_source(job), error = identity)
+            res <- tryCatch(opendap__read_source(job), error = base::identity)
             opendap__drain(ctx$store, state, ctx$client)
             if (inherits(res, "error")) {
                 last_error <<- res
@@ -2448,7 +2616,10 @@ opendap__fetch_locked <- function(
             )
         }
         links <- opendap__requests(requests, candidates)
-        opendap__record_content(conn, candidates)
+        opendap__record_content(
+            conn,
+            opendap__content_rows(base_candidates, rows = candidates)
+        )
         source_meta <- if (!is.null(files)) {
             attr(base_candidates, "source_metadata", exact = TRUE)
         } else {
@@ -2683,9 +2854,10 @@ opendap__fetch_locked <- function(
                             ctx = ctx,
                             state = st,
                             source_row = src_rows[1L],
-                            http_urls = if (!is.null(http_map)) {
-                                http_map[[st$key]]
-                            },
+                            http_urls = c(
+                                if (!is.null(http_map)) http_map[[st$key]],
+                                st$http_replicas
+                            ),
                             keep_downloads = keep_downloads
                         )
                     } else if (identical(acquisition, "http")) {

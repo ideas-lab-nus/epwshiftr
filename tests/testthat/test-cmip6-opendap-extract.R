@@ -1797,4 +1797,101 @@ test_that("shift_extract(shift_cmip6()) handles empty File catalogs without cras
     expect_true("subset_incomplete_acquisition" %in% diag_codes)
 })
 
+test_that("shift_extract(acquisition = 'auto') falls back across discovered HTTP mirrors and enforces discovered checksums", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+
+    good_nc <- file.path(
+        tmp,
+        "tas_Amon_EC-Earth3_ssp585_r1i1p1f1_gr_206001-206012.nc"
+    )
+    bad_nc <- file.path(tmp, "corrupt.nc")
+    cmip6_opendap_test__write_nc(
+        good_nc,
+        2060L,
+        "tas",
+        "ssp585",
+        frequency = "mon"
+    )
+    writeBin(raw(16L), bad_nc)
+
+    # Initial catalog has a remote non-OPENDAP/non-HTTPServer service (enabling
+    # discover = TRUE) and no checksum; discover returns NA OPeNDAP + two
+    # HTTPServer URLs on one record (corrupt, then valid).
+    doc_init <- cmip6_opendap_test__file_doc(
+        good_nc,
+        frequency = "mon",
+        include_opendap = FALSE,
+        include_download = FALSE
+    )
+    doc_init$url <- I(list(
+        "https://eagle.alcf.anl.gov/tas.nc|application/netcdf|GridFTP"
+    ))
+    doc_init$checksum <- NA_character_
+    doc_init$checksum_type <- NA_character_
+    doc_init$size <- NA_real_
+    cmip6_opendap_test__mock_catalog(doc_init)
+
+    doc_disc <- data.table::copy(doc_init)
+    doc_disc$url <- I(list(c(
+        sprintf("%s|application/netcdf|HTTPServer", bad_nc),
+        sprintf("%s|application/netcdf|HTTPServer", good_nc)
+    )))
+    plan_ok <- query_result_test_object("File", doc_disc)$access_plan(
+        expand = FALSE
+    )
+    fn_ok <- function(job) plan_ok
+    environment(fn_ok) <- list2env(list(plan_ok = plan_ok), parent = baseenv())
+    local_mocked_bindings(opendap__discover = fn_ok)
+
+    cmip <- shift_cmip6(
+        model = "EC-Earth3",
+        scenarios = "ssp585",
+        member = "r1i1p1f1",
+        grid = "gr",
+        frequency = "mon",
+        index_nodes = "https://example.org"
+    )
+    site <- shift_site("Guangzhou", lon = 113.2644, lat = 23.1291)
+    gcm <- shift_extract(
+        cmip,
+        sites = site,
+        years = 2060L,
+        variables = "tas",
+        acquisition = "auto",
+        store = file.path(tmp, "store-ok"),
+        ui = shift_ui(progress = "none")
+    )
+    expect_identical(shift_status(gcm), "extracted")
+    expect_true(isTRUE(gcm@meta$complete))
+    expect_identical(nrow(shift_data(gcm, n = Inf, spatial = "raw")), 48L)
+
+    # Mismatched checksum supplied during discovery must reject HTTP fallback.
+    doc_bad_chk <- data.table::copy(doc_disc)
+    doc_bad_chk$checksum_type <- "SHA256"
+    doc_bad_chk$checksum <- strrep("0", 64L)
+    plan_bad <- query_result_test_object("File", doc_bad_chk)$access_plan(
+        expand = FALSE
+    )
+    fn_bad <- function(job) plan_bad
+    environment(fn_bad) <- list2env(
+        list(plan_bad = plan_bad),
+        parent = baseenv()
+    )
+    local_mocked_bindings(opendap__discover = fn_bad)
+
+    gcm_bad <- shift_extract(
+        cmip,
+        sites = site,
+        years = 2060L,
+        variables = "tas",
+        acquisition = "auto",
+        store = file.path(tmp, "store-bad"),
+        ui = shift_ui(progress = "none")
+    )
+    expect_false(isTRUE(gcm_bad@meta$complete))
+    expect_true("subset_incomplete_acquisition" %in% gcm_bad@diagnostics$code)
+})
+
 # vim: fdm=marker :

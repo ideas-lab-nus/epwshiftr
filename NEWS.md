@@ -71,7 +71,7 @@
   with no silent cross-frequency resampling, and direct spatial resampling
   (`"nearest"`, `"bilinear"`, `"idw"`, `"mean"`) into `shift_morph()` and
   `shift_epw_future()` with zero duplicate remote calls (#107, #126, #334,
-  #340, #352).
+  #340, #352, #354).
 
 * Added detached background execution, live terminal dashboards, and durable
   cross-session inspection and recovery via `shift_run()`, `shift_get()`,
