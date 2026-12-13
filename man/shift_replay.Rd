@@ -44,8 +44,11 @@ against \code{spec.schema.json} and checked against \code{lock$spec_sha256}).}
 optional base directory in \code{"verify"}, or optional default destination for
 \code{lock.json} in \code{extract_cmip6}/\code{extract_era5}.}
 
-\item{store}{Optional \code{epwshiftr} store directory for replay execution. Must
-not be nested inside \code{dir} (or vice versa). When \code{NULL} and \code{dir} is set,
+\item{store}{Optional \code{epwshiftr} store directory for replay execution, or
+the fallback artifact root forwarded to \code{\link[=shift_verify]{shift_verify()}} in
+\code{mode = "verify"} (for example, \code{extract_era5} / \code{extract_cmip6} locks
+saved outside their store root). In \code{"strict"}/\code{"upgrade"}, must not be
+nested inside \code{dir} (or vice versa); when \code{NULL} and \code{dir} is set,
 defaults to the sibling path \verb{<dir>-store}.}
 
 \item{baselines}{Optional local baseline EPW rebinding for \code{future_epw}:
@@ -70,7 +73,9 @@ numeric comparison when SHA-256 differs.}
 
 \item{reference_dir}{Optional base directory holding original reference
 artifacts referenced by \verb{lock$outputs[*]$path_hint}. Defaults to
-\code{dirname(lock)} when \code{lock} is a file path, or \code{NULL} otherwise.}
+\code{dirname(lock)} when \code{lock} is a file path, or \code{NULL} otherwise. For
+\code{extract_era5} and \code{extract_cmip6} locks saved outside their store root,
+pass the original store root here when comparing non-identical outputs.}
 
 \item{tolerances}{Optional numeric comparison tolerances overriding
 per-field defaults (a single non-negative numeric scalar or a named

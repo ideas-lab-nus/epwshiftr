@@ -40,8 +40,11 @@ NULL
 #'   `aggregate_epw` (required in `"strict"`/`"upgrade"` for those pipelines),
 #'   optional base directory in `"verify"`, or optional default destination for
 #'   `lock.json` in `extract_cmip6`/`extract_era5`.
-#' @param store Optional `epwshiftr` store directory for replay execution. Must
-#'   not be nested inside `dir` (or vice versa). When `NULL` and `dir` is set,
+#' @param store Optional `epwshiftr` store directory for replay execution, or
+#'   the fallback artifact root forwarded to [shift_verify()] in
+#'   `mode = "verify"` (for example, `extract_era5` / `extract_cmip6` locks
+#'   saved outside their store root). In `"strict"`/`"upgrade"`, must not be
+#'   nested inside `dir` (or vice versa); when `NULL` and `dir` is set,
 #'   defaults to the sibling path `<dir>-store`.
 #' @param baselines Optional local baseline EPW rebinding for `future_epw`:
 #'   a directory path (scanned recursively for `*.epw`), a named character
@@ -60,7 +63,9 @@ NULL
 #'   numeric comparison when SHA-256 differs.
 #' @param reference_dir Optional base directory holding original reference
 #'   artifacts referenced by `lock$outputs[*]$path_hint`. Defaults to
-#'   `dirname(lock)` when `lock` is a file path, or `NULL` otherwise.
+#'   `dirname(lock)` when `lock` is a file path, or `NULL` otherwise. For
+#'   `extract_era5` and `extract_cmip6` locks saved outside their store root,
+#'   pass the original store root here when comparing non-identical outputs.
 #' @param tolerances Optional numeric comparison tolerances overriding
 #'   per-field defaults (a single non-negative numeric scalar or a named
 #'   numeric vector of per-field tolerances).
@@ -210,7 +215,8 @@ shift_replay <- function(
             dir = dir,
             files = files,
             readback = readback,
-            strict = verify_strict
+            strict = verify_strict,
+            store = store
         ))
     }
 

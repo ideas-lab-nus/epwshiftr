@@ -144,6 +144,203 @@ shift_outputs_enrich__backfill_years <- function(
 }
 # }}}
 
+# Resolve whether a persisted workflow spec requested nested per-case export
+# directories (`TRUE`), flat export (`FALSE`), or left it unspecified (`NA`).
+# shift_outputs_enrich__spec_export_separate {{{
+shift_outputs_enrich__spec_export_separate <- function(spec) {
+    if (!is.list(spec)) {
+        return(NA)
+    }
+    if (
+        is.list(spec$stages) &&
+            is.list(spec$stages$epw) &&
+            is.logical(spec$stages$epw$separate) &&
+            length(spec$stages$epw$separate) == 1L &&
+            !is.na(spec$stages$epw$separate)
+    ) {
+        return(isTRUE(spec$stages$epw$separate))
+    }
+    if (is.list(spec$control) && !is.null(spec$control$output_layout)) {
+        return(identical(
+            state__nonempty_chr1(spec$control$output_layout, default = ""),
+            "nested"
+        ))
+    }
+    NA
+}
+# }}}
+
+# Expand per-member `exports_json` entries alongside scalar compatibility
+# columns on `shift_run_case` into a unified `output_id -> export_path` table.
+# shift_outputs_enrich__case_export_map {{{
+shift_outputs_enrich__case_export_map <- function(cases_dt) {
+    empty <- data.table::data.table(
+        output_id = character(),
+        export_path = character()
+    )
+    if (is.null(cases_dt) || !is.data.frame(cases_dt) || !nrow(cases_dt)) {
+        return(empty)
+    }
+    cases_dt <- data.table::as.data.table(cases_dt)
+    parts <- list()
+    if ("exports_json" %in% names(cases_dt)) {
+        raw_json <- as.character(cases_dt[["exports_json"]])
+        has_json <- which(!is.na(raw_json) & nzchar(raw_json))
+        if (length(has_json)) {
+            decoded <- lapply(
+                raw_json[has_json],
+                shift_run_store__decode_case_exports
+            )
+            parts <- c(parts, decoded)
+        }
+    }
+    if (all(c("output_id", "export_path") %in% names(cases_dt))) {
+        ids <- as.character(cases_dt[["output_id"]])
+        paths <- as.character(cases_dt[["export_path"]])
+        keep <- !is.na(ids) & nzchar(ids) & !is.na(paths) & nzchar(paths)
+        if (any(keep)) {
+            parts[[length(parts) + 1L]] <- data.table::data.table(
+                output_id = ids[keep],
+                export_path = paths[keep]
+            )
+        }
+    }
+    if (!length(parts)) {
+        return(empty)
+    }
+    mapped <- data.table::rbindlist(parts, use.names = TRUE)
+    if (!nrow(mapped)) {
+        return(empty)
+    }
+    ids <- as.character(mapped[["output_id"]])
+    mapped <- mapped[!is.na(ids) & nzchar(ids)]
+    if (!nrow(mapped)) {
+        return(empty)
+    }
+    unique(mapped, by = "output_id")
+}
+# }}}
+
+# Recover missing multi-year `export_path` entries for legacy `shift_run_case`
+# rows written before `exports_json` existed, using the persisted run
+# `output_dir` and layout when the case itself was exported.
+# shift_outputs_enrich__recover_legacy_export_paths {{{
+shift_outputs_enrich__recover_legacy_export_paths <- function(
+    outputs,
+    cases_dt,
+    export_dir = NULL,
+    export_separate = NULL
+) {
+    n <- nrow(outputs)
+    if (
+        !n ||
+            is.null(cases_dt) ||
+            !is.data.frame(cases_dt) ||
+            !nrow(cases_dt) ||
+            !"path" %in% names(outputs)
+    ) {
+        return(outputs)
+    }
+    key_cols <- c("source_id", "experiment_id", "variant_label", "period")
+    if (
+        !all(key_cols %in% names(outputs)) ||
+            !all(key_cols %in% names(cases_dt)) ||
+            !"export_path" %in% names(cases_dt)
+    ) {
+        return(outputs)
+    }
+    cur_exp <- if ("export_path" %in% names(outputs)) {
+        as.character(outputs[["export_path"]])
+    } else {
+        rep.int(NA_character_, n)
+    }
+    is_missing <- is.na(cur_exp) | !nzchar(cur_exp)
+    miss_idx <- collapse::whichv(is_missing, TRUE)
+    if (!length(miss_idx)) {
+        return(outputs)
+    }
+
+    cases_dt <- data.table::as.data.table(cases_dt)
+    case_exp <- as.character(cases_dt[["export_path"]])
+    case_has_exp <- !is.na(case_exp) & nzchar(case_exp)
+    case_has_json <- if ("exports_json" %in% names(cases_dt)) {
+        ej <- as.character(cases_dt[["exports_json"]])
+        !is.na(ej) & nzchar(ej)
+    } else {
+        rep.int(FALSE, nrow(cases_dt))
+    }
+    case_done <- if ("status" %in% names(cases_dt)) {
+        as.character(cases_dt[["status"]]) %in% "completed"
+    } else {
+        rep.int(TRUE, nrow(cases_dt))
+    }
+    legacy_cases <- cases_dt[case_done & case_has_exp & !case_has_json]
+    if (!nrow(legacy_cases)) {
+        return(outputs)
+    }
+
+    make_key <- function(dt) {
+        paste(
+            as.character(dt[["source_id"]]),
+            as.character(dt[["experiment_id"]]),
+            as.character(dt[["variant_label"]]),
+            as.character(dt[["period"]]),
+            sep = "\r"
+        )
+    }
+    out_keys <- make_key(outputs)
+    case_keys <- make_key(legacy_cases)
+    m <- collapse::fmatch(out_keys[miss_idx], case_keys)
+    matched <- collapse::whichNA(m, invert = TRUE)
+    if (!length(matched)) {
+        return(outputs)
+    }
+
+    dir_vec <- if (length(export_dir) == n) {
+        as.character(export_dir)
+    } else if (length(export_dir) == 1L) {
+        rep.int(as.character(export_dir), n)
+    } else {
+        rep.int(NA_character_, n)
+    }
+    sep_vec <- if (length(export_separate) == n) {
+        as.logical(export_separate)
+    } else if (length(export_separate) == 1L) {
+        rep.int(as.logical(export_separate), n)
+    } else {
+        rep.int(NA, n)
+    }
+
+    updated <- FALSE
+    for (k in matched) {
+        row_i <- miss_idx[[k]]
+        dir_i <- state__nonempty_chr1(dir_vec[[row_i]], default = NULL)
+        if (is.null(dir_i)) {
+            next
+        }
+        sep_i <- sep_vec[[row_i]]
+        if (is.na(sep_i)) {
+            sample_exp <- legacy_cases[["export_path"]][[m[[k]]]]
+            sep_i <- !identical(
+                store_normalize_path(dirname(sample_exp)),
+                store_normalize_path(dir_i)
+            )
+        }
+        target_i <- shift_export__export_target_path(
+            outputs[row_i],
+            dir = dir_i,
+            separate = isTRUE(sep_i)
+        )
+        cur_exp[[row_i]] <- store_normalize_path(target_i)
+        updated <- TRUE
+    }
+    if (isTRUE(updated)) {
+        data.table::set(outputs, j = "export_path", value = cur_exp)
+    }
+    outputs
+}
+# }}}
+
 # Attach `export_path` onto `outputs` by matching `output_id` against
 # `source_dt` (e.g., shift_run_case or cached ShiftOutputs metadata).
 # shift_outputs_enrich__attach_export_path {{{
@@ -918,6 +1115,34 @@ shift_outputs_enrich__run_context <- function(
         } else {
             list()
         }
+        exp_dir <- state__nonempty_chr1(
+            state__coalesce(
+                if ("output_dir" %in% names(row_dt)) {
+                    row_dt[["output_dir"]][[1L]]
+                } else {
+                    NULL
+                },
+                if (is.list(spec$stages) && is.list(spec$stages$epw)) {
+                    spec$stages$epw$export_dir
+                } else {
+                    NULL
+                }
+            ),
+            default = NULL
+        )
+        if (!is.null(exp_dir)) {
+            ctx$run_export_dir[target_idx] <- shift_outputs_enrich__fill_na_chr(
+                ctx$run_export_dir[target_idx],
+                rep.int(exp_dir, length(target_idx))
+            )
+        }
+        exp_sep <- shift_outputs_enrich__spec_export_separate(spec)
+        if (!is.na(exp_sep)) {
+            miss_sep <- target_idx[is.na(ctx$run_export_separate[target_idx])]
+            if (length(miss_sep)) {
+                ctx$run_export_separate[miss_sep] <- exp_sep
+            }
+        }
         # For standalone staged runs whose root task is not future_epw, also
         # read the morph step spec so reference/calibration specs stay aligned.
         task_name <- if ("task" %in% names(row_dt)) {
@@ -1073,8 +1298,14 @@ shift_outputs_enrich__cases <- function(outputs, cases, ctx) {
     cases_dt <- data.table::as.data.table(cases)
     shift_outputs_enrich__attach_export_path(
         outputs,
-        cases_dt,
+        shift_outputs_enrich__case_export_map(cases_dt),
         overwrite = FALSE
+    )
+    shift_outputs_enrich__recover_legacy_export_paths(
+        outputs,
+        cases_dt,
+        export_dir = ctx$run_export_dir,
+        export_separate = ctx$run_export_separate
     )
 
     key_sets <- list(
@@ -1749,6 +1980,8 @@ shift_outputs_enrich__epw_outputs <- function(
         db_calibration = vector("list", n),
         spec_reference = vector("list", n),
         spec_calibration = vector("list", n),
+        run_export_dir = rep.int(NA_character_, n),
+        run_export_separate = rep.int(NA, n),
         run_transform_spec = NULL
     )
 

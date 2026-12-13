@@ -5,7 +5,14 @@
 \alias{print.shift_verify_result}
 \title{Verify Local Artifacts Against a Reproducibility Lock}
 \usage{
-shift_verify(lock, dir = NULL, files = NULL, readback = TRUE, strict = FALSE)
+shift_verify(
+  lock,
+  dir = NULL,
+  files = NULL,
+  readback = TRUE,
+  strict = FALSE,
+  store = NULL
+)
 
 \method{print}{shift_verify_result}(x, n = 10L, width = NULL, verbose = FALSE, ...)
 }
@@ -15,8 +22,9 @@ lock list (such as a \code{shift_lock} object). Validated strictly against the
 bundled Draft 2020-12 \code{lock.schema.json} before inspecting any files.}
 
 \item{dir}{Optional base directory (\code{character(1)}) used to resolve relative
-\verb{outputs[*].path_hint} entries. Defaults to \code{dirname(lock)} when \code{lock} is
-a file path, or \code{getwd()} when \code{lock} is an in-memory list.}
+\verb{outputs[*].path_hint} entries. Takes precedence over \code{store} when both are
+supplied. Defaults to \code{store} when provided, otherwise \code{dirname(lock)} when
+\code{lock} is a file path, or \code{getwd()} when \code{lock} is an in-memory list.}
 
 \item{files}{Optional named character vector mapping \code{product_id} to local
 file paths, allowing verification of relocated artifacts regardless of
@@ -34,6 +42,13 @@ When \code{FALSE}, readback is skipped and \code{readback_ok} is \code{NA}.
 
 \item{strict}{Logical flag (default \code{FALSE}). When \code{TRUE}, aborts with a
 structured summary if any output has \code{status != "ok"}.}
+
+\item{store}{Optional \code{epwshiftr} store root directory (\code{character(1)}) used
+as the fallback base directory when \code{dir} is \code{NULL}. Useful for
+\code{extract_era5} and \code{extract_cmip6} locks whose \verb{outputs[*].path_hint}
+entries are store-relative (\code{extracts/...}, \code{subset_blocks/...}) even when
+\code{lock.json} is saved outside the store root. Never opens or initializes an
+\code{EsgStore}.}
 
 \item{x}{A \code{shift_verify_result} object returned by \code{\link[=shift_verify]{shift_verify()}}.}
 

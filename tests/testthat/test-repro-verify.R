@@ -553,4 +553,89 @@ test_that("shift_verify handles 0-output locks, strict mode, invalid locks, and 
     expect_true(any(grepl(tmp, rep_verbose, fixed = TRUE)))
 })
 
+test_that("shift_verify and shift_replay(mode = 'verify') verify store-relative extract_era5/extract_cmip6 locks via store and diagnose omitted store root", {
+    tmp <- withr::local_tempdir("repro-verify-extract-")
+    store_dir <- file.path(tmp, "shared-store")
+    lock_dir <- file.path(tmp, "results", "extract-locks")
+    dir.create(lock_dir, recursive = TRUE)
+
+    cases <- list(
+        list(
+            pipeline = "extract_era5",
+            rel = "extracts/project=ERA5/source_id=ERA5/part-0.parquet"
+        ),
+        list(
+            pipeline = "extract_cmip6",
+            rel = "subset_blocks/project=CMIP6/source_id=EC-Earth3/part-0.parquet"
+        )
+    )
+
+    for (cfg in cases) {
+        pq <- repro_test__write_parquet(file.path(store_dir, cfg$rel))
+        lk <- repro_test__lock(
+            cfg$pipeline,
+            outputs = list(repro_test__output_for_file(
+                pq,
+                cfg$rel,
+                paste0(cfg$pipeline, "--singapore--tas--abcdef012345"),
+                pipeline = cfg$pipeline,
+                artifact_type = "parquet",
+                usability_status = "not_evaluated",
+                qa = NULL
+            )),
+            external_references = NULL
+        )
+        lock_path <- repro_test__write_lock(
+            lk,
+            file.path(lock_dir, paste0(cfg$pipeline, "-lock.json"))
+        )
+
+        # Without `dir` or `store`, files are missing under `dirname(lock_path)`
+        # and the diagnostic must explain that extraction lock paths are
+        # store-relative and point callers to `store` or `dir`.
+        res_miss <- shift_verify(lock_path)
+        expect_false(isTRUE(attr(res_miss, "all_valid")), info = cfg$pipeline)
+        expect_identical(res_miss$status, "missing", info = cfg$pipeline)
+        expect_match(
+            res_miss$message,
+            "store-relative|store =|dir =",
+            info = cfg$pipeline
+        )
+        expect_error(
+            shift_verify(lock_path, strict = TRUE),
+            "store-relative|store =|dir =",
+            info = cfg$pipeline
+        )
+
+        # Passing `store = store_dir` resolves store-relative hints cleanly.
+        res_store <- shift_verify(lock_path, store = store_dir, strict = TRUE)
+        expect_true(isTRUE(attr(res_store, "all_valid")), info = cfg$pipeline)
+        expect_identical(res_store$status, "ok", info = cfg$pipeline)
+        expect_true(res_store$readback_ok, info = cfg$pipeline)
+
+        # Explicit `dir` takes precedence over `store` when both are provided.
+        res_dir_wins <- shift_verify(
+            lock_path,
+            dir = store_dir,
+            store = file.path(tmp, "unused-store"),
+            strict = TRUE
+        )
+        expect_true(
+            isTRUE(attr(res_dir_wins, "all_valid")),
+            info = cfg$pipeline
+        )
+
+        # shift_replay(mode = "verify", store = store_dir) forwards `store`.
+        res_rep <- shift_replay(
+            lock = lock_path,
+            mode = "verify",
+            store = store_dir,
+            strict = TRUE
+        )
+        expect_s3_class(res_rep, "shift_verify_result")
+        expect_true(isTRUE(attr(res_rep, "all_valid")), info = cfg$pipeline)
+        expect_identical(res_rep$status, "ok", info = cfg$pipeline)
+    }
+})
+
 # vim: fdm=marker :

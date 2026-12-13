@@ -717,11 +717,40 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
             any(
                 is.na(required[["status"]]) |
                     required[["status"]] != "completed"
-            ) ||
-            any(is.na(required[["output_id"]])) ||
-            any(!nzchar(required[["output_id"]])) ||
-            any(is.na(required[["export_path"]])) ||
-            any(!file.exists(path.expand(required[["export_path"]])))
+            )
+    ) {
+        return(FALSE)
+    }
+
+    n_req <- nrow(required)
+    req_ids_list <- vector("list", n_req)
+    req_paths_list <- vector("list", n_req)
+    has_exports_json <- "exports_json" %in% names(required)
+    for (i in seq_len(n_req)) {
+        exp_dt <- if (has_exports_json) {
+            shift_run_store__decode_case_exports(required[["exports_json"]][[
+                i
+            ]])
+        } else {
+            data.table::data.table()
+        }
+        if (nrow(exp_dt) > 0L) {
+            req_ids_list[[i]] <- exp_dt[["output_id"]]
+            req_paths_list[[i]] <- exp_dt[["export_path"]]
+        } else {
+            req_ids_list[[i]] <- state__chr1(required[["output_id"]][[i]])
+            req_paths_list[[i]] <- state__chr1(required[["export_path"]][[i]])
+        }
+    }
+    req_ids <- unlist(req_ids_list, use.names = FALSE)
+    req_paths <- unlist(req_paths_list, use.names = FALSE)
+    if (
+        !length(req_ids) ||
+            anyNA(req_ids) ||
+            any(!nzchar(req_ids)) ||
+            anyNA(req_paths) ||
+            any(!nzchar(req_paths)) ||
+            any(!file.exists(path.expand(req_paths)))
     ) {
         return(FALSE)
     }
@@ -736,9 +765,9 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
         "morph_id",
         morph_id
     )
-    outputs <- outputs[outputs[["output_id"]] %in% required[["output_id"]]]
+    outputs <- outputs[outputs[["output_id"]] %in% req_ids]
     if (
-        nrow(outputs) != data.table::uniqueN(required[["output_id"]]) ||
+        nrow(outputs) != data.table::uniqueN(req_ids) ||
             any(is.na(outputs[["path"]])) ||
             any(!nzchar(outputs[["path"]]))
     ) {
@@ -3522,7 +3551,7 @@ shift_run__apply_morph_case_status <- function(cases, morph_cases) {
 # public CMIP identity while allowing one case to own a complete year sequence.
 # shift_run__complete_output_cases {{{
 shift_run__complete_output_cases <- function(cases, outputs) {
-    cases <- data.table::as.data.table(data.table::copy(cases))
+    cases <- shift_run_store__normalize_case_rows(cases)
     outputs <- data.table::as.data.table(outputs)
     for (i in seq_len(nrow(cases))) {
         if (!cases$status[[i]] %in% "ready") {
@@ -3558,11 +3587,15 @@ shift_run__complete_output_cases <- function(cases, outputs) {
                 !anyDuplicated(member_keys)
         ) {
             cases$status[[i]] <- "completed"
-            # The case table retains its original scalar compatibility field;
-            # all member IDs remain authoritative in the output manifest.
+            # Retain the scalar compatibility fields for single-member callers
+            # while persisting every annual member's export path in exports_json.
             cases$output_id[[i]] <- hit$output_id[[1L]]
             if ("export_path" %in% names(hit)) {
                 cases$export_path[[i]] <- hit$export_path[[1L]]
+                cases$exports_json[[i]] <- shift_run_store__encode_case_exports(
+                    hit$output_id,
+                    hit$export_path
+                )
             }
         } else {
             cases$status[[i]] <- "missing"

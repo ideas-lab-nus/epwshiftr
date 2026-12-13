@@ -470,6 +470,10 @@ repro__rel_path_hint <- function(path, base_dir = NULL) {
                 identical(substr(norm_path, 1L, nchar(prefix)), prefix)
         ) {
             hint <- substr(norm_path, nchar(prefix) + 1L, nchar(norm_path))
+        } else if (
+            !store_is_abs_path(clean) && !grepl("(^|/)\\.\\.(/|$)", clean)
+        ) {
+            hint <- clean
         } else {
             hint <- basename(clean)
         }

@@ -1206,9 +1206,9 @@ repro_future__collect_unit_context <- function(unit, store = NULL) {
             ])
         }
         if (is.data.frame(unit@meta$cases)) {
-            ctx$cases <- data.table::as.data.table(data.table::copy(
+            ctx$cases <- shift_run_store__normalize_case_rows(
                 unit@meta$cases
-            ))
+            )
         }
         if (
             !is.null(unit@meta$plan) &&
@@ -1333,7 +1333,9 @@ repro_future__collect_unit_context <- function(unit, store = NULL) {
 
     if (!is.null(conn) && !is.null(ctx$run_id)) {
         if (!nrow(ctx$cases)) {
-            ctx$cases <- read_in_safe("shift_run_case", "run_id", ctx$run_id)
+            ctx$cases <- shift_run_store__normalize_case_rows(
+                read_in_safe("shift_run_case", "run_id", ctx$run_id)
+            )
         }
         steps <- read_in_safe("shift_run_step", "run_id", ctx$run_id)
         if (nrow(steps)) {
@@ -3133,6 +3135,24 @@ repro_future__build_future_outputs <- function(
         }
     }
 
+    store_by_morph <- list()
+    store_paths <- character()
+    for (ctx in contexts) {
+        sp <- state__nonempty_chr1(ctx$store_path, default = NULL)
+        if (!is.null(sp)) {
+            store_paths <- c(store_paths, sp)
+            for (mid in state__chr_nonempty(ctx$morph_ids)) {
+                store_by_morph[[mid]] <- sp
+            }
+        }
+    }
+    unique_stores <- unique(store_paths)
+    default_store_path <- if (length(unique_stores) == 1L) {
+        unique_stores[[1L]]
+    } else {
+        NULL
+    }
+
     col_val <- function(dt, name, idx) {
         if (name %in% names(dt)) dt[[name]][[idx]] else NULL
     }
@@ -3156,11 +3176,29 @@ repro_future__build_future_outputs <- function(
             col_val(out_dt, "path", i),
             default = NULL
         )
-        eff_p <- state__coalesce(exp_p, int_p)
+        mid_i <- state__nonempty_chr1(
+            col_val(out_dt, "morph_id", i),
+            default = NULL
+        )
+        unit_store <- if (
+            !is.null(mid_i) && !is.null(store_by_morph[[mid_i]])
+        ) {
+            store_by_morph[[mid_i]]
+        } else {
+            default_store_path
+        }
+        int_abs_p <- if (
+            !is.null(int_p) && !store_is_abs_path(int_p) && !is.null(unit_store)
+        ) {
+            store_abs_path(int_p, root = unit_store)
+        } else {
+            int_p
+        }
+        eff_p <- state__coalesce(exp_p, int_abs_p)
         disk_p <- if (!is.null(exp_p) && file.exists(exp_p)) {
             exp_p
-        } else if (!is.null(int_p) && file.exists(int_p)) {
-            int_p
+        } else if (!is.null(int_abs_p) && file.exists(int_abs_p)) {
+            int_abs_p
         } else {
             NULL
         }
@@ -3300,6 +3338,23 @@ repro_future__build_future_outputs <- function(
             )
         }
 
+        hint_base <- if (!is.null(exp_p)) {
+            base_dir
+        } else if (
+            !is.null(base_dir) &&
+                !is.null(int_abs_p) &&
+                startsWith(
+                    paste0(store_normalize_path(int_abs_p), "/"),
+                    paste0(
+                        sub("/+$", "", store_normalize_path(base_dir)),
+                        "/"
+                    )
+                )
+        ) {
+            base_dir
+        } else {
+            state__coalesce(unit_store, base_dir)
+        }
         items[[i]] <- list(
             product_id = pid,
             pipeline = "future_epw",
@@ -3308,7 +3363,7 @@ repro_future__build_future_outputs <- function(
             site_id = sid,
             dimensions = dims,
             baseline_epw_sha256 = bsha,
-            path_hint = repro__rel_path_hint(eff_p, base_dir = base_dir),
+            path_hint = repro__rel_path_hint(eff_p, base_dir = hint_base),
             file_size = fsize,
             sha256 = sha,
             created_at = repro__iso_utc(col_val(out_dt, "created_at", i)),

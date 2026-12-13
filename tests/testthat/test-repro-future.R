@@ -62,6 +62,17 @@ test_that("repro-core helpers enforce JSON shapes, relative paths, QA mapping, a
         "city.epw"
     )
     expect_identical(
+        repro__rel_path_hint(
+            "outputs/future-epw/2050/city.epw",
+            base_dir = tmp
+        ),
+        "outputs/future-epw/2050/city.epw"
+    )
+    expect_identical(
+        repro__rel_path_hint("../outside/city.epw", base_dir = tmp),
+        "city.epw"
+    )
+    expect_identical(
         repro__rel_path_hint("C:\\Users\\demo\\city.epw"),
         "city.epw"
     )
@@ -1244,6 +1255,246 @@ test_that("shift_control(write_lock = TRUE) emits spec/lock on shift_resume() an
         ),
         "completed"
     )
+})
+
+test_that("multi_year QDM preserves export_path for all years across ShiftRun/ShiftBatch/reload/lock/verify and store-only outputs", {
+    skip_on_cran()
+    local_test_cache()
+
+    tmp <- withr::local_tempdir("repro-multi-year-")
+    withr::local_options(
+        epwshiftr.workers.cmip6 = 1L,
+        epwshiftr.workers = 1L,
+        epwshiftr.dir_cache = file.path(tmp, "cache")
+    )
+    fix <- repro_test__future_fixture(
+        tmp,
+        future_years = 2050:2052,
+        hist_year = 2018L,
+        n_hist_years = 2L,
+        site_id = "sgp_my",
+        frequency = "day"
+    )
+    shift_test__mock_collect_filtered(fix$docs, new.env(parent = emptyenv()))
+    test_local_dependencies(list(
+        availability = test_cmip6_availability,
+        shift_resolve__cmip6_period_coverage = test_cmip6_period_coverage
+    ))
+    store_root <- file.path(tmp, "store")
+    out_root <- file.path(tmp, "out-multi-year")
+
+    tr <- daily_transform("qdm", output = "multi_year")
+    sgp_site <- shift_site(id = "sgp_my", lon = 103.98, lat = 1.37)
+    cal_times <- seq(
+        as.POSIXct("2018-01-01 00:00:00", tz = "UTC"),
+        as.POSIXct("2019-12-31 23:00:00", tz = "UTC"),
+        by = "1 hour"
+    )
+    reanalysis_store__ingest_series(
+        store = store_root,
+        site = sgp_site,
+        variable_id = "tas",
+        years = 2018:2019,
+        field_data = data.table::data.table(
+            utc_time = cal_times,
+            value = 300.15 + 2 * sin(seq_along(cal_times) / 24),
+            grid_lat = 1.25,
+            grid_lon = 104.0,
+            grid_dist_km = 13.5
+        ),
+        units = "K",
+        product = "single_levels",
+        access = "cds",
+        extraction_method = "bilinear",
+        asset_sha256 = repro_test__sha("5"),
+        overwrite = TRUE
+    )
+    shift_extract(
+        fix$climate,
+        sites = sgp_site,
+        years = list(historical = 2018:2019, ssp585 = 2050:2052),
+        variables = "tas",
+        extraction_method = "bilinear",
+        acquisition = "http",
+        store = store_root,
+        ui = shift_ui("none")
+    )
+    batch <- suppressWarnings(shift_epw_future(
+        sites = fix$site,
+        climate = fix$climate,
+        periods = epw_morph_periods(`2050-2052` = 2050:2052),
+        transform = tr,
+        reference = shift_reference(2018:2019),
+        calibration = shift_era5(2018:2019),
+        dir = out_root,
+        store = store_root,
+        control = shift_control(
+            strict = FALSE,
+            write_lock = TRUE,
+            output_layout = "nested"
+        ),
+        ui = shift_ui("none")
+    ))
+
+    expect_identical(shift_status(batch, refresh = FALSE), "completed")
+
+    child_run <- batch@meta$children[[1L]]
+    child_store <- child_run@store_path
+    reloaded_run <- shift_get(child_run@ids$run_id, store = child_store)
+    reloaded_batch <- shift_get(batch@ids$batch_id, store = store_root)
+    reloaded_stage <- shift_inspect__result(reloaded_run)
+
+    out_batch <- shift_outputs(batch, refresh = FALSE)
+    out_run <- shift_outputs(child_run, refresh = FALSE)
+    out_run_reloaded <- shift_outputs(reloaded_run, refresh = FALSE)
+    out_batch_reloaded <- shift_outputs(reloaded_batch, refresh = FALSE)
+    out_stage <- shift_outputs(reloaded_stage, refresh = FALSE)
+
+    expect_identical(nrow(out_batch), 3L)
+    expect_identical(nrow(out_run), 3L)
+    expect_identical(nrow(out_run_reloaded), 3L)
+    expect_identical(nrow(out_batch_reloaded), 3L)
+    expect_identical(nrow(out_stage), 3L)
+
+    # Every annual member (not just year 1) must keep its non-NA export_path
+    # and match product_id identically across all entrypoints.
+    for (tbl in list(
+        out_batch,
+        out_run,
+        out_run_reloaded,
+        out_batch_reloaded,
+        out_stage
+    )) {
+        expect_true("export_path" %in% names(tbl))
+        expect_false(anyNA(tbl$export_path))
+        expect_true(all(nzchar(tbl$export_path)))
+        expect_true(all(file.exists(tbl$export_path)))
+        expect_identical(sort(tbl$product_id), sort(out_batch$product_id))
+        expect_identical(sort(tbl$export_path), sort(out_batch$export_path))
+    }
+
+    # Lock file must emit nested year_YYYY/YYYY/<file>.epw path_hint for all 3
+    # annual EPWs and pass strict verification both in-place and after moving.
+    lock_path <- file.path(out_root, "lock.json")
+    expect_true(file.exists(lock_path))
+    parsed_lock <- jsonlite::fromJSON(lock_path, simplifyVector = FALSE)
+    expect_true(schema__validate_lock(parsed_lock, mode = "test"))
+    expect_length(parsed_lock$outputs, 3L)
+    hints <- vapply(parsed_lock$outputs, `[[`, character(1L), "path_hint")
+    lock_pids <- vapply(parsed_lock$outputs, `[[`, character(1L), "product_id")
+    expect_identical(sort(lock_pids), sort(out_batch$product_id))
+    expect_true(all(grepl("/year_205[0-2]/205[0-2]/", hints)))
+
+    ver_inplace <- shift_verify(lock_path, strict = TRUE)
+    expect_true(isTRUE(attr(ver_inplace, "all_valid")))
+    expect_identical(nrow(ver_inplace), 3L)
+    expect_true(all(ver_inplace$status == "ok"))
+
+    # Relocate the entire output directory and verify with `dir = relocated_dir`.
+    reloc_root <- file.path(tmp, "relocated-multi-year")
+    dir.create(reloc_root, recursive = TRUE)
+    for (h in hints) {
+        src_f <- file.path(out_root, h)
+        dst_f <- file.path(reloc_root, h)
+        dir.create(dirname(dst_f), recursive = TRUE, showWarnings = FALSE)
+        expect_true(file.copy(src_f, dst_f))
+    }
+    ver_reloc <- shift_verify(lock_path, dir = reloc_root, strict = TRUE)
+    expect_true(isTRUE(attr(ver_reloc, "all_valid")))
+    expect_identical(nrow(ver_reloc), 3L)
+    expect_true(all(ver_reloc$status == "ok"))
+
+    # shift_lock() from reloaded ShiftRun/ShiftBatch must also preserve nested
+    # path_hint for all 3 annual EPWs.
+    lock_from_reloaded <- shift_lock(reloaded_batch)
+    reloaded_hints <- vapply(
+        lock_from_reloaded$outputs,
+        `[[`,
+        character(1L),
+        "path_hint"
+    )
+    expect_identical(sort(reloaded_hints), sort(hints))
+
+    # Store-only ShiftOutputs (export_path = NULL) must preserve store-relative
+    # nested path_hint and verify cleanly against child_store.
+    store_only_stage <- shift_stage__new(
+        ShiftOutputs,
+        "outputs",
+        store_path = child_store,
+        ids = reloaded_stage@ids,
+        meta = list(
+            format = "epw",
+            outputs = data.table::copy(out_stage)[, export_path := NULL],
+            paths = out_stage$path,
+            export_dir = NULL
+        )
+    )
+    store_only_lock <- shift_lock(store_only_stage, store = child_store)
+    so_hints <- vapply(
+        store_only_lock$outputs,
+        `[[`,
+        character(1L),
+        "path_hint"
+    )
+    expect_true(all(startsWith(so_hints, "outputs/future-epw/")))
+    expect_true(all(grepl("/year_205[0-2]/205[0-2]/", so_hints)))
+    ver_store_only <- shift_verify(
+        store_only_lock,
+        dir = child_store,
+        strict = TRUE
+    )
+    expect_true(isTRUE(attr(ver_store_only, "all_valid")))
+    expect_identical(nrow(ver_store_only), 3L)
+
+    # Legacy store compatibility: clearing exports_json in shift_run_case must
+    # still recover non-NA export_path for all 3 years on reload, and
+    # 0-row/0-column normalization must remain 0-row.
+    empty_cases <- shift_run_store__normalize_case_rows(data.table::data.table())
+    expect_identical(nrow(empty_cases), 0L)
+    expect_true("exports_json" %in% names(empty_cases))
+
+    store_obj <- EsgStore$new(child_store, create = FALSE)
+    on.exit(try(store_obj$close(), silent = TRUE), add = TRUE)
+    expect_true(shift_run__run_artifacts_complete(
+        store_obj,
+        child_run@ids$run_id
+    ))
+
+    # Removing year 2's exported EPW must fail shift_check() and
+    # shift_run__run_artifacts_complete() before clearing exports_json.
+    year2_idx <- which(out_batch$weather_year == 2051L)[[1L]]
+    year2_path <- out_batch$export_path[[year2_idx]]
+    year2_backup <- file.path(tmp, "year2-backup.epw")
+    expect_true(file.copy(year2_path, year2_backup))
+    unlink(year2_path)
+    expect_false(shift_run__run_artifacts_complete(
+        store_obj,
+        child_run@ids$run_id
+    ))
+    expect_error(
+        shift_check(reloaded_run, strict = TRUE),
+        "export|missing|not exist|EPW"
+    )
+    expect_true(file.copy(year2_backup, year2_path))
+
+    ddb_exec(
+        store__conn(store_obj),
+        "UPDATE shift_run_case SET exports_json = NULL"
+    )
+    store_obj$close()
+    legacy_run <- shift_get(child_run@ids$run_id, store = child_store)
+    legacy_out <- shift_outputs(legacy_run, refresh = FALSE)
+    expect_identical(nrow(legacy_out), 3L)
+    expect_false(anyNA(legacy_out$export_path))
+    expect_identical(sort(legacy_out$export_path), sort(out_batch$export_path))
+    legacy_lock <- shift_lock(legacy_run)
+    legacy_hints <- vapply(
+        legacy_lock$outputs,
+        `[[`,
+        character(1L),
+        "path_hint"
+    )
+    expect_true(all(grepl("/year_205[0-2]/205[0-2]/", legacy_hints)))
 })
 
 # vim: fdm=marker :
