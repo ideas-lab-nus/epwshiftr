@@ -1557,7 +1557,10 @@ shift_inspect__resolve_target <- function(x, store = NULL) {
 #' @rdname shift_api
 #' @param what Diagnostic or troubleshooting view to inspect in
 #'   [shift_inspect()]: `"diagnostics"`, `"cases"`, `"missing"`, `"coverage"`,
-#'   `"selection"`, `"explain"`, `"logs"`, or `"files"`.
+#'   `"selection"`, `"explain"`, `"logs"`, or `"files"`. On CMIP6
+#'   `subset_blocks` extractions, `"coverage"` reports per-source `status`,
+#'   `acquisition_method` (`"opendap"` or `"http"`), `gap_kind`, and
+#'   `retry_after`.
 #' @param severity Optional diagnostic severities to keep when
 #'   `what = "diagnostics"`.
 #' @param tail Maximum number of trailing execution log lines to return when
@@ -2250,6 +2253,262 @@ shift_inspect__target <- function(x) {
 }
 # }}}
 
+# Return an empty typed schema for subset_blocks ShiftClimate coverage inspection,
+# matching opendap__coverage_status() column names and types plus DRS metadata.
+# shift_inspect__empty_subset_coverage {{{
+shift_inspect__empty_subset_coverage <- function() {
+    data.table::data.table(
+        request_id = character(),
+        case_id = character(),
+        source_key = character(),
+        site_id = character(),
+        lon = numeric(),
+        lat = numeric(),
+        time_start = character(),
+        time_stop = character(),
+        source_id = character(),
+        experiment_id = character(),
+        variant_label = character(),
+        grid_label = character(),
+        table_id = character(),
+        frequency = character(),
+        variable_id = character(),
+        demand_id = character(),
+        complete = logical(),
+        axis_known = logical(),
+        expected_native_values = numeric(),
+        available_native_values = numeric(),
+        corner_count = integer(),
+        status = character(),
+        acquisition_method = character(),
+        gap_kind = character(),
+        retryable = logical(),
+        retry_after = numeric(),
+        job_status = character(),
+        error = character()
+    )
+}
+# }}}
+
+# Read persisted subset_blocks acquisition coverage and DRS metadata for a
+# ShiftClimate stage via a read-only DuckDB connection, returning explicit
+# status, acquisition_method, and retry diagnostics per source without mutating
+# or hiding store errors.
+# shift_inspect__subset_coverage {{{
+shift_inspect__subset_coverage <- function(stage) {
+    store_path <- stage@store_path
+    if (
+        is.null(store_path) ||
+            length(store_path) != 1L ||
+            is.na(store_path) ||
+            !nzchar(store_path)
+    ) {
+        cli::cli_abort("This shift stage is not associated with an EsgStore.")
+    }
+    manifest_path <- file.path(path.expand(store_path), "manifest.duckdb")
+    if (!file.exists(manifest_path)) {
+        cli::cli_abort(
+            "Acquisition manifest not found at {.path {manifest_path}}."
+        )
+    }
+    conn <- ddb_connect(manifest_path, read_only = TRUE)
+    on.exit(ddb_disconnect(conn), add = TRUE)
+
+    empty_dt <- shift_inspect__empty_subset_coverage()
+    if (!"subset_links" %in% ddb_list_tables(conn)) {
+        return(empty_dt)
+    }
+
+    sk <- collapse::funique(
+        collapse::na_rm(as.character(stage@ids$source_keys)),
+        sort = FALSE
+    )
+    req_ids <- collapse::funique(
+        collapse::na_rm(as.character(stage@ids$request_id)),
+        sort = FALSE
+    )
+    cov_parts <- list()
+    if (length(sk)) {
+        cov_m <- opendap__coverage_status(conn, source_key = sk)
+        if (length(req_ids) && nrow(cov_m)) {
+            cov_m <- cov_m[cov_m$request_id %in% req_ids]
+        }
+        if (nrow(cov_m)) {
+            cov_parts[[length(cov_parts) + 1L]] <- cov_m
+        }
+    }
+    if (length(req_ids)) {
+        unm_links <- data.table::as.data.table(ddb_query(
+            conn,
+            sprintf(
+                "SELECT * FROM subset_links WHERE source_key IS NULL AND request_id IN (%s)",
+                paste(ddb_literal(conn, req_ids), collapse = ",")
+            )
+        ))
+        if (nrow(unm_links)) {
+            empty_dem <- subset_store__read_source_rows(
+                conn,
+                "subset_demands",
+                character()
+            )
+            empty_mem <- subset_store__read_source_rows(
+                conn,
+                "subset_neighborhoods",
+                character()
+            )
+            empty_blk <- subset_store__read_source_rows(
+                conn,
+                "subset_blocks",
+                character()
+            )
+            unm_cov <- opendap__coverage(
+                unm_links,
+                empty_dem,
+                empty_mem,
+                empty_blk
+            )
+            n_u <- nrow(unm_links)
+            cov_u <- dataset__set_cols(
+                data.table::copy(unm_links),
+                c(
+                    as.list(unm_cov),
+                    list(
+                        status = rep("unmatched", n_u),
+                        acquisition_method = rep(NA_character_, n_u),
+                        gap_kind = rep("unmatched", n_u),
+                        retryable = rep(FALSE, n_u),
+                        retry_after = rep(NA_real_, n_u),
+                        job_status = rep(NA_character_, n_u),
+                        error = rep(NA_character_, n_u)
+                    )
+                )
+            )
+            cov_parts[[length(cov_parts) + 1L]] <- cov_u
+        }
+    } else if (!length(sk)) {
+        cov_all <- opendap__coverage_status(conn, source_key = NULL)
+        if (nrow(cov_all)) {
+            cov_parts[[length(cov_parts) + 1L]] <- cov_all
+        }
+    }
+
+    cov <- if (length(cov_parts)) {
+        data.table::rbindlist(cov_parts, use.names = TRUE, fill = TRUE)
+    } else {
+        opendap__coverage_status(conn, source_key = character())
+    }
+    drs_cols <- c(
+        "source_id",
+        "experiment_id",
+        "variant_label",
+        "grid_label",
+        "table_id",
+        "frequency",
+        "variable_id"
+    )
+    n_cov <- nrow(cov)
+    drs_vals <- stats::setNames(
+        lapply(drs_cols, function(...) rep(NA_character_, n_cov)),
+        drs_cols
+    )
+    if (n_cov) {
+        cov_keys <- collapse::funique(
+            collapse::na_rm(cov$source_key),
+            sort = FALSE
+        )
+        if (length(cov_keys)) {
+            sources <- subset_store__read_sources(conn, cov_keys)
+            if (nrow(sources)) {
+                pos <- collapse::fmatch(
+                    cov$source_key,
+                    sources$source_key
+                )
+                hit <- collapse::whichNA(pos, invert = TRUE)
+                if (length(hit)) {
+                    for (col in drs_cols) {
+                        if (col %in% names(sources)) {
+                            drs_vals[[col]][hit] <- as.character(
+                                sources[[col]][pos[hit]]
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    dataset__set_cols(cov, drs_vals)
+    col_order <- c(
+        intersect(names(empty_dt), names(cov)),
+        setdiff(names(cov), names(empty_dt))
+    )
+    cov[, col_order, with = FALSE][]
+}
+# }}}
+
+# Resolve a persisted subset_blocks extract step from a ShiftRun without
+# constructing downstream results or reading non-extract stages.
+# shift_inspect__run_subset_climate {{{
+shift_inspect__run_subset_climate <- function(run) {
+    steps <- data.table::as.data.table(run@meta$steps)
+    if (!nrow(steps) && !is.null(run@store_path) && nzchar(run@store_path)) {
+        manifest_path <- file.path(
+            path.expand(run@store_path),
+            "manifest.duckdb"
+        )
+        if (file.exists(manifest_path)) {
+            conn <- tryCatch(
+                ddb_connect(manifest_path, read_only = TRUE),
+                error = function(e) NULL
+            )
+            if (!is.null(conn)) {
+                on.exit(ddb_disconnect(conn), add = TRUE)
+                if ("shift_run_step" %in% ddb_list_tables(conn)) {
+                    steps <- data.table::as.data.table(ddb_query(
+                        conn,
+                        sprintf(
+                            "SELECT * FROM shift_run_step WHERE run_id = %s",
+                            ddb_literal(conn, run@ids$run_id)
+                        )
+                    ))
+                }
+            }
+        }
+    }
+    if (
+        !nrow(steps) ||
+            !all(
+                c("task", "status", "ordinal", "output_stage_json") %in%
+                    names(steps)
+            )
+    ) {
+        return(NULL)
+    }
+    steps <- steps[
+        steps$task == "extract" &
+            steps$status %in% c("completed", "partial") &
+            !is.na(steps$output_stage_json) &
+            nzchar(steps$output_stage_json)
+    ]
+    if (!nrow(steps)) {
+        return(NULL)
+    }
+    step <- steps[which.max(steps$ordinal)]
+    ref <- shift_run_store__decode_json(
+        step$output_stage_json[[1L]],
+        default = NULL
+    )
+    if (
+        !is.list(ref) ||
+            !identical(ref$stage, "climate") ||
+            !is.list(ref$meta) ||
+            !identical(ref$meta$storage, "subset_blocks")
+    ) {
+        return(NULL)
+    }
+    shift_persist__stage_from_ref(ref)
+}
+# }}}
+
 #' @keywords internal
 #' @noRd
 # shift_coverage {{{
@@ -2258,13 +2517,22 @@ shift_coverage <- function(x, refresh = TRUE) {
         x,
         function(stage) {
             if (S7::S7_inherits(stage, ShiftClimate)) {
+                if (identical(stage@meta$storage, "subset_blocks")) {
+                    return(shift_inspect__subset_coverage(stage))
+                }
                 return(data.table::as.data.table(shift_stage__coalesce(
                     stage@meta$coverage,
                     data.table::data.table()
                 )))
             }
             ids <- shift_inspect__ids(stage)
-            if (is.null(ids$plan_id)) {
+            if (is.null(ids$plan_id) || !length(ids$plan_id)) {
+                if (S7::S7_inherits(stage, ShiftRun)) {
+                    climate_stage <- shift_inspect__run_subset_climate(stage)
+                    if (!is.null(climate_stage)) {
+                        return(shift_inspect__subset_coverage(climate_stage))
+                    }
+                }
                 return(data.table::data.table())
             }
             shift_run_store__with_store(stage, function(store) {

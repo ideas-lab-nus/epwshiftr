@@ -273,9 +273,9 @@ opendap__gap_reason <- function(error) {
     if (length(error) != 1L || is.na(error) || !nzchar(error)) {
         return(out)
     }
-    if (startsWith(error, "Compatible OPeNDAP replicas are cooling until ")) {
+    if (startsWith(error, OPENDAP_COOLING_ERROR_PREFIX)) {
         time <- sub(
-            "Compatible OPeNDAP replicas are cooling until ",
+            OPENDAP_COOLING_ERROR_PREFIX,
             "",
             error,
             fixed = TRUE
@@ -294,13 +294,7 @@ opendap__gap_reason <- function(error) {
     } else if (identical(opendap__failure_kind(error), "source_metadata")) {
         out$kind <- "source_metadata"
         out$retryable <- FALSE
-    } else if (
-        grepl(
-            "file not found|no such file|HTTP(/[0-9]+([.][0-9]+)?)?[^0-9]*(404|410)([^0-9]|$)",
-            error,
-            ignore.case = TRUE
-        )
-    ) {
+    } else if (isTRUE(data_node_ranking__is_absent_error(error))) {
         out$kind <- "file_absent"
     } else if (grepl("No compatible OPeNDAP candidate", error, fixed = TRUE)) {
         out$kind <- "no_candidate"
@@ -385,20 +379,31 @@ subset_read__retry_times <- function(conn, keys, now = as.double(Sys.time())) {
             policy$replica_cooldown,
             now
         )
+        live <- data_node_ranking__candidate_cooling_live(
+            selected,
+            history,
+            policy$client,
+            retries = Inf,
+            now = now
+        )
         deadlines <- data.table::data.table(
             source_key = selected$source_key,
-            deadline = times
+            deadline = times,
+            live = live
         )
         eligibility <- deadlines[,
             list(
-                retry_after = if (all(.SD[["deadline"]] > now)) {
-                    min(.SD[["deadline"]])
+                retry_after = if (
+                    any(.SD[["live"]]) &&
+                        all(.SD[["deadline"]][.SD[["live"]]] > now)
+                ) {
+                    min(.SD[["deadline"]][.SD[["live"]]])
                 } else {
                     NA_real_
                 }
             ),
             by = "source_key",
-            .SDcols = "deadline"
+            .SDcols = c("deadline", "live")
         ]
         out[eligibility$source_key] <- eligibility$retry_after
     }
@@ -446,7 +451,9 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
         conn,
         collapse::funique(collapse::na_rm(links$source_key), sort = FALSE)
     )
+    sources <- subset_store__read_sources(conn, source_key)
     job_pos <- rep(NA_integer_, nrow(links))
+    src_acq <- rep(NA_character_, nrow(links))
     link_sk_ok <- collapse::whichNA(links$source_key, invert = TRUE)
     job_sk_ok <- collapse::whichNA(jobs$source_key, invert = TRUE)
     if (length(link_sk_ok) && length(job_sk_ok)) {
@@ -455,12 +462,28 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
             jobs$source_key[job_sk_ok]
         )]
     }
+    src_sk_ok <- collapse::whichNA(sources$source_key, invert = TRUE)
+    if (length(link_sk_ok) && length(src_sk_ok)) {
+        src_pos <- collapse::fmatch(
+            links$source_key[link_sk_ok],
+            sources$source_key[src_sk_ok]
+        )
+        matched <- collapse::whichNA(src_pos, invert = TRUE)
+        if (length(matched)) {
+            vals <- as.character(
+                sources$acquisition_method[src_sk_ok[src_pos[matched]]]
+            )
+            vals[!nzchar(vals)] <- NA_character_
+            src_acq[link_sk_ok[matched]] <- vals
+        }
+    }
     out <- dataset__set_cols(
         data.table::copy(links),
         c(
             as.list(coverage),
             list(
                 status = rep("pending", nrow(links)),
+                acquisition_method = rep(NA_character_, nrow(links)),
                 gap_kind = rep(NA_character_, nrow(links)),
                 retryable = rep(TRUE, nrow(links)),
                 retry_after = rep(NA_real_, nrow(links)),
@@ -475,6 +498,7 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
 
     n_out <- nrow(out)
     status_vec <- rep("pending", n_out)
+    acq_vec <- rep(NA_character_, n_out)
     gap_vec <- rep(NA_character_, n_out)
     retry_vec <- rep(TRUE, n_out)
     retry_after_vec <- rep(NA_real_, n_out)
@@ -491,8 +515,15 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
         err <- out$error[[pos1]]
         jstatus <- out$job_status[[pos1]]
         reason <- opendap__gap_reason(err)
+        http_failed <- !is.na(err) &&
+            grepl(
+                "HTTP fallback|No HTTPServer download URL",
+                err,
+                ignore.case = TRUE
+            )
         if (
             !is.na(sk) &&
+                !http_failed &&
                 reason$retryable &&
                 is.finite(retry_times[[sk]])
         ) {
@@ -534,6 +565,7 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
             }
         }
         if (cov_complete) {
+            acq_vec[positions] <- src_acq[[pos1]]
             reason <- list(
                 kind = NA_character_,
                 retryable = FALSE,
@@ -549,6 +581,7 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
         out,
         list(
             status = status_vec,
+            acquisition_method = acq_vec,
             gap_kind = gap_vec,
             retryable = retry_vec,
             retry_after = retry_after_vec
@@ -724,7 +757,8 @@ opendap__timing_status <- function(conn, source_key = NULL) {
 #'   fully collected File directory. `NA` denotes missing directory evidence,
 #'   including acquisition manifests created before this field was recorded.
 #'   Coverage reports each saved request's checked native expected/available
-#'   value counts, four-corner completion and retry eligibility. Unknown axes
+#'   value counts, four-corner completion, `acquisition_method`, and retry
+#'   eligibility. Unknown axes
 #'   retain NA counts; native missing values are not scientific qualification.
 #'   Timing separates recorded open/metadata/data phases from whole failed tasks,
 #'   whose duration may include useful partial reads and must not be added again.

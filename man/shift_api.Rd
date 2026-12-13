@@ -320,8 +320,12 @@ required CMIP6 variables and enforce strict frequency matching).}
 \item{acquisition}{Acquisition transport for independent CMIP6 subset
 extraction: \code{"opendap"} (OPeNDAP multi-replica subsetting only), \code{"auto"}
 (OPeNDAP first with per-file HTTP download fallback into the same 2x2
-neighborhood store), or \code{"http"} (HTTP download sliced into 2x2
-neighborhoods).}
+neighborhood store; when \code{epwshiftr.cmip6.replica_cooldown > 0},
+transiently cooling OPeNDAP replicas stay deferred for OPeNDAP retry until
+the retry budget is exhausted, while endpoints whose error explicitly
+indicates a missing resource such as HTTP \code{404}/\code{410} or \code{"file not found"},
+or whose retry budget is exhausted, fall back immediately), or \code{"http"}
+(HTTP download sliced into 2x2 neighborhoods).}
 
 \item{baseline}{Optional baseline EPW path or
 \code{shift_site()} object containing \code{epw}.}
@@ -389,7 +393,10 @@ ID in \code{\link[=shift_get]{shift_get()}}.}
 
 \item{what}{Diagnostic or troubleshooting view to inspect in
 \code{\link[=shift_inspect]{shift_inspect()}}: \code{"diagnostics"}, \code{"cases"}, \code{"missing"}, \code{"coverage"},
-\code{"selection"}, \code{"explain"}, \code{"logs"}, or \code{"files"}.}
+\code{"selection"}, \code{"explain"}, \code{"logs"}, or \code{"files"}. On CMIP6
+\code{subset_blocks} extractions, \code{"coverage"} reports per-source \code{status},
+\code{acquisition_method} (\code{"opendap"} or \code{"http"}), \code{gap_kind}, and
+\code{retry_after}.}
 
 \item{severity}{Optional diagnostic severities to keep when
 \code{what = "diagnostics"}.}

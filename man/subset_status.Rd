@@ -24,7 +24,8 @@ A summary list or a data.table of local manifest records. Summary
 fully collected File directory. \code{NA} denotes missing directory evidence,
 including acquisition manifests created before this field was recorded.
 Coverage reports each saved request's checked native expected/available
-value counts, four-corner completion and retry eligibility. Unknown axes
+value counts, four-corner completion, \code{acquisition_method}, and retry
+eligibility. Unknown axes
 retain NA counts; native missing values are not scientific qualification.
 Timing separates recorded open/metadata/data phases from whole failed tasks,
 whose duration may include useful partial reads and must not be added again.

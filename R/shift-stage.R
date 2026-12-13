@@ -768,8 +768,12 @@ shift_download <- S7::new_generic(
 #' @param acquisition Acquisition transport for independent CMIP6 subset
 #'   extraction: `"opendap"` (OPeNDAP multi-replica subsetting only), `"auto"`
 #'   (OPeNDAP first with per-file HTTP download fallback into the same 2x2
-#'   neighborhood store), or `"http"` (HTTP download sliced into 2x2
-#'   neighborhoods).
+#'   neighborhood store; when `epwshiftr.cmip6.replica_cooldown > 0`,
+#'   transiently cooling OPeNDAP replicas stay deferred for OPeNDAP retry until
+#'   the retry budget is exhausted, while endpoints whose error explicitly
+#'   indicates a missing resource such as HTTP `404`/`410` or `"file not found"`,
+#'   or whose retry budget is exhausted, fall back immediately), or `"http"`
+#'   (HTTP download sliced into 2x2 neighborhoods).
 #' @param fallback Extraction fallback policy.
 #' @export
 shift_extract <- S7::new_generic(

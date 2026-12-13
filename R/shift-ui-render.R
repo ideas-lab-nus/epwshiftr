@@ -512,9 +512,24 @@ shift_print__print_climate <- function(
     width = NULL,
     verbose = FALSE
 ) {
-    read <- shift_print__cached_or_store(x, x@meta$coverage, function(store) {
-        store$coverage(plan_id = shift_inspect__ids(x)$plan_id)
-    })
+    read <- if (identical(x@meta$storage, "subset_blocks")) {
+        cov_dt <- tryCatch(
+            shift_inspect__subset_coverage(x),
+            error = identity
+        )
+        if (inherits(cov_dt, "condition")) {
+            list(
+                data = data.table::data.table(),
+                error = conditionMessage(cov_dt)
+            )
+        } else {
+            list(data = cov_dt, error = NULL)
+        }
+    } else {
+        shift_print__cached_or_store(x, x@meta$coverage, function(store) {
+            store$coverage(plan_id = shift_inspect__ids(x)$plan_id)
+        })
+    }
     cov <- read$data
     site <- tryCatch(shift_inspect__target(x), error = function(e) NULL)
     site_display <- if (!is.null(site)) {
@@ -536,6 +551,36 @@ shift_print__print_climate <- function(
         0L
     }
     n_rows <- shift_print__col_sum(cov, "output_rows")
+    preview_cols <- if (identical(x@meta$storage, "subset_blocks")) {
+        c(
+            "source_id",
+            "site_id",
+            "complete",
+            "status",
+            "acquisition_method",
+            "gap_kind",
+            "retry_after",
+            "experiment_id",
+            "variable_id",
+            "variant_label",
+            "grid_label",
+            "error"
+        )
+    } else {
+        c(
+            "complete",
+            "status",
+            "experiment_id",
+            "variable_id",
+            "variant_label",
+            "grid_label",
+            "time_start",
+            "time_stop",
+            "output_time_count",
+            "output_rows",
+            "last_error"
+        )
+    }
     shift_print__print_stage_receipt(
         x,
         title = "Extracted Climate",
@@ -552,19 +597,7 @@ shift_print__print_climate <- function(
         ),
         table = cov,
         table_title = "Coverage",
-        columns = c(
-            "complete",
-            "status",
-            "experiment_id",
-            "variable_id",
-            "variant_label",
-            "grid_label",
-            "time_start",
-            "time_stop",
-            "output_time_count",
-            "output_rows",
-            "last_error"
-        ),
+        columns = preview_cols,
         n = n,
         empty = "No extraction coverage is available.",
         more_hint = "use `shift_inspect(..., \"coverage\")` for all extraction plans.",
