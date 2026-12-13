@@ -571,6 +571,85 @@ era__convert_source <- function(source, source_variable, step_seconds = NULL) {
 
 # Combine primitive ERA source fields and derive the canonical humidity and
 # wind variables required by weather transformations.
+# Clamp tiny ERA5 float32/GRIB packing quantization artefacts on hourly CF
+# adapter columns using the same bounded tolerances as era_epw__sanitize_hours()
+# (`ERA_EPW_PACKING_TOLERANCES`). Violations exceeding these tolerances are left
+# untouched so downstream physical validation still aborts strictly.
+# era__sanitize_packing {{{
+era__sanitize_packing <- function(common, step_seconds = 3600) {
+    tol <- ERA_EPW_PACKING_TOLERANCES
+    clamp_nonneg <- function(col, limit) {
+        if (!col %in% names(common)) {
+            return(invisible(NULL))
+        }
+        vals <- common[[col]]
+        idx <- collapse::whichv(
+            is.finite(vals) & vals < 0 & vals >= -limit,
+            TRUE
+        )
+        if (length(idx)) {
+            data.table::set(common, i = idx, j = col, value = 0)
+        }
+    }
+    clamp_nonneg("rsds", tol$rsds_negative)
+    clamp_nonneg("fdir", tol$fdir_negative)
+    clamp_nonneg("rlds", tol$rlds_negative)
+    # pr is converted from meters per step to kg m-2 s-1 (1 m = 1000 kg m-2).
+    pr_tol <- tol$pr_negative * 1000 / step_seconds
+    clamp_nonneg("pr", pr_tol)
+    # clt is converted to percent [0, 100] by era__convert_source().
+    if ("clt" %in% names(common)) {
+        vals <- common$clt
+        clt_tol <- tol$clt_bounds * 100
+        idx_low <- collapse::whichv(
+            is.finite(vals) & vals < 0 & vals >= -clt_tol,
+            TRUE
+        )
+        if (length(idx_low)) {
+            data.table::set(common, i = idx_low, j = "clt", value = 0)
+        }
+        idx_high <- collapse::whichv(
+            is.finite(vals) & vals > 100 & vals <= 100 + clt_tol,
+            TRUE
+        )
+        if (length(idx_high)) {
+            data.table::set(common, i = idx_high, j = "clt", value = 100)
+        }
+    }
+    if (all(c("tdps", "tas") %in% names(common))) {
+        delta <- common$tdps - common$tas
+        idx <- collapse::whichv(
+            is.finite(delta) & delta > 0 & delta <= tol$tdps_above_tas,
+            TRUE
+        )
+        if (length(idx)) {
+            data.table::set(
+                common,
+                i = idx,
+                j = "tdps",
+                value = common$tas[idx]
+            )
+        }
+    }
+    if (all(c("fdir", "rsds") %in% names(common))) {
+        delta <- common$fdir - common$rsds
+        idx <- collapse::whichv(
+            is.finite(delta) & delta > 0 & delta <= tol$fdir_above_rsds,
+            TRUE
+        )
+        if (length(idx)) {
+            data.table::set(
+                common,
+                i = idx,
+                j = "fdir",
+                value = common$rsds[idx]
+            )
+        }
+    }
+    invisible(common)
+}
+# }}}
+
 # era__canonical_hourly {{{
 era__canonical_hourly <- function(raw, variables, step_seconds = 3600) {
     step_check <- physical_units__validate_step(
@@ -650,20 +729,25 @@ era__canonical_hourly <- function(raw, variables, step_seconds = 3600) {
     grid_lon <- first_grid$grid_lon[[1L]]
     grid_dist_km <- first_grid$grid_dist_km[[1L]]
 
+    era__sanitize_packing(common, step_seconds = step_seconds)
+
     if ("rsdsdiff" %in% variables) {
         # Subtraction is valid only for matched horizontal interval means.
+        # Tiny float32 packing noise within ERA_EPW_PACKING_TOLERANCES has
+        # already been clamped above; any remaining negative value exceeds
+        # tolerance and aborts strictly.
         diffuse <- common$rsds - common$fdir
         if (
             any(!is.finite(diffuse)) ||
-                any(diffuse < -1e-6) ||
-                any(common$fdir < -1e-6) ||
-                any(common$rsds < -1e-6)
+                any(diffuse < 0) ||
+                any(common$fdir < 0) ||
+                any(common$rsds < 0)
         ) {
             cli::cli_abort(
                 "ERA5 shortwave fields contain invalid negative flux or FDIR exceeds SSRD."
             )
         }
-        data.table::set(common, j = "rsdsdiff", value = pmax(0, diffuse))
+        data.table::set(common, j = "rsdsdiff", value = diffuse)
     }
 
     if ("hurs" %in% variables) {
@@ -679,11 +763,17 @@ era__canonical_hourly <- function(raw, variables, step_seconds = 3600) {
         )
     }
     if ("huss" %in% variables) {
-        relative <- 100 *
-            exp(
-                epwphys__psychro_ln_pws(common$tdps - 273.15) -
-                    epwphys__psychro_ln_pws(common$tas - 273.15)
+        relative <- pmin(
+            100,
+            pmax(
+                0,
+                100 *
+                    exp(
+                        epwphys__psychro_ln_pws(common$tdps - 273.15) -
+                            epwphys__psychro_ln_pws(common$tas - 273.15)
+                    )
             )
+        )
         data.table::set(
             common,
             j = "huss",

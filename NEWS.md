@@ -167,8 +167,11 @@
   `precipitation = "total_water_equivalent"` (with `"missing"` available to
   leave EPW liquid precipitation unset), fractional fixed UTC offsets (with
   solar-projection-weighted shortwave splitting and audited float32 packing
-  tolerances recorded in `receipt.json`), multi-site/multi-year requests, and
-  durable resumable downloads (#283, #319, #334, #335, #339, #349, #353).
+  tolerances recorded in `receipt.json`, with matching bounded packing
+  tolerances applied in the hourly ERA5 CF calibration adapter),
+  multi-site/multi-year requests, and
+  durable resumable downloads (#283, #319, #334, #335, #339, #349, #353,
+  #359).
 
 * Added `epw_aggregate()` and `shift_epw_aggregate()` to synthesize 8760-hour
   EPW files from multi-year annual EPWs using ISO 15927-4 (`"tmy"`), Sandia /

@@ -519,4 +519,66 @@ test_that("era__canonical_hourly falls back to Cartesian join when identical utc
     expect_equal(out$data$ps, c(101000, 101500, 101000, 101500, 101100))
 })
 
+test_that("era__canonical_hourly clamps ERA5 packing noise within ERA_EPW_PACKING_TOLERANCES and still rejects real violations", {
+    tm_inst <- as.POSIXct("2020-01-01 00:00:00", tz = "UTC") + (0:3) * 3600
+    tm_acc <- tm_inst + 3600
+    mk <- function(val, u, tm = tm_inst) {
+        list(
+            data = data.table::data.table(
+                utc_time = tm,
+                grid_lon = 104,
+                grid_lat = 1.25,
+                grid_dist_km = 0,
+                value = val
+            ),
+            units = u,
+            step_seconds = 3600
+        )
+    }
+
+    # Tiny ARCO float32 packing noise (within ERA_EPW_PACKING_TOLERANCES: 1e-3
+    # W/m2 on shortwave/longwave, 0.01 K on tdps > tas, 1e-6 on pr/clt) is
+    # clamped cleanly so downstream non-negative checks (e.g., kernel_qdm) see
+    # exact non-negative values on rsds, rsdsdiff, rlds, and pr.
+    raw_ok <- list(
+        rsds = mk(c(-3.24e-4, 100, 200, -3.97e-7) * 3600, "J m-2", tm = tm_acc),
+        fdir = mk(c(0, 100.0005, 150, -5e-4) * 3600, "J m-2", tm = tm_acc),
+        rlds = mk(c(-2e-4, 350, 360, 340) * 3600, "J m-2", tm = tm_acc),
+        tas = mk(c(300, 300, 301, 302), "K"),
+        tdps = mk(c(300.0027, 298, 299, 300), "K"),
+        ps = mk(c(101000, 101000, 101000, 101000), "Pa"),
+        clt = mk(c(-1e-7, 0.5, 1 + 1e-7, 0.2), "1"),
+        pr = mk(c(-5e-7, 0, 1e-4, 0), "m")
+    )
+    out <- era__canonical_hourly(
+        raw_ok,
+        c("rsds", "rsdsdiff", "rlds", "hurs", "huss", "clt", "pr")
+    )$data
+    expect_equal(out$rsds, c(0, 100, 200, 0))
+    expect_equal(out$rsdsdiff, c(0, 0, 50, 0))
+    expect_equal(out$rlds, c(0, 350, 360, 340))
+    expect_equal(out$clt, c(0, 50, 100, 20))
+    expect_equal(out$pr[[1L]], 0)
+    expect_equal(out$hurs[[1L]], 100)
+    expect_equal(
+        out$huss[[1L]],
+        epwphys__huss_from_rh_si(300 - 273.15, 100, 101000)
+    )
+
+    # Real physical violations exceeding ERA_EPW_PACKING_TOLERANCES still abort.
+    raw_neg_rsds <- raw_ok[c("rsds", "fdir")]
+    raw_neg_rsds$rsds$data$value[[1L]] <- -0.05 * 3600
+    expect_error(
+        era__canonical_hourly(raw_neg_rsds, c("rsds", "rsdsdiff")),
+        "FDIR exceeds SSRD"
+    )
+
+    raw_fdir_over <- raw_ok[c("rsds", "fdir")]
+    raw_fdir_over$fdir$data$value[[2L]] <- 100.05 * 3600
+    expect_error(
+        era__canonical_hourly(raw_fdir_over, "rsdsdiff"),
+        "FDIR exceeds SSRD"
+    )
+})
+
 # vim: fdm=marker :
