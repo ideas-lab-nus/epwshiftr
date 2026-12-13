@@ -108,7 +108,14 @@ are performed.</p>
     </div>
 
     <div id="ref-usage">
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">shift_verify</span><span class="op">(</span><span class="va">lock</span>, dir <span class="op">=</span> <span class="cn">NULL</span>, files <span class="op">=</span> <span class="cn">NULL</span>, readback <span class="op">=</span> <span class="cn">TRUE</span>, strict <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">shift_verify</span><span class="op">(</span></span>
+<span>  <span class="va">lock</span>,</span>
+<span>  dir <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  files <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  readback <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  strict <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  store <span class="op">=</span> <span class="cn">NULL</span></span>
+<span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># S3 method for class 'shift_verify_result'</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">x</span>, n <span class="op">=</span> <span class="fl">10L</span>, width <span class="op">=</span> <span class="cn">NULL</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
@@ -126,8 +133,10 @@ bundled Draft 2020-12 <code>lock.schema.json</code> before inspecting any files.
 
 <dt id="arg-dir">dir<a class="anchor" aria-label="anchor" href="#arg-dir"></a></dt>
 <dd><p>Optional base directory (<code>character(1)</code>) used to resolve relative
-<code>outputs[*].path_hint</code> entries. Defaults to <code>dirname(lock)</code> when <code>lock</code> is
-a file path, or <code><a href="https://rdrr.io/r/base/getwd.html" class="external-link">getwd()</a></code> when <code>lock</code> is an in-memory list.</p></dd>
+<code>outputs[*].path_hint</code> entries. Takes precedence over <code>store</code> when both are
+supplied. Defaults to <code>store</code> when provided for store-backed extraction
+locks (<code>extract_era5</code>, <code>extract_cmip6</code>), otherwise <code>dirname(lock)</code> when
+<code>lock</code> is a file path, or <code><a href="https://rdrr.io/r/base/getwd.html" class="external-link">getwd()</a></code> when <code>lock</code> is an in-memory list.</p></dd>
 
 
 <dt id="arg-files">files<a class="anchor" aria-label="anchor" href="#arg-files"></a></dt>
@@ -149,6 +158,17 @@ When <code>FALSE</code>, readback is skipped and <code>readback_ok</code> is <co
 <dt id="arg-strict">strict<a class="anchor" aria-label="anchor" href="#arg-strict"></a></dt>
 <dd><p>Logical flag (default <code>FALSE</code>). When <code>TRUE</code>, aborts with a
 structured summary if any output has <code>status != "ok"</code>.</p></dd>
+
+
+<dt id="arg-store">store<a class="anchor" aria-label="anchor" href="#arg-store"></a></dt>
+<dd><p>Optional <code>epwshiftr</code> store root directory (<code>character(1)</code>) used
+as the fallback base directory when <code>dir</code> is <code>NULL</code> for store-backed
+extraction locks (<code>extract_era5</code> and <code>extract_cmip6</code>), whose
+<code>outputs[*].path_hint</code> entries are store-relative (<code>extracts/...</code>,
+<code>subset_blocks/...</code>) even when <code>lock.json</code> is saved outside the store root.
+Delivered EPW locks (<code>future_epw</code>, <code>reanalysis_epw</code>, <code>aggregate_epw</code>) keep
+their <code>dirname(lock)</code> default unless <code>dir</code> is set. Never opens or
+initializes an <code>EsgStore</code>.</p></dd>
 
 
 <dt id="arg-x">x<a class="anchor" aria-label="anchor" href="#arg-x"></a></dt>

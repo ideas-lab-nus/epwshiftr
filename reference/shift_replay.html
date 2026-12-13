@@ -161,8 +161,11 @@ optional base directory in <code>"verify"</code>, or optional default destinatio
 
 
 <dt id="arg-store">store<a class="anchor" aria-label="anchor" href="#arg-store"></a></dt>
-<dd><p>Optional <code>epwshiftr</code> store directory for replay execution. Must
-not be nested inside <code>dir</code> (or vice versa). When <code>NULL</code> and <code>dir</code> is set,
+<dd><p>Optional <code>epwshiftr</code> store directory for replay execution, or
+the fallback artifact root forwarded to <code><a href="shift_verify.html">shift_verify()</a></code> in
+<code>mode = "verify"</code> (for example, <code>extract_era5</code> / <code>extract_cmip6</code> locks
+saved outside their store root). In <code>"strict"</code>/<code>"upgrade"</code>, must not be
+nested inside <code>dir</code> (or vice versa); when <code>NULL</code> and <code>dir</code> is set,
 defaults to the sibling path <code>&lt;dir&gt;-store</code>.</p></dd>
 
 
@@ -193,7 +196,9 @@ numeric comparison when SHA-256 differs.</p></dd>
 <dt id="arg-reference-dir">reference_dir<a class="anchor" aria-label="anchor" href="#arg-reference-dir"></a></dt>
 <dd><p>Optional base directory holding original reference
 artifacts referenced by <code>lock$outputs[*]$path_hint</code>. Defaults to
-<code>dirname(lock)</code> when <code>lock</code> is a file path, or <code>NULL</code> otherwise.</p></dd>
+<code>dirname(lock)</code> when <code>lock</code> is a file path, or <code>NULL</code> otherwise. For
+<code>extract_era5</code> and <code>extract_cmip6</code> locks saved outside their store root,
+pass the original store root here when comparing non-identical outputs.</p></dd>
 
 
 <dt id="arg-tolerances">tolerances<a class="anchor" aria-label="anchor" href="#arg-tolerances"></a></dt>
