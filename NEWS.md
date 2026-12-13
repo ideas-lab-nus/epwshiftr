@@ -116,9 +116,9 @@
   CMIP6 climate file identities separated from file replica candidates, 2x2
   spatial neighborhoods with native CF calendars, ERA5 provenance and raw asset
   hashes, expanded transform/aggregation settings, deterministic `product_id`
-  identifiers, per-member exported paths, and distinct acquisition vs.
-  research-usability statuses without serializing credentials or mandatory
-  absolute paths (#345, #356).
+  identifiers, per-member exported paths, >2 GiB file sizes, and distinct
+  acquisition vs. research-usability statuses without serializing credentials
+  or mandatory absolute paths (#345, #356, #357).
 
 * Added `shift_replay()` supporting `"strict"`, `"upgrade"`, and `"verify"`
   reproduction modes across all four native pipelines, with cross-machine
