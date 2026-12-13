@@ -635,7 +635,56 @@ test_that("shift_verify and shift_replay(mode = 'verify') verify store-relative 
         expect_s3_class(res_rep, "shift_verify_result")
         expect_true(isTRUE(attr(res_rep, "all_valid")), info = cfg$pipeline)
         expect_identical(res_rep$status, "ok", info = cfg$pipeline)
+
+        # Missing explicit `files` override must NOT emit the store-relative hint.
+        pid_i <- paste0(cfg$pipeline, "--singapore--tas--abcdef012345")
+        bad_override <- stats::setNames(
+            file.path(tmp, "nonexistent-override.parquet"),
+            pid_i
+        )
+        res_override <- shift_verify(lock_path, files = bad_override)
+        expect_identical(res_override$status, "missing", info = cfg$pipeline)
+        expect_false(
+            grepl("store-relative", res_override$message, fixed = TRUE),
+            info = cfg$pipeline
+        )
+        override_err <- tryCatch(
+            {
+                shift_verify(lock_path, files = bad_override, strict = TRUE)
+                NULL
+            },
+            error = function(e) conditionMessage(e)
+        )
+        expect_false(is.null(override_err), info = cfg$pipeline)
+        expect_false(
+            grepl("store-relative", override_err, fixed = TRUE),
+            info = cfg$pipeline
+        )
     }
+
+    # Delivered future_epw locks keep dirname(lock) even when `store` is passed.
+    fut_dir <- file.path(tmp, "delivered-future")
+    fut_epw <- file.path(fut_dir, "outputs", "sgp.epw")
+    dir.create(dirname(fut_epw), recursive = TRUE)
+    file.copy(get_cache_epw(), fut_epw)
+    fut_lock_path <- repro_test__write_lock(
+        repro_test__lock(
+            "future_epw",
+            outputs = list(repro_test__output_for_file(
+                fut_epw,
+                "outputs/sgp.epw",
+                "future_epw--singapore--model--ssp585--2050s--morph--0123456789ab"
+            )),
+            external_references = NULL
+        ),
+        file.path(fut_dir, "lock.json")
+    )
+    res_fut_store <- shift_verify(
+        fut_lock_path,
+        store = store_dir,
+        strict = TRUE
+    )
+    expect_true(isTRUE(attr(res_fut_store, "all_valid")))
 })
 
 # vim: fdm=marker :

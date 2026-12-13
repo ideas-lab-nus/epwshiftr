@@ -370,8 +370,18 @@ test_that("ERA5 reanalysis store persists grid_sources_json and extract_era5 exp
     expect_identical(lock$outputs[[1L]]$usability_status, "not_evaluated")
     expect_null(lock$outputs[[1L]]$qa)
 
-    era_lock_path <- file.path(root, "locks", "era5-extract-lock.json")
-    shift_lock(clim_era, path = era_lock_path, spec = spec)
+    era_lock_dir <- file.path(root, "locks")
+    era_lock_path <- file.path(era_lock_dir, "era5-extract-lock.json")
+    era_lock_ext_dir <- shift_lock(
+        clim_era,
+        path = era_lock_path,
+        spec = spec,
+        output_dir = era_lock_dir
+    )
+    expect_true(startsWith(
+        era_lock_ext_dir$outputs[[1L]]$path_hint,
+        "extracts/"
+    ))
     vr <- shift_verify(lock, dir = store_dir)
     expect_true(isTRUE(attr(vr, "all_valid")) && all(vr$status == "ok"))
     vr_store <- shift_verify(era_lock_path, store = store_dir, strict = TRUE)

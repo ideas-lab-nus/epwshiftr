@@ -3136,17 +3136,19 @@ repro_future__build_future_outputs <- function(
     }
 
     store_by_morph <- list()
-    store_paths <- character()
-    for (ctx in contexts) {
+    n_ctx <- length(contexts)
+    store_paths <- rep.int(NA_character_, n_ctx)
+    for (k in seq_len(n_ctx)) {
+        ctx <- contexts[[k]]
         sp <- state__nonempty_chr1(ctx$store_path, default = NULL)
         if (!is.null(sp)) {
-            store_paths <- c(store_paths, sp)
+            store_paths[[k]] <- sp
             for (mid in state__chr_nonempty(ctx$morph_ids)) {
                 store_by_morph[[mid]] <- sp
             }
         }
     }
-    unique_stores <- unique(store_paths)
+    unique_stores <- unique(state__chr_nonempty(store_paths))
     default_store_path <- if (length(unique_stores) == 1L) {
         unique_stores[[1L]]
     } else {
@@ -3338,23 +3340,6 @@ repro_future__build_future_outputs <- function(
             )
         }
 
-        hint_base <- if (!is.null(exp_p)) {
-            base_dir
-        } else if (
-            !is.null(base_dir) &&
-                !is.null(int_abs_p) &&
-                startsWith(
-                    paste0(store_normalize_path(int_abs_p), "/"),
-                    paste0(
-                        sub("/+$", "", store_normalize_path(base_dir)),
-                        "/"
-                    )
-                )
-        ) {
-            base_dir
-        } else {
-            state__coalesce(unit_store, base_dir)
-        }
         items[[i]] <- list(
             product_id = pid,
             pipeline = "future_epw",
@@ -3363,7 +3348,11 @@ repro_future__build_future_outputs <- function(
             site_id = sid,
             dimensions = dims,
             baseline_epw_sha256 = bsha,
-            path_hint = repro__rel_path_hint(eff_p, base_dir = hint_base),
+            path_hint = repro__rel_path_hint_with_fallback(
+                eff_p,
+                base_dir = base_dir,
+                fallback_base_dir = if (is.null(exp_p)) unit_store else NULL
+            ),
             file_size = fsize,
             sha256 = sha,
             created_at = repro__iso_utc(col_val(out_dt, "created_at", i)),

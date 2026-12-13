@@ -341,6 +341,35 @@ shift_outputs_enrich__recover_legacy_export_paths <- function(
 }
 # }}}
 
+# Attach per-member `export_path` entries from `shift_run_case` (`exports_json`
+# plus scalar compatibility fields) and recover legacy multi-year export paths
+# when `exports_json` is absent.
+# shift_outputs_enrich__attach_case_exports {{{
+shift_outputs_enrich__attach_case_exports <- function(
+    outputs,
+    cases_dt,
+    export_dir = NULL,
+    export_separate = NULL
+) {
+    if (is.null(cases_dt) || !is.data.frame(cases_dt) || !nrow(cases_dt)) {
+        return(outputs)
+    }
+    cases_dt <- data.table::as.data.table(cases_dt)
+    shift_outputs_enrich__attach_export_path(
+        outputs,
+        shift_outputs_enrich__case_export_map(cases_dt),
+        overwrite = FALSE
+    )
+    shift_outputs_enrich__recover_legacy_export_paths(
+        outputs,
+        cases_dt,
+        export_dir = export_dir,
+        export_separate = export_separate
+    )
+    outputs
+}
+# }}}
+
 # Attach `export_path` onto `outputs` by matching `output_id` against
 # `source_dt` (e.g., shift_run_case or cached ShiftOutputs metadata).
 # shift_outputs_enrich__attach_export_path {{{
@@ -1296,12 +1325,7 @@ shift_outputs_enrich__cases <- function(outputs, cases, ctx) {
         return(ctx)
     }
     cases_dt <- data.table::as.data.table(cases)
-    shift_outputs_enrich__attach_export_path(
-        outputs,
-        shift_outputs_enrich__case_export_map(cases_dt),
-        overwrite = FALSE
-    )
-    shift_outputs_enrich__recover_legacy_export_paths(
+    shift_outputs_enrich__attach_case_exports(
         outputs,
         cases_dt,
         export_dir = ctx$run_export_dir,

@@ -1,3 +1,10 @@
+REPRO_VERIFY_EXTRACT_PIPELINES <- c("extract_era5", "extract_cmip6")
+
+REPRO_VERIFY_EXTRACT_STORE_HINT <- paste(
+    "Extraction lock paths are store-relative; pass `store = <store_dir>`",
+    "(or `dir = <store_dir>`) when `lock.json` is stored outside the store root."
+)
+
 #' Verify Local Artifacts Against a Reproducibility Lock
 #'
 #' Performs offline-only integrity verification of local output artifacts
@@ -33,7 +40,8 @@
 #'   bundled Draft 2020-12 `lock.schema.json` before inspecting any files.
 #' @param dir Optional base directory (`character(1)`) used to resolve relative
 #'   `outputs[*].path_hint` entries. Takes precedence over `store` when both are
-#'   supplied. Defaults to `store` when provided, otherwise `dirname(lock)` when
+#'   supplied. Defaults to `store` when provided for store-backed extraction
+#'   locks (`extract_era5`, `extract_cmip6`), otherwise `dirname(lock)` when
 #'   `lock` is a file path, or `getwd()` when `lock` is an in-memory list.
 #' @param files Optional named character vector mapping `product_id` to local
 #'   file paths, allowing verification of relocated artifacts regardless of
@@ -48,11 +56,13 @@
 #' @param strict Logical flag (default `FALSE`). When `TRUE`, aborts with a
 #'   structured summary if any output has `status != "ok"`.
 #' @param store Optional `epwshiftr` store root directory (`character(1)`) used
-#'   as the fallback base directory when `dir` is `NULL`. Useful for
-#'   `extract_era5` and `extract_cmip6` locks whose `outputs[*].path_hint`
-#'   entries are store-relative (`extracts/...`, `subset_blocks/...`) even when
-#'   `lock.json` is saved outside the store root. Never opens or initializes an
-#'   `EsgStore`.
+#'   as the fallback base directory when `dir` is `NULL` for store-backed
+#'   extraction locks (`extract_era5` and `extract_cmip6`), whose
+#'   `outputs[*].path_hint` entries are store-relative (`extracts/...`,
+#'   `subset_blocks/...`) even when `lock.json` is saved outside the store root.
+#'   Delivered EPW locks (`future_epw`, `reanalysis_epw`, `aggregate_epw`) keep
+#'   their `dirname(lock)` default unless `dir` is set. Never opens or
+#'   initializes an `EsgStore`.
 #'
 #' @return A [data.table::data.table()] with class
 #'   `c("shift_verify_result", "data.table", "data.frame")` containing one row
@@ -135,9 +145,21 @@ shift_verify <- function(
     data.table::setattr(res, "all_valid", all_valid)
 
     if (isTRUE(strict) && !isTRUE(all_valid)) {
+        show_extract_hint <- isTRUE(base_dir_defaulted) &&
+            state__chr1(lock_obj$pipeline, default = "") %in%
+                REPRO_VERIFY_EXTRACT_PIPELINES &&
+            any(
+                res[["status"]] == "missing" &
+                    !is.na(res[["message"]]) &
+                    grepl(
+                        REPRO_VERIFY_EXTRACT_STORE_HINT,
+                        res[["message"]],
+                        fixed = TRUE
+                    )
+            )
         repro_verify__abort_strict(
             res,
-            base_dir_defaulted = base_dir_defaulted
+            show_extract_store_hint = show_extract_hint
         )
     }
 
@@ -328,8 +350,7 @@ repro_verify__validate_files <- function(files) {
 # against lock.schema.json.
 # repro_verify__load_lock {{{
 repro_verify__load_lock <- function(lock, dir = NULL, store = NULL) {
-    explicit_dir <- state__coalesce(dir, store)
-    base_dir_defaulted <- is.null(explicit_dir)
+    lock_dir <- NULL
     if (is.character(lock)) {
         checkmate::assert_string(lock, min.chars = 1L)
         if (!file.exists(lock) || dir.exists(lock)) {
@@ -350,11 +371,10 @@ repro_verify__load_lock <- function(lock, dir = NULL, store = NULL) {
                 )
             }
         )
-        base_dir <- if (base_dir_defaulted) dirname(lock_path) else explicit_dir
+        lock_dir <- dirname(lock_path)
     } else if (is.list(lock) && !is.data.frame(lock)) {
         lock_obj <- unclass(lock)
         lock_sha256 <- repro__canonical_sha256(lock_obj)
-        base_dir <- if (base_dir_defaulted) getwd() else explicit_dir
     } else {
         cli::cli_abort(
             "{.arg lock} must be a path to a lock JSON file or a parsed lock list."
@@ -362,6 +382,25 @@ repro_verify__load_lock <- function(lock, dir = NULL, store = NULL) {
     }
 
     schema__validate_lock(lock_obj, mode = "assert", name = "lock")
+
+    pipeline <- state__chr1(lock_obj$pipeline, default = "")
+    explicit_dir <- if (!is.null(dir)) {
+        dir
+    } else if (
+        !is.null(store) && pipeline %in% REPRO_VERIFY_EXTRACT_PIPELINES
+    ) {
+        store
+    } else {
+        NULL
+    }
+    base_dir_defaulted <- is.null(explicit_dir)
+    base_dir <- if (!base_dir_defaulted) {
+        explicit_dir
+    } else if (!is.null(lock_dir)) {
+        lock_dir
+    } else {
+        getwd()
+    }
 
     list(
         lock = lock_obj,
@@ -541,11 +580,12 @@ repro_verify__check_one <- function(
         } else if (
             isTRUE(base_dir_defaulted) &&
                 !isTRUE(from_files_override) &&
-                pipe %in% c("extract_era5", "extract_cmip6")
+                pipe %in% REPRO_VERIFY_EXTRACT_PIPELINES
         ) {
             sprintf(
-                "File not found: %s (extraction lock paths are store-relative; pass `store = <store_dir>` or `dir = <store_dir>` when `lock.json` is stored outside the store root)",
-                resolved
+                "File not found: %s (%s)",
+                resolved,
+                REPRO_VERIFY_EXTRACT_STORE_HINT
             )
         } else {
             sprintf("File not found: %s", resolved)
@@ -748,7 +788,7 @@ repro_verify__readback_parquet <- function(path, conn) {
 
 # Abort with a structured failure summary when strict = TRUE.
 # repro_verify__abort_strict {{{
-repro_verify__abort_strict <- function(res, base_dir_defaulted = FALSE) {
+repro_verify__abort_strict <- function(res, show_extract_store_hint = FALSE) {
     bad <- which(res[["status"]] != "ok")
     n_fail <- length(bad)
     n_total <- nrow(res)
@@ -791,15 +831,10 @@ repro_verify__abort_strict <- function(res, base_dir_defaulted = FALSE) {
         )
     }
 
-    pipeline <- state__chr1(attr(res, "pipeline", exact = TRUE), default = "")
-    if (
-        isTRUE(base_dir_defaulted) &&
-            pipeline %in% c("extract_era5", "extract_cmip6") &&
-            any(res[["status"]] == "missing")
-    ) {
+    if (isTRUE(show_extract_store_hint)) {
         bullets <- c(
             bullets,
-            "i" = "Extraction lock paths are store-relative; pass `store = <store_dir>` (or `dir = <store_dir>`) when `lock.json` is stored outside the store root."
+            "i" = "{REPRO_VERIFY_EXTRACT_STORE_HINT}"
         )
     }
 

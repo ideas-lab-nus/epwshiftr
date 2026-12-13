@@ -366,6 +366,39 @@ test_that("shift verify works offline without EsgStore across valid, tampered, m
     ))
     expect_equal(cli_ext_rep$status, 0L, info = cli_ext_rep$error)
     expect_true(isTRUE(attr(cli_ext_rep$result, "all_valid")))
+
+    # Omitting --store/--dir for an extraction lock surfaces actionable guidance
+    # in the Details block even at standard narrow console widths.
+    ext_miss_out <- withr::with_options(
+        list(width = 80L),
+        capture.output(
+            cli_ext_miss <- epwshiftr_cli(c(
+                "shift",
+                "verify",
+                "--lock",
+                ext_lock_path
+            )),
+            type = "message"
+        )
+    )
+    expect_equal(cli_ext_miss$status, 1L)
+    expect_true(any(grepl("store-relative", ext_miss_out, fixed = TRUE)))
+
+    # Passing --store for a delivered future_epw lock must NOT break verification.
+    file.copy(reloc_path, epw_path, overwrite = TRUE)
+    # Restore original unmodified epw bytes for delivered lock check.
+    file.copy(get_cache_epw(), epw_path, overwrite = TRUE)
+    cli_fut_store <- epwshiftr_cli(c(
+        "--quiet",
+        "--store",
+        ext_store,
+        "shift",
+        "verify",
+        "--lock",
+        lock_path
+    ))
+    expect_equal(cli_fut_store$status, 0L, info = cli_fut_store$error)
+    expect_true(isTRUE(attr(cli_fut_store$result, "all_valid")))
 })
 
 test_that("shift run --write-lock, shift spec/lock, and shift replay strict/upgrade/verify work end-to-end", {

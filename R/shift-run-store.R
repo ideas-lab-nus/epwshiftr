@@ -569,6 +569,10 @@ shift_run_store__normalize_case_rows <- function(rows) {
                 j = name,
                 value = rep(defaults[[name]], n_rows)
             )
+        } else if (
+            identical(name, "exports_json") && !is.character(rows[[name]])
+        ) {
+            data.table::set(rows, j = name, value = as.character(rows[[name]]))
         }
     }
     rows[]

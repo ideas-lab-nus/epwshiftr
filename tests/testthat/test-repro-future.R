@@ -1357,7 +1357,14 @@ test_that("multi_year QDM preserves export_path for all years across ShiftRun/Sh
     expect_identical(nrow(out_stage), 3L)
 
     # Every annual member (not just year 1) must keep its non-NA export_path
-    # and match product_id identically across all entrypoints.
+    # and exact paired (weather_year, output_id, product_id, export_path)
+    # identity across all entrypoints.
+    order_outputs <- function(tbl) {
+        dt <- data.table::as.data.table(data.table::copy(tbl))
+        data.table::setorderv(dt, c("weather_year", "output_id"))
+        dt
+    }
+    ref_out <- order_outputs(out_batch)
     for (tbl in list(
         out_batch,
         out_run,
@@ -1365,13 +1372,37 @@ test_that("multi_year QDM preserves export_path for all years across ShiftRun/Sh
         out_batch_reloaded,
         out_stage
     )) {
-        expect_true("export_path" %in% names(tbl))
-        expect_false(anyNA(tbl$export_path))
-        expect_true(all(nzchar(tbl$export_path)))
-        expect_true(all(file.exists(tbl$export_path)))
-        expect_identical(sort(tbl$product_id), sort(out_batch$product_id))
-        expect_identical(sort(tbl$export_path), sort(out_batch$export_path))
+        cur <- order_outputs(tbl)
+        expect_true("export_path" %in% names(cur))
+        expect_false(anyNA(cur$export_path))
+        expect_true(all(nzchar(cur$export_path)))
+        expect_true(all(file.exists(cur$export_path)))
+        expect_identical(cur$output_id, ref_out$output_id)
+        expect_identical(cur$product_id, ref_out$product_id)
+        expect_identical(cur$export_path, ref_out$export_path)
     }
+
+    # Re-running the identical multi-year workflow reuses the completed batch
+    # and preserves every annual member's export_path.
+    reused_batch <- suppressWarnings(shift_epw_future(
+        sites = fix$site,
+        climate = fix$climate,
+        periods = epw_morph_periods(`2050-2052` = 2050:2052),
+        transform = tr,
+        reference = shift_reference(2018:2019),
+        calibration = shift_era5(2018:2019),
+        dir = out_root,
+        store = store_root,
+        control = shift_control(
+            strict = FALSE,
+            write_lock = FALSE,
+            output_layout = "nested"
+        ),
+        ui = shift_ui("none")
+    ))
+    reused_out <- order_outputs(shift_outputs(reused_batch, refresh = FALSE))
+    expect_identical(reused_out$product_id, ref_out$product_id)
+    expect_identical(reused_out$export_path, ref_out$export_path)
 
     # Lock file must emit nested year_YYYY/YYYY/<file>.epw path_hint for all 3
     # annual EPWs and pass strict verification both in-place and after moving.
@@ -1380,15 +1411,45 @@ test_that("multi_year QDM preserves export_path for all years across ShiftRun/Sh
     parsed_lock <- jsonlite::fromJSON(lock_path, simplifyVector = FALSE)
     expect_true(schema__validate_lock(parsed_lock, mode = "test"))
     expect_length(parsed_lock$outputs, 3L)
-    hints <- vapply(parsed_lock$outputs, `[[`, character(1L), "path_hint")
-    lock_pids <- vapply(parsed_lock$outputs, `[[`, character(1L), "product_id")
-    expect_identical(sort(lock_pids), sort(out_batch$product_id))
+    lock_years <- vapply(
+        parsed_lock$outputs,
+        function(o) as.integer(o$dimensions$weather_year),
+        integer(1L)
+    )
+    lock_ord <- order(lock_years)
+    hints <- vapply(parsed_lock$outputs, `[[`, character(1L), "path_hint")[
+        lock_ord
+    ]
+    lock_pids <- vapply(parsed_lock$outputs, `[[`, character(1L), "product_id")[
+        lock_ord
+    ]
+    expect_identical(lock_pids, ref_out$product_id)
     expect_true(all(grepl("/year_205[0-2]/205[0-2]/", hints)))
+    expect_identical(
+        store_normalize_path(file.path(out_root, hints)),
+        store_normalize_path(ref_out$export_path)
+    )
 
     ver_inplace <- shift_verify(lock_path, strict = TRUE)
     expect_true(isTRUE(attr(ver_inplace, "all_valid")))
     expect_identical(nrow(ver_inplace), 3L)
     expect_true(all(ver_inplace$status == "ok"))
+    expect_identical(
+        sort(ver_inplace$product_id),
+        sort(ref_out$product_id)
+    )
+    expect_identical(
+        ver_inplace$path[match(ref_out$product_id, ver_inplace$product_id)],
+        store_normalize_path(ref_out$export_path)
+    )
+
+    # Passing `store` for a delivered future_epw lock must NOT override dirname(lock).
+    ver_with_store <- shift_verify(
+        lock_path,
+        store = child_store,
+        strict = TRUE
+    )
+    expect_true(isTRUE(attr(ver_with_store, "all_valid")))
 
     # Relocate the entire output directory and verify with `dir = relocated_dir`.
     reloc_root <- file.path(tmp, "relocated-multi-year")
@@ -1404,19 +1465,26 @@ test_that("multi_year QDM preserves export_path for all years across ShiftRun/Sh
     expect_identical(nrow(ver_reloc), 3L)
     expect_true(all(ver_reloc$status == "ok"))
 
-    # shift_lock() from reloaded ShiftRun/ShiftBatch must also preserve nested
-    # path_hint for all 3 annual EPWs.
+    # shift_lock() from reloaded ShiftRun/ShiftBatch must also preserve paired
+    # nested path_hint for all 3 annual EPWs.
     lock_from_reloaded <- shift_lock(reloaded_batch)
+    rel_ord <- order(vapply(
+        lock_from_reloaded$outputs,
+        function(o) as.integer(o$dimensions$weather_year),
+        integer(1L)
+    ))
     reloaded_hints <- vapply(
         lock_from_reloaded$outputs,
         `[[`,
         character(1L),
         "path_hint"
-    )
-    expect_identical(sort(reloaded_hints), sort(hints))
+    )[rel_ord]
+    expect_identical(reloaded_hints, hints)
 
     # Store-only ShiftOutputs (export_path = NULL) must preserve store-relative
     # nested path_hint and verify cleanly against child_store.
+    so_outputs <- data.table::copy(out_stage)
+    data.table::set(so_outputs, j = "export_path", value = NULL)
     store_only_stage <- shift_stage__new(
         ShiftOutputs,
         "outputs",
@@ -1424,7 +1492,7 @@ test_that("multi_year QDM preserves export_path for all years across ShiftRun/Sh
         ids = reloaded_stage@ids,
         meta = list(
             format = "epw",
-            outputs = data.table::copy(out_stage)[, export_path := NULL],
+            outputs = so_outputs,
             paths = out_stage$path,
             export_dir = NULL
         )
@@ -1446,12 +1514,19 @@ test_that("multi_year QDM preserves export_path for all years across ShiftRun/Sh
     expect_true(isTRUE(attr(ver_store_only, "all_valid")))
     expect_identical(nrow(ver_store_only), 3L)
 
-    # Legacy store compatibility: clearing exports_json in shift_run_case must
-    # still recover non-NA export_path for all 3 years on reload, and
-    # 0-row/0-column normalization must remain 0-row.
+    # Legacy store compatibility: 0-row/0-column normalization stays 0-row and
+    # logical all-NA exports_json (from JSON snapshots) coerces to character.
     empty_cases <- shift_run_store__normalize_case_rows(data.table::data.table())
     expect_identical(nrow(empty_cases), 0L)
-    expect_true("exports_json" %in% names(empty_cases))
+    expect_true(
+        "exports_json" %in%
+            names(empty_cases) &&
+            is.character(empty_cases$exports_json)
+    )
+    logical_cases <- shift_run_store__normalize_case_rows(
+        data.table::data.table(case_id = "c1", exports_json = NA)
+    )
+    expect_true(is.character(logical_cases$exports_json))
 
     store_obj <- EsgStore$new(child_store, create = FALSE)
     on.exit(try(store_obj$close(), silent = TRUE), add = TRUE)
@@ -1461,9 +1536,9 @@ test_that("multi_year QDM preserves export_path for all years across ShiftRun/Sh
     ))
 
     # Removing year 2's exported EPW must fail shift_check() and
-    # shift_run__run_artifacts_complete() before clearing exports_json.
-    year2_idx <- which(out_batch$weather_year == 2051L)[[1L]]
-    year2_path <- out_batch$export_path[[year2_idx]]
+    # shift_run__run_artifacts_complete() for both modern and legacy stores.
+    year2_idx <- which(ref_out$weather_year == 2051L)[[1L]]
+    year2_path <- ref_out$export_path[[year2_idx]]
     year2_backup <- file.path(tmp, "year2-backup.epw")
     expect_true(file.copy(year2_path, year2_backup))
     unlink(year2_path)
@@ -1475,18 +1550,31 @@ test_that("multi_year QDM preserves export_path for all years across ShiftRun/Sh
         shift_check(reloaded_run, strict = TRUE),
         "export|missing|not exist|EPW"
     )
-    expect_true(file.copy(year2_backup, year2_path))
 
+    # Clear exports_json (simulating a pre-migration legacy store): missing
+    # year 2 must STILL fail reuse completeness; restoring year 2 must recover
+    # all 3 paired export_paths and nested lock path_hints.
     ddb_exec(
         store__conn(store_obj),
         "UPDATE shift_run_case SET exports_json = NULL"
     )
+    expect_false(shift_run__run_artifacts_complete(
+        store_obj,
+        child_run@ids$run_id
+    ))
+    expect_true(file.copy(year2_backup, year2_path))
+    expect_true(shift_run__run_artifacts_complete(
+        store_obj,
+        child_run@ids$run_id
+    ))
     store_obj$close()
+
     legacy_run <- shift_get(child_run@ids$run_id, store = child_store)
-    legacy_out <- shift_outputs(legacy_run, refresh = FALSE)
+    legacy_out <- order_outputs(shift_outputs(legacy_run, refresh = FALSE))
     expect_identical(nrow(legacy_out), 3L)
     expect_false(anyNA(legacy_out$export_path))
-    expect_identical(sort(legacy_out$export_path), sort(out_batch$export_path))
+    expect_identical(legacy_out$product_id, ref_out$product_id)
+    expect_identical(legacy_out$export_path, ref_out$export_path)
     legacy_lock <- shift_lock(legacy_run)
     legacy_hints <- vapply(
         legacy_lock$outputs,

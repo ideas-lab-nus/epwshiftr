@@ -722,6 +722,42 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
         return(FALSE)
     }
 
+    morph_id <- state__chr1(run[["morph_id"]][[1L]])
+    if (is.na(morph_id) || !nzchar(morph_id)) {
+        return(FALSE)
+    }
+    all_outputs <- store_catalog__read_in(
+        store__conn(store),
+        "epw_output",
+        "morph_id",
+        morph_id
+    )
+    run_spec <- if ("spec_json" %in% names(run)) {
+        shift_run_store__decode_json(run[["spec_json"]][[1L]], default = list())
+    } else {
+        list()
+    }
+    run_export_dir <- state__nonempty_chr1(
+        state__coalesce(
+            if ("output_dir" %in% names(run)) {
+                run[["output_dir"]][[1L]]
+            } else {
+                NULL
+            },
+            if (is.list(run_spec$stages) && is.list(run_spec$stages$epw)) {
+                run_spec$stages$epw$export_dir
+            } else {
+                NULL
+            }
+        ),
+        default = NULL
+    )
+    run_export_sep <- shift_outputs_enrich__spec_export_separate(run_spec)
+    case_key_cols <- c("source_id", "experiment_id", "variant_label", "period")
+    can_match_legacy <- nrow(all_outputs) > 0L &&
+        all(case_key_cols %in% names(all_outputs)) &&
+        all(case_key_cols %in% names(required))
+
     n_req <- nrow(required)
     req_ids_list <- vector("list", n_req)
     req_paths_list <- vector("list", n_req)
@@ -737,6 +773,32 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
         if (nrow(exp_dt) > 0L) {
             req_ids_list[[i]] <- exp_dt[["output_id"]]
             req_paths_list[[i]] <- exp_dt[["export_path"]]
+        } else if (can_match_legacy) {
+            case_out <- data.table::copy(all_outputs[
+                source_id == required[["source_id"]][[i]] &
+                    experiment_id == required[["experiment_id"]][[i]] &
+                    variant_label == required[["variant_label"]][[i]] &
+                    period == required[["period"]][[i]]
+            ])
+            if (nrow(case_out) > 1L) {
+                shift_outputs_enrich__attach_case_exports(
+                    case_out,
+                    required[i],
+                    export_dir = run_export_dir,
+                    export_separate = run_export_sep
+                )
+                req_ids_list[[i]] <- as.character(case_out[["output_id"]])
+                req_paths_list[[i]] <- if ("export_path" %in% names(case_out)) {
+                    as.character(case_out[["export_path"]])
+                } else {
+                    rep.int(NA_character_, nrow(case_out))
+                }
+            } else {
+                req_ids_list[[i]] <- state__chr1(required[["output_id"]][[i]])
+                req_paths_list[[i]] <- state__chr1(required[["export_path"]][[
+                    i
+                ]])
+            }
         } else {
             req_ids_list[[i]] <- state__chr1(required[["output_id"]][[i]])
             req_paths_list[[i]] <- state__chr1(required[["export_path"]][[i]])
@@ -755,17 +817,7 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
         return(FALSE)
     }
 
-    morph_id <- state__chr1(run[["morph_id"]][[1L]])
-    if (is.na(morph_id) || !nzchar(morph_id)) {
-        return(FALSE)
-    }
-    outputs <- store_catalog__read_in(
-        store__conn(store),
-        "epw_output",
-        "morph_id",
-        morph_id
-    )
-    outputs <- outputs[outputs[["output_id"]] %in% req_ids]
+    outputs <- all_outputs[all_outputs[["output_id"]] %in% req_ids]
     if (
         nrow(outputs) != data.table::uniqueN(req_ids) ||
             any(is.na(outputs[["path"]])) ||

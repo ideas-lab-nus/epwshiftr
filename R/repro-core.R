@@ -443,9 +443,11 @@ repro__environment <- function(saved_json = NULL) {
 
 # Convert a file path into a forward-slash relative path hint strictly
 # satisfying `rel_path` in spec.schema.json and lock.schema.json (never
-# starting with `/`, `\`, or a Windows drive letter). Falls back to
-# `basename(path)` when outside `base_dir` or when `path` is absolute with no
-# matching `base_dir`. Returns NULL for NA/empty inputs.
+# starting with `/`, `\`, or a Windows drive letter). Preserves already-relative
+# paths without parent traversal (`..`) when not nested under `base_dir`, and
+# falls back to `basename(path)` for absolute or `..`-escaping paths outside
+# `base_dir` (or absolute paths with no `base_dir`). Returns NULL for NA/empty
+# inputs.
 # repro__rel_path_hint {{{
 repro__rel_path_hint <- function(path, base_dir = NULL) {
     val <- state__nonempty_chr1(path, default = NULL)
@@ -499,6 +501,43 @@ repro__rel_path_hint <- function(path, base_dir = NULL) {
         return(NULL)
     }
     hint
+}
+# }}}
+
+# Relativize a path against `base_dir` when nested inside it, falling back to
+# `fallback_base_dir` (e.g., store root) before dropping directory prefixes so
+# store-backed artifacts never collapse to bare basenames when an unrelated
+# external `output_dir` is supplied.
+# repro__rel_path_hint_with_fallback {{{
+repro__rel_path_hint_with_fallback <- function(
+    path,
+    base_dir = NULL,
+    fallback_base_dir = NULL
+) {
+    val <- state__nonempty_chr1(path, default = NULL)
+    if (is.null(val)) {
+        return(NULL)
+    }
+    is_under <- function(p, root) {
+        r <- state__nonempty_chr1(root, default = NULL)
+        if (is.null(r)) {
+            return(FALSE)
+        }
+        norm_p <- sub("/+$", "", store_normalize_path(p))
+        norm_r <- sub("/+$", "", store_normalize_path(r))
+        prefix <- paste0(norm_r, "/")
+        nzchar(norm_r) &&
+            nchar(norm_p) > nchar(prefix) &&
+            identical(substr(norm_p, 1L, nchar(prefix)), prefix)
+    }
+    chosen_base <- if (is_under(val, base_dir)) {
+        base_dir
+    } else if (is_under(val, fallback_base_dir)) {
+        fallback_base_dir
+    } else {
+        state__coalesce(base_dir, fallback_base_dir)
+    }
+    repro__rel_path_hint(val, base_dir = chosen_base)
 }
 # }}}
 

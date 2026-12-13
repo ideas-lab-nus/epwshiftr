@@ -1689,11 +1689,6 @@ shift_inspect__result <- function(x, store = NULL) {
                     } else {
                         data.table::data.table()
                     }
-                    shift_outputs_enrich__attach_export_path(
-                        outputs,
-                        shift_outputs_enrich__case_export_map(run_cases),
-                        overwrite = FALSE
-                    )
                     run_spec <- if (
                         is.data.frame(run@meta$run) &&
                             nrow(run@meta$run) &&
@@ -1706,14 +1701,13 @@ shift_inspect__result <- function(x, store = NULL) {
                     } else {
                         list()
                     }
-                    exp_sep <- shift_outputs_enrich__spec_export_separate(
-                        run_spec
-                    )
-                    shift_outputs_enrich__recover_legacy_export_paths(
+                    shift_outputs_enrich__attach_case_exports(
                         outputs,
                         run_cases,
                         export_dir = export_dir,
-                        export_separate = exp_sep
+                        export_separate = shift_outputs_enrich__spec_export_separate(
+                            run_spec
+                        )
                     )
                     return(shift_stage__new(
                         ShiftOutputs,
@@ -2383,8 +2377,11 @@ shift_outputs <- function(x, store = NULL, refresh = TRUE, aggregated = FALSE) {
                         store = NULL,
                         outputs = data.table::as.data.table(
                             shift_stage__coalesce(
-                                stage@meta$outputs,
-                                data.table::data.table()
+                                in_mem_outputs,
+                                shift_stage__coalesce(
+                                    stage@meta$outputs,
+                                    data.table::data.table()
+                                )
                             )
                         ),
                         run = stage,
