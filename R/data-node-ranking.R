@@ -982,6 +982,9 @@ data_node_ranking__cooldown_deadline <- function(
 # }}}
 
 # Return one cooldown eligibility deadline per candidate in original row order.
+# Fast-paths all-success histories and scopes endpoint/node grouping strictly to
+# candidate entries with recent eligible failures so multi-thousand-file runs do
+# not re-group every unrelated historical endpoint on each scheduling decision.
 # data_node_ranking__cooling_until {{{
 data_node_ranking__cooling_until <- function(
     candidates,
@@ -994,6 +997,17 @@ data_node_ranking__cooling_until <- function(
     if (!seconds || !nrow(candidates) || !nrow(attempts)) {
         return(until)
     }
+    # Short-circuit before slicing `recent` when no failure in `attempts` can
+    # ever produce a non-zero cooldown deadline.
+    has_any_fail <- !is.na(attempts$success) &
+        !attempts$success &
+        !is.na(attempts$error_kind) &
+        (attempts$error_kind == "transport" |
+            attempts$error_kind == "source_coordinate") &
+        !is.na(attempts$observed_at)
+    if (!any(has_any_fail)) {
+        return(until)
+    }
     recent <- data.table::as.data.table(data_node_ranking__recent_attempts(
         attempts,
         client,
@@ -1002,13 +1016,63 @@ data_node_ranking__cooling_until <- function(
     if (!nrow(recent)) {
         return(until)
     }
-    endpoints <- recent[,
-        list(deadline = data_node_ranking__cooldown_deadline(.SD, seconds)),
-        by = c("source_key", "url")
-    ]
-    until <- endpoints[candidates, on = c("source_key", "url")]$deadline
-    until[is.na(until)] <- 0
-    nodes <- recent[,
+    ep_fail_idx <- collapse::whichv(
+        !is.na(recent$success) &
+            !recent$success &
+            !is.na(recent$error_kind) &
+            (recent$error_kind == "transport" |
+                recent$error_kind == "source_coordinate") &
+            !is.na(recent$observed_at),
+        TRUE
+    )
+    if (!length(ep_fail_idx)) {
+        return(until)
+    }
+
+    cand_dt <- data.table::as.data.table(candidates)
+    fail_ep <- unique(collapse::ss(
+        recent,
+        ep_fail_idx,
+        c("source_key", "url"),
+        check = FALSE
+    ))
+    cand_ep <- unique(collapse::ss(
+        cand_dt,
+        j = c("source_key", "url"),
+        check = FALSE
+    ))
+    hit_ep <- fail_ep[cand_ep, on = c("source_key", "url"), nomatch = NULL]
+    if (nrow(hit_ep)) {
+        ep_rows <- recent[hit_ep, on = c("source_key", "url"), nomatch = NULL]
+        endpoints <- ep_rows[,
+            list(deadline = data_node_ranking__cooldown_deadline(.SD, seconds)),
+            by = c("source_key", "url")
+        ]
+        until <- endpoints[cand_dt, on = c("source_key", "url")]$deadline
+        collapse::setv(until, NA_real_, 0)
+    }
+
+    node_fail_idx <- ep_fail_idx[recent$error_kind[ep_fail_idx] == "transport"]
+    if (!length(node_fail_idx)) {
+        return(until)
+    }
+    fail_nodes <- collapse::funique(
+        recent$data_node[node_fail_idx],
+        sort = FALSE
+    )
+    hit_nodes <- intersect(
+        collapse::funique(cand_dt$data_node, sort = FALSE),
+        fail_nodes
+    )
+    if (!length(hit_nodes)) {
+        return(until)
+    }
+    node_rows <- collapse::ss(
+        recent,
+        recent$data_node %iin% hit_nodes,
+        check = FALSE
+    )
+    nodes <- node_rows[,
         list(
             deadline = data_node_ranking__cooldown_deadline(
                 .SD,
@@ -1019,8 +1083,8 @@ data_node_ranking__cooling_until <- function(
         ),
         by = "data_node"
     ]
-    node_until <- nodes[candidates, on = "data_node"]$deadline
-    node_until[is.na(node_until)] <- 0
+    node_until <- nodes[cand_dt, on = "data_node"]$deadline
+    collapse::setv(node_until, NA_real_, 0)
     pmax(until, node_until)
 }
 # }}}

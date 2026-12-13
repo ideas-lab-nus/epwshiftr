@@ -1,6 +1,6 @@
 # OPeNDAP Subset Acquisition & Frozen Recovery {{{
 local_test_cache(scope = "persist")
-withr::local_options(list(epwshiftr.progress = FALSE))
+withr::local_options(list(epwshiftr.ui.progress = FALSE))
 
 # Shared DAP, ESGF index, DuckDB, and recovery test helpers {{{
 qr_test__file_env <- environment()
@@ -1891,6 +1891,10 @@ test_that("acquisition replica cooldown avoids hot retries and keeps later recov
     )
     expect_equal(qr_test__vals(d), 1:32)
     expect_equal(sum(!subset_status(d, "attempts")$success), 2L)
+    expect_length(
+        list.files(file.path(d, "tmp"), pattern = "^attempt-"),
+        0L
+    )
 })
 
 # Pending Files on an occupied node must not repeatedly materialize unchanged attempts.
@@ -4137,6 +4141,10 @@ test_that("EsgStore$read_subset(), $subset_status(), and $import_subsets() deleg
     dst_dir <- withr::local_tempdir("odap-store-dst-")
 
     expect_true(qr_test__fetch(f, req, src_dir, workers = 1L)$complete)
+    expect_length(
+        list.files(file.path(src_dir, "tmp"), pattern = "^attempt-"),
+        0L
+    )
 
     src_store <- esg_store(src_dir, create = FALSE)
     withr::defer(src_store$close())

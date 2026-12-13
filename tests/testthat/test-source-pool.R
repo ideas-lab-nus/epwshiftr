@@ -1,7 +1,10 @@
 # Exercise actual readers so stable process reuse, source exclusion and caller
 # ownership cannot pass through a mocked scheduler implementation.
 test_that("persistent readers reuse processes and serialize a physical source", {
-    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    withr::local_options(
+        epwshiftr.cache.mode = FALSE,
+        epwshiftr.ui.progress = FALSE
+    )
     pool <- source_pool(2L, timeout = 10)
     on.exit(pool$close(force = TRUE), add = TRUE)
     initial <- vapply(pool$status(), `[[`, integer(1L), "pid")
@@ -49,7 +52,10 @@ test_that("persistent readers reuse processes and serialize a physical source", 
 # A resolved timeout is insufficient: the old OS process must be absent before
 # the queued same-source request is allowed to run on its replacement.
 test_that("a deadline retires the real reader before source reuse", {
-    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    withr::local_options(
+        epwshiftr.cache.mode = FALSE,
+        epwshiftr.ui.progress = FALSE
+    )
     pool <- source_pool(1L, timeout = .5)
     on.exit(pool$close(force = TRUE), add = TRUE)
     old <- ps::ps_handle(pool$status()[[1L]]$pid)
@@ -161,7 +167,10 @@ test_that("persistent reader output is opt-in and preserves process reuse", {
 # The public Store method lets its caller publish data from reusable readers
 # for two distinct physical sources and reuse completed output on a later call.
 test_that("Store publishes pooled extraction in its calling process", {
-    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    withr::local_options(
+        epwshiftr.cache.mode = FALSE,
+        epwshiftr.ui.progress = FALSE
+    )
     fixture <- exchange_test__fixture()
     on.exit(lapply(fixture$stores, function(store) store$close()), add = TRUE)
     store <- fixture$stores[[1L]]

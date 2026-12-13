@@ -126,7 +126,7 @@ The following fields are always included in the results:
   limit = 100L,
   type = "File",
   index_node = NULL,
-  progress = getOption("epwshiftr.progress", interactive()),
+  progress = getOption("epwshiftr.ui.progress", interactive()),
   ...
 )}
     \if{html}{\out{</div>}}
@@ -155,7 +155,7 @@ If \code{NULL}, the index node that created the Dataset result is
 used. Default: \code{NULL}.}
       \item{\code{progress}}{Whether to show a progress bar while collecting ESGF
 child search pages. By default, the value of option
-\code{epwshiftr.progress} is used, falling back to \code{\link[base:interactive]{base::interactive()}}.}
+\code{epwshiftr.ui.progress} is used, falling back to \code{\link[base:interactive]{base::interactive()}}.}
       \item{\code{...}}{Optional child-result scope filter \code{data_node}, plus the
 control parameters \code{replica}, \code{distrib}, \code{latest}, and \code{shards}.
 Query-level parameters such as \code{datetime_start} and

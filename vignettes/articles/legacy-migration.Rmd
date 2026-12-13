@@ -56,6 +56,59 @@ This naming update does not change the CRAN v0.1.4 API retained on `legacy`.
 Use `shift_reference()` to configure model or plan-backed references; EPW entry points execute generation or delivery.
 The CLI command names and persisted workflow stage names are unchanged.
 
+# Package Option Migration
+
+All package options now use a uniform `epwshiftr.<domain>.<key>` hierarchy with
+no legacy option aliases. Update `options(...)` and `getOption(...)` calls from
+both **CRAN v0.1.4** and earlier development versions using the mapping below:
+
+| Previous option | Current option | Default | Responsibility |
+| --- | --- | --- | --- |
+| `epwshiftr.dir` *(v0.1.4)* / `epwshiftr.dir_store` | `epwshiftr.dir.store` | `R_user_dir("epwshiftr", "data")` | Persistent store directory for manifests, downloads, subsets, and outputs. |
+| `epwshiftr.dir_cache` | `epwshiftr.dir.cache` | `R_user_dir("epwshiftr", "cache")` | Disposable cache directory for catalog and metadata responses. |
+| `epwshiftr.cache` | `epwshiftr.cache.mode` | `TRUE` | Cache policy: `TRUE` (normal), `FALSE` (disabled), or `"offline"` (cache-only). |
+| `epwshiftr.cache_max_size` | `epwshiftr.cache.max_size` | `1024^3` | Disposable cache capacity in bytes (1 GiB). |
+| `epwshiftr.cache_max_age` | `epwshiftr.cache.max_age` | `1800` | Disposable cache entry lifetime in seconds. |
+| `epwshiftr.cache_max_n` | `epwshiftr.cache.max_n` | `Inf` | Maximum number of cached entries. |
+| `epwshiftr.verbose` *(v0.1.4)* | `epwshiftr.ui.verbose` | `FALSE` | Print detailed diagnostic messages. |
+| `epwshiftr.progress` | `epwshiftr.ui.progress` | `interactive()` | Show progress bars for long-running operations. |
+| `epwshiftr.ui_height` | `epwshiftr.ui.height` | `NULL` | Optional terminal display height override. |
+| `epwshiftr.workers` | `epwshiftr.execution.workers` | `4L` | Default maximum concurrent remote source workers across workflows. |
+| `epwshiftr.query.timeout` | `epwshiftr.query.timeout` | `300` | ESGF catalog request timeout in seconds (unchanged). |
+| `epwshiftr.query.connect_timeout` | `epwshiftr.query.connect_timeout` | `30` | ESGF catalog connection timeout in seconds (unchanged). |
+| `epwshiftr.workers.cmip6` | `epwshiftr.cmip6.workers` | `NULL` | Optional CMIP6/ESGF worker ceiling (inherits `epwshiftr.execution.workers`). |
+| *(new)* | `epwshiftr.cmip6.node_workers` | `NULL` | Max concurrent OPeNDAP readers per ESGF data node (defaults to `min(workers, 4L)`). |
+| *(new)* | `epwshiftr.cmip6.replica_cooldown` | `60` | Cooldown seconds (`0`–`3600`) for failed OPeNDAP endpoints/nodes; `0` disables. |
+| *(new)* | `epwshiftr.cmip6.timeout` | `180` | Inactivity timeout in seconds (`>= 0.1`) for remote CMIP6 acquisition. |
+| `epwshiftr.workers.reanalysis` | `epwshiftr.reanalysis.workers` | `NULL` | Optional ERA5/reanalysis worker override (defaults to `min(workers, 3L)`). |
+| `epwshiftr.threshold_alpha` *(v0.1.4)* | `epwshiftr.morph.threshold_alpha` | `3` | Absolute alpha threshold before `"stretch"`/`"combined"` morphing falls back to `"shift"`. |
+
+Example migration for session options:
+
+```r
+# Before (v0.1.4 / earlier dev)
+options(
+    epwshiftr.dir = "~/epwshiftr-store",
+    epwshiftr.verbose = TRUE,
+    epwshiftr.threshold_alpha = 3,
+    epwshiftr.workers = 4L,
+    epwshiftr.workers.cmip6 = 6L,
+    epwshiftr.cache = TRUE
+)
+
+# After (current unified <domain>.<key> options)
+options(
+    epwshiftr.dir.store = "~/epwshiftr-store",
+    epwshiftr.ui.verbose = TRUE,
+    epwshiftr.morph.threshold_alpha = 3,
+    epwshiftr.execution.workers = 4L,
+    epwshiftr.cmip6.workers = 6L,
+    epwshiftr.cmip6.node_workers = 4L,
+    epwshiftr.cmip6.replica_cooldown = 60,
+    epwshiftr.cache.mode = TRUE
+)
+```
+
 # Concept Map
 
 | Legacy step | Store-native replacement | Why it changed |

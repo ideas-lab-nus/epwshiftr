@@ -35,6 +35,14 @@
 * Replaced the grid-extraction `nearest` count option with explicit spatial
   extraction methods: `"nearest"`, `"idw"`, `"bilinear"`, and `"mean"` (#123).
 
+* Standardized all package options to a uniform `epwshiftr.<domain>.<key>`
+  hierarchy, migrating `v0.1.4` options (`epwshiftr.dir`, `epwshiftr.verbose`,
+  `epwshiftr.threshold_alpha`) to `epwshiftr.dir.store` / `epwshiftr.dir.cache`,
+  `epwshiftr.ui.verbose`, and `epwshiftr.morph.threshold_alpha`, alongside
+  `epwshiftr.cache.*`, `epwshiftr.ui.*`, `epwshiftr.execution.workers`,
+  `epwshiftr.query.*`, `epwshiftr.cmip6.*`, and `epwshiftr.reanalysis.workers`.
+  See the legacy migration vignette for the complete option mapping (#355).
+
 ## New features
 
 ### High-level & staged future EPW workflows
@@ -67,11 +75,13 @@
   year ranges (`years = list(historical = ..., future = ...)`), `transform`- or
   `variables`-driven selection, `acquisition = c("opendap", "auto", "http")`
   (OPeNDAP multi-replica failover with optional per-file HTTP fallback into the
-  unified 2x2 native grid `subset_blocks` store), strict frequency matching
-  with no silent cross-frequency resampling, and direct spatial resampling
-  (`"nearest"`, `"bilinear"`, `"idw"`, `"mean"`) into `shift_morph()` and
-  `shift_epw_future()` with zero duplicate remote calls (#107, #126, #334,
-  #340, #352, #354).
+  unified 2x2 native grid `subset_blocks` store, configurable via
+  `epwshiftr.cmip6.workers`, `epwshiftr.cmip6.node_workers`,
+  `epwshiftr.cmip6.replica_cooldown`, and `epwshiftr.cmip6.timeout`), strict
+  frequency matching with no silent cross-frequency resampling, and direct
+  spatial resampling (`"nearest"`, `"bilinear"`, `"idw"`, `"mean"`) into
+  `shift_morph()` and `shift_epw_future()` with zero duplicate remote calls
+  (#107, #126, #334, #340, #352, #354, #355).
 
 * Added detached background execution, live terminal dashboards, and durable
   cross-session inspection and recovery via `shift_run()`, `shift_get()`,
@@ -141,9 +151,9 @@
   `shift_epw_future(..., calibration = shift_era5(...))` with zero duplicate
   downloads. Supports both CDS and ERA5 ARCO sources (with the ARCO time-series
   fast path enabled by default for `extraction_method = "nearest"`), bounded
-  `mirai` remote retrieval concurrency (`options(epwshiftr.workers)`,
-  `epwshiftr.workers.cmip6`, and `epwshiftr.workers.reanalysis` defaulting to
-  `min(epwshiftr.workers, 3L)` with single-writer store commits, request
+  `mirai` remote retrieval concurrency (`options(epwshiftr.execution.workers)`,
+  `epwshiftr.cmip6.workers`, and `epwshiftr.reanalysis.workers` defaulting to
+  `min(epwshiftr.execution.workers, 3L)` with single-writer store commits, request
   deduplication, and file-local ambiguous-submission state tracking), per-slice
   partial-failure recovery with fail-fast auth/licence checks and resumable
   `"partial"`/`"failed"` status tracking, diffuse shortwave radiation and total cloud cover, cached static
@@ -367,7 +377,7 @@
 * Now epwshiftr is able to download, parse and store CMIP6 Controlled
   Vocabularies (CVs) and Data Request data using the `EsgDict` class. Please
   see `?EsgDict` for details (#53).
-* A new option `epwshiftr.threshold_alpha` has been added to set the threshold
+* A new option `epwshiftr.morph.threshold_alpha` has been added to set the threshold
   of the absolute value for alpha, i.e. monthly-mean fractional change when
   performing morphing operations. The default value is set to `3`. If the
   morphing methods are set `"stretch"` or `"combined"`, and the absolute alpha

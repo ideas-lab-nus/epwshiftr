@@ -1964,7 +1964,7 @@ monthly_stretch_test__year <- function() {
 
 # Exercise both reference choices and the two invalid-stretch conditions.
 test_that("enhanced stretch fallbacks apply the recorded additive method", {
-    withr::local_options(epwshiftr.threshold_alpha = 3)
+    withr::local_options(epwshiftr.morph.threshold_alpha = 3)
     base_epw <- monthly_stretch_test__year()
     january <- which(base_epw$month == 1L)
     for (absolute in c(FALSE, TRUE)) {

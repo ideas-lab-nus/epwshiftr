@@ -267,7 +267,7 @@ test_that("delivery and store paths cannot contain one another", {
             file.path(root, "store", "exports"),
             file.path(root, "store")
         ),
-        "omit.*store.*epwshiftr.dir_store"
+        "omit.*store.*epwshiftr.dir.store"
     )
 })
 

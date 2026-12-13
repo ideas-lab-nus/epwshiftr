@@ -305,7 +305,7 @@ test_that("cache__mode(), cache__offline(), and cache__key() work across modes",
         expect_identical(cache__offline(), modes[[m]])
     }
 
-    withr::local_options(epwshiftr.cache = "bogus")
+    withr::local_options(epwshiftr.cache.mode = "bogus")
     expect_warning(result <- cache__mode(), "Unknown")
     expect_equal(result, "normal")
 
@@ -321,7 +321,7 @@ test_that("cache__set(), cache__get(), and cache__reset() manage the global cach
     d0 <- tempfile("epwshiftr-dir-cache-")
     d1 <- tempfile("cache-set1-")
     expected_dir <- normalizePath(d0, "/", mustWork = FALSE)
-    withr::local_options(list(epwshiftr.dir_cache = d0))
+    withr::local_options(list(epwshiftr.dir.cache = d0))
     withr::defer({
         cache__reset()
         unlink(c(d0, d1), recursive = TRUE)

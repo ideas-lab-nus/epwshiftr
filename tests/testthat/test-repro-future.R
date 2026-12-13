@@ -517,9 +517,9 @@ test_that("ShiftBatch with built-in aggregate exports unified product_id-keyed s
 
     tmp <- withr::local_tempdir()
     withr::local_options(
-        epwshiftr.workers.cmip6 = 1L,
-        epwshiftr.workers = 1L,
-        epwshiftr.dir_cache = file.path(tmp, "cache")
+        epwshiftr.cmip6.workers = 1L,
+        epwshiftr.execution.workers = 1L,
+        epwshiftr.dir.cache = file.path(tmp, "cache")
     )
     fix <- repro_test__future_fixture(
         tmp,
@@ -811,9 +811,9 @@ test_that("future_epw via subset_blocks preserves replica access_candidates and 
 
     tmp <- withr::local_tempdir()
     withr::local_options(
-        epwshiftr.workers.cmip6 = 1L,
-        epwshiftr.workers = 1L,
-        epwshiftr.dir_cache = file.path(tmp, "cache")
+        epwshiftr.cmip6.workers = 1L,
+        epwshiftr.execution.workers = 1L,
+        epwshiftr.dir.cache = file.path(tmp, "cache")
     )
     fix <- repro_test__future_fixture(tmp, site_id = "Singapore-tmy")
 
@@ -932,9 +932,9 @@ test_that("future_epw with ERA5 calibration keeps ERA5 out of cmip6_files and re
 
     tmp <- withr::local_tempdir()
     withr::local_options(
-        epwshiftr.workers.cmip6 = 1L,
-        epwshiftr.workers = 1L,
-        epwshiftr.dir_cache = file.path(tmp, "cache")
+        epwshiftr.cmip6.workers = 1L,
+        epwshiftr.execution.workers = 1L,
+        epwshiftr.dir.cache = file.path(tmp, "cache")
     )
     fix <- repro_test__future_fixture(
         tmp,
@@ -1263,9 +1263,9 @@ test_that("multi_year QDM preserves export_path across ShiftRun/ShiftBatch/reloa
 
     tmp <- withr::local_tempdir("repro-multi-year-")
     withr::local_options(
-        epwshiftr.workers.cmip6 = 1L,
-        epwshiftr.workers = 1L,
-        epwshiftr.dir_cache = file.path(tmp, "cache")
+        epwshiftr.cmip6.workers = 1L,
+        epwshiftr.execution.workers = 1L,
+        epwshiftr.dir.cache = file.path(tmp, "cache")
     )
     fix <- repro_test__future_fixture(
         tmp,

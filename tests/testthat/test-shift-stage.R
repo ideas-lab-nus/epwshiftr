@@ -27,7 +27,7 @@ stage_test__cache_dir <- withr::local_tempdir(
     .local_envir = stage_test__file_env
 )
 withr::local_options(
-    list(epwshiftr.dir_cache = stage_test__cache_dir),
+    list(epwshiftr.dir.cache = stage_test__cache_dir),
     .local_envir = stage_test__file_env
 )
 

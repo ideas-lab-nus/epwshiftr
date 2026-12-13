@@ -72,7 +72,7 @@ query__normalize_solr_response <- function(response) {
 cache__read_json <- function(
     url,
     strict = TRUE,
-    cache = cache__option("cache", TRUE),
+    cache = cache__option("cache.mode", TRUE),
     progress_callback = NULL,
     timeout = getOption("epwshiftr.query.timeout", 300),
     connect_timeout = getOption("epwshiftr.query.connect_timeout", 30),
@@ -1223,7 +1223,7 @@ EsgQuery <- R6::R6Class(
         #'
         #' @param progress Whether to show a progress bar while collecting ESGF
         #'        JSON search pages. By default, the value of option
-        #'        `epwshiftr.progress` is used, falling back to [base::interactive()].
+        #'        `epwshiftr.ui.progress` is used, falling back to [base::interactive()].
         #'
         #' @param ... Arguments passed to [EsgResultDataset] child collection
         #'        when `type` is `"File"` or `"Aggregation"`, including the
@@ -1266,7 +1266,7 @@ EsgQuery <- R6::R6Class(
             params = TRUE,
             type = "Dataset",
             fields = NULL,
-            progress = getOption("epwshiftr.progress", interactive()),
+            progress = getOption("epwshiftr.ui.progress", interactive()),
             ...
         ) {
             type <- query_result__type(type)

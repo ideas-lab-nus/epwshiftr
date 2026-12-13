@@ -244,7 +244,7 @@ term__height <- function(height = NULL, terminal = NULL) {
         h <- terminal$height()
     }
     if (is.null(h)) {
-        h <- getOption("epwshiftr.ui_height")
+        h <- getOption("epwshiftr.ui.height")
     }
     if (is.null(h)) {
         detected <- if (!is.null(terminal) && is.function(terminal$height)) {
