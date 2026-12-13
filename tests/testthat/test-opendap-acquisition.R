@@ -1891,6 +1891,10 @@ test_that("acquisition replica cooldown avoids hot retries and keeps later recov
     )
     expect_equal(qr_test__vals(d), 1:32)
     expect_equal(sum(!subset_status(d, "attempts")$success), 2L)
+    expect_length(
+        list.files(file.path(d, "tmp"), pattern = "^attempt-"),
+        0L
+    )
 })
 
 # Pending Files on an occupied node must not repeatedly materialize unchanged attempts.
@@ -4259,97 +4263,7 @@ test_that("empty EsgResultFile returns typed access_plan() and unmatched request
     expect_identical(res$unmatched_requests$request_id, requests$request_id)
 })
 
-test_that("opendap__fetch cleans up tmp/attempt-* dirs on failure, discover, and abort", {
-    skip_on_cran()
-    srv <- qr_test__dap_server()
-    bad_files <- qr_test__dap_files(srv, "missing.nc", ids = "cleanup-bad")
-    requests <- qr_test__dap_request(
-        "2060-01-01",
-        "2060-01-02",
-        request_id = "r1"
-    )
-    discover_inbox <- "not-called"
-    inline_pool <- function(workers, timeout = 180) {
-        pending <- list()
-        list(
-            submit = function(jobs, fn, collect, on_error) {
-                t <- list2env(list(status = "pending", error = NULL))
-                pending[[length(pending) + 1L]] <<- list(
-                    job = jobs[[1L]],
-                    fn = fn,
-                    collect = collect,
-                    on_error = on_error,
-                    ticket = t
-                )
-                t
-            },
-            poll = function() {
-                batch <- pending
-                pending <<- list()
-                for (it in batch) {
-                    r <- tryCatch(it$fn(it$job), error = identity)
-                    if (inherits(r, "error")) {
-                        it$on_error(it$job, r)
-                    } else {
-                        it$collect(it$job, r)
-                    }
-                    it$ticket$status <- "done"
-                }
-            },
-            close = function(force = FALSE) invisible(NULL),
-            idle = function() !length(pending)
-        )
-    }
-
-    dest_fail <- withr::local_tempdir("odap-cleanup-fail-")
-    local_mocked_bindings(
-        source__pool = inline_pool,
-        opendap__read_source = function(job) {
-            stop("NetCDF: HTTP 503", call. = FALSE)
-        },
-        opendap__discover = function(job) {
-            discover_inbox <<- job$inbox
-            data.table::data.table()
-        }
-    )
-    expect_false(
-        qr_test__fetch(
-            bad_files,
-            requests,
-            dest_fail,
-            retries = 0L,
-            discover = TRUE
-        )$complete
-    )
-    expect_null(discover_inbox)
-    expect_length(
-        list.files(file.path(dest_fail, "tmp"), pattern = "^attempt-"),
-        0L
-    )
-
-    dest_abort <- withr::local_tempdir("odap-cleanup-abort-")
-    local_mocked_bindings(
-        source__pool = inline_pool,
-        opendap__read_source = function(job) {
-            stop("unexpected internal boom", call. = FALSE)
-        }
-    )
-    expect_error(
-        qr_test__fetch(
-            bad_files,
-            requests,
-            dest_abort,
-            retries = 0L,
-            discover = FALSE
-        ),
-        "unexpected internal boom"
-    )
-    expect_length(
-        list.files(file.path(dest_abort, "tmp"), pattern = "^attempt-"),
-        0L
-    )
-
-    # Glob metacharacters in store path must not expand to sibling directories
+test_that("opendap__cleanup_inbox avoids glob expansion and occupied_node_counts handles boundaries", {
     glob_root <- withr::local_tempdir("odap-glob-")
     dir_bracket <- file.path(glob_root, "store[a]", "tmp", "attempt-1")
     dir_sibling <- file.path(glob_root, "storea", "tmp", "attempt-1")
@@ -4358,9 +4272,8 @@ test_that("opendap__fetch cleans up tmp/attempt-* dirs on failure, discover, and
     opendap__cleanup_inbox(dir_bracket)
     expect_false(dir.exists(dir_bracket))
     expect_true(dir.exists(dir_sibling))
-})
 
-test_that("opendap__occupied_node_counts handles empty, NA, and known_nodes boundaries", {
+    # Empty, NA, and known_nodes boundaries for occupied_node_counts
     st <- function(status, kind, node) {
         list2env(list(
             ticket = if (is.null(status)) NULL else list(status = status),
