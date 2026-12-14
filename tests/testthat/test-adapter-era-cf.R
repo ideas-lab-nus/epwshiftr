@@ -519,4 +519,58 @@ test_that("era__canonical_hourly falls back to Cartesian join when identical utc
     expect_equal(out$data$ps, c(101000, 101500, 101000, 101500, 101100))
 })
 
+test_that("era__canonical_hourly clamps ERA5 packing noise and rejects true violations", {
+    tm <- as.POSIXct("2020-01-01 00:00:00", tz = "UTC") + (0:1) * 3600
+    mk <- function(val, u, t = tm) {
+        list(
+            data = data.table::data.table(
+                utc_time = t,
+                grid_lon = 104,
+                grid_lat = 1.25,
+                grid_dist_km = 0,
+                value = val
+            ),
+            units = u,
+            step_seconds = 3600
+        )
+    }
+
+    raw <- list(
+        rsds = mk(c(-3.24e-4, 100) * 3600, "J m-2", tm + 3600),
+        fdir = mk(c(0, 100.0005) * 3600, "J m-2", tm + 3600),
+        rlds = mk(c(-2e-4, 350) * 3600, "J m-2", tm + 3600),
+        tas = mk(c(300, 300), "K"),
+        tdps = mk(c(300.0027, 298), "K"),
+        ps = mk(c(101000, 101000), "Pa"),
+        clt = mk(c(-1e-7, 1 + 1e-7), "1"),
+        pr = mk(c(-5e-7 / 1000, 1e-4), "m")
+    )
+    res <- era__canonical_hourly(
+        raw,
+        c("rsds", "rsdsdiff", "rlds", "hurs", "huss", "clt", "pr")
+    )
+    expect_equal(res$data$rsds, c(0, 100))
+    expect_equal(res$data$rsdsdiff, c(0, 0))
+    expect_equal(res$data$rlds, c(0, 350))
+    expect_equal(res$data$clt, c(0, 100))
+    expect_equal(res$data$pr[[1L]], 0)
+    expect_equal(res$data$hurs[[1L]], 100)
+    expect_identical(
+        reanalysis__packing_diagnostic(res$adjustments)$code,
+        "reanalysis_packing_tolerance_clamped"
+    )
+
+    expect_error(
+        era__canonical_hourly(
+            list(rsds = mk(c(-0.05, 100) * 3600, "J m-2")),
+            "rsds"
+        ),
+        "FDIR exceeds SSRD"
+    )
+    expect_error(
+        era__canonical_hourly(list(pr = mk(c(-5e-7, 0), "m")), "pr"),
+        "precipitation"
+    )
+})
+
 # vim: fdm=marker :

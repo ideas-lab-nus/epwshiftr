@@ -569,8 +569,168 @@ era__convert_source <- function(source, source_variable, step_seconds = NULL) {
 }
 # }}}
 
-# Combine primitive ERA source fields and derive the canonical humidity and
-# wind variables required by weather transformations.
+# Tightly bounded tolerances for ERA5 GRIB/NetCDF float32 packing resolution.
+# Units are explicit per field:
+# - tdps_above_tas: K (dew-point overshoot above dry-bulb temperature)
+# - rsds_negative, fdir_negative, rlds_negative, fdir_above_rsds: W/m^2
+# - clt_bounds: cloud-cover fraction [0, 1] (scaled by clt_scale for %)
+# - pr_negative: mm (= kg/m^2) per hourly step (scaled by pr_scale for flux)
+# Violations exceeding these bounds are left untouched so downstream validation
+# aborts strictly.
+ERA_PACKING_TOLERANCES <- list(
+    tdps_above_tas = 0.01,
+    rsds_negative = 1e-3,
+    fdir_negative = 1e-3,
+    rlds_negative = 1e-3,
+    fdir_above_rsds = 1e-3,
+    clt_bounds = 1e-6,
+    pr_negative = 1e-6
+)
+
+# Return a copy of an hourly ERA5 table with tiny float32/GRIB packing artefacts
+# clamped within ERA_PACKING_TOLERANCES, together with per-field audit counts
+# and maximum deltas. Callers supply unit scales for cloud cover (clt_scale = 1
+# for [0, 1] fraction or 100 for [0, 100]%) and precipitation (pr_scale = 1 for
+# mm/step or 1 / step_seconds for kg m-2 s-1). Values exceeding tolerances are
+# preserved untouched so strict physical validation aborts downstream.
+# era__sanitize_packing_table {{{
+era__sanitize_packing_table <- function(data, clt_scale = 1, pr_scale = 1) {
+    out <- data.table::copy(data)
+    data.table::setDT(out)
+    tol <- ERA_PACKING_TOLERANCES
+    zero_audit <- list(hours = 0L, max_delta = 0)
+    clamp_nonneg <- function(col, limit) {
+        if (!col %in% names(out)) {
+            return(zero_audit)
+        }
+        vals <- out[[col]]
+        idx <- collapse::whichv(
+            is.finite(vals) & vals < 0 & vals >= -limit,
+            TRUE
+        )
+        if (!length(idx)) {
+            return(zero_audit)
+        }
+        max_delta <- max(-vals[idx])
+        data.table::set(out, i = idx, j = col, value = 0)
+        list(hours = as.integer(length(idx)), max_delta = max_delta)
+    }
+    clamp_above <- function(col, cap_col, limit) {
+        if (!all(c(col, cap_col) %in% names(out))) {
+            return(zero_audit)
+        }
+        vals <- out[[col]]
+        caps <- out[[cap_col]]
+        delta <- vals - caps
+        idx <- collapse::whichv(
+            is.finite(vals) & is.finite(caps) & delta > 0 & delta <= limit,
+            TRUE
+        )
+        if (!length(idx)) {
+            return(zero_audit)
+        }
+        max_delta <- max(delta[idx])
+        data.table::set(out, i = idx, j = col, value = caps[idx])
+        list(hours = as.integer(length(idx)), max_delta = max_delta)
+    }
+
+    # Clamp tiny negative radiation fluxes first so a slightly negative rsds
+    # paired with fdir == 0 does not double-count as fdir > rsds.
+    rsds_audit <- clamp_nonneg("rsds", tol$rsds_negative)
+    fdir_audit <- clamp_nonneg("fdir", tol$fdir_negative)
+    rlds_audit <- clamp_nonneg("rlds", tol$rlds_negative)
+    fdir_over_audit <- clamp_above("fdir", "rsds", tol$fdir_above_rsds)
+    td_audit <- clamp_above("tdps", "tas", tol$tdps_above_tas)
+
+    clt_audit <- zero_audit
+    if ("clt" %in% names(out)) {
+        clt_vals <- out$clt
+        clt_tol <- tol$clt_bounds * clt_scale
+        idx_low <- collapse::whichv(
+            is.finite(clt_vals) & clt_vals < 0 & clt_vals >= -clt_tol,
+            TRUE
+        )
+        idx_high <- collapse::whichv(
+            is.finite(clt_vals) &
+                clt_vals > clt_scale &
+                clt_vals <= clt_scale + clt_tol,
+            TRUE
+        )
+        clt_max <- 0
+        if (length(idx_low)) {
+            clt_max <- max(clt_max, max(-clt_vals[idx_low]))
+            data.table::set(out, i = idx_low, j = "clt", value = 0)
+        }
+        if (length(idx_high)) {
+            clt_max <- max(clt_max, max(clt_vals[idx_high] - clt_scale))
+            data.table::set(out, i = idx_high, j = "clt", value = clt_scale)
+        }
+        clt_audit <- list(
+            hours = as.integer(length(idx_low) + length(idx_high)),
+            max_delta = clt_max
+        )
+    }
+
+    pr_audit <- clamp_nonneg("pr", tol$pr_negative * pr_scale)
+
+    list(
+        data = out,
+        adjustments = list(
+            tdps_above_tas = td_audit,
+            rsds_negative = rsds_audit,
+            fdir_negative = fdir_audit,
+            rlds_negative = rlds_audit,
+            fdir_above_rsds = fdir_over_audit,
+            clt_bounds = clt_audit,
+            pr_negative = pr_audit
+        )
+    )
+}
+# }}}
+
+# Format an info diagnostic whenever hourly ERA5 packing sanitization clamped
+# one or more float32 quantization artefacts; returns NULL when untouched.
+# reanalysis__packing_diagnostic {{{
+reanalysis__packing_diagnostic <- function(adjustments) {
+    if (is.null(adjustments) || !is.list(adjustments)) {
+        return(NULL)
+    }
+    hit_names <- names(adjustments)[vapply(
+        adjustments,
+        function(x) is.list(x) && isTRUE(x$hours > 0L),
+        logical(1L)
+    )]
+    if (!length(hit_names)) {
+        return(NULL)
+    }
+    parts <- vapply(
+        hit_names,
+        function(nm) {
+            sprintf(
+                "%s (%d h, max %.2e)",
+                nm,
+                as.integer(adjustments[[nm]]$hours),
+                as.numeric(adjustments[[nm]]$max_delta)
+            )
+        },
+        character(1L)
+    )
+    shift_stage__diagnostic(
+        "observed reference",
+        "info",
+        "reanalysis_packing_tolerance_clamped",
+        sprintf(
+            "Clamped ERA5 float32 packing noise within documented tolerances: %s.",
+            paste(parts, collapse = "; ")
+        ),
+        action = "Values exceeding packing tolerances are still rejected strictly."
+    )
+}
+# }}}
+
+# Combine primitive ERA source fields, sanitize bounded float32 packing noise,
+# validate physical bounds strictly, and derive the canonical humidity and wind
+# variables required by weather transformations.
 # era__canonical_hourly {{{
 era__canonical_hourly <- function(raw, variables, step_seconds = 3600) {
     step_check <- physical_units__validate_step(
@@ -650,49 +810,102 @@ era__canonical_hourly <- function(raw, variables, step_seconds = 3600) {
     grid_lon <- first_grid$grid_lon[[1L]]
     grid_dist_km <- first_grid$grid_dist_km[[1L]]
 
+    sanitized <- era__sanitize_packing_table(
+        common,
+        clt_scale = 100,
+        pr_scale = 1 / step_check$value
+    )
+    common <- sanitized$data
+
+    # Enforce strict physical bounds on every present column after packing
+    # sanitization so above-tolerance violations never slip into daily/monthly
+    # aggregation or humidity derivation.
     if ("rsdsdiff" %in% variables) {
         # Subtraction is valid only for matched horizontal interval means.
         diffuse <- common$rsds - common$fdir
         if (
             any(!is.finite(diffuse)) ||
-                any(diffuse < -1e-6) ||
-                any(common$fdir < -1e-6) ||
-                any(common$rsds < -1e-6)
+                any(diffuse < 0) ||
+                any(common$fdir < 0) ||
+                any(common$rsds < 0)
         ) {
             cli::cli_abort(
                 "ERA5 shortwave fields contain invalid negative flux or FDIR exceeds SSRD."
             )
         }
-        data.table::set(common, j = "rsdsdiff", value = pmax(0, diffuse))
+        data.table::set(common, j = "rsdsdiff", value = diffuse)
+    } else if (
+        ("rsds" %in%
+            names(common) &&
+            any(is.finite(common$rsds) & common$rsds < 0)) ||
+            ("fdir" %in%
+                names(common) &&
+                any(is.finite(common$fdir) & common$fdir < 0))
+    ) {
+        cli::cli_abort(
+            "ERA5 shortwave fields contain invalid negative flux or FDIR exceeds SSRD."
+        )
+    }
+    if (
+        "rlds" %in%
+            names(common) &&
+            any(is.finite(common$rlds) & common$rlds < 0)
+    ) {
+        cli::cli_abort(
+            "ERA5 longwave radiation contains invalid negative flux."
+        )
+    }
+    if ("pr" %in% names(common) && any(is.finite(common$pr) & common$pr < 0)) {
+        cli::cli_abort("ERA5 precipitation contains invalid negative values.")
+    }
+    if (
+        "clt" %in%
+            names(common) &&
+            any(is.finite(common$clt) & (common$clt < 0 | common$clt > 100))
+    ) {
+        cli::cli_abort("ERA5 cloud cover is outside [0, 100]%.")
+    }
+    if (
+        all(c("tdps", "tas") %in% names(common)) &&
+            any(
+                is.finite(common$tdps) &
+                    is.finite(common$tas) &
+                    common$tdps > common$tas
+            )
+    ) {
+        cli::cli_abort(
+            "ERA5 dew point temperature exceeds air temperature beyond packing tolerance."
+        )
     }
 
-    if ("hurs" %in% variables) {
-        relative_hurs <- 100 *
-            exp(
-                epwphys__psychro_ln_pws(common$tdps - 273.15) -
-                    epwphys__psychro_ln_pws(common$tas - 273.15)
-            )
-        data.table::set(
-            common,
-            j = "hurs",
-            value = pmin(100, pmax(0, relative_hurs))
-        )
-    }
-    if ("huss" %in% variables) {
-        relative <- 100 *
-            exp(
-                epwphys__psychro_ln_pws(common$tdps - 273.15) -
-                    epwphys__psychro_ln_pws(common$tas - 273.15)
-            )
-        data.table::set(
-            common,
-            j = "huss",
-            value = epwphys__huss_from_rh_si(
-                common$tas - 273.15,
-                relative,
-                common$ps
+    if (any(c("hurs", "huss") %in% variables)) {
+        # tdps <= tas has been strictly validated above; pmin(100, ...) only
+        # guards sub-ULP rounding when tdps == tas.
+        relative <- pmin(
+            100,
+            pmax(
+                0,
+                100 *
+                    exp(
+                        epwphys__psychro_ln_pws(common$tdps - 273.15) -
+                            epwphys__psychro_ln_pws(common$tas - 273.15)
+                    )
             )
         )
+        if ("hurs" %in% variables) {
+            data.table::set(common, j = "hurs", value = relative)
+        }
+        if ("huss" %in% variables) {
+            data.table::set(
+                common,
+                j = "huss",
+                value = epwphys__huss_from_rh_si(
+                    common$tas - 273.15,
+                    relative,
+                    common$ps
+                )
+            )
+        }
     }
     if ("sfcWind" %in% variables) {
         data.table::set(
@@ -720,7 +933,8 @@ era__canonical_hourly <- function(raw, variables, step_seconds = 3600) {
             lat = grid_lat,
             distance_km = grid_dist_km,
             elevation_m = NA_real_
-        )
+        ),
+        adjustments = sanitized$adjustments
     )
 }
 # }}}
@@ -934,7 +1148,8 @@ era__normalize <- function(raw, variables, frequencies, site, years) {
     list(
         data = data.table::rbindlist(rows, use.names = TRUE, fill = TRUE),
         grid = hourly$grid,
-        timezone = timezone
+        timezone = timezone,
+        adjustments = hourly$adjustments
     )
 }
 # }}}
@@ -1336,7 +1551,8 @@ reanalysis__persist <- function(
                 ),
                 action = "Supply an explicit elevation policy in a future workflow if correction is required."
             )
-        }
+        },
+        reanalysis__packing_diagnostic(normalized$adjustments)
     )
     shift_stage__new(
         ShiftClimate,

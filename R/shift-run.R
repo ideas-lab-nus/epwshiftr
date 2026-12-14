@@ -2295,7 +2295,8 @@ shift_run__extract_reanalysis <- function(
         normalized <- list(
             data = data.table::rbindlist(rows, use.names = TRUE, fill = TRUE),
             grid = hourly$grid,
-            timezone = timezone
+            timezone = timezone,
+            adjustments = hourly$adjustments
         )
         persisted <- reanalysis__persist(
             store = store,
