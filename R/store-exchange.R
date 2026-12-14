@@ -780,6 +780,8 @@ store_exchange__import <- function(
                         source_tag = rep(NA_character_, length(reg_idx)),
                         source_commit = rep(NA_character_, length(reg_idx)),
                         metadata_json = meta_jsons,
+                        storage_state = rep("internal", length(reg_idx)),
+                        pruned_at = state__na_utc(length(reg_idx)),
                         created_at = rep(now_reg, length(reg_idx)),
                         updated_at = rep(now_reg, length(reg_idx)),
                         stringsAsFactors = FALSE

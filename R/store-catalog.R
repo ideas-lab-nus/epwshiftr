@@ -90,6 +90,12 @@ store_catalog__add_columns <- function(exec, specs) {
 }
 # }}}
 
+# Shared storage-state schema columns added across artifact and output tables.
+STORE_CATALOG_STORAGE_COLS <- c(
+    "storage_state VARCHAR DEFAULT 'internal'",
+    "pruned_at TIMESTAMP"
+)
+
 # Inspect persisted declarations on every open so external repairs or
 # damage are visible without repeating already satisfied DDL.
 # store_catalog__init_schema {{{
@@ -117,7 +123,8 @@ store_catalog__init_schema <- function(self, private) {
             relative_path VARCHAR, checksum VARCHAR, checksum_type VARCHAR, size DOUBLE,
             status VARCHAR, query_id VARCHAR, file_key VARCHAR, dict_id VARCHAR,
             source_url VARCHAR, source_repo VARCHAR, source_tag VARCHAR, source_commit VARCHAR,
-            metadata_json VARCHAR, created_at TIMESTAMP, updated_at TIMESTAMP
+            metadata_json VARCHAR, storage_state VARCHAR DEFAULT 'internal',
+            pruned_at TIMESTAMP, created_at TIMESTAMP, updated_at TIMESTAMP
         )"
     )
     exec(
@@ -219,12 +226,15 @@ store_catalog__init_schema <- function(self, private) {
             result_id VARCHAR PRIMARY KEY, plan_id VARCHAR, file_key VARCHAR, query_id VARCHAR,
             artifact_id VARCHAR, output_path VARCHAR, year INTEGER, row_count INTEGER,
             unique_time_count INTEGER, time_min TIMESTAMP, time_max TIMESTAMP,
-            lon_actual DOUBLE, lat_actual DOUBLE, completed_at TIMESTAMP
+            lon_actual DOUBLE, lat_actual DOUBLE,
+            storage_state VARCHAR DEFAULT 'internal', pruned_at TIMESTAMP,
+            completed_at TIMESTAMP
         )"
     )
     store_catalog__add_columns(
         exec,
         list(
+            artifact = STORE_CATALOG_STORAGE_COLS,
             esg_file = "deprecated BOOLEAN",
             file_catalog = c(
                 "latest BOOLEAN",
@@ -233,7 +243,8 @@ store_catalog__init_schema <- function(self, private) {
                 "deprecated BOOLEAN"
             ),
             extraction_plan = "calendar VARCHAR",
-            extraction_grid_source = "grid_elevation_m DOUBLE"
+            extraction_grid_source = "grid_elevation_m DOUBLE",
+            extraction_result = STORE_CATALOG_STORAGE_COLS
         )
     )
     store_catalog__init_epw_morph_schema(exec)
@@ -368,7 +379,8 @@ store_catalog__init_epw_morph_schema <- function(exec) {
             result_id VARCHAR PRIMARY KEY, morph_id VARCHAR, case_id VARCHAR, artifact_id VARCHAR,
             output_path VARCHAR, row_count INTEGER, output_type VARCHAR, sequence_id VARCHAR,
             weather_year INTEGER, calendar VARCHAR, stochastic_seed INTEGER, member_count INTEGER,
-            provenance_json VARCHAR, created_at TIMESTAMP
+            provenance_json VARCHAR, storage_state VARCHAR DEFAULT 'internal',
+            pruned_at TIMESTAMP, created_at TIMESTAMP
         )"
     )
     exec(
@@ -378,12 +390,15 @@ store_catalog__init_epw_morph_schema <- function(exec) {
             variant_label VARCHAR, period VARCHAR, output_type VARCHAR, sequence_id VARCHAR,
             weather_year INTEGER, calendar VARCHAR, stochastic_seed INTEGER, member_count INTEGER,
             provenance_json VARCHAR, qa_status VARCHAR, readback_verified BOOLEAN, qa_json VARCHAR,
-            package_version VARCHAR, created_at TIMESTAMP
+            package_version VARCHAR, storage_state VARCHAR DEFAULT 'internal',
+            pruned_at TIMESTAMP, export_path VARCHAR, export_sha256 VARCHAR,
+            export_size DOUBLE, created_at TIMESTAMP
         )"
     )
     # Existing stores may predate valid-row pooling, year-addressable
-    # result/output columns, write-time QA columns, or output package_version;
-    # add each nullable column idempotently.
+    # result/output columns, write-time QA columns, output package_version,
+    # or v3.0.0 storage-state and external export tracking columns; add each
+    # nullable column idempotently.
     year_cols <- c(
         "output_type VARCHAR",
         "sequence_id VARCHAR",
@@ -398,16 +413,23 @@ store_catalog__init_epw_morph_schema <- function(exec) {
         "readback_verified BOOLEAN",
         "qa_json VARCHAR"
     )
+    export_cols <- c(
+        "export_path VARCHAR",
+        "export_sha256 VARCHAR",
+        "export_size DOUBLE"
+    )
     store_catalog__add_columns(
         exec,
         list(
             epw_climate_summary = "n_valid INTEGER",
-            epw_morph_result = year_cols,
+            epw_morph_result = c(year_cols, STORE_CATALOG_STORAGE_COLS),
             epw_output = c(
                 "result_id VARCHAR",
                 year_cols,
                 qa_cols,
-                "package_version VARCHAR"
+                "package_version VARCHAR",
+                STORE_CATALOG_STORAGE_COLS,
+                export_cols
             )
         )
     )
@@ -764,6 +786,18 @@ store_catalog__register_artifacts <- function(self, private, specs) {
             status_vec <- rep.int("available", n)
         }
 
+        if ("storage_state" %in% spec_names) {
+            storage_state_vec <- specs[["storage_state"]]
+            checkmate::assert_character(
+                storage_state_vec,
+                any.missing = FALSE,
+                len = n
+            )
+            checkmate::assert_subset(storage_state_vec, STATE_STORAGE_STATES)
+        } else {
+            storage_state_vec <- rep.int("internal", n)
+        }
+
         if ("checksum_type" %in% spec_names) {
             checksum_type_vec <- specs[["checksum_type"]]
             checkmate::assert_character(
@@ -854,6 +888,7 @@ store_catalog__register_artifacts <- function(self, private, specs) {
         role_raw_list <- vector("list", n)
         project_vec <- rep.int(NA_character_, n)
         status_vec <- character(n)
+        storage_state_vec <- character(n)
         checksum_vec <- rep.int(NA_character_, n)
         checksum_missing <- logical(n)
         checksum_type_vec <- character(n)
@@ -887,6 +922,14 @@ store_catalog__register_artifacts <- function(self, private, specs) {
             status_i <- if ("status" %in% nm) spec[["status"]] else "available"
             checkmate::assert_choice(status_i, STORE_ARTIFACT_STATUSES)
             status_vec[[i]] <- status_i
+
+            ss_i <- if ("storage_state" %in% nm) {
+                spec[["storage_state"]]
+            } else {
+                "internal"
+            }
+            checkmate::assert_choice(ss_i, STATE_STORAGE_STATES)
+            storage_state_vec[[i]] <- ss_i
 
             ct_i <- if ("checksum_type" %in% nm) {
                 spec[["checksum_type"]]
@@ -1075,6 +1118,8 @@ store_catalog__register_artifacts <- function(self, private, specs) {
             source_tag = source_tag_vec,
             source_commit = source_commit_vec,
             metadata_json = metadata_json,
+            storage_state = storage_state_vec,
+            pruned_at = state__na_utc(n),
             created_at = rep(now, n),
             updated_at = rep(now, n),
             stringsAsFactors = FALSE
@@ -4301,6 +4346,143 @@ store_parquet__read_chunks <- function(
         return(parts[[1L]])
     }
     data.table::rbindlist(parts[seq_len(n_used)], use.names = TRUE, fill = TRUE)
+}
+# }}}
+
+# Ensure storage_state, pruned_at, and optional external export columns exist
+# with stable types on catalog/manifest tables while keeping 0-row tables at
+# 0 rows (including 0-column data.table() inputs).
+# store_catalog__normalize_storage_state {{{
+store_catalog__normalize_storage_state <- function(
+    rows,
+    default_state = "internal",
+    include_export = FALSE,
+    copy = TRUE
+) {
+    checkmate::assert_choice(default_state, STATE_STORAGE_STATES)
+    checkmate::assert_flag(include_export)
+    checkmate::assert_flag(copy)
+    rows <- if (isTRUE(copy)) {
+        data.table::as.data.table(data.table::copy(rows))
+    } else {
+        data.table::as.data.table(rows)
+    }
+    n_rows <- nrow(rows)
+
+    if (!"storage_state" %in% names(rows)) {
+        data.table::set(
+            rows,
+            j = "storage_state",
+            value = rep(default_state, n_rows)
+        )
+    } else if (n_rows > 0L) {
+        col <- as.character(rows[["storage_state"]])
+        missing <- is.na(col) | !nzchar(col)
+        if (any(missing)) {
+            col[missing] <- default_state
+        }
+        if (!identical(col, rows[["storage_state"]])) {
+            data.table::set(rows, j = "storage_state", value = col)
+        }
+    } else if (!is.character(rows[["storage_state"]])) {
+        data.table::set(rows, j = "storage_state", value = character())
+    }
+
+    if (!"pruned_at" %in% names(rows)) {
+        data.table::set(rows, j = "pruned_at", value = state__na_utc(n_rows))
+    } else if (!inherits(rows[["pruned_at"]], "POSIXct")) {
+        coerced <- if (n_rows > 0L) {
+            raw <- rows[["pruned_at"]]
+            if (is.character(raw)) {
+                raw[!nzchar(trimws(raw))] <- NA_character_
+                as.POSIXct(
+                    raw,
+                    tz = "UTC",
+                    tryFormats = c(
+                        "%Y-%m-%dT%H:%M:%OSZ",
+                        "%Y-%m-%dT%H:%M:%OS",
+                        "%Y-%m-%d %H:%M:%OS",
+                        "%Y-%m-%d"
+                    )
+                )
+            } else {
+                as.POSIXct(raw, origin = "1970-01-01", tz = "UTC")
+            }
+        } else {
+            state__na_utc(0L)
+        }
+        data.table::set(rows, j = "pruned_at", value = coerced)
+    }
+
+    if (isTRUE(include_export)) {
+        export_defaults <- list(
+            export_path = NA_character_,
+            export_sha256 = NA_character_,
+            export_size = NA_real_
+        )
+        for (nm in names(export_defaults)) {
+            if (!nm %in% names(rows)) {
+                data.table::set(
+                    rows,
+                    j = nm,
+                    value = rep(export_defaults[[nm]], n_rows)
+                )
+            } else if (identical(nm, "export_size") && !is.double(rows[[nm]])) {
+                data.table::set(rows, j = nm, value = as.double(rows[[nm]]))
+            } else if (
+                !identical(nm, "export_size") && !is.character(rows[[nm]])
+            ) {
+                data.table::set(rows, j = nm, value = as.character(rows[[nm]]))
+            }
+        }
+    }
+    rows[]
+}
+# }}}
+
+# Mark catalog or manifest rows as safely pruned in chunked IN (...) batches
+# so provenance remains queryable after underlying files are reclaimed. Returns
+# the total number of rows updated in DuckDB.
+# store_catalog__mark_pruned {{{
+store_catalog__mark_pruned <- function(
+    conn,
+    table,
+    key_col,
+    keys,
+    pruned_at = state__now_utc()
+) {
+    checkmate::assert_choice(
+        table,
+        c("artifact", "extraction_result", "epw_morph_result", "epw_output")
+    )
+    checkmate::assert_string(key_col, min.chars = 1L)
+    checkmate::assert_posixct(pruned_at, len = 1L, any.missing = FALSE)
+    conn <- store_catalog__resolve_conn(conn)
+
+    keys <- collapse::funique(collapse::na_rm(as.character(keys)), sort = FALSE)
+    n <- length(keys)
+    if (!n) {
+        return(invisible(0L))
+    }
+
+    q_table <- ddb_ident(conn, table)
+    q_col <- ddb_ident(conn, key_col)
+    ts_lit <- ddb_literal(conn, pruned_at)
+    chunk_size <- 2000L
+    starts <- seq.int(1L, n, by = chunk_size)
+    updated <- 0L
+    for (s in starts) {
+        e <- min(s + chunk_size - 1L, n)
+        sql <- sprintf(
+            "UPDATE %s SET storage_state = 'pruned', pruned_at = %s WHERE %s IN (%s)",
+            q_table,
+            ts_lit,
+            q_col,
+            paste(ddb_literal(conn, keys[s:e]), collapse = ",")
+        )
+        updated <- updated + as.integer(ddb_exec(conn, sql))
+    }
+    invisible(updated)
 }
 # }}}
 

@@ -1902,6 +1902,8 @@ store_extract__result_row <- function(
         time_max = max(dt$time),
         lon_actual = dt$lon[[1L]],
         lat_actual = dt$lat[[1L]],
+        storage_state = "internal",
+        pruned_at = state__na_utc(),
         completed_at = state__now_utc(),
         stringsAsFactors = FALSE
     )

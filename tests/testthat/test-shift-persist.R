@@ -489,4 +489,111 @@ test_that("shift_run_store__run_register batches selection_records into one even
     expect_equal(nrow(sel_events), 2L)
 })
 
+test_that("shift_persist stage round-trip preserves clean export_path column across unexported and exported outputs", {
+    store_path <- tempfile("shift-persist-export-col-")
+    on.exit(unlink(store_path, recursive = TRUE), add = TRUE)
+    store <- EsgStore$new(store_path)
+    on.exit(store$close(), add = TRUE, after = FALSE)
+
+    morph_id <- "morph-1"
+    epw_dir <- file.path(store_path, "outputs", "future-epw")
+    dir.create(epw_dir, recursive = TRUE)
+    epw_file <- file.path(epw_dir, "case1.epw")
+    writeLines("EPW", epw_file)
+
+    outputs <- data.table::data.table(
+        output_id = "out-1",
+        morph_id = morph_id,
+        case_id = "case-1",
+        result_id = "res-1",
+        artifact_id = NA_character_,
+        path = "outputs/future-epw/case1.epw",
+        source_id = "EC-Earth3",
+        experiment_id = "ssp585",
+        variant_label = "r1i1p1f1",
+        period = "2060s",
+        output_type = "representative_year",
+        sequence_id = NA_character_,
+        weather_year = NA_integer_,
+        calendar = NA_character_,
+        stochastic_seed = NA_integer_,
+        member_count = 1L,
+        provenance_json = "[]",
+        qa_status = "pass",
+        readback_verified = TRUE,
+        qa_json = "{}",
+        package_version = "0.1.4.9001",
+        storage_state = "internal",
+        pruned_at = state__na_utc(),
+        export_path = NA_character_,
+        export_sha256 = NA_character_,
+        export_size = NA_real_,
+        created_at = state__now_utc()
+    )
+    morph_store__save_outputs(store, morph_id, outputs)
+    store$close()
+
+    unexported_stage <- shift_stage__new(
+        ShiftOutputs,
+        "outputs",
+        store_path = store_path,
+        ids = list(morph_id = morph_id),
+        meta = list(
+            format = "epw",
+            outputs = outputs,
+            paths = outputs$path,
+            export_dir = NULL
+        )
+    )
+    ref_unexported <- shift_persist__stage_ref(unexported_stage)
+    expect_null(ref_unexported$meta$exports)
+    restored_unexported <- shift_persist__stage_from_ref(ref_unexported)
+    expect_false(any(
+        c("export_path.x", "export_path.y") %in%
+            names(restored_unexported@meta$outputs)
+    ))
+    expect_identical(
+        restored_unexported@meta$outputs$export_path,
+        NA_character_
+    )
+    expect_identical(
+        shift_run__task_output_paths(restored_unexported),
+        "outputs/future-epw/case1.epw"
+    )
+
+    exported_outputs <- data.table::copy(outputs)
+    data.table::set(
+        exported_outputs,
+        j = "export_path",
+        value = "/export/case1.epw"
+    )
+    exported_stage <- shift_stage__new(
+        ShiftOutputs,
+        "outputs",
+        store_path = store_path,
+        ids = list(morph_id = morph_id),
+        meta = list(
+            format = "epw",
+            outputs = exported_outputs,
+            paths = exported_outputs$path,
+            export_dir = "/export"
+        )
+    )
+    restored_exported <- shift_persist__stage_from_ref(
+        shift_persist__stage_ref(exported_stage)
+    )
+    expect_false(any(
+        c("export_path.x", "export_path.y") %in%
+            names(restored_exported@meta$outputs)
+    ))
+    expect_identical(
+        restored_exported@meta$outputs$export_path,
+        "/export/case1.epw"
+    )
+    expect_identical(
+        shift_run__task_output_paths(restored_exported),
+        "/export/case1.epw"
+    )
+})
+
 # vim: fdm=marker :

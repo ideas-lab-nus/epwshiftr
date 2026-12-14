@@ -1346,6 +1346,7 @@ morph_store__process_reference <- function(rows, store_root, required = TRUE) {
 # morph_store__normalize_result_manifest {{{
 morph_store__normalize_result_manifest <- function(rows) {
     rows <- data.table::as.data.table(data.table::copy(rows))
+    n_rows <- nrow(rows)
     defaults <- list(
         output_type = "representative_year",
         sequence_id = NA_character_,
@@ -1357,43 +1358,59 @@ morph_store__normalize_result_manifest <- function(rows) {
     )
     for (name in names(defaults)) {
         if (!name %in% names(rows)) {
-            data.table::set(rows, j = name, value = defaults[[name]])
+            data.table::set(
+                rows,
+                j = name,
+                value = rep(defaults[[name]], n_rows)
+            )
+            next
+        }
+        if (
+            !n_rows ||
+                name %in%
+                    c(
+                        "sequence_id",
+                        "weather_year",
+                        "calendar",
+                        "stochastic_seed"
+                    )
+        ) {
             next
         }
         missing <- is.na(rows[[name]])
         if (is.character(rows[[name]])) {
             missing <- missing | !nzchar(rows[[name]])
         }
-        if (
-            name %in%
-                c(
-                    "sequence_id",
-                    "weather_year",
-                    "calendar",
-                    "stochastic_seed"
-                )
-        ) {
-            next
+        if (any(missing)) {
+            data.table::set(
+                rows,
+                i = which(missing),
+                j = name,
+                value = defaults[[name]]
+            )
         }
-        data.table::set(
-            rows,
-            i = which(missing),
-            j = name,
-            value = defaults[[name]]
-        )
     }
     # Representative-year rows written before member manifests were added can
     # contain a non-positive count. Their one-file contract is unambiguous and
     # can be upgraded without rerunning the scientific method kernel.
-    representative <- rows[["output_type"]] == "representative_year" &
-        (is.na(rows[["member_count"]]) | rows[["member_count"]] < 1L)
-    data.table::set(
+    if (n_rows > 0L) {
+        representative <- rows[["output_type"]] == "representative_year" &
+            (is.na(rows[["member_count"]]) | rows[["member_count"]] < 1L)
+        if (any(representative)) {
+            data.table::set(
+                rows,
+                i = which(representative),
+                j = "member_count",
+                value = 1L
+            )
+        }
+    }
+    store_catalog__normalize_storage_state(
         rows,
-        i = which(representative),
-        j = "member_count",
-        value = 1L
+        default_state = "internal",
+        include_export = FALSE,
+        copy = FALSE
     )
-    rows[]
 }
 # }}}
 
@@ -1428,7 +1445,12 @@ morph_store__normalize_output_qa <- function(rows) {
             }
         }
     }
-    rows[]
+    store_catalog__normalize_storage_state(
+        rows,
+        default_state = "internal",
+        include_export = TRUE,
+        copy = FALSE
+    )
 }
 # }}}
 

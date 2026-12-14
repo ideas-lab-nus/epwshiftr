@@ -865,4 +865,30 @@ test_that("shift_get() does not treat a non-batch store directory matching id as
     expect_identical(res$id, run_id)
 })
 
+test_that("effective output paths fall back on NA export_path and attach_export_path keeps existing values", {
+    rows <- data.table::data.table(
+        output_id = c("o1", "o2"),
+        path = c("outputs/a.epw", "outputs/b.epw"),
+        export_path = c(NA_character_, "/export/b.epw")
+    )
+    expect_identical(
+        shift_stage__effective_output_paths(rows),
+        c("outputs/a.epw", "/export/b.epw")
+    )
+    expect_identical(
+        shift_stage__effective_output_paths(rows[0L]),
+        character()
+    )
+
+    attached <- shift_outputs_enrich__attach_export_path(
+        rows,
+        data.table::data.table(
+            output_id = c("o1", "o2"),
+            export_path = c("/export/a.epw", NA_character_)
+        ),
+        overwrite = TRUE
+    )
+    expect_identical(attached$export_path, c("/export/a.epw", "/export/b.epw"))
+})
+
 # vim: fdm=marker :

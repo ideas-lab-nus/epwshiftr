@@ -5727,4 +5727,176 @@ test_that("esg_store() opens and creates stores using esg_store_dir() by default
 })
 # }}}
 
+# store v3.0.0 schema and storage-state helpers {{{
+test_that("v3.0.0 store initializes storage-state columns and rejects 2.8.0 manifests", {
+    path <- tempfile("epwshiftr-store-v3-")
+    on.exit(unlink(path, recursive = TRUE), add = TRUE)
+
+    store <- EsgStore$new(path)
+    expect_identical(STORE_SCHEMA_VERSION, "3.0.0")
+    expect_identical(store$get_meta("schema_version"), "3.0.0")
+
+    conn <- priv(store)$conn
+    for (tbl in c(
+        "artifact",
+        "extraction_result",
+        "epw_morph_result",
+        "epw_output"
+    )) {
+        cols <- names(ddb_read_table(conn, tbl))
+        expect_true(all(c("storage_state", "pruned_at") %in% cols))
+    }
+    expect_true(all(
+        c("export_path", "export_sha256", "export_size") %in%
+            names(ddb_read_table(conn, "epw_output"))
+    ))
+    store$close()
+
+    # Legacy 2.8.0 store is rejected on open without implicit upgrade.
+    conn_legacy <- ddb_connect(file.path(path, "manifest.duckdb"))
+    ddb_exec(
+        conn_legacy,
+        "UPDATE store_meta SET value = '2.8.0' WHERE key = 'schema_version'"
+    )
+    ddb_disconnect(conn_legacy, shutdown = TRUE)
+    expect_error(
+        EsgStore$new(path, create = FALSE),
+        "esg_store_reset"
+    )
+})
+
+test_that("v3.0.0 store repairs dropped storage-state and export columns via add_columns", {
+    path <- tempfile("epwshiftr-store-v3-repair-")
+    on.exit(unlink(path, recursive = TRUE), add = TRUE)
+
+    store <- EsgStore$new(path)
+    on.exit(store$close(), add = TRUE, after = FALSE)
+    conn <- priv(store)$conn
+    expected <- ddb_query(
+        conn,
+        paste(
+            "SELECT table_name, column_name, data_type",
+            "FROM information_schema.columns",
+            "WHERE table_name IN ('artifact', 'extraction_result', 'epw_morph_result', 'epw_output')",
+            "ORDER BY table_name, column_name"
+        )
+    )
+    ddb_exec(conn, "ALTER TABLE artifact DROP COLUMN storage_state")
+    ddb_exec(conn, "ALTER TABLE extraction_result DROP COLUMN pruned_at")
+    ddb_exec(conn, "ALTER TABLE epw_morph_result DROP COLUMN storage_state")
+    ddb_exec(conn, "ALTER TABLE epw_output DROP COLUMN export_path")
+    ddb_exec(conn, "ALTER TABLE epw_output DROP COLUMN export_sha256")
+    ddb_exec(conn, "ALTER TABLE epw_output DROP COLUMN export_size")
+    store$close()
+
+    reopened <- EsgStore$new(path, create = FALSE)
+    on.exit(reopened$close(), add = TRUE, after = FALSE)
+    repaired <- ddb_query(
+        priv(reopened)$conn,
+        paste(
+            "SELECT table_name, column_name, data_type",
+            "FROM information_schema.columns",
+            "WHERE table_name IN ('artifact', 'extraction_result', 'epw_morph_result', 'epw_output')",
+            "ORDER BY table_name, column_name"
+        )
+    )
+    expect_identical(repaired, expected)
+})
+
+test_that("storage-state normalizers stay 0-row safe, coerce types, and mark_pruned updates rows", {
+    empty_res <- morph_store__normalize_result_manifest(data.table::data.table())
+    expect_identical(nrow(empty_res), 0L)
+    expect_identical(empty_res$storage_state, character())
+    expect_s3_class(empty_res$pruned_at, "POSIXct")
+
+    empty_out <- morph_store__normalize_output_qa(data.table::data.table())
+    expect_identical(nrow(empty_out), 0L)
+    expect_identical(empty_out$storage_state, character())
+    expect_identical(empty_out$export_path, character())
+    expect_identical(empty_out$export_sha256, character())
+    expect_identical(empty_out$export_size, numeric())
+
+    # Mismatched logical NA columns are coerced cleanly on both 0-row and non-empty inputs.
+    coerced_zero <- store_catalog__normalize_storage_state(
+        data.table::data.table(
+            pruned_at = logical(),
+            export_path = logical(),
+            export_sha256 = logical(),
+            export_size = logical()
+        ),
+        include_export = TRUE
+    )
+    expect_identical(nrow(coerced_zero), 0L)
+    expect_s3_class(coerced_zero$pruned_at, "POSIXct")
+    expect_identical(coerced_zero$export_path, character())
+    expect_identical(coerced_zero$export_sha256, character())
+    expect_identical(coerced_zero$export_size, numeric())
+
+    filled <- store_catalog__normalize_storage_state(
+        data.table::data.table(
+            id = c("a", "b"),
+            storage_state = c("", NA),
+            pruned_at = c("", "2026-12-14T12:00:00Z"),
+            export_path = c(NA, NA),
+            export_size = c(10L, 20L)
+        ),
+        default_state = "internal",
+        include_export = TRUE
+    )
+    expect_identical(filled$storage_state, c("internal", "internal"))
+    expect_s3_class(filled$pruned_at, "POSIXct")
+    expect_identical(
+        is.na(filled$pruned_at),
+        c(TRUE, FALSE)
+    )
+    expect_identical(
+        as.numeric(filled$pruned_at[[2L]]),
+        as.numeric(as.POSIXct("2026-12-14 12:00:00", tz = "UTC"))
+    )
+    expect_identical(filled$export_path, c(NA_character_, NA_character_))
+    expect_identical(filled$export_size, c(10, 20))
+
+    path <- tempfile("epwshiftr-mark-pruned-")
+    on.exit(unlink(path, recursive = TRUE), add = TRUE)
+    store <- EsgStore$new(path)
+    on.exit(store$close(), add = TRUE, after = FALSE)
+
+    f1 <- file.path(path, "a.txt")
+    writeLines("payload", f1)
+    aid <- store$register_artifact(kind = "output", path = f1)
+    before <- store$query(sprintf(
+        "SELECT storage_state, pruned_at FROM artifact WHERE artifact_id = '%s'",
+        aid
+    ))
+    expect_identical(before$storage_state, "internal")
+    expect_true(is.na(before$pruned_at))
+
+    pruned_at <- as.POSIXct("2026-12-14 12:00:00", tz = "UTC")
+    expect_identical(
+        store_catalog__mark_pruned(
+            priv(store)$conn,
+            "artifact",
+            "artifact_id",
+            "missing-artifact-id",
+            pruned_at = pruned_at
+        ),
+        0L
+    )
+    n_updated <- store_catalog__mark_pruned(
+        priv(store)$conn,
+        "artifact",
+        "artifact_id",
+        c(aid, "missing-artifact-id"),
+        pruned_at = pruned_at
+    )
+    expect_identical(n_updated, 1L)
+    after <- store$query(sprintf(
+        "SELECT storage_state, pruned_at FROM artifact WHERE artifact_id = '%s'",
+        aid
+    ))
+    expect_identical(after$storage_state, "pruned")
+    expect_identical(as.numeric(after$pruned_at), as.numeric(pruned_at))
+})
+# }}}
+
 # vim: fdm=marker :

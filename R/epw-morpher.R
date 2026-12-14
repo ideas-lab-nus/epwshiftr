@@ -1337,6 +1337,11 @@ EpwMorpher <- R6::R6Class(
                             ),
                             qa_json = state__chr1(saved$qa_json),
                             package_version = pkg_version,
+                            storage_state = "internal",
+                            pruned_at = state__na_utc(),
+                            export_path = NA_character_,
+                            export_sha256 = NA_character_,
+                            export_size = NA_real_,
                             created_at = state__now_utc(),
                             stringsAsFactors = FALSE
                         )
@@ -2715,6 +2720,8 @@ EpwMorpher <- R6::R6Class(
                     output_path = path_rel,
                     row_count = nrow(case_data),
                     identity,
+                    storage_state = "internal",
+                    pruned_at = state__na_utc(),
                     created_at = state__now_utc(),
                     stringsAsFactors = FALSE
                 )

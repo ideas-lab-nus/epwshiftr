@@ -685,7 +685,6 @@ epw_agg__resolve_groups <- function(x, sites = NULL) {
                 "Input data frame `x` must contain an `epw` (or `path`) column."
             )
         }
-        epw_col <- path_col[[1L]]
         if ("status" %in% names(tbl)) {
             ok_status <- tolower(as.character(tbl$status)) %in%
                 c("complete", "completed", "ok", "written")
@@ -696,13 +695,21 @@ epw_agg__resolve_groups <- function(x, sites = NULL) {
                 )
             }
         }
-        epw_vals <- as.character(tbl[[epw_col]])
+        epw_vals <- rep.int(NA_character_, nrow(tbl))
+        for (col in path_col) {
+            cand <- as.character(tbl[[col]])
+            fill <- is.na(epw_vals) & !is.na(cand) & nzchar(cand)
+            if (any(fill)) {
+                epw_vals[fill] <- cand[fill]
+            }
+        }
         valid_epw <- !is.na(epw_vals) & nzchar(epw_vals)
         tbl <- tbl[valid_epw]
+        epw_vals <- epw_vals[valid_epw]
         if (!nrow(tbl)) {
             cli::cli_abort("Input table `x` contains no valid EPW paths.")
         }
-        norm_paths <- epw_agg__normalize_paths(tbl[[epw_col]])
+        norm_paths <- epw_agg__normalize_paths(epw_vals)
         data.table::set(tbl, j = ".epw_norm", value = norm_paths)
 
         site_col <- intersect(c("site", "site_id"), names(tbl))

@@ -145,7 +145,9 @@ shift_outputs_enrich__backfill_years <- function(
 # }}}
 
 # Attach `export_path` onto `outputs` by matching `output_id` against
-# `source_dt` (e.g., shift_run_case or cached ShiftOutputs metadata).
+# `source_dt` (e.g., shift_run_case or cached ShiftOutputs metadata). With
+# `overwrite = TRUE`, non-empty incoming paths replace existing values while
+# preserving existing `export_path` entries when incoming values are NA.
 # shift_outputs_enrich__attach_export_path {{{
 shift_outputs_enrich__attach_export_path <- function(
     outputs,
@@ -175,11 +177,13 @@ shift_outputs_enrich__attach_export_path <- function(
     if (length(hit)) {
         exp_vals[hit] <- as.character(src[["export_path"]][m[hit]])
     }
-    if (!isTRUE(overwrite) && "export_path" %in% names(outputs)) {
-        exp_vals <- shift_outputs_enrich__fill_na_chr(
-            as.character(outputs[["export_path"]]),
-            exp_vals
-        )
+    if ("export_path" %in% names(outputs)) {
+        existing <- as.character(outputs[["export_path"]])
+        exp_vals <- if (isTRUE(overwrite)) {
+            shift_outputs_enrich__fill_na_chr(exp_vals, existing)
+        } else {
+            shift_outputs_enrich__fill_na_chr(existing, exp_vals)
+        }
     }
     data.table::set(outputs, j = "export_path", value = exp_vals)
     outputs

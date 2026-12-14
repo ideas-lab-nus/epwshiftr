@@ -364,9 +364,7 @@ shift_run__task_output_paths <- function(result) {
     if (!S7::S7_inherits(result, ShiftOutputs)) {
         return(character())
     }
-    rows <- shift_outputs(result)
-    path <- if ("export_path" %in% names(rows)) rows$export_path else rows$path
-    as.character(path[!is.na(path) & nzchar(path)])
+    shift_stage__effective_output_paths(shift_outputs(result))
 }
 # }}}
 

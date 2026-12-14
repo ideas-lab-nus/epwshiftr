@@ -1312,10 +1312,7 @@ shift_ui_view__ui_table_view <- function(
         )
         state[names(comp)] <- comp
         state$outputs_completed <- nrow(outputs)
-        state$output_paths <- shift_stage__coalesce(
-            outputs$export_path,
-            outputs$path
-        )
+        state$output_paths <- shift_stage__effective_output_paths(outputs)
     }
     state$output_path_limit <- if (identical(detail, "normal")) 5L else Inf
     list(

@@ -725,7 +725,9 @@ shift_persist__stage_ref <- function(x) {
             x@meta$outputs,
             data.table::data.table()
         ))
-        exports <- if (all(c("output_id", "export_path") %in% names(outputs))) {
+        has_exports <- all(c("output_id", "export_path") %in% names(outputs)) &&
+            any(!is.na(outputs$export_path) & nzchar(outputs$export_path))
+        exports <- if (has_exports) {
             list(
                 output_id = outputs$output_id,
                 export_path = outputs$export_path
@@ -956,12 +958,10 @@ shift_persist__stage_from_ref <- function(ref) {
                         meta$exports$export_path
                     )
                 )
-                outputs <- merge(
+                outputs <- shift_outputs_enrich__attach_export_path(
                     outputs,
                     exports,
-                    by = "output_id",
-                    all.x = TRUE,
-                    sort = FALSE
+                    overwrite = TRUE
                 )
             }
             build(

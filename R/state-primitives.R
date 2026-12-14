@@ -7,7 +7,7 @@ NULL
 
 # Schema-version tags & domain column-key vectors {{{
 
-STATE_STORE_SCHEMA_VERSION <- "2.8.0"
+STATE_STORE_SCHEMA_VERSION <- "3.0.0"
 STATE_EXTRACTION_RECEIPT_SCHEMA <- "epwshiftr-extraction-receipt-1"
 STATE_PLAN_RECEIPT_SCHEMA <- "epwshiftr-plan-receipt-1"
 STATE_BATCH_RECEIPT_VERSION <- 1L
@@ -123,6 +123,10 @@ STATE_DOWNLOAD_TASK_STATUSES <- c(
 STATE_DOWNLOAD_ACTIVE_STATUSES <- c("queued", "downloading")
 STATE_DOWNLOAD_RETRYABLE_STATUSES <- c("error", "cancelled")
 
+# Persisted artifact/output storage lifecycle states used across catalog
+# tables, auto-reclaim paths, shift_inspect(), and shift_prune().
+STATE_STORAGE_STATES <- c("internal", "external", "pruned")
+
 # Fold a vector of child or run statuses into one canonical status using
 # STATE_STATUS_PRECEDENCE. Missing or blank inputs become "unavailable" so
 # unreadable receipts cannot be masked by "completed" or "planned".
@@ -180,6 +184,14 @@ state__now_utc <- function(tz = "UTC") {
     t <- Sys.time()
     attr(t, "tzone") <- tz
     t
+}
+# }}}
+
+# Return a UTC POSIXct missing-value vector of length n for nullable DuckDB
+# TIMESTAMP columns without repeating origin/tz boilerplate across callers.
+# state__na_utc {{{
+state__na_utc <- function(n = 1L, tz = "UTC") {
+    rep(as.POSIXct(NA_real_, origin = "1970-01-01", tz = tz), n)
 }
 # }}}
 

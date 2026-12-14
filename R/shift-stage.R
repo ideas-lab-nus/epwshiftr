@@ -1905,4 +1905,29 @@ shift_export__export_outputs <- function(
 }
 # }}}
 
+# Resolve one non-empty path per output row, preferring export_path over path
+# and output_path so unexported NA export_path columns fall back cleanly.
+# shift_stage__effective_output_paths {{{
+shift_stage__effective_output_paths <- function(rows) {
+    if (is.null(rows) || !is.data.frame(rows) || !nrow(rows)) {
+        return(character())
+    }
+    cols <- intersect(c("export_path", "path", "output_path"), names(rows))
+    if (!length(cols)) {
+        return(character())
+    }
+    resolved <- rep.int(NA_character_, nrow(rows))
+    for (col in cols) {
+        candidate <- as.character(rows[[col]])
+        take <- (is.na(resolved) | !nzchar(resolved)) &
+            !is.na(candidate) &
+            nzchar(candidate)
+        if (any(take)) {
+            resolved[take] <- candidate[take]
+        }
+    }
+    resolved[!is.na(resolved) & nzchar(resolved)]
+}
+# }}}
+
 # vim: fdm=marker :
