@@ -2329,27 +2329,31 @@ test_that("EsgStore$extract() persists and partitions calendar-native years", {
     expect_equal(processed$available_time_count, 2L)
     expect_identical(results$year, c(2060L, 2061L))
     expect_identical(results$row_count, c(1L, 1L))
-    # Both the partitioned and compact layouts identify the native year.
-    for (i in seq_len(nrow(results))) {
-        year <- results$year[[i]]
-        path <- results$output_path[[i]]
-        if (startsWith(path, "extracts/by-plan/")) {
-            expect_true(endsWith(path, sprintf("-%d.parquet", year)))
-        } else {
-            expect_true(grepl(sprintf("year=%d/", year), path, fixed = TRUE))
-        }
-    }
+    # Multi-year plans share one consolidated part-<plan_id>.parquet file and artifact_id.
+    expect_identical(data.table::uniqueN(results$output_path), 1L)
+    expect_identical(data.table::uniqueN(results$artifact_id), 1L)
+    expect_true(endsWith(
+        results$output_path[[1L]],
+        sprintf("part-%s.parquet", setup$plan$plan_id[[1L]])
+    ))
+    expect_false(grepl("year=", results$output_path[[1L]], fixed = TRUE))
+    cov <- store$coverage(plan_id = setup$plan$plan_id)
+    expect_identical(cov$output_file_count, 1L)
+    expect_identical(length(cov$output_files[[1L]]), 1L)
 
-    rows <- data.table::rbindlist(lapply(results$output_path, function(path) {
-        parquet <- store_abs_path(path, root = store$path)
-        ddb_query(
-            conn,
-            sprintf(
-                "SELECT year, cf_calendar, cf_year, cf_month, cf_day, cf_day_of_year, cf_year_days, cf_second_of_day, annual_phase FROM read_parquet(%s)",
-                ddb_literal(conn, parquet)
+    rows <- data.table::rbindlist(lapply(
+        unique(results$output_path),
+        function(path) {
+            parquet <- store_abs_path(path, root = store$path)
+            ddb_query(
+                conn,
+                sprintf(
+                    "SELECT year, cf_calendar, cf_year, cf_month, cf_day, cf_day_of_year, cf_year_days, cf_second_of_day, annual_phase FROM read_parquet(%s)",
+                    ddb_literal(conn, parquet)
+                )
             )
-        )
-    }))
+        }
+    ))
     data.table::setorder(rows, cf_year)
     expect_equal(rows$year, c(2060L, 2061L))
     expect_identical(rows$cf_calendar, rep.int("360_day", 2L))
@@ -3077,10 +3081,10 @@ test_that("EsgStore validates requested artifacts, empty selections, and literal
 # Long Windows roots must retain unique immutable extraction identities without
 # requiring registry changes or moving previously completed Parquet files.
 test_that("extraction paths compact only when Windows needs a shorter path", {
-    p <- c("project=CMIP6", "source_id=MODEL", "year=2060")
+    p <- c("project=CMIP6", "source_id=MODEL")
     id <- strrep("a", 64L)
-    out <- function(r, yr = 2060L, pid = id, win = TRUE) {
-        store__extract_output_path(r, p, pid, yr, windows = win)
+    out <- function(r, pid = id, win = TRUE) {
+        store__extract_output_path(r, p, pid, windows = win)
     }
     expect_identical(
         out("extracts"),
@@ -3088,18 +3092,16 @@ test_that("extraction paths compact only when Windows needs a shorter path", {
             "extracts",
             p[1L],
             p[2L],
-            p[3L],
             paste0("part-", id, ".parquet")
         )
     )
-    root <- paste0("C:/", strrep("r", 120L), "/extracts")
+    root <- paste0("C:/", strrep("r", 135L), "/extracts")
     win <- out(root)
     expect_true(nchar(out(root, win = FALSE)) > 240L && nchar(win) < 240L)
     expect_identical(
         win,
-        file.path(root, "by-plan", paste0("part-", id, "-2060.parquet"))
+        file.path(root, "by-plan", paste0("part-", id, ".parquet"))
     )
-    expect_false(identical(win, out(root, yr = 2080L)))
     expect_false(identical(win, out(root, pid = strrep("b", 64L))))
 })
 
@@ -3130,14 +3132,12 @@ test_that("Windows Store extraction publishes and reads compact artifacts", {
             store__extract_output_path = function(
                 extract_dir,
                 partitions,
-                plan_id,
-                year
+                plan_id
             ) {
                 output_path(
                     extract_dir,
                     partitions,
                     plan_id,
-                    year,
                     windows = TRUE
                 )
             }
@@ -5591,7 +5591,8 @@ test_that("store_extract__write_partitions splits years in one pass and register
         "artifact_id",
         res$artifact_id
     )
-    expect_identical(nrow(arts), 3L)
+    expect_identical(nrow(arts), 1L)
+    expect_identical(data.table::uniqueN(res$output_path), 1L)
     expect_true(all(arts$status == "available"))
     expect_true(all(arts$role == "derived"))
 
@@ -5898,5 +5899,29 @@ test_that("storage-state normalizers stay 0-row safe, coerce types, and mark_pru
     expect_identical(as.numeric(after$pruned_at), as.numeric(pruned_at))
 })
 # }}}
+
+test_that("state typed JSON codec round-trips precision, sentinels, dates, 0-row tables, and list columns", {
+    t0 <- as.POSIXct("2026-12-14 01:02:03.25", tz = "UTC")
+    payload <- list(
+        weights = c(w1 = 1 / 3, w2 = NaN, w3 = Inf, w4 = -Inf, w5 = NA_real_),
+        dates = as.Date(c("2026-01-01", NA)),
+        times = c(t0, as.POSIXct(NA_real_, origin = "1970-01-01", tz = "UTC")),
+        empty = data.table::data.table(a = integer(), b = character()),
+        tbl = data.table::data.table(
+            id = c("r1", NA_character_),
+            spec = list(c(tas = "mon", pr = "day"), NULL)
+        )
+    )
+    path <- withr::local_tempfile(fileext = ".json")
+    state__json_write_typed(state__value_to_json(payload), path)
+    restored <- state__value_from_json(
+        jsonlite::read_json(path, simplifyVector = FALSE)
+    )
+    expect_identical(restored$weights, payload$weights)
+    expect_identical(restored$dates, payload$dates)
+    expect_identical(restored$times, payload$times)
+    expect_identical(as.list(restored$empty), as.list(payload$empty))
+    expect_identical(as.list(restored$tbl), as.list(payload$tbl))
+})
 
 # vim: fdm=marker :

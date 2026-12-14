@@ -212,11 +212,171 @@ shift_batch__path_component <- function(value) {
 # }}}
 
 # Keep batch selection and child-run identities in one small durable receipt.
-# Scientific and weather artifacts remain authoritative in each child store;
-# this sidecar only avoids repeating remote discovery to find those stores.
+# Encode an EpwAggregateSpec (or NULL/plain value) into JSON-safe structures.
+# shift_batch__aggregate_to_json {{{
+shift_batch__aggregate_to_json <- function(agg) {
+    if (is.null(agg)) {
+        return(NULL)
+    }
+    if (S7::S7_inherits(agg, EpwAggregateSpec)) {
+        return(list(
+            kind = "epw_aggregate_spec",
+            method = agg@method,
+            weights = state__atomic_to_json(agg@weights),
+            boundary_smoothing_hours = as.integer(agg@boundary_smoothing_hours),
+            options = state__value_to_json(agg@options),
+            id = agg@id,
+            fn_hash = agg@fn_hash,
+            fn_rds_b64 = if (is.function(agg@fn)) {
+                jsonlite::base64_enc(serialize(agg@fn, NULL, version = 3L))
+            } else {
+                NULL
+            }
+        ))
+    }
+    state__value_to_json(agg)
+}
+# }}}
+
+# Restore an EpwAggregateSpec (or plain value) serialized into batch-receipt.json.
+# shift_batch__aggregate_from_json {{{
+shift_batch__aggregate_from_json <- function(raw) {
+    if (is.null(raw)) {
+        return(NULL)
+    }
+    if (is.list(raw) && identical(raw$kind, "epw_aggregate_spec")) {
+        fn <- if (!is.null(raw$fn_rds_b64)) {
+            unserialize(jsonlite::base64_dec(raw$fn_rds_b64))
+        } else {
+            NULL
+        }
+        return(EpwAggregateSpec(
+            method = as.character(raw$method),
+            weights = state__atomic_from_json(raw$weights),
+            boundary_smoothing_hours = as.integer(raw$boundary_smoothing_hours),
+            options = state__value_from_json(raw$options),
+            id = as.character(raw$id),
+            fn = fn,
+            fn_hash = as.character(raw$fn_hash)
+        ))
+    }
+    state__value_from_json(raw)
+}
+# }}}
+
+# Encode a batch receipt list while preserving data.table schemas, list
+# columns, Inf/NA/NULL distinctions, and EpwAggregateSpec S7 objects.
+# shift_batch__receipt_to_json {{{
+shift_batch__receipt_to_json <- function(receipt) {
+    nms <- names(receipt)
+    out <- stats::setNames(vector("list", length(receipt)), nms)
+    for (nm in nms) {
+        out[[nm]] <- if (identical(nm, "aggregate_spec")) {
+            shift_batch__aggregate_to_json(receipt[[nm]])
+        } else {
+            state__value_to_json(receipt[[nm]])
+        }
+    }
+    out
+}
+# }}}
+
+# Decode a batch receipt JSON payload produced by shift_batch__receipt_to_json().
+# shift_batch__receipt_from_json {{{
+shift_batch__receipt_from_json <- function(raw) {
+    if (!is.list(raw) || is.null(names(raw))) {
+        cli::cli_abort("Invalid batch receipt JSON payload.")
+    }
+    nms <- names(raw)
+    out <- stats::setNames(vector("list", length(raw)), nms)
+    for (nm in nms) {
+        out[[nm]] <- if (identical(nm, "aggregate_spec")) {
+            shift_batch__aggregate_from_json(raw[[nm]])
+        } else {
+            state__value_from_json(raw[[nm]])
+        }
+    }
+    out
+}
+# }}}
+
+# Resolve the parent store root from a batches/<batch_id> directory path.
+# shift_batch__root_from_batch_dir {{{
+shift_batch__root_from_batch_dir <- function(batch_root, fallback = NULL) {
+    if (
+        checkmate::test_string(batch_root, min.chars = 1L) &&
+            identical(basename(dirname(batch_root)), "batches")
+    ) {
+        return(dirname(dirname(batch_root)))
+    }
+    fallback
+}
+# }}}
+
+# Attach unified root store references (reanalysis and subset caches) onto a
+# reopened child stage when its physical store_path is the shared root store.
+# shift_batch__attach_child_stores {{{
+shift_batch__attach_child_stores <- function(
+    child,
+    store_root = NULL,
+    from_subset_store = FALSE
+) {
+    if (!is.null(store_root)) {
+        child@meta$reanalysis_store <- store_root
+        if (isTRUE(from_subset_store)) {
+            child@meta$subset_store <- store_root
+        }
+    }
+    child
+}
+# }}}
+
+# Build a lightweight child ShiftRun handle from receipt state and optional live
+# JSON sidecars so remote pollers never open the shared DuckDB while a batch
+# coordinator is executing children.
+# shift_batch__receipt_child_run {{{
+shift_batch__receipt_child_run <- function(
+    child,
+    store_root = NULL,
+    from_subset_store = FALSE
+) {
+    live <- shift_run_store__live_run_get(child$run_id, child$store_path)
+    if (is.null(live)) {
+        live <- shift_run_store__build_run_handle(
+            child$store_path,
+            child$run_id,
+            data.table::data.table(
+                run_id = child$run_id,
+                status = state__chr1(child$status, default = "running")
+            ),
+            cases = data.table::data.table(),
+            events = data.table::data.table(),
+            jobs = data.table::data.table(),
+            steps = data.table::data.table(),
+            extra_meta = list(live = TRUE)
+        )
+    }
+    live@meta$shared_inputs <- child$shared_inputs
+    shift_batch__attach_child_stores(live, store_root, from_subset_store)
+}
+# }}}
+
+# Return TRUE when a batch job is active in another OS process so observers
+# read receipt/live sidecars rather than contending on the shared DuckDB lock.
+# shift_batch__remote_job_active {{{
+shift_batch__remote_job_active <- function(batch_root) {
+    job <- shift_batch__active_job(batch_root)
+    !is.null(job) &&
+        (is.na(suppressWarnings(as.integer(job$pid))) ||
+            !identical(as.integer(job$pid), Sys.getpid()))
+}
+# }}}
+
+# Scientific and weather artifacts remain authoritative in the unified root store;
+# this sidecar only avoids repeating remote discovery to coordinate children.
 # shift_batch__receipt_path {{{
 shift_batch__receipt_path <- function(batch_root) {
-    file.path(batch_root, "batch-receipt.rds")
+    file.path(batch_root, "batch-receipt.json")
 }
 # }}}
 
@@ -228,10 +388,22 @@ shift_batch__receipt_read <- function(batch_root, batch_id) {
     path <- shift_batch__receipt_path(batch_root)
     # Publication may replace an existing file on Windows. Share the short
     # receipt lock with writers so a reader cannot observe the removal gap.
-    receipt <- shift_batch__locked_read(
+    raw <- shift_batch__locked_read(
         batch_root,
         path,
-        function(file) tryCatch(readRDS(file), error = identity)
+        function(file) {
+            tryCatch(
+                jsonlite::read_json(file, simplifyVector = FALSE),
+                error = identity
+            )
+        }
+    )
+    if (inherits(raw, "error") || !is.list(raw)) {
+        return(NULL)
+    }
+    receipt <- tryCatch(
+        shift_batch__receipt_from_json(raw),
+        error = identity
     )
     required <- c(
         "version",
@@ -248,7 +420,10 @@ shift_batch__receipt_read <- function(batch_root, batch_id) {
         inherits(receipt, "error") ||
             !is.list(receipt) ||
             !all(required %in% names(receipt)) ||
-            !identical(receipt$version, STATE_BATCH_RECEIPT_VERSION) ||
+            !identical(
+                suppressWarnings(as.integer(receipt$version)),
+                STATE_BATCH_RECEIPT_VERSION
+            ) ||
             !identical(receipt$batch_id, batch_id) ||
             !is.list(receipt$discovery) ||
             !all(
@@ -315,7 +490,7 @@ shift_batch__receipt_write <- function(x) {
         tmpdir = dirname(path)
     )
     on.exit(if (file.exists(temporary)) unlink(temporary), add = TRUE)
-    saveRDS(receipt, temporary, version = 3L, compress = FALSE)
+    state__json_write_typed(shift_batch__receipt_to_json(receipt), temporary)
     # Serialize before taking the lock; hold it only across publication, not
     # child execution or store access, to keep polling independent of workers.
     state__with_lock(path, {
@@ -363,35 +538,45 @@ shift_batch_get <- function(batch_id, store = NULL) {
             "No readable batch receipt for {.val {batch_id}} in {.path {root}}."
         )
     }
-    reanalysis_root <- if (
-        identical(basename(dirname(batch_root)), "batches")
-    ) {
-        dirname(dirname(batch_root))
-    } else {
-        NULL
-    }
+    store_root <- shift_batch__root_from_batch_dir(batch_root)
+    from_subset_store <- isTRUE(receipt$discovery$from_subset_store)
+    remote_active <- shift_batch__remote_job_active(batch_root)
     children <- lapply(receipt$children, function(child) {
         if (!is.na(state__chr1(child$run_id))) {
+            if (isTRUE(remote_active)) {
+                return(shift_batch__receipt_child_run(
+                    child,
+                    store_root = store_root,
+                    from_subset_store = from_subset_store
+                ))
+            }
             run <- shift_run_get(child$run_id, store = child$store_path)
             run@meta$shared_inputs <- child$shared_inputs
-            if (!is.null(reanalysis_root)) {
-                run@meta$reanalysis_store <- reanalysis_root
-            }
-            return(run)
+            return(shift_batch__attach_child_stores(
+                run,
+                store_root,
+                from_subset_store
+            ))
         }
         if (!is.null(child$plan)) {
             plan <- shift_persist__plan_from_spec(
                 child$plan,
                 store = child$store_path
             )
-            if (!is.null(reanalysis_root)) {
-                plan@meta$reanalysis_store <- reanalysis_root
-            }
-            return(plan)
+            return(shift_batch__attach_child_stores(
+                plan,
+                store_root,
+                from_subset_store
+            ))
         }
         cli::cli_abort(
             "The batch receipt contains a child without a plan or run ID."
         )
+    })
+    store_root <- shift_batch__root_from_batch_dir(batch_root)
+    from_subset_store <- isTRUE(receipt$discovery$from_subset_store)
+    children <- lapply(children, function(child) {
+        shift_batch__attach_child_stores(child, store_root, from_subset_store)
     })
     names(children) <- vapply(
         receipt$children,
@@ -516,6 +701,11 @@ shift_batch__restore <- function(
     if (any(vapply(children, is.null, logical(1L)))) {
         return(NULL)
     }
+    store_root <- shift_batch__root_from_batch_dir(batch_root)
+    from_subset_store <- isTRUE(receipt$discovery$from_subset_store)
+    children <- lapply(children, function(child) {
+        shift_batch__attach_child_stores(child, store_root, from_subset_store)
+    })
     names(children) <- vapply(
         receipt$children,
         `[[`,
@@ -1192,7 +1382,10 @@ shift_batch__discover_candidates <- function(
     list(
         identities = identities[],
         candidates = by_transform,
-        selection = selection[]
+        selection = selection[],
+        query_ids = as.character(
+            coverage_cache[[".__query_ids"]] %||% character(0)
+        )
     )
 }
 # }}}
@@ -1721,7 +1914,7 @@ shift_batch__future_epw <- function(
             transforms,
             periods = periods,
             references = references,
-            store = file.path(batch_root, "discovery"),
+            store = store_root,
             ui = ui,
             catalog_reader = catalog_reader
         )
@@ -1731,7 +1924,7 @@ shift_batch__future_epw <- function(
             transforms,
             periods = periods,
             references = references,
-            store = file.path(batch_root, "discovery"),
+            store = store_root,
             ui = ui,
             site = paste(sites$site_id, collapse = ", ")
         )
@@ -1810,7 +2003,7 @@ shift_batch__future_epw <- function(
     data.table::set(
         manifest,
         j = "store",
-        value = file.path(batch_root, components)
+        value = rep(store_root, nrow(manifest))
     )
     data.table::set(
         manifest,
@@ -1841,7 +2034,11 @@ shift_batch__future_epw <- function(
             observed_reference = selected_references[[mi]]$observed_reference,
             control = child_control,
             epw = list(
-                dir = "outputs/future-epw",
+                dir = file.path(
+                    "outputs/future-epw",
+                    batch_id,
+                    components[[index]]
+                ),
                 separate = identical(control@output_layout, "nested"),
                 export_dir = output_dir
             )
@@ -1863,11 +2060,24 @@ shift_batch__future_epw <- function(
         children[[index]] <- child
     }
     names(children) <- manifest$child_key
-    shared_plan <- shift_batch_plan__plan_from_discovery(
-        children,
-        manifest,
-        file.path(batch_root, "discovery")
-    )
+    shared_plan <- if (isTRUE(discovery$from_subset_store)) {
+        shift_batch_plan__shared_plan(
+            data.table::data.table(),
+            shift_batch_plan__consumers(children, manifest)
+        )
+    } else {
+        discovery_query_ids <- discovery$query_ids
+        shift_batch_plan__plan_from_discovery(
+            children,
+            manifest,
+            store_root,
+            query_ids = if (length(discovery_query_ids)) {
+                discovery_query_ids
+            } else {
+                NULL
+            }
+        )
+    }
     batch <- shift_batch__new(
         batch_id = batch_id,
         batch_root = batch_root,
@@ -2037,10 +2247,20 @@ shift_batch__diagnostics <- function(
 # Refresh each persisted child independently; dry-run plans remain unchanged.
 # shift_batch__refresh {{{
 shift_batch__refresh <- function(x) {
+    remote_active <- shift_batch__remote_job_active(x@store_path)
     # A coordinator updates child references as each foreground child finishes.
     # Reopen that receipt before refreshing an older caller's batch handle.
     if (!is.null(shift_batch_execution__job_read(x@store_path))) {
         x <- shift_batch_get(x@ids$batch_id, store = x@store_path)
+    }
+    if (isTRUE(remote_active)) {
+        x@diagnostics <- shift_batch__diagnostics(
+            x@meta$children,
+            x@meta$manifest,
+            refresh = FALSE,
+            shared_failure = x@meta[["shared_failure"]]
+        )
+        return(x)
     }
     children <- lapply(seq_along(x@meta$children), function(index) {
         child <- x@meta$children[[index]]
@@ -2302,6 +2522,14 @@ shift_batch__execute <- function(
         # Persist every completed launch so an interruption retains the latest
         # child run IDs rather than only the original dry-run plans.
         shift_batch__receipt_write(x)
+        if (
+            identical(
+                shift_batch__child_statuses(list(child))[[1L]],
+                "completed"
+            )
+        ) {
+            shift_batch_window__reclaim_completed(x)
+        }
     }
     x@meta$execution <- data.table::rbindlist(records)
     x@meta$call_elapsed_seconds <- as.numeric(difftime(
@@ -2311,6 +2539,7 @@ shift_batch__execute <- function(
     ))
     shift_batch__receipt_write(x)
     x <- shift_batch__refresh(x)
+    shift_batch_window__reclaim_completed(x)
     # Compute terminal child status directly because the enclosing
     # shift_execution__run() coordinator job is still marked "running" until
     # shift_batch__execute() returns.

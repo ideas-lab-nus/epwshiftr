@@ -1797,4 +1797,114 @@ test_that("shift_extract(shift_cmip6()) handles empty File catalogs without cras
     expect_true("subset_incomplete_acquisition" %in% diag_codes)
 })
 
+test_that("reopened subset_store batch executes offline after original files vanish", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+
+    f_2060 <- file.path(
+        tmp,
+        "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20600101-20601231.nc"
+    )
+    f_hist <- file.path(
+        tmp,
+        "tas_day_EC-Earth3_historical_r1i1p1f1_gr_20190101-20201231.nc"
+    )
+    cmip6_opendap_test__write_nc(
+        f_2060,
+        2060L,
+        "tas",
+        "ssp585",
+        frequency = "day"
+    )
+    cmip6_opendap_test__write_nc(
+        f_hist,
+        2019L,
+        "tas",
+        "historical",
+        n_years = 2L,
+        frequency = "day"
+    )
+    cat_docs <- data.table::rbindlist(list(
+        cmip6_opendap_test__file_doc(
+            f_2060,
+            "tas",
+            "ssp585",
+            "day",
+            "2060-01-01T00:00:00Z",
+            "2060-12-31T23:59:59Z",
+            suffix = "-2060"
+        ),
+        cmip6_opendap_test__file_doc(
+            f_hist,
+            "tas",
+            "historical",
+            "day",
+            "2019-01-01T00:00:00Z",
+            "2020-12-31T23:59:59Z",
+            suffix = "-hist"
+        )
+    ))
+    cmip6_opendap_test__mock_catalog(cat_docs)
+
+    shared_store <- file.path(tmp, "shared-subset")
+    site <- shift_site(
+        "Guangzhou",
+        lon = 113.2644,
+        lat = 23.1291,
+        epw = get_cache_epw()
+    )
+    shift_extract(
+        shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            index_nodes = "https://example.org"
+        ),
+        sites = site,
+        years = list(historical = 2019:2020, ssp585 = 2060L),
+        variables = "tas",
+        store = shared_store,
+        ui = shift_ui(progress = "none")
+    )
+
+    batch <- shift_epw_future(
+        site = site,
+        climate = shift_cmip6(
+            model = "EC-Earth3",
+            scenarios = "ssp585",
+            member = "r1i1p1f1",
+            grid = "gr",
+            frequency = "day",
+            index_nodes = "https://example.org"
+        ),
+        periods = 2060L,
+        transform = daily_transform("epwshiftr", variables = "temperature"),
+        reference = shift_reference(2019:2020),
+        dir = file.path(tmp, "out"),
+        store = shared_store,
+        control = shift_control(dry_run = TRUE),
+        ui = shift_ui(progress = "none")
+    )
+    expect_true(isTRUE(batch@meta$discovery$from_subset_store))
+    expect_equal(nrow(batch@meta$shared_plan$acquisitions), 0L)
+
+    unlink(c(f_2060, f_hist))
+    reopened <- shift_get(batch@ids$batch_id, store = shared_store)
+    expect_identical(
+        normalizePath(
+            reopened@meta$children[[1L]]@meta$subset_store,
+            winslash = "/",
+            mustWork = FALSE
+        ),
+        normalizePath(shared_store, winslash = "/", mustWork = FALSE)
+    )
+    completed <- suppressWarnings(
+        shift_run(reopened, ui = shift_ui(progress = "none"))
+    )
+    expect_null(completed@meta[["shared_failure"]])
+})
+
 # vim: fdm=marker :

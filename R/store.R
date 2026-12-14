@@ -13,6 +13,48 @@ STORE_DOWNLOAD_LAYOUT_CHOICES <- c("flat", "dataset", "drs", "template")
 STORE_DOWNLOAD_COLLISION_CHOICES <- c("error", "checksum", "suffix")
 STORE_DOWNLOAD_MISSING_CHOICES <- c("fallback", "error")
 
+# Process-local registry tracking open EsgStore DuckDB connections by canonical
+# manifest path so background launchers can detect caller-held write locks.
+STORE__OPEN_HANDLES <- new.env(parent = emptyenv())
+
+# Return the canonical map key for an open EsgStore manifest database.
+# store__open_handle_key {{{
+store__open_handle_key <- function(manifest_path) {
+    normalizePath(path.expand(manifest_path), winslash = "/", mustWork = FALSE)
+}
+# }}}
+
+# Increment open refcount after connecting to an EsgStore DuckDB file.
+# store__open_handle_inc {{{
+store__open_handle_inc <- function(manifest_path) {
+    key <- store__open_handle_key(manifest_path)
+    cur <- STORE__OPEN_HANDLES[[key]] %||% 0L
+    STORE__OPEN_HANDLES[[key]] <- as.integer(cur) + 1L
+    invisible(NULL)
+}
+# }}}
+
+# Decrement open refcount when closing an EsgStore DuckDB connection.
+# store__open_handle_dec {{{
+store__open_handle_dec <- function(manifest_path) {
+    key <- store__open_handle_key(manifest_path)
+    cur <- STORE__OPEN_HANDLES[[key]] %||% 0L
+    STORE__OPEN_HANDLES[[key]] <- max(0L, as.integer(cur) - 1L)
+    invisible(NULL)
+}
+# }}}
+
+# Report whether the current R process holds an open EsgStore handle on root.
+# store__has_open_handle {{{
+store__has_open_handle <- function(store_root) {
+    if (!checkmate::test_string(store_root, min.chars = 1L)) {
+        return(FALSE)
+    }
+    key <- store__open_handle_key(file.path(store_root, "manifest.duckdb"))
+    isTRUE((STORE__OPEN_HANDLES[[key]] %||% 0L) > 0L)
+}
+# }}}
+
 # Canonicalize reset targets and reject broad directories whose replacement
 # could damage a user profile, R installation, temporary session, or project.
 # store__reset_path {{{
@@ -1976,7 +2018,7 @@ EsgStore <- R6::R6Class(
                             "UNION",
                             "SELECT file_key FROM esg_file WHERE local_path IS NOT NULL AND local_path <> ''",
                             ") dl) AS downloads,",
-                            "(SELECT COUNT(*) FROM extraction_result) AS extracts"
+                            "(SELECT COUNT(DISTINCT output_path) FROM extraction_result) AS extracts"
                         )
                     ),
                     error = function(e) NULL
@@ -2047,6 +2089,7 @@ EsgStore <- R6::R6Class(
                 private$manifest_path,
                 read_only = FALSE
             )
+            store__open_handle_inc(private$manifest_path)
             invisible(private$conn)
         },
         # }}}
@@ -2055,6 +2098,7 @@ EsgStore <- R6::R6Class(
             if (is.null(private$conn)) {
                 return(invisible(NULL))
             }
+            on.exit(store__open_handle_dec(private$manifest_path), add = TRUE)
             if (ddb_is_valid(private$conn)) {
                 tryCatch(
                     ddb_disconnect(private$conn, shutdown = TRUE),

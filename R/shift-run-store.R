@@ -126,15 +126,17 @@ shift_run_store__with_store_or_locked <- function(
 # shift_run_store__open_with_retry {{{
 shift_run_store__open_with_retry <- function(
     store_path,
+    create = FALSE,
     timeout = 60,
     interval = 0.1
 ) {
+    checkmate::assert_flag(create)
     checkmate::assert_number(timeout, lower = 0, finite = TRUE)
     checkmate::assert_number(interval, lower = 0.01, finite = TRUE)
     started <- Sys.time()
     repeat {
         store <- tryCatch(
-            EsgStore$new(store_path, create = FALSE),
+            shift_run_store__open(store_path, create = create),
             error = function(e) e
         )
         if (!inherits(store, "error")) {

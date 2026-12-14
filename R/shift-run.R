@@ -403,7 +403,7 @@ shift_run__task_execute <- function(
     checkmate::assert_flag(auto_complete)
     ui <- shift_run__task_ui(ui)
     store_value <- shift_run__task_store_value(x, store)
-    opened <- shift_inspect__store(store_value, create = TRUE)
+    opened <- shift_run_store__open_with_retry(store_value, create = TRUE)
     own_store <- !inherits(store_value, "EsgStore")
     if (isTRUE(own_store)) {
         on.exit(try(opened$close(), silent = TRUE), add = TRUE)

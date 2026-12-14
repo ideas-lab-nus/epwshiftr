@@ -583,8 +583,7 @@ test_that("high-level workflows select common models and retain child plans", {
     expect_true(all(manifest[method == "isimip3basd", calibration_used]))
     expect_false(any(manifest[method != "isimip3basd", calibration_used]))
     expect_true(all(
-        file.path(shift_batch__store_root(store), "batches") ==
-            dirname(dirname(dirname(manifest$store)))
+        shift_batch__store_root(store) == manifest$store
     ))
     expect_silent(shift_inspect(batch, "logs"))
     first_discovery_calls <- availability_calls
@@ -1146,25 +1145,25 @@ test_that("batch receipt reads wait for publication before checking existence", 
     root <- withr::local_tempdir()
     path <- shift_batch__receipt_path(root)
     receipt <- list(
-        version = 1L,
+        version = STATE_BATCH_RECEIPT_VERSION,
         batch_id = "batch-handoff",
         discovery = list(
             identities = list(),
             candidates = list(),
             selection = list()
         ),
-        manifest = data.frame(),
+        manifest = data.table::data.table(),
         children = list(),
         output_dir = root,
         status = "running",
         climate = list(),
-        periods = data.frame()
+        periods = data.table::data.table()
     )
     acquired <- 0L
     released <- 0L
     local_mocked_bindings(state__acquire_lock = function(path, ...) {
         acquired <<- acquired + 1L
-        saveRDS(receipt, path)
+        state__json_write_typed(shift_batch__receipt_to_json(receipt), path)
         function() {
             released <<- released + 1L
         }
@@ -1520,7 +1519,7 @@ test_that("climate serialization and current batch receipts round-trip", {
     store <- tempfile()
     batch <- batch_test__plan_pools(model = 1L, store = store)
     path <- shift_batch__receipt_path(batch@store_path)
-    saveRDS(readRDS(path), path)
+    writeLines(readLines(path, warn = FALSE), path)
     test_local_dependencies(list(availability = function(...) {
         stop("Unexpected discovery")
     }))
@@ -2199,8 +2198,16 @@ test_that("multiple sites share discovery and retain distinct durable plans", {
         manifest$method,
         rep(c("original_morphing", "bws_btws"), 2L)
     )
-    expect_equal(data.table::uniqueN(manifest$store), 4L)
+    expect_equal(data.table::uniqueN(manifest$store), 1L)
     expect_equal(data.table::uniqueN(manifest$output_dir), 4L)
+    expect_equal(
+        length(unique(vapply(
+            batch@meta$children,
+            function(child) child@meta$epw$dir,
+            character(1L)
+        ))),
+        4L
+    )
     expect_s3_class(batch@meta$shared_plan$acquisitions, "data.table")
     expect_s3_class(batch@meta$shared_plan$consumers, "data.table")
     expect_s3_class(batch@meta$shared_plan$unmatched, "data.table")
@@ -2529,20 +2536,46 @@ test_that("multi-site batches execute locally and reuse each site's outputs", {
         control = shift_control(strict = FALSE, dry_run = TRUE),
         ui = shift_ui(progress = "none")
     )
-    discovery_store <- EsgStore$new(file.path(plan@store_path, "discovery"))
+    store_root <- dirname(dirname(plan@store_path))
+    discovery_store <- EsgStore$new(store_root)
     discovery_store$add_files(esgf_test__file_result(docs))
     discovery_store$close()
     plan@meta$shared_plan <- shift_batch_plan__plan_from_discovery(
         plan@meta$children,
         plan@meta$manifest,
-        file.path(plan@store_path, "discovery")
+        store_root
     )
+    expect_identical(
+        list.files(
+            store_root,
+            pattern = "^manifest\\.duckdb$",
+            recursive = TRUE
+        ),
+        "manifest.duckdb"
+    )
+    expect_true(file.exists(file.path(plan@store_path, "batch-receipt.json")))
+    expect_false(file.exists(file.path(plan@store_path, "batch-receipt.rds")))
+    expect_true(all(
+        plan@meta$manifest$store == normalizePath(store_root, winslash = "/")
+    ))
     expect_gt(nrow(plan@meta$shared_plan$acquisitions), 0L)
     shift_batch__receipt_write(plan)
     completed <- shift_run(plan, ui = shift_ui(progress = "none"))
     expect_null(completed@meta[["shared_failure"]])
     expect_identical(shift_status(completed), "completed")
-    expect_gt(length(shift_test__shared_receipts(plan@store_path)), 0L)
+    expect_false(dir.exists(file.path(plan@store_path, "shared-acquisitions")))
+    expect_identical(
+        list.files(
+            store_root,
+            pattern = "^manifest\\.duckdb$",
+            recursive = TRUE
+        ),
+        "manifest.duckdb"
+    )
+    hist <- shift_history(store_root)
+    expect_equal(sum(hist$type == "batch"), 1L)
+    expect_equal(sum(hist$type == "run"), 2L)
+    expect_true(all(!is.na(hist[type == "run"]$batch_id)))
     output <- shift_outputs(completed)
     expect_equal(data.table::uniqueN(output$site_id), 2L)
     expect_equal(data.table::uniqueN(output$export_path), 2L)
@@ -2576,8 +2609,9 @@ test_that("multi-site batches execute locally and reuse each site's outputs", {
             "WHERE details_json LIKE '%shared_cache%'"
         ))
         expect_gt(nrow(shared_events), 0L)
+        plan_ids <- jsonlite::fromJSON(child@meta$run$plan_ids_json[[1L]])
         grid <- store__read_table(store, "extraction_grid_source")
-        grid <- grid[grid$variable_id == "tas"]
+        grid <- grid[grid$plan_id %in% plan_ids & grid$variable_id == "tas"]
         expect_equal(unique(grid$grid_lon), c(104, 104.5)[[i]])
         expect_equal(unique(grid$grid_lat), c(1, 2)[[i]])
         expect_true(all(grid$weight == 1))
@@ -2697,6 +2731,64 @@ test_that("R and CLI reject invalid method periods before discovery", {
         "at least two weather years"
     )
     expect_false(dir.exists(root))
+})
+
+test_that("cross-batch runs isolate internal EPW dirs and preserve JSON aggregate precision", {
+    batch_test__local_availability()
+    tmp <- withr::local_tempdir()
+    root <- file.path(tmp, "store")
+    site <- shift_site(id = "CityA", epw = get_cache_epw())
+    agg <- epw_aggregate("tmy")
+
+    b1 <- shift_epw_future(
+        site = site,
+        climate = shift_cmip6(scenarios = "ssp585", model = "Model-A"),
+        periods = 2050:2051,
+        transform = "original_morphing",
+        aggregate = agg,
+        dir = file.path(tmp, "out-bilinear"),
+        store = root,
+        control = shift_control(dry_run = TRUE, extraction_method = "bilinear"),
+        ui = shift_ui(progress = "none")
+    )
+    b2 <- shift_epw_future(
+        site = site,
+        climate = shift_cmip6(scenarios = "ssp585", model = "Model-A"),
+        periods = 2050:2051,
+        transform = "original_morphing",
+        dir = file.path(tmp, "out-nearest"),
+        store = root,
+        control = shift_control(dry_run = TRUE, extraction_method = "nearest"),
+        ui = shift_ui(progress = "none")
+    )
+
+    expect_false(identical(b1@ids$batch_id, b2@ids$batch_id))
+    expect_false(identical(
+        b1@meta$children[[1L]]@meta$epw$dir,
+        b2@meta$children[[1L]]@meta$epw$dir
+    ))
+    expect_true(startsWith(
+        b1@meta$children[[1L]]@meta$epw$dir,
+        file.path("outputs/future-epw", b1@ids$batch_id)
+    ))
+
+    reopened <- shift_get(b1@ids$batch_id, store = root)
+    expect_identical(
+        reopened@meta$aggregate_spec@weights,
+        agg@weights
+    )
+    expect_identical(
+        epw_agg__cache_key(
+            reopened@meta$aggregate_spec,
+            input_years = 2050:2051,
+            input_sha256s = c("a", "b")
+        ),
+        epw_agg__cache_key(
+            agg,
+            input_years = 2050:2051,
+            input_sha256s = c("a", "b")
+        )
+    )
 })
 
 # vim: fdm=marker :

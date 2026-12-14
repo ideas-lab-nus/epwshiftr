@@ -124,7 +124,10 @@ test_that("history and summary inspect saved dry-run matrices without discovery"
 test_that("malformed batch receipts do not hide healthy history or break JSON output", {
     root <- tempfile("ui-malformed-history-")
     batch <- ui_workflows__batch(root)
-    original <- readRDS(shift_batch__receipt_path(batch@store_path))
+    original <- shift_batch__receipt_from_json(jsonlite::read_json(
+        shift_batch__receipt_path(batch@store_path),
+        simplifyVector = FALSE
+    ))
     for (kind in c("child", "manifest", "identity")) {
         receipt <- original
         receipt$batch_id <- paste0("batch-malformed-", kind)
@@ -139,7 +142,10 @@ test_that("malformed batch receipts do not hide healthy history or break JSON ou
         }
         path <- file.path(root, "batches", receipt$batch_id)
         dir.create(path)
-        saveRDS(receipt, shift_batch__receipt_path(path))
+        state__json_write_typed(
+            shift_batch__receipt_to_json(receipt),
+            shift_batch__receipt_path(path)
+        )
     }
     receipts <- list.files(
         file.path(root, "batches"),
@@ -182,11 +188,13 @@ test_that("history retains unavailable children after reading an earlier child",
     root <- tempfile("ui-unavailable-")
     batch <- ui_workflows__batch(root)
     path <- shift_batch__receipt_path(batch@store_path)
-    receipt <- readRDS(path)
+    receipt <- shift_batch__receipt_from_json(
+        jsonlite::read_json(path, simplifyVector = FALSE)
+    )
     for (index in seq_along(receipt$children)) {
         receipt$children[[index]]$run_id <- paste0("missing-run-", index)
     }
-    saveRDS(receipt, path)
+    state__json_write_typed(shift_batch__receipt_to_json(receipt), path)
     rows <- shift_history(root, type = "run")
     expect_equal(nrow(rows), 4L)
     expect_true(all(rows$status == "unavailable"))

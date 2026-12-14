@@ -588,12 +588,13 @@ shift_test__cache_plan <- function(consumer) {
 # List JSON receipts written under a batch root's shared-acquisitions tree.
 # shift_test__shared_receipts {{{
 shift_test__shared_receipts <- function(root, full.names = TRUE) {
-    list.files(
+    files <- list.files(
         file.path(root, "shared-acquisitions"),
         pattern = "[.]json$",
         recursive = TRUE,
         full.names = full.names
     )
+    files[basename(files) != "source-metadata.json"]
 }
 # }}}
 

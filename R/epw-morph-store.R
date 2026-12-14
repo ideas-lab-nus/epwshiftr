@@ -386,10 +386,10 @@ morph_store__extraction_rows <- function(store, plan_id) {
     if (n <= chunk_size) {
         sql <- sprintf(
             paste(
-                "SELECT plan_id, output_path",
+                "SELECT DISTINCT plan_id, output_path",
                 "FROM %s",
                 "WHERE %s IN (%s)",
-                "ORDER BY plan_id, year"
+                "ORDER BY plan_id, output_path"
             ),
             q_table,
             q_plan,
@@ -402,7 +402,7 @@ morph_store__extraction_rows <- function(store, plan_id) {
         e <- min(s + chunk_size - 1L, n)
         sql <- sprintf(
             paste(
-                "SELECT plan_id, year, output_path",
+                "SELECT DISTINCT plan_id, output_path",
                 "FROM %s",
                 "WHERE %s IN (%s)"
             ),
@@ -412,11 +412,13 @@ morph_store__extraction_rows <- function(store, plan_id) {
         )
         data.table::as.data.table(ddb_query(conn, sql))
     })
-    out <- data.table::rbindlist(parts, use.names = TRUE)
+    out <- unique(
+        data.table::rbindlist(parts, use.names = TRUE),
+        by = c("plan_id", "output_path")
+    )
     if (nrow(out)) {
-        data.table::setorderv(out, c("plan_id", "year"), na.last = TRUE)
+        data.table::setorderv(out, c("plan_id", "output_path"), na.last = TRUE)
     }
-    data.table::set(out, j = "year", value = NULL)
     out[]
 }
 # }}}
@@ -719,10 +721,10 @@ morph_store__parquet_read_many <- function(
             if ("plan_id" %in% names(dt)) {
                 data.table::set(dt, j = "plan_id", value = NULL)
             }
-            map_dt <- data.table::data.table(
+            map_dt <- unique(data.table::data.table(
                 `__epwshiftr_file__` = paths,
                 plan_id = plan_ids
-            )
+            ))
             dt <- dt[
                 map_dt,
                 on = file_col,
@@ -785,6 +787,10 @@ morph_store__inspect_extraction_parquet <- function(
     target_years,
     required_cols = c("time", "variable_id", "value")
 ) {
+    result <- unique(
+        data.table::as.data.table(result),
+        by = c("plan_id", "output_path")
+    )
     paths <- vapply(
         result$output_path,
         store_abs_path,

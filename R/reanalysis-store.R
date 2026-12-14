@@ -217,7 +217,7 @@ reanalysis_store__infer_batch_root <- function(path) {
         if (
             identical(basename(cur), "batches") &&
                 !is.null(prev) &&
-                (file.exists(file.path(prev, "batch-receipt.rds")) ||
+                (file.exists(file.path(prev, "batch-receipt.json")) ||
                     dir.exists(file.path(parent, "reanalysis")))
         ) {
             return(normalizePath(parent, winslash = "/", mustWork = FALSE))

@@ -429,7 +429,7 @@ store_exchange__import <- function(
                 )
             }
 
-            linked_indices <- integer(n_art)
+            linked_indices <- vector("list", n_art)
             for (i in seq_len(n_art)) {
                 if (
                     !art_exists[[i]] ||
@@ -448,9 +448,14 @@ store_exchange__import <- function(
                 }
                 ap <- art_res_pos[[i]]
                 linked_idx <- if (is.na(ap)) integer() else res_splits[[ap]]
-                if (length(linked_idx) != 1L) {
+                if (!length(linked_idx)) {
                     cli::cli_abort(
-                        "An extraction artifact must belong to exactly one result."
+                        "An extraction artifact must belong to at least one result."
+                    )
+                }
+                if (length(unique(results$plan_id[linked_idx])) != 1L) {
+                    cli::cli_abort(
+                        "An extraction artifact must belong to a single plan."
                     )
                 }
                 linked_indices[[i]] <- linked_idx
@@ -473,17 +478,15 @@ store_exchange__import <- function(
                 union_by_name = TRUE,
                 select_sql = paste0(
                     q_source,
-                    ", plan_id, file_key, query_id, site_id, variable_id,",
+                    ", plan_id, file_key, query_id, site_id, variable_id, year,",
                     " COUNT(*) AS row_count,",
                     " COUNT(DISTINCT time) AS unique_time_count,",
                     " MIN(time) AS time_min,",
-                    " MAX(time) AS time_max,",
-                    " MIN(year) AS first_year,",
-                    " MAX(year) AS last_year"
+                    " MAX(time) AS time_max"
                 ),
                 group_by = paste0(
                     q_source,
-                    ", plan_id, file_key, query_id, site_id, variable_id"
+                    ", plan_id, file_key, query_id, site_id, variable_id, year"
                 )
             )
             sum_splits <- list()
@@ -519,28 +522,50 @@ store_exchange__import <- function(
                 } else {
                     collapse::ss(summaries, sum_splits[[sp]], check = FALSE)
                 }
-                expected <- plans[plan_pos[[linked_idx]]]
+                summary_id <- unique(collapse::ss(
+                    summary,
+                    j = id_cols,
+                    check = FALSE
+                ))
+                expected <- plans[plan_pos[[linked_idx[[1L]]]]]
                 store_exchange__identity(
-                    collapse::ss(summary, j = id_cols, check = FALSE),
+                    summary_id,
                     expected,
                     id_cols,
                     "plan_id"
                 )
+                exp_rows <- results[linked_idx]
                 if (
-                    nrow(summary) != 1L ||
-                        summary$row_count != results$row_count[[linked_idx]] ||
-                        summary$unique_time_count !=
-                            results$unique_time_count[[linked_idx]] ||
+                    nrow(summary) != nrow(exp_rows) ||
+                        anyDuplicated(summary$year) ||
+                        anyDuplicated(exp_rows$year)
+                ) {
+                    cli::cli_abort(
+                        "Extraction Parquet coverage disagrees with its receipt."
+                    )
+                }
+                yr_pos <- collapse::fmatch(
+                    as.integer(exp_rows$year),
+                    as.integer(summary$year)
+                )
+                if (
+                    anyNA(yr_pos) ||
                         !identical(
-                            as.double(summary$time_min),
-                            as.double(results$time_min[[linked_idx]])
+                            as.integer(summary$row_count[yr_pos]),
+                            as.integer(exp_rows$row_count)
                         ) ||
                         !identical(
-                            as.double(summary$time_max),
-                            as.double(results$time_max[[linked_idx]])
+                            as.integer(summary$unique_time_count[yr_pos]),
+                            as.integer(exp_rows$unique_time_count)
                         ) ||
-                        summary$first_year != results$year[[linked_idx]] ||
-                        summary$last_year != results$year[[linked_idx]]
+                        !identical(
+                            as.double(summary$time_min[yr_pos]),
+                            as.double(exp_rows$time_min)
+                        ) ||
+                        !identical(
+                            as.double(summary$time_max[yr_pos]),
+                            as.double(exp_rows$time_max)
+                        )
                 ) {
                     cli::cli_abort(
                         "Extraction Parquet coverage disagrees with its receipt."
@@ -656,7 +681,15 @@ store_exchange__import <- function(
                     old_art_ids,
                     old_artifacts_all$artifact_id
                 ))
-                expected_hash <- artifacts$checksum[inc_art_pos[inc_idx]]
+                inc_art_ids <- collapse::funique(
+                    results$artifact_id[inc_idx],
+                    sort = FALSE
+                )
+                ia_idx <- collapse::na_rm(collapse::fmatch(
+                    inc_art_ids,
+                    artifacts$artifact_id
+                ))
+                expected_hash <- artifacts$checksum[ia_idx]
                 if (
                     !identical(
                         local$status[reused_loc_pos[[k]]],

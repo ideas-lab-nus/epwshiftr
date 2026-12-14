@@ -443,7 +443,12 @@ shift_batch_plan__shared_plan <- function(catalog, consumers) {
 # Reuse the File records already cached by model discovery. This planning read
 # performs no remote query and leaves each child's execution store untouched.
 # shift_batch_plan__plan_from_discovery {{{
-shift_batch_plan__plan_from_discovery <- function(children, manifest, path) {
+shift_batch_plan__plan_from_discovery <- function(
+    children,
+    manifest,
+    path,
+    query_ids = NULL
+) {
     consumers <- shift_batch_plan__consumers(children, manifest)
     if (!nrow(consumers)) {
         return(shift_batch_plan__shared_plan(
@@ -459,15 +464,29 @@ shift_batch_plan__plan_from_discovery <- function(children, manifest, path) {
     }
     store <- shift_inspect__store(path)
     on.exit(store$close(), add = TRUE)
-    sql <- sprintf(
-        paste(
-            "SELECT * FROM file_catalog",
-            "WHERE source_id IN (%s) AND experiment_id IN (%s)",
-            "AND variable_id IN (%s)"
+    where_parts <- c(
+        sprintf(
+            "source_id IN (%s)",
+            shift_stage__query_ids(unique(consumers$source_id))
         ),
-        shift_stage__query_ids(unique(consumers$source_id)),
-        shift_stage__query_ids(unique(consumers$experiment_id)),
-        shift_stage__query_ids(unique(consumers$variable_id))
+        sprintf(
+            "experiment_id IN (%s)",
+            shift_stage__query_ids(unique(consumers$experiment_id))
+        ),
+        sprintf(
+            "variable_id IN (%s)",
+            shift_stage__query_ids(unique(consumers$variable_id))
+        )
+    )
+    if (!is.null(query_ids) && length(query_ids) > 0L) {
+        where_parts <- c(
+            shift_inspect__file_membership_sql(unique(query_ids)),
+            where_parts
+        )
+    }
+    sql <- sprintf(
+        "SELECT * FROM file_catalog WHERE %s",
+        paste(where_parts, collapse = " AND ")
     )
     shift_batch_plan__shared_plan(store$query(sql), consumers)
 }
@@ -522,9 +541,12 @@ shift_batch_plan__resolve_inputs <- function(batch, reporter = NULL) {
         }
         child <- plans[[positions[[1L]]]]
         child@meta$shared_inputs <- NULL
-        # Auxiliary catalog runs belong to the shared cache, not a city's
-        # public workflow history.
-        child@store_path <- file.path(batch@store_path, "shared-inputs")
+        # Resolve shared File catalogs in the unified root store while keeping
+        # batch-local JSON snapshots under batches/<batch_id>/shared-inputs/.
+        child@store_path <- shift_batch__root_from_batch_dir(
+            batch@store_path,
+            fallback = plans[[positions[[1L]]]]@store_path
+        )
         resolved <- tryCatch(
             shift_resolve__collect_resolved_inputs(
                 child,
@@ -671,6 +693,12 @@ shift_batch_plan__child_plan <- function(child) {
     )
     if (!is.null(child@meta$shared_inputs)) {
         plan@meta$shared_inputs <- child@meta$shared_inputs
+    }
+    if (!is.null(child@meta$reanalysis_store)) {
+        plan@meta$reanalysis_store <- child@meta$reanalysis_store
+    }
+    if (!is.null(child@meta$subset_store)) {
+        plan@meta$subset_store <- child@meta$subset_store
     }
     plan
 }

@@ -10,7 +10,7 @@ NULL
 STATE_STORE_SCHEMA_VERSION <- "3.0.0"
 STATE_EXTRACTION_RECEIPT_SCHEMA <- "epwshiftr-extraction-receipt-1"
 STATE_PLAN_RECEIPT_SCHEMA <- "epwshiftr-plan-receipt-1"
-STATE_BATCH_RECEIPT_VERSION <- 1L
+STATE_BATCH_RECEIPT_VERSION <- 2L
 STATE_SHIFT_PLAN_SCHEMA_VERSION <- 2L
 STATE_SHIFT_PLAN_COVERAGE_VERSION <- 2L
 STATE_SHIFT_STAGE_ENVELOPE_VERSION <- 1L
@@ -654,6 +654,257 @@ state__write_json_atomic <- function(
         cli::cli_abort(error_message)
     }
     path
+}
+# }}}
+
+# Write an R-typed payload to JSON preserving atomic vectors, Inf/NA/NULL,
+# and full IEEE-754 precision without repeating jsonlite flags across callers.
+# state__json_write_typed {{{
+state__json_write_typed <- function(x, path) {
+    jsonlite::write_json(
+        x,
+        path,
+        auto_unbox = TRUE,
+        null = "null",
+        na = "null",
+        digits = NA
+    )
+    invisible(path)
+}
+# }}}
+
+# Convert a list of JSON scalar elements into a character vector, mapping JSON
+# null entries back to NA_character_.
+# state__json_chr_vec {{{
+state__json_chr_vec <- function(values) {
+    vapply(
+        values,
+        function(el) if (is.null(el)) NA_character_ else as.character(el),
+        character(1L)
+    )
+}
+# }}}
+
+# Serialize a numeric vector preserving NA, NaN, Inf, -Inf, and full binary64
+# precision (via %.17g) in JSON.
+# state__float_vec_to_json {{{
+state__float_vec_to_json <- function(x) {
+    lapply(unclass(as.double(x)), function(el) {
+        if (is.nan(el)) {
+            "NaN"
+        } else if (is.na(el)) {
+            NULL
+        } else if (is.infinite(el)) {
+            if (el > 0) "Inf" else "-Inf"
+        } else {
+            sprintf("%.17g", el)
+        }
+    })
+}
+# }}}
+
+# Restore a numeric vector from JSON tokens emitted by state__float_vec_to_json().
+# state__float_vec_from_json {{{
+state__float_vec_from_json <- function(values) {
+    vapply(
+        values,
+        function(el) {
+            if (is.null(el)) {
+                NA_real_
+            } else if (is.character(el)) {
+                if (identical(el, "NaN")) {
+                    NaN
+                } else if (identical(el, "Inf")) {
+                    Inf
+                } else if (identical(el, "-Inf")) {
+                    -Inf
+                } else {
+                    as.double(el)
+                }
+            } else {
+                as.double(el)
+            }
+        },
+        double(1L)
+    )
+}
+# }}}
+
+# Encode an atomic R vector (character, integer, logical, double, Date, POSIXct)
+# with explicit type, timezone, and optional names for lossless JSON storage.
+# state__atomic_to_json {{{
+state__atomic_to_json <- function(x) {
+    nm <- names(x)
+    nm_json <- if (!is.null(nm)) unname(as.list(nm)) else NULL
+    if (inherits(x, "POSIXct")) {
+        tz_attr <- attr(x, "tzone")
+        tz <- if (
+            is.character(tz_attr) &&
+                length(tz_attr) >= 1L &&
+                nzchar(tz_attr[[1L]])
+        ) {
+            tz_attr[[1L]]
+        } else {
+            "UTC"
+        }
+        return(list(
+            kind = "posixct",
+            tz = tz,
+            names = nm_json,
+            values = state__float_vec_to_json(as.numeric(x))
+        ))
+    }
+    if (inherits(x, "Date")) {
+        return(list(
+            kind = "date",
+            names = nm_json,
+            values = state__float_vec_to_json(as.numeric(x))
+        ))
+    }
+    kind <- if (is.integer(x)) {
+        "integer"
+    } else if (is.logical(x)) {
+        "logical"
+    } else if (is.double(x)) {
+        "double"
+    } else {
+        "character"
+    }
+    vals <- if (identical(kind, "double")) {
+        state__float_vec_to_json(x)
+    } else {
+        unname(as.list(x))
+    }
+    list(kind = kind, names = nm_json, values = vals)
+}
+# }}}
+
+# Decode an atomic R vector produced by state__atomic_to_json().
+# state__atomic_from_json {{{
+state__atomic_from_json <- function(x) {
+    if (!is.list(x) || is.null(x$kind) || !is.list(x$values)) {
+        cli::cli_abort("Invalid serialized JSON atomic vector payload.")
+    }
+    vals <- x$values
+    out <- switch(
+        x$kind,
+        character = state__json_chr_vec(vals),
+        integer = vapply(
+            vals,
+            function(el) if (is.null(el)) NA_integer_ else as.integer(el),
+            integer(1L)
+        ),
+        logical = vapply(
+            vals,
+            function(el) if (is.null(el)) NA else isTRUE(el),
+            logical(1L)
+        ),
+        double = state__float_vec_from_json(vals),
+        date = as.Date(state__float_vec_from_json(vals), origin = "1970-01-01"),
+        posixct = as.POSIXct(
+            state__float_vec_from_json(vals),
+            origin = "1970-01-01",
+            tz = state__chr1(x$tz, default = "UTC")
+        ),
+        cli::cli_abort("Unsupported serialized JSON atomic kind: {x$kind}.")
+    )
+    if (!is.null(x$names)) {
+        names(out) <- state__json_chr_vec(x$names)
+    }
+    out
+}
+# }}}
+
+# Encode a data.frame / data.table column-by-column preserving 0-row schemas and
+# nested list columns without row-wise unboxing ambiguities.
+# state__table_to_json {{{
+state__table_to_json <- function(x) {
+    dt <- data.table::as.data.table(x)
+    cols <- lapply(names(dt), function(col) {
+        val <- dt[[col]]
+        if (is.list(val) && !is.data.frame(val)) {
+            list(
+                name = col,
+                kind = "list",
+                values = lapply(unname(val), state__value_to_json)
+            )
+        } else {
+            c(list(name = col), state__atomic_to_json(val))
+        }
+    })
+    list(kind = "data.table", nrow = nrow(dt), columns = cols)
+}
+# }}}
+
+# Decode a data.table produced by state__table_to_json().
+# state__table_from_json {{{
+state__table_from_json <- function(x) {
+    if (
+        !is.list(x) || !identical(x$kind, "data.table") || !is.list(x$columns)
+    ) {
+        cli::cli_abort("Invalid serialized JSON table payload.")
+    }
+    if (!length(x$columns)) {
+        return(data.table::data.table())
+    }
+    cols <- vector("list", length(x$columns))
+    col_names <- character(length(x$columns))
+    for (i in seq_along(x$columns)) {
+        col <- x$columns[[i]]
+        col_names[[i]] <- state__chr1(col$name, default = "")
+        cols[[i]] <- if (identical(col$kind, "list")) {
+            lapply(col$values, state__value_from_json)
+        } else {
+            state__atomic_from_json(col)
+        }
+    }
+    names(cols) <- col_names
+    data.table::setDT(cols)
+    cols
+}
+# }}}
+
+# Recursively encode R values (NULL, tables, lists, atomic vectors) for JSON.
+# state__value_to_json {{{
+state__value_to_json <- function(x) {
+    if (is.null(x)) {
+        return(list(kind = "null"))
+    }
+    if (is.data.frame(x)) {
+        return(state__table_to_json(x))
+    }
+    if (is.list(x)) {
+        nm <- names(x)
+        return(list(
+            kind = "list",
+            names = if (!is.null(nm)) unname(as.list(nm)) else NULL,
+            values = lapply(unname(x), state__value_to_json)
+        ))
+    }
+    state__atomic_to_json(x)
+}
+# }}}
+
+# Recursively decode R values serialized by state__value_to_json().
+# state__value_from_json {{{
+state__value_from_json <- function(x) {
+    if (!is.list(x) || is.null(x$kind)) {
+        cli::cli_abort("Invalid serialized JSON value payload.")
+    }
+    if (identical(x$kind, "null")) {
+        return(NULL)
+    }
+    if (identical(x$kind, "data.table")) {
+        return(state__table_from_json(x))
+    }
+    if (identical(x$kind, "list")) {
+        out <- lapply(x$values, state__value_from_json)
+        if (!is.null(x$names)) {
+            names(out) <- state__json_chr_vec(x$names)
+        }
+        return(out)
+    }
+    state__atomic_from_json(x)
 }
 # }}}
 

@@ -262,6 +262,34 @@ shift_history <- function(
         return(shift_inspect__history_empty())
     }
     pieces <- list()
+    paths <- if (file.exists(shift_batch__receipt_path(root))) {
+        root
+    } else {
+        list.dirs(
+            file.path(root, "batches"),
+            recursive = FALSE,
+            full.names = TRUE
+        )
+    }
+    # Collect batch children before standalone root runs so unique(out, by =
+    # c("type", "id", "store")) preserves the batch_id/method/model metadata.
+    for (path in paths) {
+        # Isolate every receipt, including readable JSON files with invalid
+        # nested structures, while keeping filters and healthy rows intact.
+        pieces[[length(pieces) + 1L]] <- tryCatch(
+            shift_inspect__history_batch(path, type),
+            error = function(error) {
+                id <- basename(path)
+                shift_inspect__history_unavailable(
+                    "batch",
+                    id,
+                    path,
+                    error,
+                    batch_id = id
+                )
+            }
+        )
+    }
     if (
         type != "batch" &&
             (file.exists(file.path(root, "manifest.duckdb")) ||
@@ -278,32 +306,6 @@ shift_history <- function(
         } else {
             shift_inspect__history_runs(runs, root)
         }
-    }
-    paths <- if (file.exists(shift_batch__receipt_path(root))) {
-        root
-    } else {
-        list.dirs(
-            file.path(root, "batches"),
-            recursive = FALSE,
-            full.names = TRUE
-        )
-    }
-    for (path in paths) {
-        # Isolate every receipt, including readable RDS files with invalid
-        # nested structures, while keeping filters and healthy rows intact.
-        pieces[[length(pieces) + 1L]] <- tryCatch(
-            shift_inspect__history_batch(path, type),
-            error = function(error) {
-                id <- basename(path)
-                shift_inspect__history_unavailable(
-                    "batch",
-                    id,
-                    path,
-                    error,
-                    batch_id = id
-                )
-            }
-        )
     }
     out <- data.table::rbindlist(
         c(list(shift_inspect__history_empty()), pieces),
@@ -2108,6 +2110,8 @@ shift_data <- function(
             if (!nrow(results)) {
                 return(data.table::data.table())
             }
+            # Multi-year plans share one Parquet file across annual summary rows.
+            results <- unique(results, by = "output_path")
 
             # Keep Parquet projection in DuckDB across bounded multi-file batches
             # while preserving record ordering and the cross-file row allowance.

@@ -282,7 +282,6 @@ store__extract_output_path <- function(
     extract_dir,
     partitions,
     plan_id,
-    year,
     windows = identical(.Platform$OS.type, "windows")
 ) {
     path <- file.path(
@@ -291,12 +290,12 @@ store__extract_output_path <- function(
         sprintf("part-%s.parquet", plan_id)
     )
     if (isTRUE(windows) && nchar(path, type = "chars") > 240L) {
-        # Plans include their file, site, method and time identity in their hash.
-        # The year also keeps multi-year partitions of one plan distinct.
+        # Plans include their file, site, method and time identity in their hash,
+        # so one consolidated Parquet per plan remains uniquely addressed.
         path <- file.path(
             extract_dir,
             "by-plan",
-            sprintf("part-%s-%d.parquet", plan_id, year)
+            sprintf("part-%s.parquet", plan_id)
         )
     }
     path
@@ -1238,8 +1237,14 @@ store_extract__resume_plan <- function(
     if (!nrow(results)) {
         return(NULL)
     }
+    # Deduplicate shared multi-year Parquet paths before verifying files and
+    # lineage once per artifact rather than once per annual summary row.
+    unique_res <- unique(
+        data.table::as.data.table(results),
+        by = c("artifact_id", "output_path")
+    )
     paths <- vapply(
-        results$output_path,
+        unique_res$output_path,
         store_abs_path,
         character(1L),
         root = private$store_path
@@ -1254,7 +1259,7 @@ store_extract__resume_plan <- function(
             private$conn,
             "artifact",
             "artifact_id",
-            results$artifact_id
+            unique_res$artifact_id
         )
     }
     if (is.null(file)) {
@@ -1269,8 +1274,8 @@ store_extract__resume_plan <- function(
     if (nrow(file) != 1L) {
         source_recovery__error("insufficient catalogue lineage", context)
     }
-    art_pos <- collapse::fmatch(results$artifact_id, artifacts$artifact_id)
-    for (index in seq_len(nrow(results))) {
+    art_pos <- collapse::fmatch(unique_res$artifact_id, artifacts$artifact_id)
+    for (index in seq_len(nrow(unique_res))) {
         pos <- art_pos[[index]]
         artifact <- if (is.na(pos)) {
             artifacts[0L]
@@ -1280,7 +1285,7 @@ store_extract__resume_plan <- function(
         location <- paste(
             context,
             "artifact",
-            results$artifact_id[[index]],
+            unique_res$artifact_id[[index]],
             paths[[index]]
         )
         source_recovery__artifact_check(artifact, paths[[index]], location)
@@ -1711,6 +1716,7 @@ store_extract__write_partitions <- function(
     # The same durable extraction representation is shared by ESGF
     # projections and provider-normalized reanalysis observations.
     checkmate::assert_string(project, min.chars = 1L)
+    dt <- data.table::copy(data.table::as.data.table(dt))
     # Preserve the historical `year` column while making it agree with
     # the source CF calendar for new extraction artifacts.
     partition_year <- if ("cf_year" %in% names(dt)) {
@@ -1722,6 +1728,22 @@ store_extract__write_partitions <- function(
     if (!nrow(dt)) {
         return(data.table::data.table())
     }
+    if (anyNA(dt$year)) {
+        dt <- collapse::ss(
+            dt,
+            collapse::whichNA(dt$year, invert = TRUE),
+            check = FALSE
+        )
+        if (!nrow(dt)) {
+            return(data.table::data.table())
+        }
+    }
+    # Sort by (year, time) so one consolidated Parquet per plan supports
+    # row-group min/max predicate pushdown on single-year filters.
+    order_cols <- intersect(c("year", "time"), names(dt))
+    if (length(order_cols)) {
+        data.table::setorderv(dt, order_cols)
+    }
     g_year <- collapse::GRP(dt$year, sort = TRUE)
     years <- g_year$groups[[1L]]
     year_splits <- collapse::gsplit(
@@ -1729,15 +1751,7 @@ store_extract__write_partitions <- function(
         g_year,
         use.g.names = FALSE
     )
-    if (anyNA(years)) {
-        valid_g <- collapse::whichNA(years, invert = TRUE)
-        years <- years[valid_g]
-        year_splits <- year_splits[valid_g]
-    }
     n_years <- length(years)
-    if (!n_years) {
-        return(data.table::data.table())
-    }
 
     dt_names <- names(dt)
     has_derived_from <- "derived_from" %in% dt_names
@@ -1747,79 +1761,75 @@ store_extract__write_partitions <- function(
     query_id <- plan$query_id[[1L]]
     file_key <- plan$file_key[[1L]]
 
+    output_path <- store_extract__output_path(
+        private,
+        plan,
+        file,
+        project = project
+    )
+    private$write_parquet(dt, output_path, overwrite = overwrite)
+
+    artifact_specs <- list(list(
+        kind = "extract",
+        path = output_path,
+        role = "derived",
+        project = project,
+        query_id = query_id,
+        file_key = file_key,
+        metadata = list(
+            plan_id = plan_id,
+            years = as.integer(years),
+            source_lineage = source_lineage,
+            # Derived-variable rows carry their scientific lineage
+            # in both the Parquet data and artifact manifest. Raw
+            # extraction chunks simply record null provenance.
+            derived_from = if (has_derived_from) {
+                collapse::funique(
+                    as.character(dt$derived_from),
+                    sort = FALSE
+                )
+            } else {
+                NULL
+            },
+            derivation = if (has_derivation) {
+                collapse::funique(
+                    as.character(dt$derivation),
+                    sort = FALSE
+                )
+            } else {
+                NULL
+            },
+            source_plan_ids = if (has_source_plan_ids) {
+                collapse::funique(
+                    as.character(dt$source_plan_ids),
+                    sort = FALSE
+                )
+            } else {
+                NULL
+            }
+        )
+    ))
+    artifact_ids <- store_catalog__register_artifacts(
+        self,
+        private,
+        artifact_specs
+    )
+    artifact_id <- artifact_ids[[1L]]
+
     results <- vector("list", n_years)
-    artifact_specs <- vector("list", n_years)
     for (i in seq_len(n_years)) {
         target_year <- years[[i]]
         chunk <- collapse::ss(dt, year_splits[[i]], check = FALSE)
-        output_path <- store_extract__output_path(
-            private,
-            plan,
-            file,
-            target_year,
-            project = project
-        )
-        private$write_parquet(chunk, output_path, overwrite = overwrite)
-        artifact_specs[[i]] <- list(
-            kind = "extract",
-            path = output_path,
-            role = "derived",
-            project = project,
-            query_id = query_id,
-            file_key = file_key,
-            metadata = list(
-                plan_id = plan_id,
-                year = as.integer(target_year),
-                source_lineage = source_lineage,
-                # Derived-variable rows carry their scientific lineage
-                # in both the Parquet data and artifact manifest. Raw
-                # extraction chunks simply record null provenance.
-                derived_from = if (has_derived_from) {
-                    collapse::funique(
-                        as.character(chunk$derived_from),
-                        sort = FALSE
-                    )
-                } else {
-                    NULL
-                },
-                derivation = if (has_derivation) {
-                    collapse::funique(
-                        as.character(chunk$derivation),
-                        sort = FALSE
-                    )
-                } else {
-                    NULL
-                },
-                source_plan_ids = if (has_source_plan_ids) {
-                    collapse::funique(
-                        as.character(chunk$source_plan_ids),
-                        sort = FALSE
-                    )
-                } else {
-                    NULL
-                }
-            )
-        )
         results[[i]] <- store_extract__result_row(
             private,
             plan,
             chunk,
             output_path,
             target_year,
-            NA_character_
+            artifact_id
         )
     }
-
-    artifact_ids <- store_catalog__register_artifacts(
-        self,
-        private,
-        artifact_specs
-    )
-    out <- data.table::rbindlist(results, use.names = TRUE, fill = TRUE)
-    if (nrow(out)) {
-        data.table::set(out, j = "artifact_id", value = artifact_ids)
-    }
-    out
+    data.table::rbindlist(results, use.names = TRUE, fill = TRUE)
 }
 # }}}
 
@@ -1828,7 +1838,6 @@ store_extract__output_path <- function(
     private,
     plan,
     file,
-    year,
     project = "CMIP6"
 ) {
     checkmate::assert_string(project, min.chars = 1L)
@@ -1838,8 +1847,7 @@ store_extract__output_path <- function(
         experiment_id = file$experiment_id[[1L]],
         variant_label = file$variant_label[[1L]],
         frequency = file$frequency[[1L]],
-        variable_id = plan$variable_id[[1L]],
-        year = year
+        variable_id = plan$variable_id[[1L]]
     )
     dirs <- paste0(
         names(parts),
@@ -1849,8 +1857,7 @@ store_extract__output_path <- function(
     store__extract_output_path(
         private$extract_dir,
         dirs,
-        plan$plan_id[[1L]],
-        year
+        plan$plan_id[[1L]]
     )
 }
 # }}}
@@ -2072,8 +2079,8 @@ store_extract__coverage <- function(self, private, plan_id = NULL) {
     agg <- if (nrow(results)) {
         results[,
             list(
-                output_files = list(.SD[["output_path"]]),
-                output_file_count = .N,
+                output_files = list(unique(.SD[["output_path"]])),
+                output_file_count = data.table::uniqueN(.SD[["output_path"]]),
                 output_rows = sum(.SD[["row_count"]], na.rm = TRUE),
                 output_time_count = sum(
                     .SD[["unique_time_count"]],
