@@ -519,7 +519,7 @@ test_that("era__canonical_hourly falls back to Cartesian join when identical utc
     expect_equal(out$data$ps, c(101000, 101500, 101000, 101500, 101100))
 })
 
-test_that("era__canonical_hourly clamps ERA5 packing noise within ERA_EPW_PACKING_TOLERANCES and still rejects real violations", {
+test_that("era__canonical_hourly matches era_epw__sanitize_hours packing parity, audits clamps, and strictly rejects violations", {
     tm_inst <- as.POSIXct("2020-01-01 00:00:00", tz = "UTC") + (0:3) * 3600
     tm_acc <- tm_inst + 3600
     mk <- function(val, u, tm = tm_inst) {
@@ -536,10 +536,9 @@ test_that("era__canonical_hourly clamps ERA5 packing noise within ERA_EPW_PACKIN
         )
     }
 
-    # Tiny ARCO float32 packing noise (within ERA_EPW_PACKING_TOLERANCES: 1e-3
-    # W/m2 on shortwave/longwave, 0.01 K on tdps > tas, 1e-6 on pr/clt) is
-    # clamped cleanly so downstream non-negative checks (e.g., kernel_qdm) see
-    # exact non-negative values on rsds, rsdsdiff, rlds, and pr.
+    # Tiny ARCO float32 packing noise within ERA_PACKING_TOLERANCES (1e-3 W/m2
+    # radiation, 0.01 K tdps > tas, 1e-6 fraction clt, 1e-6 mm = 1e-9 m pr) is
+    # clamped identically across both CF adapter and EPW reanalysis sanitizers.
     raw_ok <- list(
         rsds = mk(c(-3.24e-4, 100, 200, -3.97e-7) * 3600, "J m-2", tm = tm_acc),
         fdir = mk(c(0, 100.0005, 150, -5e-4) * 3600, "J m-2", tm = tm_acc),
@@ -548,12 +547,13 @@ test_that("era__canonical_hourly clamps ERA5 packing noise within ERA_EPW_PACKIN
         tdps = mk(c(300.0027, 298, 299, 300), "K"),
         ps = mk(c(101000, 101000, 101000, 101000), "Pa"),
         clt = mk(c(-1e-7, 0.5, 1 + 1e-7, 0.2), "1"),
-        pr = mk(c(-5e-7, 0, 1e-4, 0), "m")
+        pr = mk(c(-5e-7 / 1000, 0, 1e-4, 0), "m")
     )
-    out <- era__canonical_hourly(
+    res <- era__canonical_hourly(
         raw_ok,
         c("rsds", "rsdsdiff", "rlds", "hurs", "huss", "clt", "pr")
-    )$data
+    )
+    out <- res$data
     expect_equal(out$rsds, c(0, 100, 200, 0))
     expect_equal(out$rsdsdiff, c(0, 0, 50, 0))
     expect_equal(out$rlds, c(0, 350, 360, 340))
@@ -565,20 +565,136 @@ test_that("era__canonical_hourly clamps ERA5 packing noise within ERA_EPW_PACKIN
         epwphys__huss_from_rh_si(300 - 273.15, 100, 101000)
     )
 
-    # Real physical violations exceeding ERA_EPW_PACKING_TOLERANCES still abort.
-    raw_neg_rsds <- raw_ok[c("rsds", "fdir")]
-    raw_neg_rsds$rsds$data$value[[1L]] <- -0.05 * 3600
+    # Cross-entrypoint parity: era_epw__sanitize_hours() reports identical
+    # clamped hour counts across all 7 fields on the exact same physical values.
+    epw_tbl <- data.table::data.table(
+        rsds = c(-3.24e-4, 100, 200, -3.97e-7),
+        fdir = c(0, 100.0005, 150, -5e-4),
+        rlds = c(-2e-4, 350, 360, 340),
+        tas = c(300, 300, 301, 302),
+        tdps = c(300.0027, 298, 299, 300),
+        clt = c(-1e-7, 0.5, 1 + 1e-7, 0.2),
+        pr = c(-5e-7, 0, 0.1, 0)
+    )
+    epw_san <- era_epw__sanitize_hours(epw_tbl)
+    expect_identical(
+        vapply(res$adjustments, `[[`, integer(1L), "hours"),
+        vapply(epw_san$adjustments, `[[`, integer(1L), "hours")
+    )
+    expect_identical(
+        vapply(res$adjustments, `[[`, integer(1L), "hours"),
+        c(
+            tdps_above_tas = 1L,
+            rsds_negative = 2L,
+            fdir_negative = 1L,
+            rlds_negative = 1L,
+            fdir_above_rsds = 1L,
+            clt_bounds = 2L,
+            pr_negative = 1L
+        )
+    )
+
+    # Audit diagnostic is emitted only when clamping occurs.
+    diag_hit <- reanalysis__packing_diagnostic(res$adjustments)
+    expect_identical(diag_hit$code, "reanalysis_packing_tolerance_clamped")
+    expect_identical(diag_hit$severity, "info")
+    expect_null(reanalysis__packing_diagnostic(
+        era__canonical_hourly(
+            list(tas = mk(c(300, 301, 302, 303), "K")),
+            "tas"
+        )$adjustments
+    ))
+
+    # Strict post-sanitization aborts across both rsdsdiff and non-rsdsdiff paths.
+    raw_bad_rsds <- list(rsds = mk(c(-0.05, 100, 200, 0) * 3600, "J m-2"))
     expect_error(
-        era__canonical_hourly(raw_neg_rsds, c("rsds", "rsdsdiff")),
+        era__canonical_hourly(raw_bad_rsds, "rsds"),
         "FDIR exceeds SSRD"
     )
 
-    raw_fdir_over <- raw_ok[c("rsds", "fdir")]
-    raw_fdir_over$fdir$data$value[[2L]] <- 100.05 * 3600
+    raw_bad_fdir <- raw_ok[c("rsds", "fdir")]
+    raw_bad_fdir$fdir$data$value[[2L]] <- 100.05 * 3600
     expect_error(
-        era__canonical_hourly(raw_fdir_over, "rsdsdiff"),
+        era__canonical_hourly(raw_bad_fdir, "rsdsdiff"),
         "FDIR exceeds SSRD"
     )
+
+    raw_bad_rlds <- list(rlds = mk(c(-0.05, 350, 360, 340) * 3600, "J m-2"))
+    expect_error(era__canonical_hourly(raw_bad_rlds, "rlds"), "longwave")
+
+    # -5e-7 m = -5e-4 mm exceeds ERA_PACKING_TOLERANCES$pr_negative (1e-6 mm).
+    raw_bad_pr <- list(pr = mk(c(-5e-7, 0, 1e-4, 0), "m"))
+    expect_error(era__canonical_hourly(raw_bad_pr, "pr"), "precipitation")
+
+    raw_bad_clt <- list(clt = mk(c(0.5, 1.01, 0.2, 0.3), "1"))
+    expect_error(era__canonical_hourly(raw_bad_clt, "clt"), "cloud cover")
+
+    raw_bad_tdps <- raw_ok[c("tas", "tdps", "ps")]
+    raw_bad_tdps$tdps$data$value[[1L]] <- 300.5
+    expect_error(
+        era__canonical_hourly(raw_bad_tdps, c("hurs", "huss")),
+        "dew point temperature exceeds air temperature"
+    )
+})
+
+test_that("reanalysis__materialize surfaces packing clamp diagnostics through shift_inspect", {
+    store_path <- tempfile("era-pack-store-")
+    store <- EsgStore$new(store_path)
+    store$close()
+    site <- shift_site(epw = get_cache_epw(), id = "SIN")
+    stage <- shift_stage__new(ShiftFiles, "files", store_path = store_path)
+    recipe <- transform__recipe(hourly_transform("kernel_qdm"))
+    source <- shift_era5(1999:2000)
+    retrieve <- function(dataset_id, request, target, reporter = NULL, ...) {
+        dir.create(dirname(target), recursive = TRUE, showWarnings = FALSE)
+        writeBin(as.raw(1:10), target)
+        list(path = target, job = list(request_id = "pack-job"), reused = FALSE)
+    }
+    reader <- function(path, source_variable, site) {
+        time <- seq(
+            as.POSIXct("1998-12-31 00:00:00", tz = "UTC"),
+            as.POSIXct("2001-01-02 23:00:00", tz = "UTC"),
+            by = "hour"
+        )
+        n <- length(time)
+        if (source_variable %in% c("rsds", "fdir")) {
+            time <- time + 3600
+        }
+        spec <- switch(
+            source_variable,
+            tas = list(units = "K", val = rep(300, n)),
+            tdps = list(units = "K", val = c(300.0027, rep(298, n - 1L))),
+            ps = list(units = "Pa", val = rep(101325, n)),
+            uas = list(units = "m s-1", val = rep(3, n)),
+            vas = list(units = "m s-1", val = rep(4, n)),
+            rsds = list(
+                units = "J m-2",
+                val = c(-3.24e-4 * 3600, rep(500 * 3600, n - 1L))
+            ),
+            fdir = list(units = "J m-2", val = c(0, rep(300 * 3600, n - 1L)))
+        )
+        list(
+            path = path,
+            units = spec$units,
+            step_seconds = 3600,
+            data = data.table::data.table(
+                utc_time = time,
+                value = spec$val,
+                grid_lat = site@lat,
+                grid_lon = site@lon,
+                grid_dist_km = 0
+            )
+        )
+    }
+    test_local_dependencies(list(
+        cds__retrieve = retrieve,
+        era__read_netcdf = reader,
+        epwshiftr.dir.cache = tempfile("era-pack-cache-")
+    ))
+
+    climate <- reanalysis__materialize(stage, recipe, site, source)
+    diags <- shift_inspect(climate, "diagnostics")
+    expect_true("reanalysis_packing_tolerance_clamped" %in% diags$code)
 })
 
 # vim: fdm=marker :
