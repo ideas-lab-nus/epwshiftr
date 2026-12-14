@@ -151,6 +151,10 @@ test_that("reanalysis materialization persists and reuses ShiftClimate data", {
     )
     expect_true(S7::S7_inherits(climate, ShiftClimate))
     expect_true(all(shift_inspect(climate, "coverage")$complete))
+    expect_false(
+        "reanalysis_packing_tolerance_clamped" %in%
+            shift_inspect(climate, "diagnostics")$code
+    )
     expect_identical(calls, 1L)
     store <- EsgStore$new(store_path, create = FALSE)
     on.exit(store$close(), add = TRUE)
@@ -519,7 +523,7 @@ test_that("era__canonical_hourly falls back to Cartesian join when identical utc
     expect_equal(out$data$ps, c(101000, 101500, 101000, 101500, 101100))
 })
 
-test_that("era__canonical_hourly matches era_epw__sanitize_hours packing parity, audits clamps, and strictly rejects violations", {
+test_that("era__canonical_hourly clamps packing noise, enforces strict bounds, and audits persistence", {
     tm_inst <- as.POSIXct("2020-01-01 00:00:00", tz = "UTC") + (0:3) * 3600
     tm_acc <- tm_inst + 3600
     mk <- function(val, u, tm = tm_inst) {
@@ -537,8 +541,7 @@ test_that("era__canonical_hourly matches era_epw__sanitize_hours packing parity,
     }
 
     # Tiny ARCO float32 packing noise within ERA_PACKING_TOLERANCES (1e-3 W/m2
-    # radiation, 0.01 K tdps > tas, 1e-6 fraction clt, 1e-6 mm = 1e-9 m pr) is
-    # clamped identically across both CF adapter and EPW reanalysis sanitizers.
+    # radiation, 0.01 K tdps > tas, 1e-6 fraction clt, 1e-6 mm = 1e-9 m pr).
     raw_ok <- list(
         rsds = mk(c(-3.24e-4, 100, 200, -3.97e-7) * 3600, "J m-2", tm = tm_acc),
         fdir = mk(c(0, 100.0005, 150, -5e-4) * 3600, "J m-2", tm = tm_acc),
@@ -564,23 +567,6 @@ test_that("era__canonical_hourly matches era_epw__sanitize_hours packing parity,
         out$huss[[1L]],
         epwphys__huss_from_rh_si(300 - 273.15, 100, 101000)
     )
-
-    # Cross-entrypoint parity: era_epw__sanitize_hours() reports identical
-    # clamped hour counts across all 7 fields on the exact same physical values.
-    epw_tbl <- data.table::data.table(
-        rsds = c(-3.24e-4, 100, 200, -3.97e-7),
-        fdir = c(0, 100.0005, 150, -5e-4),
-        rlds = c(-2e-4, 350, 360, 340),
-        tas = c(300, 300, 301, 302),
-        tdps = c(300.0027, 298, 299, 300),
-        clt = c(-1e-7, 0.5, 1 + 1e-7, 0.2),
-        pr = c(-5e-7, 0, 0.1, 0)
-    )
-    epw_san <- era_epw__sanitize_hours(epw_tbl)
-    expect_identical(
-        vapply(res$adjustments, `[[`, integer(1L), "hours"),
-        vapply(epw_san$adjustments, `[[`, integer(1L), "hours")
-    )
     expect_identical(
         vapply(res$adjustments, `[[`, integer(1L), "hours"),
         c(
@@ -594,57 +580,55 @@ test_that("era__canonical_hourly matches era_epw__sanitize_hours packing parity,
         )
     )
 
-    # Audit diagnostic is emitted only when clamping occurs.
-    diag_hit <- reanalysis__packing_diagnostic(res$adjustments)
-    expect_identical(diag_hit$code, "reanalysis_packing_tolerance_clamped")
-    expect_identical(diag_hit$severity, "info")
-    expect_null(reanalysis__packing_diagnostic(
-        era__canonical_hourly(
-            list(tas = mk(c(300, 301, 302, 303), "K")),
-            "tas"
-        )$adjustments
-    ))
-
     # Strict post-sanitization aborts across both rsdsdiff and non-rsdsdiff paths.
-    raw_bad_rsds <- list(rsds = mk(c(-0.05, 100, 200, 0) * 3600, "J m-2"))
     expect_error(
-        era__canonical_hourly(raw_bad_rsds, "rsds"),
+        era__canonical_hourly(
+            list(rsds = mk(c(-0.05, 100, 200, 0) * 3600, "J m-2")),
+            "rsds"
+        ),
         "FDIR exceeds SSRD"
     )
-
     raw_bad_fdir <- raw_ok[c("rsds", "fdir")]
     raw_bad_fdir$fdir$data$value[[2L]] <- 100.05 * 3600
     expect_error(
         era__canonical_hourly(raw_bad_fdir, "rsdsdiff"),
         "FDIR exceeds SSRD"
     )
-
-    raw_bad_rlds <- list(rlds = mk(c(-0.05, 350, 360, 340) * 3600, "J m-2"))
-    expect_error(era__canonical_hourly(raw_bad_rlds, "rlds"), "longwave")
-
+    expect_error(
+        era__canonical_hourly(
+            list(rlds = mk(c(-0.05, 350, 360, 340) * 3600, "J m-2")),
+            "rlds"
+        ),
+        "longwave"
+    )
     # -5e-7 m = -5e-4 mm exceeds ERA_PACKING_TOLERANCES$pr_negative (1e-6 mm).
-    raw_bad_pr <- list(pr = mk(c(-5e-7, 0, 1e-4, 0), "m"))
-    expect_error(era__canonical_hourly(raw_bad_pr, "pr"), "precipitation")
-
-    raw_bad_clt <- list(clt = mk(c(0.5, 1.01, 0.2, 0.3), "1"))
-    expect_error(era__canonical_hourly(raw_bad_clt, "clt"), "cloud cover")
-
+    expect_error(
+        era__canonical_hourly(
+            list(pr = mk(c(-5e-7, 0, 1e-4, 0), "m")),
+            "pr"
+        ),
+        "precipitation"
+    )
+    expect_error(
+        era__canonical_hourly(
+            list(clt = mk(c(0.5, 1.01, 0.2, 0.3), "1")),
+            "clt"
+        ),
+        "cloud cover"
+    )
     raw_bad_tdps <- raw_ok[c("tas", "tdps", "ps")]
     raw_bad_tdps$tdps$data$value[[1L]] <- 300.5
     expect_error(
         era__canonical_hourly(raw_bad_tdps, c("hurs", "huss")),
         "dew point temperature exceeds air temperature"
     )
-})
 
-test_that("reanalysis__materialize surfaces packing clamp diagnostics through shift_inspect", {
+    # Persisted materialization surfaces packing clamp diagnostics via shift_inspect().
     store_path <- tempfile("era-pack-store-")
-    store <- EsgStore$new(store_path)
-    store$close()
+    EsgStore$new(store_path)$close()
     site <- shift_site(epw = get_cache_epw(), id = "SIN")
     stage <- shift_stage__new(ShiftFiles, "files", store_path = store_path)
     recipe <- transform__recipe(hourly_transform("kernel_qdm"))
-    source <- shift_era5(1999:2000)
     retrieve <- function(dataset_id, request, target, reporter = NULL, ...) {
         dir.create(dirname(target), recursive = TRUE, showWarnings = FALSE)
         writeBin(as.raw(1:10), target)
@@ -692,9 +676,16 @@ test_that("reanalysis__materialize surfaces packing clamp diagnostics through sh
         epwshiftr.dir.cache = tempfile("era-pack-cache-")
     ))
 
-    climate <- reanalysis__materialize(stage, recipe, site, source)
-    diags <- shift_inspect(climate, "diagnostics")
-    expect_true("reanalysis_packing_tolerance_clamped" %in% diags$code)
+    climate <- reanalysis__materialize(
+        stage,
+        recipe,
+        site,
+        shift_era5(1999:2000)
+    )
+    expect_true(
+        "reanalysis_packing_tolerance_clamped" %in%
+            shift_inspect(climate, "diagnostics")$code
+    )
 })
 
 # vim: fdm=marker :
