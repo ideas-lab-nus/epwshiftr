@@ -509,7 +509,11 @@ shift_outputs_enrich__attach_run_export_paths <- function(
             separate = separate
         )
         if (!is.na(target) && nzchar(target)) {
-            exp_vals[[i]] <- store_normalize_path(target)
+            exp_vals[[i]] <- normalizePath(
+                path.expand(target),
+                winslash = "/",
+                mustWork = FALSE
+            )
         }
     }
     data.table::set(outputs, j = "export_path", value = exp_vals)
