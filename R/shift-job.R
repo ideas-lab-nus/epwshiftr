@@ -10,6 +10,7 @@ NULL
 # shift_job__plan_from_run_row {{{
 shift_job__plan_from_run_row <- function(row, store_path) {
     spec <- shift_run_store__decode_json(row$spec_json, strict = TRUE)
+    shift_persist__verify_baseline_identity(spec)
     plan <- shift_persist__plan_from_spec(spec, store = store_path)
     resolved <- shift_run_store__decode_json(
         row$resolved_spec_json,
@@ -185,21 +186,35 @@ shift_job__resume_one <- function(
 ) {
     run <- shift_run_store__run_get(x, store = store)
     status <- shift_run_store__run_status(run)
+    row <- run@meta$run
+    task <- as.character(row$task[[1L]])
     if (status %in% "completed") {
-        repro_future__maybe_auto_write_lock(
-            run,
-            background = background,
-            execution = execution
-        )
-        return(run)
+        artifacts_ok <- if (identical(task, "future_epw")) {
+            shift_run_store__with_store(
+                run,
+                function(run_store) {
+                    shift_run__run_artifacts_complete(run_store, run@ids$run_id)
+                },
+                allow_error = TRUE,
+                default = FALSE
+            )
+        } else {
+            TRUE
+        }
+        if (isTRUE(artifacts_ok)) {
+            repro_future__maybe_auto_write_lock(
+                run,
+                background = background,
+                execution = execution
+            )
+            return(run)
+        }
     }
     if (status %in% STATE_ACTIVE_STATUSES) {
         cli::cli_abort(
             "Shift run {.val {run@ids$run_id}} is already active with status {.val {status}}."
         )
     }
-    row <- run@meta$run
-    task <- as.character(row$task[[1L]])
     if (identical(status, "waiting")) {
         cli::cli_abort(c(
             "Shift run {.val {run@ids$run_id}} is waiting for its next stage, not interrupted.",

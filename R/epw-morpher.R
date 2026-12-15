@@ -42,6 +42,63 @@ morpher__report <- function(reporter, method, ...) {
 }
 # }}}
 
+# Compute a deterministic output_id from morph_id, case/result identity, and path.
+# morpher__epw_output_id {{{
+morpher__epw_output_id <- function(
+    morph_id,
+    output_type,
+    case_id,
+    result_id,
+    id_path
+) {
+    key <- if (identical(output_type, "representative_year")) {
+        case_id
+    } else {
+        result_id
+    }
+    state__hash(morph_id, key, id_path)
+}
+# }}}
+
+# Build a canonical artifact registration spec for one written or reused EPW file.
+# morpher__epw_artifact_spec {{{
+morpher__epw_artifact_spec <- function(
+    morph_id,
+    case_id,
+    result_id,
+    qa_status,
+    readback_verified,
+    spec_path,
+    direct_external,
+    meta_fields,
+    exp_sha = NULL,
+    exp_size = NULL
+) {
+    spec <- list(
+        kind = "output",
+        path = spec_path,
+        role = "output",
+        project = "CMIP6",
+        metadata = c(
+            list(
+                morph_id = morph_id,
+                case_id = case_id,
+                result_id = result_id,
+                qa_status = qa_status,
+                readback_verified = isTRUE(readback_verified)
+            ),
+            meta_fields
+        )
+    )
+    if (isTRUE(direct_external)) {
+        spec$storage_state <- "external"
+        spec$checksum <- exp_sha
+        spec$size <- exp_size
+    }
+    spec
+}
+# }}}
+
 # EpwMorpher
 #' Store-native EPW morpher
 #'
@@ -1091,23 +1148,73 @@ EpwMorpher <- R6::R6Class(
         #'        after writing morph result Parquet files and does not write EPW
         #'        outputs.
         #' @param separate Whether to create case subdirectories.
+        #' @param export_dir Optional external directory where EPW files are
+        #'        published when `keep_internal_outputs` is `FALSE`.
+        #' @param keep_internal_outputs Whether to keep store-internal EPW
+        #'        outputs instead of publishing directly to `export_dir`.
         #' @param overwrite Whether to overwrite existing EPW files.
         #' @param resume Whether to reuse complete existing EPW outputs.
+        #' @param reclaim_morph_parquet Whether to unlink each verified case's
+        #'        intermediate morphed Parquet immediately after readback QA.
+        #' @param repair_corrupted Logical; whether to atomically replace existing
+        #'        manifest-owned EPW files that fail integrity verification.
+        #' @param owned_output_paths Optional character vector of file paths already
+        #'        owned by prior manifests of the same run that may be replaced
+        #'        when `repair_corrupted = TRUE`.
+        #' @param owned_output_ids Optional character vector of `output_id` values
+        #'        already owned by prior manifests of the same run.
+        #' @param exclude_run_ids Optional character vector of `run_id` values
+        #'        belonging to the active run to exclude from cross-run checks.
         #' @param reporter Optional workflow reporter used by task-level runs.
         # write_epw {{{
         write_epw = function(
             morph_id,
             dir,
             separate = TRUE,
+            export_dir = NULL,
+            keep_internal_outputs = TRUE,
             overwrite = FALSE,
             resume = TRUE,
+            reclaim_morph_parquet = FALSE,
+            repair_corrupted = FALSE,
+            owned_output_paths = character(),
+            owned_output_ids = character(),
+            exclude_run_ids = character(),
             reporter = NULL
         ) {
             checkmate::assert_string(morph_id, min.chars = 1L)
             checkmate::assert_string(dir, min.chars = 1L)
             checkmate::assert_flag(separate)
+            checkmate::assert_string(export_dir, min.chars = 1L, null.ok = TRUE)
+            checkmate::assert_flag(keep_internal_outputs)
             checkmate::assert_flag(overwrite)
             checkmate::assert_flag(resume)
+            checkmate::assert_flag(reclaim_morph_parquet)
+            checkmate::assert_flag(repair_corrupted)
+            checkmate::assert_character(
+                owned_output_paths,
+                any.missing = FALSE
+            )
+            checkmate::assert_character(
+                owned_output_ids,
+                any.missing = FALSE
+            )
+            checkmate::assert_character(
+                exclude_run_ids,
+                any.missing = FALSE
+            )
+            owned_ids <- state__chr_nonempty(owned_output_ids)
+            excl_runs <- state__chr_nonempty(exclude_run_ids)
+            owned_norm <- owned_output_paths[nzchar(owned_output_paths)]
+            if (length(owned_norm)) {
+                owned_norm <- normalizePath(
+                    path.expand(owned_norm),
+                    winslash = "/",
+                    mustWork = FALSE
+                )
+            }
+            direct_external <- !is.null(export_dir) &&
+                !isTRUE(keep_internal_outputs)
             plan <- private$get_plan(morph_id)
             results <- morph_store__read_morph_rows(
                 private$store,
@@ -1127,11 +1234,30 @@ EpwMorpher <- R6::R6Class(
 
             tryCatch(
                 {
-                    root <- morph_store__epw_output_root(
-                        dir,
-                        private$store$path
-                    )
-                    dir.create(root, recursive = TRUE, showWarnings = FALSE)
+                    root <- if (direct_external) {
+                        ext_root <- path.expand(export_dir)
+                        dir.create(
+                            ext_root,
+                            recursive = TRUE,
+                            showWarnings = FALSE
+                        )
+                        normalizePath(
+                            ext_root,
+                            winslash = "/",
+                            mustWork = TRUE
+                        )
+                    } else {
+                        int_root <- morph_store__epw_output_root(
+                            dir,
+                            private$store$path
+                        )
+                        dir.create(
+                            int_root,
+                            recursive = TRUE,
+                            showWarnings = FALSE
+                        )
+                        int_root
+                    }
                     epw_stem <- tools::file_path_sans_ext(basename(
                         morph_store__epw_path(private$epw)
                     ))
@@ -1180,22 +1306,239 @@ EpwMorpher <- R6::R6Class(
                                 root = root,
                                 separate = separate
                             )
-                            skip_rel <- store_rel_path(
-                                skip_target$output_path,
-                                root = private$store$path
-                            )
-                            existing_output <- collapse::ss(
-                                candidate_outputs,
-                                collapse::whichv(
-                                    candidate_outputs[["path"]],
-                                    skip_rel
-                                ),
-                                check = FALSE
-                            )
-                            if (
-                                nrow(existing_output) &&
-                                    file.exists(skip_target$output_path)
-                            ) {
+                            reused_row <- NULL
+                            if (direct_external) {
+                                skip_abs <- normalizePath(
+                                    skip_target$output_path,
+                                    winslash = "/",
+                                    mustWork = FALSE
+                                )
+                                ext_idx <- collapse::whichv(
+                                    candidate_outputs[["storage_state"]] ==
+                                        "external" &
+                                        candidate_outputs[["export_path"]] ==
+                                            skip_abs,
+                                    TRUE
+                                )
+                                existing_ext <- collapse::ss(
+                                    candidate_outputs,
+                                    ext_idx,
+                                    check = FALSE
+                                )
+                                if (
+                                    nrow(existing_ext) &&
+                                        morph_store__export_file_valid(
+                                            existing_ext[1L],
+                                            private$store,
+                                            export_path = skip_abs,
+                                            verify_hash = TRUE,
+                                            require_integrity = TRUE
+                                        )
+                                ) {
+                                    reused_row <- existing_ext[1L]
+                                } else if (file.exists(skip_abs)) {
+                                    int_idx <- collapse::whichv(
+                                        candidate_outputs[["storage_state"]] ==
+                                            "internal",
+                                        TRUE
+                                    )
+                                    existing_ints <- collapse::ss(
+                                        candidate_outputs,
+                                        int_idx,
+                                        check = FALSE
+                                    )
+                                    if (nrow(existing_ints)) {
+                                        exact_exp <- collapse::whichv(
+                                            existing_ints[["export_path"]] ==
+                                                skip_abs,
+                                            TRUE
+                                        )
+                                        pick_int <- if (length(exact_exp)) {
+                                            existing_ints[exact_exp[[1L]]]
+                                        } else {
+                                            existing_ints[1L]
+                                        }
+                                        matched_valid <- morph_store__export_file_valid(
+                                            pick_int,
+                                            private$store,
+                                            export_path = skip_abs,
+                                            verify_hash = TRUE,
+                                            require_integrity = TRUE
+                                        )
+                                        if (isTRUE(matched_valid)) {
+                                            abs_export <- normalizePath(
+                                                skip_abs,
+                                                winslash = "/",
+                                                mustWork = TRUE
+                                            )
+                                            exp_sha <- state__chr1(
+                                                pick_int[["export_sha256"]][[
+                                                    1L
+                                                ]]
+                                            )
+                                            exp_sz <- suppressWarnings(as.numeric(
+                                                pick_int[["export_size"]][[1L]]
+                                            ))
+                                            if (
+                                                is.na(exp_sha) ||
+                                                    !nzchar(exp_sha)
+                                            ) {
+                                                exp_sha <- checksum_file(
+                                                    abs_export
+                                                )
+                                            }
+                                            if (
+                                                is.na(exp_sz) ||
+                                                    !is.finite(exp_sz)
+                                            ) {
+                                                exp_sz <- as.numeric(
+                                                    file.info(
+                                                        abs_export,
+                                                        extra_cols = FALSE
+                                                    )$size
+                                                )
+                                            }
+                                            reused_row <- data.table::copy(
+                                                pick_int
+                                            )
+                                            reused_id <- morpher__epw_output_id(
+                                                morph_id,
+                                                pick_int[["output_type"]][[
+                                                    1L
+                                                ]],
+                                                result[["case_id"]][[1L]],
+                                                result[["result_id"]][[1L]],
+                                                abs_export
+                                            )
+                                            data.table::set(
+                                                reused_row,
+                                                j = "output_id",
+                                                value = reused_id
+                                            )
+                                            data.table::set(
+                                                reused_row,
+                                                j = "artifact_id",
+                                                value = NA_character_
+                                            )
+                                            data.table::set(
+                                                reused_row,
+                                                j = "path",
+                                                value = NA_character_
+                                            )
+                                            data.table::set(
+                                                reused_row,
+                                                j = "storage_state",
+                                                value = "external"
+                                            )
+                                            data.table::set(
+                                                reused_row,
+                                                j = "pruned_at",
+                                                value = state__na_utc()
+                                            )
+                                            data.table::set(
+                                                reused_row,
+                                                j = "export_path",
+                                                value = abs_export
+                                            )
+                                            data.table::set(
+                                                reused_row,
+                                                j = "export_sha256",
+                                                value = exp_sha
+                                            )
+                                            data.table::set(
+                                                reused_row,
+                                                j = "export_size",
+                                                value = exp_sz
+                                            )
+                                            data.table::set(
+                                                reused_row,
+                                                j = "created_at",
+                                                value = state__now_utc()
+                                            )
+                                            reused_spec <- morpher__epw_artifact_spec(
+                                                morph_id = morph_id,
+                                                case_id = result[["case_id"]][[
+                                                    1L
+                                                ]],
+                                                result_id = result[[
+                                                    "result_id"
+                                                ]][[1L]],
+                                                qa_status = state__chr1(
+                                                    reused_row[["qa_status"]][[
+                                                        1L
+                                                    ]]
+                                                ),
+                                                readback_verified = reused_row[[
+                                                    "readback_verified"
+                                                ]][[1L]],
+                                                spec_path = abs_export,
+                                                direct_external = TRUE,
+                                                meta_fields = c(
+                                                    morph_writer__sequence_meta(
+                                                        pick_int
+                                                    ),
+                                                    skip_meta
+                                                ),
+                                                exp_sha = exp_sha,
+                                                exp_size = exp_sz
+                                            )
+                                            if (isTRUE(reclaim_morph_parquet)) {
+                                                reused_art_id <- store__register_artifacts(
+                                                    private$store,
+                                                    list(reused_spec)
+                                                )[[1L]]
+                                                data.table::set(
+                                                    reused_row,
+                                                    j = "artifact_id",
+                                                    value = reused_art_id
+                                                )
+                                                morph_store__save_outputs(
+                                                    private$store,
+                                                    morph_id,
+                                                    reused_row
+                                                )
+                                            } else {
+                                                pending_count <- pending_count +
+                                                    1L
+                                                pending_idx[[
+                                                    pending_count
+                                                ]] <- i
+                                                artifact_specs[[
+                                                    pending_count
+                                                ]] <- reused_spec
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                skip_rel <- store_rel_path(
+                                    skip_target$output_path,
+                                    root = private$store$path
+                                )
+                                hit_idx <- collapse::whichv(
+                                    candidate_outputs[["storage_state"]] ==
+                                        "internal" &
+                                        candidate_outputs[["path"]] == skip_rel,
+                                    TRUE
+                                )
+                                existing_output <- collapse::ss(
+                                    candidate_outputs,
+                                    hit_idx,
+                                    check = FALSE
+                                )
+                                if (
+                                    nrow(existing_output) &&
+                                        morph_store__epw_output_file_valid(
+                                            existing_output[1L],
+                                            private$store,
+                                            verify_hash = TRUE,
+                                            check_export = FALSE
+                                        )
+                                ) {
+                                    reused_row <- existing_output[1L]
+                                }
+                            }
+                            if (!is.null(reused_row)) {
                                 morpher__report(
                                     reporter,
                                     "unit_started",
@@ -1208,7 +1551,14 @@ EpwMorpher <- R6::R6Class(
                                         period = skip_meta$period
                                     )
                                 )
-                                output_rows[[i]] <- existing_output[1L]
+                                output_rows[[i]] <- reused_row
+                                if (isTRUE(reclaim_morph_parquet)) {
+                                    morph_store__reclaim_result_parquet(
+                                        private$store,
+                                        result,
+                                        output_rows[[i]]
+                                    )
+                                }
                                 morpher__report(
                                     reporter,
                                     "unit_skipped",
@@ -1232,10 +1582,6 @@ EpwMorpher <- R6::R6Class(
                             separate = separate
                         )
                         output_path <- target$output_path
-                        output_rel <- store_rel_path(
-                            output_path,
-                            root = private$store$path
-                        )
                         morpher__report(
                             reporter,
                             "unit_started",
@@ -1248,7 +1594,84 @@ EpwMorpher <- R6::R6Class(
                                 period = meta$period
                             )
                         )
-                        if (file.exists(output_path) && !isTRUE(overwrite)) {
+                        abs_out <- normalizePath(
+                            output_path,
+                            winslash = "/",
+                            mustWork = FALSE
+                        )
+                        rel_out <- if (!direct_external) {
+                            store_rel_path(
+                                output_path,
+                                root = private$store$path
+                            )
+                        } else {
+                            NA_character_
+                        }
+                        manifest_owns_output_path <- (abs_out %in%
+                            owned_norm) ||
+                            (nrow(candidate_outputs) > 0L &&
+                                (if (direct_external) {
+                                    any(
+                                        candidate_outputs[["storage_state"]] ==
+                                            "external" &
+                                            candidate_outputs[[
+                                                "export_path"
+                                            ]] ==
+                                                abs_out
+                                    ) ||
+                                        any(
+                                            candidate_outputs[[
+                                                "storage_state"
+                                            ]] ==
+                                                "internal" &
+                                                candidate_outputs[[
+                                                    "export_path"
+                                                ]] ==
+                                                    abs_out
+                                        )
+                                } else {
+                                    any(
+                                        candidate_outputs[["storage_state"]] ==
+                                            "internal" &
+                                            candidate_outputs[["path"]] ==
+                                                rel_out
+                                    )
+                                }))
+                        if (dir.exists(output_path)) {
+                            cli::cli_abort(
+                                "Cannot write EPW output because target path is an existing directory: {.path {output_path}}."
+                            )
+                        }
+                        if (
+                            !isTRUE(overwrite) &&
+                                isTRUE(repair_corrupted) &&
+                                isTRUE(manifest_owns_output_path) &&
+                                file.exists(output_path) &&
+                                isTRUE(
+                                    morph_store__path_owned_by_other_valid_output(
+                                        private$store,
+                                        abs_out,
+                                        exclude_output_ids = c(
+                                            state__chr_nonempty(
+                                                candidate_outputs[["output_id"]]
+                                            ),
+                                            owned_ids
+                                        ),
+                                        exclude_morph_ids = morph_id,
+                                        exclude_run_ids = excl_runs
+                                    )
+                                )
+                        ) {
+                            cli::cli_abort(
+                                "Cannot automatically overwrite EPW output owned by another valid manifest row: {.path {output_path}}. Rerun with {.code overwrite = TRUE} to replace it."
+                            )
+                        }
+                        allow_replace <- isTRUE(overwrite) ||
+                            (isTRUE(repair_corrupted) &&
+                                isTRUE(manifest_owns_output_path))
+                        if (
+                            file.exists(output_path) && !isTRUE(allow_replace)
+                        ) {
                             cli::cli_abort(
                                 "EPW output already exists without a complete manifest row: {.path {output_path}}."
                             )
@@ -1274,7 +1697,7 @@ EpwMorpher <- R6::R6Class(
                         saved <- morph_writer__save_epw(
                             new_epw,
                             output_path,
-                            overwrite = overwrite,
+                            overwrite = allow_replace,
                             return_qa = TRUE
                         )
                         member_fields <- list(
@@ -1286,38 +1709,56 @@ EpwMorpher <- R6::R6Class(
                             member_count = result$member_count[[1L]],
                             provenance_json = result$provenance_json[[1L]]
                         )
-                        pending_count <- pending_count + 1L
-                        pending_idx[[pending_count]] <- i
-                        artifact_specs[[pending_count]] <- list(
-                            kind = "output",
-                            path = output_path,
-                            role = "output",
-                            project = "CMIP6",
-                            metadata = c(
-                                list(
-                                    morph_id = morph_id,
-                                    case_id = result$case_id[[1L]],
-                                    result_id = result$result_id[[1L]],
-                                    qa_status = saved$qa$qa_status,
-                                    readback_verified = saved$qa$readback_verified
-                                ),
-                                member_fields,
-                                meta
+                        if (direct_external) {
+                            abs_export <- normalizePath(
+                                output_path,
+                                winslash = "/",
+                                mustWork = TRUE
                             )
+                            exp_sha <- checksum_file(abs_export)
+                            exp_size <- as.numeric(
+                                file.info(
+                                    abs_export,
+                                    extra_cols = FALSE
+                                )$size
+                            )
+                            id_path <- abs_export
+                            spec_path <- abs_export
+                            output_rel <- NA_character_
+                            row_state <- "external"
+                            exp_path_val <- abs_export
+                            exp_sha_val <- exp_sha
+                            exp_size_val <- exp_size
+                        } else {
+                            id_path <- output_path
+                            spec_path <- output_path
+                            output_rel <- store_rel_path(
+                                output_path,
+                                root = private$store$path
+                            )
+                            row_state <- "internal"
+                            exp_path_val <- NA_character_
+                            exp_sha_val <- NA_character_
+                            exp_size_val <- NA_real_
+                        }
+                        art_spec <- morpher__epw_artifact_spec(
+                            morph_id = morph_id,
+                            case_id = result$case_id[[1L]],
+                            result_id = result$result_id[[1L]],
+                            qa_status = saved$qa$qa_status,
+                            readback_verified = saved$qa$readback_verified,
+                            spec_path = spec_path,
+                            direct_external = direct_external,
+                            meta_fields = c(member_fields, meta),
+                            exp_sha = exp_sha_val,
+                            exp_size = exp_size_val
                         )
-                        output_id <- state__hash(
+                        output_id <- morpher__epw_output_id(
                             morph_id,
-                            if (
-                                identical(
-                                    member_fields$output_type,
-                                    "representative_year"
-                                )
-                            ) {
-                                result$case_id[[1L]]
-                            } else {
-                                result$result_id[[1L]]
-                            },
-                            output_path
+                            member_fields$output_type,
+                            result$case_id[[1L]],
+                            result$result_id[[1L]],
+                            id_path
                         )
                         output_rows[[i]] <- data.frame(
                             output_id = output_id,
@@ -1337,14 +1778,38 @@ EpwMorpher <- R6::R6Class(
                             ),
                             qa_json = state__chr1(saved$qa_json),
                             package_version = pkg_version,
-                            storage_state = "internal",
+                            storage_state = row_state,
                             pruned_at = state__na_utc(),
-                            export_path = NA_character_,
-                            export_sha256 = NA_character_,
-                            export_size = NA_real_,
+                            export_path = exp_path_val,
+                            export_sha256 = exp_sha_val,
+                            export_size = exp_size_val,
                             created_at = state__now_utc(),
                             stringsAsFactors = FALSE
                         )
+                        # In end-to-end auto-reclaim mode, register and persist
+                        # each verified EPW immediately so unlinking its source
+                        # morph Parquet stays crash-safe across multi-case runs.
+                        if (isTRUE(reclaim_morph_parquet)) {
+                            output_rows[[i]]$artifact_id <-
+                                store__register_artifacts(
+                                    private$store,
+                                    list(art_spec)
+                                )[[1L]]
+                            morph_store__save_outputs(
+                                private$store,
+                                morph_id,
+                                data.table::as.data.table(output_rows[[i]])
+                            )
+                            morph_store__reclaim_result_parquet(
+                                private$store,
+                                result,
+                                output_rows[[i]]
+                            )
+                        } else {
+                            pending_count <- pending_count + 1L
+                            pending_idx[[pending_count]] <- i
+                            artifact_specs[[pending_count]] <- art_spec
+                        }
                         morpher__report(
                             reporter,
                             "unit_completed",
@@ -1354,15 +1819,23 @@ EpwMorpher <- R6::R6Class(
                             outcome = "completed"
                         )
                     }
-                    if (pending_count > 0L) {
+                    if (!isTRUE(reclaim_morph_parquet) && pending_count > 0L) {
                         artifact_ids <- store__register_artifacts(
                             private$store,
                             artifact_specs[seq_len(pending_count)]
                         )
                         for (k in seq_len(pending_count)) {
-                            output_rows[[pending_idx[[
-                                k
-                            ]]]]$artifact_id <- artifact_ids[[k]]
+                            row_k <- output_rows[[pending_idx[[k]]]]
+                            if (data.table::is.data.table(row_k)) {
+                                data.table::set(
+                                    row_k,
+                                    j = "artifact_id",
+                                    value = artifact_ids[[k]]
+                                )
+                            } else {
+                                output_rows[[pending_idx[[k]]]]$artifact_id <-
+                                    artifact_ids[[k]]
+                            }
                         }
                     }
                     outputs <- data.table::rbindlist(
@@ -1370,7 +1843,13 @@ EpwMorpher <- R6::R6Class(
                         use.names = TRUE,
                         fill = TRUE
                     )
-                    morph_store__save_outputs(private$store, morph_id, outputs)
+                    if (!isTRUE(reclaim_morph_parquet)) {
+                        morph_store__save_outputs(
+                            private$store,
+                            morph_id,
+                            outputs
+                        )
+                    }
                     morph_cases <- morph_store__read_morph_rows(
                         private$store,
                         "epw_morph_case",
@@ -2595,9 +3074,26 @@ EpwMorpher <- R6::R6Class(
                 case,
                 diagnostics
             )
-            # Partial recovery may retain intact weather members only when the
-            # rerun produced the same scientific products and configuration.
-            if (!overwrite && resume && nrow(existing_case)) {
+            # Partial recovery may retain intact weather members only when
+            # surviving member Parquets remain on disk and the rerun produced the
+            # same scientific products and configuration.
+            existing_paths <- if ("output_path" %in% names(existing_case)) {
+                as.character(existing_case[["output_path"]])
+            } else {
+                character()
+            }
+            existing_paths <- existing_paths[
+                !is.na(existing_paths) & nzchar(existing_paths)
+            ]
+            has_reusable_members <- length(existing_paths) > 0L &&
+                any(file.exists(vapply(
+                    existing_paths,
+                    store_abs_path,
+                    character(1L),
+                    root = private$store$path,
+                    USE.NAMES = FALSE
+                )))
+            if (!overwrite && resume && has_reusable_members) {
                 previous_reference <- morph_store__process_reference(
                     existing_case,
                     private$store$path

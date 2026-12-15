@@ -995,13 +995,24 @@ store_catalog__register_artifacts <- function(self, private, specs) {
             root = private$store_path,
             USE.NAMES = FALSE
         )
-        rel_paths <- vapply(
-            abs_paths,
-            store_rel_path,
-            character(1L),
-            root = private$store_path,
-            USE.NAMES = FALSE
+        root_prefix <- paste0(
+            sub("/+$", "", store_normalize_path(private$store_path)),
+            "/"
         )
+        rel_paths <- character(length(abs_paths))
+        for (i in seq_along(abs_paths)) {
+            if (
+                identical(storage_state_vec[[i]], "external") &&
+                    !startsWith(abs_paths[[i]], root_prefix)
+            ) {
+                rel_paths[[i]] <- abs_paths[[i]]
+            } else {
+                rel_paths[[i]] <- store_rel_path(
+                    abs_paths[[i]],
+                    root = private$store_path
+                )
+            }
+        }
         if (any(role_infer)) {
             role_vec[role_infer] <- unname(
                 STORE_ARTIFACT_DEFAULT_ROLES[kind_vec[role_infer]]
@@ -1218,10 +1229,16 @@ store_catalog__validate <- function(self, private, artifact_id = NULL) {
             exists = logical(),
             checksum_ok = logical(),
             size_ok = logical(),
-            status = character()
+            status = character(),
+            storage_state = character()
         ))
     }
 
+    artifacts <- store_catalog__normalize_storage_state(
+        artifacts,
+        default_state = "internal",
+        include_export = FALSE
+    )
     data.table::set(
         artifacts,
         j = "expected_path",
@@ -1271,6 +1288,12 @@ store_catalog__validate <- function(self, private, artifact_id = NULL) {
             actual_sizes == expected_sizes
     }
     data.table::set(artifacts, j = "size_ok", value = size_ok)
+    effective_status <- data.table::fifelse(
+        artifacts[["storage_state"]] == "pruned",
+        "pruned",
+        as.character(artifacts[["status"]])
+    )
+    data.table::set(artifacts, j = "status", value = effective_status)
     artifacts[,
         .SD,
         .SDcols = c(
@@ -1280,7 +1303,8 @@ store_catalog__validate <- function(self, private, artifact_id = NULL) {
             "exists",
             "checksum_ok",
             "size_ok",
-            "status"
+            "status",
+            "storage_state"
         )
     ]
 }

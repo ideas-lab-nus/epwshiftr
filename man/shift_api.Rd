@@ -198,7 +198,8 @@ shift_control(
   output_layout = c("nested", "flat"),
   dry_run = FALSE,
   background = FALSE,
-  write_lock = FALSE
+  write_lock = FALSE,
+  keep_internal_outputs = FALSE
 )
 
 shift_epw_future(
@@ -512,6 +513,12 @@ combined with \code{background = TRUE}.}
 \code{lock.json} reproducibility records upon terminal completion
 (\code{"completed"} or \code{"partial"}) across foreground, resumed, and background
 runs.}
+
+\item{keep_internal_outputs}{If \code{FALSE} (the default) and an export
+directory is configured, end-to-end runs publish verified EPW files
+atomically directly to the export directory without keeping duplicate
+internal store copies. When \code{TRUE}, both internal store copies and exported
+copies are retained.}
 
 \item{climate}{A complete future-climate specification from \code{\link[=shift_cmip6]{shift_cmip6()}}.}
 

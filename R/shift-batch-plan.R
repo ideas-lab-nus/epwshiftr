@@ -501,20 +501,40 @@ shift_batch_plan__resolve_inputs <- function(batch, reporter = NULL) {
         return(batch)
     }
     children <- batch@meta$children
-    plans <- lapply(children, shift_batch_plan__child_plan)
-    pending <- which(vapply(
+    candidate_idx <- which(vapply(
         seq_along(children),
         function(index) {
             status <- shift_status(children[[index]], refresh = FALSE)
-            input <- plans[[index]]@meta$shared_inputs
             !status %in%
-                c("completed", "queued", "running", "stopping", "waiting") &&
-                (is.null(input) || !is.null(input$failure))
+                c("completed", "queued", "running", "stopping", "waiting")
         },
         logical(1L)
     ))
+    if (!length(candidate_idx)) {
+        return(batch)
+    }
+    plans <- vector("list", length(children))
+    for (index in candidate_idx) {
+        plans[[index]] <- shift_batch_plan__child_plan(children[[index]])
+    }
+    pending <- candidate_idx[vapply(
+        candidate_idx,
+        function(index) {
+            input <- plans[[index]]@meta$shared_inputs
+            is.null(input) || !is.null(input$failure)
+        },
+        logical(1L)
+    )]
     if (!length(pending)) {
         return(batch)
+    }
+    for (idx in pending) {
+        if (S7::S7_inherits(children[[idx]], ShiftRun)) {
+            shift_persist__verify_baseline_identity(jsonlite::fromJSON(
+                children[[idx]]@meta$run$spec_json[[1L]],
+                simplifyVector = TRUE
+            ))
+        }
     }
     groups <- vapply(
         plans[pending],
@@ -680,15 +700,20 @@ shift_batch_plan__resolve_inputs <- function(batch, reporter = NULL) {
 # Reconstruct run intent while retaining a batch's explicitly retried selection.
 # Old failed run specs remain evidence; the batch receipt owns the new snapshot.
 # shift_batch_plan__child_plan {{{
-shift_batch_plan__child_plan <- function(child) {
+shift_batch_plan__child_plan <- function(child, verify_baseline = FALSE) {
+    checkmate::assert_flag(verify_baseline)
     if (S7::S7_inherits(child, ShiftPlan)) {
         return(child)
     }
+    spec <- jsonlite::fromJSON(
+        child@meta$run$spec_json[[1L]],
+        simplifyVector = TRUE
+    )
+    if (isTRUE(verify_baseline)) {
+        shift_persist__verify_baseline_identity(spec)
+    }
     plan <- shift_persist__plan_from_spec(
-        jsonlite::fromJSON(
-            child@meta$run$spec_json[[1L]],
-            simplifyVector = TRUE
-        ),
+        spec,
         store = child@store_path
     )
     if (!is.null(child@meta$shared_inputs)) {

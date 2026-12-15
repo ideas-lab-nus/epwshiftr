@@ -33,8 +33,9 @@ test_that("an identical complete workflow returns its original durable run", {
     exported <- file.path(output_dir, "future.epw")
     dir.create(dirname(canonical), recursive = TRUE, showWarnings = FALSE)
     dir.create(dirname(exported), recursive = TRUE, showWarnings = FALSE)
-    expect_true(file.create(canonical))
-    expect_true(file.create(exported))
+    writeLines("EPW-IDEMPOTENT", canonical)
+    writeLines("EPW-IDEMPOTENT", exported)
+    art_id <- store$register_artifact("output", canonical)
     output_id <- "output-idempotent"
     morph_id <- "morph-idempotent"
     cases[, `:=`(
@@ -52,8 +53,13 @@ test_that("an identical complete workflow returns its original durable run", {
             morph_id = morph_id,
             case_id = cases$case_id[[1L]],
             result_id = "result-idempotent",
-            artifact_id = NA_character_,
+            artifact_id = art_id,
             path = store_rel_path(canonical, root = store_path),
+            export_path = exported,
+            export_sha256 = checksum_file(exported),
+            export_size = as.numeric(
+                file.info(exported, extra_cols = FALSE)$size
+            ),
             source_id = cases$source_id[[1L]],
             experiment_id = cases$experiment_id[[1L]],
             variant_label = cases$variant_label[[1L]],
@@ -531,6 +537,37 @@ test_that("shift_persist stage round-trip preserves clean export_path column acr
         created_at = state__now_utc()
     )
     morph_store__save_outputs(store, morph_id, outputs)
+    # A concurrent external delivery for the same morph_id must stay isolated.
+    other_output <- data.table::data.table(
+        output_id = "out-other-ext",
+        morph_id = morph_id,
+        case_id = "case-1",
+        result_id = "res-1",
+        artifact_id = NA_character_,
+        path = NA_character_,
+        source_id = "EC-Earth3",
+        experiment_id = "ssp585",
+        variant_label = "r1i1p1f1",
+        period = "2060s",
+        output_type = "representative_year",
+        sequence_id = NA_character_,
+        weather_year = NA_integer_,
+        calendar = "365_day",
+        stochastic_seed = NA_integer_,
+        member_count = 1L,
+        provenance_json = "[]",
+        qa_status = "pass",
+        readback_verified = TRUE,
+        qa_json = NA_character_,
+        package_version = "0.1.4.9001",
+        storage_state = "external",
+        pruned_at = state__na_utc(),
+        export_path = "/other/case1.epw",
+        export_sha256 = "abc",
+        export_size = 10,
+        created_at = state__now_utc()
+    )
+    morph_store__save_outputs(store, morph_id, other_output)
     store$close()
 
     unexported_stage <- shift_stage__new(
@@ -548,6 +585,7 @@ test_that("shift_persist stage round-trip preserves clean export_path column acr
     ref_unexported <- shift_persist__stage_ref(unexported_stage)
     expect_null(ref_unexported$meta$exports)
     restored_unexported <- shift_persist__stage_from_ref(ref_unexported)
+    expect_identical(restored_unexported@meta$outputs$output_id, "out-1")
     expect_false(any(
         c("export_path.x", "export_path.y") %in%
             names(restored_unexported@meta$outputs)
@@ -582,6 +620,7 @@ test_that("shift_persist stage round-trip preserves clean export_path column acr
     restored_exported <- shift_persist__stage_from_ref(
         shift_persist__stage_ref(exported_stage)
     )
+    expect_identical(restored_exported@meta$outputs$output_id, "out-1")
     expect_false(any(
         c("export_path.x", "export_path.y") %in%
             names(restored_exported@meta$outputs)

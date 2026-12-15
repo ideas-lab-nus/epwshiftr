@@ -453,7 +453,11 @@ ShiftControl <- S7::new_class(
         output_layout = shift_stage__prop_string(min.chars = 1L),
         dry_run = S7::new_property(S7::class_logical, default = FALSE),
         background = S7::new_property(S7::class_logical, default = FALSE),
-        write_lock = S7::new_property(S7::class_logical, default = FALSE)
+        write_lock = S7::new_property(S7::class_logical, default = FALSE),
+        keep_internal_outputs = S7::new_property(
+            S7::class_logical,
+            default = FALSE
+        )
     ),
     # validator {{{
     validator = function(self) {
@@ -937,11 +941,7 @@ shift_write <- S7::new_generic(
             spec <- args
             if (isTRUE(is_export)) {
                 target_dir <- shift_export__resolve_target_dir(dir, export_dir)
-                spec$dir <- normalizePath(
-                    path.expand(target_dir),
-                    winslash = "/",
-                    mustWork = FALSE
-                )
+                spec$dir <- shift_path__canonical_workflow_path(target_dir)
             }
             return(shift_stage__run_if_top(
                 if (isTRUE(is_export)) "export_epw" else "write_epw",
@@ -1200,7 +1200,96 @@ S7::method(shift_check, ShiftMorphed) <- function(
     network = FALSE,
     ...
 ) {
-    shift_stage__finish_check(x@diagnostics, strict)
+    morph_id <- state__chr1(x@ids$morph_id)
+    morph_diags <- shift_stage__diagnostics_empty()
+    if (!is.na(morph_id) && nzchar(morph_id)) {
+        rows <- shift_inspect__with_store(
+            x,
+            function(store) {
+                morph_store__read_morph_rows(
+                    store,
+                    "epw_morph_result",
+                    morph_id,
+                    normalize = TRUE
+                )
+            },
+            allow_error = TRUE,
+            default = data.table::data.table()
+        )
+        if (nrow(rows)) {
+            rows <- store_catalog__normalize_storage_state(
+                rows,
+                default_state = "internal",
+                include_export = FALSE
+            )
+            store_path <- x@store_path
+            diags <- vector("list", nrow(rows))
+            k <- 0L
+            for (i in seq_len(nrow(rows))) {
+                rel_p <- state__chr1(rows[["output_path"]][[i]])
+                abs_p <- if (
+                    !is.na(rel_p) &&
+                        nzchar(rel_p) &&
+                        !is.null(store_path) &&
+                        !is.na(store_path) &&
+                        nzchar(store_path)
+                ) {
+                    store_abs_path(rel_p, root = store_path)
+                } else {
+                    rel_p
+                }
+                if (!is.na(abs_p) && nzchar(abs_p) && file.exists(abs_p)) {
+                    next
+                }
+                st <- state__chr1(rows[["storage_state"]][[i]])
+                k <- k + 1L
+                diags[[k]] <- if (identical(st, "pruned")) {
+                    shift_stage__diagnostic(
+                        "morphed",
+                        "warning",
+                        "pruned_morph_result",
+                        sprintf(
+                            "Intermediate morphed Parquet was pruned after EPW verification for result %s.",
+                            rows[["result_id"]][[i]]
+                        ),
+                        morph_id = morph_id,
+                        case_id = state__chr1(rows[["case_id"]][[i]]),
+                        action = "Inspect final EPWs via `shift_outputs()`, or run `shift_morph(..., overwrite = TRUE)` to regenerate Parquet."
+                    )
+                } else {
+                    shift_stage__diagnostic(
+                        "morphed",
+                        "error",
+                        "missing_morph_result",
+                        sprintf(
+                            "Morphed Parquet output file is missing on disk for result %s: %s",
+                            rows[["result_id"]][[i]],
+                            if (is.na(abs_p) || !nzchar(abs_p)) {
+                                "<unset>"
+                            } else {
+                                abs_p
+                            }
+                        ),
+                        morph_id = morph_id,
+                        case_id = state__chr1(rows[["case_id"]][[i]]),
+                        action = "Run `shift_morph(..., overwrite = TRUE)` to rebuild missing morphed Parquet files."
+                    )
+                }
+            }
+            if (k > 0L) {
+                morph_diags <- data.table::rbindlist(
+                    diags[seq_len(k)],
+                    use.names = TRUE,
+                    fill = TRUE
+                )
+            }
+        }
+    }
+    combined <- shift_stage__bind_diagnostics(x@diagnostics, morph_diags)
+    if (nrow(combined)) {
+        combined <- unique(combined)
+    }
+    shift_stage__finish_check(combined, strict)
 }
 # }}}
 
@@ -1483,12 +1572,56 @@ shift_stage__check_outputs <- function(
         ))
     }
 
+    outputs <- store_catalog__normalize_storage_state(
+        outputs,
+        default_state = "internal",
+        include_export = TRUE
+    )
+    store_obj <- NULL
+    if (
+        !is.null(store_path) &&
+            !is.na(store_path) &&
+            nzchar(store_path) &&
+            file.exists(file.path(store_path, "manifest.duckdb"))
+    ) {
+        store_obj <- tryCatch(
+            EsgStore$new(store_path),
+            error = function(e) NULL
+        )
+        if (!is.null(store_obj)) {
+            on.exit(try(store_obj$close(), silent = TRUE), add = TRUE)
+        }
+    }
+    store_ref <- if (!is.null(store_obj)) store_obj else store_path
     path_cols <- intersect(
         c("path", "output_path", "relative_path"),
         names(outputs)
     )
     path_col <- if (length(path_cols)) path_cols[[1L]] else NULL
     has_export <- "export_path" %in% names(outputs)
+
+    corrupted_export_diag <- function(
+        label,
+        exp_path,
+        row_morph_id,
+        row_case_id,
+        row_period
+    ) {
+        shift_stage__diagnostic(
+            "outputs",
+            "error",
+            "corrupted_exported_epw_output",
+            sprintf(
+                "Exported EPW output file failed integrity verification for %s: %s",
+                label,
+                exp_path
+            ),
+            morph_id = row_morph_id,
+            case_id = row_case_id,
+            period = row_period,
+            action = "Run `shift_resume()` or `shift_write(..., overwrite = TRUE)` to rebuild corrupted EPW files."
+        )
+    }
 
     check_paths <- function(
         outputs,
@@ -1500,7 +1633,93 @@ shift_stage__check_outputs <- function(
         row_period
     ) {
         out <- list()
-        # 1. Verify store-backed EPW file exists on disk.
+        row_i <- outputs[i, , drop = FALSE]
+        st <- state__chr1(row_i[["storage_state"]][[1L]])
+        exp_path <- if (has_export) {
+            state__chr1(row_i[["export_path"]][[1L]])
+        } else {
+            NA_character_
+        }
+        exp_full <- if (!is.na(exp_path) && nzchar(exp_path)) {
+            path.expand(exp_path)
+        } else {
+            NA_character_
+        }
+
+        if (identical(st, "external")) {
+            if (is.na(exp_full) || !file.exists(exp_full)) {
+                out[[length(out) + 1L]] <- shift_stage__diagnostic(
+                    "outputs",
+                    "error",
+                    "missing_exported_epw_output",
+                    sprintf(
+                        "Exported EPW output file is missing on disk for %s: %s",
+                        label,
+                        if (is.na(exp_path) || !nzchar(exp_path)) {
+                            "<unset>"
+                        } else {
+                            exp_path
+                        }
+                    ),
+                    morph_id = row_morph_id,
+                    case_id = row_case_id,
+                    period = row_period,
+                    action = "Run `shift_resume()` or `shift_write()` again to rebuild missing EPW files."
+                )
+            } else if (
+                !morph_store__export_file_valid(
+                    row_i,
+                    store_ref,
+                    verify_hash = TRUE,
+                    require_integrity = TRUE
+                )
+            ) {
+                out[[length(out) + 1L]] <- corrupted_export_diag(
+                    label,
+                    exp_path,
+                    row_morph_id,
+                    row_case_id,
+                    row_period
+                )
+            }
+            return(out)
+        }
+
+        if (identical(st, "pruned")) {
+            if (is.na(exp_full) || !file.exists(exp_full)) {
+                out[[length(out) + 1L]] <- shift_stage__diagnostic(
+                    "outputs",
+                    "warning",
+                    "pruned_epw_output",
+                    sprintf(
+                        "Store-internal EPW output file was pruned for %s and has no active export copy on disk.",
+                        label
+                    ),
+                    morph_id = row_morph_id,
+                    case_id = row_case_id,
+                    period = row_period,
+                    action = "Run `shift_resume()` to rebuild this EPW output offline from saved extracts if needed."
+                )
+            } else if (
+                !morph_store__export_file_valid(
+                    row_i,
+                    store_ref,
+                    verify_hash = TRUE,
+                    require_integrity = TRUE
+                )
+            ) {
+                out[[length(out) + 1L]] <- corrupted_export_diag(
+                    label,
+                    exp_path,
+                    row_morph_id,
+                    row_case_id,
+                    row_period
+                )
+            }
+            return(out)
+        }
+
+        # 1. Verify store-backed EPW file exists and matches manifest integrity.
         if (is.na(raw_path) || !nzchar(raw_path)) {
             out[[length(out) + 1L]] <- shift_stage__diagnostic(
                 "outputs",
@@ -1537,15 +1756,34 @@ shift_stage__check_outputs <- function(
                     period = row_period,
                     action = "Run `shift_write()` again or check the output directory."
                 )
+            } else if (
+                !morph_store__epw_output_file_valid(
+                    row_i,
+                    store_ref,
+                    verify_hash = TRUE,
+                    check_export = FALSE
+                )
+            ) {
+                out[[length(out) + 1L]] <- shift_stage__diagnostic(
+                    "outputs",
+                    "error",
+                    "corrupted_epw_output",
+                    sprintf(
+                        "EPW output file failed integrity verification for %s: %s",
+                        label,
+                        abs_path
+                    ),
+                    morph_id = row_morph_id,
+                    case_id = row_case_id,
+                    period = row_period,
+                    action = "Run `shift_resume()` or `shift_write(..., overwrite = TRUE)` to rebuild corrupted EPW files."
+                )
             }
         }
 
-        # 2. Verify exported EPW file exists when export_path is recorded.
-        if (has_export) {
-            exp_path <- state__chr1(outputs[["export_path"]][[i]])
-            if (
-                !is.na(exp_path) && nzchar(exp_path) && !file.exists(exp_path)
-            ) {
+        # 2. Verify exported EPW file exists and matches checksum when recorded.
+        if (has_export && !is.na(exp_full)) {
+            if (!file.exists(exp_full)) {
                 out[[length(out) + 1L]] <- shift_stage__diagnostic(
                     "outputs",
                     "error",
@@ -1559,6 +1797,21 @@ shift_stage__check_outputs <- function(
                     case_id = row_case_id,
                     period = row_period,
                     action = "Run `shift_write()` again to re-export missing EPW files."
+                )
+            } else if (
+                !morph_store__export_file_valid(
+                    row_i,
+                    store_ref,
+                    verify_hash = TRUE,
+                    require_integrity = TRUE
+                )
+            ) {
+                out[[length(out) + 1L]] <- corrupted_export_diag(
+                    label,
+                    exp_path,
+                    row_morph_id,
+                    row_case_id,
+                    row_period
                 )
             }
         }
@@ -1784,7 +2037,7 @@ shift_export__resolve_target_dir <- function(dir = NULL, export_dir = NULL) {
 # Compute the user-facing export path for one generated EPW row.
 # shift_export__export_target_path {{{
 shift_export__export_target_path <- function(row, dir, separate = TRUE) {
-    path <- row$path[[1L]]
+    path <- shift_stage__effective_output_paths(row)[[1L]]
     filename <- basename(path)
     if (isTRUE(separate)) {
         parts <- unlist(
@@ -1812,7 +2065,7 @@ shift_export__export_target_path <- function(row, dir, separate = TRUE) {
 # }}}
 
 # Copy registered EPW outputs to a user-facing directory and annotate the stage
-# with absolute export paths.
+# and DuckDB epw_output rows with export_path, export_sha256, and export_size.
 # shift_export__export_outputs {{{
 shift_export__export_outputs <- function(
     x,
@@ -1820,88 +2073,353 @@ shift_export__export_outputs <- function(
     separate = TRUE,
     overwrite = FALSE,
     resume = TRUE,
+    repair_corrupted = FALSE,
+    owned_export_paths = character(),
+    owned_output_ids = character(),
+    exclude_run_ids = character(),
     reporter = NULL
 ) {
-    dir <- normalizePath(path.expand(dir), winslash = "/", mustWork = FALSE)
+    dir <- shift_path__canonical_workflow_path(dir)
     outputs <- data.table::copy(shift_outputs(x))
-    if (!nrow(outputs)) {
+    n_out <- nrow(outputs)
+    if (!n_out) {
         return(x)
     }
-    store_path <- shift_inspect__with_store(x, function(store) store$path)
-    export_path <- character(nrow(outputs))
-    for (i in seq_len(nrow(outputs))) {
-        if (!is.null(reporter)) {
-            reporter$check_cancel("write_epw")
-            label <- sprintf(
-                "Exporting %s/%s/%s",
-                outputs$experiment_id[[i]],
-                outputs$variant_label[[i]],
-                outputs$period[[i]]
-            )
-            reporter$unit_started(
-                label,
-                current = i,
-                total = nrow(outputs),
-                details = list(
-                    unit_type = "epw_export",
-                    scenario = outputs$experiment_id[[i]],
-                    period = outputs$period[[i]]
-                )
-            )
-        }
-        source <- store_abs_path(outputs$path[[i]], root = store_path)
-        target <- shift_export__export_target_path(
-            outputs[i],
-            dir = dir,
-            separate = separate
-        )
-        if (!file.exists(source)) {
-            cli::cli_abort(
-                "Cannot export missing EPW output: {.path {source}}."
-            )
-        }
-        if (file.exists(target) && !isTRUE(overwrite) && !isTRUE(resume)) {
-            cli::cli_abort("Export target already exists: {.path {target}}.")
-        }
-        reused <- file.exists(target) && !isTRUE(overwrite) && isTRUE(resume)
-        if (!file.exists(target) || isTRUE(overwrite)) {
-            dir.create(dirname(target), recursive = TRUE, showWarnings = FALSE)
-            ok <- file.copy(source, target, overwrite = overwrite)
-            if (!isTRUE(ok)) {
-                cli::cli_abort(
-                    "Failed to export EPW output to {.path {target}}."
-                )
-            }
-        }
-        export_path[[i]] <- normalizePath(
-            target,
+    checkmate::assert_flag(repair_corrupted)
+    checkmate::assert_character(owned_export_paths, any.missing = FALSE)
+    checkmate::assert_character(owned_output_ids, any.missing = FALSE)
+    checkmate::assert_character(exclude_run_ids, any.missing = FALSE)
+    owned_norm <- owned_export_paths[nzchar(owned_export_paths)]
+    if (length(owned_norm)) {
+        owned_norm <- normalizePath(
+            path.expand(owned_norm),
             winslash = "/",
-            mustWork = TRUE
+            mustWork = FALSE
         )
-        if (!is.null(reporter)) {
-            if (isTRUE(reused)) {
-                reporter$unit_skipped(
-                    sprintf("Reused export %s", basename(target)),
-                    current = i,
-                    total = nrow(outputs),
-                    details = list(export_path = export_path[[i]])
+    }
+    outputs <- store_catalog__normalize_storage_state(
+        outputs,
+        default_state = "internal",
+        include_export = TRUE
+    )
+    meta_res <- shift_inspect__with_store(x, function(store) {
+        export_path <- character(n_out)
+        export_sha256 <- character(n_out)
+        export_size <- numeric(n_out)
+        source_paths <- shift_stage__resolve_output_paths(
+            outputs,
+            store_path = store$path,
+            prefer_existing_export = FALSE
+        )
+        for (i in seq_len(n_out)) {
+            row_i <- outputs[i, , drop = FALSE]
+            st_i <- state__chr1(row_i[["storage_state"]][[1L]])
+            if (
+                !morph_store__epw_output_file_valid(
+                    row_i,
+                    store,
+                    verify_hash = TRUE,
+                    check_export = !identical(st_i, "internal")
                 )
-            } else {
-                reporter$unit_completed(
-                    sprintf("Exported %s", basename(target)),
-                    current = i,
-                    total = nrow(outputs),
-                    outcome = "completed",
-                    details = list(export_path = export_path[[i]])
+            ) {
+                cli::cli_abort(
+                    "Cannot export missing or corrupted EPW output: {.path {source_paths[[i]]}}."
                 )
             }
         }
-    }
-    data.table::set(outputs, j = "export_path", value = export_path)
+        for (i in seq_len(n_out)) {
+            if (!is.null(reporter)) {
+                reporter$check_cancel("write_epw")
+                label <- sprintf(
+                    "Exporting %s/%s/%s",
+                    outputs$experiment_id[[i]],
+                    outputs$variant_label[[i]],
+                    outputs$period[[i]]
+                )
+                reporter$unit_started(
+                    label,
+                    current = i,
+                    total = n_out,
+                    details = list(
+                        unit_type = "epw_export",
+                        scenario = outputs$experiment_id[[i]],
+                        period = outputs$period[[i]]
+                    )
+                )
+            }
+            source <- state__nonempty_chr1(source_paths[[i]], "")
+            target <- shift_export__export_target_path(
+                outputs[i],
+                dir = dir,
+                separate = separate
+            )
+            if (dir.exists(target)) {
+                cli::cli_abort(
+                    "Cannot export EPW output because target path is an existing directory: {.path {target}}."
+                )
+            }
+            if (!nzchar(source) || !file.exists(source)) {
+                cli::cli_abort(
+                    "Cannot export missing EPW output: {.path {source}}."
+                )
+            }
+            same_file <- file.exists(target) &&
+                identical(
+                    normalizePath(source, winslash = "/", mustWork = TRUE),
+                    normalizePath(target, winslash = "/", mustWork = TRUE)
+                )
+            src_sz <- as.numeric(file.info(source, extra_cols = FALSE)$size)
+            src_sha <- NULL
+            do_overwrite <- isTRUE(overwrite)
+            reused <- same_file
+            if (file.exists(target) && !same_file && !isTRUE(do_overwrite)) {
+                if (!isTRUE(resume)) {
+                    cli::cli_abort(
+                        "Export target already exists: {.path {target}}."
+                    )
+                }
+                tgt_sz <- as.numeric(file.info(target, extra_cols = FALSE)$size)
+                src_sha <- checksum_file(source)
+                same_content <- !is.na(src_sz) &&
+                    !is.na(tgt_sz) &&
+                    src_sz == tgt_sz &&
+                    identical(
+                        tolower(src_sha),
+                        tolower(checksum_file(target))
+                    )
+                if (isTRUE(same_content)) {
+                    reused <- TRUE
+                } else {
+                    target_norm <- normalizePath(
+                        target,
+                        winslash = "/",
+                        mustWork = FALSE
+                    )
+                    row_exp <- state__chr1(outputs[["export_path"]][[i]])
+                    row_exp_norm <- if (!is.na(row_exp) && nzchar(row_exp)) {
+                        normalizePath(
+                            path.expand(row_exp),
+                            winslash = "/",
+                            mustWork = FALSE
+                        )
+                    } else {
+                        NA_character_
+                    }
+                    target_owned <- identical(target_norm, row_exp_norm) ||
+                        target_norm %in% owned_norm
+                    if (isTRUE(repair_corrupted) && isTRUE(target_owned)) {
+                        if (
+                            isTRUE(
+                                morph_store__path_owned_by_other_valid_output(
+                                    store,
+                                    target_norm,
+                                    exclude_output_ids = c(
+                                        state__chr_nonempty(
+                                            outputs[["output_id"]][[i]]
+                                        ),
+                                        state__chr_nonempty(owned_output_ids)
+                                    ),
+                                    exclude_morph_ids = state__chr_nonempty(
+                                        outputs[["morph_id"]][[i]]
+                                    ),
+                                    exclude_run_ids = state__chr_nonempty(
+                                        exclude_run_ids
+                                    )
+                                )
+                            )
+                        ) {
+                            cli::cli_abort(
+                                "Export target already exists and belongs to another valid EPW output: {.path {target}}. Rerun with {.code overwrite = TRUE} to replace it."
+                            )
+                        }
+                        do_overwrite <- TRUE
+                    } else {
+                        cli::cli_abort(
+                            "Export target already exists with different content: {.path {target}}."
+                        )
+                    }
+                }
+            }
+            if (!same_file && (!file.exists(target) || isTRUE(do_overwrite))) {
+                dir.create(
+                    dirname(target),
+                    recursive = TRUE,
+                    showWarnings = FALSE
+                )
+                tmp_target <- file.path(
+                    dirname(target),
+                    sprintf(".tmp-export-%s-%s", Sys.getpid(), basename(target))
+                )
+                tryCatch(
+                    {
+                        copied <- file.copy(
+                            source,
+                            tmp_target,
+                            overwrite = TRUE
+                        )
+                        if (!isTRUE(copied)) {
+                            cli::cli_abort(
+                                "Failed to export EPW output to {.path {target}}."
+                            )
+                        }
+                        if (!isTRUE(epw_file__rename(tmp_target, target))) {
+                            ok <- file.copy(
+                                source,
+                                target,
+                                overwrite = do_overwrite
+                            )
+                            if (!isTRUE(ok)) {
+                                cli::cli_abort(
+                                    "Failed to export EPW output to {.path {target}}."
+                                )
+                            }
+                        }
+                    },
+                    finally = unlink(tmp_target, force = TRUE)
+                )
+            }
+            export_path[[i]] <- normalizePath(
+                target,
+                winslash = "/",
+                mustWork = TRUE
+            )
+            if (is.null(src_sha)) {
+                src_sha <- checksum_file(source)
+            }
+            export_sha256[[i]] <- src_sha
+            export_size[[i]] <- src_sz
+            if (!is.null(reporter)) {
+                if (isTRUE(reused)) {
+                    reporter$unit_skipped(
+                        sprintf("Reused export %s", basename(target)),
+                        current = i,
+                        total = n_out,
+                        details = list(export_path = export_path[[i]])
+                    )
+                } else {
+                    reporter$unit_completed(
+                        sprintf("Exported %s", basename(target)),
+                        current = i,
+                        total = n_out,
+                        outcome = "completed",
+                        details = list(export_path = export_path[[i]])
+                    )
+                }
+            }
+        }
+        # Only internal store-backed outputs record secondary export metadata;
+        # never overwrite an authoritative external row when copying elsewhere.
+        if ("output_id" %in% names(outputs) && length(outputs$output_id)) {
+            internal_idx <- collapse::whichv(
+                outputs[["storage_state"]] == "internal" &
+                    !is.na(outputs[["output_id"]]) &
+                    nzchar(outputs[["output_id"]]),
+                TRUE
+            )
+            if (length(internal_idx)) {
+                morph_store__update_epw_exports(
+                    store = store,
+                    output_ids = outputs$output_id[internal_idx],
+                    export_paths = export_path[internal_idx],
+                    export_sha256 = export_sha256[internal_idx],
+                    export_size = export_size[internal_idx]
+                )
+            }
+        }
+        list(
+            export_path = export_path,
+            export_sha256 = export_sha256,
+            export_size = export_size
+        )
+    })
+    data.table::set(outputs, j = "export_path", value = meta_res$export_path)
+    data.table::set(
+        outputs,
+        j = "export_sha256",
+        value = meta_res$export_sha256
+    )
+    data.table::set(outputs, j = "export_size", value = meta_res$export_size)
     x@meta$outputs <- outputs
     x@meta$export_dir <- dir
-    x@meta$paths <- outputs$path
+    x@meta$paths <- shift_stage__effective_output_paths(outputs)
     x
+}
+# }}}
+
+# Resolve one disk path per output row, preserving exact row alignment and NA
+# slots when neither an external nor an internal path is available.
+# shift_stage__resolve_output_paths {{{
+shift_stage__resolve_output_paths <- function(
+    outputs,
+    store_path = NULL,
+    prefer_existing_export = TRUE
+) {
+    if (is.null(outputs) || !is.data.frame(outputs) || !nrow(outputs)) {
+        return(character())
+    }
+    outputs <- store_catalog__normalize_storage_state(
+        outputs,
+        default_state = "internal",
+        include_export = TRUE
+    )
+    n <- nrow(outputs)
+    out <- rep.int(NA_character_, n)
+    has_store <- !is.null(store_path) &&
+        !is.na(store_path) &&
+        nzchar(store_path)
+    has_exp <- "export_path" %in% names(outputs)
+    int_col <- intersect(
+        c("path", "output_path", "relative_path"),
+        names(outputs)
+    )
+    has_int <- length(int_col) > 0L
+
+    for (i in seq_len(n)) {
+        st <- state__chr1(outputs[["storage_state"]][[i]])
+        exp_raw <- if (has_exp) {
+            state__chr1(outputs[["export_path"]][[i]])
+        } else {
+            NA_character_
+        }
+        exp_abs <- if (!is.na(exp_raw) && nzchar(exp_raw)) {
+            path.expand(exp_raw)
+        } else {
+            NA_character_
+        }
+        int_raw <- if (has_int) {
+            state__chr1(outputs[[int_col[[1L]]]][[i]])
+        } else {
+            NA_character_
+        }
+        int_abs <- if (!is.na(int_raw) && nzchar(int_raw)) {
+            if (has_store) {
+                store_abs_path(int_raw, root = store_path)
+            } else {
+                int_raw
+            }
+        } else {
+            NA_character_
+        }
+
+        if (identical(st, "external")) {
+            out[[i]] <- exp_abs
+        } else if (identical(st, "pruned")) {
+            if (!is.na(exp_abs) && nzchar(exp_abs) && file.exists(exp_abs)) {
+                out[[i]] <- exp_abs
+            }
+        } else if (
+            isTRUE(prefer_existing_export) &&
+                !is.na(exp_abs) &&
+                file.exists(exp_abs)
+        ) {
+            out[[i]] <- exp_abs
+        } else if (!is.na(int_abs)) {
+            out[[i]] <- int_abs
+        } else if (!is.na(exp_abs)) {
+            out[[i]] <- exp_abs
+        }
+    }
+    out
 }
 # }}}
 

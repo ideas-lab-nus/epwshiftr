@@ -1733,11 +1733,7 @@ shift_batch__future_epw <- function(
         cli::cli_abort("`climate` must be created by {.fn shift_cmip6}.")
     }
     periods <- shift_spec__periods_from_input(periods)
-    output_root <- normalizePath(
-        path.expand(dir),
-        winslash = "/",
-        mustWork = FALSE
-    )
+    output_root <- shift_path__canonical_workflow_path(dir)
     store_root <- shift_batch__store_root(store)
     shift_path__validate_delivery_store_paths(output_root, store_root)
     references <- lapply(transforms, function(transform) {
@@ -1816,7 +1812,8 @@ shift_batch__future_epw <- function(
             allow_partial = control@allow_partial,
             extraction_method = control@extraction_method,
             output_layout = control@output_layout,
-            download = control@download
+            download = control@download,
+            keep_internal_outputs = isTRUE(control@keep_internal_outputs)
         )
     )
     batch_root <- file.path(store_root, "batches", batch_id)
@@ -2387,7 +2384,9 @@ shift_batch__execute <- function(
     failure <- tryCatch(
         {
             # Validate completed output artifacts before deciding which source
-            # consumers need recovery. Active children remain untouched.
+            # consumers need recovery. Completed runs with intact extracts keep
+            # their ShiftRun so offline rebuild skips shared-source prefetch.
+            repair_children <- logical(length(x@meta$children))
             for (index in seq_along(x@meta$children)) {
                 child <- x@meta$children[[index]]
                 if (
@@ -2401,9 +2400,41 @@ shift_batch__execute <- function(
                             status = "completed"
                         )))
                 ) {
-                    x@meta$children[[index]] <- shift_batch_plan__child_plan(
-                        child
+                    has_extracts <- shift_run_store__with_store(
+                        child,
+                        function(s) {
+                            shift_run__extracts_complete(s, child@ids$run_id)
+                        },
+                        allow_error = TRUE,
+                        default = FALSE
                     )
+                    if (isTRUE(has_extracts)) {
+                        repair_children[[index]] <- TRUE
+                    } else {
+                        child_plan <- shift_batch_plan__child_plan(
+                            child,
+                            verify_baseline = TRUE
+                        )
+                        owned_repair <- shift_run_store__with_store(
+                            child,
+                            function(s) {
+                                shift_run__owned_outputs(
+                                    s,
+                                    child@ids$run_id
+                                )
+                            },
+                            allow_error = TRUE,
+                            default = list(
+                                paths = character(),
+                                output_ids = character()
+                            )
+                        )
+                        child_plan@meta$repair_owned_paths <- owned_repair$paths
+                        child_plan@meta$repair_owned_output_ids <-
+                            owned_repair$output_ids
+                        child_plan@meta$repair_run_id <- child@ids$run_id
+                        x@meta$children[[index]] <- child_plan
+                    }
                 }
             }
             x <- shift_batch_plan__resolve_inputs(x, reporter)
@@ -2436,6 +2467,9 @@ shift_batch__execute <- function(
         error = base::identity
     )
     if (inherits(failure, "error")) {
+        if (inherits(failure, "epwshiftr_baseline_changed")) {
+            stop(failure)
+        }
         record <- list(
             file = shift_stage__coalesce(
                 attr(failure, "shared_file"),
@@ -2497,7 +2531,10 @@ shift_batch__execute <- function(
                     execution = execution
                 )
             )
-        } else if (!status %in% SHIFT_BATCH_LIVE_STATUSES) {
+        } else if (
+            isTRUE(repair_children[[index]]) ||
+                !status %in% SHIFT_BATCH_LIVE_STATUSES
+        ) {
             action <- "resumed"
             child <- shift_batch__run_child(
                 shift_job__resume_one(

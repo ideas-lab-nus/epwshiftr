@@ -563,4 +563,55 @@ test_that("shift_get(), shift_inspect(), string-ID inspectors, and as.data.table
     expect_true(nrow(shift_inspect(run_id, "explain", store = run_store)) >= 1L)
 })
 
+test_that("shift_inspect__filter_run_outputs isolates external runs across nested and flat layouts in the same directory", {
+    out_dir <- normalizePath(
+        withr::local_tempdir(),
+        winslash = "/",
+        mustWork = TRUE
+    )
+    nested_p <- file.path(out_dir, "EC-Earth3", "ssp585", "r1i1p1f1", "a.epw")
+    flat_p <- file.path(out_dir, "a.epw")
+    outputs <- data.table::data.table(
+        output_id = c("out-nested", "out-flat"),
+        storage_state = c("external", "external"),
+        export_path = c(nested_p, flat_p),
+        member_count = c(2L, 2L)
+    )
+    run_nested <- data.frame(
+        output_dir = out_dir,
+        spec_json = jsonlite::toJSON(
+            list(
+                control = list(
+                    output_layout = "nested",
+                    keep_internal_outputs = FALSE
+                )
+            ),
+            auto_unbox = TRUE
+        ),
+        stringsAsFactors = FALSE
+    )
+    run_flat <- data.frame(
+        output_dir = out_dir,
+        spec_json = jsonlite::toJSON(
+            list(
+                control = list(
+                    output_layout = "flat",
+                    keep_internal_outputs = FALSE
+                )
+            ),
+            auto_unbox = TRUE
+        ),
+        stringsAsFactors = FALSE
+    )
+
+    expect_identical(
+        shift_inspect__filter_run_outputs(outputs, run = run_nested)$output_id,
+        "out-nested"
+    )
+    expect_identical(
+        shift_inspect__filter_run_outputs(outputs, run = run_flat)$output_id,
+        "out-flat"
+    )
+})
+
 # vim: fdm=marker :

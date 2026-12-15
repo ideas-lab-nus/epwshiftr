@@ -570,4 +570,48 @@ test_that("epw_file_fill_abnormal(..., special = FALSE, audit = TRUE) does not a
     expect_true(all(noop$audit$replaced_total == 0L))
 })
 
+test_that("EpwFile$save() preserves existing destination on failed rename with overwrite = TRUE", {
+    epw <- epw_file_read(get_cache_epw())
+    tmp <- withr::local_tempdir()
+    dest <- normalizePath(
+        file.path(tmp, "existing.epw"),
+        winslash = "/",
+        mustWork = FALSE
+    )
+    writeLines("SENTINEL-PREVIOUS-EPW", dest)
+    epw$save(dest, overwrite = TRUE, verify_readback = FALSE)
+    expect_gt(file.info(dest, extra_cols = FALSE)$size, 1000)
+
+    writeLines("SENTINEL-KEEP-ME", dest)
+    dest <- normalizePath(dest, winslash = "/", mustWork = TRUE)
+    testthat::local_mocked_bindings(
+        epw_file__rename = function(from, to) {
+            if (
+                !grepl("\\.bak-", basename(from)) &&
+                    identical(
+                        normalizePath(to, winslash = "/", mustWork = FALSE),
+                        dest
+                    )
+            ) {
+                return(FALSE)
+            }
+            file.rename(from, to)
+        },
+        .package = "epwshiftr"
+    )
+    expect_error(
+        epw$save(dest, overwrite = TRUE, verify_readback = FALSE),
+        "Failed to save EPW"
+    )
+    expect_identical(readLines(dest), "SENTINEL-KEEP-ME")
+
+    dir_target <- file.path(tmp, "existing-dir")
+    dir.create(dir_target)
+    expect_error(
+        epw$save(dir_target, overwrite = TRUE, verify_readback = FALSE),
+        "existing directory"
+    )
+    expect_true(dir.exists(dir_target))
+})
+
 # vim: fdm=marker :

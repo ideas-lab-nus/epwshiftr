@@ -190,6 +190,171 @@ shift_outputs_enrich__attach_export_path <- function(
 }
 # }}}
 
+# Clear persisted export delivery columns on internal or pruned EPW rows.
+# shift_outputs_enrich__clear_internal_export_fields {{{
+shift_outputs_enrich__clear_internal_export_fields <- function(rows) {
+    if (is.null(rows) || !is.data.frame(rows) || !nrow(rows)) {
+        return(rows)
+    }
+    rows <- data.table::copy(data.table::as.data.table(rows))
+    norm <- store_catalog__normalize_storage_state(
+        rows,
+        default_state = "internal",
+        include_export = TRUE
+    )
+    idx <- collapse::whichv(
+        norm[["storage_state"]] %in% c("internal", "pruned"),
+        TRUE
+    )
+    if (!length(idx)) {
+        return(rows)
+    }
+    if ("export_path" %in% names(rows)) {
+        vals <- as.character(rows[["export_path"]])
+        vals[idx] <- NA_character_
+        data.table::set(rows, j = "export_path", value = vals)
+    }
+    if ("export_sha256" %in% names(rows)) {
+        vals <- as.character(rows[["export_sha256"]])
+        vals[idx] <- NA_character_
+        data.table::set(rows, j = "export_sha256", value = vals)
+    }
+    if ("export_size" %in% names(rows)) {
+        vals <- as.numeric(rows[["export_size"]])
+        vals[idx] <- NA_real_
+        data.table::set(rows, j = "export_size", value = vals)
+    }
+    rows
+}
+# }}}
+
+# Keep internal-only ShiftOutputs stages isolated from later secondary exports
+# that mutate shared epw_output rows in DuckDB.
+# shift_outputs_enrich__strip_secondary_exports {{{
+shift_outputs_enrich__strip_secondary_exports <- function(rows, stage) {
+    if (
+        is.null(rows) ||
+            !is.data.frame(rows) ||
+            !nrow(rows) ||
+            !S7::S7_inherits(stage, ShiftOutputs) ||
+            !is.null(stage@meta$export_dir)
+    ) {
+        return(rows)
+    }
+    cached <- stage@meta$outputs
+    if (
+        is.data.frame(cached) &&
+            nrow(cached) &&
+            "export_path" %in% names(cached) &&
+            any(nzchar(state__chr_nonempty(cached[["export_path"]])))
+    ) {
+        return(rows)
+    }
+    shift_outputs_enrich__clear_internal_export_fields(rows)
+}
+# }}}
+
+# Attach per-run export paths across all member EPW rows, recomputing targets
+# from the run's output_dir and output_layout for store-internal future_epw
+# outputs while clearing stale sibling exports on internal-only runs.
+# shift_outputs_enrich__attach_run_export_paths {{{
+shift_outputs_enrich__attach_run_export_paths <- function(
+    outputs,
+    run = NULL,
+    cases = NULL
+) {
+    if (is.null(outputs) || !is.data.frame(outputs)) {
+        return(data.table::data.table())
+    }
+    outputs <- data.table::copy(data.table::as.data.table(outputs))
+    outputs <- shift_outputs_enrich__attach_export_path(
+        outputs,
+        cases,
+        overwrite = TRUE
+    )
+    if (!nrow(outputs) || is.null(run)) {
+        return(outputs)
+    }
+    run_row <- if (S7::S7_inherits(run, ShiftRun)) {
+        run@meta$run[1L]
+    } else if (is.data.frame(run) && nrow(run)) {
+        run[1L, , drop = FALSE]
+    } else {
+        NULL
+    }
+    if (is.null(run_row) || !nrow(run_row)) {
+        return(outputs)
+    }
+    task_name <- if ("task" %in% names(run_row)) {
+        state__nonempty_chr1(run_row[["task"]][[1L]], default = NULL)
+    } else {
+        NULL
+    }
+    if (!is.null(task_name) && !identical(task_name, "future_epw")) {
+        return(outputs)
+    }
+    spec <- if ("spec_json" %in% names(run_row)) {
+        shift_run_store__decode_json(
+            state__nonempty_chr1(run_row[["spec_json"]][[1L]], ""),
+            default = list(),
+            strict = FALSE
+        )
+    } else {
+        list()
+    }
+    run_dir <- if ("output_dir" %in% names(run_row)) {
+        state__chr1(run_row[["output_dir"]][[1L]])
+    } else {
+        NA_character_
+    }
+    if ((is.na(run_dir) || !nzchar(run_dir)) && is.list(spec$epw)) {
+        run_dir <- state__chr1(spec$epw$export_dir)
+    }
+    if (is.na(run_dir) || !nzchar(run_dir)) {
+        return(shift_outputs_enrich__clear_internal_export_fields(outputs))
+    }
+    layout <- if (is.list(spec$control)) {
+        state__nonempty_chr1(spec$control$output_layout, NULL)
+    } else {
+        NULL
+    }
+    separate <- !identical(layout, "flat")
+    norm <- store_catalog__normalize_storage_state(
+        outputs,
+        default_state = "internal",
+        include_export = TRUE
+    )
+    idx_int <- collapse::whichv(
+        norm[["storage_state"]] %in% c("internal", "pruned"),
+        TRUE
+    )
+    if (!length(idx_int)) {
+        return(outputs)
+    }
+    exp_vals <- if ("export_path" %in% names(outputs)) {
+        as.character(outputs[["export_path"]])
+    } else {
+        rep.int(NA_character_, nrow(outputs))
+    }
+    for (i in idx_int) {
+        target <- shift_export__export_target_path(
+            outputs[i, , drop = FALSE],
+            dir = run_dir,
+            separate = separate
+        )
+        if (!is.na(target) && nzchar(target)) {
+            exp_vals[[i]] <- normalizePath(
+                path.expand(target),
+                winslash = "/",
+                mustWork = FALSE
+            )
+        }
+    }
+    data.table::set(outputs, j = "export_path", value = exp_vals)
+    outputs
+}
+# }}}
+
 # Ensure aggregated output manifests carry all six write-time QA columns with
 # stable types, gracefully yielding NA for legacy receipts without QA metadata.
 # shift_outputs_enrich__normalize_aggregated {{{
@@ -1070,16 +1235,18 @@ shift_outputs_enrich__run_context <- function(
 # Apply export_path, fallback grid_label, and fallback period_years from
 # `shift_run_case` rows onto output rows using multi-column matching.
 # shift_outputs_enrich__cases {{{
-shift_outputs_enrich__cases <- function(outputs, cases, ctx) {
+shift_outputs_enrich__cases <- function(outputs, cases, ctx, run = NULL) {
     if (is.null(cases) || !is.data.frame(cases) || !nrow(cases)) {
         return(ctx)
     }
     cases_dt <- data.table::as.data.table(cases)
-    shift_outputs_enrich__attach_export_path(
-        outputs,
-        cases_dt,
-        overwrite = FALSE
-    )
+    if (is.null(run)) {
+        shift_outputs_enrich__attach_export_path(
+            outputs,
+            cases_dt,
+            overwrite = TRUE
+        )
+    }
 
     key_sets <- list(
         "output_id",
@@ -1717,6 +1884,11 @@ shift_outputs_enrich__epw_outputs <- function(
         return(shift_outputs_enrich__empty_epw_outputs(outputs))
     }
     outputs <- morph_store__normalize_output_qa(outputs)
+    outputs <- shift_outputs_enrich__attach_run_export_paths(
+        outputs,
+        run = run,
+        cases = cases
+    )
 
     init_chr <- function(col) {
         if (col %in% names(outputs)) {
@@ -1769,7 +1941,7 @@ shift_outputs_enrich__epw_outputs <- function(
     }
 
     ctx <- shift_outputs_enrich__run_context(store, outputs, run, stage, ctx)
-    ctx <- shift_outputs_enrich__cases(outputs, cases, ctx)
+    ctx <- shift_outputs_enrich__cases(outputs, cases, ctx, run = run)
     ctx <- shift_outputs_enrich__stage_fallback(stage, outputs, ctx)
 
     ctx$package_version <- shift_outputs_enrich__fill_na_chr(
@@ -1834,15 +2006,26 @@ shift_outputs_enrich__outputs_for_stage <- function(stage, run = NULL) {
                     shift_inspect__epw_output_rows(store, morph_id),
                     error = function(e) data.table::data.table()
                 )
-                if (nrow(db_rows)) db_rows else cached
+                if (nrow(db_rows)) {
+                    stage_oids <- shift_inspect__stage_output_ids(stage)
+                    shift_inspect__filter_run_outputs(
+                        db_rows,
+                        run = run,
+                        export_dir = stage@meta$export_dir,
+                        output_ids = stage_oids
+                    )
+                } else {
+                    cached
+                }
             } else {
                 cached
             }
-            shift_outputs_enrich__attach_export_path(
+            rows <- shift_outputs_enrich__attach_export_path(
                 rows,
                 cached,
                 overwrite = TRUE
             )
+            rows <- shift_outputs_enrich__strip_secondary_exports(rows, stage)
             shift_outputs_enrich__epw_outputs(
                 store = store,
                 outputs = rows,

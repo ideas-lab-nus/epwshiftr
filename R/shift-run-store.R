@@ -1527,7 +1527,16 @@ shift_run_store__live_snapshot_write <- function(
     outputs <- data.table::data.table()
     morph_id <- state__chr1(run$morph_id[[1L]])
     if (!is.na(morph_id) && nzchar(morph_id)) {
-        outputs <- rows("epw_output", "morph_id", morph_id)
+        outputs <- shift_inspect__filter_run_outputs(
+            rows("epw_output", "morph_id", morph_id),
+            run = run,
+            cases = cases
+        )
+        outputs <- shift_outputs_enrich__attach_run_export_paths(
+            outputs,
+            run = run[1L],
+            cases = cases
+        )
     }
     payload <- list(
         version = STATE_SHIFT_LIVE_SNAPSHOT_VERSION,
