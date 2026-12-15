@@ -108,6 +108,19 @@
   diagnostics across `ShiftOutputs`, `ShiftRun`, and `ShiftBatch` (including
   aggregated EPWs) (#344, #350).
 
+* Added `shift_prune()` and the matching `epwshiftr shift prune` CLI command
+  (defaulting to `dry_run = TRUE`, with `--apply`, `--run`, `--batch`,
+  `--scope`, `--older-than`, and `--no-compact`) to safely reclaim stale or
+  redundant artifacts across default scopes (`"shared_acquisitions"`,
+  `"morph_parquet"`, `"exported_outputs"`, `"tmp"`, `"orphan_records"`) and
+  opt-in scopes (`"morph_process"`, `"untracked_files"`, `"extracts"`), with
+  optional DuckDB compaction, non-mutating active-run/batch/downloader
+  protection, canonical root checks, and symlink-safe accounting. Combined
+  with `shift_control(keep_internal_outputs = FALSE)` (default), future EPW
+  runs now publish verified external EPWs directly without duplicating internal
+  copies and automatically reclaim intermediate morph Parquet files once
+  deliveries verify intact (#360).
+
 * Added standard JSON Schema (Draft 2020-12) reproducible workflow
   specifications (`Spec`) and execution provenance locks (`Lock`) spanning all
   four native pipelines—independent CMIP6/ERA5 extraction, ERA5 reanalysis
@@ -245,10 +258,15 @@
 ### Store, ESGF query, OPeNDAP & downloader infrastructure
 
 * Added `esg_store()` (`esg_store_dir()`, `esg_store_reset()`), a DuckDB-backed
-  persistent store managing query snapshots, dictionaries, file catalogs,
-  downloads, Parquet extractions, and EPW outputs, with multi-site planning
-  (`plan_regions()`, `plan_sources()`) and cross-store artifact/plan exchange
-  (#103, #316, #318, #338).
+  persistent store (schema `3.0.0`, tracking artifact `storage_state` and
+  `pruned_at` lifecycles) managing query snapshots, dictionaries, file catalogs,
+  downloads, consolidated single-file ZSTD Parquet extractions
+  (`part-<plan_id>.parquet`), unified root-store batch coordination under
+  `batches/<batch_id>/` without per-child DuckDB databases, and EPW outputs,
+  with multi-site planning (`plan_regions()`, `plan_sources()`), direct
+  validated-Parquet payload verification on ERA5 extract reuse, and cross-store
+  artifact/plan exchange with zero-copy import receipts (#103, #316, #318, #338,
+  #360).
 
 * Reworked ESGF discovery and dictionaries around `esg_query()`, typed ESGF
   result objects (`[.EsgResult`), project-aware `esg_dict()` (`esg_dict_check()`,
