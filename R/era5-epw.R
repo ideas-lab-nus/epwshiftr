@@ -727,18 +727,9 @@ era_epw__fields <- function(precipitation) {
     )
 }
 
-# Tightly bounded tolerances for ERA5 GRIB/NetCDF float32 packing resolution
-# (~0.001-0.003 K on temperature/dewpoint and ~1e-4 W/m2 on hourly accumulated
-# radiation divided by 3600 s). Violations exceeding these bounds still abort.
-ERA_EPW_PACKING_TOLERANCES <- list(
-    tdps_above_tas = 0.01,
-    rsds_negative = 1e-3,
-    fdir_negative = 1e-3,
-    rlds_negative = 1e-3,
-    fdir_above_rsds = 1e-3,
-    clt_bounds = 1e-6,
-    pr_negative = 1e-6
-)
+# Alias to the shared ERA5 float32/GRIB packing tolerances defined in
+# R/adapter-era-cf.R (units: K, W/m^2, [0, 1] fraction, mm/step).
+ERA_EPW_PACKING_TOLERANCES <- ERA_PACKING_TOLERANCES
 
 # Upper bound (W/m2) for reclassifying tiny sunrise/sunset refraction or
 # ephemeris slivers into diffuse radiation when geometric projection is zero
@@ -755,83 +746,7 @@ ERA_EPW_FRACTIONAL_SAT_MAX <- 0.25
 # Values exceeding tolerances remain untouched so era_epw__validate_hours()
 # aborts strictly.
 era_epw__sanitize_hours <- function(all) {
-    out <- data.table::copy(all)
-    data.table::setDT(out)
-    tol <- ERA_EPW_PACKING_TOLERANCES
-    clamp_nonneg <- function(col, limit) {
-        vals <- out[[col]]
-        idx <- collapse::whichv(
-            is.finite(vals) & vals < 0 & vals >= -limit,
-            TRUE
-        )
-        if (!length(idx)) {
-            return(list(hours = 0L, max_delta = 0))
-        }
-        max_delta <- max(-vals[idx])
-        data.table::set(out, i = idx, j = col, value = 0)
-        list(hours = as.integer(length(idx)), max_delta = max_delta)
-    }
-    clamp_above <- function(col, cap_col, limit) {
-        vals <- out[[col]]
-        caps <- out[[cap_col]]
-        delta <- vals - caps
-        idx <- collapse::whichv(
-            is.finite(vals) & is.finite(caps) & delta > 0 & delta <= limit,
-            TRUE
-        )
-        if (!length(idx)) {
-            return(list(hours = 0L, max_delta = 0))
-        }
-        max_delta <- max(delta[idx])
-        data.table::set(out, i = idx, j = col, value = caps[idx])
-        list(hours = as.integer(length(idx)), max_delta = max_delta)
-    }
-
-    # Clamp tiny negative radiation fluxes first so a slightly negative rsds
-    # paired with fdir == 0 does not double-count as fdir > rsds.
-    rsds_audit <- clamp_nonneg("rsds", tol$rsds_negative)
-    fdir_audit <- clamp_nonneg("fdir", tol$fdir_negative)
-    rlds_audit <- clamp_nonneg("rlds", tol$rlds_negative)
-    fdir_over_audit <- clamp_above("fdir", "rsds", tol$fdir_above_rsds)
-    td_audit <- clamp_above("tdps", "tas", tol$tdps_above_tas)
-
-    clt_vals <- out$clt
-    idx_low <- collapse::whichv(
-        is.finite(clt_vals) & clt_vals < 0 & clt_vals >= -tol$clt_bounds,
-        TRUE
-    )
-    idx_high <- collapse::whichv(
-        is.finite(clt_vals) & clt_vals > 1 & clt_vals <= 1 + tol$clt_bounds,
-        TRUE
-    )
-    clt_max <- 0
-    if (length(idx_low)) {
-        clt_max <- max(clt_max, max(-clt_vals[idx_low]))
-        data.table::set(out, i = idx_low, j = "clt", value = 0)
-    }
-    if (length(idx_high)) {
-        clt_max <- max(clt_max, max(clt_vals[idx_high] - 1))
-        data.table::set(out, i = idx_high, j = "clt", value = 1)
-    }
-    clt_audit <- list(
-        hours = as.integer(length(idx_low) + length(idx_high)),
-        max_delta = clt_max
-    )
-
-    pr_audit <- clamp_nonneg("pr", tol$pr_negative)
-
-    list(
-        data = out,
-        adjustments = list(
-            tdps_above_tas = td_audit,
-            rsds_negative = rsds_audit,
-            fdir_negative = fdir_audit,
-            rlds_negative = rlds_audit,
-            fdir_above_rsds = fdir_over_audit,
-            clt_bounds = clt_audit,
-            pr_negative = pr_audit
-        )
-    )
+    era__sanitize_packing_table(all, clt_scale = 1, pr_scale = 1)
 }
 
 # Partition each native UTC hour's accumulated shortwave radiation across two

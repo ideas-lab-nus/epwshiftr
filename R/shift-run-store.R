@@ -424,13 +424,21 @@ shift_run_store__task_run_register <- function(
         plan_ids_json = NA_character_,
         reference_plan_ids_json = NA_character_,
         morph_id = NA_character_,
-        output_dir = state__chr1(
-            if (task == "future_epw") {
-                spec$stages$epw$export_dir
+        output_dir = {
+            raw_out_dir <- state__nonempty_chr1(
+                if (task == "future_epw") {
+                    spec$stages$epw$export_dir
+                } else {
+                    spec$output_dir
+                },
+                default = NULL
+            )
+            if (is.null(raw_out_dir)) {
+                NA_character_
             } else {
-                spec$output_dir
+                store_normalize_path(raw_out_dir)
             }
-        ),
+        },
         package_version = as.character(utils::packageVersion("epwshiftr")),
         environment_json = shift_persist__spec_json(repro__environment()),
         write_lock = isTRUE(write_lock),
@@ -554,10 +562,103 @@ shift_run_store__run_finish <- function(store, run_id, status, ...) {
 }
 # }}}
 
+# Normalize shift_run_case rows so manifests or live snapshots missing nullable
+# metadata columns retain typed defaults without mutating caller inputs or
+# distorting 0-row tables.
+# shift_run_store__normalize_case_rows {{{
+shift_run_store__normalize_case_rows <- function(rows) {
+    rows <- data.table::as.data.table(data.table::copy(rows))
+    if (!"exports_json" %in% names(rows)) {
+        data.table::set(
+            rows,
+            j = "exports_json",
+            value = rep(NA_character_, nrow(rows))
+        )
+    } else if (!is.character(rows[["exports_json"]])) {
+        data.table::set(
+            rows,
+            j = "exports_json",
+            value = as.character(rows[["exports_json"]])
+        )
+    }
+    rows[]
+}
+# }}}
+
+# Encode per-member (output_id, export_path) pairs for one shift_run_case row
+# as stable JSON arrays so multi-year cases retain every annual export path.
+# shift_run_store__encode_case_exports {{{
+shift_run_store__encode_case_exports <- function(output_id, export_path) {
+    ids <- as.character(output_id)
+    paths <- as.character(export_path)
+    if (!length(ids) || length(ids) != length(paths)) {
+        return(NA_character_)
+    }
+    valid <- !is.na(ids) & nzchar(ids)
+    if (!any(valid)) {
+        return(NA_character_)
+    }
+    shift_persist__spec_json(list(
+        output_id = I(ids[valid]),
+        export_path = I(paths[valid])
+    ))
+}
+# }}}
+
+# Decode one shift_run_case.exports_json payload into a typed
+# data.table(output_id, export_path), preserving positional NAs.
+# shift_run_store__decode_case_exports {{{
+shift_run_store__decode_case_exports <- function(exports_json) {
+    empty <- data.table::data.table(
+        output_id = character(),
+        export_path = character()
+    )
+    raw <- state__nonempty_chr1(exports_json, default = NULL)
+    if (is.null(raw)) {
+        return(empty)
+    }
+    parsed <- shift_run_store__decode_json(
+        raw,
+        default = NULL,
+        simplify = FALSE
+    )
+    if (
+        !is.list(parsed) ||
+            !all(c("output_id", "export_path") %in% names(parsed))
+    ) {
+        return(empty)
+    }
+    to_chr <- function(v) {
+        if (is.null(v)) {
+            character()
+        } else if (is.list(v)) {
+            vapply(v, state__chr1, character(1L))
+        } else {
+            as.character(v)
+        }
+    }
+    ids <- to_chr(parsed[["output_id"]])
+    paths <- to_chr(parsed[["export_path"]])
+    if (!length(ids) || length(ids) != length(paths)) {
+        return(empty)
+    }
+    keep <- !is.na(ids) & nzchar(ids)
+    if (!any(keep)) {
+        return(empty)
+    }
+    data.table::data.table(
+        output_id = ids[keep],
+        export_path = paths[keep]
+    )
+}
+# }}}
+
 # Read persisted case rows for one run.
 # shift_run_store__cases_read {{{
 shift_run_store__cases_read <- function(store, run_id) {
-    shift_run_store__rows(store, "shift_run_case", "run_id", run_id)
+    shift_run_store__normalize_case_rows(
+        shift_run_store__rows(store, "shift_run_case", "run_id", run_id)
+    )
 }
 # }}}
 
@@ -565,7 +666,7 @@ shift_run_store__cases_read <- function(store, run_id) {
 # this run. Each run owns independent rows even when its spec hash is reused.
 # shift_run_store__cases_write {{{
 shift_run_store__cases_write <- function(store, run_id, cases) {
-    cases <- data.table::as.data.table(data.table::copy(cases))
+    cases <- shift_run_store__normalize_case_rows(cases)
     rows <- data.table::data.table(
         run_case_id = vapply(
             cases$case_id,
@@ -588,6 +689,7 @@ shift_run_store__cases_write <- function(store, run_id, cases) {
         status = cases$status,
         output_id = cases$output_id,
         export_path = cases$export_path,
+        exports_json = cases$exports_json,
         missing_reason = cases$missing_reason,
         updated_at = state__now_utc()
     )
@@ -1363,6 +1465,7 @@ shift_run_store__build_run_handle <- function(
     extra_meta = list()
 ) {
     row <- shift_run_store__normalize_run_rows(row)
+    cases <- shift_run_store__normalize_case_rows(cases)
     if (nrow(cases) && "years_json" %in% names(cases)) {
         years <- lapply(cases$years_json, function(value) {
             as.integer(shift_run_store__decode_json(

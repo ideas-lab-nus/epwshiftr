@@ -35,6 +35,14 @@
 * Replaced the grid-extraction `nearest` count option with explicit spatial
   extraction methods: `"nearest"`, `"idw"`, `"bilinear"`, and `"mean"` (#123).
 
+* Standardized all package options to a uniform `epwshiftr.<domain>.<key>`
+  hierarchy, migrating `v0.1.4` options (`epwshiftr.dir`, `epwshiftr.verbose`,
+  `epwshiftr.threshold_alpha`) to `epwshiftr.dir.store` / `epwshiftr.dir.cache`,
+  `epwshiftr.ui.verbose`, and `epwshiftr.morph.threshold_alpha`, alongside
+  `epwshiftr.cache.*`, `epwshiftr.ui.*`, `epwshiftr.execution.workers`,
+  `epwshiftr.query.*`, `epwshiftr.cmip6.*`, and `epwshiftr.reanalysis.workers`.
+  See the legacy migration vignette for the complete option mapping (#355).
+
 ## New features
 
 ### High-level & staged future EPW workflows
@@ -67,11 +75,19 @@
   year ranges (`years = list(historical = ..., future = ...)`), `transform`- or
   `variables`-driven selection, `acquisition = c("opendap", "auto", "http")`
   (OPeNDAP multi-replica failover with optional per-file HTTP fallback into the
-  unified 2x2 native grid `subset_blocks` store), strict frequency matching
-  with no silent cross-frequency resampling, and direct spatial resampling
-  (`"nearest"`, `"bilinear"`, `"idw"`, `"mean"`) into `shift_morph()` and
-  `shift_epw_future()` with zero duplicate remote calls (#107, #126, #334,
-  #340, #352).
+  unified 2x2 native grid `subset_blocks` store—when
+  `epwshiftr.cmip6.replica_cooldown > 0`, deferring transiently cooling OPeNDAP
+  replicas for OPeNDAP retry under `"auto"` while falling back immediately when
+  errors explicitly indicate a missing resource or the retry budget is
+  exhausted, and exposing per-source `status`, `acquisition_method`, `gap_kind`,
+  and `retry_after` via `shift_inspect(..., "coverage")` and
+  `subset_status(..., "coverage")`—configurable via `epwshiftr.cmip6.workers`,
+  `epwshiftr.cmip6.node_workers`, `epwshiftr.cmip6.replica_cooldown`, and
+  `epwshiftr.cmip6.timeout`), strict frequency matching with no silent
+  cross-frequency resampling, and direct spatial resampling (`"nearest"`,
+  `"bilinear"`, `"idw"`, `"mean"`) into `shift_morph()` and `shift_epw_future()`
+  with zero duplicate remote calls (#107, #126, #334, #340, #352, #354, #355,
+  #358).
 
 * Added detached background execution, live terminal dashboards, and durable
   cross-session inspection and recovery via `shift_run()`, `shift_get()`,
@@ -95,18 +111,20 @@
 * Added standard JSON Schema (Draft 2020-12) reproducible workflow
   specifications (`Spec`) and execution provenance locks (`Lock`) spanning all
   four native pipelines—independent CMIP6/ERA5 extraction, ERA5 reanalysis
-  annual EPW generation, future EPW generation (including built-in multi-year
-  aggregation), and independent multi-year EPW aggregation—exported on demand
-  via `shift_spec()` and `shift_lock()`, optionally emitted automatically on
-  terminal completion (foreground, resumed, and background runs) via
-  `shift_control(write_lock = TRUE)`, and checked offline via `shift_verify()`.
-  Locks bind `spec_sha256`, software environment
-  versions, baseline EPW metadata and SHA-256 digests, CMIP6 climate file
-  identities separated from file replica candidates, 2x2 spatial neighborhoods
-  with native CF calendars, ERA5 provenance and raw asset hashes, expanded
-  transform/aggregation settings, deterministic `product_id` identifiers, and
-  distinct acquisition vs. research-usability statuses without serializing
-  credentials or mandatory absolute paths (#345).
+  annual EPW generation, future EPW generation (including multi-year annual EPW
+  sequences and built-in multi-year aggregation), and independent multi-year
+  EPW aggregation—exported on demand via `shift_spec()` and `shift_lock()`,
+  optionally emitted automatically on terminal completion (foreground, resumed,
+  and background runs) via `shift_control(write_lock = TRUE)`, and checked
+  offline via `shift_verify()` (accepting `dir` or `store` for store-relative
+  extraction locks saved outside the store root). Locks bind `spec_sha256`,
+  software environment versions, baseline EPW metadata and SHA-256 digests,
+  CMIP6 climate file identities separated from file replica candidates, 2x2
+  spatial neighborhoods with native CF calendars, ERA5 provenance and raw asset
+  hashes, expanded transform/aggregation settings, deterministic `product_id`
+  identifiers, per-member exported paths, >2 GiB file sizes, and distinct
+  acquisition vs. research-usability statuses without serializing credentials
+  or mandatory absolute paths (#345, #356, #357).
 
 * Added `shift_replay()` supporting `"strict"`, `"upgrade"`, and `"verify"`
   reproduction modes across all four native pipelines, with cross-machine
@@ -139,9 +157,9 @@
   `shift_epw_future(..., calibration = shift_era5(...))` with zero duplicate
   downloads. Supports both CDS and ERA5 ARCO sources (with the ARCO time-series
   fast path enabled by default for `extraction_method = "nearest"`), bounded
-  `mirai` remote retrieval concurrency (`options(epwshiftr.workers)`,
-  `epwshiftr.workers.cmip6`, and `epwshiftr.workers.reanalysis` defaulting to
-  `min(epwshiftr.workers, 3L)` with single-writer store commits, request
+  `mirai` remote retrieval concurrency (`options(epwshiftr.execution.workers)`,
+  `epwshiftr.cmip6.workers`, and `epwshiftr.reanalysis.workers` defaulting to
+  `min(epwshiftr.execution.workers, 3L)` with single-writer store commits, request
   deduplication, and file-local ambiguous-submission state tracking), per-slice
   partial-failure recovery with fail-fast auth/licence checks and resumable
   `"partial"`/`"failed"` status tracking, diffuse shortwave radiation and total cloud cover, cached static
@@ -149,8 +167,11 @@
   `precipitation = "total_water_equivalent"` (with `"missing"` available to
   leave EPW liquid precipitation unset), fractional fixed UTC offsets (with
   solar-projection-weighted shortwave splitting and audited float32 packing
-  tolerances recorded in `receipt.json`), multi-site/multi-year requests, and
-  durable resumable downloads (#283, #319, #334, #335, #339, #349, #353).
+  tolerances recorded in `receipt.json`, with matching bounded packing
+  tolerances applied in the hourly ERA5 CF calibration adapter),
+  multi-site/multi-year requests, and
+  durable resumable downloads (#283, #319, #334, #335, #339, #349, #353,
+  #359).
 
 * Added `epw_aggregate()` and `shift_epw_aggregate()` to synthesize 8760-hour
   EPW files from multi-year annual EPWs using ISO 15927-4 (`"tmy"`), Sandia /
@@ -365,7 +386,7 @@
 * Now epwshiftr is able to download, parse and store CMIP6 Controlled
   Vocabularies (CVs) and Data Request data using the `EsgDict` class. Please
   see `?EsgDict` for details (#53).
-* A new option `epwshiftr.threshold_alpha` has been added to set the threshold
+* A new option `epwshiftr.morph.threshold_alpha` has been added to set the threshold
   of the absolute value for alpha, i.e. monthly-mean fractional change when
   performing morphing operations. The default value is set to `3`. If the
   morphing methods are set `"stretch"` or `"combined"`, and the absolute alpha

@@ -13,45 +13,66 @@ adjusted from climate changes using data from Global Climate Models (GCM).
 }
 \section{Package options}{
 
+
+All package options use a uniform \verb{epwshiftr.<domain>.<key>} naming scheme:
 \itemize{
-\item \code{epwshiftr.verbose}: If \code{TRUE}, more detailed message will be printed.
-Default: \code{FALSE}.
-\item \code{epwshiftr.progress}: If \code{TRUE}, progress bars are shown for long-running
-operations that support them. Default: \code{\link[base:interactive]{base::interactive()}}.
-\item \code{epwshiftr.threshold_alpha}: the threshold of the absolute value for alpha,
-i.e. monthly-mean fractional change, when performing morphing operations.
-The default value is set to \code{3}. If the morphing methods are set
-\code{"stretch"} or \code{"combined"}, and the absolute alpha exceeds the threshold
-value, warnings are issued and the morphing method fallbacks to
-\code{"shift"} to avoid unrealistic morphed values.
-\item \code{epwshiftr.dir_store}: The persistent store directory for query snapshots,
+\item \code{epwshiftr.dir.store}: The persistent store directory for query snapshots,
 dictionaries, source mirrors, downloads, extraction results, outputs, and
 the store manifest. If not set, \code{\link[tools:R_user_dir]{tools::R_user_dir()}} with type \code{"data"}
 will be used.
-\item \code{epwshiftr.cache}: Controls caching behavior. \code{TRUE} enables normal
-caching (default), \code{FALSE} disables caching entirely, and \code{"offline"}
-enables offline mode where only cached data is used and no network
-requests are made. Default: \code{TRUE}
-\item \code{epwshiftr.dir_cache}: The directory for disposable cache entries. Deleting
+\item \code{epwshiftr.dir.cache}: The directory for disposable cache entries. Deleting
 this directory can require re-fetching or re-parsing data, but should not
 invalidate a persistent store.
-\item \code{epwshiftr.workers}: Default maximum concurrent remote source workers,
-default \code{4}. Set to \code{1} for serial reads across all remote sources.
-Single-task and batch workflows share this ceiling.
-\item \code{epwshiftr.workers.cmip6}: Optional CMIP6/ESGF remote worker override,
-default \code{NULL} (inheriting \code{epwshiftr.workers}).
-\item \code{epwshiftr.workers.reanalysis}: Optional ERA5/reanalysis remote worker
-override, default \code{NULL} (resolving to
-\code{min(getOption("epwshiftr.workers", 4L), 3L)} to respect Copernicus CDS
-per-account queue limits). Set to \code{1} for serial reanalysis downloads.
-\item \code{epwshiftr.ui_height}: Optional terminal display height; unset by default.
-\item \code{epwshiftr.cache_max_size}: Disposable cache capacity in bytes, default 1 GiB.
-\item \code{epwshiftr.cache_max_age}: Disposable cache lifetime in seconds, default 1800.
-\item \code{epwshiftr.cache_max_n}: Maximum cache entries, default \code{Inf}.
+\item \code{epwshiftr.cache.mode}: Controls caching behavior. \code{TRUE} enables normal
+caching (default), \code{FALSE} disables caching entirely, and \code{"offline"}
+enables offline mode where only cached data is used and no network
+requests are made. Default: \code{TRUE}.
+\item \code{epwshiftr.cache.max_size}: Disposable cache capacity in bytes, default 1 GiB.
+\item \code{epwshiftr.cache.max_age}: Disposable cache lifetime in seconds, default 1800.
+\item \code{epwshiftr.cache.max_n}: Maximum cache entries, default \code{Inf}.
 Cache limits are applied when the session's cache is first initialized.
+\item \code{epwshiftr.ui.verbose}: If \code{TRUE}, more detailed messages will be printed.
+Default: \code{FALSE}.
+\item \code{epwshiftr.ui.progress}: If \code{TRUE}, progress bars are shown for long-running
+operations that support them. Default: \code{\link[base:interactive]{base::interactive()}}.
+\item \code{epwshiftr.ui.height}: Optional terminal display height; unset by default.
+\item \code{epwshiftr.execution.workers}: Default maximum concurrent remote source
+workers, default \code{4}. Set to \code{1} for serial reads across all remote
+sources. Single-task and batch workflows share this ceiling.
 \item \code{epwshiftr.query.timeout}: Catalog request timeout in seconds, default 300.
 \item \code{epwshiftr.query.connect_timeout}: Catalog connection timeout in seconds,
 default 30.
+\item \code{epwshiftr.cmip6.workers}: Optional CMIP6/ESGF remote worker override,
+default \code{NULL} (inheriting \code{epwshiftr.execution.workers}).
+\item \code{epwshiftr.cmip6.node_workers}: Optional maximum concurrent OPeNDAP
+readers per ESGF data node for \code{\link[=shift_extract]{shift_extract()}} with \code{\link[=shift_cmip6]{shift_cmip6()}}.
+Default \code{NULL} (resolving to \code{min(workers, 4L)}).
+\item \code{epwshiftr.cmip6.replica_cooldown}: Seconds (\code{0} to \code{3600}) to cool down
+a failed OPeNDAP endpoint or data node during remote \code{\link[=shift_extract]{shift_extract()}}
+with \code{\link[=shift_cmip6]{shift_cmip6()}}. Default \code{60}; set to \code{0} to disable cooldown (all
+endpoints stay eligible for immediate retry across rounds without deferral
+or early absence bypass). When \verb{> 0} under \code{acquisition = "auto"}, sources
+whose compatible OPeNDAP replicas are merely cooling on transient failures
+remain deferred for OPeNDAP retry until the retry budget is exhausted,
+whereas endpoints whose error explicitly indicates a missing resource (e.g.,
+HTTP \code{404}/\code{410} or \code{"file not found"}) or whose retry budget is exhausted
+fall back to \code{HTTPServer}.
+\item \code{epwshiftr.cmip6.timeout}: Inactivity timeout in seconds (\verb{>= 0.1}) for
+remote \code{\link[=shift_extract]{shift_extract()}} with \code{\link[=shift_cmip6]{shift_cmip6()}}. Default \code{180}. During
+OPeNDAP reads, the timer resets whenever a subset block is saved; HTTP
+fallback downloads enforce a minimum integer timeout of \code{30} seconds via
+\code{ceiling()}.
+\item \code{epwshiftr.reanalysis.workers}: Optional ERA5/reanalysis remote worker
+override, default \code{NULL} (resolving to
+\code{min(getOption("epwshiftr.execution.workers", 4L), 3L)} to respect
+Copernicus CDS per-account queue limits). Set to \code{1} for serial reanalysis
+downloads.
+\item \code{epwshiftr.morph.threshold_alpha}: Threshold of the absolute value for
+alpha, i.e. monthly-mean fractional change, when performing morphing
+operations. Default: \code{3}. If the morphing methods are set \code{"stretch"} or
+\code{"combined"}, and the absolute alpha exceeds the threshold value, warnings
+are issued and the morphing method falls back to \code{"shift"} to avoid
+unrealistic morphed values.
 }
 
 Execution settings are captured when a workflow attempt starts and forwarded

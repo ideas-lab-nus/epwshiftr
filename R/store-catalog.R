@@ -456,7 +456,7 @@ store_catalog__init_shift_run_schema <- function(exec) {
             run_case_id VARCHAR PRIMARY KEY, run_id VARCHAR, case_id VARCHAR, source_id VARCHAR,
             experiment_id VARCHAR, variant_label VARCHAR, grid_label VARCHAR, period VARCHAR,
             years_json VARCHAR, required BOOLEAN, status VARCHAR, output_id VARCHAR,
-            export_path VARCHAR, missing_reason VARCHAR, updated_at TIMESTAMP
+            export_path VARCHAR, exports_json VARCHAR, missing_reason VARCHAR, updated_at TIMESTAMP
         )"
     )
     exec(
@@ -490,7 +490,8 @@ store_catalog__init_shift_run_schema <- function(exec) {
     store_catalog__add_columns(
         exec,
         list(
-            shift_run = c("environment_json VARCHAR", "write_lock BOOLEAN")
+            shift_run = c("environment_json VARCHAR", "write_lock BOOLEAN"),
+            shift_run_case = "exports_json VARCHAR"
         )
     )
     invisible(NULL)

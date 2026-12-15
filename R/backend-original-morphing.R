@@ -1407,7 +1407,7 @@ original_morphing__from_monthly <- function(
         data[, alpha := value / epw_mean]
     }
 
-    thres_alpha <- getOption("epwshiftr.threshold_alpha")
+    thres_alpha <- getOption("epwshiftr.morph.threshold_alpha")
     if (!checkmate::test_number(thres_alpha, lower = 0)) {
         warning(paste0(
             "The threshold value for the monthly-mean fractional change (Alpha) ",
@@ -1447,7 +1447,7 @@ original_morphing__from_monthly <- function(
             paste(
                 "The absolute values of monthly-mean fractional change (Alpha) below",
                 "for '%s' has exceeded the threshold (%s) set by the option",
-                "'epwshiftr.threshold_alpha'. 'Shift' morphing method will be utilized",
+                "'epwshiftr.morph.threshold_alpha'. 'Shift' morphing method will be utilized",
                 "instead of '%s' method to avoid unrealistic values. It is highly",
                 "suggested to further investigate the input data.\n%s",
                 collapse = " "
@@ -1774,7 +1774,7 @@ morpher__apply_enhanced_stretch <- function(data, var) {
 # Date must not become thresholds even if their underlying storage is numeric.
 # morpher__enhanced_alpha_threshold {{{
 morpher__enhanced_alpha_threshold <- function() {
-    threshold <- getOption("epwshiftr.threshold_alpha", 3)
+    threshold <- getOption("epwshiftr.morph.threshold_alpha", 3)
     if (
         is.numeric(threshold) &&
             checkmate::test_number(threshold, lower = 0, finite = TRUE)
@@ -3079,7 +3079,7 @@ morpher__enhanced_factor_metadata <- function(parts) {
             status,
             fallback_shift_missing_extremes = "Combined morphing fell back to shift because monthly extrema were incomplete or non-finite.",
             fallback_shift_flat_epw_dtr = "Combined morphing fell back to shift because the EPW mean daily range was not greater than 0.1 C.",
-            fallback_shift_alpha_threshold = "Morphing fell back to shift because alpha exceeded epwshiftr.threshold_alpha.",
+            fallback_shift_alpha_threshold = "Morphing fell back to shift because alpha exceeded epwshiftr.morph.threshold_alpha.",
             fallback_shift_zero_reference = "Stretch morphing fell back to shift because the reference value was zero or non-finite.",
             fallback_shift_zero_epw_mean = "Stretch morphing fell back to shift because the EPW monthly mean was zero or non-finite.",
             saturation_clipped = "Specific humidity was clipped to the saturation state before RH and dew point were calculated.",

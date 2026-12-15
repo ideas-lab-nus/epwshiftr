@@ -1,6 +1,6 @@
 # OPeNDAP Subset Acquisition & Frozen Recovery {{{
 local_test_cache(scope = "persist")
-withr::local_options(list(epwshiftr.progress = FALSE))
+withr::local_options(list(epwshiftr.ui.progress = FALSE))
 
 # Shared DAP, ESGF index, DuckDB, and recovery test helpers {{{
 qr_test__file_env <- environment()
@@ -1891,6 +1891,10 @@ test_that("acquisition replica cooldown avoids hot retries and keeps later recov
     )
     expect_equal(qr_test__vals(d), 1:32)
     expect_equal(sum(!subset_status(d, "attempts")$success), 2L)
+    expect_length(
+        list.files(file.path(d, "tmp"), pattern = "^attempt-"),
+        0L
+    )
 })
 
 # Pending Files on an occupied node must not repeatedly materialize unchanged attempts.
@@ -4137,6 +4141,10 @@ test_that("EsgStore$read_subset(), $subset_status(), and $import_subsets() deleg
     dst_dir <- withr::local_tempdir("odap-store-dst-")
 
     expect_true(qr_test__fetch(f, req, src_dir, workers = 1L)$complete)
+    expect_length(
+        list.files(file.path(src_dir, "tmp"), pattern = "^attempt-"),
+        0L
+    )
 
     src_store <- esg_store(src_dir, create = FALSE)
     withr::defer(src_store$close())
@@ -4253,6 +4261,79 @@ test_that("empty EsgResultFile returns typed access_plan() and unmatched request
     expect_false(isTRUE(res$complete))
     expect_identical(nrow(res$jobs), 0L)
     expect_identical(res$unmatched_requests$request_id, requests$request_id)
+})
+
+test_that("fetch_subset handles NA-only discovery, stored NA placeholders, and colliding size conflicts", {
+    srv <- qr_test__dap_server()
+    docs <- qr_test__dap_docs(
+        srv,
+        c("na-only.nc", "fast.nc"),
+        ids = c("file-na", "file-ok"),
+        titles = c(
+            "tas_day_EC-Earth3_ssp585_r1i1p1f1_gr_20600101-20601231.nc",
+            "tas_day_EC-Earth3_ssp585_r2i1p1f1_gr_20600101-20601231.nc"
+        )
+    )
+    docs$url[[1L]] <- "https://http.example/na.nc|application/netcdf|HTTPServer"
+    docs$size[[1L]] <- 100
+    docs$checksum[[1L]] <- NA_character_
+    docs$checksum_type[[1L]] <- NA_character_
+    files_na <- query_result_test_object("File", docs[1L, , drop = FALSE])
+    na_plan <- files_na$access_plan(expand = FALSE)
+
+    mock_discover <- function(plan) {
+        fn <- function(job) plan
+        environment(fn) <- list2env(list(plan = plan), parent = baseenv())
+        local_mocked_bindings(
+            opendap__discover = fn,
+            .env = parent.frame()
+        )
+    }
+
+    req <- qr_test__dap_request("2060-01-01", "2060-01-08", request_id = "na")
+    d <- withr::local_tempdir()
+    mock_discover(na_plan)
+    res <- qr_test__fetch(
+        query_result_test_object("File", docs),
+        req,
+        d,
+        discover = TRUE
+    )
+    expect_false(res$complete)
+    na_job <- res$jobs[res$jobs$source_key == na_plan$source_key[[1L]], ]
+    expect_identical(na_job$error, "No compatible OPeNDAP candidate.")
+    expect_identical(qr_test__vals(d), as.double(1:32))
+
+    # Colliding url = NA replicas (size = NA + conflicting size = 200) must fail.
+    d_r1 <- docs[1L, , drop = FALSE]
+    d_r2 <- docs[1L, , drop = FALSE]
+    d_r1$size <- NA_real_
+    d_r2$id <- "file-na-r2"
+    d_r2$data_node <- "mirror2.example"
+    d_r2$size <- 200
+    bad_plan <- query_result_test_object(
+        "File",
+        rbind(d_r1, d_r2)
+    )$access_plan(expand = FALSE)
+    mock_discover(bad_plan)
+    expect_error(
+        qr_test__fetch(files_na, req, d, discover = TRUE),
+        "Conflicting published content metadata"
+    )
+
+    # Stored NA-URL row is not inherited when a failing OPeNDAP URL is supplied.
+    d_offline <- docs[1L, , drop = FALSE]
+    d_offline$url[[
+        1L
+    ]] <- "http://127.0.0.1:1/missing.nc|application/netcdf|OPENDAP"
+    res2 <- qr_test__fetch(
+        query_result_test_object("File", d_offline),
+        req,
+        d,
+        discover = FALSE
+    )
+    expect_false(res2$complete)
+    expect_false(grepl("Contains missing values", res2$jobs$error[[1L]]))
 })
 # }}}
 

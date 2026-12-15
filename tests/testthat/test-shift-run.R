@@ -304,7 +304,7 @@ test_that("scoped execution context restores nested, null, and failing values", 
 test_that("failure commands are concise for default stores and explicit otherwise", {
     default_store <- tempfile("shift-default-command-store-")
     custom_store <- tempfile("shift-custom-command-store-")
-    withr::local_options(epwshiftr.dir_store = default_store)
+    withr::local_options(epwshiftr.dir.store = default_store)
 
     expect_identical(
         shift_print__run_command("shift_resume", "run-test", default_store),

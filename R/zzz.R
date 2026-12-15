@@ -42,7 +42,7 @@
     DOWNLOADER_RUNTIME$offline <- cache__offline
     # Host logging policy is read lazily for each message.
     DOWNLOADER_RUNTIME$verbose <- function() {
-        getOption("epwshiftr.verbose", FALSE)
+        getOption("epwshiftr.ui.verbose", FALSE)
     }
     DOWNLOADER_RUNTIME$sync_store <- store__sync_download_job
     # Register standalone scientific and reusable pipeline components at load
@@ -72,16 +72,16 @@
 
     # set package options
     .opts <- list(
-        "epwshiftr.verbose" = FALSE,
-        "epwshiftr.progress" = interactive(),
-        "epwshiftr.threshold_alpha" = 3,
+        "epwshiftr.ui.verbose" = FALSE,
+        "epwshiftr.ui.progress" = interactive(),
+        "epwshiftr.morph.threshold_alpha" = 3,
         # TRUE = normal caching, FALSE = no caching, "offline" = cache-only (no network)
-        "epwshiftr.cache" = TRUE,
-        "epwshiftr.dir_store" = store_normalize_path(tools::R_user_dir(
+        "epwshiftr.cache.mode" = TRUE,
+        "epwshiftr.dir.store" = store_normalize_path(tools::R_user_dir(
             "epwshiftr",
             "data"
         )),
-        "epwshiftr.dir_cache" = store_normalize_path(tools::R_user_dir(
+        "epwshiftr.dir.cache" = store_normalize_path(tools::R_user_dir(
             "epwshiftr",
             "cache"
         ))

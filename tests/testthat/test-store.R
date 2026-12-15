@@ -616,7 +616,7 @@ test_that("EsgStore$new(), metadata, and close lifecycle", {
 
 test_that("site extraction cache is shared without store-local identities", {
     cache_dir <- withr::local_tempdir()
-    withr::local_options(list(epwshiftr.dir_cache = cache_dir))
+    withr::local_options(list(epwshiftr.dir.cache = cache_dir))
     plan <- data.table::data.table(
         plan_id = "plan-a",
         query_id = "query-a",
@@ -2084,7 +2084,7 @@ test_that("EsgStore$extract()", {
 
 test_that("EsgStore open failures use HTTP fallback only in auto mode", {
     skip_on_cran()
-    withr::local_options(epwshiftr.cache = FALSE)
+    withr::local_options(epwshiftr.cache.mode = FALSE)
 
     fixture <- store_test__planned_extract()
     store <- fixture$store
@@ -2447,7 +2447,7 @@ test_that("worker access failures preserve fallback without remote resubmission"
     fixture <- store_test__planned_extract()
     store <- fixture$store
     on.exit(store$close(), add = TRUE)
-    withr::local_options(epwshiftr.cache = FALSE)
+    withr::local_options(epwshiftr.cache.mode = FALSE)
     original <- store__open_dataset
     testthat::local_mocked_bindings(store__open_dataset = function(
         target,
@@ -2493,7 +2493,7 @@ test_that("uncached source tasks return one site plan at a time", {
     store <- fixture$store
     on.exit(store$close(), add = TRUE)
     on.exit(unlink(fixture$nc), add = TRUE)
-    withr::local_options(epwshiftr.cache = FALSE)
+    withr::local_options(epwshiftr.cache.mode = FALSE)
     store$plan_region(
         query_id = fixture$plan$query_id[[1L]],
         lon = -106,
@@ -2626,7 +2626,7 @@ test_that("EsgStore$plan_region() isolates plans by query while sharing scientif
     expect_equal(nrow(ddb_read_table(priv(store)$conn, "extraction_plan")), 2L)
 
     cache_dir <- withr::local_tempdir()
-    withr::local_options(list(epwshiftr.dir_cache = cache_dir))
+    withr::local_options(list(epwshiftr.dir.cache = cache_dir))
     file <- data.table::as.data.table(ddb_read_table(
         priv(store)$conn,
         "file_catalog"
@@ -2835,7 +2835,10 @@ test_that("multi-site planning validates whole batches before publication", {
 # Public extraction must preserve native calendar labels and values after
 # batching sites, and resume completed outputs when their source is absent.
 test_that("multi-site extraction matches scalar output and reuses completed data", {
-    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    withr::local_options(
+        epwshiftr.cache.mode = FALSE,
+        epwshiftr.ui.progress = FALSE
+    )
     collect <- function(results) {
         expect_true(all(results$status %in% c("done", "empty")))
     }
@@ -3143,7 +3146,10 @@ test_that("Windows Store extraction publishes and reads compact artifacts", {
             }
         )
     }
-    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    withr::local_options(
+        epwshiftr.cache.mode = FALSE,
+        epwshiftr.ui.progress = FALSE
+    )
     store <- store_test__new(
         dir = file.path(withr::local_tempdir(), strrep("r", 62L))
     )
@@ -3290,7 +3296,10 @@ store_test__shared_fallback_pool <- local({
 # completes independently and only the owner writes the extraction manifests.
 test_that("persistent extraction recovers 504 through HTTP without blocking peers", {
     skip_if_not_installed("webfakes")
-    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    withr::local_options(
+        epwshiftr.cache.mode = FALSE,
+        epwshiftr.ui.progress = FALSE
+    )
     path <- tempfile(fileext = ".nc")
     peer_path <- tempfile(fileext = ".nc")
     write_local_cmip6_netcdf_fixture(path, 2060L, calendar = "360_day")
@@ -3373,7 +3382,10 @@ test_that("persistent extraction recovers 504 through HTTP without blocking peer
 # A valid HTTP status cannot publish a corrupted source as a completed plan.
 test_that("persistent HTTP fallback retains checksum failures", {
     skip_if_not_installed("webfakes")
-    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    withr::local_options(
+        epwshiftr.cache.mode = FALSE,
+        epwshiftr.ui.progress = FALSE
+    )
     path <- tempfile(fileext = ".nc")
     write_local_cmip6_netcdf_fixture(path, 2060L)
     bytes <- readBin(path, "raw", n = file.info(path)$size)
@@ -3403,7 +3415,10 @@ test_that("persistent HTTP fallback retains checksum failures", {
 # its contents cannot satisfy the requested variable after the file opens.
 test_that("both Store recovery modes retain remote and local read failures", {
     skip_if_not_installed("webfakes")
-    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    withr::local_options(
+        epwshiftr.cache.mode = FALSE,
+        epwshiftr.ui.progress = FALSE
+    )
     root <- withr::local_tempdir()
     path <- file.path(root, "source.nc")
     write_local_cmip6_netcdf_fixture(path, 2060L, variable_id = "huss")
@@ -3442,7 +3457,10 @@ test_that("both Store recovery modes retain remote and local read failures", {
 # bytes recoverable. The next worker resumes Range bytes without reopening DAP.
 test_that("HTTP fallback resumes one retained session after a reader deadline", {
     skip_if_not_installed("webfakes")
-    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    withr::local_options(
+        epwshiftr.cache.mode = FALSE,
+        epwshiftr.ui.progress = FALSE
+    )
     path <- tempfile(fileext = ".nc")
     write_local_cmip6_netcdf_fixture(path, 2060L)
     bytes <- readBin(path, "raw", n = file.info(path)$size)
@@ -3607,7 +3625,10 @@ store_test__recovered_values <- function(store, plan) {
 # bytes. Keep this regression in both adapters, including their shared cache.
 test_that("Store recovery isolates same-record sources in both extraction modes", {
     skip_if_not_installed("webfakes")
-    withr::local_options(epwshiftr.progress = FALSE, epwshiftr.cache = TRUE)
+    withr::local_options(
+        epwshiftr.ui.progress = FALSE,
+        epwshiftr.cache.mode = TRUE
+    )
     root <- withr::local_tempdir()
     paths <- file.path(root, c("source.nc", "different.nc"))
     write_local_cmip6_netcdf_fixture(paths[[1L]], 2060L, calendar = "360_day")
@@ -3629,7 +3650,7 @@ test_that("Store recovery isolates same-record sources in both extraction modes"
     )
     withr::defer(pool$close(force = TRUE))
     for (mode in c("ordinary", "pooled")) {
-        withr::local_options(epwshiftr.dir_cache = tempfile("recovery-cache-"))
+        withr::local_options(epwshiftr.dir.cache = tempfile("recovery-cache-"))
         receipts <- vector("list", 2L)
         keys <- character(2L)
         for (index in 1:2) {
@@ -3703,7 +3724,10 @@ test_that("Store recovery isolates same-record sources in both extraction modes"
 # replacement gets an independent target and leaves the original producer proof.
 test_that("Store recovery preserves rejected native generations until replacement", {
     skip_if_not_installed("webfakes")
-    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    withr::local_options(
+        epwshiftr.cache.mode = FALSE,
+        epwshiftr.ui.progress = FALSE
+    )
     root <- withr::local_tempdir()
     path <- file.path(root, "source.nc")
     write_local_cmip6_netcdf_fixture(path, 2060L)
@@ -5716,8 +5740,8 @@ test_that("esg_store() opens and creates stores using esg_store_dir() by default
     root <- tempfile("epwshiftr-esg-store-")
     on.exit(unlink(root, recursive = TRUE), add = TRUE)
     withr::local_options(list(
-        epwshiftr.dir_store = root,
-        epwshiftr.verbose = FALSE
+        epwshiftr.dir.store = root,
+        epwshiftr.ui.verbose = FALSE
     ))
 
     s <- esg_store()

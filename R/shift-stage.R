@@ -711,8 +711,8 @@ shift_collect <- S7::new_generic(
 #'   whether to launch a detached `Rscript` worker. Single plans return a queued
 #'   `ShiftRun`; batches return a queued `ShiftBatch` whose single coordinator
 #'   shares source reads and starts child workflows. Both modes honor the same
-#'   source-worker limit from `options(epwshiftr.workers = 4L)` (or
-#'   `options(epwshiftr.workers.cmip6)`). Use
+#'   source-worker limit from `options(epwshiftr.execution.workers = 4L)` (or
+#'   `options(epwshiftr.cmip6.workers)`). Use
 #'   [shift_status()] or [shift_watch()] to follow source reading and newly
 #'   registered child runs.
 #' @param resume Whether to reuse complete existing downloads, extraction
@@ -772,8 +772,12 @@ shift_download <- S7::new_generic(
 #' @param acquisition Acquisition transport for independent CMIP6 subset
 #'   extraction: `"opendap"` (OPeNDAP multi-replica subsetting only), `"auto"`
 #'   (OPeNDAP first with per-file HTTP download fallback into the same 2x2
-#'   neighborhood store), or `"http"` (HTTP download sliced into 2x2
-#'   neighborhoods).
+#'   neighborhood store; when `epwshiftr.cmip6.replica_cooldown > 0`,
+#'   transiently cooling OPeNDAP replicas stay deferred for OPeNDAP retry until
+#'   the retry budget is exhausted, while endpoints whose error explicitly
+#'   indicates a missing resource such as HTTP `404`/`410` or `"file not found"`,
+#'   or whose retry budget is exhausted, fall back immediately), or `"http"`
+#'   (HTTP download sliced into 2x2 neighborhoods).
 #' @param fallback Extraction fallback policy.
 #' @export
 shift_extract <- S7::new_generic(

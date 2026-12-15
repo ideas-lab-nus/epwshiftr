@@ -1223,7 +1223,7 @@ test_that("EsgQuery$collect() checks local dictionary only when present", {
     expect_s3_class(res, "EsgResultDataset")
 
     local_esgdict_default(NULL)
-    withr::local_options(epwshiftr.dir_store = withr::local_tempdir())
+    withr::local_options(epwshiftr.dir.store = withr::local_tempdir())
     expect_warning(res2 <- q$collect(), NA)
     expect_s3_class(res2, "EsgResultDataset")
 })
@@ -1710,7 +1710,7 @@ environment(query_uri__http_app) <- baseenv()
 test_that("real HTTP 414 responses split and singleton URLs reach the server", {
     skip_on_cran()
     skip_if_not_installed("webfakes")
-    withr::local_options(epwshiftr.cache = FALSE)
+    withr::local_options(epwshiftr.cache.mode = FALSE)
     server <- webfakes::new_app_process(query_uri__http_app())
     withr::defer(server$stop())
     node <- sub("/$", "", server$url())

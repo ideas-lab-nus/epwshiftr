@@ -1067,7 +1067,7 @@ test_that("epw_morpher() / EpwMorpher$summarise_climate() / EpwMorpher$summarise
 test_that("repeated runtime warnings do not block EPW output or resume", {
     skip_on_cran()
     local_test_cache()
-    withr::local_options(epwshiftr.threshold_alpha = 0)
+    withr::local_options(epwshiftr.morph.threshold_alpha = 0)
     variables <- unique(c(
         epw_morph_variables(transform__recipe(monthly_transform("epwshiftr"))),
         "tasmin",
@@ -1116,7 +1116,7 @@ test_that("repeated runtime warnings do not block EPW output or resume", {
     actual <- process[[1L]]
     expect_identical(actual$morph_id, result$plan$morph_id)
     expect_equal(actual$results$result_id, result$results$result_id)
-    expect_identical(actual$runtime_options$epwshiftr.threshold_alpha, 0)
+    expect_identical(actual$runtime_options$epwshiftr.morph.threshold_alpha, 0)
     expect_equal(nrow(actual$parts$tdb), 8760L)
     expect_gt(nrow(actual$factors), 0L)
     expect_true(all(actual$parts$tdb$method_applied == "shift"))

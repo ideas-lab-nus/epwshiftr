@@ -1,3 +1,10 @@
+REPRO_VERIFY_EXTRACT_PIPELINES <- c("extract_era5", "extract_cmip6")
+
+REPRO_VERIFY_EXTRACT_STORE_HINT <- paste(
+    "Extraction lock paths are store-relative; pass `store = <store_dir>`",
+    "(or `dir = <store_dir>`) when `lock.json` is stored outside the store root."
+)
+
 #' Verify Local Artifacts Against a Reproducibility Lock
 #'
 #' Performs offline-only integrity verification of local output artifacts
@@ -32,8 +39,10 @@
 #'   lock list (such as a `shift_lock` object). Validated strictly against the
 #'   bundled Draft 2020-12 `lock.schema.json` before inspecting any files.
 #' @param dir Optional base directory (`character(1)`) used to resolve relative
-#'   `outputs[*].path_hint` entries. Defaults to `dirname(lock)` when `lock` is
-#'   a file path, or `getwd()` when `lock` is an in-memory list.
+#'   `outputs[*].path_hint` entries. Takes precedence over `store` when both are
+#'   supplied. Defaults to `store` when provided for store-backed extraction
+#'   locks (`extract_era5`, `extract_cmip6`), otherwise `dirname(lock)` when
+#'   `lock` is a file path, or `getwd()` when `lock` is an in-memory list.
 #' @param files Optional named character vector mapping `product_id` to local
 #'   file paths, allowing verification of relocated artifacts regardless of
 #'   `path_hint`.
@@ -46,6 +55,14 @@
 #'   When `FALSE`, readback is skipped and `readback_ok` is `NA`.
 #' @param strict Logical flag (default `FALSE`). When `TRUE`, aborts with a
 #'   structured summary if any output has `status != "ok"`.
+#' @param store Optional `epwshiftr` store root directory (`character(1)`) used
+#'   as the fallback base directory when `dir` is `NULL` for store-backed
+#'   extraction locks (`extract_era5` and `extract_cmip6`), whose
+#'   `outputs[*].path_hint` entries are store-relative (`extracts/...`,
+#'   `subset_blocks/...`) even when `lock.json` is saved outside the store root.
+#'   Delivered EPW locks (`future_epw`, `reanalysis_epw`, `aggregate_epw`) keep
+#'   their `dirname(lock)` default unless `dir` is set. Never opens or
+#'   initializes an `EsgStore`.
 #'
 #' @return A [data.table::data.table()] with class
 #'   `c("shift_verify_result", "data.table", "data.frame")` containing one row
@@ -66,16 +83,19 @@ shift_verify <- function(
     dir = NULL,
     files = NULL,
     readback = TRUE,
-    strict = FALSE
+    strict = FALSE,
+    store = NULL
 ) {
     checkmate::assert_string(dir, min.chars = 1L, null.ok = TRUE)
+    checkmate::assert_string(store, min.chars = 1L, null.ok = TRUE)
     checkmate::assert_flag(readback)
     checkmate::assert_flag(strict)
     files <- repro_verify__validate_files(files)
 
-    loaded <- repro_verify__load_lock(lock, dir = dir)
+    loaded <- repro_verify__load_lock(lock, dir = dir, store = store)
     lock_obj <- loaded$lock
     base_dir <- loaded$base_dir
+    base_dir_defaulted <- isTRUE(loaded$base_dir_defaulted)
     lock_sha256 <- loaded$lock_sha256
 
     outputs <- lock_obj[["outputs"]]
@@ -104,7 +124,8 @@ shift_verify <- function(
                 base_dir = base_dir,
                 files = files,
                 readback = readback,
-                get_ddb_conn = get_ddb_conn
+                get_ddb_conn = get_ddb_conn,
+                base_dir_defaulted = base_dir_defaulted
             )
         }
         data.table::rbindlist(rows, use.names = TRUE)
@@ -313,7 +334,8 @@ repro_verify__validate_files <- function(files) {
 # Load, compute lock_sha256, and strictly validate a lock file or parsed list
 # against lock.schema.json.
 # repro_verify__load_lock {{{
-repro_verify__load_lock <- function(lock, dir = NULL) {
+repro_verify__load_lock <- function(lock, dir = NULL, store = NULL) {
+    lock_dir <- NULL
     if (is.character(lock)) {
         checkmate::assert_string(lock, min.chars = 1L)
         if (!file.exists(lock) || dir.exists(lock)) {
@@ -334,11 +356,10 @@ repro_verify__load_lock <- function(lock, dir = NULL) {
                 )
             }
         )
-        base_dir <- if (is.null(dir)) dirname(lock_path) else dir
+        lock_dir <- dirname(lock_path)
     } else if (is.list(lock) && !is.data.frame(lock)) {
         lock_obj <- unclass(lock)
         lock_sha256 <- repro__canonical_sha256(lock_obj)
-        base_dir <- if (is.null(dir)) getwd() else dir
     } else {
         cli::cli_abort(
             "{.arg lock} must be a path to a lock JSON file or a parsed lock list."
@@ -347,9 +368,29 @@ repro_verify__load_lock <- function(lock, dir = NULL) {
 
     schema__validate_lock(lock_obj, mode = "assert", name = "lock")
 
+    pipeline <- state__chr1(lock_obj$pipeline, default = "")
+    explicit_dir <- if (!is.null(dir)) {
+        dir
+    } else if (
+        !is.null(store) && pipeline %in% REPRO_VERIFY_EXTRACT_PIPELINES
+    ) {
+        store
+    } else {
+        NULL
+    }
+    base_dir_defaulted <- is.null(explicit_dir)
+    base_dir <- if (!base_dir_defaulted) {
+        explicit_dir
+    } else if (!is.null(lock_dir)) {
+        lock_dir
+    } else {
+        getwd()
+    }
+
     list(
         lock = lock_obj,
         base_dir = base_dir,
+        base_dir_defaulted = base_dir_defaulted,
         lock_sha256 = lock_sha256
     )
 }
@@ -450,7 +491,8 @@ repro_verify__check_one <- function(
     base_dir,
     files,
     readback,
-    get_ddb_conn
+    get_ddb_conn,
+    base_dir_defaulted = FALSE
 ) {
     pid <- state__chr1(item$product_id)
     pipe <- state__chr1(item$pipeline)
@@ -515,8 +557,21 @@ repro_verify__check_one <- function(
     is_dir <- dir.exists(resolved)
     file_ok <- file.exists(resolved) && !is_dir
     if (!file_ok) {
+        from_files_override <- !is.null(files) &&
+            length(files) > 0L &&
+            pid %in% names(files)
+        missing_default_extract <- !is_dir &&
+            isTRUE(base_dir_defaulted) &&
+            !isTRUE(from_files_override) &&
+            pipe %in% REPRO_VERIFY_EXTRACT_PIPELINES
         msg <- if (is_dir) {
             sprintf("Resolved path is a directory, not a file: %s", resolved)
+        } else if (isTRUE(missing_default_extract)) {
+            sprintf(
+                "File not found: %s (%s)",
+                resolved,
+                REPRO_VERIFY_EXTRACT_STORE_HINT
+            )
         } else {
             sprintf("File not found: %s", resolved)
         }

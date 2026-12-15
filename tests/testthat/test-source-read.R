@@ -1,6 +1,6 @@
 # Keep source-pool tests independent of machine defaults and global daemons.
 test_that("source workers overlap tasks and collect in the owning process", {
-    withr::local_options(epwshiftr.workers = 2L)
+    withr::local_options(epwshiftr.execution.workers = 2L)
     owner <- Sys.getpid()
     result <- vector("list", 3L)
     source__apply(
@@ -25,7 +25,7 @@ test_that("source workers overlap tasks and collect in the owning process", {
         max(result[[1L]]$start, result[[2L]]$start),
         min(result[[1L]]$stop, result[[2L]]$stop)
     )
-    withr::local_options(epwshiftr.workers = 0L)
+    withr::local_options(epwshiftr.execution.workers = 0L)
     expect_error(
         source__apply(list(1), identity, function(...) NULL),
         "positive|>=|greater"
@@ -33,7 +33,7 @@ test_that("source workers overlap tasks and collect in the owning process", {
 })
 
 test_that("fatal source failures drain active work without dispatching more", {
-    withr::local_options(epwshiftr.workers = 2L)
+    withr::local_options(epwshiftr.execution.workers = 2L)
     paths <- file.path(
         tempdir(),
         paste0("source-pool-", Sys.getpid(), "-", 1:3)
@@ -68,7 +68,10 @@ test_that("fatal source failures drain active work without dispatching more", {
 
 test_that("native worker payloads preserve actual CF bounds and site results", {
     skip_on_cran()
-    withr::local_options(epwshiftr.workers = 2L, epwshiftr.cache = FALSE)
+    withr::local_options(
+        epwshiftr.execution.workers = 2L,
+        epwshiftr.cache.mode = FALSE
+    )
     paths <- c(tempfile(fileext = ".nc"), tempfile(fileext = ".nc"))
     on.exit(unlink(paths), add = TRUE)
     jobs <- lapply(seq_along(paths), function(index) {
@@ -155,7 +158,10 @@ test_that("native worker payloads preserve actual CF bounds and site results", {
     # Cache references cross the process boundary; a later offline read must
     # succeed even after the native sources have been removed.
     cache <- tempfile("source-cache-")
-    withr::local_options(epwshiftr.cache = TRUE, epwshiftr.dir_cache = cache)
+    withr::local_options(
+        epwshiftr.cache.mode = TRUE,
+        epwshiftr.dir.cache = cache
+    )
     on.exit(unlink(cache, recursive = TRUE), add = TRUE)
     # HTTP recovery can read valid native data yet fail to publish the cache.
     # Reuse these files to retain both causes and release the recovered handle.
@@ -199,7 +205,7 @@ test_that("native worker payloads preserve actual CF bounds and site results", {
         }
     })
     unlink(paths)
-    withr::local_options(epwshiftr.cache = "offline")
+    withr::local_options(epwshiftr.cache.mode = "offline")
     source__apply(jobs, store__read_task, function(job, value) {
         expect_true(all(vapply(
             value$results,
@@ -212,7 +218,7 @@ test_that("native worker payloads preserve actual CF bounds and site results", {
 
 # A one-file interactive workflow must retain cancellation and heartbeat polling.
 test_that("a single visible source read leaves the reporter responsive", {
-    withr::local_options(epwshiftr.workers = 1L)
+    withr::local_options(epwshiftr.execution.workers = 1L)
     owner <- Sys.getpid()
     heartbeats <- 0L
     pid <- NULL
@@ -236,7 +242,7 @@ test_that("a single visible source read leaves the reporter responsive", {
 # A persistence error belongs to the owning process, but must not destroy the
 # other reader's already started work or dispatch an additional source.
 test_that("collector failures drain readers and stop dispatching", {
-    withr::local_options(epwshiftr.workers = 2L)
+    withr::local_options(epwshiftr.execution.workers = 2L)
     root <- withr::local_tempdir()
     jobs <- lapply(1:3, function(index) list(index = index, root = root))
     expect_error(
@@ -270,7 +276,7 @@ test_that("collector failures drain readers and stop dispatching", {
 
 test_that("file isolation callbacks allow independent sources to finish", {
     for (workers in c(1L, 2L)) {
-        withr::local_options(epwshiftr.workers = workers)
+        withr::local_options(epwshiftr.execution.workers = workers)
         done <- integer()
         failed <- integer()
         source__apply(
@@ -291,7 +297,7 @@ test_that("file isolation callbacks allow independent sources to finish", {
 
 test_that("store__read_source reuses one source-scoped async pool and closes cleanly on close or error", {
     skip_on_cran()
-    withr::local_options(epwshiftr.cache = FALSE)
+    withr::local_options(epwshiftr.cache.mode = FALSE)
     path <- withr::local_tempfile(fileext = ".nc")
     write_local_cmip6_netcdf_fixture(path, 2060L, calendar = "360_day")
 

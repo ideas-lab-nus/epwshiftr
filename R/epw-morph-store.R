@@ -1931,7 +1931,9 @@ morph_store__process_write <- function(store, result, plan, case, diagnostics) {
         case = as.data.frame(case),
         package_version = as.character(utils::packageVersion("epwshiftr")),
         runtime_options = list(
-            epwshiftr.threshold_alpha = getOption("epwshiftr.threshold_alpha")
+            epwshiftr.morph.threshold_alpha = getOption(
+                "epwshiftr.morph.threshold_alpha"
+            )
         ),
         factors = if (sequence) result@factors else result$factors,
         parts = if (sequence) result@parts else result$parts,

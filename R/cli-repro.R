@@ -313,7 +313,8 @@ cli_repro__shift_verify <- function(store, args) {
         dir = parsed$options[["--dir"]],
         files = files_map,
         readback = !isTRUE(parsed$flags[["--no-readback"]]),
-        strict = isTRUE(parsed$flags[["--strict"]])
+        strict = isTRUE(parsed$flags[["--strict"]]),
+        store = store
     )
 }
 # }}}

@@ -35,7 +35,7 @@ if (dir.exists(workflow_root)) {
 dir.create(workflow_root, recursive = TRUE, showWarnings = FALSE)
 
 options(
-    epwshiftr.dir_cache = file.path(workflow_root, "cache")
+    epwshiftr.dir.cache = file.path(workflow_root, "cache")
 )
 
 show_rows <- function(x, n = 8L) {

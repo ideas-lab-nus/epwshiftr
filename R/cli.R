@@ -1142,6 +1142,7 @@ epwshiftr_cli_help_registry <- function() {
             "Usage: epwshiftr shift verify --lock PATH [--dir DIR] [--file PID=PATH]... [--no-readback] [--strict]",
             "",
             "Verify local output artifacts offline against lock.json (existence, byte size, SHA-256, readback, and recorded QA).",
+            "For extract_era5/extract_cmip6 locks saved outside the store root, pass --store DIR or --dir DIR.",
             "Does not open or create an EsgStore and performs no network requests.",
             "Exit status is 0 when all outputs are valid, 1 when any output fails verification, and 2 on CLI usage errors."
         ),

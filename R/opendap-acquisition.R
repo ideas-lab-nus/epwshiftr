@@ -1,6 +1,8 @@
 #' @include data-node-ranking.R
 NULL
 
+OPENDAP_COOLING_ERROR_PREFIX <- "Compatible OPeNDAP replicas are cooling until "
+
 # Compare calendar fields lexically, rather than treating catalogue dates as
 # Gregorian instants. Padding a published coarse upper bound with nines covers
 # the whole final month/day/hour/minute/second in every supported CF calendar.
@@ -131,8 +133,55 @@ opendap__empty_access_plan <- function(selection, directory_complete) {
     attr(out, "selection") <- selection
     attr(out, "directory_complete") <- directory_complete
     attr(out, "source_metadata") <- opendap__empty_source_metadata()
+    attr(out, "content_evidence") <- data.table::data.table(
+        source_key = character(),
+        version = character(),
+        checksum_type = character(),
+        checksum = character(),
+        size = character()
+    )
     attr(out, "http_replicas") <- stats::setNames(list(), character())
     out[]
+}
+
+# Combine candidate rows with pre-deduplication content evidence attached by
+# opendap__access_plan() so colliding NA-URL replicas never hide size/checksum
+# evidence or conflicts from opendap__record_content().
+opendap__content_rows <- function(plan, rows = plan, source_key = NULL) {
+    cols <- c("source_key", "version", "checksum_type", "checksum", "size")
+    parts <- list()
+    if (is.data.frame(rows) && nrow(rows) && all(cols %in% names(rows))) {
+        parts[[length(parts) + 1L]] <- data.table::as.data.table(
+            collapse::ss(rows, j = cols, check = FALSE)
+        )
+    }
+    evidence <- attr(plan, "content_evidence", exact = TRUE)
+    if (
+        is.data.frame(evidence) &&
+            nrow(evidence) &&
+            all(cols %in% names(evidence))
+    ) {
+        if (!is.null(source_key)) {
+            ev_idx <- collapse::whichv(evidence$source_key, source_key)
+            evidence <- if (length(ev_idx)) {
+                collapse::ss(evidence, ev_idx, check = FALSE)
+            } else {
+                evidence[0L]
+            }
+        }
+        if (nrow(evidence)) {
+            parts[[length(parts) + 1L]] <- data.table::as.data.table(
+                collapse::ss(evidence, j = cols, check = FALSE)
+            )
+        }
+    }
+    if (!length(parts)) {
+        return(rows)
+    }
+    data.table::as.data.table(collapse::funique(
+        data.table::rbindlist(parts, use.names = TRUE),
+        sort = FALSE
+    ))
 }
 
 # Keep endpoint inventory separate from immutable climate content identity.
@@ -158,12 +207,16 @@ opendap__access_plan <- function(files, expand = TRUE) {
         matches <- service$url[service$service == "OPENDAP"]
         if (!length(matches)) NA_character_ else sub("[.]html$", "", matches)
     })
+    http_url_lists <- lapply(seq_len(nrow(docs)), function(i) {
+        service <- services[[i]]
+        matches <- as.character(service$url[service$service == "HTTPServer"])
+        matches <- matches[!is.na(matches) & nzchar(matches)]
+        unique(matches)
+    })
     http_urls <- vapply(
-        seq_len(nrow(docs)),
-        function(i) {
-            service <- services[[i]]
-            matches <- service$url[service$service == "HTTPServer"]
-            if (!length(matches)) NA_character_ else as.character(matches[[1L]])
+        http_url_lists,
+        function(matches) {
+            if (!length(matches)) NA_character_ else matches[[1L]]
         },
         character(1L)
     )
@@ -348,6 +401,25 @@ opendap__access_plan <- function(files, expand = TRUE) {
             candidate_id = u_cids[g_cand$group.id]
         )
     )
+    # Capture un-deduplicated content evidence before candidate_id deduplication
+    # so multiple HTTP-only replicas colliding on url = NA never drop size or
+    # checksum metadata from downstream opendap__record_content() validation.
+    content_evidence <- data.table::as.data.table(data.table::copy(
+        collapse::funique(
+            collapse::ss(
+                out,
+                j = c(
+                    "source_key",
+                    "version",
+                    "checksum_type",
+                    "checksum",
+                    "size"
+                ),
+                check = FALSE
+            ),
+            sort = FALSE
+        )
+    ))
     out <- unique(out, by = "candidate_id")
     data.table::setcolorder(
         out,
@@ -358,15 +430,18 @@ opendap__access_plan <- function(files, expand = TRUE) {
             "record_index"
         )
     )
-    # Preserve all unique HTTPServer replica URLs per source_key so HTTP
-    # fallback can fail over across mirrors when replica 1 fails.
-    http_by_key <- split(http_urls, keys)
-    http_by_key <- lapply(http_by_key, function(u) {
-        unique(u[!is.na(u) & nzchar(u)])
+    # Preserve all unique HTTPServer replica URLs per source_key (including
+    # multiple HTTPServer services on one File record) so HTTP fallback can
+    # fail over across every advertised mirror.
+    http_by_key <- split(http_url_lists, keys)
+    http_by_key <- lapply(http_by_key, function(entries) {
+        u <- unlist(entries, use.names = FALSE)
+        if (!length(u)) character() else unique(u[!is.na(u) & nzchar(u)])
     })
     attr(out, "selection") <- files$selection()
     attr(out, "directory_complete") <- directory$directory_complete
     attr(out, "source_metadata") <- source_meta
+    attr(out, "content_evidence") <- content_evidence
     attr(out, "http_replicas") <- http_by_key
     out[]
 }
@@ -791,6 +866,16 @@ opendap__commit <- function(store, job, path, progress, received = NULL) {
 # One source reader keeps its connection while writing bounded transfer files.
 # These are transport artifacts; only the parent commits durable public results.
 opendap__read_source <- function(job) {
+    # The "missing required" wording classifies this guard as "source_metadata"
+    # in opendap__failure_kind() instead of aborting the pool as "internal".
+    if (
+        !is.character(job$url) ||
+            length(job$url) != 1L ||
+            is.na(job$url) ||
+            !nzchar(job$url)
+    ) {
+        stop("OPeNDAP candidate is missing required URL.", call. = FALSE)
+    }
     began <- proc.time()[["elapsed"]]
     # netCDF-C otherwise prefetches small variables during nc_open(), before
     # any requested hyperslab. Only append DAP2 client flags to HTTP(S) URLs so
@@ -1018,9 +1103,102 @@ opendap__failure_kind <- function(error) {
     "internal"
 }
 
+# Remove a per-attempt transport staging directory once its ticket finishes or
+# its owning pool shuts down, preventing empty tmp/attempt-* accumulation.
+# Disable wildcard expansion so store paths containing `[...]` or `*` never
+# resolve to sibling directories.
+opendap__cleanup_inbox <- function(path) {
+    if (
+        is.character(path) &&
+            length(path) == 1L &&
+            !is.na(path) &&
+            nzchar(path) &&
+            dir.exists(path)
+    ) {
+        status <- unlink(
+            path,
+            recursive = TRUE,
+            force = TRUE,
+            expand = FALSE
+        )
+        if (!identical(as.integer(status), 0L) && dir.exists(path)) {
+            cli::cli_warn(
+                "Could not remove temporary attempt directory {.path {path}}."
+            )
+        }
+    }
+    invisible(NULL)
+}
+
+# Check whether `node` is a single non-empty ESGF data-node identifier.
+opendap__valid_node <- function(node) {
+    is.character(node) && length(node) == 1L && !is.na(node) && nzchar(node)
+}
+
+# Count currently pending read jobs per ESGF data node across `indices` so the
+# scheduler evaluates per-node concurrency ceilings in O(workers) per poll tick
+# instead of scanning all queued states for every candidate. When `known_nodes`
+# is supplied, preallocate every known node at 0L so same-tick increments update
+# in place without growing the vector.
+opendap__occupied_node_counts <- function(
+    states,
+    indices = seq_along(states),
+    known_nodes = NULL
+) {
+    valid_known <- if (length(known_nodes)) {
+        vals <- as.character(known_nodes)
+        keep <- collapse::whichv(!is.na(vals) & nzchar(vals), TRUE)
+        if (length(keep)) {
+            collapse::funique(vals[keep], sort = FALSE)
+        } else {
+            character()
+        }
+    } else {
+        character()
+    }
+    counts <- stats::setNames(integer(length(valid_known)), valid_known)
+    if (!length(indices)) {
+        return(counts)
+    }
+    nodes <- character(length(indices))
+    n_nodes <- 0L
+    for (idx in indices) {
+        s <- states[[idx]]
+        if (
+            !is.null(s$ticket) &&
+                identical(s$ticket$status, "pending") &&
+                !is.null(s$job) &&
+                identical(s$job$kind, "read") &&
+                opendap__valid_node(s$job$data_node)
+        ) {
+            n_nodes <- n_nodes + 1L
+            nodes[[n_nodes]] <- s$job$data_node
+        }
+    }
+    if (!n_nodes) {
+        return(counts)
+    }
+    g <- collapse::GRP(nodes[seq_len(n_nodes)], sort = FALSE)
+    g_names <- as.character(g$groups[[1L]])
+    g_sizes <- as.integer(g$group.sizes)
+    if (!length(counts)) {
+        return(stats::setNames(g_sizes, g_names))
+    }
+    extra <- setdiff(g_names, names(counts))
+    if (length(extra)) {
+        counts <- c(counts, stats::setNames(integer(length(extra)), extra))
+    }
+    counts[g_names] <- g_sizes
+    counts
+}
+
 # Publish caller-owned completed blocks and their real data-read observations.
 opendap__drain <- function(store, state, client) {
-    if (is.null(state$job)) {
+    if (
+        is.null(state$job) ||
+            is.null(state$job$inbox) ||
+            !dir.exists(state$job$inbox)
+    ) {
         return(invisible(FALSE))
     }
     changed <- FALSE
@@ -1069,7 +1247,7 @@ opendap__drain <- function(store, state, client) {
         chunk <- readRDS(path)
         received <- list(chunk = chunk, sha256 = receipt$sha256)
         if (opendap__commit(store, state$job, path, state$progress, received)) {
-            changed <- state$coverage_changed <- TRUE
+            changed <- state$coverage_changed <- state$acquired_blocks <- TRUE
             opendap__attempt(
                 store,
                 state$job,
@@ -1247,6 +1425,31 @@ opendap__resolve_directory <- function(files, dest, discover) {
     list(files = files, needed = needed, path = path)
 }
 
+# Filter candidate rows to usable OPeNDAP HTTP(S) URLs or existing local paths,
+# excluding placeholder NA/empty/unresolvable rows kept for demand inventory.
+opendap__valid_candidates <- function(candidates) {
+    if (is.null(candidates) || !nrow(candidates)) {
+        return(candidates)
+    }
+    if (!"url" %in% names(candidates)) {
+        return(candidates[0L])
+    }
+    cand_urls <- candidates$url
+    non_na <- !is.na(cand_urls) & nzchar(cand_urls)
+    is_valid_url <- rep(FALSE, length(cand_urls))
+    if (any(non_na)) {
+        u <- cand_urls[non_na]
+        is_valid_url[non_na] <- grepl("^https?://", u, ignore.case = TRUE) |
+            file.exists(u)
+    }
+    valid_url_idx <- collapse::whichv(is_valid_url, TRUE)
+    if (length(valid_url_idx)) {
+        collapse::ss(candidates, valid_url_idx, check = FALSE)
+    } else {
+        candidates[0L]
+    }
+}
+
 opendap__init_states <- function(ctx, keys, links, prior_candidates) {
     # This startup snapshot precedes source work and is immutable during state
     # initialization. Read the selected sources once, then use GRP+gsplit slices;
@@ -1268,20 +1471,8 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
         keys
     )
 
-    cand_urls <- ctx$candidates$url
-    non_na <- !is.na(cand_urls) & nzchar(cand_urls)
-    is_valid_url <- rep(FALSE, length(cand_urls))
-    if (any(non_na)) {
-        u <- cand_urls[non_na]
-        is_valid_url[non_na] <- grepl("^https?://", u, ignore.case = TRUE) |
-            file.exists(u)
-    }
-    valid_url_idx <- collapse::whichv(is_valid_url, TRUE)
-    valid_cands <- if (length(valid_url_idx)) {
-        collapse::ss(ctx$candidates, valid_url_idx, check = FALSE)
-    } else {
-        ctx$candidates[0L]
-    }
+    valid_cands <- opendap__valid_candidates(ctx$candidates)
+    valid_prior <- opendap__valid_candidates(prior_candidates)
 
     group_by_sk <- function(tbl) {
         if (is.null(tbl) || !nrow(tbl)) {
@@ -1310,7 +1501,7 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
 
     g_links <- group_by_sk(links)
     g_cands <- group_by_sk(valid_cands)
-    g_prior <- group_by_sk(prior_candidates)
+    g_prior <- group_by_sk(valid_prior)
     g_blocks <- group_by_sk(saved_blocks)
     g_demands <- group_by_sk(saved_demands)
     g_member <- group_by_sk(saved_membership)
@@ -1363,7 +1554,7 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
         state$candidates <- slice_grp(valid_cands, g_cands, p_cands[[i]])
         # Reuse previously discovered endpoint inventory only under the exact
         # pinned source identity; directory rows never create a new demand.
-        known <- slice_grp(prior_candidates, g_prior, p_prior[[i]])
+        known <- slice_grp(valid_prior, g_prior, p_prior[[i]])
         if (nrow(known) && nrow(state$candidates)) {
             inherited <- dataset__set_cols(
                 data.table::as.data.table(data.table::copy(
@@ -1384,13 +1575,15 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
         } else {
             NULL
         }
+        state$http_replicas <- character()
         state$ticket <- state$job <- state$result <- state$error <- NULL
         state$tried <- new.env(hash = TRUE, parent = emptyenv())
         state$ranked <- NULL
         state$history_revision <- -1L
         state$round <- 0L
         state$discovered <- !ctx$discover
-        state$finished <- state$complete <- FALSE
+        state$finished <- state$complete <- state$acquired_blocks <- FALSE
+        state$http_fallback_blocked <- FALSE
         complete <- slice_grp(saved_blocks, g_blocks, p_blocks[[i]])
         if (nrow(complete)) {
             state$complete <- opendap__source_complete(
@@ -1428,26 +1621,73 @@ opendap__init_states <- function(ctx, keys, links, prior_candidates) {
 }
 
 opendap__collect_ticket <- function(ctx, state) {
+    inbox <- if (!is.null(state$job)) state$job$inbox else NULL
+    on.exit({
+        state$ticket <- state$job <- NULL
+        opendap__cleanup_inbox(inbox)
+    })
     if (inherits(state$ticket$error, "error")) {
         stop(state$ticket$error)
     }
-    on.exit({
-        state$ticket <- state$job <- NULL
-    })
     if (identical(state$job$kind, "discover")) {
         state$discovered <- TRUE
-        if (is.null(state$error) && nrow(state$result)) {
-            additions <- state$result[state$result$source_key == state$key]
-            opendap__record_content(ctx$conn, additions)
-            opendap__register_candidates(ctx$conn, additions)
-            state$candidates <- unique(
-                data.table::rbindlist(
-                    list(state$candidates, additions),
-                    fill = TRUE
-                ),
-                by = "candidate_id"
-            )
-            state$ranked <- NULL
+        if (is.null(state$error) && !is.null(state$result)) {
+            if (!is.data.frame(state$result)) {
+                stop(
+                    "Replica discovery returned an unexpected result.",
+                    call. = FALSE
+                )
+            }
+            if (nrow(state$result)) {
+                add_idx <- collapse::whichv(state$result$source_key, state$key)
+                if (length(add_idx)) {
+                    additions <- data.table::as.data.table(collapse::ss(
+                        state$result,
+                        add_idx,
+                        check = FALSE
+                    ))
+                    # Validate content identity (including all pre-dedup docs
+                    # that may have collided on url = NA) before persisting
+                    # candidates or admitting discovered mirrors into state.
+                    opendap__record_content(
+                        ctx$conn,
+                        opendap__content_rows(
+                            state$result,
+                            rows = additions,
+                            source_key = state$key
+                        )
+                    )
+                    opendap__register_candidates(ctx$conn, additions)
+                    discovered_http <- attr(
+                        state$result,
+                        "http_replicas",
+                        exact = TRUE
+                    )
+                    if (!is.null(discovered_http)) {
+                        new_http <- as.character(discovered_http[[state$key]])
+                        new_http <- new_http[
+                            !is.na(new_http) & nzchar(new_http)
+                        ]
+                        if (length(new_http)) {
+                            state$http_replicas <- unique(c(
+                                state$http_replicas,
+                                new_http
+                            ))
+                        }
+                    }
+                    valid_additions <- opendap__valid_candidates(additions)
+                    if (nrow(valid_additions)) {
+                        state$candidates <- unique(
+                            data.table::rbindlist(
+                                list(state$candidates, valid_additions),
+                                fill = TRUE
+                            ),
+                            by = "candidate_id"
+                        )
+                        state$ranked <- NULL
+                    }
+                }
+            }
         }
         return(FALSE)
     }
@@ -1509,6 +1749,9 @@ opendap__collect_ticket <- function(ctx, state) {
                 "failed",
                 "No native values in the requested windows."
             )
+            # OPeNDAP already opened the compatible axis and proved no requested
+            # time points fall in range; HTTP download would read the same empty window.
+            state$http_fallback_blocked <- TRUE
             state$finished <- TRUE
             return(TRUE)
         }
@@ -1537,15 +1780,46 @@ opendap__collect_ticket <- function(ctx, state) {
     TRUE
 }
 
-opendap__select_candidate <- function(ctx, state, states) {
-    available <- state$candidates[
-        !opendap__env_has(state$candidates$candidate_id, state$tried)
-    ]
-    if (!nrow(available)) {
-        if (!state$discovered) {
-            return(list(kind = "discover", row = state$candidates[0L]))
+opendap__select_candidate <- function(
+    ctx,
+    state,
+    states,
+    occupied_counts = NULL
+) {
+    # Guard against any NA/empty URL reaching read scheduling without doing
+    # filesystem syscalls on every 20ms scheduler tick.
+    cand <- if (nrow(state$candidates)) {
+        urls <- state$candidates$url
+        keep <- !is.na(urls) & nzchar(urls)
+        if (all(keep)) {
+            state$candidates
+        } else {
+            idx <- collapse::whichv(keep, TRUE)
+            if (length(idx)) {
+                collapse::ss(state$candidates, idx, check = FALSE)
+            } else {
+                state$candidates[0L]
+            }
         }
-        if (state$round < ctx$retries && nrow(state$candidates)) {
+    } else {
+        state$candidates
+    }
+    n_cand <- nrow(cand)
+    untried_idx <- if (!n_cand) {
+        integer()
+    } else if (!length(state$tried)) {
+        seq_len(n_cand)
+    } else {
+        collapse::whichv(
+            opendap__env_has(cand$candidate_id, state$tried),
+            FALSE
+        )
+    }
+    if (!length(untried_idx)) {
+        if (!state$discovered) {
+            return(list(kind = "discover", row = cand[0L]))
+        }
+        if (state$round < ctx$retries && n_cand) {
             state$round <- state$round + 1L
             state$tried <- new.env(hash = TRUE, parent = emptyenv())
             return(NULL)
@@ -1559,23 +1833,9 @@ opendap__select_candidate <- function(ctx, state, states) {
         state$finished <- TRUE
         return(NULL)
     }
-    occupied <- vapply(
-        Filter(
-            function(s) {
-                !is.null(s$ticket) &&
-                    s$ticket$status == "pending" &&
-                    identical(s$job$kind, "read")
-            },
-            states
-        ),
-        function(s) s$job$data_node,
-        character(1L)
-    )
-    slots <- vapply(
-        available$data_node,
-        function(node) sum(occupied == node),
-        integer(1L)
-    )
+    if (is.null(occupied_counts)) {
+        occupied_counts <- opendap__occupied_node_counts(states)
+    }
     attempts <- ctx$attempt_history()
     # Recovery limits change only when evidence changes. Node-slot
     # waits must not rescan every failed task for every queued File.
@@ -1595,17 +1855,26 @@ opendap__select_candidate <- function(ctx, state, states) {
         )
         ctx$recovery_revision <- ctx$history_revision
     }
-    limits <- unname(ctx$recovery_nodes[available$data_node])
-    limits[is.na(limits)] <- as.integer(ctx$node_workers)
-    available <- available[slots < limits]
-    if (!nrow(available)) {
+    cand_nodes <- cand$data_node[untried_idx]
+    slots <- if (length(occupied_counts)) {
+        vals <- as.integer(unname(occupied_counts[cand_nodes]))
+        collapse::setv(vals, NA_integer_, 0L)
+        vals
+    } else {
+        integer(length(cand_nodes))
+    }
+    limits <- as.integer(unname(ctx$recovery_nodes[cand_nodes]))
+    collapse::setv(limits, NA_integer_, as.integer(ctx$node_workers))
+    slot_ok <- collapse::whichv(slots < limits, TRUE)
+    if (!length(slot_ok)) {
         return(NULL)
     }
+    eligible_ids <- cand$candidate_id[untried_idx[slot_ok]]
     if (
         is.null(state$ranked) || state$history_revision != ctx$history_revision
     ) {
         state$ranked <- data_node_ranking__rank_opendap_candidates(
-            state$candidates,
+            cand,
             attempts,
             ctx$client
         )
@@ -1617,19 +1886,104 @@ opendap__select_candidate <- function(ctx, state, states) {
         )
         state$history_revision <- ctx$history_revision
     }
-    untried <- !opendap__env_has(state$ranked$candidate_id, state$tried)
-    ready <- state$cooling_until <= as.double(Sys.time())
+    untried <- if (!length(state$tried)) {
+        rep.int(TRUE, nrow(state$ranked))
+    } else {
+        !opendap__env_has(state$ranked$candidate_id, state$tried)
+    }
+    now <- as.double(Sys.time())
+    ready <- state$cooling_until <= now
     if (!any(untried & ready)) {
         if (!state$discovered) {
             # Cooling known URLs is not evidence that no other
             # compatible Replica exists in the published catalogue.
-            return(list(kind = "discover", row = state$candidates[0L]))
+            return(list(kind = "discover", row = cand[0L]))
+        }
+        need_recent <- identical(ctx$acquisition, "auto") ||
+            (any(!untried & ready) && state$round < ctx$retries)
+        if (
+            need_recent &&
+                (is.null(ctx$recent_attempts) ||
+                    !identical(
+                        ctx$recent_attempts_revision,
+                        ctx$history_revision
+                    ) ||
+                    (now - ctx$recent_attempts_at) > 60)
+        ) {
+            cached_recent <- data.table::as.data.table(
+                data_node_ranking__recent_attempts(
+                    attempts,
+                    ctx$client,
+                    now
+                )
+            )
+            if (nrow(cached_recent)) {
+                data.table::setindexv(cached_recent, c("source_key", "url"))
+            }
+            ctx$recent_attempts <- cached_recent
+            ctx$recent_attempts_revision <- ctx$history_revision
+            ctx$recent_attempts_at <- now
+        }
+        # If an already-tried replica recovered out of cooldown (e.g., while
+        # slow replica discovery ran) and still has retry budget, advance the
+        # round to retry it instead of dropping into cooling or HTTP fallback.
+        tried_ready_idx <- collapse::whichv(!untried & ready, TRUE)
+        if (length(tried_ready_idx) && state$round < ctx$retries) {
+            live_tried <- data_node_ranking__candidate_cooling_live(
+                candidates = collapse::ss(
+                    state$ranked,
+                    tried_ready_idx,
+                    check = FALSE
+                ),
+                attempts = attempts,
+                client = ctx$client,
+                retries = ctx$retries,
+                now = now,
+                recent = ctx$recent_attempts
+            )
+            if (any(live_tried)) {
+                state$round <- state$round + 1L
+                state$tried <- new.env(hash = TRUE, parent = emptyenv())
+                return(NULL)
+            }
+        }
+        # Preserve transiently cooling OPeNDAP sources for a later OPeNDAP retry
+        # under acquisition = "auto" instead of falling back to full-file HTTP;
+        # evaluate all currently cooling replicas (including endpoints already tried
+        # this round) so a cooling sibling stays eligible alongside absent replicas.
+        cooling_idx <- collapse::whichv(ready, FALSE)
+        if (!length(cooling_idx)) {
+            cooling_idx <- collapse::whichv(untried, TRUE)
+        }
+        if (identical(ctx$acquisition, "auto")) {
+            cooling_cands <- collapse::ss(
+                state$ranked,
+                cooling_idx,
+                check = FALSE
+            )
+            live_cooling <- data_node_ranking__candidate_cooling_live(
+                candidates = cooling_cands,
+                attempts = attempts,
+                client = ctx$client,
+                retries = ctx$retries,
+                now = now,
+                recent = ctx$recent_attempts
+            )
+            state$http_fallback_blocked <- any(live_cooling)
+            deadline_val <- if (any(live_cooling)) {
+                min(state$cooling_until[cooling_idx[live_cooling]])
+            } else {
+                min(state$cooling_until[cooling_idx])
+            }
+        } else {
+            state$http_fallback_blocked <- FALSE
+            deadline_val <- min(state$cooling_until[cooling_idx])
         }
         # No worker sleeps through cooling. Keep the missing
         # source explicit for a later call after the deadline.
         deadline <- format(
             as.POSIXct(
-                min(state$cooling_until[untried]),
+                deadline_val,
                 origin = "1970-01-01",
                 tz = "UTC"
             ),
@@ -1641,7 +1995,7 @@ opendap__select_candidate <- function(ctx, state, states) {
             state$signature,
             "failed",
             paste0(
-                "Compatible OPeNDAP replicas are cooling until ",
+                OPENDAP_COOLING_ERROR_PREFIX,
                 deadline,
                 "."
             )
@@ -1649,26 +2003,43 @@ opendap__select_candidate <- function(ctx, state, states) {
         state$finished <- TRUE
         return(NULL)
     }
-    available <- state$ranked[
-        untried & ready & state$ranked$candidate_id %in% available$candidate_id
-    ]
-    if (!nrow(available)) {
+    pick_idx <- collapse::whichv(
+        untried & ready & state$ranked$candidate_id %in% eligible_ids,
+        TRUE
+    )
+    if (!length(pick_idx)) {
         return(NULL)
     }
-    list(kind = "read", row = available[1L])
+    list(
+        kind = "read",
+        row = collapse::ss(state$ranked, pick_idx[[1L]], check = FALSE)
+    )
 }
 
 opendap__submit_job <- function(ctx, pool, state, choice) {
     kind <- choice$kind
     row <- choice$row
     has_row <- nrow(row) > 0L
-    dir.create(
-        file.path(ctx$dest, "tmp"),
-        recursive = TRUE,
-        showWarnings = FALSE
-    )
-    inbox <- tempfile(pattern = "attempt-", tmpdir = file.path(ctx$dest, "tmp"))
-    dir.create(inbox)
+    inbox <- NULL
+    subset_progress <- NULL
+    submitted <- FALSE
+    if (identical(kind, "read")) {
+        dir.create(
+            file.path(ctx$dest, "tmp"),
+            recursive = TRUE,
+            showWarnings = FALSE
+        )
+        inbox <- tempfile(
+            pattern = "attempt-",
+            tmpdir = file.path(ctx$dest, "tmp")
+        )
+        dir.create(inbox)
+        on.exit(
+            if (!submitted) opendap__cleanup_inbox(inbox),
+            add = TRUE
+        )
+        subset_progress <- file.path(inbox, "progress.json")
+    }
     identity <- opendap__saved_identity(ctx$conn, state$key)
     job <- list(
         source_key = state$key,
@@ -1689,7 +2060,7 @@ opendap__submit_job <- function(ctx, pool, state, choice) {
         expected_bounds = identity$bounds,
         contract = identity$contract,
         inbox = inbox,
-        subset_progress = file.path(inbox, "progress.json"),
+        subset_progress = subset_progress,
         began = as.double(Sys.time()),
         files = if (kind == "discover") state$record else NULL
     )
@@ -1735,6 +2106,7 @@ opendap__submit_job <- function(ctx, pool, state, choice) {
             on_error = function(job, error) target$error <- error
         )
     })
+    submitted <- TRUE
     state$coverage_changed <- FALSE
     opendap__job_state(ctx$store, state$key, state$signature, "running")
 }
@@ -1751,11 +2123,20 @@ opendap__run_pool <- function(
     pool <- directory_ticket <- directory_result <- directory_error <- NULL
     completed_call <- FALSE
     on.exit(
-        if (!is.null(pool)) {
-            if (is.null(session)) {
-                pool$close(force = TRUE)
-            } else if (!completed_call) {
-                session$reset()
+        {
+            if (!is.null(pool)) {
+                if (is.null(session)) {
+                    pool$close(force = TRUE)
+                } else if (!completed_call) {
+                    session$reset()
+                }
+            }
+            if (!completed_call) {
+                for (s in states) {
+                    if (!is.null(s$job)) {
+                        opendap__cleanup_inbox(s$job$inbox)
+                    }
+                }
             }
         },
         add = TRUE
@@ -1770,6 +2151,19 @@ opendap__run_pool <- function(
             session$acquire(workers, timeout)
         }
     }
+    active_idx <- integer(workers)
+    n_active <- 0L
+    known_nodes <- if (is.data.frame(ctx$candidates) && nrow(ctx$candidates)) {
+        vals <- as.character(ctx$candidates$data_node)
+        keep <- collapse::whichv(!is.na(vals) & nzchar(vals), TRUE)
+        if (length(keep)) {
+            collapse::funique(vals[keep], sort = FALSE)
+        } else {
+            character()
+        }
+    } else {
+        character()
+    }
     # Each state has at most one active attempt. Queue only available worker
     # slots rather than serializing every File record into an unbounded queue.
     while (
@@ -1778,41 +2172,107 @@ opendap__run_pool <- function(
                 (is.null(directory_ticket) ||
                     directory_ticket$status == "pending"))
     ) {
-        active <- 0L
-        for (state in states) {
-            if (!is.null(state$ticket)) {
-                opendap__drain(ctx$store, state, ctx$client)
-            }
+        for (slot_i in seq_len(n_active)) {
+            opendap__drain(
+                ctx$store,
+                states[[active_idx[[slot_i]]]],
+                ctx$client
+            )
         }
         pool$poll()
-        for (state in states) {
+        next_active <- integer(workers)
+        next_n <- 0L
+        for (slot_i in seq_len(n_active)) {
+            idx <- active_idx[[slot_i]]
+            state <- states[[idx]]
             if (is.null(state$ticket)) {
                 next
             }
             opendap__drain(ctx$store, state, ctx$client)
             if (state$ticket$status == "pending") {
-                active <- active + 1L
+                next_n <- next_n + 1L
+                next_active[[next_n]] <- idx
                 next
             }
+            is_discover <- !is.null(state$job) &&
+                identical(state$job$kind, "discover")
             opendap__collect_ticket(ctx, state)
+            if (is_discover && nrow(state$candidates)) {
+                cand_nodes <- as.character(state$candidates$data_node)
+                keep <- collapse::whichv(
+                    !is.na(cand_nodes) & nzchar(cand_nodes),
+                    TRUE
+                )
+                if (length(keep)) {
+                    known_nodes <- collapse::funique(
+                        c(known_nodes, cand_nodes[keep]),
+                        sort = FALSE
+                    )
+                }
+            }
         }
-        for (state in states[order(vapply(
-            states,
-            function(s) s$round,
-            integer(1L)
-        ))]) {
-            if (active >= workers) {
-                break
+        active_idx <- next_active
+        n_active <- next_n
+        if (n_active < workers) {
+            idle_mask <- vapply(
+                states,
+                function(s) !s$finished && is.null(s$ticket),
+                logical(1L)
+            )
+            idle_idx <- collapse::whichv(idle_mask, TRUE)
+            if (length(idle_idx)) {
+                occupied_counts <- opendap__occupied_node_counts(
+                    states,
+                    active_idx[seq_len(n_active)],
+                    known_nodes = known_nodes
+                )
+                idle_rounds <- vapply(
+                    states[idle_idx],
+                    function(s) s$round,
+                    integer(1L)
+                )
+                for (idx in idle_idx[order(idle_rounds)]) {
+                    if (n_active >= workers) {
+                        break
+                    }
+                    state <- states[[idx]]
+                    choice <- opendap__select_candidate(
+                        ctx,
+                        state,
+                        states,
+                        occupied_counts = occupied_counts
+                    )
+                    if (is.null(choice)) {
+                        next
+                    }
+                    opendap__submit_job(ctx, pool, state, choice)
+                    n_active <- n_active + 1L
+                    active_idx[[n_active]] <- idx
+                    # Reflect newly submitted read slots immediately within the
+                    # same tick so later idle states cannot over-dispatch past
+                    # `node_workers` before the next pool poll.
+                    if (identical(choice$kind, "read")) {
+                        node <- choice$row$data_node[[1L]]
+                        if (opendap__valid_node(node)) {
+                            pos <- collapse::fmatch(
+                                node,
+                                names(occupied_counts)
+                            )
+                            if (!is.na(pos)) {
+                                occupied_counts[[pos]] <- occupied_counts[[
+                                    pos
+                                ]] +
+                                    1L
+                            } else {
+                                occupied_counts <- c(
+                                    occupied_counts,
+                                    stats::setNames(1L, node)
+                                )
+                            }
+                        }
+                    }
+                }
             }
-            if (state$finished || !is.null(state$ticket)) {
-                next
-            }
-            choice <- opendap__select_candidate(ctx, state, states)
-            if (is.null(choice)) {
-                next
-            }
-            opendap__submit_job(ctx, pool, state, choice)
-            active <- active + 1L
         }
         # Known reads enter the existing queue first. With one worker the
         # index waits behind them; spare workers can complete pages concurrently.
@@ -1906,10 +2366,11 @@ opendap__http_download_source <- function(
         owned <- TRUE
         # Use synchronous workers = 0L with explicit dest directory and handle
         # cleanup so real HTTP(S) fallback transfers cannot leak worker pools.
+        # Downloader requires an integer positive timeout (at least 30s).
         dl <- Downloader$new(
             dest = dest_dir,
             workers = 0L,
-            timeout = max(30, as.numeric(timeout)),
+            timeout = as.integer(ceiling(max(30, as.numeric(timeout)))),
             retries = 2L
         )
         on.exit(try(dl$close(), silent = TRUE), add = TRUE)
@@ -1987,15 +2448,23 @@ opendap__http_acquire_state <- function(
         "subset_content",
         state$key
     )
-    chk <- if (nrow(content_rows)) {
-        content_rows$checksum[[1L]]
-    } else {
-        NA_character_
-    }
-    chk_type <- if (nrow(content_rows)) {
-        content_rows$checksum_type[[1L]]
-    } else {
-        NA_character_
+    chk <- NA_character_
+    chk_type <- NA_character_
+    if (nrow(content_rows)) {
+        # Select the first supported digest/algorithm pair from the same row so
+        # a later discovered checksum is not masked by an earlier NA row.
+        row_chk <- as.character(content_rows$checksum)
+        row_type <- as.character(content_rows$checksum_type)
+        row_algo <- gsub("-", "", tolower(row_type), fixed = TRUE)
+        has_chk <- !is.na(row_chk) &
+            nzchar(row_chk) &
+            !is.na(row_algo) &
+            row_algo %in% c("sha256", "md5")
+        chk_idx <- collapse::whichv(has_chk, TRUE)
+        if (length(chk_idx)) {
+            chk <- row_chk[[chk_idx[[1L]]]]
+            chk_type <- row_type[[chk_idx[[1L]]]]
+        }
     }
     dl_dir <- if (isTRUE(keep_downloads)) {
         file.path(ctx$dest, "downloads", "subsets")
@@ -2014,7 +2483,7 @@ opendap__http_acquire_state <- function(
                     checksum_type = chk_type,
                     timeout = ctx$timeout
                 ),
-                error = identity
+                error = base::identity
             )
             if (inherits(downloaded, "error")) {
                 last_error <<- downloaded
@@ -2040,9 +2509,9 @@ opendap__http_acquire_state <- function(
                 tmpdir = file.path(ctx$dest, "tmp")
             )
             dir.create(inbox, recursive = TRUE, showWarnings = FALSE)
-            on.exit(unlink(inbox, recursive = TRUE, force = TRUE), add = TRUE)
+            on.exit(opendap__cleanup_inbox(inbox), add = TRUE)
 
-            identity <- opendap__saved_identity(ctx$conn, state$key)
+            saved_identity <- opendap__saved_identity(ctx$conn, state$key)
             var_id <- if (
                 !is.na(source_row$variable_id[[1L]]) &&
                     nzchar(source_row$variable_id[[1L]])
@@ -2076,8 +2545,8 @@ opendap__http_acquire_state <- function(
                     opendap__valid_blocks(ctx$store, state$key)
                 ),
                 max_values = ctx$max_values,
-                expected_bounds = identity$bounds,
-                contract = identity$contract,
+                expected_bounds = saved_identity$bounds,
+                contract = saved_identity$contract,
                 inbox = inbox,
                 subset_progress = file.path(inbox, "progress.json"),
                 began = as.double(Sys.time()),
@@ -2085,7 +2554,7 @@ opendap__http_acquire_state <- function(
             )
             state$job <- job
             state$coverage_changed <- FALSE
-            res <- tryCatch(opendap__read_source(job), error = identity)
+            res <- tryCatch(opendap__read_source(job), error = base::identity)
             opendap__drain(ctx$store, state, ctx$client)
             if (inherits(res, "error")) {
                 last_error <<- res
@@ -2448,7 +2917,10 @@ opendap__fetch_locked <- function(
             )
         }
         links <- opendap__requests(requests, candidates)
-        opendap__record_content(conn, candidates)
+        opendap__record_content(
+            conn,
+            opendap__content_rows(base_candidates, rows = candidates)
+        )
         source_meta <- if (!is.null(files)) {
             attr(base_candidates, "source_metadata", exact = TRUE)
         } else {
@@ -2565,8 +3037,12 @@ opendap__fetch_locked <- function(
                     files = files,
                     progress = progress,
                     verified_replicas = effective_replicas,
+                    acquisition = acquisition,
                     ledger = attempt_ledger,
                     history_revision = 0L,
+                    recent_attempts_revision = -1L,
+                    recent_attempts = NULL,
+                    recent_attempts_at = -Inf,
                     recovery_revision = -1L,
                     recovery_nodes = NULL,
                     reusable = function(blocks) {
@@ -2618,7 +3094,8 @@ opendap__fetch_locked <- function(
                 session
             )
         }
-        # Record "opendap" acquisition method on sources completed via OPeNDAP.
+        # Record "opendap" acquisition method on sources completed via OPeNDAP,
+        # overwriting stale methods when blocks were newly acquired or forced.
         if (!identical(acquisition, "http") && length(states)) {
             dap_done <- vapply(
                 states,
@@ -2626,14 +3103,23 @@ opendap__fetch_locked <- function(
                 logical(1L)
             )
             if (any(dap_done)) {
+                done_states <- states[dap_done]
                 done_keys <- vapply(
-                    states[dap_done],
+                    done_states,
                     function(s) s$key,
                     character(1L)
                 )
+                done_acquired <- vapply(
+                    done_states,
+                    function(s) !isTRUE(resume) || isTRUE(s$acquired_blocks),
+                    logical(1L)
+                )
                 done_meta <- subset_store__read_sources(conn, done_keys)
                 if (nrow(done_meta)) {
-                    need_tag <- is.na(done_meta$acquisition_method) |
+                    pos <- collapse::fmatch(done_meta$source_key, done_keys)
+                    force_tag <- !is.na(pos) & done_acquired[pos]
+                    need_tag <- force_tag |
+                        is.na(done_meta$acquisition_method) |
                         !nzchar(done_meta$acquisition_method)
                     if (any(need_tag)) {
                         data.table::set(
@@ -2655,9 +3141,13 @@ opendap__fetch_locked <- function(
         # store for incomplete sources when acquisition is "auto" or "http".
         if (acquisition %in% c("auto", "http") && length(states)) {
             pending_idx <- which(
-                !vapply(
+                vapply(
                     states,
-                    function(s) isTRUE(s$complete),
+                    function(s) {
+                        !isTRUE(s$complete) &&
+                            (identical(acquisition, "http") ||
+                                !isTRUE(s$http_fallback_blocked))
+                    },
                     logical(1L)
                 )
             )
@@ -2683,9 +3173,10 @@ opendap__fetch_locked <- function(
                             ctx = ctx,
                             state = st,
                             source_row = src_rows[1L],
-                            http_urls = if (!is.null(http_map)) {
-                                http_map[[st$key]]
-                            },
+                            http_urls = c(
+                                if (!is.null(http_map)) http_map[[st$key]],
+                                st$http_replicas
+                            ),
                             keep_downloads = keep_downloads
                         )
                     } else if (identical(acquisition, "http")) {

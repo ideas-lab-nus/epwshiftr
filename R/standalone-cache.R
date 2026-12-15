@@ -107,7 +107,7 @@ cache__hash <- function(x) {
 
 # cache__verbose {{{
 cache__verbose <- function(expr) {
-    if (!cache__option("verbose", FALSE)) {
+    if (!cache__option("ui.verbose", FALSE)) {
         return(invisible(NULL))
     }
     force(expr)
@@ -775,12 +775,12 @@ cache__missing <- function(x) {
 # cache__get {{{
 cache__get <- function() {
     if (is.null(cache__env$cache)) {
-        cache_dir <- cache__option("dir_cache", cache__default_dir())
+        cache_dir <- cache__option("dir.cache", cache__default_dir())
         cache__env$cache <- DiskCache$new(
             dir = cache_dir,
-            max_size = cache__option("cache_max_size", 1024^3),
-            max_age = cache__option("cache_max_age", 30 * 60),
-            max_n = cache__option("cache_max_n", Inf)
+            max_size = cache__option("cache.max_size", 1024^3),
+            max_age = cache__option("cache.max_age", 30 * 60),
+            max_n = cache__option("cache.max_n", Inf)
         )
     }
     cache__env$cache
@@ -807,8 +807,8 @@ cache__reset <- function() {
 # Resolve a cache option value into the internal mode string.
 # cache__mode {{{
 cache__mode <- function(
-    x = cache__option("cache", TRUE),
-    name = cache__option_name("cache")
+    x = cache__option("cache.mode", TRUE),
+    name = cache__option_name("cache.mode")
 ) {
     if (isTRUE(x)) {
         "normal"

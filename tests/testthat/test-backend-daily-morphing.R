@@ -947,7 +947,7 @@ test_that("full-variable daily morphing enforces dew-point floor, radiative boun
 
     # 3. Radiative closure edge cases:
     #    - Non-zero nighttime baseline GHI is zeroed (zero_night = TRUE)
-    #    - Huge rsds scale is capped by epwshiftr.threshold_alpha (daily_morph_scale_capped)
+    #    - Huge rsds scale is capped by epwshiftr.morph.threshold_alpha (daily_morph_scale_capped)
     #      and output GHI never exceeds extraterrestrial_horizontal_radiation (cap_etr = TRUE)
     #    - Partial missing baseline GHI (9999) stays 9999 across GHI/DHI/DNI
     epw_rad <- base_epw$clone()

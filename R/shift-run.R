@@ -1037,9 +1037,21 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
             any(
                 is.na(required[["status"]]) |
                     required[["status"]] != "completed"
-            ) ||
-            any(is.na(required[["output_id"]])) ||
-            any(!nzchar(required[["output_id"]]))
+            )
+    ) {
+        return(FALSE)
+    }
+
+    has_json <- if ("exports_json" %in% names(required)) {
+        ej <- as.character(required[["exports_json"]])
+        !is.na(ej) & nzchar(ej)
+    } else {
+        rep.int(FALSE, nrow(required))
+    }
+    if (
+        any(!has_json) &&
+            (anyNA(required[["output_id"]][!has_json]) ||
+                any(!nzchar(required[["output_id"]][!has_json])))
     ) {
         return(FALSE)
     }
@@ -1048,23 +1060,72 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
     if (is.na(morph_id) || !nzchar(morph_id)) {
         return(FALSE)
     }
-    outputs <- store_catalog__read_in(
-        store__conn(store),
-        "epw_output",
-        "morph_id",
-        morph_id
+    all_outputs <- morph_store__normalize_result_manifest(
+        store_catalog__read_in(
+            store__conn(store),
+            "epw_output",
+            "morph_id",
+            morph_id
+        )
     )
+    decoded_by_case <- stats::setNames(
+        vector("list", nrow(required)),
+        seq_len(nrow(required))
+    )
+    req_json_ids <- character()
+    if (any(has_json)) {
+        json_idx <- collapse::whichv(has_json, TRUE)
+        decoded <- lapply(
+            as.character(required[["exports_json"]][json_idx]),
+            shift_run_store__decode_case_exports
+        )
+        if (any(vapply(decoded, nrow, integer(1L)) == 0L)) {
+            return(FALSE)
+        }
+        req_dt <- data.table::rbindlist(decoded, use.names = TRUE)
+        if (
+            !nrow(req_dt) ||
+                anyNA(req_dt[["output_id"]]) ||
+                any(!nzchar(req_dt[["output_id"]]))
+        ) {
+            return(FALSE)
+        }
+        req_json_paths <- state__chr_nonempty(req_dt[["export_path"]])
+        if (
+            length(req_json_paths) &&
+                any(!file.exists(path.expand(req_json_paths)))
+        ) {
+            return(FALSE)
+        }
+        req_json_ids <- collapse::funique(
+            as.character(req_dt[["output_id"]]),
+            sort = FALSE
+        )
+        for (idx_k in seq_along(json_idx)) {
+            decoded_by_case[[json_idx[[idx_k]]]] <- decoded[[idx_k]]
+        }
+    }
+
     outputs <- shift_inspect__filter_run_outputs(
-        outputs,
+        all_outputs,
         run = run,
-        cases = required
+        cases = required,
+        output_ids = if (all(has_json) && length(req_json_ids)) {
+            req_json_ids
+        } else {
+            NULL
+        }
     )
     outputs <- store_catalog__normalize_storage_state(
         outputs,
         default_state = "internal",
         include_export = TRUE
     )
-    if (!nrow(outputs)) {
+    if (
+        !nrow(outputs) ||
+            (length(req_json_ids) &&
+                !all(req_json_ids %in% outputs[["output_id"]]))
+    ) {
         return(FALSE)
     }
 
@@ -1106,7 +1167,15 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
                     ]] &
                 outputs[["period"]] == required[["period"]][[j]]
         ]
-        if (!nrow(hit) || !req_oid %in% hit[["output_id"]]) {
+        dec_j <- decoded_by_case[[j]]
+        if (!nrow(hit)) {
+            return(FALSE)
+        }
+        if (isTRUE(has_json[[j]])) {
+            if (!all(dec_j[["output_id"]] %in% hit[["output_id"]])) {
+                return(FALSE)
+            }
+        } else if (!req_oid %in% hit[["output_id"]]) {
             return(FALSE)
         }
         expected <- collapse::na_rm(collapse::funique(
@@ -1126,25 +1195,50 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
         ) {
             return(FALSE)
         }
+        dec_exp_map <- if (isTRUE(has_json[[j]]) && nrow(dec_j)) {
+            stats::setNames(
+                as.character(dec_j[["export_path"]]),
+                as.character(dec_j[["output_id"]])
+            )
+        } else {
+            character()
+        }
         req_exp <- state__chr1(required[["export_path"]][[j]])
+        sep_j <- if (
+            nrow(hit) > 1L &&
+                !is.null(run_dir_raw) &&
+                !is.na(req_exp) &&
+                nzchar(req_exp)
+        ) {
+            !identical(
+                store_normalize_path(dirname(req_exp)),
+                store_normalize_path(run_dir_raw)
+            )
+        } else {
+            identical(run_layout, "nested")
+        }
         for (m in seq_len(nrow(hit))) {
             row_m <- data.table::copy(hit[m])
             st_m <- state__chr1(row_m[["storage_state"]][[1L]])
             row_exp <- state__chr1(row_m[["export_path"]][[1L]])
+            oid_m <- state__chr1(row_m[["output_id"]][[1L]])
             check_exp <- TRUE
-            if (st_m %in% c("internal", "pruned")) {
-                if (nrow(hit) == 1L && !is.na(req_exp) && nzchar(req_exp)) {
-                    req_norm <- normalizePath(
-                        path.expand(req_exp),
-                        winslash = "/",
-                        mustWork = FALSE
+            if (oid_m %in% names(dec_exp_map)) {
+                dec_exp_m <- state__chr1(dec_exp_map[[oid_m]])
+                if (!is.na(dec_exp_m) && nzchar(dec_exp_m)) {
+                    data.table::set(
+                        row_m,
+                        j = "export_path",
+                        value = dec_exp_m
                     )
+                } else if (identical(st_m, "internal")) {
+                    check_exp <- FALSE
+                }
+            } else if (st_m %in% c("internal", "pruned")) {
+                if (nrow(hit) == 1L && !is.na(req_exp) && nzchar(req_exp)) {
+                    req_norm <- store_normalize_path(req_exp)
                     row_norm <- if (!is.na(row_exp) && nzchar(row_exp)) {
-                        normalizePath(
-                            path.expand(row_exp),
-                            winslash = "/",
-                            mustWork = FALSE
-                        )
+                        store_normalize_path(row_exp)
                     } else {
                         NA_character_
                     }
@@ -1159,7 +1253,7 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
                     member_exp <- shift_export__export_target_path(
                         row_m,
                         dir = run_dir_raw,
-                        separate = identical(run_layout, "nested")
+                        separate = sep_j
                     )
                     data.table::set(
                         row_m,
@@ -2643,7 +2737,8 @@ shift_run__extract_reanalysis <- function(
         normalized <- list(
             data = data.table::rbindlist(rows, use.names = TRUE, fill = TRUE),
             grid = hourly$grid,
-            timezone = timezone
+            timezone = timezone,
+            adjustments = hourly$adjustments
         )
         persisted <- reanalysis__persist(
             store = store,
@@ -3182,8 +3277,16 @@ shift_run__cmip6_collect_files <- function(
                         )
                     }
                 }
+                # Pass limit = FALSE so EsgQuery$collect() uses the maximum
+                # Solr page size (this$data_max_limit) rather than the default
+                # 10-record page limit, which stalls high-file-count models.
                 res <- tryCatch(
-                    q$collect(type = "File", all = TRUE, progress = FALSE),
+                    q$collect(
+                        type = "File",
+                        all = TRUE,
+                        limit = FALSE,
+                        progress = FALSE
+                    ),
                     error = identity
                 )
                 if (!inherits(res, "error")) {
@@ -3568,21 +3671,20 @@ shift_run__extract_cmip6 <- function(
         use.names = FALSE
     )
     has_remote <- any(grepl("^https?://", all_urls, ignore.case = TRUE))
-    workers_val <- if (has_remote) {
-        shift_execution__cmip6_workers()
-    } else {
-        1L
-    }
+    transport <- shift_execution__cmip6_opendap_config(remote = has_remote)
     retries_val <- if (has_remote) 2L else 0L
 
     fetch_res <- opendap__fetch(
         files = files,
         requests = requests,
         dest = store_path,
-        workers = workers_val,
+        workers = transport$workers,
         resume = isTRUE(resume) && !isTRUE(overwrite),
+        timeout = transport$timeout,
         retries = retries_val,
         discover = has_remote && is.null(shift_run__scope_get("cmip6_pin")),
+        node_workers = transport$node_workers,
+        replica_cooldown = transport$replica_cooldown,
         acquisition = acquisition
     )
 
@@ -3610,6 +3712,44 @@ shift_run__extract_cmip6 <- function(
         )
     }
     if (!isTRUE(fetch_res$complete)) {
+        jobs_tbl <- fetch_res$jobs
+        job_errs <- if (
+            is.data.frame(jobs_tbl) && "error" %in% names(jobs_tbl)
+        ) {
+            keep_jobs <- if ("status" %in% names(jobs_tbl)) {
+                is.na(jobs_tbl$status) | jobs_tbl$status != "done"
+            } else {
+                rep.int(TRUE, nrow(jobs_tbl))
+            }
+            as.character(jobs_tbl$error[keep_jobs])
+        } else {
+            character()
+        }
+        job_errs <- job_errs[!is.na(job_errs) & nzchar(job_errs)]
+        reasons <- vapply(
+            job_errs,
+            function(e) {
+                k <- opendap__gap_reason(e)$kind
+                if (is.na(k)) "" else k
+            },
+            character(1L)
+        )
+        has_cooling <- any(reasons == "deferred")
+        only_empty <- length(reasons) > 0L && all(reasons == "empty_selection")
+        only_unmatched <- !length(job_errs) &&
+            is.data.frame(fetch_res$unmatched_requests) &&
+            nrow(fetch_res$unmatched_requests) > 0L
+        incomplete_action <- if (only_unmatched) {
+            "Inspect unmatched requests with `shift_inspect(..., \"coverage\")` and check catalog coverage with `shift_cmip6_avail()`."
+        } else if (only_empty) {
+            "Check requested years and catalog source coverage with `shift_inspect(..., \"coverage\")`; empty native selections are not retryable."
+        } else if (has_cooling && acquisition %in% c("auto", "opendap")) {
+            "Inspect per-source status with `shift_inspect(..., \"coverage\")`, then re-run `shift_extract()` after the OPeNDAP cooldown expires, set `options(epwshiftr.cmip6.replica_cooldown = 0)`, or pass `acquisition = \"http\"` to bypass OPeNDAP."
+        } else if (identical(acquisition, "opendap")) {
+            "Inspect per-source status with `shift_inspect(..., \"coverage\")`, re-run `shift_extract()` on the same store to resume, or pass `acquisition = \"auto\"` for HTTP fallback."
+        } else {
+            "Inspect per-source status with `shift_inspect(..., \"coverage\")` and re-run `shift_extract()` on the same store to resume failed sources."
+        }
         diagnostics <- shift_stage__bind_diagnostics(
             diagnostics,
             shift_stage__diagnostic(
@@ -3617,7 +3757,7 @@ shift_run__extract_cmip6 <- function(
                 "warning",
                 "subset_incomplete_acquisition",
                 "Not all requested CMIP6 2x2 neighborhoods completed.",
-                action = "Re-run `shift_extract()` on the same store to resume, or pass `acquisition = \"auto\"` for HTTP fallback."
+                action = incomplete_action
             )
         )
     }
@@ -3955,7 +4095,7 @@ shift_run__apply_morph_case_status <- function(cases, morph_cases) {
 # public CMIP identity while allowing one case to own a complete year sequence.
 # shift_run__complete_output_cases {{{
 shift_run__complete_output_cases <- function(cases, outputs) {
-    cases <- data.table::as.data.table(data.table::copy(cases))
+    cases <- shift_run_store__normalize_case_rows(cases)
     outputs <- data.table::as.data.table(outputs)
     for (i in seq_len(nrow(cases))) {
         if (!cases$status[[i]] %in% "ready") {
@@ -3991,11 +4131,15 @@ shift_run__complete_output_cases <- function(cases, outputs) {
                 !anyDuplicated(member_keys)
         ) {
             cases$status[[i]] <- "completed"
-            # The case table retains its original scalar compatibility field;
-            # all member IDs remain authoritative in the output manifest.
+            # Retain the scalar compatibility fields for single-member callers
+            # while persisting every annual member's export path in exports_json.
             cases$output_id[[i]] <- hit$output_id[[1L]]
             if ("export_path" %in% names(hit)) {
                 cases$export_path[[i]] <- hit$export_path[[1L]]
+                cases$exports_json[[i]] <- shift_run_store__encode_case_exports(
+                    hit$output_id,
+                    hit$export_path
+                )
             }
         } else {
             cases$status[[i]] <- "missing"

@@ -479,7 +479,7 @@ daily_morph__variable_targets <- function(
         vals
     }
 
-    max_alpha <- as.numeric(getOption("epwshiftr.threshold_alpha", 3.0))
+    max_alpha <- as.numeric(getOption("epwshiftr.morph.threshold_alpha", 3.0))
     if (!is.finite(max_alpha) || max_alpha <= 0) {
         max_alpha <- 3.0
     }

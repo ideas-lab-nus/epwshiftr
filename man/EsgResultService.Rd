@@ -305,7 +305,7 @@ all items will be printed. Default: \code{10L}.}
   fallback = c("ask", "auto", "error"),
   store = NULL,
   downloader = NULL,
-  progress = getOption("epwshiftr.progress", interactive())
+  progress = getOption("epwshiftr.ui.progress", interactive())
 )}
     \if{html}{\out{</div>}}
   }
@@ -326,7 +326,7 @@ non-interactive session this raises an error.
 recoverable HTTP fallback.}
       \item{\code{progress}}{Whether to show progress bars while opening
 OPeNDAP records and any HTTP fallback downloads. By default
-the package option \code{epwshiftr.progress} is used, falling back
+the package option \code{epwshiftr.ui.progress} is used, falling back
 to \code{\link[base:interactive]{base::interactive()}}.}
     }
     \if{html}{\out{</div>}}

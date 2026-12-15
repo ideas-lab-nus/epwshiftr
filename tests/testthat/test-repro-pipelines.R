@@ -107,7 +107,7 @@ test_that("CMIP6 subset_blocks extraction persists provenance, exports valid Spe
 
     store_dir <- file.path(root, "store")
     site <- shift_site("Singapore", lon = 103.98, lat = 1.37)
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
     clim <- shift_extract(
         shift_cmip6(
             model = "EC-Earth3",
@@ -354,8 +354,16 @@ test_that("ERA5 reanalysis store persists grid_sources_json and extract_era5 exp
     expect_identical(lock$outputs[[1L]]$usability_status, "not_evaluated")
     expect_null(lock$outputs[[1L]]$qa)
 
-    vr <- shift_verify(lock, dir = store_dir)
-    expect_true(isTRUE(attr(vr, "all_valid")) && all(vr$status == "ok"))
+    era_lock_path <- file.path(root, "locks", "era5-extract-lock.json")
+    era_lock_ext <- shift_lock(
+        clim_era,
+        path = era_lock_path,
+        spec = spec,
+        output_dir = root
+    )
+    expect_true(startsWith(era_lock_ext$outputs[[1L]]$path_hint, "extracts/"))
+    vr <- shift_verify(era_lock_path, store = store_dir, strict = TRUE)
+    expect_true(all(vr$status == "ok"))
 })
 
 test_that("shift_epw_reanalysis() persists QA/product_id/geopotential, exports valid Spec+Lock from table and dir, and passes shift_verify()", {
@@ -923,7 +931,7 @@ test_that("subset_adapter__materialize_to_store() propagates real remote OPeNDAP
 
     store_dir <- file.path(root, "src-store")
     site <- shift_site("Singapore", lon = 103.98, lat = 1.37)
-    withr::local_options(epwshiftr.workers.cmip6 = 1L)
+    withr::local_options(epwshiftr.cmip6.workers = 1L)
     shift_extract(
         shift_cmip6(
             model = "EC-Earth3",
