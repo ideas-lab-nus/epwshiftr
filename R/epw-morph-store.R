@@ -1268,7 +1268,9 @@ morph_store__file_matches_integrity <- function(
     hash_type = "sha256",
     verify_hash = TRUE
 ) {
-    if (is.na(full) || !nzchar(full) || !file.exists(full)) {
+    if (
+        is.na(full) || !nzchar(full) || !file.exists(full) || dir.exists(full)
+    ) {
         return(FALSE)
     }
     if (!is.na(expected_size) && is.finite(expected_size)) {
@@ -1503,7 +1505,7 @@ morph_store__path_owned_by_other_valid_output <- function(
         return(FALSE)
     }
     conn <- tryCatch(store__conn(store), error = function(e) NULL)
-    if (is.null(conn) || !DBI::dbExistsTable(conn, "epw_output")) {
+    if (is.null(conn) || !("epw_output" %in% ddb_list_tables(conn))) {
         return(FALSE)
     }
     excl_out <- state__chr_nonempty(exclude_output_ids)
@@ -1599,10 +1601,8 @@ morph_store__path_owned_by_other_valid_output <- function(
 
     # Check earlier persisted run deliveries (e.g. dual-copy runs whose shared
     # epw_output.export_path was subsequently overwritten by another export).
-    if (
-        DBI::dbExistsTable(conn, "shift_run") &&
-            DBI::dbExistsTable(conn, "shift_run_case")
-    ) {
+    conn_tables <- ddb_list_tables(conn)
+    if (all(c("shift_run", "shift_run_case") %in% conn_tables)) {
         runs <- tryCatch(
             store$query(
                 "SELECT * FROM shift_run WHERE task = 'future_epw' AND status IN ('completed', 'partial') AND morph_id IS NOT NULL"
@@ -1740,7 +1740,8 @@ morph_store__referenced_by_standalone_stage <- function(store, morph_id) {
     if (is.null(conn)) {
         return(FALSE)
     }
-    if (DBI::dbExistsTable(conn, "shift_run")) {
+    conn_tables <- ddb_list_tables(conn)
+    if ("shift_run" %in% conn_tables) {
         cnt <- tryCatch(
             store$query(sprintf(
                 "SELECT COUNT(*) AS n FROM shift_run WHERE morph_id = %s AND task IN ('morph', 'morph_epw')",
@@ -1752,7 +1753,7 @@ morph_store__referenced_by_standalone_stage <- function(store, morph_id) {
             return(TRUE)
         }
     }
-    if (DBI::dbExistsTable(conn, "shift_run_step")) {
+    if ("shift_run_step" %in% conn_tables) {
         steps <- tryCatch(
             store$query(
                 "SELECT output_stage_json FROM shift_run_step WHERE task = 'morph' AND output_stage_json IS NOT NULL"
@@ -1976,11 +1977,50 @@ morph_store__process_write <- function(store, result, plan, case, diagnostics) {
 }
 # }}}
 
+# Check whether a missing morph process artifact was intentionally marked
+# pruned in the catalog so reusable weather Parquets remain valid.
+# morph_store__process_artifact_pruned {{{
+morph_store__process_artifact_pruned <- function(reference, store = NULL) {
+    if (is.null(store) || is.character(store) || !is.list(reference)) {
+        return(FALSE)
+    }
+    conn <- tryCatch(store__conn(store), error = function(e) NULL)
+    if (is.null(conn) || !"artifact" %in% ddb_list_tables(conn)) {
+        return(FALSE)
+    }
+    art <- data.table::data.table()
+    art_id <- state__chr1(reference$artifact_id)
+    if (!is.na(art_id) && nzchar(art_id)) {
+        art <- store_catalog__read_in(conn, "artifact", "artifact_id", art_id)
+    }
+    if (!nrow(art)) {
+        rel <- state__chr1(reference$path)
+        if (!is.na(rel) && nzchar(rel)) {
+            art <- store_catalog__read_in(
+                conn,
+                "artifact",
+                "relative_path",
+                rel
+            )
+        }
+    }
+    nrow(art) > 0L &&
+        "storage_state" %in% names(art) &&
+        any(art[["storage_state"]] == "pruned", na.rm = TRUE)
+}
+# }}}
+
 # Resolve a case's shared process reference and verify its content before either
 # resuming results or exposing data. Old results remain usable as weather files
 # but their missing scientific products must never be reconstructed as actuals.
 # morph_store__process_reference {{{
-morph_store__process_reference <- function(rows, store_root, required = TRUE) {
+morph_store__process_reference <- function(
+    rows,
+    store_root,
+    required = TRUE,
+    store = NULL,
+    allow_pruned = FALSE
+) {
     references <- lapply(rows$provenance_json, function(value) {
         jsonlite::fromJSON(value, simplifyVector = FALSE)$process_data
     })
@@ -1998,10 +2038,23 @@ morph_store__process_reference <- function(rows, store_root, required = TRUE) {
         cli::cli_abort("Result members reference different process data.")
     }
     path <- store_abs_path(reference$path, root = store_root)
-    if (
-        !file.exists(path) ||
-            !identical(checksum_file(path), reference$sha256)
-    ) {
+    if (!file.exists(path)) {
+        if (morph_store__process_artifact_pruned(reference, store)) {
+            if (isTRUE(allow_pruned)) {
+                return(reference)
+            }
+            if (!isTRUE(required)) {
+                return(NULL)
+            }
+            cli::cli_abort(
+                "Morphing process data were pruned. Rerun with `overwrite = TRUE` to regenerate them."
+            )
+        }
+        cli::cli_abort(
+            "Morphing process data are missing or damaged. Restore the saved artifact or rerun with `overwrite = TRUE`."
+        )
+    }
+    if (!identical(checksum_file(path), reference$sha256)) {
         cli::cli_abort(
             "Morphing process data are missing or damaged. Restore the saved artifact or rerun with `overwrite = TRUE`."
         )
@@ -2125,7 +2178,11 @@ morph_store__normalize_output_qa <- function(rows) {
 # A resumed case is complete only when every member promised by its manifest
 # still exists; one surviving year must not hide a missing sibling year.
 # morph_store__result_case_complete {{{
-morph_store__result_case_complete <- function(rows, store_root = NULL) {
+morph_store__result_case_complete <- function(
+    rows,
+    store_root = NULL,
+    store = NULL
+) {
     if (!nrow(rows)) {
         return(FALSE)
     }
@@ -2140,7 +2197,12 @@ morph_store__result_case_complete <- function(rows, store_root = NULL) {
             return(FALSE)
         }
         # New results promise durable process data as well as hourly weather.
-        morph_store__process_reference(rows, store_root, required = FALSE)
+        morph_store__process_reference(
+            rows,
+            store_root,
+            required = FALSE,
+            store = store
+        )
     }
     expected <- collapse::funique(as.integer(rows$member_count), sort = FALSE)
     member_keys <- paste(

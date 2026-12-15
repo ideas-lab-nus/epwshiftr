@@ -1132,7 +1132,7 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
             st_m <- state__chr1(row_m[["storage_state"]][[1L]])
             row_exp <- state__chr1(row_m[["export_path"]][[1L]])
             check_exp <- TRUE
-            if (identical(st_m, "internal")) {
+            if (st_m %in% c("internal", "pruned")) {
                 if (nrow(hit) == 1L && !is.na(req_exp) && nzchar(req_exp)) {
                     req_norm <- normalizePath(
                         path.expand(req_exp),
@@ -1166,7 +1166,7 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
                         j = "export_path",
                         value = member_exp
                     )
-                } else {
+                } else if (identical(st_m, "internal")) {
                     check_exp <- FALSE
                 }
             }
@@ -2658,7 +2658,8 @@ shift_run__extract_reanalysis <- function(
             raw = raw,
             identities = identities,
             overwrite = overwrite,
-            extraction_method = extraction_method
+            extraction_method = extraction_method,
+            resume = resume
         )
         plan_id_list[[s_idx]] <- as.character(persisted@ids$plan_id)
         diagnostics_list[[s_idx]] <- persisted@diagnostics

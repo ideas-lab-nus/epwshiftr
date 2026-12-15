@@ -26,7 +26,8 @@ epwshiftr_cli_shift <- function(
         data = epwshiftr_cli_shift_data,
         spec = cli_repro__shift_spec,
         lock = cli_repro__shift_lock,
-        verify = cli_repro__shift_verify
+        verify = cli_repro__shift_verify,
+        prune = cli_shift__prune
     )
     if (command %in% names(ui_cmds)) {
         return(ui_cmds[[command]](
@@ -179,6 +180,175 @@ cli_shift__parse_target <- function(
 }
 # }}}
 
+# Resolve a shift prune store, run, or batch target in read-only mode first
+# so validation failures never create manifests or reconcile jobs.
+# cli_shift__prune_target {{{
+cli_shift__prune_target <- function(parsed, store, dry_run) {
+    run_opt <- parsed$options[["--run"]]
+    batch_opt <- parsed$options[["--batch"]]
+
+    raw_path <- if (is.null(store)) esg_store_dir(init = FALSE) else store
+    store_path <- shift_path__canonical_workflow_path(raw_path)
+    db_path <- file.path(store_path, "manifest.duckdb")
+    if (!dir.exists(store_path) || !file.exists(db_path)) {
+        cli::cli_abort(
+            "No existing store manifest was found at {.path {store_path}}."
+        )
+    }
+    if (is.null(run_opt) && is.null(batch_opt)) {
+        return(shift_prune__resolve_target(store_path, dry_run = dry_run))
+    }
+
+    want_batch <- !is.null(batch_opt)
+    id <- epwshiftr_cli_required_single_id(
+        parsed,
+        if (want_batch) "--batch" else "--run"
+    )
+
+    ro_conn <- ddb_connect(db_path, read_only = TRUE)
+    handoff <- FALSE
+    on.exit(
+        if (!handoff) {
+            try(ddb_disconnect(ro_conn, shutdown = TRUE), silent = TRUE)
+        },
+        add = TRUE
+    )
+    shift_prune__assert_schema_v3(ro_conn, store_path)
+
+    batch_dir <- file.path(store_path, "batches", id)
+    is_batch <- grepl("^[A-Za-z0-9_-]+$", id) &&
+        (file.exists(shift_batch__receipt_path(batch_dir)) ||
+            dir.exists(batch_dir))
+    is_run <- "shift_run" %in%
+        ddb_list_tables(ro_conn) &&
+        nrow(store_catalog__read_where(
+            ro_conn,
+            "shift_run",
+            list(run_id = id)
+        )) >
+            0L
+
+    if (!want_batch) {
+        if (!is_run) {
+            if (is_batch) {
+                epwshiftr_cli_usage_abort(sprintf(
+                    "--run expects a run ID, got batch ID '%s'. Use --batch instead.",
+                    id
+                ))
+            }
+            cli::cli_abort(
+                "Shift run {.val {id}} was not found in store {.path {store_path}}."
+            )
+        }
+        mode <- "run"
+        label <- paste0("run:", id)
+        run_ids <- id
+        target_batch_id <- NULL
+        target_batch_dir <- NULL
+    } else {
+        if (!is_batch) {
+            if (is_run) {
+                epwshiftr_cli_usage_abort(sprintf(
+                    "--batch expects a batch ID, got run ID '%s'. Use --run instead.",
+                    id
+                ))
+            }
+            cli::cli_abort(
+                "Shift batch {.val {id}} was not found in store {.path {store_path}}."
+            )
+        }
+        rcpt <- shift_prune__batch_receipt_info(batch_dir, id)
+        mode <- "batch"
+        label <- paste0("batch:", id)
+        run_ids <- rcpt$run_ids
+        target_batch_id <- id
+        target_batch_dir <- batch_dir
+    }
+
+    opened <- if (isTRUE(dry_run)) {
+        handoff <- TRUE
+        list(
+            store = NULL,
+            conn = ro_conn,
+            close_store = FALSE,
+            close_conn = TRUE
+        )
+    } else {
+        try(ddb_disconnect(ro_conn, shutdown = TRUE), silent = TRUE)
+        handoff <- TRUE
+        shift_prune__open_store_target(store_path, dry_run = FALSE)
+    }
+    c(
+        list(
+            mode = mode,
+            label = label,
+            store_path = store_path,
+            run_ids = run_ids,
+            batch_id = target_batch_id,
+            batch_dir = target_batch_dir
+        ),
+        opened
+    )
+}
+# }}}
+
+# Inspect or reclaim recoverable store artifacts through shift_prune(), failing
+# with CLI usage error exit status 2 on invalid scope, age, or target flags.
+# cli_shift__prune {{{
+cli_shift__prune <- function(store, args) {
+    parsed <- epwshiftr_cli_parse_command(
+        args,
+        flags = c("--apply", "--no-compact"),
+        options = c("--run", "--batch", "--scope", "--older-than"),
+        no_positionals = TRUE
+    )
+    run_id <- parsed$options[["--run"]]
+    batch_id <- parsed$options[["--batch"]]
+    if (!is.null(run_id) && !is.null(batch_id)) {
+        epwshiftr_cli_usage_abort("Supply at most one of --run or --batch.")
+    }
+    scope_opt <- parsed$options[["--scope"]]
+    scope <- if (is.null(scope_opt)) {
+        SHIFT_PRUNE_DEFAULT_SCOPES
+    } else {
+        vals <- collapse::funique(epwshiftr_cli_csv(scope_opt), sort = FALSE)
+        if (!length(vals)) {
+            epwshiftr_cli_usage_abort("--scope must not be empty.")
+        }
+        vals
+    }
+    bad_scopes <- setdiff(scope, SHIFT_PRUNE_ALL_SCOPES)
+    if (length(bad_scopes)) {
+        epwshiftr_cli_usage_abort(sprintf(
+            "Unknown --scope value(s): %s. Allowed: %s.",
+            paste(bad_scopes, collapse = ", "),
+            paste(SHIFT_PRUNE_ALL_SCOPES, collapse = ", ")
+        ))
+    }
+    older_than_raw <- parsed$options[["--older-than"]]
+    cutoff <- if (!is.null(older_than_raw)) {
+        tryCatch(
+            shift_prune__parse_cutoff(older_than_raw),
+            error = function(e) {
+                epwshiftr_cli_usage_abort(conditionMessage(e))
+            }
+        )
+    } else {
+        NULL
+    }
+    dry_run <- !isTRUE(parsed$flags[["--apply"]])
+    target <- cli_shift__prune_target(parsed, store = store, dry_run = dry_run)
+    shift_prune__execute(
+        target = target,
+        scope = scope,
+        dry_run = dry_run,
+        cutoff = cutoff,
+        compact = !isTRUE(parsed$flags[["--no-compact"]])
+    )
+}
+# }}}
+
+# Return the persisted workflow run or batch row and child statuses.
 # epwshiftr_cli_shift_status {{{
 epwshiftr_cli_shift_status <- function(store, args) {
     run <- cli_shift__parse_target(store, args)$target

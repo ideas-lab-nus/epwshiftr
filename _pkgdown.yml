@@ -106,6 +106,7 @@ reference:
       - shift_data
       - shift_check
       - shift_inspect
+      - shift_prune
 
   - title: Reproducibility and verification
     desc: Export standard JSON Schema (Draft 2020-12) workflow specs and provenance locks, verify outputs offline, and replay workflows in strict or upgrade mode.

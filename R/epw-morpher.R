@@ -858,7 +858,8 @@ EpwMorpher <- R6::R6Class(
                         )
                         morph_store__result_case_complete(
                             rows,
-                            store_root = private$store$path
+                            store_root = private$store$path,
+                            store = private$store
                         )
                     },
                     logical(1L)
@@ -2126,7 +2127,8 @@ EpwMorpher <- R6::R6Class(
                     members <- rows[rows[["case_id"]] == id]
                     reference <- morph_store__process_reference(
                         members,
-                        private$store$path
+                        private$store$path,
+                        store = private$store
                     )
                     value <- readRDS(store_abs_path(
                         reference$path,
@@ -2995,7 +2997,8 @@ EpwMorpher <- R6::R6Class(
                     isTRUE(resume) &&
                     morph_store__result_case_complete(
                         existing_case,
-                        store_root = private$store$path
+                        store_root = private$store$path,
+                        store = private$store
                     )
             ) {
                 return(list(
@@ -3096,7 +3099,9 @@ EpwMorpher <- R6::R6Class(
             if (!overwrite && resume && has_reusable_members) {
                 previous_reference <- morph_store__process_reference(
                     existing_case,
-                    private$store$path
+                    private$store$path,
+                    store = private$store,
+                    allow_pruned = TRUE
                 )
                 if (
                     !identical(

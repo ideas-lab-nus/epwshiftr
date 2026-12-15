@@ -249,6 +249,7 @@ epwshiftr_cli_dispatch <- function(parsed) {
         # lock. Passing the path keeps that fallback reachable; eagerly opening
         # EsgStore here would fail before the shift command could inspect it.
         no_init_cmd <- identical(command, "list") ||
+            identical(command, "prune") ||
             (identical(command, "config") &&
                 length(rest) &&
                 identical(rest[[1L]], "validate") &&
@@ -340,8 +341,13 @@ epwshiftr_cli_emit_result <- function(
         return(invisible(NULL))
     }
     if (isTRUE(jsonl) || isTRUE(json)) {
+        payload <- if (inherits(result, "shift_prune_result")) {
+            unclass(result)
+        } else {
+            cli_repro__json_payload(result)
+        }
         return(cli__write_json(
-            cli_repro__json_payload(result),
+            payload,
             pretty = !isTRUE(jsonl)
         ))
     }
@@ -1066,7 +1072,8 @@ epwshiftr_cli_help_registry <- function() {
             "  epwshiftr shift diagnostics (--run RUN_ID | --batch BATCH_ID)",
             "  epwshiftr shift outputs (--run RUN_ID | --batch BATCH_ID)",
             "  epwshiftr shift data (--run RUN_ID | --batch BATCH_ID) [--case CASE_ID] [--columns COLS] [--limit N]",
-            "  epwshiftr shift resume (--run RUN_ID | --batch BATCH_ID) [--background] [--no-progress] [--reduced-motion] [--verbose | --debug]"
+            "  epwshiftr shift resume (--run RUN_ID | --batch BATCH_ID) [--background] [--no-progress] [--reduced-motion] [--verbose | --debug]",
+            "  epwshiftr shift prune [--run RUN_ID | --batch BATCH_ID] [--apply] [--scope SCOPE,SCOPE] [--older-than AGE] [--no-compact]"
         ),
         "shift run" = c(
             "Usage: epwshiftr shift run --config PATH --dir DIR [--baseline-dir DIR | --baseline SITE=PATH]... [--write-lock] [--overwrite] [--refresh] [--no-resume] [--dry-run | --background] [--no-progress] [--reduced-motion] [--verbose | --debug]",
@@ -1187,6 +1194,14 @@ epwshiftr_cli_help_registry <- function() {
             "Usage: epwshiftr shift resume (--run RUN_ID | --batch BATCH_ID) [--background] [--no-progress] [--reduced-motion] [--verbose | --debug]",
             "",
             "Resume a failed or interrupted run using its pinned resolved inputs."
+        ),
+        "shift prune" = c(
+            "Usage: epwshiftr shift prune [--run RUN_ID | --batch BATCH_ID] [--apply] [--scope SCOPE,SCOPE] [--older-than AGE] [--no-compact]",
+            "",
+            "Inspect or reclaim recoverable store artifacts while preserving provenance and active runs.",
+            "Runs in dry-run mode unless --apply is set.",
+            "Safe default scopes: shared_acquisitions,morph_parquet,exported_outputs,tmp,orphan_records.",
+            "Opt-in scopes: morph_process,untracked_files,extracts."
         ),
         extract = c(
             "Usage: epwshiftr extract <command> [options]",

@@ -1060,7 +1060,8 @@ reanalysis__file_row <- function(
     artifact_id,
     identities,
     grid,
-    data
+    data,
+    checksum = NULL
 ) {
     now <- state__now_utc()
     file_key <- identities$file_keys[[variable]]
@@ -1070,6 +1071,13 @@ reanalysis__file_row <- function(
         store_rel_path(path, store$path)
     } else {
         NA_character_
+    }
+    file_checksum <- if (
+        !is.null(checksum) && !is.na(checksum) && nzchar(checksum)
+    ) {
+        as.character(checksum)
+    } else {
+        store_hash_file(path, "sha256")
     }
     data.frame(
         file_key = file_key,
@@ -1082,7 +1090,7 @@ reanalysis__file_row <- function(
         title = sprintf("%s %s", toupper(spec@dataset), variable),
         filename = basename(path),
         tracking_id = NA_character_,
-        checksum = store_hash_file(path, "sha256"),
+        checksum = file_checksum,
         checksum_type = "sha256",
         size = as.numeric(file.info(path)$size),
         latest = TRUE,
@@ -1113,6 +1121,256 @@ reanalysis__file_row <- function(
 }
 # }}}
 
+# Compute a deterministic SHA-256 lineage fingerprint across every contributing
+# source variable and partition/file for a normalized reanalysis output variable.
+# Prefers stable original asset SHA-256 digests when present so cold NetCDF
+# ingestion and warm hourly Parquet cache reads share one provenance identity.
+# reanalysis__source_lineage {{{
+reanalysis__source_lineage <- function(raw, source_variables) {
+    svs <- sort(unique(as.character(source_variables)))
+    per_var <- stats::setNames(vector("list", length(svs)), svs)
+    path_hashes <- character()
+    for (sv in svs) {
+        src <- raw[[sv]]
+        if (is.null(src)) {
+            per_var[[sv]] <- character()
+            next
+        }
+        asset_hashes <- if (!is.null(src$asset_sha256)) {
+            sort(unique(tolower(state__chr_nonempty(src$asset_sha256))))
+        } else {
+            character()
+        }
+        if (length(asset_hashes) > 0L) {
+            per_var[[sv]] <- asset_hashes
+            next
+        }
+        p_vec <- collapse::funique(
+            state__chr_nonempty(c(src$parquet_paths, src$path)),
+            sort = FALSE
+        )
+        if (!length(p_vec)) {
+            per_var[[sv]] <- character()
+            next
+        }
+        hashes <- character(length(p_vec))
+        for (i in seq_along(p_vec)) {
+            p_i <- p_vec[[i]]
+            h_i <- if (p_i %in% names(path_hashes)) {
+                path_hashes[[p_i]]
+            } else if (file.exists(p_i) && !dir.exists(p_i)) {
+                val <- tolower(store_hash_file(p_i, "sha256"))
+                path_hashes[[p_i]] <- val
+                val
+            } else {
+                NA_character_
+            }
+            hashes[[i]] <- h_i
+        }
+        per_var[[sv]] <- sort(unique(state__chr_nonempty(hashes)))
+    }
+    parts <- vapply(
+        svs,
+        function(sv) paste0(sv, "=", paste(per_var[[sv]], collapse = ",")),
+        character(1L),
+        USE.NAMES = FALSE
+    )
+    list(
+        fingerprint = state__hash(
+            "era5-source-lineage-v1",
+            paste(parts, collapse = "|")
+        ),
+        sources = per_var,
+        path_hashes = path_hashes
+    )
+}
+# }}}
+
+# Normalize candidate reanalysis extract rows identically to
+# store_extract__write_partitions() so reuse checks compare exact output
+# payloads before deciding whether retained Parquet partitions remain valid.
+# reanalysis__prepare_extract_rows {{{
+reanalysis__prepare_extract_rows <- function(rows, row_meta) {
+    dt <- data.table::copy(data.table::as.data.table(rows))
+    for (col in names(row_meta)) {
+        data.table::set(dt, j = col, value = row_meta[[col]])
+    }
+    partition_year <- if ("cf_year" %in% names(dt)) {
+        as.integer(dt$cf_year)
+    } else {
+        as.integer(format(dt$time, "%Y", tz = "UTC"))
+    }
+    data.table::set(dt, j = "year", value = partition_year)
+    if (nrow(dt) && anyNA(dt$year)) {
+        dt <- collapse::ss(
+            dt,
+            collapse::whichNA(dt$year, invert = TRUE),
+            check = FALSE
+        )
+    }
+    order_cols <- intersect(c("year", "time"), names(dt))
+    if (nrow(dt) && length(order_cols)) {
+        data.table::setorderv(dt, order_cols)
+    }
+    dt
+}
+# }}}
+
+# Verify that validated on-disk Parquet extract rows match expected newly
+# normalized extract rows column-for-column (ignoring caller query_id).
+# reanalysis__extract_payload_matches {{{
+reanalysis__extract_payload_matches <- function(existing_dt, expected_dt) {
+    if (!is.data.frame(existing_dt) || !is.data.frame(expected_dt)) {
+        return(FALSE)
+    }
+    if (nrow(existing_dt) != nrow(expected_dt)) {
+        return(FALSE)
+    }
+    exp_names <- names(expected_dt)
+    if (!setequal(names(existing_dt), exp_names)) {
+        return(FALSE)
+    }
+    if (!nrow(expected_dt)) {
+        return(TRUE)
+    }
+    ex <- data.table::copy(data.table::as.data.table(existing_dt))
+    order_cols <- intersect(c("year", "time"), exp_names)
+    if (length(order_cols)) {
+        data.table::setorderv(ex, order_cols)
+    }
+    cmp_cols <- setdiff(exp_names, "query_id")
+    for (col in cmp_cols) {
+        a <- ex[[col]]
+        b <- expected_dt[[col]]
+        na_a <- is.na(a)
+        na_b <- is.na(b)
+        if (!identical(na_a, na_b)) {
+            return(FALSE)
+        }
+        if (all(na_a)) {
+            next
+        }
+        keep <- !na_a
+        if (inherits(a, "POSIXt") || inherits(b, "POSIXt")) {
+            ta <- as.numeric(as.POSIXct(a[keep], tz = "UTC"))
+            tb <- as.numeric(as.POSIXct(b[keep], tz = "UTC"))
+            if (
+                !isTRUE(all.equal(
+                    ta,
+                    tb,
+                    tolerance = 1e-6,
+                    check.attributes = FALSE
+                ))
+            ) {
+                return(FALSE)
+            }
+        } else if (is.numeric(a) && is.numeric(b)) {
+            if (
+                !isTRUE(all.equal(
+                    as.numeric(a[keep]),
+                    as.numeric(b[keep]),
+                    tolerance = 1e-12,
+                    check.attributes = FALSE
+                ))
+            ) {
+                return(FALSE)
+            }
+        } else {
+            if (!identical(as.character(a[keep]), as.character(b[keep]))) {
+                return(FALSE)
+            }
+        }
+    }
+    TRUE
+}
+# }}}
+
+# Return TRUE only when an existing ERA5 extract partition has complete
+# coverage, valid un-pruned extract artifacts on disk, and on-disk Parquet
+# payload matching the newly normalized extract rows.
+# reanalysis__extract_reusable {{{
+reanalysis__extract_reusable <- function(
+    store,
+    plan_id,
+    expected_rows
+) {
+    existing_cov <- tryCatch(
+        store$coverage(plan_id = plan_id),
+        error = function(error) data.table::data.table()
+    )
+    if (nrow(existing_cov) != 1L || !isTRUE(existing_cov$complete[[1L]])) {
+        return(FALSE)
+    }
+    conn <- store__conn(store)
+    existing_res <- store_catalog__read_in(
+        conn,
+        "extraction_result",
+        "plan_id",
+        plan_id
+    )
+    existing_res <- store_catalog__normalize_storage_state(
+        existing_res,
+        default_state = "internal",
+        include_export = FALSE
+    )
+    if (
+        !nrow(existing_res) ||
+            any(existing_res[["storage_state"]] == "pruned")
+    ) {
+        return(FALSE)
+    }
+    art_ids <- state__chr_nonempty(existing_res[["artifact_id"]])
+    if (length(art_ids) != nrow(existing_res)) {
+        return(FALSE)
+    }
+    uniq_aids <- collapse::funique(art_ids, sort = FALSE)
+    val <- tryCatch(
+        store$validate(artifact_id = uniq_aids),
+        error = function(error) NULL
+    )
+    if (
+        is.null(val) ||
+            !nrow(val) ||
+            !all(uniq_aids %in% val[["artifact_id"]]) ||
+            any(val[["status"]] == "pruned") ||
+            !all(val[["exists"]] %in% TRUE) ||
+            !all(val[["size_ok"]] %in% TRUE) ||
+            !all(val[["checksum_ok"]] %in% TRUE)
+    ) {
+        return(FALSE)
+    }
+    rel_paths <- state__chr_nonempty(existing_res[["output_path"]])
+    if (length(rel_paths) != nrow(existing_res)) {
+        return(FALSE)
+    }
+    abs_paths <- vapply(
+        collapse::funique(rel_paths, sort = FALSE),
+        store_abs_path,
+        character(1L),
+        root = store$path,
+        USE.NAMES = FALSE
+    )
+    if (
+        !length(abs_paths) ||
+            !all(file.exists(abs_paths) & !dir.exists(abs_paths))
+    ) {
+        return(FALSE)
+    }
+    sql_paths <- paste(ddb_literal(conn, abs_paths), collapse = ", ")
+    existing_dt <- tryCatch(
+        ddb_query(
+            conn,
+            sprintf(
+                "SELECT * FROM read_parquet([%s], hive_partitioning = false)",
+                sql_paths
+            )
+        ),
+        error = function(error) NULL
+    )
+    reanalysis__extract_payload_matches(existing_dt, expected_rows)
+}
+# }}}
+
 # Persist normalized reanalysis rows through the same plan/result/artifact
 # tables and Parquet writer used by CMIP6 extraction.
 # reanalysis__persist {{{
@@ -1129,80 +1387,34 @@ reanalysis__persist <- function(
     raw,
     identities,
     overwrite = FALSE,
-    extraction_method = "nearest"
+    extraction_method = "nearest",
+    resume = TRUE
 ) {
     store__check_open(store)
     n_vars <- length(variables)
     plan_ids <- character(n_vars)
+    reused_var <- rep.int(FALSE, n_vars)
     jobs <- stats::setNames(vector("list", n_vars), variables)
     file_rows <- vector("list", n_vars)
     plan_rows <- vector("list", n_vars)
     result_rows <- vector("list", n_vars)
     grid_source_rows <- vector("list", n_vars)
+    prep_rows <- vector("list", n_vars)
+    lineages <- vector("list", n_vars)
+    src_vars_list <- vector("list", n_vars)
+    sources_list <- vector("list", n_vars)
+    priv <- store__private(store)
+
+    # Pass 1: preflight reuse eligibility and overwrite conflicts across all
+    # variables before publishing any Parquet or artifact rows so a conflict on
+    # a later variable never leaves earlier variables partially materialized.
     for (idx in seq_along(variables)) {
         variable <- variables[[idx]]
         source_variables <- era5__source_variables(variable, spec@product)
         source_variable <- source_variables[[1L]]
         source <- raw[[source_variable]]
         file_key <- identities$file_keys[[variable]]
-        is_parquet <- grepl("[.]parquet$", source$path, ignore.case = TRUE)
-        source_abs <- store_abs_path(source$path, store$path)
-        root_prefix <- paste0(
-            sub("/+$", "", store_normalize_path(store$path)),
-            "/"
-        )
-        # Only register source artifacts owned inside `store$path`. When a batch
-        # child store hydrates from the shared root reanalysis store, its own
-        # normalized Parquet extracts are registered below while file_catalog
-        # retains the shared source checksum and size without violating the
-        # child store root boundary.
-        artifact_id <- if (startsWith(source_abs, root_prefix)) {
-            store$register_artifact(
-                kind = if (isTRUE(is_parquet)) "extract" else "netcdf",
-                path = source$path,
-                role = if (isTRUE(is_parquet)) "source" else "download",
-                project = toupper(spec@dataset),
-                query_id = identities$query_id,
-                file_key = file_key,
-                source_url = sprintf(
-                    "https://cds.climate.copernicus.eu/datasets/%s",
-                    dataset_id
-                ),
-                metadata = list(
-                    provider = spec@provider,
-                    dataset = spec@dataset,
-                    product = spec@product,
-                    access = access,
-                    request_ids = unname(vapply(
-                        raw[source_variables],
-                        function(value) as.character(value$request_id),
-                        character(1L)
-                    )),
-                    source_variables = source_variables,
-                    source_paths = unname(vapply(
-                        raw[source_variables],
-                        `[[`,
-                        character(1L),
-                        "path"
-                    ))
-                )
-            )
-        } else {
-            NA_character_
-        }
         rows <- normalized$data[normalized$data$variable_id == variable]
-        file <- reanalysis__file_row(
-            store,
-            spec,
-            variable,
-            frequencies[[variable]],
-            dataset_id,
-            source$path,
-            artifact_id,
-            identities,
-            normalized$grid,
-            rows
-        )
         now <- state__now_utc()
         plan <- data.frame(
             plan_id = identities$plan_ids[[variable]],
@@ -1223,6 +1435,11 @@ reanalysis__persist <- function(
             updated_at = now,
             stringsAsFactors = FALSE
         )
+        grid_label <- sprintf(
+            "%.3f_%.3f",
+            normalized$grid$lat,
+            normalized$grid$lon
+        )
         row_meta <- list(
             plan_id = plan$plan_id[[1L]],
             file_key = file_key,
@@ -1233,20 +1450,124 @@ reanalysis__persist <- function(
             variant_label = "reanalysis",
             table_id = dataset_id,
             variable = variable,
-            grid_label = file$grid_label[[1L]],
+            grid_label = grid_label,
             method = extraction_method
         )
-        for (col in names(row_meta)) {
-            data.table::set(rows, j = col, value = row_meta[[col]])
+        prepared_rows <- reanalysis__prepare_extract_rows(rows, row_meta)
+        can_reuse <- isTRUE(resume) &&
+            !isTRUE(overwrite) &&
+            reanalysis__extract_reusable(
+                store = store,
+                plan_id = plan$plan_id[[1L]],
+                expected_rows = prepared_rows
+            )
+        plan_ids[[idx]] <- plan$plan_id
+        jobs[[idx]] <- unname(vapply(
+            raw[source_variables],
+            function(value) as.character(value$request_id),
+            character(1L)
+        ))
+        if (isTRUE(can_reuse)) {
+            reused_var[[idx]] <- TRUE
+            next
         }
+
+        lineage <- reanalysis__source_lineage(raw, source_variables)
+        cached_sha <- if (source$path %in% names(lineage$path_hashes)) {
+            lineage$path_hashes[[source$path]]
+        } else {
+            NULL
+        }
+        file <- reanalysis__file_row(
+            store,
+            spec,
+            variable,
+            frequencies[[variable]],
+            dataset_id,
+            source$path,
+            NA_character_,
+            identities,
+            normalized$grid,
+            prepared_rows,
+            checksum = cached_sha
+        )
+        if (!isTRUE(overwrite)) {
+            out_path <- store_extract__output_path(
+                priv,
+                data.table::as.data.table(plan),
+                data.table::as.data.table(file),
+                project = toupper(spec@dataset)
+            )
+            if (file.exists(out_path)) {
+                cli::cli_abort(
+                    "Parquet file already exists and `overwrite = FALSE`: {.path {out_path}}."
+                )
+            }
+        }
+        file_rows[[idx]] <- file
+        plan_rows[[idx]] <- plan
+        prep_rows[[idx]] <- prepared_rows
+        lineages[[idx]] <- lineage
+        src_vars_list[[idx]] <- source_variables
+        sources_list[[idx]] <- source
+    }
+
+    # Pass 2: materialize partitions and register source artifacts only for
+    # non-reused variables after every conflict check above succeeded.
+    write_idx <- which(!reused_var)
+    root_prefix <- paste0(
+        sub("/+$", "", store_normalize_path(store$path)),
+        "/"
+    )
+    for (idx in write_idx) {
+        variable <- variables[[idx]]
+        plan <- plan_rows[[idx]]
+        file <- file_rows[[idx]]
+        source <- sources_list[[idx]]
+        source_variables <- src_vars_list[[idx]]
+        file_key <- identities$file_keys[[variable]]
+        is_parquet <- grepl("[.]parquet$", source$path, ignore.case = TRUE)
+        source_abs <- store_abs_path(source$path, store$path)
         results <- store__write_extract_partitions(
             store,
-            rows,
+            prep_rows[[idx]],
             data.table::as.data.table(plan),
             data.table::as.data.table(file),
             overwrite = overwrite,
-            project = toupper(spec@dataset)
+            project = toupper(spec@dataset),
+            source_lineage = lineages[[idx]]
         )
+        artifact_id <- if (startsWith(source_abs, root_prefix)) {
+            store$register_artifact(
+                kind = if (isTRUE(is_parquet)) "extract" else "netcdf",
+                path = source$path,
+                role = if (isTRUE(is_parquet)) "source" else "download",
+                project = toupper(spec@dataset),
+                query_id = identities$query_id,
+                file_key = file_key,
+                source_url = sprintf(
+                    "https://cds.climate.copernicus.eu/datasets/%s",
+                    dataset_id
+                ),
+                metadata = list(
+                    provider = spec@provider,
+                    dataset = spec@dataset,
+                    product = spec@product,
+                    access = access,
+                    request_ids = jobs[[idx]],
+                    source_variables = source_variables,
+                    source_paths = unname(vapply(
+                        raw[source_variables],
+                        `[[`,
+                        character(1L),
+                        "path"
+                    ))
+                )
+            )
+        } else {
+            NA_character_
+        }
+        file$local_artifact_id <- artifact_id
         grid_source <- data.frame(
             source_row_id = state__hash(plan$plan_id, "grid", 1L),
             plan_id = plan$plan_id,
@@ -1261,21 +1582,14 @@ reanalysis__persist <- function(
             grid_elevation_m = normalized$grid$elevation_m,
             grid_dist_km = normalized$grid$distance_km,
             weight = 1,
-            created_at = now,
+            created_at = plan$created_at[[1L]],
             stringsAsFactors = FALSE
         )
         file_rows[[idx]] <- file
-        plan_rows[[idx]] <- plan
         result_rows[[idx]] <- as.data.frame(results)
         grid_source_rows[[idx]] <- grid_source
-        plan_ids[[idx]] <- plan$plan_id
-        jobs[[idx]] <- unname(vapply(
-            raw[source_variables],
-            function(value) as.character(value$request_id),
-            character(1L)
-        ))
     }
-    if (n_vars) {
+    if (length(write_idx)) {
         tx_spec <- function(table, column, rows_list, keys = NULL) {
             rows_df <- as.data.frame(data.table::rbindlist(
                 rows_list,
@@ -1292,18 +1606,18 @@ reanalysis__persist <- function(
         store_catalog__replace_rows_tx(
             store,
             list(
-                tx_spec("file_catalog", "file_key", file_rows),
-                tx_spec("extraction_plan", "plan_id", plan_rows),
+                tx_spec("file_catalog", "file_key", file_rows[write_idx]),
+                tx_spec("extraction_plan", "plan_id", plan_rows[write_idx]),
                 tx_spec(
                     "extraction_result",
                     "plan_id",
-                    result_rows,
-                    keys = unique(plan_ids)
+                    result_rows[write_idx],
+                    keys = unique(plan_ids[write_idx])
                 ),
                 tx_spec(
                     "extraction_grid_source",
                     "source_row_id",
-                    grid_source_rows
+                    grid_source_rows[write_idx]
                 )
             ),
             store = store
@@ -1798,7 +2112,8 @@ reanalysis__materialize <- function(
         dataset_id,
         raw,
         identities,
-        overwrite = overwrite
+        overwrite = overwrite,
+        resume = resume
     )
 }
 # }}}
