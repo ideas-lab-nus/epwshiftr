@@ -1541,9 +1541,10 @@ shift_resolve__resolve_file_services <- function(
         check = list(
             level = "url",
             # No-download workflows sample exact DDS endpoints per data node;
-            # the extraction stage still opens and validates every chosen file.
-            timeout = if (isTRUE(require_opendap)) 20 else 5,
-            concurrency = if (isTRUE(require_opendap)) 1L else 32L,
+            # ordinary resolution bounds concurrent host probes and gives slow
+            # THREDDS endpoints headroom to complete before timing out.
+            timeout = if (isTRUE(require_opendap)) 20 else 10,
+            concurrency = if (isTRUE(require_opendap)) 1L else 8L,
             sample_per_node = if (
                 isTRUE(require_opendap) && !isTRUE(has_local_od)
             ) {

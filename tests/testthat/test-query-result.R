@@ -2068,6 +2068,7 @@ test_that("URL checks bound active waves and preserve completed results", {
             invisible(handle)
         },
         multi_run = function(timeout, poll, pool) {
+            expect_false(isTRUE(poll))
             deadlines <<- c(deadlines, timeout)
             if (mode == "error" && pool$index == 2L) {
                 stop("pool failed")
@@ -3277,6 +3278,49 @@ test_that("query_result__reach_urls() unifies http and node modes with exact sch
         query_result__reach_urls(ok_url, mode = "bogus"),
         "should be one of"
     )
+})
+
+test_that("query_result__run_url_checks drains all staggered handles in one wave", {
+    skip_on_cran()
+    skip_if_not_installed("webfakes")
+
+    app <- webfakes::new_app()
+    for (i in seq_len(8L)) {
+        local({
+            delay_sec <- i * 0.015
+            path <- sprintf("/stagger/%d", i)
+            app$head(path, function(req, res) {
+                Sys.sleep(delay_sec)
+                res$set_status(200L)$send("")
+            })
+        })
+    }
+    proc <- webfakes::new_app_process(app)
+    withr::defer(proc$stop())
+
+    urls <- sprintf("%s/stagger/%d", proc$url(), seq_len(8L))
+    serial_called <- character()
+    res <- query_result__run_url_checks(
+        urls = urls,
+        timeout = 5,
+        network_policy = NULL,
+        concurrency = 8L,
+        retry_failed = FALSE,
+        serial_check = function(url) {
+            serial_called <<- c(serial_called, url)
+            list(reachable = FALSE, error = "unexpected serial fallback")
+        },
+        done_result = function(response, url, started_at) {
+            list(
+                reachable = identical(as.integer(response$status_code), 200L),
+                error = NA_character_
+            )
+        }
+    )
+
+    expect_length(serial_called, 0L)
+    expect_named(res, urls)
+    expect_true(all(vapply(res, `[[`, logical(1L), "reachable")))
 })
 # }}}
 

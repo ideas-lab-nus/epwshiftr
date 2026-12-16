@@ -329,9 +329,11 @@ query_result__run_url_checks <- function(
             },
             add = TRUE
         )
+        # Cap per-host connections to avoid overwhelming one THREDDS/ESGF node
+        # while still draining the entire wave concurrently below.
         pool <- curl::new_pool(
             total_con = length(indices),
-            host_con = length(indices)
+            host_con = min(length(indices), 6L)
         )
         # Capture each index and start value before registering its
         # callbacks in the current active wave.
@@ -381,9 +383,11 @@ query_result__run_url_checks <- function(
                 )
             })
         }
+        # Use poll = FALSE so multi_run drains the full wave instead of
+        # returning after the first response and letting on.exit cancel siblings.
         curl::multi_run(
             timeout = max(2 * timeout, 1),
-            poll = TRUE,
+            poll = FALSE,
             pool = pool
         )
     }
