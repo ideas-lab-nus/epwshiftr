@@ -535,25 +535,29 @@ query_result__effective_proxy <- function(urls, hosts, proxy = NULL) {
 }
 # }}}
 
-# Extract normalized lower-case host keys so wave admission and contention
-# tracking match across default ports, userinfo, and host casing. When an
-# explicit or environment proxy applies, HTTP/HTTPS URLs collapse onto one proxy
-# key so waves respect libcurl's per-proxy host connection cap.
-# query_result__wave_host {{{
-query_result__wave_host <- function(urls, proxy = NULL) {
-    n <- length(urls)
+# Extract normalized lower-case hostnames from URLs or proxy specs without scheme.
+# query_result__extract_host {{{
+query_result__extract_host <- function(values, allow_schemeless = FALSE) {
+    n <- length(values)
     if (!n) {
         return(character())
     }
-    raw_urls <- as.character(urls)
+    raw_vals <- trimws(as.character(values))
     hosts <- rep.int("_default", n)
-    has_scheme <- !is.na(raw_urls) &
-        grepl("^[A-Za-z][A-Za-z0-9+.-]*://", raw_urls)
+    has_scheme <- !is.na(raw_vals) &
+        grepl("^[A-Za-z][A-Za-z0-9+.-]*://", raw_vals)
+    if (isTRUE(allow_schemeless)) {
+        add_scheme <- !is.na(raw_vals) & nzchar(raw_vals) & !has_scheme
+        if (any(add_scheme)) {
+            raw_vals[add_scheme] <- paste0("http://", raw_vals[add_scheme])
+            has_scheme[add_scheme] <- TRUE
+        }
+    }
     if (any(has_scheme)) {
         auth <- sub(
             "^[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*).*$",
             "\\1",
-            raw_urls[has_scheme]
+            raw_vals[has_scheme]
         )
         # Strip optional userinfo@ before dropping trailing :port.
         auth <- sub("^.*@", "", auth)
@@ -568,10 +572,32 @@ query_result__wave_host <- function(urls, proxy = NULL) {
         ok <- !is.na(auth) & nzchar(auth)
         hosts[which(has_scheme)[ok]] <- auth[ok]
     }
+    hosts
+}
+# }}}
+
+# Extract normalized lower-case host keys so wave admission and contention
+# tracking match across default ports, userinfo, and host casing. When an
+# explicit or environment proxy applies, HTTP/HTTPS URLs collapse onto one proxy
+# key so waves respect libcurl's per-proxy host connection cap.
+# query_result__wave_host {{{
+query_result__wave_host <- function(urls, proxy = NULL) {
+    n <- length(urls)
+    if (!n) {
+        return(character())
+    }
+    raw_urls <- as.character(urls)
+    hosts <- query_result__extract_host(raw_urls, allow_schemeless = FALSE)
     eff_proxy <- query_result__effective_proxy(raw_urls, hosts, proxy = proxy)
     use_proxy <- !is.na(eff_proxy) & nzchar(eff_proxy)
     if (any(use_proxy)) {
-        hosts[use_proxy] <- paste0("_proxy:", tolower(eff_proxy[use_proxy]))
+        hosts[use_proxy] <- paste0(
+            "_proxy:",
+            query_result__extract_host(
+                eff_proxy[use_proxy],
+                allow_schemeless = TRUE
+            )
+        )
     }
     hosts
 }
@@ -702,16 +728,74 @@ query_result__resolve_redirect_url <- function(base_url, location) {
     if (is.null(loc)) {
         return(NULL)
     }
+    normalize_path <- function(raw_path) {
+        if (!nzchar(raw_path)) {
+            return("")
+        }
+        segs <- strsplit(
+            paste0(sub("^/", "", raw_path), "\001"),
+            "/",
+            fixed = TRUE
+        )[[1L]]
+        segs[[length(segs)]] <- sub("\001$", "", segs[[length(segs)]])
+        stack <- character()
+        n_seg <- length(segs)
+        for (idx in seq_len(n_seg)) {
+            seg <- segs[[idx]]
+            if (identical(seg, ".")) {
+                if (idx == n_seg) {
+                    stack <- c(stack, "")
+                }
+            } else if (identical(seg, "..")) {
+                if (length(stack)) {
+                    stack <- stack[-length(stack)]
+                }
+                if (idx == n_seg) {
+                    stack <- c(stack, "")
+                }
+            } else {
+                stack <- c(stack, seg)
+            }
+        }
+        paste0("/", paste(stack, collapse = "/"))
+    }
+    normalize_resolved_url <- function(url) {
+        url <- sub("#.*$", "", url)
+        if (!grepl("^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]+", url)) {
+            return(query_result__encode_redirect_url(url))
+        }
+        u_origin <- sub(
+            "^([A-Za-z][A-Za-z0-9+.-]*://[^/?#]+).*$",
+            "\\1",
+            url
+        )
+        u_rest <- substr(url, nchar(u_origin) + 1L, nchar(url))
+        if (!nzchar(u_rest) || startsWith(u_rest, "?")) {
+            return(query_result__encode_redirect_url(url))
+        }
+        u_path <- sub("\\?.*$", "", u_rest)
+        u_query <- if (grepl("\\?", u_rest, fixed = FALSE)) {
+            sub("^[^?]*", "", u_rest)
+        } else {
+            ""
+        }
+        query_result__encode_redirect_url(paste0(
+            u_origin,
+            normalize_path(u_path),
+            u_query
+        ))
+    }
+
     loc <- sub("#.*$", "", loc)
     if (!nzchar(loc)) {
-        return(query_result__encode_redirect_url(sub("#.*$", "", base_url)))
+        return(normalize_resolved_url(base_url))
     }
     if (grepl("^[A-Za-z][A-Za-z0-9+.-]*:", loc)) {
-        return(query_result__encode_redirect_url(loc))
+        return(normalize_resolved_url(loc))
     }
     scheme <- sub("^([A-Za-z][A-Za-z0-9+.-]*):.*$", "\\1", base_url)
     if (startsWith(loc, "//")) {
-        return(query_result__encode_redirect_url(paste0(scheme, ":", loc)))
+        return(normalize_resolved_url(paste0(scheme, ":", loc)))
     }
     origin <- sub(
         "^([A-Za-z][A-Za-z0-9+.-]*://[^/?#]+).*$",
@@ -719,12 +803,12 @@ query_result__resolve_redirect_url <- function(base_url, location) {
         base_url
     )
     if (startsWith(loc, "/")) {
-        return(query_result__encode_redirect_url(paste0(origin, loc)))
+        return(normalize_resolved_url(paste0(origin, loc)))
     }
     base_no_frag <- sub("#.*$", "", base_url)
     base_no_query <- sub("\\?.*$", "", base_no_frag)
     if (startsWith(loc, "?")) {
-        return(query_result__encode_redirect_url(paste0(base_no_query, loc)))
+        return(normalize_resolved_url(paste0(base_no_query, loc)))
     }
     rel_path <- sub("\\?.*$", "", loc)
     rel_query <- if (grepl("\\?", loc, fixed = FALSE)) {
@@ -739,34 +823,11 @@ query_result__resolve_redirect_url <- function(base_url, location) {
     )
     if (!nzchar(base_path)) {
         base_path <- "/"
+    } else {
+        base_path <- normalize_path(base_path)
     }
     raw_path <- paste0(sub("[^/]*$", "", base_path), rel_path)
-    segs <- strsplit(
-        paste0(sub("^/", "", raw_path), "\001"),
-        "/",
-        fixed = TRUE
-    )[[1L]]
-    segs[[length(segs)]] <- sub("\001$", "", segs[[length(segs)]])
-    stack <- character()
-    n_seg <- length(segs)
-    for (idx in seq_len(n_seg)) {
-        seg <- segs[[idx]]
-        if (identical(seg, ".")) {
-            if (idx == n_seg) {
-                stack <- c(stack, "")
-            }
-        } else if (identical(seg, "..")) {
-            if (length(stack)) {
-                stack <- stack[-length(stack)]
-            }
-            if (idx == n_seg) {
-                stack <- c(stack, "")
-            }
-        } else {
-            stack <- c(stack, seg)
-        }
-    }
-    norm_path <- paste0("/", paste(stack, collapse = "/"))
+    norm_path <- normalize_path(raw_path)
     query_result__encode_redirect_url(paste0(origin, norm_path, rel_query))
 }
 # }}}

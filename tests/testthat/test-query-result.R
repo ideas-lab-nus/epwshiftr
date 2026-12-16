@@ -2175,21 +2175,15 @@ test_that("URL checks bound active waves and preserve completed results", {
     run(
         urls = c(
             sprintf("https://node-a.example.org/f%d.nc", seq_len(12L)),
-            sprintf("https://node-b.example.org/f%d.nc", seq_len(12L))
-        ),
-        concurrency = 8L
-    )
-    expect_identical(wave_sizes, c(8L, 8L, 8L))
-    expect_identical(host_cons, 6L)
-    run(
-        urls = c(
-            sprintf("https://node-a.example.org/f%d.nc", seq_len(12L)),
             sprintf("https://node-b.example.org/f%d.nc", seq_len(4L))
         ),
         concurrency = 8L
     )
     expect_identical(wave_sizes, c(8L, 8L))
     expect_identical(host_cons, 6L)
+    w1_hosts <- query_result__url_host(wave_urls[[1L]])
+    expect_identical(sum(w1_hosts == "node-a.example.org"), 6L)
+    expect_identical(sum(w1_hosts == "node-b.example.org"), 2L)
     run(
         urls = c(
             sprintf("https://node-a.example.org/f%d.nc", seq_len(6L)),
@@ -2253,6 +2247,15 @@ test_that("URL checks bound active waves and preserve completed results", {
             "/real?name=first last&ok=a%20b"
         ),
         "https://esgf.example.org/real?name=first+last&ok=a%20b"
+    )
+    hop1_norm <- query_result__resolve_redirect_url(
+        "https://esgf.example.org/start",
+        "/catalog/v1/.."
+    )
+    expect_identical(hop1_norm, "https://esgf.example.org/catalog/")
+    expect_identical(
+        query_result__resolve_redirect_url(hop1_norm, "file.nc.dds"),
+        "https://esgf.example.org/catalog/file.nc.dds"
     )
 })
 

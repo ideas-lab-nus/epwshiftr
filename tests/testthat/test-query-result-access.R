@@ -764,19 +764,36 @@ test_that("query_result__alloc_slots apportions leftover slots by fractional quo
                     if (has_cidr) {
                         "127.0.0.2"
                     } else {
-                        "_proxy:http://proxy.example:8080"
+                        "_proxy:proxy.example"
                     },
                     if (has_cidr) {
                         "192.168.1.42"
                     } else {
-                        "_proxy:http://proxy.example:8080"
+                        "_proxy:proxy.example"
                     },
                     "[::1]",
-                    "_proxy:http://proxy.example:8080",
-                    "_proxy:http://proxy.example:8080"
+                    "_proxy:proxy.example",
+                    "_proxy:proxy.example"
                 )
             )
         }
+    )
+    withr::with_envvar(
+        c(
+            HTTP_PROXY = "",
+            HTTPS_PROXY = "",
+            http_proxy = "http://127.0.0.1:8080/",
+            https_proxy = "127.0.0.1:8080",
+            no_proxy = "",
+            NO_PROXY = ""
+        ),
+        expect_identical(
+            query_result__wave_host(c(
+                "http://node-a.example.org/f1.nc",
+                "https://node-b.example.org/f2.nc"
+            )),
+            rep("_proxy:127.0.0.1", 2L)
+        )
     )
     withr::with_envvar(
         c(
@@ -790,7 +807,7 @@ test_that("query_result__alloc_slots apportions leftover slots by fractional quo
                 "http://node-a.example.org/f1.nc",
                 "http://node-b.example.org/f1.nc"
             )),
-            rep("_proxy:http://proxy.example:8080", 2L)
+            rep("_proxy:proxy.example", 2L)
         )
     )
     withr::with_envvar(
@@ -805,7 +822,7 @@ test_that("query_result__alloc_slots apportions leftover slots by fractional quo
                 "http://node-a.example.org/f1.nc",
                 "http://node-b.example.org/f1.nc"
             )),
-            rep("_proxy:http://proxy.example:8080", 2L)
+            rep("_proxy:proxy.example", 2L)
         )
     )
     if (!identical(.Platform$OS.type, "windows")) {
