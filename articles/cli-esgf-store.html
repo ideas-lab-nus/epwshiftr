@@ -492,9 +492,11 @@ providers:</p>
 <span id="cb15-4"><a href="#cb15-4" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> shift summary <span class="at">--run</span> <span class="op">&lt;</span>run_id<span class="op">&gt;</span> --weather</span></code></pre></div>
 <p><code>shift list</code> returns the newest 20 records by default
 (<code>--limit N</code> changes this) with complete IDs and store paths.
-Batch children show their parent batch and own store; use that child
-store when passing its run ID to another command. An unreadable record
-remains visible as <code>unavailable</code> with an error.</p>
+Batch children record their parent batch and share the same unified root
+store; pass the root <code>--store</code> together with either
+<code>--batch &lt;batch_id&gt;</code> or a child’s
+<code>--run &lt;run_id&gt;</code>. An unreadable record remains visible
+as <code>unavailable</code> with an error.</p>
 <p><code>shift summary</code> groups cases and outputs by method, model,
 scenario, period, member, and grid. It distinguishes recorded EPWs from
 available local files and retains output type, weather years,
@@ -814,6 +816,40 @@ it is opt-in:</p>
 <span id="cb46-3"><a href="#cb46-3" tabindex="-1"></a></span>
 <span id="cb46-4"><a href="#cb46-4" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage cleanup <span class="at">--scope</span> tmp <span class="at">--older-than</span> 604800</span>
 <span id="cb46-5"><a href="#cb46-5" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store storage cleanup <span class="at">--scope</span> tmp <span class="at">--older-than</span> 604800 <span class="at">--execute</span></span></code></pre></div>
+<p>While <code>storage cleanup</code> targets downloader staging under
+<code>downloads/</code> and <code>tmp/</code>, <code>shift prune</code>
+manages workflow-level storage across the unified root store— reclaiming
+transient batch acquisition caches (<code>shared_acquisitions</code>),
+recoverable morphing Parquet intermediates (<code>morph_parquet</code>),
+redundant internal EPW copies whose external deliveries pass SHA-256
+verification (<code>exported_outputs</code>), staging files
+(<code>tmp</code>), and unreferenced download records
+(<code>orphan_records</code>), plus opt-in <code>morph_process</code>,
+<code>untracked_files</code>, and <code>extracts</code> scopes, while
+optionally compacting <code>manifest.duckdb</code> via
+<code>CHECKPOINT</code>.</p>
+<p>Like <code>storage cleanup</code>, <code>shift prune</code> defaults
+to dry-run preview mode and requires <code>--apply</code> to delete
+files or update metadata:</p>
+<div class="sourceCode" id="cb47"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb47-1"><a href="#cb47-1" tabindex="-1"></a><span class="co"># Preview reclaimable artifacts across the root store (dry-run by default)</span></span>
+<span id="cb47-2"><a href="#cb47-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift prune</span>
+<span id="cb47-3"><a href="#cb47-3" tabindex="-1"></a></span>
+<span id="cb47-4"><a href="#cb47-4" tabindex="-1"></a><span class="co"># Scope preview or pruning to a single run or batch</span></span>
+<span id="cb47-5"><a href="#cb47-5" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift prune <span class="at">--batch</span> <span class="op">&lt;</span>batch_id<span class="op">&gt;</span></span>
+<span id="cb47-6"><a href="#cb47-6" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift prune <span class="at">--run</span> <span class="op">&lt;</span>run_id<span class="op">&gt;</span> --apply</span>
+<span id="cb47-7"><a href="#cb47-7" tabindex="-1"></a></span>
+<span id="cb47-8"><a href="#cb47-8" tabindex="-1"></a><span class="co"># Filter by age and/or select explicit scopes (skip CHECKPOINT with --no-compact)</span></span>
+<span id="cb47-9"><a href="#cb47-9" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift prune <span class="at">--older-than</span> 7d <span class="at">--apply</span></span>
+<span id="cb47-10"><a href="#cb47-10" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store shift prune <span class="dt">\</span></span>
+<span id="cb47-11"><a href="#cb47-11" tabindex="-1"></a>  <span class="at">--scope</span> morph_parquet,extracts <span class="at">--apply</span> <span class="at">--no-compact</span></span>
+<span id="cb47-12"><a href="#cb47-12" tabindex="-1"></a></span>
+<span id="cb47-13"><a href="#cb47-13" tabindex="-1"></a><span class="co"># Machine-readable JSON preview or summary</span></span>
+<span id="cb47-14"><a href="#cb47-14" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> shift prune <span class="at">--batch</span> <span class="op">&lt;</span>batch_id<span class="op">&gt;</span></span></code></pre></div>
+<p>Active runs, batches, and downloader sessions are skipped
+automatically. Invalid <code>--scope</code> values, malformed
+<code>--older-than</code> cutoffs, or passing both <code>--run</code>
+and <code>--batch</code> exit with usage status <code>2</code>. See <a href="esg-store.html#prune-and-compact-a-store">Manage ESG Stores</a>
+for the full 8-scope reference and protection rules.</p>
 </div>
 <div class="section level2">
 <h2 id="use-json-and-jsonl-for-automation">Use JSON and JSONL for Automation<a class="anchor" aria-label="anchor" href="#use-json-and-jsonl-for-automation"></a>
@@ -822,10 +858,10 @@ it is opt-in:</p>
 another script should consume a complete result. Add
 <code>--jsonl</code> with <code>download watch --follow</code> when a
 script should consume streaming progress events one object per line.</p>
-<div class="sourceCode" id="cb47"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb47-1"><a href="#cb47-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> query status <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
-<span id="cb47-2"><a href="#cb47-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> download watch <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
-<span id="cb47-3"><a href="#cb47-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> storage validate <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
-<span id="cb47-4"><a href="#cb47-4" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--jsonl</span> download watch <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --follow</span></code></pre></div>
+<div class="sourceCode" id="cb48"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb48-1"><a href="#cb48-1" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> query status <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
+<span id="cb48-2"><a href="#cb48-2" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> download watch <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
+<span id="cb48-3"><a href="#cb48-3" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--json</span> storage validate <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span></span>
+<span id="cb48-4"><a href="#cb48-4" tabindex="-1"></a><span class="ex">epwshiftr</span> <span class="at">--store</span> ~/cmip6-store <span class="at">--jsonl</span> download watch <span class="at">--query</span> <span class="op">&lt;</span>query_id<span class="op">&gt;</span> --follow</span></code></pre></div>
 <p>Use <code>--quiet</code> when you only need the process status. CLI
 status codes are:</p>
 <ul>
@@ -841,14 +877,15 @@ status codes are:</p>
 <h2 id="command-groups">Command Groups<a class="anchor" aria-label="anchor" href="#command-groups"></a>
 </h2>
 <p>Use built-in help for the complete command list:</p>
-<div class="sourceCode" id="cb48"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb48-1"><a href="#cb48-1" tabindex="-1"></a><span class="ex">epwshiftr</span> help</span>
-<span id="cb48-2"><a href="#cb48-2" tabindex="-1"></a><span class="ex">epwshiftr</span> help query add</span>
-<span id="cb48-3"><a href="#cb48-3" tabindex="-1"></a><span class="ex">epwshiftr</span> help download run</span>
-<span id="cb48-4"><a href="#cb48-4" tabindex="-1"></a><span class="ex">epwshiftr</span> help shift run</span>
-<span id="cb48-5"><a href="#cb48-5" tabindex="-1"></a><span class="ex">epwshiftr</span> help shift replay</span>
-<span id="cb48-6"><a href="#cb48-6" tabindex="-1"></a><span class="ex">epwshiftr</span> help extract plan</span>
-<span id="cb48-7"><a href="#cb48-7" tabindex="-1"></a><span class="ex">epwshiftr</span> help morph run</span>
-<span id="cb48-8"><a href="#cb48-8" tabindex="-1"></a><span class="ex">epwshiftr</span> help storage validate</span></code></pre></div>
+<div class="sourceCode" id="cb49"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb49-1"><a href="#cb49-1" tabindex="-1"></a><span class="ex">epwshiftr</span> help</span>
+<span id="cb49-2"><a href="#cb49-2" tabindex="-1"></a><span class="ex">epwshiftr</span> help query add</span>
+<span id="cb49-3"><a href="#cb49-3" tabindex="-1"></a><span class="ex">epwshiftr</span> help download run</span>
+<span id="cb49-4"><a href="#cb49-4" tabindex="-1"></a><span class="ex">epwshiftr</span> help shift run</span>
+<span id="cb49-5"><a href="#cb49-5" tabindex="-1"></a><span class="ex">epwshiftr</span> help shift replay</span>
+<span id="cb49-6"><a href="#cb49-6" tabindex="-1"></a><span class="ex">epwshiftr</span> help shift prune</span>
+<span id="cb49-7"><a href="#cb49-7" tabindex="-1"></a><span class="ex">epwshiftr</span> help extract plan</span>
+<span id="cb49-8"><a href="#cb49-8" tabindex="-1"></a><span class="ex">epwshiftr</span> help morph run</span>
+<span id="cb49-9"><a href="#cb49-9" tabindex="-1"></a><span class="ex">epwshiftr</span> help storage validate</span></code></pre></div>
 <p>The command groups intentionally mirror the package boundaries:</p>
 <ul>
 <li>
@@ -863,7 +900,7 @@ inspect downloads;</li>
 <code>shift</code>: Draft 2020-12 spec config,
 request/collect/extract/morph/EPW workflow runs,
 <code>spec</code>/<code>lock</code> export, offline <code>verify</code>,
-and <code>replay</code>;</li>
+<code>replay</code>, and store <code>prune</code>;</li>
 <li>
 <code>extract</code>: store-ID extraction planning, execution,
 coverage, and artifacts;</li>

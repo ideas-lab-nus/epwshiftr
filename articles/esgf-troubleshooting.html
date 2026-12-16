@@ -363,6 +363,34 @@ preview-first. Execute only after reviewing actions.</p>
 <div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">store</span><span class="op">$</span><span class="fu">repair_files</span><span class="op">(</span><span class="va">validation</span><span class="op">$</span><span class="va">actions</span>, dry_run <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="va">store</span><span class="op">$</span><span class="fu">cleanup_downloads</span><span class="op">(</span>scope <span class="op">=</span> <span class="st">"tmp"</span>, older_than <span class="op">=</span> <span class="fl">7</span> <span class="op">*</span> <span class="fl">24</span> <span class="op">*</span> <span class="fl">3600</span>, dry_run <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div>
+<div class="section level3">
+<h3 id="pruning-skips-and-offline-resume">Pruning Skips and Offline Resume<a class="anchor" aria-label="anchor" href="#pruning-skips-and-offline-resume"></a>
+</h3>
+<p>When <code><a href="../reference/shift_prune.html">shift_prune()</a></code> leaves files behind or marks items
+skipped, check why before forcing opt-in scopes:</p>
+<ul>
+<li>
+<code>skipped_active &gt; 0</code>: active runs, active batches, or
+active downloader sessions/jobs protect their linked files until those
+workflows reach a terminal state or are cancelled.</li>
+<li>Internal EPW files retained under <code>exported_outputs</code>:
+<code><a href="../reference/shift_prune.html">shift_prune()</a></code> only reclaims a store-internal EPW copy after
+verifying that every referencing run’s external delivered EPW exists on
+disk and passes byte-size and SHA-256 verification against both the
+manifest and the internal copy. Missing or edited external deliverables
+intentionally block reclamation.</li>
+</ul>
+<p>Default <code><a href="../reference/shift_prune.html">shift_prune()</a></code> scopes keep run provenance,
+extracted climate Parquet caches (<code>extracts/</code>), and verified
+external EPWs intact so <code><a href="../reference/shift_api.html">shift_resume()</a></code> can continue offline
+when complete extracts, retained neighborhood caches, or local NetCDF
+downloads already cover the remaining work. If
+<code>shared_acquisitions</code> was reclaimed before a partial batch
+child completed extraction and no local NetCDF downloads cover those
+missing slices, resuming that child re-acquires the missing neighborhood
+slices online from ESGF. See <a href="esg-store.html#prune-and-compact-a-store">Manage ESG Stores</a>
+for scope rules.</p>
+</div>
 </div>
 <div class="section level2">
 <h2 id="extraction-coverage">Extraction Coverage<a class="anchor" aria-label="anchor" href="#extraction-coverage"></a>

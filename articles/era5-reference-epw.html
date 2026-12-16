@@ -195,7 +195,14 @@ one incremental ERA5 cache under <code>&lt;store&gt;/reanalysis/</code>
 (DuckDB metadata in <code>reanalysis.duckdb</code>, content-addressed
 raw NetCDF assets, and normalized hourly UTC Parquet partitions). Only
 missing site/variable/year slices are downloaded, so later stages reuse
-already acquired series with zero duplicate downloads.</p>
+already acquired series with zero duplicate downloads. The shared
+<code>&lt;store&gt;/reanalysis/</code> hourly Parquet cache checks
+matching coordinates and file presence before skipping acquisitions; in
+addition, when <code><a href="../reference/shift_api.html">shift_extract()</a></code> registers and reuses store
+extraction plans (<code>extracts/</code>), it verifies complete
+coverage, non-pruned artifact status, and on-disk Parquet size,
+checksum, and payload integrity so missing, pruned, or corrupted Parquet
+extracts are never silently reused.</p>
 <p>For <code>extraction_method = "nearest"</code> with
 <code>access = "auto"</code> (default) or <code>"arco"</code>, remote
 acquisition uses the fast ERA5 ARCO time-series route. Spatial

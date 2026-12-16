@@ -441,8 +441,15 @@ member and weather year.</p><div class="section">
 <span>  <span class="va">morph_id</span>,</span>
 <span>  <span class="va">dir</span>,</span>
 <span>  separate <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  export_dir <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  keep_internal_outputs <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  overwrite <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  resume <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  reclaim_morph_parquet <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  repair_corrupted <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  owned_output_paths <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  owned_output_ids <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  exclude_run_ids <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  reporter <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div><p></p></div>
 </div><p></p><div class="section">
@@ -459,11 +466,40 @@ outputs.</p></dd>
       <dt><code>separate</code></dt>
 <dd><p>Whether to create case subdirectories.</p></dd>
 
+      <dt><code>export_dir</code></dt>
+<dd><p>Optional external directory where EPW files are
+published when <code>keep_internal_outputs</code> is <code>FALSE</code>.</p></dd>
+
+      <dt><code>keep_internal_outputs</code></dt>
+<dd><p>Whether to keep store-internal EPW
+outputs instead of publishing directly to <code>export_dir</code>.</p></dd>
+
       <dt><code>overwrite</code></dt>
 <dd><p>Whether to overwrite existing EPW files.</p></dd>
 
       <dt><code>resume</code></dt>
 <dd><p>Whether to reuse complete existing EPW outputs.</p></dd>
+
+      <dt><code>reclaim_morph_parquet</code></dt>
+<dd><p>Whether to unlink each verified case's
+intermediate morphed Parquet immediately after readback QA.</p></dd>
+
+      <dt><code>repair_corrupted</code></dt>
+<dd><p>Logical; whether to atomically replace existing
+manifest-owned EPW files that fail integrity verification.</p></dd>
+
+      <dt><code>owned_output_paths</code></dt>
+<dd><p>Optional character vector of file paths already
+owned by prior manifests of the same run that may be replaced
+when <code>repair_corrupted = TRUE</code>.</p></dd>
+
+      <dt><code>owned_output_ids</code></dt>
+<dd><p>Optional character vector of <code>output_id</code> values
+already owned by prior manifests of the same run.</p></dd>
+
+      <dt><code>exclude_run_ids</code></dt>
+<dd><p>Optional character vector of <code>run_id</code> values
+belonging to the active run to exclude from cross-run checks.</p></dd>
 
       <dt><code>reporter</code></dt>
 <dd><p>Optional workflow reporter used by task-level runs.</p></dd>

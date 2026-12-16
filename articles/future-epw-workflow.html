@@ -285,10 +285,24 @@ hourly temperature, while BWS transforms bounded global solar radiation
 and total sky cover. ERA5 is used only by ISIMIP3BASD in this selection
 because that method declares a calibration
 (<code>observed_reference</code>) role. Each method/model child remains
-independently resumable. Output and diagnostic tables include method,
-model, member, and grid columns for downstream analysis.
+independently resumable while sharing the same unified root store
+(batches write lightweight JSON coordination under
+<code>batches/&lt;batch_id&gt;/</code> rather than separate per-child
+DuckDB databases). Output and diagnostic tables include method, model,
+member, and grid columns for downstream analysis.
 <code><a href="../reference/shift_summary.html">shift_summary()</a></code> groups output counts and optional local
 weather statistics by scientific identity; it does not rank methods.</p>
+<p>By default, <code><a href="../reference/shift_api.html">shift_epw_future()</a></code> runs with slim persistent
+storage (<code>shift_control(keep_internal_outputs = FALSE)</code>):
+verified EPW deliverables are written directly to <code>dir</code>
+without keeping duplicate copies inside the store, recoverable hourly
+<code>epw_morph_result</code> Parquet intermediates are reclaimed
+automatically after verified EPW export completes, and completed batch
+<code>shared-acquisitions</code> neighborhood caches are progressively
+reclaimed once all dependent children finish. Pass
+<code>control = shift_control(keep_internal_outputs = TRUE)</code> only
+when you explicitly want to keep internal store copies alongside
+<code>dir</code>.</p>
 <p>For method/model batches, inspect
 <code>shift_history(store = esg_store_dir(), type = "batch")</code> (or
 <code>run@ids$batch_id</code>) to reopen the result in a later R session
@@ -1044,8 +1058,9 @@ period. This is the main sanity check before morphing.</p>
 <code class="sourceCode R"><span><span class="va">coverage</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_inspect</a></span><span class="op">(</span><span class="va">extracted</span>, <span class="st">"coverage"</span><span class="op">)</span></span>
 <span><span class="va">coverage</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span><span class="va">variable_id</span>, <span class="va">complete</span>, <span class="va">status</span>, <span class="va">output_rows</span>, <span class="va">output_file_count</span><span class="op">)</span><span class="op">]</span></span></code></pre></div>
 <p>The extracted values are not stored inside the small stage object.
-They are written as partitioned Parquet files under the store and
-registered in the store manifest.</p>
+They are written as consolidated single-file ZSTD-compressed Parquet
+files (<code>part-&lt;plan_id&gt;.parquet</code> per extraction plan)
+under <code>extracts/</code> and registered in the store manifest.</p>
 <p>Use <code><a href="../reference/shift_api.html">shift_data()</a></code> when you want to inspect the actual
 extracted table without manually finding or reading those Parquet files.
 By default it returns a preview instead of loading everything into
@@ -1227,11 +1242,19 @@ collects those checks in one place.</p>
 <div class="section level3">
 <h3 id="locate-reusable-files">Locate Reusable Files<a class="anchor" aria-label="anchor" href="#locate-reusable-files"></a>
 </h3>
-<p><code><a href="../reference/shift_api.html">shift_outputs()</a></code> lists the written EPW files and their
+<p><code><a href="../reference/shift_api.html">shift_outputs()</a></code> lists the delivered EPW files and their
 case metadata. These are the files to pass to EnergyPlus, archive with a
 simulation run, or reopen with the package’s internal EPW reader. The
-store also keeps the intermediate Parquet artifacts so the workflow can
-be inspected or reused without repeating the remote query.</p>
+store preserves workflow provenance, query catalogs, and reusable
+extracted climate Parquet files (<code>extracts/</code>), while
+<code><a href="../reference/shift_api.html">shift_epw_future()</a></code> reclaims temporary morphing Parquet
+intermediates and avoids duplicate internal EPW copies by default
+(<code>keep_internal_outputs = FALSE</code>). In a manual staged
+pipeline (<code><a href="../reference/shift_api.html">shift_morph()</a></code> followed by
+<code><a href="../reference/shift_api.html">shift_write()</a></code>), exporting to a directory copies the EPW
+files while keeping store-internal EPW copies and morphing Parquet
+intermediates in place until explicitly reclaimed with
+<code><a href="../reference/shift_prune.html">shift_prune()</a></code>.</p>
 <div class="sourceCode" id="cb41"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">outputs</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_outputs</a></span><span class="op">(</span><span class="va">epws</span><span class="op">)</span></span>
 <span><span class="va">outputs</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span></span>
@@ -1243,12 +1266,35 @@ be inspected or reused without repeating the remote query.</p>
 <span><span class="op">)</span><span class="op">]</span></span></code></pre></div>
 </div>
 <div class="section level3">
+<h3 id="reclaim-disk-space">Reclaim Disk Space<a class="anchor" aria-label="anchor" href="#reclaim-disk-space"></a>
+</h3>
+<p>After workflows complete or when cleaning a shared long-lived store,
+use <code><a href="../reference/shift_prune.html">shift_prune()</a></code> to reclaim temporary staging files,
+orphaned download records, residual morphing Parquet intermediates,
+transient batch acquisition caches, and superseded internal EPW copies
+while keeping provenance, logs, and delivered external EPWs intact:</p>
+<div class="sourceCode" id="cb42"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Preview reclaimable artifacts first (dry_run = TRUE is the default)</span></span>
+<span><span class="fu"><a href="../reference/shift_prune.html">shift_prune</a></span><span class="op">(</span><span class="va">run</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/shift_prune.html">shift_prune</a></span><span class="op">(</span><span class="va">batch</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># Apply cleanup across a batch or entire store and compact manifest.duckdb</span></span>
+<span><span class="fu"><a href="../reference/shift_prune.html">shift_prune</a></span><span class="op">(</span><span class="va">batch</span>, dry_run <span class="op">=</span> <span class="cn">FALSE</span>, older_than <span class="op">=</span> <span class="st">"7d"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/shift_prune.html">shift_prune</a></span><span class="op">(</span><span class="va">store_path</span>, dry_run <span class="op">=</span> <span class="cn">FALSE</span>, older_than <span class="op">=</span> <span class="st">"7d"</span><span class="op">)</span></span></code></pre></div>
+<p>Run and batch targets reclaim their own scoped artifacts, while
+store-wide scopes (<code>tmp</code> and <code>orphan_records</code>)
+apply when targeting the root store. See <a href="esg-store.html#prune-and-compact-a-store">Manage ESG Stores</a>
+for the full scope table, opt-in
+<code>extracts</code>/<code>morph_process</code> cleanup, and active-run
+safeguards.</p>
+</div>
+<div class="section level3">
 <h3 id="advanced-manifest-ids">Advanced: Manifest IDs<a class="anchor" aria-label="anchor" href="#advanced-manifest-ids"></a>
 </h3>
 <p>Ordinary workflows do not need manifest IDs. They are kept available
 for advanced users who want to inspect the local store
 (<code><a href="../reference/EsgStore.html">esg_store()</a></code>) or manifest tables directly.</p>
-<div class="sourceCode" id="cb42"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb43"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">epws</span><span class="op">@</span><span class="va">ids</span><span class="op">)</span></span></code></pre></div>
 </div>
 </div>
