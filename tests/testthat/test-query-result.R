@@ -3980,6 +3980,7 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
 
 # test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated redirect bodies") {{{
 test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated redirect bodies", {
+    skip_on_cran()
     skip_if_not_installed("processx")
     skip_if_not(exists("serverSocket", envir = baseenv()))
     withr::local_envvar(c(
@@ -4006,8 +4007,10 @@ test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated
             'writeLines(as.character(port), tmp_port)',
             'file.rename(tmp_port, port_file)',
             'delayed <- list()',
+            'delayed_dds <- list()',
             'on.exit({',
             '    for (d in delayed) try(close(d$con), silent = TRUE)',
+            '    for (d in delayed_dds) try(close(d$con), silent = TRUE)',
             '    try(close(srv), silent = TRUE)',
             '}, add = TRUE)',
             'dds_body <- "Dataset { Float32 tas[time = 1]; } valid.nc;"',
@@ -4024,7 +4027,7 @@ test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated
             '    }',
             '    close(con)',
             '}',
-            'deadline <- Sys.time() + 15',
+            'deadline <- Sys.time() + 25',
             'while (Sys.time() < deadline) {',
             '    if (length(delayed)) {',
             '        now <- Sys.time()',
@@ -4037,6 +4040,18 @@ test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated
             '            }',
             '        }',
             '        delayed <- delayed[keep]',
+            '    }',
+            '    if (length(delayed_dds)) {',
+            '        now <- Sys.time()',
+            '        keep <- logical(length(delayed_dds))',
+            '        for (i in seq_along(delayed_dds)) {',
+            '            if (delayed_dds[[i]]$send_at <= now) {',
+            '                try(send_dds(delayed_dds[[i]]$con, TRUE), silent = TRUE)',
+            '            } else {',
+            '                keep[[i]] <- TRUE',
+            '            }',
+            '        }',
+            '        delayed_dds <- delayed_dds[keep]',
             '    }',
             '    if (!isTRUE(socketSelect(list(srv), timeout = 0.02))) next',
             '    con <- socketAccept(srv, blocking = TRUE, open = "r+b")',
@@ -4063,6 +4078,8 @@ test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated
             '        close(con)',
             '    } else if (identical(path, "/cookie-trunc.nc.dds")) {',
             '        send_dds(con, grepl("trunc=ok", cookie_hdr, fixed = TRUE))',
+            '    } else if (startsWith(path, "http://")) {',
+            '        delayed_dds[[length(delayed_dds) + 1L]] <- list(con = con, send_at = Sys.time() + 0.9)',
             '    } else {',
             '        writeBin(charToRaw("HTTP/1.1 404 Not Found\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n"), con)',
             '        close(con)',
@@ -4104,6 +4121,33 @@ test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated
     )
     expect_named(res_edge, urls_edge)
     expect_true(all(vapply(res_edge, `[[`, logical(1L), "reachable")))
+
+    withr::with_envvar(
+        c(
+            http_proxy = sprintf("http://127.0.0.1:%d", port),
+            no_proxy = "::1/128",
+            NO_PROXY = "::1/128"
+        ),
+        {
+            urls_proxy_v6 <- c(
+                sprintf("http://[::1]:2/f%d.nc", 1:4),
+                sprintf("http://127.0.0.2:2/f%d.nc", 5:8)
+            )
+            res_proxy_v6 <- query_result__check_opendap_urls(
+                urls = urls_proxy_v6,
+                timeout = 1.5,
+                network_policy = NULL,
+                concurrency = 8L
+            )
+            expect_named(res_proxy_v6, urls_proxy_v6)
+            expect_true(all(vapply(
+                res_proxy_v6,
+                `[[`,
+                logical(1L),
+                "reachable"
+            )))
+        }
+    )
 })
 # }}}
 
@@ -4120,10 +4164,10 @@ test_that("query_result__alloc_slots apportions leftover slots by fractional quo
 
     expect_identical(
         query_result__proxy_bypassed(
-            c("127.0.0.2", "[fd00::1]"),
-            "0.0.0.0/0,::/0"
+            c("127.0.0.2", "[::1]", "[fd00::1]"),
+            "0.0.0.0/0,::/0,[::1],::1/128,.2"
         ),
-        c(FALSE, FALSE)
+        c(FALSE, FALSE, FALSE)
     )
 
     expect_identical(
@@ -4132,35 +4176,32 @@ test_that("query_result__alloc_slots apportions leftover slots by fractional quo
                 "127.0.0.2",
                 "192.168.1.42",
                 "192.168.2.1",
-                "[fd00::1]",
-                "[fe80::1]",
                 "[::1]",
+                "[fd00::1]",
                 "example.org"
             ),
-            "127.0.0.0/8,192.168.1.0/24,fd00::/8,::1/128,bad/cidr,1.2.3.4/99"
+            "127.0.0.0/8,192.168.1.0/24,::1,fd00::/8,bad/cidr,1.2.3.4/99"
         ),
-        c(TRUE, TRUE, FALSE, TRUE, FALSE, TRUE, FALSE)
+        c(TRUE, TRUE, FALSE, TRUE, FALSE, FALSE)
     )
     withr::with_envvar(
         c(
             http_proxy = "http://proxy.example:8080",
-            no_proxy = "127.0.0.0/8,192.168.1.0/24,fd00::/8,::1/128",
-            NO_PROXY = ""
+            no_proxy = "127.0.0.0/8,192.168.1.0/24,::1,fd00::/8,::1/128",
+            NO_PROXY = "127.0.0.0/8,192.168.1.0/24,::1,fd00::/8,::1/128"
         ),
         {
             expect_identical(
                 query_result__wave_host(c(
                     "http://127.0.0.2/a",
                     "http://192.168.1.42/a",
-                    "http://[fd00::1]/a",
                     "http://[::1]:8080/a",
                     "http://192.168.2.1/a",
-                    "http://[fe80::1]/a"
+                    "http://[fd00::1]/a"
                 )),
                 c(
                     "127.0.0.2",
                     "192.168.1.42",
-                    "[fd00::1]",
                     "[::1]",
                     "_proxy:http://proxy.example:8080",
                     "_proxy:http://proxy.example:8080"

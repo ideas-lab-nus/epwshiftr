@@ -283,107 +283,25 @@ query_result__reach_node_url <- function(
 }
 # }}}
 
-# Parse an IPv4 or IPv6 literal host into raw byte values for CIDR matching.
-# query_result__parse_ip_bytes {{{
-query_result__parse_ip_bytes <- function(host) {
+# Parse a dotted-quad IPv4 literal host into raw byte values for CIDR matching.
+# query_result__parse_ipv4_bytes {{{
+query_result__parse_ipv4_bytes <- function(host) {
     if (!is.character(host) || length(host) != 1L || is.na(host)) {
         return(NULL)
     }
-    raw_host <- tolower(trimws(host))
-    if (!nzchar(raw_host)) {
+    raw_host <- trimws(host)
+    if (!grepl("^[0-9]+(\\.[0-9]+){3}$", raw_host)) {
         return(NULL)
     }
-    parse_v4 <- function(s) {
-        if (!grepl("^[0-9]+(\\.[0-9]+){3}$", s)) {
-            return(NULL)
-        }
-        parts <- strsplit(s, ".", fixed = TRUE)[[1L]]
-        if (length(parts) != 4L || !all(grepl("^[0-9]{1,3}$", parts))) {
-            return(NULL)
-        }
-        vals <- suppressWarnings(as.integer(parts))
-        if (anyNA(vals) || any(vals < 0L | vals > 255L)) {
-            return(NULL)
-        }
-        vals
-    }
-    if (!grepl(":", raw_host, fixed = TRUE)) {
-        return(parse_v4(raw_host))
-    }
-    if (startsWith(raw_host, "[")) {
-        if (!endsWith(raw_host, "]")) {
-            return(NULL)
-        }
-        raw_host <- substr(raw_host, 2L, nchar(raw_host) - 1L)
-    }
-    # Drop optional IPv6 zone IDs (RFC 6874) before validating hex groups.
-    raw_host <- sub("%.*$", "", raw_host)
-    if (!nzchar(raw_host) || grepl(":::", raw_host, fixed = TRUE)) {
+    parts <- strsplit(raw_host, ".", fixed = TRUE)[[1L]]
+    if (length(parts) != 4L || !all(grepl("^[0-9]{1,3}$", parts))) {
         return(NULL)
     }
-    parse_groups <- function(str, allow_v4_tail = TRUE) {
-        if (!nzchar(str)) {
-            return(list(bytes = integer(), v4 = integer()))
-        }
-        if (startsWith(str, ":") || endsWith(str, ":")) {
-            return(NULL)
-        }
-        toks <- strsplit(str, ":", fixed = TRUE)[[1L]]
-        v4 <- integer()
-        if (grepl(".", toks[[length(toks)]], fixed = TRUE)) {
-            if (!isTRUE(allow_v4_tail)) {
-                return(NULL)
-            }
-            v4 <- parse_v4(toks[[length(toks)]])
-            if (is.null(v4)) {
-                return(NULL)
-            }
-            toks <- toks[-length(toks)]
-        }
-        if (length(toks) && !all(grepl("^[0-9a-f]{1,4}$", toks))) {
-            return(NULL)
-        }
-        bytes <- integer(length(toks) * 2L)
-        for (i in seq_along(toks)) {
-            g <- strtoi(toks[[i]], base = 16L)
-            if (is.na(g)) {
-                return(NULL)
-            }
-            bytes[[2L * i - 1L]] <- g %/% 256L
-            bytes[[2L * i]] <- g %% 256L
-        }
-        list(bytes = bytes, v4 = v4)
-    }
-    dbl <- gregexpr("::", raw_host, fixed = TRUE)[[1L]]
-    n_double <- if (dbl[[1L]] == -1L) 0L else length(dbl)
-    if (n_double > 1L) {
+    vals <- suppressWarnings(as.integer(parts))
+    if (anyNA(vals) || any(vals < 0L | vals > 255L)) {
         return(NULL)
     }
-    if (n_double == 0L) {
-        res <- parse_groups(raw_host, allow_v4_tail = TRUE)
-        if (is.null(res) || (length(res$bytes) + length(res$v4)) != 16L) {
-            return(NULL)
-        }
-        return(c(res$bytes, res$v4))
-    }
-    pos <- dbl[[1L]]
-    left <- parse_groups(
-        substr(raw_host, 1L, pos - 1L),
-        allow_v4_tail = FALSE
-    )
-    right <- parse_groups(
-        substr(raw_host, pos + 2L, nchar(raw_host)),
-        allow_v4_tail = TRUE
-    )
-    if (is.null(left) || is.null(right)) {
-        return(NULL)
-    }
-    used_bytes <- length(left$bytes) + length(right$bytes) + length(right$v4)
-    if (used_bytes > 14L) {
-        return(NULL)
-    }
-    fill_bytes <- 16L - used_bytes
-    c(left$bytes, rep.int(0L, fill_bytes), right$bytes, right$v4)
+    vals
 }
 # }}}
 
@@ -448,36 +366,44 @@ query_result__proxy_bypassed <- function(hosts, no_proxy) {
     host_entries <- entries[!is_cidr]
     cidr_entries <- entries[is_cidr]
 
-    host_entries_bare <- ifelse(
-        startsWith(host_entries, "[") & endsWith(host_entries, "]"),
-        substr(host_entries, 2L, nchar(host_entries) - 1L),
-        host_entries
-    )
     suffixes <- if (length(host_entries)) {
         paste0(".", host_entries)
     } else {
         character()
     }
+    # Only match IPv4 CIDRs when linked libcurl supports CIDR exclusions (>= 7.86.0);
+    # IPv6 CIDRs and unsupported entries remain conservatively routed via the proxy.
+    has_cidr_support <- tryCatch(
+        numeric_version(
+            strsplit(curl::curl_version()$version, "-", fixed = TRUE)[[1L]][[
+                1L
+            ]]
+        ) >=
+            "7.86.0",
+        error = function(e) FALSE
+    )
     cidr_specs <- list()
-    for (ce in cidr_entries) {
-        parts <- strsplit(ce, "/", fixed = TRUE)[[1L]]
-        if (length(parts) != 2L || !grepl("^[0-9]+$", parts[[2L]])) {
-            next
+    if (isTRUE(has_cidr_support)) {
+        for (ce in cidr_entries) {
+            parts <- strsplit(ce, "/", fixed = TRUE)[[1L]]
+            if (length(parts) != 2L || !grepl("^[0-9]+$", parts[[2L]])) {
+                next
+            }
+            net_bytes <- query_result__parse_ipv4_bytes(parts[[1L]])
+            prefix <- suppressWarnings(as.integer(parts[[2L]]))
+            if (
+                is.null(net_bytes) ||
+                    is.na(prefix) ||
+                    prefix < 1L ||
+                    prefix > 32L
+            ) {
+                next
+            }
+            cidr_specs[[length(cidr_specs) + 1L]] <- list(
+                bytes = net_bytes,
+                prefix = prefix
+            )
         }
-        net_bytes <- query_result__parse_ip_bytes(parts[[1L]])
-        prefix <- suppressWarnings(as.integer(parts[[2L]]))
-        if (
-            is.null(net_bytes) ||
-                is.na(prefix) ||
-                prefix < 1L ||
-                prefix > length(net_bytes) * 8L
-        ) {
-            next
-        }
-        cidr_specs[[length(cidr_specs) + 1L]] <- list(
-            bytes = net_bytes,
-            prefix = prefix
-        )
     }
     if (!length(host_entries) && !length(cidr_specs)) {
         return(out)
@@ -490,34 +416,28 @@ query_result__proxy_bypassed <- function(hosts, no_proxy) {
     out[valid] <- vapply(
         hosts[valid],
         function(h) {
-            h_bare <- if (startsWith(h, "[") && endsWith(h, "]")) {
-                substr(h, 2L, nchar(h) - 1L)
-            } else {
-                h
+            if (startsWith(h, "[") && endsWith(h, "]")) {
+                h_bare <- substr(h, 2L, nchar(h) - 1L)
+                return(length(host_entries) > 0L && h_bare %in% host_entries)
             }
-            if (
-                (length(host_entries) &&
-                    (h %in%
-                        host_entries ||
-                        (startsWith(h, "[") && h_bare %in% host_entries_bare) ||
-                        any(endsWith(h, suffixes))))
-            ) {
-                return(TRUE)
+            h_v4 <- query_result__parse_ipv4_bytes(h)
+            if (!is.null(h_v4)) {
+                if (length(host_entries) > 0L && h %in% host_entries) {
+                    return(TRUE)
+                }
+                if (!has_cidr) {
+                    return(FALSE)
+                }
+                return(any(vapply(
+                    cidr_specs,
+                    function(s) {
+                        query_result__cidr_match(h_v4, s$bytes, s$prefix)
+                    },
+                    logical(1L)
+                )))
             }
-            if (!has_cidr) {
-                return(FALSE)
-            }
-            h_bytes <- query_result__parse_ip_bytes(h)
-            if (is.null(h_bytes)) {
-                return(FALSE)
-            }
-            any(vapply(
-                cidr_specs,
-                function(s) {
-                    query_result__cidr_match(h_bytes, s$bytes, s$prefix)
-                },
-                logical(1L)
-            ))
+            length(host_entries) > 0L &&
+                (h %in% host_entries || any(endsWith(h, suffixes)))
         },
         logical(1L)
     )
