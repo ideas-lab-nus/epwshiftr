@@ -2062,7 +2062,6 @@ test_that("URL checks bound active waves and preserve completed results", {
     wave_urls <- list()
     run_index <- 0L
     deadlines <- numeric()
-    polls <- logical()
     serial_urls <- character()
     cancelled <- 0L
     testthat::local_mocked_bindings(
@@ -2091,12 +2090,16 @@ test_that("URL checks bound active waves and preserve completed results", {
             wave_sizes <<- c(wave_sizes, length(cbs))
             wave_urls[[run_index]] <<- vapply(cbs, `[[`, character(1L), "url")
             deadlines <<- c(deadlines, timeout)
-            polls <<- c(polls, poll)
             if (mode == "error" && run_index == 2L) {
                 stop("pool failed")
             }
             if (mode == "timeout") {
                 return(invisible(NULL))
+            }
+            if (mode == "partial") {
+                cbs[[1L]]$done(list(status_code = 200L))
+                pool$callbacks <- cbs[-1L]
+                return(list(pending = length(pool$callbacks)))
             }
             for (i in rev(seq_along(cbs))) {
                 if (mode == "failed" && i == 1L) {
@@ -2121,7 +2124,6 @@ test_that("URL checks bound active waves and preserve completed results", {
         wave_urls <<- list()
         run_index <<- 0L
         deadlines <<- numeric()
-        polls <<- logical()
         serial_urls <<- character()
         cancelled <<- 0L
         query_result__run_url_checks(
@@ -2146,11 +2148,14 @@ test_that("URL checks bound active waves and preserve completed results", {
         )
     }
     out <- run(8L)
-    expect_true(all(polls))
     expect_identical(wave_sizes, c(3L, 3L, 2L))
     expect_identical(host_cons, 3L)
     expect_equal(deadlines, rep(10, 3L))
     expect_identical(cancelled, 8L)
+    mode <- "partial"
+    out_partial <- run(4L, concurrency = 2L)
+    expect_length(serial_urls, 0L)
+    expect_true(all(vapply(out_partial, `[[`, logical(1L), "reachable")))
     mode <- "failed"
     expect_equal(sum(vapply(run(8L), `[[`, logical(1L), "reachable")), 5L)
     mode <- "timeout"
@@ -2220,43 +2225,6 @@ test_that("URL checks bound active waves and preserve completed results", {
         )
     )
     expect_identical(wave_sizes, 8L)
-    expect_identical(
-        query_result__resolve_redirect_url(
-            "https://esgf.example.org/thredds/dodsC/dir/file.nc?x=1",
-            "../other/file.nc.dds#frag"
-        ),
-        "https://esgf.example.org/thredds/dodsC/other/file.nc.dds"
-    )
-    expect_identical(
-        query_result__resolve_redirect_url(
-            "https://esgf.example.org/path/file.nc",
-            "//cdn.example.org/file.nc.dds"
-        ),
-        "https://cdn.example.org/file.nc.dds"
-    )
-    expect_identical(
-        query_result__resolve_redirect_url(
-            "https://esgf.example.org/start.dds",
-            "dir//foo.dds"
-        ),
-        "https://esgf.example.org/dir//foo.dds"
-    )
-    expect_identical(
-        query_result__resolve_redirect_url(
-            "https://esgf.example.org/start.dds",
-            "/real?name=first last&ok=a%20b"
-        ),
-        "https://esgf.example.org/real?name=first+last&ok=a%20b"
-    )
-    hop1_norm <- query_result__resolve_redirect_url(
-        "https://esgf.example.org/start",
-        "/catalog/v1/.."
-    )
-    expect_identical(hop1_norm, "https://esgf.example.org/catalog/")
-    expect_identical(
-        query_result__resolve_redirect_url(hop1_norm, "file.nc.dds"),
-        "https://esgf.example.org/catalog/file.nc.dds"
-    )
 })
 
 test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks, reuses cache, and ranks nodes", {
