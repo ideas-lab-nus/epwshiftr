@@ -2177,7 +2177,7 @@ test_that("URL checks bound active waves and preserve completed results", {
         concurrency = 8L
     )
     expect_identical(wave_sizes, c(6L, 2L))
-    expect_identical(host_cons, 6L)
+    expect_identical(host_cons, 8L)
     run(
         urls = c(
             sprintf("https://node-a.example.org/f%d.nc", seq_len(12L)),
@@ -2186,7 +2186,7 @@ test_that("URL checks bound active waves and preserve completed results", {
         concurrency = 8L
     )
     expect_identical(wave_sizes, c(8L, 8L))
-    expect_identical(host_cons, 6L)
+    expect_identical(host_cons, 8L)
     w1_hosts <- query_result__url_host(wave_urls[[1L]])
     expect_identical(sum(w1_hosts == "node-a.example.org"), 6L)
     expect_identical(sum(w1_hosts == "node-b.example.org"), 2L)
@@ -2211,7 +2211,7 @@ test_that("URL checks bound active waves and preserve completed results", {
         network_policy = list(proxy = "http://proxy.example:8080")
     )
     expect_identical(wave_sizes, c(6L, 2L))
-    expect_identical(host_cons, 6L)
+    expect_identical(host_cons, 8L)
     withr::with_envvar(
         c(
             http_proxy = "http://proxy.example:8080",

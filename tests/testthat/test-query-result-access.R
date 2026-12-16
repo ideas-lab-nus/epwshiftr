@@ -180,8 +180,8 @@ test_that("query_result__alloc_slots and query_result__wave_host balance host sl
 })
 # }}}
 
-# test_that("query_result__check_opendap_urls recovers contended cross-host redirect timeouts") {{{
-test_that("query_result__check_opendap_urls recovers contended cross-host redirect timeouts", {
+# test_that("query_result__check_opendap_urls handles cross-host redirects converging on one destination without host_con starvation") {{{
+test_that("query_result__check_opendap_urls handles cross-host redirects converging on one destination without host_con starvation", {
     skip_on_cran()
     skip_if_not_installed("webfakes")
     withr::local_envvar(c(
@@ -225,7 +225,7 @@ test_that("query_result__check_opendap_urls recovers contended cross-host redire
 
     urls <- c(
         vapply(
-            1:6,
+            1:12,
             function(i) p_dst$url(sprintf("/slow/%d.nc", i)),
             character(1L)
         ),
@@ -266,7 +266,12 @@ test_that("query_result__check_opendap_urls enforces subsecond fractional timeou
             "Dataset { Float32 tas[time = 1]; } valid.nc;"
         )
     })
-    app$get("/slow.nc.dds", function(req, res) {
+    app$get("/go-slow.nc.dds", function(req, res) {
+        res$set_status(302L)$set_header("Location", "/slow-redir.nc.dds")$send(
+            ""
+        )
+    })
+    app$get(webfakes::new_regexp("^/slow"), function(req, res) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
             return(res$delay(1.5))
@@ -283,19 +288,24 @@ test_that("query_result__check_opendap_urls enforces subsecond fractional timeou
 
     urls <- c(
         proc$url("/fast/1.nc"),
-        proc$url("/slow.nc"),
+        proc$url("/slow-direct.nc"),
+        proc$url("/go-slow.nc"),
         proc$url("/fast/2.nc")
     )
+    t0 <- proc.time()[["elapsed"]]
     res <- query_result__check_opendap_urls(
         urls = urls,
         timeout = 0.5,
         network_policy = NULL,
         concurrency = 2L
     )
+    elapsed <- proc.time()[["elapsed"]] - t0
     expect_named(res, urls)
     expect_true(res[[1L]]$reachable)
     expect_false(res[[2L]]$reachable)
-    expect_true(res[[3L]]$reachable)
+    expect_false(res[[3L]]$reachable)
+    expect_true(res[[4L]]$reachable)
+    expect_lt(elapsed, 1.2)
 })
 # }}}
 
