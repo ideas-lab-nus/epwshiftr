@@ -372,7 +372,7 @@ query_result__proxy_bypassed <- function(hosts, no_proxy) {
         return(!is.na(hosts) & hosts != "_default")
     }
     raw_parts <- strsplit(raw, ",", fixed = TRUE)[[1L]]
-    entries <- character()
+    raw_entries <- character()
     for (part in raw_parts) {
         # libcurl trims only horizontal whitespace around comma-separated entries
         # and stops parsing once embedded whitespace terminates a token.
@@ -384,23 +384,25 @@ query_result__proxy_bypassed <- function(hosts, no_proxy) {
         if (has_blank) {
             tok <- sub("[ \t].*$", "", tok)
         }
-        tok <- sub("^\\.", "", tolower(tok))
+        tok <- tolower(tok)
         if (nzchar(tok) && tok != "*") {
-            entries <- c(entries, tok)
+            raw_entries <- c(raw_entries, tok)
         }
         if (has_blank) {
             break
         }
     }
-    if (!length(entries)) {
+    if (!length(raw_entries)) {
         return(out)
     }
-    is_cidr <- grepl("/", entries, fixed = TRUE)
-    host_entries <- entries[!is_cidr]
-    cidr_entries <- entries[is_cidr]
+    is_cidr <- grepl("/", raw_entries, fixed = TRUE)
+    raw_host_entries <- raw_entries[!is_cidr]
+    cidr_entries <- raw_entries[is_cidr]
+    dns_entries <- sub("\\.$", "", sub("^\\.", "", raw_host_entries))
+    dns_entries <- dns_entries[nzchar(dns_entries) & dns_entries != "*"]
 
-    suffixes <- if (length(host_entries)) {
-        paste0(".", host_entries)
+    suffixes <- if (length(dns_entries)) {
+        paste0(".", dns_entries)
     } else {
         character()
     }
@@ -430,7 +432,7 @@ query_result__proxy_bypassed <- function(hosts, no_proxy) {
             )
         }
     }
-    if (!length(host_entries) && !length(cidr_specs)) {
+    if (!length(raw_host_entries) && !length(cidr_specs)) {
         return(out)
     }
     valid <- !is.na(hosts) & hosts != "_default"
@@ -443,11 +445,11 @@ query_result__proxy_bypassed <- function(hosts, no_proxy) {
         function(h) {
             if (startsWith(h, "[") && endsWith(h, "]")) {
                 h_bare <- substr(h, 2L, nchar(h) - 1L)
-                return(length(host_entries) > 0L && h_bare %in% host_entries)
+                return(length(dns_entries) > 0L && h_bare %in% dns_entries)
             }
             h_v4 <- query_result__parse_ipv4_bytes(h)
             if (!is.null(h_v4)) {
-                if (length(host_entries) > 0L && h %in% host_entries) {
+                if (length(raw_host_entries) > 0L && h %in% raw_host_entries) {
                     return(TRUE)
                 }
                 if (!has_cidr) {
@@ -461,8 +463,9 @@ query_result__proxy_bypassed <- function(hosts, no_proxy) {
                     logical(1L)
                 )))
             }
-            length(host_entries) > 0L &&
-                (h %in% host_entries || any(endsWith(h, suffixes)))
+            h_dns <- sub("\\.$", "", h)
+            length(dns_entries) > 0L &&
+                (h_dns %in% dns_entries || any(endsWith(h_dns, suffixes)))
         },
         logical(1L)
     )
@@ -566,7 +569,7 @@ query_result__extract_host <- function(values, allow_schemeless = FALSE) {
             auth[is_v6] <- sub("^(\\[[^]]+\\])(:[0-9]*)?$", "\\1", auth[is_v6])
         }
         if (any(!is_v6)) {
-            auth[!is_v6] <- sub(":[0-9]*$", "", auth[!is_v6])
+            auth[!is_v6] <- sub("\\.$", "", sub(":[0-9]*$", "", auth[!is_v6]))
         }
         auth <- tolower(auth)
         ok <- !is.na(auth) & nzchar(auth)

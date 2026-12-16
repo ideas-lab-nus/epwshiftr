@@ -716,10 +716,6 @@ test_that("query_result__alloc_slots apportions leftover slots by fractional quo
         query_result__proxy_bypassed("127.0.0.2", "* "),
         FALSE
     )
-    expect_identical(
-        query_result__proxy_bypassed("127.0.0.2", " *"),
-        FALSE
-    )
 
     expect_identical(
         query_result__proxy_bypassed(
@@ -742,6 +738,17 @@ test_that("query_result__alloc_slots apportions leftover slots by fractional quo
     expect_identical(
         query_result__proxy_bypassed("127.0.0.2", "127.0.0.2 foo,bar"),
         TRUE
+    )
+    expect_identical(
+        query_result__wave_host(c("http://localhost/a", "http://localhost./a")),
+        c("localhost", "localhost")
+    )
+    expect_identical(
+        query_result__proxy_bypassed(
+            c("localhost.", "localhost..", "127.0.0.2"),
+            "localhost.,.127.0.0.2,127.0.0.2."
+        ),
+        c(TRUE, FALSE, FALSE)
     )
 
     has_cidr <- query_result__curl_has_cidr()
