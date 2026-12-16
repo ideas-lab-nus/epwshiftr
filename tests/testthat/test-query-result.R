@@ -2059,6 +2059,7 @@ test_that("URL checks bound active waves and preserve completed results", {
     mode <- "success"
     host_cons <- integer()
     wave_sizes <- integer()
+    wave_urls <- list()
     run_index <- 0L
     deadlines <- numeric()
     polls <- logical()
@@ -2075,7 +2076,11 @@ test_that("URL checks bound active waves and preserve completed results", {
         multi_add = function(handle, done, fail, pool) {
             pool$callbacks[[length(pool$callbacks) + 1L]] <- list(
                 done = done,
-                fail = fail
+                fail = fail,
+                url = tryCatch(
+                    curl::handle_data(handle)$url,
+                    error = function(e) NA_character_
+                )
             )
             invisible(handle)
         },
@@ -2084,6 +2089,7 @@ test_that("URL checks bound active waves and preserve completed results", {
             cbs <- pool$callbacks
             pool$callbacks <- list()
             wave_sizes <<- c(wave_sizes, length(cbs))
+            wave_urls[[run_index]] <<- vapply(cbs, `[[`, character(1L), "url")
             deadlines <<- c(deadlines, timeout)
             polls <<- c(polls, poll)
             if (mode == "error" && run_index == 2L) {
@@ -2112,6 +2118,7 @@ test_that("URL checks bound active waves and preserve completed results", {
     ) {
         host_cons <<- integer()
         wave_sizes <<- integer()
+        wave_urls <<- list()
         run_index <<- 0L
         deadlines <<- numeric()
         polls <<- logical()
@@ -2183,6 +2190,18 @@ test_that("URL checks bound active waves and preserve completed results", {
     )
     expect_identical(wave_sizes, c(8L, 8L))
     expect_identical(host_cons, 6L)
+    run(
+        urls = c(
+            sprintf("https://node-a.example.org/f%d.nc", seq_len(6L)),
+            sprintf("https://node-b.example.org/f%d.nc", seq_len(4L))
+        ),
+        concurrency = 2L
+    )
+    expect_identical(wave_sizes[[1L]], 2L)
+    expect_setequal(
+        query_result__url_host(wave_urls[[1L]]),
+        c("node-a.example.org", "node-b.example.org")
+    )
     run(
         urls = c(
             sprintf("https://node-a.example.org/f%d.nc", seq_len(4L)),
@@ -3963,6 +3982,10 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
 test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated redirect bodies", {
     skip_if_not_installed("processx")
     skip_if_not(exists("serverSocket", envir = baseenv()))
+    withr::local_envvar(c(
+        no_proxy = "127.0.0.1,localhost",
+        NO_PROXY = "127.0.0.1,localhost"
+    ))
 
     port_file <- tempfile(fileext = ".port")
     srv_script <- tempfile(fileext = ".R")
@@ -4081,6 +4104,66 @@ test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated
     )
     expect_named(res_edge, urls_edge)
     expect_true(all(vapply(res_edge, `[[`, logical(1L), "reachable")))
+})
+# }}}
+
+# test_that("query_result__alloc_slots apportions leftover slots by fractional quota and query_result__proxy_bypassed matches CIDRs") {{{
+test_that("query_result__alloc_slots apportions leftover slots by fractional quota and query_result__proxy_bypassed matches CIDRs", {
+    expect_identical(
+        query_result__alloc_slots(c(60L, 40L), c(6L, 6L), 2L),
+        c(1L, 1L)
+    )
+    expect_identical(
+        query_result__alloc_slots(c(100L, 6L, 4L), c(6L, 6L, 6L), 10L),
+        c(6L, 2L, 2L)
+    )
+    expect_identical(
+        query_result__alloc_slots(c(60L, 40L), c(6L, 6L), 8L),
+        c(5L, 3L)
+    )
+
+    expect_identical(
+        query_result__proxy_bypassed(
+            c(
+                "127.0.0.2",
+                "192.168.1.42",
+                "192.168.2.1",
+                "[fd00::1]",
+                "[fe80::1]",
+                "[::1]",
+                "example.org"
+            ),
+            "127.0.0.0/8,192.168.1.0/24,fd00::/8,::1/128,bad/cidr,1.2.3.4/99"
+        ),
+        c(TRUE, TRUE, FALSE, TRUE, FALSE, TRUE, FALSE)
+    )
+    withr::with_envvar(
+        c(
+            http_proxy = "http://proxy.example:8080",
+            no_proxy = "127.0.0.0/8,192.168.1.0/24,fd00::/8,::1/128",
+            NO_PROXY = ""
+        ),
+        {
+            expect_identical(
+                query_result__wave_host(c(
+                    "http://127.0.0.2/a",
+                    "http://192.168.1.42/a",
+                    "http://[fd00::1]/a",
+                    "http://[::1]:8080/a",
+                    "http://192.168.2.1/a",
+                    "http://[fe80::1]/a"
+                )),
+                c(
+                    "127.0.0.2",
+                    "192.168.1.42",
+                    "[fd00::1]",
+                    "[::1]",
+                    "_proxy:http://proxy.example:8080",
+                    "_proxy:http://proxy.example:8080"
+                )
+            )
+        }
+    )
 })
 # }}}
 
