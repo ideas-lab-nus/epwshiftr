@@ -2298,6 +2298,13 @@ test_that("URL checks bound active waves and preserve completed results", {
         ),
         "https://esgf.example.org/root/file.nc.dds"
     )
+    expect_identical(
+        query_result__resolve_redirect_url(
+            "https://esgf.example.org/start.dds",
+            "dir//foo.dds"
+        ),
+        "https://esgf.example.org/dir//foo.dds"
+    )
 })
 
 test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks, reuses cache, and ranks nodes", {
@@ -3568,7 +3575,32 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     redir$locals$fast_base <- p1$url("/fast/")
     redir$locals$hang_base <- p1$url("/hang/")
     redir$get("/ping", function(req, res) res$set_status(200L)$send("ok"))
-    redir$head("/ok", function(req, res) res$set_status(200L)$send(""))
+    redir$head("/hop2/:idx", function(req, res) {
+        res$set_header("Set-Cookie", "tok=ok; Path=/")$set_status(
+            302L
+        )$set_header(
+            "Location",
+            "/cookie-ok"
+        )$send("")
+    })
+    redir$head("/cookie-ok", function(req, res) {
+        cookie <- req$get_header("Cookie")
+        if (is.character(cookie) && grepl("tok=ok", cookie, fixed = TRUE)) {
+            res$set_status(200L)$send("")
+        } else {
+            res$set_status(404L)$send("")
+        }
+    })
+    redir$head("/redir-budget/:idx", function(req, res, locals) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            return(res$delay(0.7))
+        }
+        res$set_status(302L)$set_header(
+            "Location",
+            paste0(locals$slow_base, req$params$idx)
+        )$send("")
+    })
     redir$head("/redir-slow/:idx", function(req, res, locals) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
@@ -3627,6 +3659,7 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     done_ok <- function(response, url, started_at) {
         list(
             reachable = identical(as.integer(response$status_code), 200L),
+            latency_ms = (proc.time()[["elapsed"]] - started_at) * 1000,
             error = NA_character_
         )
     }
@@ -3704,6 +3737,8 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     expect_length(serial_called, 0L)
     expect_false(any(vapply(res_b[1:6], `[[`, logical(1L), "reachable")))
     expect_true(all(vapply(res_b[7:8], `[[`, logical(1L), "reachable")))
+    expect_lt(res_b[[7L]]$latency_ms, 1000)
+    expect_lt(res_b[[8L]]$latency_ms, 1000)
     stats_b <- as.integer(strsplit(
         readLines(p1$url("/stats"), warn = FALSE),
         " "
@@ -3747,13 +3782,15 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     )[[1L]])
     expect_identical(stats_c[[2L]], 8L)
 
-    # Sub-case D: multi-hop A -> B -> C + D -> B serializes across bounded waves
-    # without starvation, and 8 redirects to /hang/ hit /hang/ once per URL.
-    p2_ok <- sub("127.0.0.1", "localhost", p2$url("/ok"))
+    # Sub-case D: true 2-hop chain with session cookie + hop timeout budget +
+    # 8 redirects to /hang/ issued once per URL.
+    p2_hop2 <- sub("127.0.0.1", "localhost", p2$url("/hop2/"))
     urls_d <- c(
         vapply(
             1:6,
-            function(i) p1$url(sprintf("/delay-to/%d?loc=%s", i, p2_ok)),
+            function(i) {
+                p1$url(sprintf("/delay-to/%d?loc=%s%d", i, p2_hop2, i))
+            },
             character(1L)
         ),
         vapply(
@@ -3787,6 +3824,32 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
         " "
     )[[1L]])
     expect_lte(stats_d[[1L]], 6L)
+
+    urls_budget <- vapply(
+        1:2,
+        function(i) {
+            sub(
+                "127.0.0.1",
+                "localhost",
+                p2$url(sprintf("/redir-budget/%d", i))
+            )
+        },
+        character(1L)
+    )
+    res_budget <- query_result__run_url_checks(
+        urls = urls_budget,
+        timeout = 1L,
+        network_policy = NULL,
+        concurrency = 2L,
+        retry_failed = FALSE,
+        serial_check = function(url) {
+            serial_called <<- c(serial_called, url)
+            list(reachable = FALSE, error = "unexpected serial fallback")
+        },
+        done_result = done_ok
+    )
+    expect_length(serial_called, 0L)
+    expect_false(any(vapply(res_budget, `[[`, logical(1L), "reachable")))
 
     urls_e <- vapply(
         1:8,

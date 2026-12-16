@@ -552,28 +552,32 @@ query_result__resolve_redirect_url <- function(base_url, location) {
         base_path <- "/"
     }
     raw_path <- paste0(sub("[^/]*$", "", base_path), rel_path)
-    segs <- strsplit(raw_path, "/", fixed = TRUE)[[1L]]
+    segs <- strsplit(
+        paste0(sub("^/", "", raw_path), "\001"),
+        "/",
+        fixed = TRUE
+    )[[1L]]
+    segs[[length(segs)]] <- sub("\001$", "", segs[[length(segs)]])
     stack <- character()
-    for (seg in segs) {
-        if (!nzchar(seg) || identical(seg, ".")) {
-            next
-        }
-        if (identical(seg, "..")) {
+    n_seg <- length(segs)
+    for (idx in seq_len(n_seg)) {
+        seg <- segs[[idx]]
+        if (identical(seg, ".")) {
+            if (idx == n_seg) {
+                stack <- c(stack, "")
+            }
+        } else if (identical(seg, "..")) {
             if (length(stack)) {
                 stack <- stack[-length(stack)]
+            }
+            if (idx == n_seg) {
+                stack <- c(stack, "")
             }
         } else {
             stack <- c(stack, seg)
         }
     }
-    trailing <- endsWith(raw_path, "/") || grepl("/\\.\\.?$", raw_path)
-    norm_path <- if (!length(stack)) {
-        "/"
-    } else if (trailing) {
-        paste0("/", paste(stack, collapse = "/"), "/")
-    } else {
-        paste0("/", paste(stack, collapse = "/"))
-    }
+    norm_path <- paste0("/", paste(stack, collapse = "/"))
     paste0(origin, norm_path, rel_query)
 }
 # }}}
@@ -611,71 +615,132 @@ query_result__run_url_checks <- function(
         if (is.list(network_policy)) network_policy$proxy else NULL,
         default = NULL
     )
+    connect_limit <- if (
+        is.list(network_policy) && !is.null(network_policy$connect_timeout)
+    ) {
+        network_policy$connect_timeout
+    } else {
+        min(timeout, 3)
+    }
+    elapsed_secs <- function(t1, t0) {
+        if (inherits(t1, "POSIXt")) {
+            as.numeric(difftime(t1, t0, units = "secs"))
+        } else {
+            as.numeric(t1 - t0)
+        }
+    }
     req_urls <- vapply(urls, request_url, character(1L), USE.NAMES = FALSE)
     active_urls <- req_urls
     hops <- integer(length(urls))
-    first_started <- vector("list", length(urls))
+    active_elapsed <- numeric(length(urls))
+    handles_by_url <- vector("list", length(urls))
+    on.exit(
+        {
+            for (h in handles_by_url) {
+                if (!is.null(h)) {
+                    try(curl::multi_cancel(h), silent = TRUE)
+                }
+            }
+        },
+        add = TRUE
+    )
     has_pipewait <- "pipewait" %in% names(curl::curl_options())
     out <- vector("list", length(urls))
     names(out) <- urls
     failed <- rep(FALSE, length(urls))
     failure_messages <- rep(NA_character_, length(urls))
 
-    # Each wave owns its handles with followlocation = FALSE so redirect hops
-    # re-enter wave admission under the next host's cap instead of stalling in
-    # libcurl's pool queue after per-handle timeouts start.
+    # Each wave runs followlocation = FALSE so redirect hops re-enter wave
+    # admission under the next host's cap, while reusing per-URL handles to
+    # preserve session cookies and subtracting active hop durations from budget.
     run_wave <- function(indices) {
-        handles <- vector("list", length(indices))
         redirected <- integer()
-        clear_handles <- function() {
-            for (i in seq_along(handles)) {
-                if (!is.null(handles[[i]])) {
-                    try(curl::multi_cancel(handles[[i]]), silent = TRUE)
-                    handles[i] <<- list(NULL)
+        wave_active <- integer()
+        on.exit(
+            {
+                for (j in setdiff(wave_active, redirected)) {
+                    h <- handles_by_url[[j]]
+                    if (!is.null(h)) {
+                        try(curl::multi_cancel(h), silent = TRUE)
+                        handles_by_url[j] <<- list(NULL)
+                    }
                 }
-            }
-        }
-        on.exit(clear_handles(), add = TRUE)
+            },
+            add = TRUE
+        )
         pool <- curl::new_pool(
             total_con = length(indices),
             host_con = min(length(indices), host_limit)
         )
-        # Capture each index and initial start timestamp before registering
-        # its callbacks in the current active wave.
-        for (position in seq_along(indices)) {
-            local({
-                pos <- position
-                j <- indices[[pos]]
-                if (is.null(first_started[[j]])) {
-                    first_started[[j]] <<- clock()
-                }
-                started_at <- first_started[[j]]
-                handle <- query_result__curl_handle(
-                    timeout = timeout,
-                    network_policy = network_policy,
-                    nobody = nobody,
-                    failonerror = failonerror
+        max_rem <- 0
+        for (j in indices) {
+            rem_timeout <- timeout - active_elapsed[[j]]
+            if (!is.finite(rem_timeout) || rem_timeout <= 0) {
+                failed[[j]] <<- TRUE
+                failure_messages[[j]] <<- sprintf(
+                    "Operation timed out after %d milliseconds.",
+                    as.integer(round(timeout * 1000))
                 )
-                handles[[pos]] <<- handle
-                # Keep redirects explicit across waves and disable HTTP/2 pipe
-                # waiting across concurrent HTTP/1.1 handles.
-                if (isTRUE(has_pipewait)) {
-                    curl::handle_setopt(
-                        handle,
-                        url = active_urls[[j]],
-                        followlocation = FALSE,
-                        pipewait = FALSE
+                next
+            }
+            if (rem_timeout > max_rem) {
+                max_rem <- rem_timeout
+            }
+            wave_active <- c(wave_active, j)
+            local({
+                idx <- j
+                rem_local <- rem_timeout
+                hop_started <- clock()
+                handle <- handles_by_url[[idx]]
+                if (is.null(handle)) {
+                    handle <- query_result__curl_handle(
+                        timeout = timeout,
+                        network_policy = network_policy,
+                        nobody = nobody,
+                        failonerror = failonerror
+                    )
+                    # Isolate an in-memory cookie jar per request across hops.
+                    curl::handle_setopt(handle, cookiefile = "")
+                    handles_by_url[[idx]] <<- handle
+                }
+                rem_ms <- max(1L, as.integer(round(rem_local * 1000)))
+                conn_ms <- if (!is.null(connect_limit)) {
+                    max(
+                        1L,
+                        as.integer(round(min(rem_local, connect_limit) * 1000))
                     )
                 } else {
-                    curl::handle_setopt(
-                        handle,
-                        url = active_urls[[j]],
-                        followlocation = FALSE
-                    )
+                    NULL
                 }
+                opt_args <- list(
+                    handle = handle,
+                    url = active_urls[[idx]],
+                    followlocation = FALSE,
+                    timeout_ms = rem_ms
+                )
+                if (!is.null(conn_ms)) {
+                    opt_args$connecttimeout_ms <- conn_ms
+                }
+                if (isTRUE(has_pipewait)) {
+                    opt_args$pipewait <- FALSE
+                }
+                do.call(curl::handle_setopt, opt_args)
                 curl::multi_add(
                     handle,
                     done = function(response) {
+                        now <- clock()
+                        hop_total <- if (
+                            is.numeric(response$times) &&
+                                "total" %in% names(response$times) &&
+                                is.finite(response$times[["total"]]) &&
+                                response$times[["total"]] >= 0
+                        ) {
+                            unname(response$times[["total"]])
+                        } else {
+                            max(0, elapsed_secs(now, hop_started))
+                        }
+                        active_elapsed[[idx]] <<- active_elapsed[[idx]] +
+                            hop_total
                         status <- suppressWarnings(as.integer(
                             response$status_code
                         ))
@@ -695,48 +760,56 @@ query_result__run_url_checks <- function(
                                 error = function(e) NULL
                             )
                             if (!is.null(location)) {
+                                if (active_elapsed[[idx]] >= timeout) {
+                                    failed[[idx]] <<- TRUE
+                                    failure_messages[[idx]] <<- sprintf(
+                                        "Operation timed out after %d milliseconds.",
+                                        as.integer(round(timeout * 1000))
+                                    )
+                                    return(invisible(NULL))
+                                }
                                 target_url <- query_result__resolve_redirect_url(
-                                    active_urls[[j]],
+                                    active_urls[[idx]],
                                     location
                                 )
                                 if (
                                     is.null(target_url) ||
                                         !query_result__url_http(target_url)
                                 ) {
-                                    failed[[j]] <<- TRUE
+                                    failed[[idx]] <<- TRUE
                                     failure_messages[[
-                                        j
+                                        idx
                                     ]] <<- "Unsupported redirect location."
                                     return(invisible(NULL))
                                 }
-                                if (hops[[j]] >= max_redirects) {
-                                    failed[[j]] <<- TRUE
-                                    failure_messages[[j]] <<- sprintf(
+                                if (hops[[idx]] >= max_redirects) {
+                                    failed[[idx]] <<- TRUE
+                                    failure_messages[[idx]] <<- sprintf(
                                         "Maximum (%d) redirects followed.",
                                         max_redirects
                                     )
                                     return(invisible(NULL))
                                 }
-                                hops[[j]] <<- hops[[j]] + 1L
-                                active_urls[[j]] <<- target_url
-                                redirected <<- c(redirected, j)
+                                hops[[idx]] <<- hops[[idx]] + 1L
+                                active_urls[[idx]] <<- target_url
+                                redirected <<- c(redirected, idx)
                                 return(invisible(NULL))
                             }
                         }
                         res <- done_result(
                             response = response,
-                            url = urls[[j]],
-                            started_at = started_at
+                            url = urls[[idx]],
+                            started_at = now - active_elapsed[[idx]]
                         )
-                        # Avoid out[[j]] <<- NULL, which removes element j and
-                        # shifts subsequent list entries in R.
+                        # Avoid out[[idx]] <<- NULL, which removes element idx
+                        # and shifts subsequent list entries in R.
                         if (!is.null(res)) {
-                            out[[j]] <<- res
+                            out[[idx]] <<- res
                         }
                     },
                     fail = function(error) {
-                        failed[[j]] <<- TRUE
-                        failure_messages[[j]] <<- if (
+                        failed[[idx]] <<- TRUE
+                        failure_messages[[idx]] <<- if (
                             inherits(
                                 error,
                                 "condition"
@@ -751,10 +824,13 @@ query_result__run_url_checks <- function(
                 )
             })
         }
+        if (!length(wave_active)) {
+            return(redirected)
+        }
         # Use poll = FALSE so multi_run drains the full wave instead of
         # returning after the first response and letting on.exit cancel siblings.
         curl::multi_run(
-            timeout = max(2 * timeout, 1),
+            timeout = max(2 * max_rem, 1),
             poll = FALSE,
             pool = pool
         )
