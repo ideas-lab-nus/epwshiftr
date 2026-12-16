@@ -395,15 +395,12 @@ query_result__cidr_match <- function(host_bytes, net_bytes, prefix) {
             is.null(net_bytes) ||
             length(host_bytes) != length(net_bytes) ||
             !is.finite(prefix) ||
-            prefix < 0L ||
+            prefix < 1L ||
             prefix > length(host_bytes) * 8L
     ) {
         return(FALSE)
     }
     prefix <- as.integer(prefix)
-    if (prefix == 0L) {
-        return(TRUE)
-    }
     full_bytes <- prefix %/% 8L
     if (full_bytes > 0L) {
         idx <- seq_len(full_bytes)
@@ -472,7 +469,7 @@ query_result__proxy_bypassed <- function(hosts, no_proxy) {
         if (
             is.null(net_bytes) ||
                 is.na(prefix) ||
-                prefix < 0L ||
+                prefix < 1L ||
                 prefix > length(net_bytes) * 8L
         ) {
             next

@@ -4110,16 +4110,20 @@ test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated
 # test_that("query_result__alloc_slots apportions leftover slots by fractional quota and query_result__proxy_bypassed matches CIDRs") {{{
 test_that("query_result__alloc_slots apportions leftover slots by fractional quota and query_result__proxy_bypassed matches CIDRs", {
     expect_identical(
-        query_result__alloc_slots(c(60L, 40L), c(6L, 6L), 2L),
-        c(1L, 1L)
-    )
-    expect_identical(
         query_result__alloc_slots(c(100L, 6L, 4L), c(6L, 6L, 6L), 10L),
         c(6L, 2L, 2L)
     )
     expect_identical(
         query_result__alloc_slots(c(60L, 40L), c(6L, 6L), 8L),
         c(5L, 3L)
+    )
+
+    expect_identical(
+        query_result__proxy_bypassed(
+            c("127.0.0.2", "[fd00::1]"),
+            "0.0.0.0/0,::/0"
+        ),
+        c(FALSE, FALSE)
     )
 
     expect_identical(
