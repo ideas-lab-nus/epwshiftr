@@ -869,22 +869,73 @@ query_result__run_url_checks <- function(
         if (!isTRUE(status %in% redirect_statuses)) {
             return(NULL)
         }
-        if (isTRUE(require_terminator)) {
-            hdr_raw <- tryCatch(
-                rawToChar(data$headers),
-                error = function(e) ""
-            )
-            if (!grepl("(\r?\n){2}$", hdr_raw)) {
-                return(NULL)
-            }
+        raw_hdr <- if (is.character(data$headers)) {
+            charToRaw(paste(data$headers, collapse = "\r\n"))
+        } else {
+            data$headers
         }
-        tryCatch(
-            state__nonempty_chr1(
-                curl::parse_headers_list(data$headers)[["location"]],
-                default = NULL
-            ),
-            error = function(e) NULL
+        if (!is.raw(raw_hdr) || !length(raw_hdr)) {
+            return(NULL)
+        }
+        raw_hdr <- raw_hdr[raw_hdr != as.raw(0L)]
+        if (!length(raw_hdr)) {
+            return(NULL)
+        }
+        hdr_bytes <- rawToChar(raw_hdr)
+        if (
+            isTRUE(require_terminator) &&
+                !grepl("(\r?\n){2}$", hdr_bytes, useBytes = TRUE)
+        ) {
+            return(NULL)
+        }
+        blocks <- strsplit(hdr_bytes, "(\r?\n){2}", useBytes = TRUE)[[1L]]
+        blocks <- blocks[nzchar(blocks)]
+        if (!length(blocks)) {
+            return(NULL)
+        }
+        lines <- strsplit(blocks[[length(blocks)]], "\r?\n", useBytes = TRUE)[[
+            1L
+        ]]
+        if (length(lines) <= 1L) {
+            return(NULL)
+        }
+        loc_idx <- grep(
+            "^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:",
+            lines[-1L],
+            useBytes = TRUE
         )
+        if (!length(loc_idx)) {
+            return(NULL)
+        }
+        val <- sub(
+            "^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:[ \t]*",
+            "",
+            lines[-1L][[loc_idx[[length(loc_idx)]]]],
+            useBytes = TRUE
+        )
+        val <- sub("[ \t]+$", "", val, useBytes = TRUE)
+        if (!nzchar(val)) {
+            return(NULL)
+        }
+        val_raw <- charToRaw(val)
+        hi <- as.integer(val_raw) >= 128L
+        if (any(hi)) {
+            val <- paste0(
+                vapply(
+                    as.integer(val_raw),
+                    function(b) {
+                        if (b >= 128L) {
+                            sprintf("%%%02X", b)
+                        } else {
+                            rawToChar(as.raw(b))
+                        }
+                    },
+                    character(1L)
+                ),
+                collapse = ""
+            )
+        }
+        val
     }
 
     queue_redirect <- function(idx, location) {

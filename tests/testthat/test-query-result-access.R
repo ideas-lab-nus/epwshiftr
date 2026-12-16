@@ -606,7 +606,7 @@ test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated
             '    } else if (identical(path, "/cookie-split.nc.dds")) {',
             '        send_dds(con, grepl("split=ok", cookie_hdr, fixed = TRUE))',
             '    } else if (identical(path, "/truncated.nc.dds")) {',
-            '        writeBin(charToRaw("HTTP/1.1 302 Found\\r\\nLocation: /cookie-trunc.nc.dds\\r\\nSet-Cookie: trunc=ok; Path=/\\r\\nContent-Length: 5000\\r\\nConnection: close\\r\\n\\r\\npartial"), con)',
+            '        writeBin(c(charToRaw("HTTP/1.1 302 Found\\r\\nX-Info: caf"), as.raw(0xe9), charToRaw("\\r\\nLocation: /cookie-trunc.nc.dds\\r\\nSet-Cookie: trunc=ok; Path=/\\r\\nContent-Length: 5000\\r\\nConnection: close\\r\\n\\r\\npartial")), con)',
             '        close(con)',
             '    } else if (identical(path, "/cookie-trunc.nc.dds")) {',
             '        send_dds(con, grepl("trunc=ok", cookie_hdr, fixed = TRUE))',
@@ -645,12 +645,12 @@ test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated
         sprintf("http://127.0.0.1:%d/split.nc", port),
         sprintf("http://127.0.0.1:%d/truncated.nc", port)
     )
-    res_edge <- query_result__check_opendap_urls(
+    res_edge <- expect_no_warning(query_result__check_opendap_urls(
         urls = urls_edge,
         timeout = 2L,
         network_policy = NULL,
         concurrency = 2L
-    )
+    ))
     expect_named(res_edge, urls_edge)
     expect_true(all(vapply(res_edge, `[[`, logical(1L), "reachable")))
 
@@ -763,6 +763,53 @@ test_that("query_result__alloc_slots apportions leftover slots by fractional quo
             )
         }
     )
+    withr::with_envvar(
+        c(
+            HTTP_PROXY = "",
+            http_proxy = "http://proxy.example:8080",
+            no_proxy = "node-a.example.org:80,node-b.example.org:80",
+            NO_PROXY = "node-a.example.org:80,node-b.example.org:80"
+        ),
+        expect_identical(
+            query_result__wave_host(c(
+                "http://node-a.example.org/f1.nc",
+                "http://node-b.example.org/f1.nc"
+            )),
+            rep("_proxy:http://proxy.example:8080", 2L)
+        )
+    )
+    withr::with_envvar(
+        c(
+            HTTP_PROXY = "",
+            http_proxy = "http://proxy.example:8080",
+            no_proxy = "localhost,*",
+            NO_PROXY = "localhost,*"
+        ),
+        expect_identical(
+            query_result__wave_host(c(
+                "http://node-a.example.org/f1.nc",
+                "http://node-b.example.org/f1.nc"
+            )),
+            rep("_proxy:http://proxy.example:8080", 2L)
+        )
+    )
+    if (!identical(.Platform$OS.type, "windows")) {
+        withr::with_envvar(
+            c(
+                http_proxy = "",
+                HTTP_PROXY = "http://proxy.example:8080",
+                no_proxy = "",
+                NO_PROXY = ""
+            ),
+            expect_identical(
+                query_result__wave_host(c(
+                    "http://node-a.example.org/f1.nc",
+                    "http://node-b.example.org/f1.nc"
+                )),
+                c("node-a.example.org", "node-b.example.org")
+            )
+        )
+    }
 })
 # }}}
 

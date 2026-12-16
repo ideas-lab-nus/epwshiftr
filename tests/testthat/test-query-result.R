@@ -2213,75 +2213,9 @@ test_that("URL checks bound active waves and preserve completed results", {
     expect_identical(wave_sizes, c(6L, 2L))
     expect_identical(host_cons, 6L)
     withr::with_envvar(
-        c(http_proxy = "http://proxy.example:8080"),
-        run(
-            urls = c(
-                sprintf("http://node-a.example.org/f%d.nc", seq_len(4L)),
-                sprintf("http://node-b.example.org/f%d.nc", seq_len(4L))
-            ),
-            concurrency = 8L
-        )
-    )
-    expect_identical(wave_sizes, c(6L, 2L))
-    withr::with_envvar(
         c(
             http_proxy = "http://proxy.example:8080",
             no_proxy = "node-a.example.org,node-b.example.org"
-        ),
-        run(
-            urls = c(
-                sprintf("http://node-a.example.org/f%d.nc", seq_len(4L)),
-                sprintf("http://node-b.example.org/f%d.nc", seq_len(4L))
-            ),
-            concurrency = 8L
-        )
-    )
-    expect_identical(wave_sizes, 8L)
-    withr::with_envvar(
-        c(
-            http_proxy = "http://proxy.example:8080",
-            no_proxy = "node-a.example.org:80,node-b.example.org:80"
-        ),
-        run(
-            urls = c(
-                sprintf("http://node-a.example.org/f%d.nc", seq_len(4L)),
-                sprintf("http://node-b.example.org/f%d.nc", seq_len(4L))
-            ),
-            concurrency = 8L
-        )
-    )
-    expect_identical(wave_sizes, c(6L, 2L))
-    if (!identical(.Platform$OS.type, "windows")) {
-        withr::with_envvar(
-            c(HTTP_PROXY = "http://proxy.example:8080"),
-            run(
-                urls = c(
-                    sprintf("http://node-a.example.org/f%d.nc", seq_len(4L)),
-                    sprintf("http://node-b.example.org/f%d.nc", seq_len(4L))
-                ),
-                concurrency = 8L
-            )
-        )
-        expect_identical(wave_sizes, 8L)
-    }
-    withr::with_envvar(
-        c(
-            http_proxy = "http://proxy.example:8080",
-            no_proxy = "localhost,*"
-        ),
-        run(
-            urls = c(
-                sprintf("http://node-a.example.org/f%d.nc", seq_len(4L)),
-                sprintf("http://node-b.example.org/f%d.nc", seq_len(4L))
-            ),
-            concurrency = 8L
-        )
-    )
-    expect_identical(wave_sizes, c(6L, 2L))
-    withr::with_envvar(
-        c(
-            http_proxy = "http://proxy.example:8080",
-            no_proxy = "*"
         ),
         run(
             urls = c(
