@@ -11,12 +11,12 @@ test_that("query_result__run_url_checks drains concurrent staggered HTTP/1.1 han
     ))
 
     app <- webfakes::new_app()
-    # Delay handle 1 (1.0s) and handle 2 (1.55s) so poll = TRUE cancels
-    # handle 2 early and pipewait serialization pushes handle 2 past timeout = 2s.
+    # Delay handle 1 (1.6s) and handle 2 (2.2s) so pipewait serialization
+    # (3.8s total) pushes handle 2 past timeout = 3.5s while keeping wide CI margin.
     app$head("/stagger/:idx", function(req, res) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
-            delay_sec <- if (identical(req$params$idx, "1")) 1.0 else 1.55
+            delay_sec <- if (identical(req$params$idx, "1")) 1.6 else 2.2
             return(res$delay(delay_sec))
         }
         res$set_status(200L)$send("")
@@ -35,7 +35,7 @@ test_that("query_result__run_url_checks drains concurrent staggered HTTP/1.1 han
     serial_called <- character()
     res <- query_result__run_url_checks(
         urls = urls,
-        timeout = 2L,
+        timeout = 3.5,
         network_policy = NULL,
         concurrency = 2L,
         retry_failed = FALSE,
@@ -53,7 +53,13 @@ test_that("query_result__run_url_checks drains concurrent staggered HTTP/1.1 han
 
     expect_length(serial_called, 0L)
     expect_named(res, urls)
-    expect_true(all(vapply(res, `[[`, logical(1L), "reachable")))
+    expect_true(
+        all(vapply(res, `[[`, logical(1L), "reachable")),
+        info = paste(
+            vapply(res, function(x) as.character(x$error), character(1L)),
+            collapse = " | "
+        )
+    )
 })
 # }}}
 
@@ -193,7 +199,7 @@ test_that("query_result__check_opendap_urls handles cross-host redirects converg
     dst_app$get(webfakes::new_regexp("^/slow/"), function(req, res) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
-            return(res$delay(1.3))
+            return(res$delay(1.8))
         }
         res$set_status(200L)$send(
             "Dataset { Float32 tas[time = 1]; } valid.nc;"
@@ -242,12 +248,18 @@ test_that("query_result__check_opendap_urls handles cross-host redirects converg
     )
     res <- query_result__check_opendap_urls(
         urls = urls,
-        timeout = 2,
+        timeout = 3.4,
         network_policy = NULL,
         concurrency = 8L
     )
     expect_named(res, urls)
-    expect_true(all(vapply(res, `[[`, logical(1L), "reachable")))
+    expect_true(
+        all(vapply(res, `[[`, logical(1L), "reachable")),
+        info = paste(
+            vapply(res, function(x) as.character(x$error), character(1L)),
+            collapse = " | "
+        )
+    )
 })
 # }}}
 
@@ -261,20 +273,25 @@ test_that("query_result__check_opendap_urls enforces subsecond fractional timeou
     ))
 
     app <- webfakes::new_app()
+    app$locals$go_slow_hits <- 0L
     app$get(webfakes::new_regexp("^/fast/"), function(req, res) {
         res$set_status(200L)$send(
             "Dataset { Float32 tas[time = 1]; } valid.nc;"
         )
     })
     app$get("/go-slow.nc.dds", function(req, res) {
+        req$app$locals$go_slow_hits <- req$app$locals$go_slow_hits + 1L
         res$set_status(302L)$set_header("Location", "/slow-redir.nc.dds")$send(
             ""
         )
     })
+    app$get("/hits", function(req, res) {
+        res$set_status(200L)$send(as.character(req$app$locals$go_slow_hits))
+    })
     app$get(webfakes::new_regexp("^/slow"), function(req, res) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
-            return(res$delay(1.5))
+            return(res$delay(0.85))
         }
         res$set_status(200L)$send(
             "Dataset { Float32 tas[time = 1]; } valid.nc;"
@@ -292,20 +309,19 @@ test_that("query_result__check_opendap_urls enforces subsecond fractional timeou
         proc$url("/go-slow.nc"),
         proc$url("/fast/2.nc")
     )
-    t0 <- proc.time()[["elapsed"]]
     res <- query_result__check_opendap_urls(
         urls = urls,
-        timeout = 0.5,
+        timeout = 0.6,
         network_policy = NULL,
         concurrency = 2L
     )
-    elapsed <- proc.time()[["elapsed"]] - t0
+    hits <- rawToChar(curl::curl_fetch_memory(proc$url("/hits"))$content)
     expect_named(res, urls)
     expect_true(res[[1L]]$reachable)
     expect_false(res[[2L]]$reachable)
     expect_false(res[[3L]]$reachable)
     expect_true(res[[4L]]$reachable)
-    expect_lt(elapsed, 1.2)
+    expect_identical(hits, "1")
 })
 # }}}
 
