@@ -319,6 +319,13 @@
   HTTP GET/Range handling for verified offline reuse (#330, #334, #335, #336,
   #340).
 
+* Fixed concurrent URL reachability checks (`query_result__run_url_checks()`) to
+  drain the full active wave (`curl::multi_run(poll = FALSE)`) with bounded
+  per-host connections and updated default file-service resolution concurrency
+  and timeout (`concurrency = 8L`, `timeout = 10`), preventing premature
+  cancellation of in-flight OPeNDAP checks and unnecessary HTTP fallback
+  downloads (#361).
+
 ## Documentation
 
 * Rewrote the README around the `shift_*()` workflow with a recorded multi-site
