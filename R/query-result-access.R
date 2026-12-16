@@ -283,18 +283,14 @@ query_result__reach_node_url <- function(
 }
 # }}}
 
-# Group URL indices into bounded waves without exceeding `host_limit`
-# concurrent connections per host so handles wait in R before libcurl starts
-# their per-request connect and transfer timers.
-# query_result__wave_indices {{{
-query_result__wave_indices <- function(urls, concurrency, host_limit = 6L) {
+# Extract normalized lower-case host keys so wave admission and contention
+# tracking match across default ports, userinfo, and host casing.
+# query_result__wave_host {{{
+query_result__wave_host <- function(urls) {
     n <- length(urls)
     if (!n) {
-        return(list())
+        return(character())
     }
-    concurrency <- max(1L, as.integer(concurrency))
-    host_limit <- max(1L, as.integer(host_limit))
-
     raw_urls <- as.character(urls)
     hosts <- rep.int("_default", n)
     has_scheme <- !is.na(raw_urls) &
@@ -318,6 +314,22 @@ query_result__wave_indices <- function(urls, concurrency, host_limit = 6L) {
         ok <- !is.na(auth) & nzchar(auth)
         hosts[which(has_scheme)[ok]] <- auth[ok]
     }
+    hosts
+}
+# }}}
+
+# Group URL indices into bounded waves without exceeding `host_limit`
+# concurrent connections per host so handles wait in R before libcurl starts
+# their per-request connect and transfer timers.
+# query_result__wave_indices {{{
+query_result__wave_indices <- function(urls, concurrency, host_limit = 6L) {
+    n <- length(urls)
+    if (!n) {
+        return(list())
+    }
+    concurrency <- max(1L, as.integer(concurrency))
+    host_limit <- max(1L, as.integer(host_limit))
+    hosts <- query_result__wave_host(urls)
 
     host_levels <- unique(hosts)
     queues <- split(seq_len(n), match(hosts, host_levels))
@@ -414,6 +426,8 @@ query_result__run_url_checks <- function(
 
     host_limit <- 6L
     req_urls <- vapply(urls, request_url, character(1L), USE.NAMES = FALSE)
+    req_hosts <- query_result__wave_host(req_urls)
+    has_pipewait <- "pipewait" %in% names(curl::curl_options())
     out <- vector("list", length(urls))
     names(out) <- urls
     failed <- rep(FALSE, length(urls))
@@ -423,6 +437,7 @@ query_result__run_url_checks <- function(
     # the next wave or attempting serial recovery, including pool-level errors.
     run_wave <- function(indices, allow_retry = TRUE) {
         handles <- vector("list", length(indices))
+        wave_eff_urls <- req_urls[indices]
         clear_handles <- function() {
             for (i in seq_along(handles)) {
                 if (!is.null(handles[[i]])) {
@@ -442,7 +457,8 @@ query_result__run_url_checks <- function(
         # callbacks in the current active wave.
         for (position in seq_along(indices)) {
             local({
-                j <- indices[[position]]
+                pos <- position
+                j <- indices[[pos]]
                 started_at <- clock()
                 handle <- query_result__curl_handle(
                     timeout = timeout,
@@ -450,14 +466,29 @@ query_result__run_url_checks <- function(
                     nobody = nobody,
                     failonerror = failonerror
                 )
-                handles[[position]] <<- handle
-                curl::handle_setopt(
-                    handle,
-                    url = req_urls[[j]]
-                )
+                handles[[pos]] <<- handle
+                # Avoid waiting for HTTP/2 multiplex upgrades across concurrent
+                # HTTP/1.1 requests in the same pool.
+                if (isTRUE(has_pipewait)) {
+                    curl::handle_setopt(
+                        handle,
+                        url = req_urls[[j]],
+                        pipewait = FALSE
+                    )
+                } else {
+                    curl::handle_setopt(handle, url = req_urls[[j]])
+                }
                 curl::multi_add(
                     handle,
                     done = function(response) {
+                        if (
+                            is.character(response$url) &&
+                                length(response$url) == 1L &&
+                                !is.na(response$url) &&
+                                nzchar(response$url)
+                        ) {
+                            wave_eff_urls[[pos]] <<- response$url
+                        }
                         res <- done_result(
                             response = response,
                             url = urls[[j]],
@@ -470,6 +501,18 @@ query_result__run_url_checks <- function(
                         }
                     },
                     fail = function(error) {
+                        eff_url <- tryCatch(
+                            curl::handle_data(handle)$url,
+                            error = function(e) NULL
+                        )
+                        if (
+                            is.character(eff_url) &&
+                                length(eff_url) == 1L &&
+                                !is.na(eff_url) &&
+                                nzchar(eff_url)
+                        ) {
+                            wave_eff_urls[[pos]] <<- eff_url
+                        }
                         failed[[j]] <<- TRUE
                         failure_messages[[j]] <<- if (
                             inherits(
@@ -493,20 +536,25 @@ query_result__run_url_checks <- function(
             poll = FALSE,
             pool = pool
         )
-        # Re-run timed-out members of mixed-host waves with a fresh budget when
-        # other members completed, so redirects queued behind host_con recover.
+        # Re-run only timed-out handles whose redirects converged past
+        # host_limit so queued redirects recover without replaying genuine
+        # timeouts on direct or unrelated hosts.
         if (isTRUE(allow_retry) && length(indices) > host_limit) {
+            orig_hosts <- req_hosts[indices]
+            eff_hosts <- query_result__wave_host(wave_eff_urls)
+            eff_counts <- table(eff_hosts)
             wave_msgs <- failure_messages[indices]
-            timed_out <- indices[
-                failed[indices] &
-                    !is.na(wave_msgs) &
-                    grepl(
-                        "timed?\\s*out|timeout",
-                        wave_msgs,
-                        ignore.case = TRUE
-                    )
-            ]
-            if (length(timed_out) > 0L && length(timed_out) < length(indices)) {
+            contended <- failed[indices] &
+                !is.na(wave_msgs) &
+                grepl(
+                    "timed?\\s*out|timeout",
+                    wave_msgs,
+                    ignore.case = TRUE
+                ) &
+                eff_hosts != orig_hosts &
+                as.integer(eff_counts[eff_hosts]) > host_limit
+            timed_out <- indices[contended]
+            if (length(timed_out) > 0L) {
                 clear_handles()
                 failed[timed_out] <<- FALSE
                 failure_messages[timed_out] <<- NA_character_

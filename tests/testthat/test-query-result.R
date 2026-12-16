@@ -3384,78 +3384,35 @@ test_that("query_result__run_url_checks drains slow staggered handles without pr
     expect_true(all(vapply(res, `[[`, logical(1L), "reachable")))
 })
 
-test_that("query_result__run_url_checks caps redirected host concurrency without false timeouts", {
+test_that("query_result__run_url_checks runs same-host HTTP/1.1 checks concurrently without pipewait serialization", {
     skip_on_cran()
     skip_if_not_installed("webfakes")
 
-    target <- webfakes::new_app()
-    target$locals$active <- 0L
-    target$locals$peak <- 0L
-    target$head("/file/:idx", function(req, res, locals) {
+    app <- webfakes::new_app()
+    app$head("/slow/:idx", function(req, res) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
-            locals$active <- locals$active + 1L
-            if (locals$active > locals$peak) {
-                locals$peak <- locals$active
-            }
-            return(res$delay(0.9))
+            return(res$delay(1.2))
         }
-        locals$active <- max(0L, locals$active - 1L)
         res$set_status(200L)$send("")
     })
-    target$get("/peak", function(req, res, locals) {
-        res$set_status(200L)$send(as.character(locals$peak))
-    })
-    p1 <- webfakes::new_app_process(
-        target,
-        opts = webfakes::server_opts(num_threads = 12L)
-    )
-    withr::defer(p1$stop())
-
-    redir <- webfakes::new_app()
-    redir$locals$base <- p1$url("/file/")
-    redir$get("/ping", function(req, res) res$set_status(200L)$send("ok"))
-    redir$head("/redir/:idx", function(req, res, locals) {
-        res$set_status(302L)$set_header(
-            "Location",
-            paste0(locals$base, req$params$idx)
-        )$send("")
-    })
-    p2 <- webfakes::new_app_process(
-        redir,
+    proc <- webfakes::new_app_process(
+        app,
         opts = webfakes::server_opts(num_threads = 4L)
     )
-    withr::defer(p2$stop())
+    withr::defer(proc$stop())
 
-    ping_url <- sub("127.0.0.1", "localhost", p2$url("/ping"))
-    ping_ok <- tryCatch(
-        identical(
-            curl::curl_fetch_memory(
-                ping_url,
-                handle = curl::new_handle(timeout = 2L)
-            )$status_code,
-            200L
-        ),
-        error = function(e) FALSE
-    )
-    skip_if_not(ping_ok, "localhost loopback alias unavailable")
-
-    urls <- c(
-        vapply(1:6, function(i) p1$url(sprintf("/file/%d", i)), character(1L)),
-        vapply(
-            7:8,
-            function(i) {
-                sub("127.0.0.1", "localhost", p2$url(sprintf("/redir/%d", i)))
-            },
-            character(1L)
-        )
+    urls <- vapply(
+        1:2,
+        function(i) proc$url(sprintf("/slow/%d", i)),
+        character(1L)
     )
     serial_called <- character()
     res <- query_result__run_url_checks(
         urls = urls,
-        timeout = 1.4,
+        timeout = 2L,
         network_policy = NULL,
-        concurrency = 8L,
+        concurrency = 2L,
         retry_failed = FALSE,
         serial_check = function(url) {
             serial_called <<- c(serial_called, url)
@@ -3472,7 +3429,218 @@ test_that("query_result__run_url_checks caps redirected host concurrency without
     expect_length(serial_called, 0L)
     expect_named(res, urls)
     expect_true(all(vapply(res, `[[`, logical(1L), "reachable")))
-    expect_lte(as.integer(readLines(p1$url("/peak"), warn = FALSE)), 6L)
+})
+
+test_that("query_result__run_url_checks caps redirected host concurrency and avoids replaying direct timeouts", {
+    skip_on_cran()
+    skip_if_not_installed("webfakes")
+
+    target <- webfakes::new_app()
+    target$locals$active <- 0L
+    target$locals$peak <- 0L
+    target$locals$hang_hits <- 0L
+    target$head("/slow/:idx", function(req, res, locals) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            locals$active <- locals$active + 1L
+            if (locals$active > locals$peak) {
+                locals$peak <- locals$active
+            }
+            return(res$delay(1.25))
+        }
+        locals$active <- max(0L, locals$active - 1L)
+        res$set_status(200L)$send("")
+    })
+    target$head("/hang/:idx", function(req, res, locals) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            locals$hang_hits <- locals$hang_hits + 1L
+            return(res$delay(2.4))
+        }
+        res$set_status(200L)$send("")
+    })
+    target$head("/fast/:idx", function(req, res) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            return(res$delay(0.1))
+        }
+        res$set_status(200L)$send("")
+    })
+    target$get("/stats", function(req, res, locals) {
+        res$set_status(200L)$send(sprintf(
+            "%d %d",
+            locals$peak,
+            locals$hang_hits
+        ))
+    })
+    p1 <- webfakes::new_app_process(
+        target,
+        opts = webfakes::server_opts(num_threads = 20L)
+    )
+    withr::defer(p1$stop())
+
+    redir <- webfakes::new_app()
+    redir$locals$slow_base <- p1$url("/slow/")
+    redir$locals$fast_base <- p1$url("/fast/")
+    redir$locals$direct_hits <- 0L
+    redir$get("/ping", function(req, res) res$set_status(200L)$send("ok"))
+    redir$head("/ping", function(req, res) res$set_status(200L)$send(""))
+    redir$head("/redir-slow/:idx", function(req, res, locals) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            return(res$delay(0.05))
+        }
+        res$set_status(302L)$set_header(
+            "Location",
+            paste0(locals$slow_base, req$params$idx)
+        )$send("")
+    })
+    redir$head("/redir-fast/:idx", function(req, res, locals) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            return(res$delay(0.05))
+        }
+        res$set_status(302L)$set_header(
+            "Location",
+            paste0(locals$fast_base, req$params$idx)
+        )$send("")
+    })
+    redir$head("/direct-slow/:idx", function(req, res, locals) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            locals$direct_hits <- locals$direct_hits + 1L
+            return(res$delay(1.6))
+        }
+        res$set_status(200L)$send("")
+    })
+    redir$get("/direct-hits", function(req, res, locals) {
+        res$set_status(200L)$send(as.character(locals$direct_hits))
+    })
+    p2 <- webfakes::new_app_process(
+        redir,
+        opts = webfakes::server_opts(num_threads = 6L)
+    )
+    withr::defer(p2$stop())
+
+    ping_url <- sub("127.0.0.1", "localhost", p2$url("/ping"))
+    ping_ok <- tryCatch(
+        identical(
+            curl::curl_fetch_memory(
+                ping_url,
+                handle = curl::new_handle(timeout = 2L)
+            )$status_code,
+            200L
+        ),
+        error = function(e) FALSE
+    )
+    skip_if_not(ping_ok, "localhost loopback alias unavailable")
+
+    done_ok <- function(response, url, started_at) {
+        list(
+            reachable = identical(as.integer(response$status_code), 200L),
+            error = NA_character_
+        )
+    }
+
+    # Sub-case A: 6 direct 1.25s + 2 redirected 1.25s with timeout = 2s keeps
+    # peak concurrent connections <= 6L and recovers both queued redirects.
+    serial_called <- character()
+    urls_a <- c(
+        vapply(1:6, function(i) p1$url(sprintf("/slow/%d", i)), character(1L)),
+        vapply(
+            7:8,
+            function(i) {
+                sub(
+                    "127.0.0.1",
+                    "localhost",
+                    p2$url(sprintf("/redir-slow/%d", i))
+                )
+            },
+            character(1L)
+        )
+    )
+    res_a <- query_result__run_url_checks(
+        urls = urls_a,
+        timeout = 2L,
+        network_policy = NULL,
+        concurrency = 8L,
+        retry_failed = FALSE,
+        serial_check = function(url) {
+            serial_called <<- c(serial_called, url)
+            list(reachable = FALSE, error = "unexpected serial fallback")
+        },
+        done_result = done_ok
+    )
+    expect_length(serial_called, 0L)
+    expect_true(all(vapply(res_a, `[[`, logical(1L), "reachable")))
+    stats_a <- as.integer(strsplit(
+        readLines(p1$url("/stats"), warn = FALSE),
+        " "
+    )[[1L]])
+    expect_lte(stats_a[[1L]], 6L)
+
+    # Sub-case B: all 8 time out (6 hanging direct + 2 redirects to /fast/);
+    # only the 2 contended redirects are retried, never the 6 direct timeouts.
+    urls_b <- c(
+        vapply(1:6, function(i) p1$url(sprintf("/hang/%d", i)), character(1L)),
+        vapply(
+            7:8,
+            function(i) {
+                sub(
+                    "127.0.0.1",
+                    "localhost",
+                    p2$url(sprintf("/redir-fast/%d", i))
+                )
+            },
+            character(1L)
+        )
+    )
+    res_b <- query_result__run_url_checks(
+        urls = urls_b,
+        timeout = 2L,
+        network_policy = NULL,
+        concurrency = 8L,
+        retry_failed = FALSE,
+        serial_check = function(url) {
+            serial_called <<- c(serial_called, url)
+            list(reachable = FALSE, error = "unexpected serial fallback")
+        },
+        done_result = done_ok
+    )
+    expect_length(serial_called, 0L)
+    expect_false(any(vapply(res_b[1:6], `[[`, logical(1L), "reachable")))
+    expect_true(all(vapply(res_b[7:8], `[[`, logical(1L), "reachable")))
+    stats_b <- as.integer(strsplit(
+        readLines(p1$url("/stats"), warn = FALSE),
+        " "
+    )[[1L]])
+    expect_identical(stats_b[[2L]], 6L)
+
+    # Sub-case C: unrelated direct slow host times out once without retry.
+    urls_c <- c(
+        vapply(1:6, function(i) p1$url(sprintf("/fast/%d", i)), character(1L)),
+        ping_url,
+        sub("127.0.0.1", "localhost", p2$url("/direct-slow/8"))
+    )
+    res_c <- query_result__run_url_checks(
+        urls = urls_c,
+        timeout = 1L,
+        network_policy = NULL,
+        concurrency = 8L,
+        retry_failed = FALSE,
+        serial_check = function(url) {
+            serial_called <<- c(serial_called, url)
+            list(reachable = FALSE, error = "unexpected serial fallback")
+        },
+        done_result = done_ok
+    )
+    expect_length(serial_called, 0L)
+    expect_true(all(vapply(res_c[1:7], `[[`, logical(1L), "reachable")))
+    expect_false(res_c[[8L]]$reachable)
+    expect_identical(
+        as.integer(readLines(p2$url("/direct-hits"), warn = FALSE)),
+        1L
+    )
 })
 # }}}
 
