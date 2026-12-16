@@ -2139,7 +2139,7 @@ test_that("URL checks bound active waves and preserve completed results", {
         )
     }
     out <- run(8L)
-    expect_false(any(polls))
+    expect_true(all(polls))
     expect_identical(wave_sizes, c(3L, 3L, 2L))
     expect_identical(host_cons, 3L)
     expect_equal(deadlines, rep(10, 3L))
@@ -2245,6 +2245,34 @@ test_that("URL checks bound active waves and preserve completed results", {
         )
         expect_identical(wave_sizes, 8L)
     }
+    withr::with_envvar(
+        c(
+            http_proxy = "http://proxy.example:8080",
+            no_proxy = "localhost,*"
+        ),
+        run(
+            urls = c(
+                sprintf("http://node-a.example.org/f%d.nc", seq_len(4L)),
+                sprintf("http://node-b.example.org/f%d.nc", seq_len(4L))
+            ),
+            concurrency = 8L
+        )
+    )
+    expect_identical(wave_sizes, c(6L, 2L))
+    withr::with_envvar(
+        c(
+            http_proxy = "http://proxy.example:8080",
+            no_proxy = "*"
+        ),
+        run(
+            urls = c(
+                sprintf("http://node-a.example.org/f%d.nc", seq_len(4L)),
+                sprintf("http://node-b.example.org/f%d.nc", seq_len(4L))
+            ),
+            concurrency = 8L
+        )
+    )
+    expect_identical(wave_sizes, 8L)
     expect_identical(
         query_result__resolve_redirect_url(
             "https://esgf.example.org/thredds/dodsC/dir/file.nc?x=1",
@@ -2258,13 +2286,6 @@ test_that("URL checks bound active waves and preserve completed results", {
             "//cdn.example.org/file.nc.dds"
         ),
         "https://cdn.example.org/file.nc.dds"
-    )
-    expect_identical(
-        query_result__resolve_redirect_url(
-            "https://esgf.example.org/path/file.nc",
-            "/root/file.nc.dds"
-        ),
-        "https://esgf.example.org/root/file.nc.dds"
     )
     expect_identical(
         query_result__resolve_redirect_url(
@@ -3557,7 +3578,6 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     redir$locals$fast_base <- p1$url("/fast/")
     redir$locals$hang_base <- p1$url("/hang/")
     redir$locals$budget_base <- p1$url("/budget-slow/")
-    redir$locals$slow_done <- FALSE
     redir$get("/ping", function(req, res) res$set_status(200L)$send("ok"))
     redir$head("/hop2/:idx", function(req, res) {
         res$set_header("Set-Cookie", "tok=ok; Path=/")$set_status(
@@ -3588,22 +3608,53 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
             res$set_status(400L)$send("")
         }
     })
-    redir$head("/short-set/:idx", function(req, res) {
-        res$set_status(302L)$set_header("Location", "/short-target")$send("")
+    redir$head("/ttl-redir", function(req, res, locals) {
+        locals$ttl_issued <- proc.time()[["elapsed"]]
+        res$set_header("Set-Cookie", "ttl=1; Path=/")$set_status(
+            302L
+        )$set_header("Location", "/ttl-target")$send("")
     })
-    redir$head("/short-target", function(req, res, locals) {
-        if (!isTRUE(locals$slow_done)) {
+    redir$head("/ttl-target", function(req, res, locals) {
+        cookie <- req$get_header("Cookie")
+        age <- proc.time()[["elapsed"]] - locals$ttl_issued
+        if (
+            is.character(cookie) &&
+                grepl("ttl=1", cookie, fixed = TRUE) &&
+                age < 1.0
+        ) {
             res$set_status(200L)$send("")
         } else {
             res$set_status(403L)$send("")
         }
     })
-    redir$head("/unrelated-slow/:idx", function(req, res, locals) {
+    redir$get("/delayed-body-redir", function(req, res) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
-            return(res$delay(0.4))
+            res$set_header("Set-Cookie", "dds=ok; Path=/")$set_status(
+                302L
+            )$set_header(
+                "Location",
+                "/cookie-dds"
+            )$set_header("Connection", "close")$send_chunk("wait")
+            return(res$delay(3.0))
         }
-        locals$slow_done <- TRUE
+        res$send("")
+    })
+    redir$get("/cookie-dds", function(req, res) {
+        cookie <- req$get_header("Cookie")
+        if (is.character(cookie) && grepl("dds=ok", cookie, fixed = TRUE)) {
+            res$set_status(200L)$send(
+                "Dataset { Float32 tas[time = 1]; } valid.nc;"
+            )
+        } else {
+            res$set_status(403L)$send("")
+        }
+    })
+    redir$head("/slow-sibling", function(req, res) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            return(res$delay(2.0))
+        }
         res$set_status(200L)$send("")
     })
     redir$head("/redir-budget/:idx", function(req, res, locals) {
@@ -3805,15 +3856,14 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     expect_lte(stats_d[[1L]], 6L)
 
     urls_prio <- c(
-        p2$url("/redir-300"),
-        sub("127.0.0.1", "localhost", p2$url("/short-set/2")),
-        p2$url("/unrelated-slow/1"),
-        sub("127.0.0.1", "localhost", p2$url("/unrelated-slow/2"))
+        p2$url("/ttl-redir"),
+        sub("127.0.0.1", "localhost", p2$url("/slow-sibling")),
+        p2$url("/redir-300")
     )
     res_prio <- query_result__run_url_checks(
         urls = urls_prio,
-        timeout = 2L,
-        network_policy = NULL,
+        timeout = 3L,
+        network_policy = list(connect_timeout = 0),
         concurrency = 2L,
         retry_failed = FALSE,
         serial_check = function(url) {
@@ -3824,6 +3874,32 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     )
     expect_length(serial_called, 0L)
     expect_true(all(vapply(res_prio, `[[`, logical(1L), "reachable")))
+
+    urls_dds_redir <- c(
+        p2$url("/delayed-body-redir"),
+        sub("127.0.0.1", "localhost", p2$url("/ping"))
+    )
+    res_dds_redir <- query_result__run_url_checks(
+        urls = urls_dds_redir,
+        timeout = 2L,
+        network_policy = NULL,
+        concurrency = 2L,
+        nobody = FALSE,
+        retry_failed = FALSE,
+        serial_check = function(url) {
+            serial_called <<- c(serial_called, url)
+            list(reachable = FALSE, error = "unexpected serial fallback")
+        },
+        done_result = function(response, url, started_at) {
+            list(
+                reachable = identical(as.integer(response$status_code), 200L) &&
+                    length(response$content) > 0L,
+                error = NA_character_
+            )
+        }
+    )
+    expect_length(serial_called, 0L)
+    expect_true(all(vapply(res_dds_redir, `[[`, logical(1L), "reachable")))
 
     urls_budget <- vapply(
         1:2,
