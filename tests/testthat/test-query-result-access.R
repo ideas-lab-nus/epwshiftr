@@ -610,6 +610,9 @@ test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated
             '        close(con)',
             '    } else if (identical(path, "/cookie-trunc.nc.dds")) {',
             '        send_dds(con, grepl("trunc=ok", cookie_hdr, fixed = TRUE))',
+            '    } else if (identical(path, "/trailer.nc.dds")) {',
+            '        writeBin(charToRaw("HTTP/1.1 302 Found\\r\\nLocation: /cookie-trunc.nc.dds\\r\\nSet-Cookie: trunc=ok; Path=/\\r\\nTransfer-Encoding: chunked\\r\\nTrailer: Server-Timing\\r\\nConnection: close\\r\\n\\r\\n0\\r\\nServer-Timing: dur=1\\r\\n\\r\\n"), con)',
+            '        close(con)',
             '    } else if (startsWith(path, "http://")) {',
             '        delayed_dds[[length(delayed_dds) + 1L]] <- list(con = con, send_at = Sys.time() + 0.9)',
             '    } else {',
@@ -643,22 +646,28 @@ test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated
 
     urls_edge <- c(
         sprintf("http://127.0.0.1:%d/split.nc", port),
-        sprintf("http://127.0.0.1:%d/truncated.nc", port)
+        sprintf("http://127.0.0.1:%d/truncated.nc", port),
+        sprintf("http://127.0.0.1:%d/trailer.nc", port)
     )
     res_edge <- expect_no_warning(query_result__check_opendap_urls(
         urls = urls_edge,
         timeout = 2L,
         network_policy = NULL,
-        concurrency = 2L
+        concurrency = 3L
     ))
     expect_named(res_edge, urls_edge)
     expect_true(all(vapply(res_edge, `[[`, logical(1L), "reachable")))
 
     withr::with_envvar(
         c(
+            HTTP_PROXY = "",
+            https_proxy = "",
+            HTTPS_PROXY = "",
+            all_proxy = "",
+            ALL_PROXY = "",
             http_proxy = sprintf("http://127.0.0.1:%d", port),
-            no_proxy = "::1/128",
-            NO_PROXY = "::1/128"
+            no_proxy = "192.0.2.0/24",
+            NO_PROXY = "192.0.2.0/24"
         ),
         {
             urls_proxy_v6 <- c(
@@ -685,6 +694,16 @@ test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated
 
 # test_that("query_result__alloc_slots apportions leftover slots by fractional quota and query_result__proxy_bypassed matches CIDRs") {{{
 test_that("query_result__alloc_slots apportions leftover slots by fractional quota and query_result__proxy_bypassed matches CIDRs", {
+    withr::local_envvar(c(
+        http_proxy = "",
+        HTTP_PROXY = "",
+        https_proxy = "",
+        HTTPS_PROXY = "",
+        all_proxy = "",
+        ALL_PROXY = "",
+        no_proxy = "",
+        NO_PROXY = ""
+    ))
     expect_identical(
         query_result__alloc_slots(c(100L, 6L, 4L), c(6L, 6L, 6L), 10L),
         c(6L, 2L, 2L)
@@ -716,25 +735,11 @@ test_that("query_result__alloc_slots apportions leftover slots by fractional quo
     )
 
     has_cidr <- query_result__curl_has_cidr()
-    expect_identical(
-        query_result__proxy_bypassed(
-            c(
-                "127.0.0.2",
-                "192.168.1.42",
-                "192.168.2.1",
-                "[::1]",
-                "[fd00::1]",
-                "example.org"
-            ),
-            "127.0.0.0/8,192.168.1.0/24,::1,fd00::/8,bad/cidr,1.2.3.4/99"
-        ),
-        c(has_cidr, has_cidr, FALSE, TRUE, FALSE, FALSE)
-    )
     withr::with_envvar(
         c(
             http_proxy = "http://proxy.example:8080",
-            no_proxy = "127.0.0.0/8,192.168.1.0/24,::1,fd00::/8,::1/128",
-            NO_PROXY = "127.0.0.0/8,192.168.1.0/24,::1,fd00::/8,::1/128"
+            no_proxy = "127.0.0.0/8,192.168.1.0/24,::1,fd00::/8,::1/128,bad/cidr,1.2.3.4/99",
+            NO_PROXY = "127.0.0.0/8,192.168.1.0/24,::1,fd00::/8,::1/128,bad/cidr,1.2.3.4/99"
         ),
         {
             expect_identical(

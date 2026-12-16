@@ -890,12 +890,19 @@ query_result__run_url_checks <- function(
         }
         blocks <- strsplit(hdr_bytes, "(\r?\n){2}", useBytes = TRUE)[[1L]]
         blocks <- blocks[nzchar(blocks)]
-        if (!length(blocks)) {
+        status_blocks <- blocks[grepl(
+            "^HTTP/[0-9]+(\\.[0-9]+)?[ \t]+[0-9]{3}",
+            blocks,
+            useBytes = TRUE
+        )]
+        if (!length(status_blocks)) {
             return(NULL)
         }
-        lines <- strsplit(blocks[[length(blocks)]], "\r?\n", useBytes = TRUE)[[
-            1L
-        ]]
+        lines <- strsplit(
+            status_blocks[[length(status_blocks)]],
+            "\r?\n",
+            useBytes = TRUE
+        )[[1L]]
         if (length(lines) <= 1L) {
             return(NULL)
         }
