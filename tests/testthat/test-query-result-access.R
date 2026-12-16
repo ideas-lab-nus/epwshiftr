@@ -11,15 +11,24 @@ test_that("query_result__run_url_checks drains concurrent staggered HTTP/1.1 han
     ))
 
     app <- webfakes::new_app()
-    # Delay handle 1 (1.6s) and handle 2 (2.2s) so pipewait serialization
-    # (3.8s total) pushes handle 2 past timeout = 3.5s while keeping wide CI margin.
+    app$locals$active <- 0L
+    app$locals$peak_active <- 0L
     app$head("/stagger/:idx", function(req, res) {
         if (is.null(res$locals$waited)) {
+            req$app$locals$active <- req$app$locals$active + 1L
+            req$app$locals$peak_active <- max(
+                req$app$locals$peak_active,
+                req$app$locals$active
+            )
             res$locals$waited <- TRUE
-            delay_sec <- if (identical(req$params$idx, "1")) 1.6 else 2.2
+            delay_sec <- if (identical(req$params$idx, "1")) 0.5 else 1.2
             return(res$delay(delay_sec))
         }
+        req$app$locals$active <- max(0L, req$app$locals$active - 1L)
         res$set_status(200L)$send("")
+    })
+    app$get("/stats", function(req, res) {
+        res$set_status(200L)$send(as.character(req$app$locals$peak_active))
     })
     proc <- webfakes::new_app_process(
         app,
@@ -35,7 +44,7 @@ test_that("query_result__run_url_checks drains concurrent staggered HTTP/1.1 han
     serial_called <- character()
     res <- query_result__run_url_checks(
         urls = urls,
-        timeout = 3.5,
+        timeout = 10,
         network_policy = NULL,
         concurrency = 2L,
         retry_failed = FALSE,
@@ -51,6 +60,9 @@ test_that("query_result__run_url_checks drains concurrent staggered HTTP/1.1 han
         }
     )
 
+    peak_active <- as.integer(rawToChar(
+        curl::curl_fetch_memory(proc$url("/stats"))$content
+    ))
     expect_length(serial_called, 0L)
     expect_named(res, urls)
     expect_true(
@@ -60,6 +72,7 @@ test_that("query_result__run_url_checks drains concurrent staggered HTTP/1.1 han
             collapse = " | "
         )
     )
+    expect_identical(peak_active, 2L)
 })
 # }}}
 
@@ -196,14 +209,25 @@ test_that("query_result__check_opendap_urls handles cross-host redirects converg
     ))
 
     dst_app <- webfakes::new_app()
+    dst_app$locals$active <- 0L
+    dst_app$locals$peak_active <- 0L
     dst_app$get(webfakes::new_regexp("^/slow/"), function(req, res) {
         if (is.null(res$locals$waited)) {
+            req$app$locals$active <- req$app$locals$active + 1L
+            req$app$locals$peak_active <- max(
+                req$app$locals$peak_active,
+                req$app$locals$active
+            )
             res$locals$waited <- TRUE
-            return(res$delay(1.8))
+            return(res$delay(1.0))
         }
+        req$app$locals$active <- max(0L, req$app$locals$active - 1L)
         res$set_status(200L)$send(
             "Dataset { Float32 tas[time = 1]; } valid.nc;"
         )
+    })
+    dst_app$get("/stats", function(req, res) {
+        res$set_status(200L)$send(as.character(req$app$locals$peak_active))
     })
     p_dst <- webfakes::new_app_process(
         dst_app,
@@ -248,10 +272,13 @@ test_that("query_result__check_opendap_urls handles cross-host redirects converg
     )
     res <- query_result__check_opendap_urls(
         urls = urls,
-        timeout = 3.4,
+        timeout = 10,
         network_policy = NULL,
         concurrency = 8L
     )
+    peak_active <- as.integer(rawToChar(
+        curl::curl_fetch_memory(p_dst$url("/stats"))$content
+    ))
     expect_named(res, urls)
     expect_true(
         all(vapply(res, `[[`, logical(1L), "reachable")),
@@ -260,11 +287,12 @@ test_that("query_result__check_opendap_urls handles cross-host redirects converg
             collapse = " | "
         )
     )
+    expect_gt(peak_active, 6L)
 })
 # }}}
 
-# test_that("query_result__check_opendap_urls enforces subsecond fractional timeouts") {{{
-test_that("query_result__check_opendap_urls enforces subsecond fractional timeouts", {
+# test_that("EsgResult$reachable() enforces subsecond fractional timeouts") {{{
+test_that("EsgResult$reachable() enforces subsecond fractional timeouts", {
     skip_on_cran()
     skip_if_not_installed("webfakes")
     withr::local_envvar(c(
@@ -309,18 +337,32 @@ test_that("query_result__check_opendap_urls enforces subsecond fractional timeou
         proc$url("/go-slow.nc"),
         proc$url("/fast/2.nc")
     )
-    res <- query_result__check_opendap_urls(
-        urls = urls,
-        timeout = 0.6,
-        network_policy = NULL,
-        concurrency = 2L
+    n_urls <- length(urls)
+    docs <- data.frame(
+        id = paste0("file-", seq_len(n_urls)),
+        dataset_id = rep("dataset-1", n_urls),
+        size = rep(1, n_urls),
+        checksum = rep("abc", n_urls),
+        checksum_type = rep("SHA256", n_urls),
+        instance_id = paste0("file-instance-", seq_len(n_urls)),
+        master_id = paste0("master-file-", seq_len(n_urls)),
+        replica = rep(FALSE, n_urls),
+        tracking_id = sprintf("hdl:21.14100/mock-file-%d", seq_len(n_urls)),
+        title = sprintf("file-%d.nc", seq_len(n_urls)),
+        version = rep(20260101L, n_urls),
+        data_node = rep("127.0.0.1", n_urls),
+        check.names = FALSE
+    )
+    docs$url <- I(as.list(sprintf("%s|application/netcdf|OPENDAP", urls)))
+    result <- query_result_test_object("File", docs)
+
+    diag <- result$reachable(
+        service = "OPENDAP",
+        level = "url",
+        check = list(timeout = 0.6, concurrency = 2L)
     )
     hits <- rawToChar(curl::curl_fetch_memory(proc$url("/hits"))$content)
-    expect_named(res, urls)
-    expect_true(res[[1L]]$reachable)
-    expect_false(res[[2L]]$reachable)
-    expect_false(res[[3L]]$reachable)
-    expect_true(res[[4L]]$reachable)
+    expect_identical(diag$reachable, c(TRUE, FALSE, FALSE, TRUE))
     expect_identical(hits, "1")
 })
 # }}}
