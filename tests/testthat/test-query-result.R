@@ -2057,6 +2057,7 @@ test_that("URL checks bound active waves and preserve completed results", {
         new_pool = function(total_con, host_con) {
             pool <- new.env(parent = emptyenv())
             pool$callbacks <- list()
+            pool$host_con <- host_con
             pool$index <- length(pools) + 1L
             pools[[pool$index]] <<- pool
             pool
@@ -2135,14 +2136,6 @@ test_that("URL checks bound active waves and preserve completed results", {
     expect_identical(run(0L), stats::setNames(list(), character()))
     mode <- "success"
     run(
-        urls = sprintf("https://esgf.example.org/f%d.nc", seq_len(8L)),
-        concurrency = 8L
-    )
-    expect_identical(
-        vapply(pools, function(x) length(x$callbacks), integer(1L)),
-        c(6L, 2L)
-    )
-    run(
         urls = c(
             sprintf("https://node.example/f%d.nc", seq_len(6L)),
             "https://node.example:443/f7.nc",
@@ -2154,16 +2147,24 @@ test_that("URL checks bound active waves and preserve completed results", {
         vapply(pools, function(x) length(x$callbacks), integer(1L)),
         c(6L, 2L)
     )
+    expect_identical(
+        vapply(pools, function(x) x$host_con, integer(1L)),
+        c(6L, 2L)
+    )
     run(
         urls = c(
-            sprintf("https://node-a.example.org/f%d.nc", seq_len(4L)),
-            sprintf("https://node-b.example.org/f%d.nc", seq_len(4L))
+            sprintf("https://node-a.example.org/f%d.nc", seq_len(12L)),
+            sprintf("https://node-b.example.org/f%d.nc", seq_len(12L))
         ),
         concurrency = 8L
     )
     expect_identical(
         vapply(pools, function(x) length(x$callbacks), integer(1L)),
-        8L
+        c(8L, 8L, 8L)
+    )
+    expect_identical(
+        vapply(pools, function(x) x$host_con, integer(1L)),
+        c(6L, 6L, 6L)
     )
 })
 

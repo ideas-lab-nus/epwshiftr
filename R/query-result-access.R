@@ -328,21 +328,27 @@ query_result__wave_indices <- function(urls, concurrency, host_limit = 6L) {
     waves <- vector("list", n)
     n_waves <- 0L
     while (length(active_hosts)) {
+        n_act <- length(active_hosts)
         wave <- integer(concurrency)
         w_len <- 0L
-        drop <- logical(length(active_hosts))
-        for (i in seq_along(active_hosts)) {
+        taken <- integer(n_act)
+        drop <- logical(n_act)
+        # Share wave capacity across active hosts first so multi-host batches
+        # drain evenly instead of stalling later hosts into an extra tail wave.
+        base_share <- max(1L, min(host_limit, concurrency %/% n_act))
+        for (i in seq_len(n_act)) {
             if (w_len >= concurrency) {
                 break
             }
             h <- active_hosts[[i]]
             pos <- q_pos[[h]]
             rem <- q_len[[h]] - pos + 1L
-            take <- min(rem, host_limit, concurrency - w_len)
+            take <- min(rem, base_share, concurrency - w_len)
             if (take > 0L) {
                 src_end <- pos + take - 1L
                 wave[(w_len + 1L):(w_len + take)] <- queues[[h]][pos:src_end]
                 w_len <- w_len + take
+                taken[[i]] <- taken[[i]] + take
                 pos <- src_end + 1L
                 q_pos[[h]] <- pos
             }
@@ -350,10 +356,38 @@ query_result__wave_indices <- function(urls, concurrency, host_limit = 6L) {
                 drop[[i]] <- TRUE
             }
         }
+        while (w_len < concurrency) {
+            progressed <- FALSE
+            for (i in seq_len(n_act)) {
+                if (w_len >= concurrency) {
+                    break
+                }
+                if (drop[[i]] || taken[[i]] >= host_limit) {
+                    next
+                }
+                h <- active_hosts[[i]]
+                pos <- q_pos[[h]]
+                w_len <- w_len + 1L
+                wave[[w_len]] <- queues[[h]][[pos]]
+                taken[[i]] <- taken[[i]] + 1L
+                pos <- pos + 1L
+                q_pos[[h]] <- pos
+                if (pos > q_len[[h]]) {
+                    drop[[i]] <- TRUE
+                }
+                progressed <- TRUE
+            }
+            if (!progressed) {
+                break
+            }
+        }
         n_waves <- n_waves + 1L
         waves[[n_waves]] <- sort.int(wave[seq_len(w_len)])
         if (any(drop)) {
             active_hosts <- active_hosts[!drop]
+        }
+        if (length(active_hosts) > 1L && length(active_hosts) <= concurrency) {
+            active_hosts <- c(active_hosts[-1L], active_hosts[[1L]])
         }
     }
     waves[seq_len(n_waves)]
@@ -387,6 +421,7 @@ query_result__run_url_checks <- function(
         return(serial(urls))
     }
 
+    host_limit <- 6L
     req_urls <- vapply(urls, request_url, character(1L), USE.NAMES = FALSE)
     out <- vector("list", length(urls))
     names(out) <- urls
@@ -407,12 +442,11 @@ query_result__run_url_checks <- function(
             },
             add = TRUE
         )
-        # Wave scheduling already enforces the per-host limit before
-        # curl_multi starts per-handle timeouts, so every admitted handle can
-        # open immediately inside the pool.
+        # Wave scheduling bounds initial hosts before curl_multi starts timers,
+        # while host_con keeps redirects converging onto one host within limit.
         pool <- curl::new_pool(
             total_con = length(indices),
-            host_con = length(indices)
+            host_con = min(length(indices), host_limit)
         )
         # Capture each index and start value before registering its
         # callbacks in the current active wave.
@@ -473,7 +507,7 @@ query_result__run_url_checks <- function(
     waves <- query_result__wave_indices(
         req_urls,
         concurrency = concurrency,
-        host_limit = 6L
+        host_limit = host_limit
     )
     for (indices in waves) {
         # A failed wave does not classify later, unattempted URLs as failures.
