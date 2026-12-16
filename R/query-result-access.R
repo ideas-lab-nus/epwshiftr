@@ -284,14 +284,24 @@ query_result__reach_node_url <- function(
 # }}}
 
 # Extract normalized lower-case host keys so wave admission and contention
-# tracking match across default ports, userinfo, and host casing.
+# tracking match across default ports, userinfo, and host casing. When a shared
+# proxy is configured, HTTP/HTTPS URLs collapse onto one proxy key so waves
+# respect libcurl's per-proxy host connection cap.
 # query_result__wave_host {{{
-query_result__wave_host <- function(urls) {
+query_result__wave_host <- function(urls, proxy = NULL) {
     n <- length(urls)
     if (!n) {
         return(character())
     }
     raw_urls <- as.character(urls)
+    proxy <- state__nonempty_chr1(proxy, default = NULL)
+    if (!is.null(proxy)) {
+        hosts <- rep.int("_default", n)
+        is_http <- !is.na(raw_urls) &
+            grepl("^https?://", raw_urls, ignore.case = TRUE)
+        hosts[is_http] <- "_proxy"
+        return(hosts)
+    }
     hosts <- rep.int("_default", n)
     has_scheme <- !is.na(raw_urls) &
         grepl("^[A-Za-z][A-Za-z0-9+.-]*://", raw_urls)
@@ -322,14 +332,19 @@ query_result__wave_host <- function(urls) {
 # concurrent connections per host so handles wait in R before libcurl starts
 # their per-request connect and transfer timers.
 # query_result__wave_indices {{{
-query_result__wave_indices <- function(urls, concurrency, host_limit = 6L) {
+query_result__wave_indices <- function(
+    urls,
+    concurrency,
+    host_limit = 6L,
+    proxy = NULL
+) {
     n <- length(urls)
     if (!n) {
         return(list())
     }
     concurrency <- max(1L, as.integer(concurrency))
     host_limit <- max(1L, as.integer(host_limit))
-    hosts <- query_result__wave_host(urls)
+    hosts <- query_result__wave_host(urls, proxy = proxy)
 
     host_levels <- unique(hosts)
     queues <- split(seq_len(n), match(hosts, host_levels))
@@ -425,8 +440,11 @@ query_result__run_url_checks <- function(
     }
 
     host_limit <- 6L
+    proxy <- state__nonempty_chr1(
+        if (is.list(network_policy)) network_policy$proxy else NULL,
+        default = NULL
+    )
     req_urls <- vapply(urls, request_url, character(1L), USE.NAMES = FALSE)
-    req_hosts <- query_result__wave_host(req_urls)
     has_pipewait <- "pipewait" %in% names(curl::curl_options())
     out <- vector("list", length(urls))
     names(out) <- urls
@@ -438,6 +456,9 @@ query_result__run_url_checks <- function(
     run_wave <- function(indices, allow_retry = TRUE) {
         handles <- vector("list", length(indices))
         wave_eff_urls <- req_urls[indices]
+        wave_redirected <- rep(FALSE, length(indices))
+        wave_end <- rep(NA_real_, length(indices))
+        wave_redirect_at <- rep(NA_real_, length(indices))
         clear_handles <- function() {
             for (i in seq_along(handles)) {
                 if (!is.null(handles[[i]])) {
@@ -481,6 +502,7 @@ query_result__run_url_checks <- function(
                 curl::multi_add(
                     handle,
                     done = function(response) {
+                        wave_end[[pos]] <<- clock()
                         if (
                             is.character(response$url) &&
                                 length(response$url) == 1L &&
@@ -501,10 +523,28 @@ query_result__run_url_checks <- function(
                         }
                     },
                     fail = function(error) {
-                        eff_url <- tryCatch(
-                            curl::handle_data(handle)$url,
+                        failed_at <- clock()
+                        wave_end[[pos]] <<- failed_at
+                        hdata <- tryCatch(
+                            curl::handle_data(handle),
                             error = function(e) NULL
                         )
+                        eff_url <- if (is.list(hdata)) hdata$url else NULL
+                        times <- if (is.list(hdata)) hdata$times else NULL
+                        redir_s <- if (
+                            is.numeric(times) && "redirect" %in% names(times)
+                        ) {
+                            unname(times[["redirect"]])
+                        } else {
+                            NA_real_
+                        }
+                        total_s <- if (
+                            is.numeric(times) && "total" %in% names(times)
+                        ) {
+                            unname(times[["total"]])
+                        } else {
+                            NA_real_
+                        }
                         if (
                             is.character(eff_url) &&
                                 length(eff_url) == 1L &&
@@ -512,6 +552,23 @@ query_result__run_url_checks <- function(
                                 nzchar(eff_url)
                         ) {
                             wave_eff_urls[[pos]] <<- eff_url
+                        } else {
+                            eff_url <- NULL
+                        }
+                        did_redirect <- isTRUE(
+                            is.finite(redir_s) && redir_s > 0
+                        ) ||
+                            (!is.null(eff_url) &&
+                                !identical(eff_url, req_urls[[j]]))
+                        if (isTRUE(did_redirect)) {
+                            wave_redirected[[pos]] <<- TRUE
+                            wave_redirect_at[[pos]] <<- if (
+                                is.finite(total_s) && is.finite(redir_s)
+                            ) {
+                                failed_at - max(0, total_s - redir_s)
+                            } else {
+                                started_at
+                            }
                         }
                         failed[[j]] <<- TRUE
                         failure_messages[[j]] <<- if (
@@ -536,24 +593,34 @@ query_result__run_url_checks <- function(
             poll = FALSE,
             pool = pool
         )
-        # Re-run only timed-out handles whose redirects converged past
-        # host_limit so queued redirects recover without replaying genuine
-        # timeouts on direct or unrelated hosts.
+        # Re-run only timed-out redirected handles whose target host had >
+        # host_limit overlapping requests active at redirect arrival.
         if (isTRUE(allow_retry) && length(indices) > host_limit) {
-            orig_hosts <- req_hosts[indices]
-            eff_hosts <- query_result__wave_host(wave_eff_urls)
-            eff_counts <- table(eff_hosts)
+            eff_hosts <- query_result__wave_host(wave_eff_urls, proxy = proxy)
             wave_msgs <- failure_messages[indices]
-            contended <- failed[indices] &
-                !is.na(wave_msgs) &
-                grepl(
-                    "timed?\\s*out|timeout",
-                    wave_msgs,
-                    ignore.case = TRUE
-                ) &
-                eff_hosts != orig_hosts &
-                as.integer(eff_counts[eff_hosts]) > host_limit
-            timed_out <- indices[contended]
+            candidates <- which(
+                failed[indices] &
+                    wave_redirected &
+                    !is.na(wave_msgs) &
+                    grepl(
+                        "timed?\\s*out|timeout",
+                        wave_msgs,
+                        ignore.case = TRUE
+                    )
+            )
+            contended <- vapply(
+                candidates,
+                function(k) {
+                    arr <- wave_redirect_at[[k]]
+                    overlap <- sum(
+                        eff_hosts == eff_hosts[[k]] &
+                            (is.na(wave_end) | wave_end >= arr)
+                    )
+                    overlap > host_limit
+                },
+                logical(1L)
+            )
+            timed_out <- indices[candidates[contended]]
             if (length(timed_out) > 0L) {
                 clear_handles()
                 failed[timed_out] <<- FALSE
@@ -571,7 +638,8 @@ query_result__run_url_checks <- function(
     waves <- query_result__wave_indices(
         req_urls,
         concurrency = concurrency,
-        host_limit = host_limit
+        host_limit = host_limit,
+        proxy = proxy
     )
     for (indices in waves) {
         # A failed wave does not classify later, unattempted URLs as failures.

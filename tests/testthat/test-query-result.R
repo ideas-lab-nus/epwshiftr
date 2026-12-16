@@ -2089,7 +2089,13 @@ test_that("URL checks bound active waves and preserve completed results", {
         },
         .package = "curl"
     )
-    run <- function(count = 0L, retry = FALSE, urls = NULL, concurrency = 3L) {
+    run <- function(
+        count = 0L,
+        retry = FALSE,
+        urls = NULL,
+        concurrency = 3L,
+        network_policy = NULL
+    ) {
         pools <<- list()
         deadlines <<- numeric()
         polls <<- logical()
@@ -2104,7 +2110,7 @@ test_that("URL checks bound active waves and preserve completed results", {
                 character()
             },
             timeout = 5,
-            network_policy = NULL,
+            network_policy = network_policy,
             concurrency = concurrency,
             retry_failed = retry,
             serial_check = function(url) {
@@ -2180,6 +2186,22 @@ test_that("URL checks bound active waves and preserve completed results", {
     expect_identical(
         vapply(pools, function(x) x$host_con, integer(1L)),
         c(6L, 6L)
+    )
+    run(
+        urls = c(
+            sprintf("https://node-a.example.org/f%d.nc", seq_len(4L)),
+            sprintf("https://node-b.example.org/f%d.nc", seq_len(4L))
+        ),
+        concurrency = 8L,
+        network_policy = list(proxy = "http://proxy.example:8080")
+    )
+    expect_identical(
+        vapply(pools, function(x) length(x$callbacks), integer(1L)),
+        c(6L, 2L)
+    )
+    expect_identical(
+        vapply(pools, function(x) x$host_con, integer(1L)),
+        c(6L, 2L)
     )
 })
 
@@ -3431,7 +3453,7 @@ test_that("query_result__run_url_checks runs same-host HTTP/1.1 checks concurren
     expect_true(all(vapply(res, `[[`, logical(1L), "reachable")))
 })
 
-test_that("query_result__run_url_checks caps redirected host concurrency and avoids replaying direct timeouts", {
+test_that("query_result__run_url_checks caps redirected host concurrency and recovers contended redirects", {
     skip_on_cran()
     skip_if_not_installed("webfakes")
 
@@ -3482,14 +3504,19 @@ test_that("query_result__run_url_checks caps redirected host concurrency and avo
     redir <- webfakes::new_app()
     redir$locals$slow_base <- p1$url("/slow/")
     redir$locals$fast_base <- p1$url("/fast/")
-    redir$locals$direct_hits <- 0L
+    redir$locals$hang_base <- p1$url("/hang/")
     redir$get("/ping", function(req, res) res$set_status(200L)$send("ok"))
-    redir$head("/ping", function(req, res) res$set_status(200L)$send(""))
     redir$head("/redir-slow/:idx", function(req, res, locals) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
             return(res$delay(0.05))
         }
+        res$set_status(302L)$set_header(
+            "Location",
+            paste0(locals$slow_base, req$params$idx)
+        )$send("")
+    })
+    redir$head("/redir-slow-fast/:idx", function(req, res, locals) {
         res$set_status(302L)$set_header(
             "Location",
             paste0(locals$slow_base, req$params$idx)
@@ -3505,20 +3532,19 @@ test_that("query_result__run_url_checks caps redirected host concurrency and avo
             paste0(locals$fast_base, req$params$idx)
         )$send("")
     })
-    redir$head("/direct-slow/:idx", function(req, res, locals) {
+    redir$head("/redir-hang/:idx", function(req, res, locals) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
-            locals$direct_hits <- locals$direct_hits + 1L
-            return(res$delay(1.6))
+            return(res$delay(0.35))
         }
-        res$set_status(200L)$send("")
-    })
-    redir$get("/direct-hits", function(req, res, locals) {
-        res$set_status(200L)$send(as.character(locals$direct_hits))
+        res$set_status(302L)$set_header(
+            "Location",
+            paste0(locals$hang_base, req$params$idx)
+        )$send("")
     })
     p2 <- webfakes::new_app_process(
         redir,
-        opts = webfakes::server_opts(num_threads = 6L)
+        opts = webfakes::server_opts(num_threads = 10L)
     )
     withr::defer(p2$stop())
 
@@ -3542,18 +3568,23 @@ test_that("query_result__run_url_checks caps redirected host concurrency and avo
         )
     }
 
-    # Sub-case A: 6 direct 1.25s + 2 redirected 1.25s with timeout = 2s keeps
-    # peak concurrent connections <= 6L and recovers both queued redirects.
+    # Sub-case A: 6 same-host port redirects + 2 faster cross-host redirects
+    # keep peak concurrent connections <= 6L and recover queued same-host
+    # redirects even when origin and destination share the same hostname.
     serial_called <- character()
     urls_a <- c(
-        vapply(1:6, function(i) p1$url(sprintf("/slow/%d", i)), character(1L)),
+        vapply(
+            1:6,
+            function(i) p2$url(sprintf("/redir-slow/%d", i)),
+            character(1L)
+        ),
         vapply(
             7:8,
             function(i) {
                 sub(
                     "127.0.0.1",
                     "localhost",
-                    p2$url(sprintf("/redir-slow/%d", i))
+                    p2$url(sprintf("/redir-slow-fast/%d", i))
                 )
             },
             character(1L)
@@ -3616,15 +3647,25 @@ test_that("query_result__run_url_checks caps redirected host concurrency and avo
     )[[1L]])
     expect_identical(stats_b[[2L]], 6L)
 
-    # Sub-case C: unrelated direct slow host times out once without retry.
+    # Sub-case C: slow redirects arriving after fast requests complete must not
+    # be misclassified as pool contention or retried with retry_failed = FALSE.
     urls_c <- c(
         vapply(1:6, function(i) p1$url(sprintf("/fast/%d", i)), character(1L)),
-        ping_url,
-        sub("127.0.0.1", "localhost", p2$url("/direct-slow/8"))
+        vapply(
+            7:8,
+            function(i) {
+                sub(
+                    "127.0.0.1",
+                    "localhost",
+                    p2$url(sprintf("/redir-hang/%d", i))
+                )
+            },
+            character(1L)
+        )
     )
     res_c <- query_result__run_url_checks(
         urls = urls_c,
-        timeout = 1L,
+        timeout = 2L,
         network_policy = NULL,
         concurrency = 8L,
         retry_failed = FALSE,
@@ -3635,12 +3676,13 @@ test_that("query_result__run_url_checks caps redirected host concurrency and avo
         done_result = done_ok
     )
     expect_length(serial_called, 0L)
-    expect_true(all(vapply(res_c[1:7], `[[`, logical(1L), "reachable")))
-    expect_false(res_c[[8L]]$reachable)
-    expect_identical(
-        as.integer(readLines(p2$url("/direct-hits"), warn = FALSE)),
-        1L
-    )
+    expect_true(all(vapply(res_c[1:6], `[[`, logical(1L), "reachable")))
+    expect_false(any(vapply(res_c[7:8], `[[`, logical(1L), "reachable")))
+    stats_c <- as.integer(strsplit(
+        readLines(p1$url("/stats"), warn = FALSE),
+        " "
+    )[[1L]])
+    expect_identical(stats_c[[2L]], 8L)
 })
 # }}}
 
