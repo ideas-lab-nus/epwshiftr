@@ -344,6 +344,21 @@ query_result__cidr_match <- function(host_bytes, net_bytes, prefix) {
 }
 # }}}
 
+# Report whether the linked libcurl supports IPv4 CIDR entries in no_proxy.
+# query_result__curl_has_cidr {{{
+query_result__curl_has_cidr <- function() {
+    tryCatch(
+        numeric_version(
+            strsplit(curl::curl_version()$version, "-", fixed = TRUE)[[1L]][[
+                1L
+            ]]
+        ) >=
+            "7.86.0",
+        error = function(e) FALSE
+    )
+}
+# }}}
+
 # Check whether normalized bare hosts match any comma-separated no_proxy entry.
 # query_result__proxy_bypassed {{{
 query_result__proxy_bypassed <- function(hosts, no_proxy) {
@@ -353,7 +368,7 @@ query_result__proxy_bypassed <- function(hosts, no_proxy) {
     if (!n || is.null(raw)) {
         return(out)
     }
-    if (identical(trimws(raw), "*")) {
+    if (identical(raw, "*")) {
         return(!is.na(hosts) & hosts != "_default")
     }
     entries <- tolower(trimws(strsplit(raw, ",", fixed = TRUE)[[1L]]))
@@ -373,15 +388,7 @@ query_result__proxy_bypassed <- function(hosts, no_proxy) {
     }
     # Only match IPv4 CIDRs when linked libcurl supports CIDR exclusions (>= 7.86.0);
     # IPv6 CIDRs and unsupported entries remain conservatively routed via the proxy.
-    has_cidr_support <- tryCatch(
-        numeric_version(
-            strsplit(curl::curl_version()$version, "-", fixed = TRUE)[[1L]][[
-                1L
-            ]]
-        ) >=
-            "7.86.0",
-        error = function(e) FALSE
-    )
+    has_cidr_support <- query_result__curl_has_cidr()
     cidr_specs <- list()
     if (isTRUE(has_cidr_support)) {
         for (ce in cidr_entries) {
