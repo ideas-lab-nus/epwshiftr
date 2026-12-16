@@ -560,10 +560,12 @@ query_result__run_url_checks <- function(
     make_pool <- function() {
         # admit_available() already enforces per-host pacing (host_limit = 6L)
         # before admission; matching host_con to concurrency prevents admitted
-        # cross-host redirects from stalling in libcurl's queue while ticking.
+        # cross-host redirects from stalling in libcurl's queue, and disabling
+        # multiplex avoids HTTP/1.1 pipewait serialization across libcurl builds.
         curl::new_pool(
             total_con = concurrency,
-            host_con = concurrency
+            host_con = concurrency,
+            multiplex = FALSE
         )
     }
     pool <- make_pool()
@@ -590,7 +592,7 @@ query_result__run_url_checks <- function(
             cookiefile = ""
         )
         if (isTRUE(has_pipewait)) {
-            opt_args$pipewait <- FALSE
+            opt_args$pipewait <- 0L
         }
         do.call(curl::handle_setopt, opt_args)
         handles_by_url[[idx]] <<- handle

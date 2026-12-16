@@ -2058,6 +2058,7 @@ test_that("URL checks bound active waves and preserve completed results", {
     ))
     mode <- "success"
     host_cons <- integer()
+    multiplexes <- logical()
     wave_sizes <- integer()
     wave_urls <- list()
     run_index <- 0L
@@ -2066,8 +2067,9 @@ test_that("URL checks bound active waves and preserve completed results", {
     cancelled <- 0L
     testthat::local_mocked_bindings(
         multi_cancel = function(handle) cancelled <<- cancelled + 1L,
-        new_pool = function(total_con, host_con) {
+        new_pool = function(total_con, host_con, multiplex = TRUE) {
             host_cons <<- c(host_cons, host_con)
+            multiplexes <<- c(multiplexes, isTRUE(multiplex))
             pool <- new.env(parent = emptyenv())
             pool$callbacks <- list()
             pool
@@ -2120,6 +2122,7 @@ test_that("URL checks bound active waves and preserve completed results", {
         network_policy = NULL
     ) {
         host_cons <<- integer()
+        multiplexes <<- logical()
         wave_sizes <<- integer()
         wave_urls <<- list()
         run_index <<- 0L
@@ -2150,6 +2153,7 @@ test_that("URL checks bound active waves and preserve completed results", {
     out <- run(8L)
     expect_identical(wave_sizes, c(3L, 3L, 2L))
     expect_identical(host_cons, 3L)
+    expect_false(any(multiplexes))
     expect_equal(deadlines, rep(10, 3L))
     expect_identical(cancelled, 8L)
     mode <- "partial"
