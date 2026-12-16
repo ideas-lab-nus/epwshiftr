@@ -329,65 +329,56 @@ query_result__wave_indices <- function(urls, concurrency, host_limit = 6L) {
     n_waves <- 0L
     while (length(active_hosts)) {
         n_act <- length(active_hosts)
-        wave <- integer(concurrency)
+        rem <- q_len[active_hosts] - q_pos[active_hosts] + 1L
+        # Share each wave proportionally to remaining host backlogs within
+        # host_limit so uneven replica counts finish in minimum waves.
+        if (n_act == 1L) {
+            take <- min(rem[[1L]], host_limit, concurrency)
+        } else if (max(rem) == 1L) {
+            take <- integer(n_act)
+            take[seq_len(min(n_act, concurrency))] <- 1L
+        } else {
+            cap <- pmin.int(rem, host_limit)
+            target <- min(concurrency, sum(cap))
+            total_rem <- sum(as.numeric(rem))
+            take <- pmin.int(
+                cap,
+                as.integer(floor((as.numeric(rem) * target) / total_rem))
+            )
+            leftover <- target - sum(take)
+            while (leftover > 0L) {
+                elig <- which(take < cap)
+                if (!length(elig)) {
+                    break
+                }
+                ord <- elig[order(rem[elig] - take[elig], decreasing = TRUE)]
+                bump <- ord[seq_len(min(leftover, length(ord)))]
+                take[bump] <- take[bump] + 1L
+                leftover <- leftover - length(bump)
+            }
+        }
+
+        wave <- integer(sum(take))
         w_len <- 0L
-        taken <- integer(n_act)
         drop <- logical(n_act)
-        # Share wave capacity across active hosts first so multi-host batches
-        # drain evenly instead of stalling later hosts into an extra tail wave.
-        base_share <- max(1L, min(host_limit, concurrency %/% n_act))
         for (i in seq_len(n_act)) {
-            if (w_len >= concurrency) {
-                break
+            tk <- take[[i]]
+            if (tk > 0L) {
+                h <- active_hosts[[i]]
+                pos <- q_pos[[h]]
+                src_end <- pos + tk - 1L
+                wave[(w_len + 1L):((w_len + tk))] <- queues[[h]][pos:src_end]
+                w_len <- w_len + tk
+                q_pos[[h]] <- src_end + 1L
             }
-            h <- active_hosts[[i]]
-            pos <- q_pos[[h]]
-            rem <- q_len[[h]] - pos + 1L
-            take <- min(rem, base_share, concurrency - w_len)
-            if (take > 0L) {
-                src_end <- pos + take - 1L
-                wave[(w_len + 1L):(w_len + take)] <- queues[[h]][pos:src_end]
-                w_len <- w_len + take
-                taken[[i]] <- taken[[i]] + take
-                pos <- src_end + 1L
-                q_pos[[h]] <- pos
-            }
-            if (pos > q_len[[h]]) {
+            if (q_pos[[active_hosts[[i]]]] > q_len[[active_hosts[[i]]]]) {
                 drop[[i]] <- TRUE
             }
         }
-        while (w_len < concurrency) {
-            progressed <- FALSE
-            for (i in seq_len(n_act)) {
-                if (w_len >= concurrency) {
-                    break
-                }
-                if (drop[[i]] || taken[[i]] >= host_limit) {
-                    next
-                }
-                h <- active_hosts[[i]]
-                pos <- q_pos[[h]]
-                w_len <- w_len + 1L
-                wave[[w_len]] <- queues[[h]][[pos]]
-                taken[[i]] <- taken[[i]] + 1L
-                pos <- pos + 1L
-                q_pos[[h]] <- pos
-                if (pos > q_len[[h]]) {
-                    drop[[i]] <- TRUE
-                }
-                progressed <- TRUE
-            }
-            if (!progressed) {
-                break
-            }
-        }
         n_waves <- n_waves + 1L
-        waves[[n_waves]] <- sort.int(wave[seq_len(w_len)])
+        waves[[n_waves]] <- sort.int(wave)
         if (any(drop)) {
             active_hosts <- active_hosts[!drop]
-        }
-        if (length(active_hosts) > 1L && length(active_hosts) <= concurrency) {
-            active_hosts <- c(active_hosts[-1L], active_hosts[[1L]])
         }
     }
     waves[seq_len(n_waves)]
@@ -430,18 +421,17 @@ query_result__run_url_checks <- function(
 
     # Each wave owns its handles. Remove unfinished requests before admitting
     # the next wave or attempting serial recovery, including pool-level errors.
-    run_wave <- function(indices) {
+    run_wave <- function(indices, allow_retry = TRUE) {
         handles <- vector("list", length(indices))
-        on.exit(
-            {
-                for (handle in handles) {
-                    if (!is.null(handle)) {
-                        try(curl::multi_cancel(handle), silent = TRUE)
-                    }
+        clear_handles <- function() {
+            for (i in seq_along(handles)) {
+                if (!is.null(handles[[i]])) {
+                    try(curl::multi_cancel(handles[[i]]), silent = TRUE)
+                    handles[i] <<- list(NULL)
                 }
-            },
-            add = TRUE
-        )
+            }
+        }
+        on.exit(clear_handles(), add = TRUE)
         # Wave scheduling bounds initial hosts before curl_multi starts timers,
         # while host_con keeps redirects converging onto one host within limit.
         pool <- curl::new_pool(
@@ -503,6 +493,32 @@ query_result__run_url_checks <- function(
             poll = FALSE,
             pool = pool
         )
+        # Re-run timed-out members of mixed-host waves with a fresh budget when
+        # other members completed, so redirects queued behind host_con recover.
+        if (isTRUE(allow_retry) && length(indices) > host_limit) {
+            wave_msgs <- failure_messages[indices]
+            timed_out <- indices[
+                failed[indices] &
+                    !is.na(wave_msgs) &
+                    grepl(
+                        "timed?\\s*out|timeout",
+                        wave_msgs,
+                        ignore.case = TRUE
+                    )
+            ]
+            if (length(timed_out) > 0L && length(timed_out) < length(indices)) {
+                clear_handles()
+                failed[timed_out] <<- FALSE
+                failure_messages[timed_out] <<- NA_character_
+                chunks <- split(
+                    timed_out,
+                    ceiling(seq_along(timed_out) / host_limit)
+                )
+                for (chunk in chunks) {
+                    run_wave(chunk, allow_retry = FALSE)
+                }
+            }
+        }
     }
     waves <- query_result__wave_indices(
         req_urls,
