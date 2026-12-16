@@ -2244,6 +2244,60 @@ test_that("URL checks bound active waves and preserve completed results", {
         vapply(pools, function(x) length(x$callbacks), integer(1L)),
         8L
     )
+    withr::with_envvar(
+        c(
+            http_proxy = "http://proxy.example:8080",
+            no_proxy = "node-a.example.org:80,node-b.example.org:80"
+        ),
+        run(
+            urls = c(
+                sprintf("http://node-a.example.org/f%d.nc", seq_len(4L)),
+                sprintf("http://node-b.example.org/f%d.nc", seq_len(4L))
+            ),
+            concurrency = 8L
+        )
+    )
+    expect_identical(
+        vapply(pools, function(x) length(x$callbacks), integer(1L)),
+        c(6L, 2L)
+    )
+    if (!identical(.Platform$OS.type, "windows")) {
+        withr::with_envvar(
+            c(HTTP_PROXY = "http://proxy.example:8080"),
+            run(
+                urls = c(
+                    sprintf("http://node-a.example.org/f%d.nc", seq_len(4L)),
+                    sprintf("http://node-b.example.org/f%d.nc", seq_len(4L))
+                ),
+                concurrency = 8L
+            )
+        )
+        expect_identical(
+            vapply(pools, function(x) length(x$callbacks), integer(1L)),
+            8L
+        )
+    }
+    expect_identical(
+        query_result__resolve_redirect_url(
+            "https://esgf.example.org/thredds/dodsC/dir/file.nc?x=1",
+            "../other/file.nc.dds#frag"
+        ),
+        "https://esgf.example.org/thredds/dodsC/other/file.nc.dds"
+    )
+    expect_identical(
+        query_result__resolve_redirect_url(
+            "https://esgf.example.org/path/file.nc",
+            "//cdn.example.org/file.nc.dds"
+        ),
+        "https://cdn.example.org/file.nc.dds"
+    )
+    expect_identical(
+        query_result__resolve_redirect_url(
+            "https://esgf.example.org/path/file.nc",
+            "/root/file.nc.dds"
+        ),
+        "https://esgf.example.org/root/file.nc.dds"
+    )
 })
 
 test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks, reuses cache, and ranks nodes", {
@@ -3399,6 +3453,10 @@ test_that("query_result__reach_urls() unifies http and node modes with exact sch
 test_that("query_result__run_url_checks drains concurrent staggered HTTP/1.1 handles without pipewait or premature cancellation", {
     skip_on_cran()
     skip_if_not_installed("webfakes")
+    withr::local_envvar(c(
+        no_proxy = "127.0.0.1,localhost",
+        NO_PROXY = "127.0.0.1,localhost"
+    ))
 
     app <- webfakes::new_app()
     # Delay handle 1 (1.0s) and handle 2 (1.55s) so poll = TRUE cancels
@@ -3449,6 +3507,10 @@ test_that("query_result__run_url_checks drains concurrent staggered HTTP/1.1 han
 test_that("query_result__run_url_checks caps redirected host concurrency and recovers contended redirects", {
     skip_on_cran()
     skip_if_not_installed("webfakes")
+    withr::local_envvar(c(
+        no_proxy = "127.0.0.1,localhost",
+        NO_PROXY = "127.0.0.1,localhost"
+    ))
 
     target <- webfakes::new_app()
     target$locals$active <- 0L
@@ -3685,8 +3747,8 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     )[[1L]])
     expect_identical(stats_c[[2L]], 8L)
 
-    # Sub-case D: handles occupying host A for 1.25s before redirecting to B
-    # must count toward host-A occupancy for B -> A redirects arriving at 0.05s.
+    # Sub-case D: multi-hop A -> B -> C + D -> B serializes across bounded waves
+    # without starvation, and 8 redirects to /hang/ hit /hang/ once per URL.
     p2_ok <- sub("127.0.0.1", "localhost", p2$url("/ok"))
     urls_d <- c(
         vapply(
@@ -3720,6 +3782,42 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     )
     expect_length(serial_called, 0L)
     expect_true(all(vapply(res_d, `[[`, logical(1L), "reachable")))
+    stats_d <- as.integer(strsplit(
+        readLines(p1$url("/stats"), warn = FALSE),
+        " "
+    )[[1L]])
+    expect_lte(stats_d[[1L]], 6L)
+
+    urls_e <- vapply(
+        1:8,
+        function(i) {
+            sub(
+                "127.0.0.1",
+                "localhost",
+                p2$url(sprintf("/redir-hang/%d", i))
+            )
+        },
+        character(1L)
+    )
+    res_e <- query_result__run_url_checks(
+        urls = urls_e,
+        timeout = 1L,
+        network_policy = NULL,
+        concurrency = 8L,
+        retry_failed = FALSE,
+        serial_check = function(url) {
+            serial_called <<- c(serial_called, url)
+            list(reachable = FALSE, error = "unexpected serial fallback")
+        },
+        done_result = done_ok
+    )
+    expect_length(serial_called, 0L)
+    expect_false(any(vapply(res_e, `[[`, logical(1L), "reachable")))
+    stats_e <- as.integer(strsplit(
+        readLines(p1$url("/stats"), warn = FALSE),
+        " "
+    )[[1L]])
+    expect_identical(stats_e[[2L]], 16L)
 })
 # }}}
 
