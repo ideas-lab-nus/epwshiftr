@@ -283,6 +283,49 @@ query_result__reach_node_url <- function(
 }
 # }}}
 
+# Group URL indices into bounded waves without exceeding `host_limit`
+# concurrent connections per host so handles wait in R before libcurl starts
+# their per-request connect and transfer timers.
+# query_result__wave_indices {{{
+query_result__wave_indices <- function(urls, concurrency, host_limit = 6L) {
+    if (!length(urls)) {
+        return(list())
+    }
+    concurrency <- max(1L, as.integer(concurrency))
+    host_limit <- max(1L, as.integer(host_limit))
+    hosts <- tolower(sub(
+        "/.*$",
+        "",
+        sub("^[a-zA-Z][a-zA-Z0-9+.-]*://", "", as.character(urls))
+    ))
+    hosts[is.na(hosts) | !nzchar(hosts)] <- "_default"
+
+    remaining <- seq_along(urls)
+    waves <- list()
+    while (length(remaining)) {
+        wave <- integer()
+        host_counts <- list()
+        next_remaining <- integer()
+        for (idx in remaining) {
+            h <- hosts[[idx]]
+            cur <- host_counts[[h]]
+            if (is.null(cur)) {
+                cur <- 0L
+            }
+            if (length(wave) < concurrency && cur < host_limit) {
+                wave <- c(wave, idx)
+                host_counts[[h]] <- cur + 1L
+            } else {
+                next_remaining <- c(next_remaining, idx)
+            }
+        }
+        waves[[length(waves) + 1L]] <- wave
+        remaining <- next_remaining
+    }
+    waves
+}
+# }}}
+
 # Execute a normalized batch of URL checks through one shared curl pool.
 # query_result__run_url_checks {{{
 query_result__run_url_checks <- function(
@@ -310,6 +353,7 @@ query_result__run_url_checks <- function(
         return(serial(urls))
     }
 
+    req_urls <- vapply(urls, request_url, character(1L), USE.NAMES = FALSE)
     out <- vector("list", length(urls))
     names(out) <- urls
     failed <- rep(FALSE, length(urls))
@@ -329,11 +373,12 @@ query_result__run_url_checks <- function(
             },
             add = TRUE
         )
-        # Cap per-host connections to avoid overwhelming one THREDDS/ESGF node
-        # while still draining the entire wave concurrently below.
+        # Wave scheduling already enforces the per-host limit before
+        # curl_multi starts per-handle timeouts, so every admitted handle can
+        # open immediately inside the pool.
         pool <- curl::new_pool(
             total_con = length(indices),
-            host_con = min(length(indices), 6L)
+            host_con = length(indices)
         )
         # Capture each index and start value before registering its
         # callbacks in the current active wave.
@@ -350,7 +395,7 @@ query_result__run_url_checks <- function(
                 handles[[position]] <<- handle
                 curl::handle_setopt(
                     handle,
-                    url = request_url(urls[[j]])
+                    url = req_urls[[j]]
                 )
                 curl::multi_add(
                     handle,
@@ -391,9 +436,12 @@ query_result__run_url_checks <- function(
             pool = pool
         )
     }
-    starts <- seq.int(1L, length(urls), by = concurrency)
-    for (start in starts) {
-        indices <- seq.int(start, min(start + concurrency - 1L, length(urls)))
+    waves <- query_result__wave_indices(
+        req_urls,
+        concurrency = concurrency,
+        host_limit = 6L
+    )
+    for (indices in waves) {
         # A failed wave does not classify later, unattempted URLs as failures.
         tryCatch(run_wave(indices), error = function(error) NULL)
     }

@@ -276,10 +276,11 @@
   downloading complete files, with full CF-calendar support (`standard`,
   `gregorian`, `proleptic_gregorian`, `360_day`, `365_day`, `366_day`, and
   `julian`), explicit climatology/interval-bound handling, bounded multi-site
-  sparse reads, and automatic HTTPServer fallback recovery (including Range-GET
-  verification for ambiguous HTTP `HEAD` responses and DRS-facet replica
-  discovery on ESGF 1.5 bridge nodes) (#101, #278, #307, #309, #317, #330,
-  #343).
+  sparse reads, reliable concurrent URL reachability checks with wave-level
+  per-host connection limits, and automatic HTTPServer fallback recovery
+  (including Range-GET verification for ambiguous HTTP `HEAD` responses and
+  DRS-facet replica discovery on ESGF 1.5 bridge nodes) (#101, #278, #307, #309,
+  #317, #330, #343, #361).
 
 * Added a persistent store-bound downloader (`store$downloader()`, also
   structured for standalone reuse via `standalone-downloader.R`) with resumable
@@ -318,13 +319,6 @@
   source ownership and immutable acquisition lineage, and added safe resumable
   HTTP GET/Range handling for verified offline reuse (#330, #334, #335, #336,
   #340).
-
-* Fixed concurrent URL reachability checks (`query_result__run_url_checks()`) to
-  drain the full active wave (`curl::multi_run(poll = FALSE)`) with bounded
-  per-host connections and updated default file-service resolution concurrency
-  and timeout (`concurrency = 8L`, `timeout = 10`), preventing premature
-  cancellation of in-flight OPeNDAP checks and unnecessary HTTP fallback
-  downloads (#361).
 
 ## Documentation
 

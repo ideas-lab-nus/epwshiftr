@@ -1541,7 +1541,7 @@ shift_resolve__resolve_file_services <- function(
         check = list(
             level = "url",
             # No-download workflows sample exact DDS endpoints per data node;
-            # ordinary resolution bounds concurrent host probes and gives slow
+            # ordinary resolution bounds concurrent host checks and gives slow
             # THREDDS endpoints headroom to complete before timing out.
             timeout = if (isTRUE(require_opendap)) 20 else 10,
             concurrency = if (isTRUE(require_opendap)) 1L else 8L,

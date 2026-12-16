@@ -2049,6 +2049,7 @@ test_that("URL checks bound active waves and preserve completed results", {
     mode <- "success"
     pools <- list()
     deadlines <- numeric()
+    polls <- logical()
     serial_urls <- character()
     cancelled <- 0L
     testthat::local_mocked_bindings(
@@ -2068,8 +2069,8 @@ test_that("URL checks bound active waves and preserve completed results", {
             invisible(handle)
         },
         multi_run = function(timeout, poll, pool) {
-            expect_false(isTRUE(poll))
             deadlines <<- c(deadlines, timeout)
+            polls <<- c(polls, poll)
             if (mode == "error" && pool$index == 2L) {
                 stop("pool failed")
             }
@@ -2090,6 +2091,7 @@ test_that("URL checks bound active waves and preserve completed results", {
     run <- function(count, retry = FALSE) {
         pools <<- list()
         deadlines <<- numeric()
+        polls <<- logical()
         serial_urls <<- character()
         cancelled <<- 0L
         query_result__run_url_checks(
@@ -2112,6 +2114,7 @@ test_that("URL checks bound active waves and preserve completed results", {
         )
     }
     out <- run(8L)
+    expect_false(any(polls))
     expect_identical(
         vapply(pools, function(x) length(x$callbacks), integer(1L)),
         c(3L, 3L, 2L)
@@ -3280,25 +3283,55 @@ test_that("query_result__reach_urls() unifies http and node modes with exact sch
     )
 })
 
-test_that("query_result__run_url_checks drains all staggered handles in one wave", {
+test_that("query_result__run_url_checks admits per-host waves cleanly and drains slow staggered handles", {
     skip_on_cran()
     skip_if_not_installed("webfakes")
 
+    same_host <- sprintf("https://esgf.example.org/f%d.nc", seq_len(8L))
+    expect_identical(
+        lengths(query_result__wave_indices(
+            same_host,
+            concurrency = 8L,
+            host_limit = 6L
+        )),
+        c(6L, 2L)
+    )
+    two_hosts <- c(
+        sprintf("https://node-a.example.org/f%d.nc", seq_len(4L)),
+        sprintf("https://node-b.example.org/f%d.nc", seq_len(4L))
+    )
+    expect_identical(
+        lengths(query_result__wave_indices(
+            two_hosts,
+            concurrency = 8L,
+            host_limit = 6L
+        )),
+        8L
+    )
+
     app <- webfakes::new_app()
-    for (i in seq_len(8L)) {
-        local({
-            delay_sec <- i * 0.015
-            path <- sprintf("/stagger/%d", i)
-            app$head(path, function(req, res) {
-                Sys.sleep(delay_sec)
-                res$set_status(200L)$send("")
-            })
-        })
-    }
-    proc <- webfakes::new_app_process(app)
+    # Delay handles 2..8 asynchronously well past fast handle 1 (0.02s) so
+    # any premature poll=TRUE return or same-host pool starvation would fail.
+    app$head("/stagger/:idx", function(req, res) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            idx <- as.integer(req$params$idx)
+            delay_sec <- if (idx == 1L) 0.02 else 2.2
+            return(res$delay(delay_sec))
+        }
+        res$set_status(200L)$send("")
+    })
+    proc <- webfakes::new_app_process(
+        app,
+        opts = webfakes::server_opts(num_threads = 12L)
+    )
     withr::defer(proc$stop())
 
-    urls <- sprintf("%s/stagger/%d", proc$url(), seq_len(8L))
+    urls <- vapply(
+        seq_len(8L),
+        function(i) proc$url(sprintf("/stagger/%d", i)),
+        character(1L)
+    )
     serial_called <- character()
     res <- query_result__run_url_checks(
         urls = urls,
