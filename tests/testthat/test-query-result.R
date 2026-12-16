@@ -3627,20 +3627,27 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
             res$set_status(403L)$send("")
         }
     })
-    redir$get("/delayed-body-redir", function(req, res) {
+    redir$get("/hop1.nc.dds", function(req, res) {
+        res$set_status(302L)$set_header(
+            "Location",
+            "/delayed-body.nc.dds"
+        )$send("")
+    })
+    redir$get("/delayed-body.nc.dds", function(req, res) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
-            res$set_header("Set-Cookie", "dds=ok; Path=/")$set_status(
-                302L
-            )$set_header(
+            res$set_status(302L)$set_header(
                 "Location",
-                "/cookie-dds"
-            )$set_header("Connection", "close")$send_chunk("wait")
+                "/cookie.nc.dds"
+            )$set_header("Set-Cookie", "dds=ok; Path=/")$set_header(
+                "Connection",
+                "close"
+            )$send_chunk("wait")
             return(res$delay(3.0))
         }
         res$send("")
     })
-    redir$get("/cookie-dds", function(req, res) {
+    redir$get("/cookie.nc.dds", function(req, res) {
         cookie <- req$get_header("Cookie")
         if (is.character(cookie) && grepl("dds=ok", cookie, fixed = TRUE)) {
             res$set_status(200L)$send(
@@ -3649,6 +3656,11 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
         } else {
             res$set_status(403L)$send("")
         }
+    })
+    redir$get("/valid.nc.dds", function(req, res) {
+        res$set_status(200L)$send(
+            "Dataset { Float32 tas[time = 1]; } valid.nc;"
+        )
     })
     redir$head("/slow-sibling", function(req, res) {
         if (is.null(res$locals$waited)) {
@@ -3876,29 +3888,16 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     expect_true(all(vapply(res_prio, `[[`, logical(1L), "reachable")))
 
     urls_dds_redir <- c(
-        p2$url("/delayed-body-redir"),
-        sub("127.0.0.1", "localhost", p2$url("/ping"))
+        p2$url("/hop1.nc"),
+        sub("127.0.0.1", "localhost", p2$url("/valid.nc"))
     )
-    res_dds_redir <- query_result__run_url_checks(
+    res_dds_redir <- query_result__check_opendap_urls(
         urls = urls_dds_redir,
         timeout = 2L,
         network_policy = NULL,
-        concurrency = 2L,
-        nobody = FALSE,
-        retry_failed = FALSE,
-        serial_check = function(url) {
-            serial_called <<- c(serial_called, url)
-            list(reachable = FALSE, error = "unexpected serial fallback")
-        },
-        done_result = function(response, url, started_at) {
-            list(
-                reachable = identical(as.integer(response$status_code), 200L) &&
-                    length(response$content) > 0L,
-                error = NA_character_
-            )
-        }
+        concurrency = 2L
     )
-    expect_length(serial_called, 0L)
+    expect_named(res_dds_redir, urls_dds_redir)
     expect_true(all(vapply(res_dds_redir, `[[`, logical(1L), "reachable")))
 
     urls_budget <- vapply(
@@ -3957,6 +3956,131 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
         " "
     )[[1L]])
     expect_identical(stats_e[[2L]], 14L)
+})
+# }}}
+
+# test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated redirect bodies") {{{
+test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated redirect bodies", {
+    skip_if_not_installed("processx")
+    skip_if_not(exists("serverSocket", envir = baseenv()))
+
+    port_file <- tempfile(fileext = ".port")
+    srv_script <- tempfile(fileext = ".R")
+    withr::defer(unlink(c(port_file, srv_script), force = TRUE, expand = FALSE))
+
+    writeLines(
+        c(
+            'args <- commandArgs(trailingOnly = TRUE)',
+            'port_file <- args[[1L]]',
+            'srv <- NULL',
+            'port <- NA_integer_',
+            'for (cand in sample(25000L:55000L, 60L)) {',
+            '    srv <- tryCatch(serverSocket(port = cand), error = function(e) NULL)',
+            '    if (!is.null(srv)) { port <- cand; break }',
+            '}',
+            'if (is.null(srv)) stop("failed to bind test socket")',
+            'tmp_port <- paste0(port_file, ".tmp")',
+            'writeLines(as.character(port), tmp_port)',
+            'file.rename(tmp_port, port_file)',
+            'delayed <- list()',
+            'on.exit({',
+            '    for (d in delayed) try(close(d$con), silent = TRUE)',
+            '    try(close(srv), silent = TRUE)',
+            '}, add = TRUE)',
+            'dds_body <- "Dataset { Float32 tas[time = 1]; } valid.nc;"',
+            'send_dds <- function(con, ok) {',
+            '    if (ok) {',
+            '        hdr <- sprintf(',
+            '            "HTTP/1.1 200 OK\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s",',
+            '            nchar(dds_body, type = "bytes"),',
+            '            dds_body',
+            '        )',
+            '        writeBin(charToRaw(hdr), con)',
+            '    } else {',
+            '        writeBin(charToRaw("HTTP/1.1 403 Forbidden\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n"), con)',
+            '    }',
+            '    close(con)',
+            '}',
+            'deadline <- Sys.time() + 15',
+            'while (Sys.time() < deadline) {',
+            '    if (length(delayed)) {',
+            '        now <- Sys.time()',
+            '        keep <- logical(length(delayed))',
+            '        for (i in seq_along(delayed)) {',
+            '            if (delayed[[i]]$close_at <= now) {',
+            '                try(close(delayed[[i]]$con), silent = TRUE)',
+            '            } else {',
+            '                keep[[i]] <- TRUE',
+            '            }',
+            '        }',
+            '        delayed <- delayed[keep]',
+            '    }',
+            '    if (!isTRUE(socketSelect(list(srv), timeout = 0.02))) next',
+            '    con <- socketAccept(srv, blocking = TRUE, open = "r+b")',
+            '    req_lines <- character()',
+            '    repeat {',
+            '        ln <- tryCatch(readLines(con, n = 1L, warn = FALSE), error = function(e) character())',
+            '        if (!length(ln)) break',
+            '        ln <- sub("\\\\r$", "", ln)',
+            '        if (!nzchar(ln)) break',
+            '        req_lines <- c(req_lines, ln)',
+            '    }',
+            '    if (!length(req_lines)) { close(con); next }',
+            '    path <- sub("^\\\\S+\\\\s+(\\\\S+).*$", "\\\\1", req_lines[[1L]])',
+            '    cookie_hdr <- paste(req_lines[grepl("^cookie:", req_lines, ignore.case = TRUE)], collapse = "; ")',
+            '    if (identical(path, "/split.nc.dds")) {',
+            '        writeBin(charToRaw("HTTP/1.1 302 Found\\r\\nLocation: /cookie-split.nc.dds\\r\\n"), con)',
+            '        Sys.sleep(0.05)',
+            '        writeBin(charToRaw("Set-Cookie: split=ok; Path=/\\r\\nConnection: close\\r\\n\\r\\nwait"), con)',
+            '        delayed[[length(delayed) + 1L]] <- list(con = con, close_at = Sys.time() + 3)',
+            '    } else if (identical(path, "/cookie-split.nc.dds")) {',
+            '        send_dds(con, grepl("split=ok", cookie_hdr, fixed = TRUE))',
+            '    } else if (identical(path, "/truncated.nc.dds")) {',
+            '        writeBin(charToRaw("HTTP/1.1 302 Found\\r\\nLocation: /cookie-trunc.nc.dds\\r\\nSet-Cookie: trunc=ok; Path=/\\r\\nContent-Length: 5000\\r\\nConnection: close\\r\\n\\r\\npartial"), con)',
+            '        close(con)',
+            '    } else if (identical(path, "/cookie-trunc.nc.dds")) {',
+            '        send_dds(con, grepl("trunc=ok", cookie_hdr, fixed = TRUE))',
+            '    } else {',
+            '        writeBin(charToRaw("HTTP/1.1 404 Not Found\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n"), con)',
+            '        close(con)',
+            '    }',
+            '}'
+        ),
+        srv_script
+    )
+
+    proc <- processx::process$new(
+        file.path(R.home("bin"), "Rscript"),
+        args = c(srv_script, port_file),
+        stdout = "|",
+        stderr = "|"
+    )
+    withr::defer(try(proc$kill(), silent = TRUE))
+
+    t0 <- proc.time()[["elapsed"]]
+    while (
+        !file.exists(port_file) &&
+            proc$is_alive() &&
+            (proc.time()[["elapsed"]] - t0) < 5
+    ) {
+        Sys.sleep(0.05)
+    }
+    expect_true(file.exists(port_file))
+    port <- as.integer(readLines(port_file, n = 1L, warn = FALSE))
+    expect_true(is.finite(port) && port > 0L)
+
+    urls_edge <- c(
+        sprintf("http://127.0.0.1:%d/split.nc", port),
+        sprintf("http://127.0.0.1:%d/truncated.nc", port)
+    )
+    res_edge <- query_result__check_opendap_urls(
+        urls = urls_edge,
+        timeout = 2L,
+        network_policy = NULL,
+        concurrency = 2L
+    )
+    expect_named(res_edge, urls_edge)
+    expect_true(all(vapply(res_edge, `[[`, logical(1L), "reachable")))
 })
 # }}}
 

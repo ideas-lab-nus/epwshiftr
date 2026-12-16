@@ -458,66 +458,6 @@ query_result__alloc_slots <- function(rem, cap, target) {
 }
 # }}}
 
-# Group URL indices into bounded waves without exceeding `host_limit`
-# concurrent connections per host so handles wait in R before libcurl starts
-# their per-request connect and transfer timers.
-# query_result__wave_indices {{{
-query_result__wave_indices <- function(
-    urls,
-    concurrency,
-    host_limit = 6L,
-    proxy = NULL
-) {
-    n <- length(urls)
-    if (!n) {
-        return(list())
-    }
-    concurrency <- max(1L, as.integer(concurrency))
-    host_limit <- max(1L, as.integer(host_limit))
-    hosts <- query_result__wave_host(urls, proxy = proxy)
-
-    host_levels <- unique(hosts)
-    queues <- split(seq_len(n), match(hosts, host_levels))
-    q_len <- lengths(queues)
-    q_pos <- rep.int(1L, length(queues))
-    active_hosts <- seq_along(queues)
-
-    waves <- vector("list", n)
-    n_waves <- 0L
-    while (length(active_hosts)) {
-        n_act <- length(active_hosts)
-        rem <- q_len[active_hosts] - q_pos[active_hosts] + 1L
-        cap <- pmin.int(rem, host_limit)
-        target <- min(concurrency, sum(cap))
-        take <- query_result__alloc_slots(rem, cap, target)
-
-        wave <- integer(sum(take))
-        w_len <- 0L
-        drop <- logical(n_act)
-        for (i in seq_len(n_act)) {
-            tk <- take[[i]]
-            if (tk > 0L) {
-                h <- active_hosts[[i]]
-                pos <- q_pos[[h]]
-                src_end <- pos + tk - 1L
-                wave[(w_len + 1L):((w_len + tk))] <- queues[[h]][pos:src_end]
-                w_len <- w_len + tk
-                q_pos[[h]] <- src_end + 1L
-            }
-            if (q_pos[[active_hosts[[i]]]] > q_len[[active_hosts[[i]]]]) {
-                drop[[i]] <- TRUE
-            }
-        }
-        n_waves <- n_waves + 1L
-        waves[[n_waves]] <- sort.int(wave)
-        if (any(drop)) {
-            active_hosts <- active_hosts[!drop]
-        }
-    }
-    waves[seq_len(n_waves)]
-}
-# }}}
-
 # Encode unsafe bytes in resolved redirect path or query segments consistently
 # with libcurl without double-encoding existing percent escapes.
 # query_result__encode_redirect_part {{{
@@ -753,6 +693,52 @@ query_result__run_url_checks <- function(
         cancel_handle(idx)
     }
 
+    hop_elapsed <- function(data, now = clock(), started = NULL) {
+        times <- if (is.list(data)) data$times else NULL
+        if (is.numeric(times)) {
+            for (nm in c("total", "starttransfer")) {
+                if (
+                    nm %in%
+                        names(times) &&
+                        is.finite(times[[nm]]) &&
+                        times[[nm]] > 0
+                ) {
+                    return(unname(times[[nm]]))
+                }
+            }
+        }
+        if (is.null(started)) {
+            return(0)
+        }
+        max(0, elapsed_secs(now, started))
+    }
+
+    extract_complete_redirect <- function(data, require_terminator = TRUE) {
+        if (!is.list(data) || length(data$headers) == 0L) {
+            return(NULL)
+        }
+        status <- suppressWarnings(as.integer(data$status_code))
+        if (!isTRUE(status %in% redirect_statuses)) {
+            return(NULL)
+        }
+        if (isTRUE(require_terminator)) {
+            hdr_raw <- tryCatch(
+                rawToChar(data$headers),
+                error = function(e) ""
+            )
+            if (!grepl("(\r?\n){2}$", hdr_raw)) {
+                return(NULL)
+            }
+        }
+        tryCatch(
+            state__nonempty_chr1(
+                curl::parse_headers_list(data$headers)[["location"]],
+                default = NULL
+            ),
+            error = function(e) NULL
+        )
+    }
+
     queue_redirect <- function(idx, location) {
         if (active_elapsed[[idx]] >= timeout) {
             mark_timeout(idx)
@@ -782,7 +768,15 @@ query_result__run_url_checks <- function(
         }
         hops[[idx]] <<- hops[[idx]] + 1L
         active_urls[[idx]] <<- target_url
-        redirect_queue <<- c(redirect_queue, idx)
+        hk <- query_result__wave_host(target_url, proxy = proxy)[[1L]]
+        q <- redirect_queues[[hk]]
+        if (is.null(q)) {
+            redirect_queues[[hk]] <<- idx
+            redirect_hosts <<- c(redirect_hosts, hk)
+        } else {
+            redirect_queues[[hk]] <<- c(q, idx)
+        }
+        redirect_count <<- redirect_count + 1L
         TRUE
     }
 
@@ -803,7 +797,11 @@ query_result__run_url_checks <- function(
 
     in_flight <- integer()
     in_flight_host <- character(length(urls))
-    redirect_queue <- integer()
+    redirect_queues <- list()
+    redirect_hosts <- character()
+    redirect_count <- 0L
+    max_redirect_backlog <- max(concurrency * 2L, 16L)
+    caught_redirects <- integer()
 
     # Schedule followlocation = FALSE through an event-driven poll = TRUE pool
     # pump so completed handles free slots immediately, ready redirects run
@@ -825,6 +823,40 @@ query_result__run_url_checks <- function(
             )
             # Isolate an in-memory cookie jar per request across hops.
             curl::handle_setopt(handle, cookiefile = "")
+            if (!isTRUE(nobody)) {
+                # Abort stalled 3xx response bodies once headers terminate.
+                curl::handle_setopt(
+                    handle,
+                    noprogress = FALSE,
+                    progressfunction = function(down, up) {
+                        if (
+                            !(idx %in% in_flight) ||
+                                is.null(handles_by_url[[idx]])
+                        ) {
+                            return(TRUE)
+                        }
+                        d <- tryCatch(
+                            curl::handle_data(handle),
+                            error = function(e) NULL
+                        )
+                        if (
+                            !is.null(
+                                extract_complete_redirect(
+                                    d,
+                                    require_terminator = TRUE
+                                )
+                            )
+                        ) {
+                            caught_redirects <<- unique(c(
+                                caught_redirects,
+                                idx
+                            ))
+                            return(FALSE)
+                        }
+                        TRUE
+                    }
+                )
+            }
             handles_by_url[[idx]] <<- handle
         }
         rem_ms <- max(1L, as.integer(round(rem_timeout * 1000)))
@@ -857,35 +889,19 @@ query_result__run_url_checks <- function(
             done = function(response) {
                 in_flight <<- in_flight[in_flight != idx]
                 now <- clock()
-                hop_total <- if (
-                    is.numeric(response$times) &&
-                        "total" %in% names(response$times) &&
-                        is.finite(response$times[["total"]]) &&
-                        response$times[["total"]] >= 0
-                ) {
-                    unname(response$times[["total"]])
-                } else {
-                    max(0, elapsed_secs(now, hop_started_at[[idx]]))
-                }
+                hop_total <- hop_elapsed(
+                    response,
+                    now = now,
+                    started = hop_started_at[[idx]]
+                )
                 active_elapsed[[idx]] <<- active_elapsed[[idx]] + hop_total
-                status <- suppressWarnings(as.integer(response$status_code))
-                if (
-                    isTRUE(status %in% redirect_statuses) &&
-                        length(response$headers) > 0L
-                ) {
-                    location <- tryCatch(
-                        state__nonempty_chr1(
-                            curl::parse_headers_list(
-                                response$headers
-                            )[["location"]],
-                            default = NULL
-                        ),
-                        error = function(e) NULL
-                    )
-                    if (!is.null(location)) {
-                        queue_redirect(idx, location)
-                        return(invisible(NULL))
-                    }
+                location <- extract_complete_redirect(
+                    response,
+                    require_terminator = FALSE
+                )
+                if (!is.null(location)) {
+                    queue_redirect(idx, location)
+                    return(invisible(NULL))
                 }
                 res <- done_result(
                     response = response,
@@ -901,6 +917,23 @@ query_result__run_url_checks <- function(
             },
             fail = function(error) {
                 in_flight <<- in_flight[in_flight != idx]
+                d <- tryCatch(curl::handle_data(handle), error = function(e) {
+                    NULL
+                })
+                location <- extract_complete_redirect(
+                    d,
+                    require_terminator = TRUE
+                )
+                if (!is.null(location)) {
+                    active_elapsed[[idx]] <<- active_elapsed[[idx]] +
+                        hop_elapsed(
+                            d,
+                            now = clock(),
+                            started = hop_started_at[[idx]]
+                        )
+                    queue_redirect(idx, location)
+                    return(invisible(NULL))
+                }
                 failed[[idx]] <<- TRUE
                 failure_messages[[idx]] <<- if (inherits(error, "condition")) {
                     conditionMessage(error)
@@ -921,45 +954,62 @@ query_result__run_url_checks <- function(
             }
             sum(in_flight_host[in_flight] == host_key)
         }
-        if (length(redirect_queue) > 0L && length(in_flight) < concurrency) {
-            redir_hosts <- query_result__wave_host(
-                active_urls[redirect_queue],
-                proxy = proxy
-            )
-            keep <- logical(length(redirect_queue))
-            for (k in seq_along(redirect_queue)) {
-                idx <- redirect_queue[[k]]
-                hk <- redir_hosts[[k]]
-                if (
-                    length(in_flight) < concurrency &&
-                        host_count(hk) < host_limit
-                ) {
-                    admit_handle(idx, hk)
-                } else {
-                    keep[[k]] <- TRUE
-                }
-            }
-            redirect_queue <<- redirect_queue[keep]
-        }
-        while (
-            length(in_flight) < concurrency && length(active_init_hosts) > 0L
-        ) {
-            n_act <- length(active_init_hosts)
-            rem <- init_len[active_init_hosts] -
-                init_pos[active_init_hosts] +
-                1L
+        take_host_slots <- function(host_keys, rem) {
             headroom <- vapply(
-                init_levels[active_init_hosts],
+                host_keys,
                 function(hk) max(0L, host_limit - host_count(hk)),
                 integer(1L)
             )
             cap <- pmin.int(rem, headroom)
             avail <- sum(cap)
             if (avail <= 0L) {
-                break
+                return(NULL)
             }
             target <- min(concurrency - length(in_flight), avail)
-            take <- query_result__alloc_slots(rem, cap, target)
+            query_result__alloc_slots(rem, cap, target)
+        }
+        while (redirect_count > 0L && length(in_flight) < concurrency) {
+            n_r <- length(redirect_hosts)
+            rem <- lengths(redirect_queues[redirect_hosts], use.names = FALSE)
+            take <- take_host_slots(redirect_hosts, rem)
+            if (is.null(take)) {
+                break
+            }
+            drop <- logical(n_r)
+            for (i in seq_len(n_r)) {
+                tk <- take[[i]]
+                if (tk > 0L) {
+                    hk <- redirect_hosts[[i]]
+                    q <- redirect_queues[[hk]]
+                    for (idx in q[seq_len(tk)]) {
+                        admit_handle(idx, hk)
+                    }
+                    redirect_count <<- redirect_count - tk
+                    if (tk >= length(q)) {
+                        redirect_queues[[hk]] <<- NULL
+                        drop[[i]] <- TRUE
+                    } else {
+                        redirect_queues[[hk]] <<- q[-seq_len(tk)]
+                    }
+                }
+            }
+            if (any(drop)) {
+                redirect_hosts <<- redirect_hosts[!drop]
+            }
+        }
+        while (
+            redirect_count < max_redirect_backlog &&
+                length(in_flight) < concurrency &&
+                length(active_init_hosts) > 0L
+        ) {
+            n_act <- length(active_init_hosts)
+            rem <- init_len[active_init_hosts] -
+                init_pos[active_init_hosts] +
+                1L
+            take <- take_host_slots(init_levels[active_init_hosts], rem)
+            if (is.null(take)) {
+                break
+            }
             drop <- logical(n_act)
             for (i in seq_len(n_act)) {
                 h <- active_init_hosts[[i]]
@@ -994,45 +1044,14 @@ query_result__run_url_checks <- function(
                 next
             }
             d <- tryCatch(curl::handle_data(h), error = function(e) NULL)
-            if (!is.list(d) || length(d$headers) == 0L) {
-                next
-            }
-            status <- suppressWarnings(as.integer(d$status_code))
-            if (!isTRUE(status %in% redirect_statuses)) {
-                next
-            }
-            hdr_raw <- rawToChar(d$headers)
-            headers_complete <- grepl("\\r?\\n\\r?\\n$", hdr_raw) ||
-                (is.numeric(d$times) &&
-                    "starttransfer" %in% names(d$times) &&
-                    is.finite(d$times[["starttransfer"]]) &&
-                    d$times[["starttransfer"]] > 0)
-            if (!isTRUE(headers_complete)) {
-                next
-            }
-            location <- tryCatch(
-                state__nonempty_chr1(
-                    curl::parse_headers_list(d$headers)[["location"]],
-                    default = NULL
-                ),
-                error = function(e) NULL
-            )
+            location <- extract_complete_redirect(d, require_terminator = TRUE)
             if (is.null(location)) {
                 next
             }
             try(curl::multi_cancel(h), silent = TRUE)
             in_flight <<- in_flight[in_flight != idx]
-            hop_total <- if (
-                is.numeric(d$times) &&
-                    "starttransfer" %in% names(d$times) &&
-                    is.finite(d$times[["starttransfer"]]) &&
-                    d$times[["starttransfer"]] > 0
-            ) {
-                unname(d$times[["starttransfer"]])
-            } else {
-                max(0, elapsed_secs(clock(), hop_started_at[[idx]]))
-            }
-            active_elapsed[[idx]] <<- active_elapsed[[idx]] + hop_total
+            active_elapsed[[idx]] <<- active_elapsed[[idx]] +
+                hop_elapsed(d, now = clock(), started = hop_started_at[[idx]])
             queue_redirect(idx, location)
             moved <- moved + 1L
         }
@@ -1041,27 +1060,33 @@ query_result__run_url_checks <- function(
 
     no_progress_elapsed <- 0
     while (
-        length(redirect_queue) > 0L ||
+        redirect_count > 0L ||
             length(active_init_hosts) > 0L ||
             length(in_flight) > 0L
     ) {
         admit_available()
         if (!length(in_flight)) {
-            if (!length(redirect_queue)) {
+            if (redirect_count == 0L && !length(active_init_hosts)) {
                 break
             }
             next
         }
         max_rem <- max(pmax(timeout - active_elapsed[in_flight], 0))
-        step_timeout <- if (isTRUE(nobody)) {
-            max(2 * max_rem, 1)
-        } else {
-            min(0.2, max(2 * max_rem, 0.05))
-        }
+        step_timeout <- max(2 * max_rem, 2)
         before_in_flight <- in_flight
+        caught_redirects <- integer()
         step_t0 <- clock()
         st <- tryCatch(
             curl::multi_run(timeout = step_timeout, poll = TRUE, pool = pool),
+            interrupt = function(e) {
+                if (length(caught_redirects) > 0L) {
+                    return(structure(
+                        list(pending = length(in_flight)),
+                        class = "epwshiftr_redirect_interrupt"
+                    ))
+                }
+                rlang::interrupt()
+            },
             error = function(error) {
                 structure(list(error = error), class = "epwshiftr_pool_error")
             }
@@ -1096,7 +1121,7 @@ query_result__run_url_checks <- function(
             step_dt <- max(0, elapsed_secs(clock(), step_t0))
             no_progress_elapsed <- no_progress_elapsed +
                 max(step_dt, step_timeout * 0.5)
-            if (no_progress_elapsed >= max(2 * max_rem, 1)) {
+            if (no_progress_elapsed >= max(2 * max_rem, 2)) {
                 for (idx in in_flight) {
                     cancel_handle(idx)
                 }
