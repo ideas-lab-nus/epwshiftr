@@ -75,16 +75,27 @@ store$manifest
 list.files(store$path, all.files = TRUE, no.. = TRUE)
 ```
 
-`esg_store()` creates these directories:
+`esg_store()` creates a unified root store (`manifest.duckdb` using schema
+`3.0.0`) shared across standalone `shift_*()` runs, multi-method/multi-model
+batches, queries, downloads, and extractions—without creating separate per-child
+DuckDB databases. On creation it initializes these core directories:
 
 - `queries/`: serialized query and result snapshots.
 - `dicts/`: saved project dictionaries.
 - `sources/`: raw upstream dictionary or request sources.
-- `downloads/`: store-managed NetCDF downloads.
-- `extracts/`: site-scale extracted Parquet outputs.
-- `outputs/`: morphing outputs and generated EPW files.
+- `downloads/`: store-managed NetCDF downloads (and downloader metadata under
+  `downloads/_downloader/`).
+- `extracts/`: consolidated single-file ZSTD Parquet extracts
+  (`part-<plan_id>.parquet`) per extraction plan.
+- `outputs/`: morphing outputs and store-internal EPW files (when retained).
 - `tmp/`: temporary working files, including `tmp/downloads/`.
-- `logs/`: downloader background job and daemon logs.
+- `logs/`: workflow and downloader background job logs.
+
+Depending on which workflows run against the store, `epwshiftr` also creates
+`batches/<batch_id>/` (lightweight JSON coordination receipts and transient
+cross-child OPeNDAP neighborhood caches under
+`batches/<batch_id>/shared-acquisitions/`) and `reanalysis/` (hourly ERA5 caches
+and `reanalysis.duckdb`).
 
 The root path and manifest path are not meant to be changed after creation. If
 you need a new location, create a new store or move the whole store directory as
@@ -118,7 +129,9 @@ The core table families are:
   `epw_morph_result`, `epw_output`.
 
 Downloader state is stored in the downloader's own manifest. When you create it
-through `store$downloader()`, that manifest lives under `tmp/downloads/`.
+through `store$downloader()`, that manifest lives at
+`downloads/_downloader/manifest.duckdb`, while temporary transfer staging uses
+`tmp/downloads/`.
 
 ```{r store-meta}
 store$get_meta("schema_version")
@@ -324,7 +337,8 @@ store$sync_downloads(downloader)
 
 Extraction plans connect query files to a site, time range, variables, and a
 nearest-grid rule. Planning is metadata-only; extraction reads OPeNDAP or local
-NetCDF data and writes Parquet outputs under `extracts/`.
+NetCDF data and writes a single ZSTD-compressed Parquet file
+(`part-<plan_id>.parquet`) per extraction plan under `extracts/`.
 
 ```{r plan-region}
 region <- store$plan_region(
@@ -374,7 +388,11 @@ the existing saved Downloader options and source-pool timeout and worker policy.
 
 Artifacts connect files on disk to manifest records. Query snapshots,
 dictionaries, NetCDF downloads, extracted Parquet files, morphing intermediates,
-and EPW outputs all use the same artifact table.
+and EPW outputs all use the same artifact table. Output and artifact records also
+track `storage_state` (`"internal"`, `"external"`, or `"pruned"`) and
+`pruned_at`: verified direct external EPW deliveries carry `"external"` without
+duplicating bytes inside the store, and reclaimed intermediates transition to
+`"pruned"` so full execution provenance remains queryable.
 
 ```{r artifact-state}
 store$validate()
@@ -444,6 +462,73 @@ store$cleanup_downloads(
 Checksum validation is useful, but it must read files and can be expensive on a
 large store. Layout validation is cheaper and catches many broken local-path or
 artifact-record problems.
+
+# Prune and Compact a Store
+
+Use `shift_prune()` to reclaim recoverable temporary files, morphed Parquet
+intermediates, superseded store-internal EPW copies, transient batch acquisition
+caches, and orphaned file records while preserving workflow provenance and
+active jobs.
+
+`shift_prune()` targets `x`—either the default store (`NULL`, without creating an
+empty store if absent), a store path, an `EsgStore` handle, a `ShiftRun`, or a
+`ShiftBatch`—and defaults to preview mode (`dry_run = TRUE`). When
+`dry_run = FALSE` and `compact = TRUE` (the default), it also runs DuckDB
+`CHECKPOINT` under the store lock to compact `manifest.duckdb`.
+
+| Scope | Default | What it reclaims | Key safeguards |
+| --- | --- | --- | --- |
+| `shared_acquisitions` | Yes | Transient batch OPeNDAP neighborhood caches (`batches/<batch_id>/shared-acquisitions/`). | Skipped for active batches and single-run targets. |
+| `morph_parquet` | Yes | Intermediate `outputs/epw-morph/*.parquet` files for inactive morphs. | Requires verified `epw_output` deliverables on disk; marks `epw_morph_result` and `artifact` rows `"pruned"`. |
+| `exported_outputs` | Yes | Redundant store-internal EPW copies under `outputs/`. | Reclaims only when every referencing run's external EPW exists on disk and passes byte-size and SHA-256 checks against both the manifest and the internal copy. |
+| `tmp` | Yes | Files in `tmp/` and temporary staging files under `outputs/`. | Preserves `*.rds` process provenance, protected deliverables, and all files if any run/job is active. |
+| `orphan_records` | Yes | Store-wide orphan `esg_file` records and unlinked local NetCDFs with no extraction lineage. | Store targets only; skipped while any run, batch, or downloader session is active. |
+| `morph_process` | Opt-in | `process-*.rds` morph provenance sidecars under `outputs/epw-morph/`. | Protects active morph plans and marks affected `artifact` rows `"pruned"`. |
+| `untracked_files` | Opt-in | Unregistered files in `downloads/`. | Store targets only; excludes `downloads/_downloader/`, external symlinks, cataloged files, and EPW outputs. |
+| `extracts` | Opt-in | Site-scale `extracts/` Parquet caches (`part-<plan_id>.parquet`). | Protects active plans, zero-copy imports, and out-of-target plans. |
+
+Active runs, active batches, and active downloader sessions or jobs are
+automatically skipped and counted in `skipped_active`. Supply `older_than` as
+numeric seconds, a `difftime`, a `POSIXt` cutoff, or a duration/date string
+(such as `"24h"`, `"7d"`, or `"2026-01-01"`) to leave recent artifacts intact.
+
+The example below runs offline against the local store opened earlier:
+
+```{r prune-demo, eval = TRUE}
+tmp_stage <- file.path(store$path, "tmp", "staging-example.tmp")
+writeBin(raw(4096L), tmp_stage)
+
+preview_prune <- shift_prune(store, dry_run = TRUE)
+preview_prune
+preview_prune$items[, .(scope, action, relative_path, size, pruned)]
+
+applied_prune <- shift_prune(store, dry_run = FALSE, compact = TRUE)
+applied_prune
+applied_prune$compacted
+file.exists(tmp_stage)
+```
+
+For inspecting DuckDB compaction impact on an active long-lived store, check
+`applied_prune$db_bytes_before` and `applied_prune$db_bytes_after`.
+
+For targeted post-workflow cleanup on a `ShiftBatch` or `ShiftRun`, or when you
+intentionally want to reclaim heavyweight extraction caches (`extracts`) or
+morph process records (`morph_process`), keep preview-first discipline and pass
+`older_than` when sharing a long-lived store:
+
+```r
+# Preview and prune a specific batch (default safe scopes):
+shift_prune(batch)
+shift_prune(batch, dry_run = FALSE)
+
+# Reclaim only files older than 7 days, including opt-in scopes:
+shift_prune(
+    store_path,
+    scope = c("tmp", "morph_parquet", "extracts", "morph_process"),
+    older_than = "7d",
+    dry_run = FALSE
+)
+```
 
 ## Recreate an Incompatible Store
 

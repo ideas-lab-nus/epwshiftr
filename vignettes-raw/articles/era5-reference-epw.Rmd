@@ -66,6 +66,10 @@ share one incremental ERA5 cache under `<store>/reanalysis/` (DuckDB metadata in
 `reanalysis.duckdb`, content-addressed raw NetCDF assets, and normalized hourly
 UTC Parquet partitions). Only missing site/variable/year slices are downloaded,
 so later stages reuse already acquired series with zero duplicate downloads.
+Before reusing cached ERA5 extracts, `epwshiftr` verifies complete coverage,
+non-pruned artifact status, and on-disk Parquet size, checksum, and payload
+integrity so missing, pruned, or corrupted Parquet files are never silently
+reused.
 
 For `extraction_method = "nearest"` with `access = "auto"` (default) or
 `"arco"`, remote acquisition uses the fast ERA5 ARCO time-series route. Spatial

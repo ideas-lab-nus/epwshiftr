@@ -237,6 +237,27 @@ store$repair_files(validation$actions, dry_run = TRUE)
 store$cleanup_downloads(scope = "tmp", older_than = 7 * 24 * 3600, dry_run = TRUE)
 ```
 
+## Pruning Skips and Offline Resume
+
+When `shift_prune()` leaves files behind or marks items skipped, check why
+before forcing opt-in scopes:
+
+- `skipped_active > 0`: active runs, active batches, or active downloader
+  sessions/jobs protect their linked files until those workflows reach a
+  terminal state or are cancelled.
+- Internal EPW files retained under `exported_outputs`: `shift_prune()` only
+  reclaims a store-internal EPW copy after verifying that every referencing
+  run's external delivered EPW exists on disk and passes byte-size and SHA-256
+  verification against both the manifest and the internal copy. Missing or
+  edited external deliverables intentionally block reclamation.
+
+Default `shift_prune()` scopes keep run provenance, extracted climate Parquet
+caches (`extracts/`), and verified external EPWs intact so `shift_resume()` can
+continue offline without repeating remote reads. If `shared_acquisitions` was
+reclaimed before a partial batch child completed extraction, resuming that
+child rebuilds only the missing neighborhood cache slices. See
+[Manage ESG Stores](esg-store.html#prune-and-compact-a-store) for scope rules.
+
 # Extraction Coverage
 
 Coverage must be complete before strict morphing can write future EPWs.

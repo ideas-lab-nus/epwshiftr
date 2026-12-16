@@ -186,10 +186,21 @@ shift_inspect(run, "diagnostics")
 while BWS transforms bounded global solar radiation and total sky cover. ERA5
 is used only by ISIMIP3BASD in this selection because that method declares a
 calibration (`observed_reference`) role. Each method/model child remains
-independently resumable. Output and diagnostic tables include method, model,
+independently resumable while sharing the same unified root store (batches write
+lightweight JSON coordination under `batches/<batch_id>/` rather than separate
+per-child DuckDB databases). Output and diagnostic tables include method, model,
 member, and grid columns for downstream analysis. `shift_summary()` groups
 output counts and optional local weather statistics by scientific identity; it
 does not rank methods.
+
+By default, `shift_epw_future()` runs with slim persistent storage
+(`shift_control(keep_internal_outputs = FALSE)`): verified EPW deliverables are
+written directly to `dir` without keeping duplicate copies inside the store,
+recoverable hourly `epw_morph_result` Parquet intermediates are reclaimed
+automatically after verified EPW export completes, and completed batch
+`shared-acquisitions` neighborhood caches are progressively reclaimed once all
+dependent children finish. Pass `control = shift_control(keep_internal_outputs = TRUE)`
+only when you explicitly want to keep internal store copies alongside `dir`.
 
 For method/model batches, inspect `shift_history(store = esg_store_dir(), type = "batch")`
 (or `run@ids$batch_id`) to reopen the result in a later R session using the same store:
@@ -699,6 +710,8 @@ vignettes deterministic and avoids turning documentation builds into remote
 network jobs. Run them interactively to reproduce the workflow.
 
 
+
+
 ``` r
 datasets <- esg_query("https://esgf-data.dkrz.de")$
     activity_id("ScenarioMIP")$
@@ -954,8 +967,9 @@ coverage[, .(variable_id, complete, status, output_rows, output_file_count)]
 ```
 
 The extracted values are not stored inside the small stage object. They are
-written as partitioned Parquet files under the store and registered in the store
-manifest.
+written as consolidated single-file ZSTD-compressed Parquet files
+(`part-<plan_id>.parquet` per extraction plan) under `extracts/` and registered
+in the store manifest.
 
 Use `shift_data()` when you want to inspect the actual extracted table without
 manually finding or reading those Parquet files. By default it returns a preview
@@ -1157,10 +1171,15 @@ coverage[, .(variable_id, complete, status, output_rows, output_file_count)]
 
 ## Locate Reusable Files
 
-`shift_outputs()` lists the written EPW files and their case metadata. These are
-the files to pass to EnergyPlus, archive with a simulation run, or reopen with
-the package's internal EPW reader. The store also keeps the intermediate Parquet artifacts so
-the workflow can be inspected or reused without repeating the remote query.
+`shift_outputs()` lists the delivered EPW files and their case metadata. These
+are the files to pass to EnergyPlus, archive with a simulation run, or reopen
+with the package's internal EPW reader. The store preserves workflow
+provenance, query catalogs, and reusable extracted climate Parquet files
+(`extracts/`), while `shift_epw_future()` reclaims temporary morphing Parquet
+intermediates and avoids duplicate internal EPW copies by default
+(`keep_internal_outputs = FALSE`). In a manual staged pipeline (`shift_morph()`
+followed by `shift_write()`), store-internal morphing intermediates and EPW
+artifacts remain in place until exported or pruned.
 
 
 ``` r
@@ -1173,6 +1192,28 @@ outputs[, .(
     period
 )]
 ```
+
+## Reclaim Disk Space
+
+After workflows complete or when cleaning a shared long-lived store, use
+`shift_prune()` to reclaim temporary staging files, orphaned download records,
+residual morphing Parquet intermediates, transient batch acquisition caches, and
+superseded internal EPW copies while keeping provenance, logs, and delivered
+external EPWs intact:
+
+
+``` r
+# Preview reclaimable artifacts first (dry_run = TRUE is the default)
+shift_prune(run)
+shift_prune(batch)
+
+# Apply cleanup across a batch (or restrict by age) and compact manifest.duckdb
+shift_prune(batch, dry_run = FALSE, older_than = "7d")
+```
+
+See [Manage ESG Stores](esg-store.html#prune-and-compact-a-store) for the full
+scope table, opt-in `extracts`/`morph_process` cleanup, and active-run
+safeguards.
 
 ## Advanced: Manifest IDs
 

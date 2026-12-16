@@ -396,9 +396,10 @@ epwshiftr --store ~/cmip6-store --json shift summary --run <run_id> --weather
 ```
 
 `shift list` returns the newest 20 records by default (`--limit N` changes this)
-with complete IDs and store paths. Batch children show their parent batch and
-own store; use that child store when passing its run ID to another command.
-An unreadable record remains visible as `unavailable` with an error.
+with complete IDs and store paths. Batch children record their parent batch
+and share the same unified root store; pass the root `--store` together with
+either `--batch <batch_id>` or a child's `--run <run_id>`. An unreadable record
+remains visible as `unavailable` with an error.
 
 `shift summary` groups cases and outputs by method, model, scenario, period,
 member, and grid. It distinguishes recorded EPWs from available local files
@@ -813,6 +814,41 @@ epwshiftr --store ~/cmip6-store storage cleanup --scope tmp --older-than 604800
 epwshiftr --store ~/cmip6-store storage cleanup --scope tmp --older-than 604800 --execute
 ```
 
+While `storage cleanup` targets downloader staging under `downloads/` and `tmp/`,
+`shift prune` manages workflow-level storage across the unified root store—
+reclaiming transient batch acquisition caches (`shared_acquisitions`),
+recoverable morphing Parquet intermediates (`morph_parquet`), redundant
+internal EPW copies whose external deliveries pass SHA-256 verification
+(`exported_outputs`), staging files (`tmp`), and unreferenced download records
+(`orphan_records`), plus opt-in `morph_process`, `untracked_files`, and
+`extracts` scopes, while optionally compacting `manifest.duckdb` via `CHECKPOINT`.
+
+Like `storage cleanup`, `shift prune` defaults to dry-run preview mode and
+requires `--apply` to delete files or update metadata:
+
+```sh
+# Preview reclaimable artifacts across the root store (dry-run by default)
+epwshiftr --store ~/cmip6-store shift prune
+
+# Scope preview or pruning to a single run or batch
+epwshiftr --store ~/cmip6-store shift prune --batch <batch_id>
+epwshiftr --store ~/cmip6-store shift prune --run <run_id> --apply
+
+# Filter by age and/or select explicit scopes (skip CHECKPOINT with --no-compact)
+epwshiftr --store ~/cmip6-store shift prune --older-than 7d --apply
+epwshiftr --store ~/cmip6-store shift prune \
+  --scope morph_parquet,extracts --apply --no-compact
+
+# Machine-readable JSON preview or summary
+epwshiftr --store ~/cmip6-store --json shift prune --batch <batch_id>
+```
+
+Active runs, batches, and downloader sessions are skipped automatically. Invalid
+`--scope` values, malformed `--older-than` cutoffs, or passing both `--run` and
+`--batch` exit with usage status `2`. See
+[Manage ESG Stores](esg-store.html#prune-and-compact-a-store) for the full
+8-scope reference and protection rules.
+
 # Use JSON and JSONL for Automation
 
 Human-readable output is the default. Add `--json` when another script should
@@ -842,6 +878,7 @@ epwshiftr help query add
 epwshiftr help download run
 epwshiftr help shift run
 epwshiftr help shift replay
+epwshiftr help shift prune
 epwshiftr help extract plan
 epwshiftr help morph run
 epwshiftr help storage validate
@@ -853,7 +890,7 @@ The command groups intentionally mirror the package boundaries:
 - `query`: create, track, update, inspect, tag, and remove store queries;
 - `download`: preflight, run, resume, retry, verify, and inspect downloads;
 - `shift`: Draft 2020-12 spec config, request/collect/extract/morph/EPW workflow
-  runs, `spec`/`lock` export, offline `verify`, and `replay`;
+  runs, `spec`/`lock` export, offline `verify`, `replay`, and store `prune`;
 - `extract`: store-ID extraction planning, execution, coverage, and artifacts;
 - `morph`: transformation variables, method catalog, runs, EPW writing, status,
   and outputs;
