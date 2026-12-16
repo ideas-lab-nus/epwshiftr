@@ -2088,21 +2088,23 @@ test_that("URL checks bound active waves and preserve completed results", {
         },
         .package = "curl"
     )
-    run <- function(count, retry = FALSE) {
+    run <- function(count = 0L, retry = FALSE, urls = NULL, concurrency = 3L) {
         pools <<- list()
         deadlines <<- numeric()
         polls <<- logical()
         serial_urls <<- character()
         cancelled <<- 0L
         query_result__run_url_checks(
-            if (count) {
+            if (!is.null(urls)) {
+                urls
+            } else if (count) {
                 paste0("https://example.org/", seq_len(count))
             } else {
                 character()
             },
             timeout = 5,
             network_policy = NULL,
-            concurrency = 3L,
+            concurrency = concurrency,
             retry_failed = retry,
             serial_check = function(url) {
                 serial_urls <<- c(serial_urls, url)
@@ -2131,6 +2133,38 @@ test_that("URL checks bound active waves and preserve completed results", {
     expect_equal(sum(vapply(run(8L), `[[`, logical(1L), "reachable")), 8L)
     expect_identical(serial_urls, paste0("https://example.org/", 4:6))
     expect_identical(run(0L), stats::setNames(list(), character()))
+    mode <- "success"
+    run(
+        urls = sprintf("https://esgf.example.org/f%d.nc", seq_len(8L)),
+        concurrency = 8L
+    )
+    expect_identical(
+        vapply(pools, function(x) length(x$callbacks), integer(1L)),
+        c(6L, 2L)
+    )
+    run(
+        urls = c(
+            sprintf("https://node.example/f%d.nc", seq_len(6L)),
+            "https://node.example:443/f7.nc",
+            "HTTPS://user:pass@NODE.EXAMPLE:443/f8.nc"
+        ),
+        concurrency = 8L
+    )
+    expect_identical(
+        vapply(pools, function(x) length(x$callbacks), integer(1L)),
+        c(6L, 2L)
+    )
+    run(
+        urls = c(
+            sprintf("https://node-a.example.org/f%d.nc", seq_len(4L)),
+            sprintf("https://node-b.example.org/f%d.nc", seq_len(4L))
+        ),
+        concurrency = 8L
+    )
+    expect_identical(
+        vapply(pools, function(x) length(x$callbacks), integer(1L)),
+        8L
+    )
 })
 
 test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks, reuses cache, and ranks nodes", {
@@ -3283,31 +3317,9 @@ test_that("query_result__reach_urls() unifies http and node modes with exact sch
     )
 })
 
-test_that("query_result__run_url_checks admits per-host waves cleanly and drains slow staggered handles", {
+test_that("query_result__run_url_checks drains slow staggered handles without premature cancellation", {
     skip_on_cran()
     skip_if_not_installed("webfakes")
-
-    same_host <- sprintf("https://esgf.example.org/f%d.nc", seq_len(8L))
-    expect_identical(
-        lengths(query_result__wave_indices(
-            same_host,
-            concurrency = 8L,
-            host_limit = 6L
-        )),
-        c(6L, 2L)
-    )
-    two_hosts <- c(
-        sprintf("https://node-a.example.org/f%d.nc", seq_len(4L)),
-        sprintf("https://node-b.example.org/f%d.nc", seq_len(4L))
-    )
-    expect_identical(
-        lengths(query_result__wave_indices(
-            two_hosts,
-            concurrency = 8L,
-            host_limit = 6L
-        )),
-        8L
-    )
 
     app <- webfakes::new_app()
     # Delay handles 2..8 asynchronously well past fast handle 1 (0.02s) so

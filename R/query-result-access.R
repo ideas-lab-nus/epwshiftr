@@ -288,41 +288,75 @@ query_result__reach_node_url <- function(
 # their per-request connect and transfer timers.
 # query_result__wave_indices {{{
 query_result__wave_indices <- function(urls, concurrency, host_limit = 6L) {
-    if (!length(urls)) {
+    n <- length(urls)
+    if (!n) {
         return(list())
     }
     concurrency <- max(1L, as.integer(concurrency))
     host_limit <- max(1L, as.integer(host_limit))
-    hosts <- tolower(sub(
-        "/.*$",
-        "",
-        sub("^[a-zA-Z][a-zA-Z0-9+.-]*://", "", as.character(urls))
-    ))
-    hosts[is.na(hosts) | !nzchar(hosts)] <- "_default"
 
-    remaining <- seq_along(urls)
-    waves <- list()
-    while (length(remaining)) {
-        wave <- integer()
-        host_counts <- list()
-        next_remaining <- integer()
-        for (idx in remaining) {
-            h <- hosts[[idx]]
-            cur <- host_counts[[h]]
-            if (is.null(cur)) {
-                cur <- 0L
+    raw_urls <- as.character(urls)
+    hosts <- rep.int("_default", n)
+    has_scheme <- !is.na(raw_urls) &
+        grepl("^[A-Za-z][A-Za-z0-9+.-]*://", raw_urls)
+    if (any(has_scheme)) {
+        auth <- sub(
+            "^[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*).*$",
+            "\\1",
+            raw_urls[has_scheme]
+        )
+        # Strip optional userinfo@ before dropping trailing :port.
+        auth <- sub("^.*@", "", auth)
+        is_v6 <- startsWith(auth, "[")
+        if (any(is_v6)) {
+            auth[is_v6] <- sub("^(\\[[^]]+\\])(:[0-9]*)?$", "\\1", auth[is_v6])
+        }
+        if (any(!is_v6)) {
+            auth[!is_v6] <- sub(":[0-9]*$", "", auth[!is_v6])
+        }
+        auth <- tolower(auth)
+        ok <- !is.na(auth) & nzchar(auth)
+        hosts[which(has_scheme)[ok]] <- auth[ok]
+    }
+
+    host_levels <- unique(hosts)
+    queues <- split(seq_len(n), match(hosts, host_levels))
+    q_len <- lengths(queues)
+    q_pos <- rep.int(1L, length(queues))
+    active_hosts <- seq_along(queues)
+
+    waves <- vector("list", n)
+    n_waves <- 0L
+    while (length(active_hosts)) {
+        wave <- integer(concurrency)
+        w_len <- 0L
+        drop <- logical(length(active_hosts))
+        for (i in seq_along(active_hosts)) {
+            if (w_len >= concurrency) {
+                break
             }
-            if (length(wave) < concurrency && cur < host_limit) {
-                wave <- c(wave, idx)
-                host_counts[[h]] <- cur + 1L
-            } else {
-                next_remaining <- c(next_remaining, idx)
+            h <- active_hosts[[i]]
+            pos <- q_pos[[h]]
+            rem <- q_len[[h]] - pos + 1L
+            take <- min(rem, host_limit, concurrency - w_len)
+            if (take > 0L) {
+                src_end <- pos + take - 1L
+                wave[(w_len + 1L):(w_len + take)] <- queues[[h]][pos:src_end]
+                w_len <- w_len + take
+                pos <- src_end + 1L
+                q_pos[[h]] <- pos
+            }
+            if (pos > q_len[[h]]) {
+                drop[[i]] <- TRUE
             }
         }
-        waves[[length(waves) + 1L]] <- wave
-        remaining <- next_remaining
+        n_waves <- n_waves + 1L
+        waves[[n_waves]] <- sort.int(wave[seq_len(w_len)])
+        if (any(drop)) {
+            active_hosts <- active_hosts[!drop]
+        }
     }
-    waves
+    waves[seq_len(n_waves)]
 }
 # }}}
 
