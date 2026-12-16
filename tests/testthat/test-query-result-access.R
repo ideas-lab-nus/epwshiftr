@@ -180,5 +180,124 @@ test_that("query_result__alloc_slots and query_result__wave_host balance host sl
 })
 # }}}
 
+# test_that("query_result__check_opendap_urls recovers contended cross-host redirect timeouts") {{{
+test_that("query_result__check_opendap_urls recovers contended cross-host redirect timeouts", {
+    skip_on_cran()
+    skip_if_not_installed("webfakes")
+    withr::local_envvar(c(
+        no_proxy = "127.0.0.1,localhost",
+        NO_PROXY = "127.0.0.1,localhost"
+    ))
+
+    dst_app <- webfakes::new_app()
+    dst_app$get(webfakes::new_regexp("^/slow/"), function(req, res) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            return(res$delay(1.3))
+        }
+        res$set_status(200L)$send(
+            "Dataset { Float32 tas[time = 1]; } valid.nc;"
+        )
+    })
+    p_dst <- webfakes::new_app_process(
+        dst_app,
+        opts = webfakes::server_opts(num_threads = 10L)
+    )
+    withr::defer(p_dst$stop())
+
+    src_app <- webfakes::new_app()
+    src_app$locals$dst_base <- sub("/$", "", p_dst$url(""))
+    src_app$get(webfakes::new_regexp("^/go/"), function(req, res) {
+        res$set_status(302L)$set_header(
+            "Location",
+            paste0(
+                req$app$locals$dst_base,
+                "/slow/r",
+                sub("^/go/", "", req$path)
+            )
+        )$send("")
+    })
+    p_src <- webfakes::new_app_process(
+        src_app,
+        opts = webfakes::server_opts(num_threads = 4L)
+    )
+    withr::defer(p_src$stop())
+
+    urls <- c(
+        vapply(
+            1:6,
+            function(i) p_dst$url(sprintf("/slow/%d.nc", i)),
+            character(1L)
+        ),
+        sub(
+            "127.0.0.1",
+            "localhost",
+            vapply(
+                1:2,
+                function(i) p_src$url(sprintf("/go/%d.nc", i)),
+                character(1L)
+            ),
+            fixed = TRUE
+        )
+    )
+    res <- query_result__check_opendap_urls(
+        urls = urls,
+        timeout = 2,
+        network_policy = NULL,
+        concurrency = 8L
+    )
+    expect_named(res, urls)
+    expect_true(all(vapply(res, `[[`, logical(1L), "reachable")))
+})
+# }}}
+
+# test_that("query_result__check_opendap_urls enforces subsecond fractional timeouts") {{{
+test_that("query_result__check_opendap_urls enforces subsecond fractional timeouts", {
+    skip_on_cran()
+    skip_if_not_installed("webfakes")
+    withr::local_envvar(c(
+        no_proxy = "127.0.0.1,localhost",
+        NO_PROXY = "127.0.0.1,localhost"
+    ))
+
+    app <- webfakes::new_app()
+    app$get(webfakes::new_regexp("^/fast/"), function(req, res) {
+        res$set_status(200L)$send(
+            "Dataset { Float32 tas[time = 1]; } valid.nc;"
+        )
+    })
+    app$get("/slow.nc.dds", function(req, res) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            return(res$delay(1.5))
+        }
+        res$set_status(200L)$send(
+            "Dataset { Float32 tas[time = 1]; } valid.nc;"
+        )
+    })
+    proc <- webfakes::new_app_process(
+        app,
+        opts = webfakes::server_opts(num_threads = 4L)
+    )
+    withr::defer(proc$stop())
+
+    urls <- c(
+        proc$url("/fast/1.nc"),
+        proc$url("/slow.nc"),
+        proc$url("/fast/2.nc")
+    )
+    res <- query_result__check_opendap_urls(
+        urls = urls,
+        timeout = 0.5,
+        network_policy = NULL,
+        concurrency = 2L
+    )
+    expect_named(res, urls)
+    expect_true(res[[1L]]$reachable)
+    expect_false(res[[2L]]$reachable)
+    expect_true(res[[3L]]$reachable)
+})
+# }}}
+
 # }}}
 # vim: fdm=marker :

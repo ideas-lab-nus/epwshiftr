@@ -2154,6 +2154,7 @@ test_that("URL checks bound active waves and preserve completed results", {
     expect_identical(cancelled, 8L)
     mode <- "partial"
     out_partial <- run(4L, concurrency = 2L)
+    expect_identical(wave_sizes, c(2L, 2L, 2L, 1L))
     expect_length(serial_urls, 0L)
     expect_true(all(vapply(out_partial, `[[`, logical(1L), "reachable")))
     mode <- "failed"

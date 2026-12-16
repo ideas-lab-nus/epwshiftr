@@ -186,13 +186,22 @@ query_result__curl_handle <- function(
         policy$ssl_verifypeer
     }
     handle <- curl::new_handle()
+    # Convert seconds to positive integer milliseconds so subsecond timeouts do
+    # not truncate to 0 (infinite) in libcurl.
+    to_timeout_ms <- function(sec) {
+        if (!is.finite(sec) || sec <= 0) {
+            0L
+        } else {
+            as.integer(min(.Machine$integer.max, ceiling(sec * 1000)))
+        }
+    }
     opts <- list(
-        timeout = timeout,
+        timeout_ms = to_timeout_ms(timeout),
         followlocation = TRUE,
         ssl_verifypeer = isTRUE(ssl_verifypeer)
     )
     if (!is.null(connect_timeout)) {
-        opts$connecttimeout <- connect_timeout
+        opts$connecttimeout_ms <- to_timeout_ms(connect_timeout)
     }
     proxy <- state__nonempty_chr1(policy$proxy, default = NULL)
     if (!is.null(proxy)) {
@@ -540,6 +549,7 @@ query_result__run_url_checks <- function(
     names(out) <- urls
     failed <- rep(FALSE, length(urls))
     failure_messages <- rep(NA_character_, length(urls))
+    redirect_timed_out <- rep(FALSE, length(urls))
 
     cancel_handle <- function(idx) {
         h <- handles_by_url[[idx]]
@@ -604,10 +614,37 @@ query_result__run_url_checks <- function(
             fail = function(error) {
                 in_flight <<- in_flight[in_flight != idx]
                 failed[[idx]] <<- TRUE
-                failure_messages[[idx]] <<- if (inherits(error, "condition")) {
+                msg <- if (inherits(error, "condition")) {
                     conditionMessage(error)
                 } else {
                     as.character(error)[[1L]]
+                }
+                failure_messages[[idx]] <<- msg
+                is_timeout <- inherits(
+                    error,
+                    "curl_error_operation_timedout"
+                ) ||
+                    grepl("timed out|timeout", msg, ignore.case = TRUE)
+                if (isTRUE(is_timeout)) {
+                    d <- tryCatch(
+                        curl::handle_data(handle),
+                        error = function(e) NULL
+                    )
+                    if (
+                        is.list(d) &&
+                            (isTRUE(
+                                as.integer(d$status_code) %in%
+                                    c(301L, 302L, 303L, 307L, 308L)
+                            ) ||
+                                isTRUE(
+                                    is.numeric(d$times) &&
+                                        "redirect" %in% names(d$times) &&
+                                        is.finite(d$times[["redirect"]]) &&
+                                        d$times[["redirect"]] > 0
+                                ))
+                    ) {
+                        redirect_timed_out[[idx]] <<- TRUE
+                    }
                 }
                 cancel_handle(idx)
             },
@@ -733,10 +770,24 @@ query_result__run_url_checks <- function(
         }
     }
     if (any(failed)) {
-        if (isTRUE(retry_failed)) {
-            out[failed] <- lapply(urls[failed], serial_check)
+        retry_idx <- if (isTRUE(retry_failed)) {
+            failed
+        } else if (
+            length(urls) > 1L &&
+                concurrency > 1L &&
+                any(redirect_timed_out) &&
+                sum(redirect_timed_out) <= min(concurrency, 8L)
+        ) {
+            redirect_timed_out
         } else {
-            out[failed] <- lapply(which(failed), function(index) {
+            rep(FALSE, length(urls))
+        }
+        if (any(retry_idx)) {
+            out[retry_idx] <- lapply(urls[retry_idx], serial_check)
+        }
+        report_failed <- failed & !retry_idx
+        if (any(report_failed)) {
+            out[report_failed] <- lapply(which(report_failed), function(index) {
                 message <- failure_messages[[index]]
                 if (is.na(message) || !nzchar(message)) {
                     message <- "Concurrent URL check failed without a response."
