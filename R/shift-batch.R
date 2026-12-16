@@ -2411,6 +2411,16 @@ shift_batch__execute <- function(
                     if (isTRUE(has_extracts)) {
                         repair_children[[index]] <- TRUE
                     } else {
+                        child <- shift_batch__attach_child_stores(
+                            child,
+                            store_root = shift_batch__root_from_batch_dir(
+                                x@store_path,
+                                fallback = NULL
+                            ),
+                            from_subset_store = isTRUE(
+                                x@meta$discovery$from_subset_store
+                            )
+                        )
                         child_plan <- shift_batch_plan__child_plan(
                             child,
                             verify_baseline = TRUE

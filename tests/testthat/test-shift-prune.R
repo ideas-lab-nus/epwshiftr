@@ -2333,137 +2333,174 @@ test_that("shift_prune() protects unwritten waiting morphs, pending downloads, s
         access = "cds"
     )
     tdps_val_mode <- "v1"
-    testthat::local_mocked_bindings(
-        reanalysis_store__acquire = function(...) {
-            list(
-                access = "cds",
-                dataset_id = "reanalysis-era5-single-levels",
-                failures = data.table::data.table()
-            )
-        },
-        reanalysis_store__read_cf_raw = function(
-            store,
-            site,
-            source_variable,
-            years,
-            product = "single_levels",
-            extraction_method = "nearest"
-        ) {
-            tm <- seq(
-                as.POSIXct("1999-12-31 00:00:00", tz = "UTC"),
-                as.POSIXct("2001-01-01 23:00:00", tz = "UTC"),
-                by = "hour"
-            )
-            val <- if (identical(source_variable, "ps")) {
-                101325
-            } else if (identical(source_variable, "tas")) {
-                298
-            } else if (identical(tdps_val_mode, "v1")) {
-                288
-            } else {
-                295
-            }
-            raw_p <- switch(
+    local({
+        testthat::local_mocked_bindings(
+            reanalysis_store__acquire = function(...) {
+                list(
+                    access = "cds",
+                    dataset_id = "reanalysis-era5-single-levels",
+                    failures = data.table::data.table()
+                )
+            },
+            reanalysis_store__read_cf_raw = function(
+                store,
+                site,
                 source_variable,
-                ps = ps_ep_nc,
-                tas = tas_ep_nc,
-                tdps = tdps_ep_nc
-            )
-            pvar <- switch(
-                source_variable,
-                ps = "surface_pressure",
-                tas = "2m_temperature",
-                tdps = "2m_dewpoint_temperature"
-            )
-            list(
-                data = data.table::data.table(
-                    utc_time = tm,
-                    value = rep(val, length(tm)),
-                    grid_lat = site@lat,
-                    grid_lon = site@lon,
-                    grid_dist_km = 0
-                ),
-                units = if (identical(source_variable, "ps")) "Pa" else "K",
-                variable = source_variable,
-                path = raw_p,
-                request_id = paste0(
-                    "req-",
+                years,
+                product = "single_levels",
+                extraction_method = "nearest"
+            ) {
+                tm <- seq(
+                    as.POSIXct("1999-12-31 00:00:00", tz = "UTC"),
+                    as.POSIXct("2001-01-01 23:00:00", tz = "UTC"),
+                    by = "hour"
+                )
+                val <- if (identical(source_variable, "ps")) {
+                    101325
+                } else if (identical(source_variable, "tas")) {
+                    298
+                } else if (identical(tdps_val_mode, "v1")) {
+                    288
+                } else {
+                    295
+                }
+                raw_p <- switch(
                     source_variable,
-                    "-",
-                    tdps_val_mode
-                ),
-                provider_variable = pvar,
-                requested_years = sort(unique(as.integer(years)))
-            )
-        }
-    )
-    clim_ep1 <- suppressWarnings(shift_extract(
-        source_ep,
-        sites = site_ep,
-        store = store_era_p,
-        ui = shift_ui("none")
-    ))
-    orig_tas_sha <- store_hash_file(tas_ep_nc, "sha256")
-    cov_ep <- shift_inspect(clim_ep1, "coverage")
-    expect_identical(nrow(cov_ep), 3L)
-    ps_ep_pid <- cov_ep[cov_ep$variable_id == "ps"]$plan_id[[1L]]
-    tas_ep_pid <- cov_ep[cov_ep$variable_id == "tas"]$plan_id[[1L]]
-    s_ep <- EsgStore$new(store_era_p)
-    fc_ep0 <- store_catalog__read_in(
-        store__conn(s_ep),
-        "file_catalog",
-        "variable_id",
-        "tas"
-    )
-    orig_tas_created <- fc_ep0$created_at[[1L]]
-    ext_ps_rows <- store_catalog__read_in(
-        store__conn(s_ep),
-        "extraction_result",
-        "plan_id",
-        ps_ep_pid
-    )
-    ext_tas_rows <- store_catalog__read_in(
-        store__conn(s_ep),
-        "extraction_result",
-        "plan_id",
-        tas_ep_pid
-    )
-    s_ep$close()
-    ps_ep_pq <- store_abs_path(
-        ext_ps_rows$output_path[[1L]],
-        root = store_era_p
-    )
-    tas_ep_pq <- store_abs_path(
-        ext_tas_rows$output_path[[1L]],
-        root = store_era_p
-    )
-
-    expect_error(
-        suppressWarnings(shift_extract(
+                    ps = ps_ep_nc,
+                    tas = tas_ep_nc,
+                    tdps = tdps_ep_nc
+                )
+                pvar <- switch(
+                    source_variable,
+                    ps = "surface_pressure",
+                    tas = "2m_temperature",
+                    tdps = "2m_dewpoint_temperature"
+                )
+                list(
+                    data = data.table::data.table(
+                        utc_time = tm,
+                        value = rep(val, length(tm)),
+                        grid_lat = site@lat,
+                        grid_lon = site@lon,
+                        grid_dist_km = 0
+                    ),
+                    units = if (identical(source_variable, "ps")) {
+                        "Pa"
+                    } else {
+                        "K"
+                    },
+                    variable = source_variable,
+                    path = raw_p,
+                    request_id = paste0(
+                        "req-",
+                        source_variable,
+                        "-",
+                        tdps_val_mode
+                    ),
+                    provider_variable = pvar,
+                    requested_years = sort(unique(as.integer(years)))
+                )
+            }
+        )
+        clim_ep1 <- suppressWarnings(shift_extract(
             source_ep,
             sites = site_ep,
             store = store_era_p,
-            resume = FALSE,
-            overwrite = FALSE,
             ui = shift_ui("none")
         ))
-    )
+        orig_tas_sha <- store_hash_file(tas_ep_nc, "sha256")
+        cov_ep <- shift_inspect(clim_ep1, "coverage")
+        expect_identical(nrow(cov_ep), 3L)
+        ps_ep_pid <- cov_ep[cov_ep$variable_id == "ps"]$plan_id[[1L]]
+        tas_ep_pid <- cov_ep[cov_ep$variable_id == "tas"]$plan_id[[1L]]
+        s_ep <- EsgStore$new(store_era_p)
+        fc_ep0 <- store_catalog__read_in(
+            store__conn(s_ep),
+            "file_catalog",
+            "variable_id",
+            "tas"
+        )
+        orig_tas_created <- fc_ep0$created_at[[1L]]
+        ext_ps_rows <- store_catalog__read_in(
+            store__conn(s_ep),
+            "extraction_result",
+            "plan_id",
+            ps_ep_pid
+        )
+        ext_tas_rows <- store_catalog__read_in(
+            store__conn(s_ep),
+            "extraction_result",
+            "plan_id",
+            tas_ep_pid
+        )
+        s_ep$close()
+        ps_ep_pq <- store_abs_path(
+            ext_ps_rows$output_path[[1L]],
+            root = store_era_p
+        )
+        tas_ep_pq <- store_abs_path(
+            ext_tas_rows$output_path[[1L]],
+            root = store_era_p
+        )
 
-    # Prune `ps`, mutate secondary `tdps.nc` only -> preflight must abort on
-    # `hurs` conflict BEFORE recreating `ps` on disk.
-    Sys.setFileTime(ps_ep_pq, Sys.time() - 3600)
-    pr_ps <- shift_prune(
-        store_era_p,
-        scope = "extracts",
-        older_than = "10m",
-        dry_run = FALSE
-    )
-    expect_identical(pr_ps$summary$pruned_items[[1L]], 1L)
-    expect_false(file.exists(ps_ep_pq))
-    writeBin(as.raw(41:48), tdps_ep_nc)
-    tdps_val_mode <- "v2"
-    expect_error(
-        suppressWarnings(shift_extract(
+        expect_error(
+            suppressWarnings(shift_extract(
+                source_ep,
+                sites = site_ep,
+                store = store_era_p,
+                resume = FALSE,
+                overwrite = FALSE,
+                ui = shift_ui("none")
+            ))
+        )
+
+        # Prune `ps`, mutate secondary `tdps.nc` only -> preflight must abort on
+        # `hurs` conflict BEFORE recreating `ps` on disk.
+        Sys.setFileTime(ps_ep_pq, Sys.time() - 3600)
+        pr_ps <- shift_prune(
+            store_era_p,
+            scope = "extracts",
+            older_than = "10m",
+            dry_run = FALSE
+        )
+        expect_identical(pr_ps$summary$pruned_items[[1L]], 1L)
+        expect_false(file.exists(ps_ep_pq))
+        writeBin(as.raw(41:48), tdps_ep_nc)
+        tdps_val_mode <- "v2"
+        expect_error(
+            suppressWarnings(shift_extract(
+                source_ep,
+                sites = site_ep,
+                store = store_era_p,
+                resume = TRUE,
+                overwrite = FALSE,
+                ui = shift_ui("none")
+            ))
+        )
+        expect_false(file.exists(ps_ep_pq))
+
+        # Restore v1 `tdps.nc`, then verify truncating retained `tas` Parquet also
+        # fails preflight instead of reusing a corrupt extract.
+        writeBin(as.raw(21:28), tdps_ep_nc)
+        tdps_val_mode <- "v1"
+        tas_bytes <- readBin(tas_ep_pq, "raw", n = file.info(tas_ep_pq)$size)
+        writeBin(as.raw(1:8), tas_ep_pq)
+        expect_error(
+            suppressWarnings(shift_extract(
+                source_ep,
+                sites = site_ep,
+                store = store_era_p,
+                resume = TRUE,
+                overwrite = FALSE,
+                ui = shift_ui("none")
+            ))
+        )
+        expect_false(file.exists(ps_ep_pq))
+
+        # Restore valid `tas` Parquet bytes -> default recovery rebuilds `ps` while
+        # preserving original `tas` file_catalog provenance.
+        writeBin(tas_bytes, tas_ep_pq)
+        clim_ep2 <- suppressWarnings(shift_extract(
             source_ep,
             sites = site_ep,
             store = store_era_p,
@@ -2471,50 +2508,19 @@ test_that("shift_prune() protects unwritten waiting morphs, pending downloads, s
             overwrite = FALSE,
             ui = shift_ui("none")
         ))
-    )
-    expect_false(file.exists(ps_ep_pq))
-
-    # Restore v1 `tdps.nc`, then verify truncating retained `tas` Parquet also
-    # fails preflight instead of reusing a corrupt extract.
-    writeBin(as.raw(21:28), tdps_ep_nc)
-    tdps_val_mode <- "v1"
-    tas_bytes <- readBin(tas_ep_pq, "raw", n = file.info(tas_ep_pq)$size)
-    writeBin(as.raw(1:8), tas_ep_pq)
-    expect_error(
-        suppressWarnings(shift_extract(
-            source_ep,
-            sites = site_ep,
-            store = store_era_p,
-            resume = TRUE,
-            overwrite = FALSE,
-            ui = shift_ui("none")
-        ))
-    )
-    expect_false(file.exists(ps_ep_pq))
-
-    # Restore valid `tas` Parquet bytes -> default recovery rebuilds `ps` while
-    # preserving original `tas` file_catalog provenance.
-    writeBin(tas_bytes, tas_ep_pq)
-    clim_ep2 <- suppressWarnings(shift_extract(
-        source_ep,
-        sites = site_ep,
-        store = store_era_p,
-        resume = TRUE,
-        overwrite = FALSE,
-        ui = shift_ui("none")
-    ))
-    expect_true(all(shift_inspect(clim_ep2, "coverage")$complete))
-    expect_true(file.exists(ps_ep_pq))
-    s_ep <- EsgStore$new(store_era_p)
-    fc_ep2 <- store_catalog__read_in(
-        store__conn(s_ep),
-        "file_catalog",
-        "variable_id",
-        "tas"
-    )
-    s_ep$close()
-    expect_identical(fc_ep2$checksum[[1L]], orig_tas_sha)
-    expect_equal(fc_ep2$created_at[[1L]], orig_tas_created)
+        expect_true(all(shift_inspect(clim_ep2, "coverage")$complete))
+        expect_true(file.exists(ps_ep_pq))
+        s_ep <- EsgStore$new(store_era_p)
+        fc_ep2 <- store_catalog__read_in(
+            store__conn(s_ep),
+            "file_catalog",
+            "variable_id",
+            "tas"
+        )
+        s_ep$close()
+        expect_identical(fc_ep2$checksum[[1L]], orig_tas_sha)
+        expect_equal(fc_ep2$created_at[[1L]], orig_tas_created)
+    })
 
     # Real cache-backed NetCDF -> hourly Parquet switch for `tas` + `tasmin`.
     store_cache_era <- file.path(tmp, "store-era-cache-switch")
@@ -2926,15 +2932,14 @@ test_that("shift_prune() protects active batches with unreadable receipts, rejec
         file.path(bdir_ro, "batch-job.json"),
         auto_unbox = TRUE
     )
-    jsonlite::write_json(
-        list(
-            version = 1L,
+    state__json_write_typed(
+        shift_batch__receipt_to_json(list(
+            version = STATE_BATCH_RECEIPT_VERSION,
             batch_id = "b-completed-ro",
             status = "completed",
             children = list()
-        ),
-        file.path(bdir_ro, "batch-receipt.json"),
-        auto_unbox = TRUE
+        )),
+        file.path(bdir_ro, "batch-receipt.json")
     )
     Sys.chmod(bdir_ro, "0555")
     withr::defer(try(Sys.chmod(bdir_ro, "0755"), silent = TRUE))
@@ -3272,6 +3277,130 @@ test_that("shift_prune() protects active batches with unreadable receipts, rejec
         "overwrite = FALSE"
     )
     expect_false(file.exists(ev_tm_pq))
+
+    # Complete-cache fast path (reanalysis__existing_climate) must also validate
+    # artifacts on disk when a Parquet is truncated.
+    reanalysis_store__ingest_series(
+        store = store_era_v,
+        site = site_era,
+        variable_id = "tas",
+        years = 2000L,
+        field_data = df_ev,
+        units = "K",
+        product = "single_levels",
+        access = "cds",
+        extraction_method = "nearest",
+        asset_sha256 = raw_sha_ev,
+        overwrite = TRUE
+    )
+    clim_ev_full <- suppressWarnings(shift_extract(
+        source_ev,
+        sites = site_era,
+        store = store_era_v,
+        resume = TRUE,
+        overwrite = TRUE,
+        ui = shift_ui("none")
+    ))
+    tas_ev_pq <- store_abs_path(ext_ev$output_path[[1L]], root = store_era_v)
+    writeBin(as.raw(1:4), tas_ev_pq)
+    expect_error(
+        suppressWarnings(shift_extract(
+            source_ev,
+            sites = site_era,
+            store = store_era_v,
+            resume = TRUE,
+            overwrite = FALSE,
+            ui = shift_ui("none")
+        )),
+        "overwrite = FALSE"
+    )
+    clim_ev_rep <- suppressWarnings(shift_extract(
+        source_ev,
+        sites = site_era,
+        store = store_era_v,
+        resume = TRUE,
+        overwrite = TRUE,
+        ui = shift_ui("none")
+    ))
+    expect_gt(nrow(shift_data(clim_ev_rep)), 0L)
+
+    # Foreign batch_id or unsupported receipt version in batch-receipt.json
+    # fails closed and never exposes foreign runs for pruning.
+    store_foreign <- file.path(tmp, "store-foreign-receipt")
+    s_fg <- EsgStore$new(store_foreign)
+    on.exit(try(s_fg$close(), silent = TRUE), add = TRUE)
+    fg_ext <- file.path(store_foreign, "extracts", "foreign.parquet")
+    dir.create(dirname(fg_ext), recursive = TRUE, showWarnings = FALSE)
+    writeBin(as.raw(1:16), fg_ext)
+    fg_art <- s_fg$register_artifact("extract", fg_ext)
+    store__replace_rows(
+        s_fg,
+        "extraction_result",
+        data.frame(
+            result_id = "er-fg",
+            plan_id = "ep-fg",
+            file_key = "fk-fg",
+            query_id = "q-fg",
+            artifact_id = fg_art,
+            output_path = store_rel_path(fg_ext, root = store_foreign),
+            year = 2060L,
+            row_count = 10L,
+            storage_state = "internal",
+            stringsAsFactors = FALSE
+        ),
+        "result_id"
+    )
+    store__replace_rows(
+        s_fg,
+        "shift_run",
+        data.frame(
+            run_id = "run-foreign",
+            task = "future_epw",
+            status = "completed",
+            plan_ids_json = jsonlite::toJSON("ep-fg", auto_unbox = FALSE),
+            stringsAsFactors = FALSE
+        ),
+        "run_id"
+    )
+    s_fg$close()
+
+    bdir_mism <- file.path(store_foreign, "batches", "b-local")
+    dir.create(bdir_mism, recursive = TRUE, showWarnings = FALSE)
+    state__json_write_typed(
+        shift_batch__receipt_to_json(list(
+            version = STATE_BATCH_RECEIPT_VERSION,
+            batch_id = "b-other",
+            status = "completed",
+            children = list(list(run_id = "run-foreign", status = "completed"))
+        )),
+        file.path(bdir_mism, "batch-receipt.json")
+    )
+    pr_fg1 <- shift_prune(
+        store_foreign,
+        scope = "extracts",
+        dry_run = FALSE
+    )
+    expect_identical(pr_fg1$summary$pruned_items[[1L]], 0L)
+    expect_identical(pr_fg1$skipped_active, 1L)
+    expect_true(file.exists(fg_ext))
+
+    state__json_write_typed(
+        shift_batch__receipt_to_json(list(
+            version = 999L,
+            batch_id = "b-local",
+            status = "completed",
+            children = list(list(run_id = "run-foreign", status = "completed"))
+        )),
+        file.path(bdir_mism, "batch-receipt.json")
+    )
+    pr_fg2 <- shift_prune(
+        store_foreign,
+        scope = "extracts",
+        dry_run = FALSE
+    )
+    expect_identical(pr_fg2$summary$pruned_items[[1L]], 0L)
+    expect_identical(pr_fg2$skipped_active, 1L)
+    expect_true(file.exists(fg_ext))
 })
 
 # vim: fdm=marker :

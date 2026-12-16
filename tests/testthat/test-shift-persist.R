@@ -635,4 +635,11 @@ test_that("shift_persist stage round-trip preserves clean export_path column acr
     )
 })
 
+test_that("state__float_vec_from_json preserves exact IEEE-754 double values", {
+    x <- as.double(jsonlite::fromJSON("[97.094228930072859]"))
+    rt <- state__value_from_json(state__value_to_json(x))
+    expect_identical(rt, x)
+    expect_identical(sprintf("%.17g", rt), "97.094228930072859")
+})
+
 # vim: fdm=marker :

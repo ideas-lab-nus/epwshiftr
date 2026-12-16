@@ -702,6 +702,42 @@ test_that("shift_batch_window__reclaim_completed prunes only completed acquisiti
     )
     shift_batch_window__reclaim_completed(batch)
     expect_false(dir.exists(shared_dir))
+
+    if (.Platform$OS.type != "windows") {
+        sym_tmp <- withr::local_tempdir()
+        ext_target <- file.path(sym_tmp, "external-target")
+        dir.create(file.path(ext_target, "acq-keep"), recursive = TRUE)
+        sentinel <- file.path(ext_target, "acq-keep", "sentinel.rds")
+        saveRDS(list(keep = TRUE), sentinel)
+        batch_dir2 <- file.path(sym_tmp, "store-sym", "batches", "b-sym")
+        dir.create(batch_dir2, recursive = TRUE)
+        linked <- isTRUE(file.symlink(
+            ext_target,
+            file.path(batch_dir2, "shared-acquisitions")
+        ))
+        if (linked) {
+            b_sym <- ShiftBatch(
+                stage = "batch",
+                store_path = batch_dir2,
+                ids = list(batch_id = "b-sym"),
+                meta = list(
+                    children = list(
+                        c1 = ShiftRun(
+                            stage = "epw",
+                            meta = list(
+                                run = data.table::data.table(
+                                    status = "completed"
+                                )
+                            )
+                        )
+                    ),
+                    shared_failure = NULL
+                )
+            )
+            shift_batch_window__reclaim_completed(b_sym)
+            expect_true(file.exists(sentinel))
+        }
+    }
 })
 
 # vim: fdm=marker :

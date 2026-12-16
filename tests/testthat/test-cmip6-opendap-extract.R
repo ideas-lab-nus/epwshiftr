@@ -1919,7 +1919,32 @@ test_that("reopened subset_store batch executes offline after original files van
     completed <- suppressWarnings(
         shift_run(reopened, ui = shift_ui(progress = "none"))
     )
-    expect_null(completed@meta[["shared_failure"]])
+    expect_identical(shift_status(completed, refresh = FALSE), "completed")
+    outs_re <- shift_outputs(completed, refresh = FALSE)
+    expect_true(nrow(outs_re) >= 1L)
+    expect_true(all(file.exists(outs_re$export_path)))
+
+    # Prune cached extracts and remove EPW delivery -> offline shift_resume()
+    # must rebuild from subset_store without remote catalog/OPeNDAP access.
+    expect_gt(
+        shift_prune(
+            shared_store,
+            scope = "extracts",
+            dry_run = FALSE
+        )$summary$pruned_items[[1L]],
+        0L
+    )
+    unlink(outs_re$export_path)
+    testthat::local_mocked_bindings(
+        query__collect = function(...) stop("Unexpected remote catalog call"),
+        opendap__fetch = function(...) stop("Unexpected remote OPeNDAP call"),
+        .package = "epwshiftr"
+    )
+    resumed_sub <- suppressWarnings(
+        shift_resume(completed, ui = shift_ui(progress = "none"))
+    )
+    expect_identical(shift_status(resumed_sub, refresh = FALSE), "completed")
+    expect_true(all(file.exists(outs_re$export_path)))
 })
 
 test_that("shift_extract(shift_cmip6()) uses max File page limit and honors epwshiftr.cmip6.* options", {

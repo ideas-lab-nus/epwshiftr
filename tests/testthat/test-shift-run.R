@@ -1565,4 +1565,150 @@ test_that("subset_blocks-backed future_epw repairs deleted EPWs offline from sav
     })
 })
 
+test_that("shift_run__reset_invalid_extract_plans propagates validation errors and protects zero-copy imports", {
+    skip_on_cran()
+    tmp <- withr::local_tempdir()
+
+    # 1. Validation error must propagate and leave intact extracts untouched.
+    st_err <- EsgStore$new(file.path(tmp, "store-val-err"))
+    on.exit(try(st_err$close(), silent = TRUE), add = TRUE)
+    pq_ok <- file.path(st_err$path, "extracts", "ok.parquet")
+    dir.create(dirname(pq_ok), recursive = TRUE, showWarnings = FALSE)
+    writeBin(as.raw(1:16), pq_ok)
+    aid_ok <- st_err$register_artifact("extract", pq_ok)
+    store__replace_rows(
+        st_err,
+        "extraction_plan",
+        data.frame(
+            plan_id = "plan-ok",
+            status = "done",
+            updated_at = state__now_utc(),
+            stringsAsFactors = FALSE
+        ),
+        "plan_id"
+    )
+    store__replace_rows(
+        st_err,
+        "extraction_result",
+        data.frame(
+            result_id = "res-ok",
+            plan_id = "plan-ok",
+            file_key = "fk-ok",
+            query_id = "q-ok",
+            artifact_id = aid_ok,
+            output_path = store_rel_path(pq_ok, root = st_err$path),
+            year = 2060L,
+            row_count = 10L,
+            storage_state = "internal",
+            stringsAsFactors = FALSE
+        ),
+        "result_id"
+    )
+    store__replace_rows(
+        st_err,
+        "shift_run",
+        data.frame(
+            run_id = "run-val-err",
+            task = "future_epw",
+            status = "completed",
+            plan_ids_json = jsonlite::toJSON("plan-ok", auto_unbox = FALSE),
+            stringsAsFactors = FALSE
+        ),
+        "run_id"
+    )
+    testthat::with_mocked_bindings(
+        store_catalog__validate = function(...) {
+            stop("simulated disk I/O error")
+        },
+        .package = "epwshiftr",
+        expect_error(
+            shift_run__reset_invalid_extract_plans(st_err, "run-val-err"),
+            "simulated disk I/O error"
+        )
+    )
+    expect_true(file.exists(pq_ok))
+    expect_identical(
+        nrow(store_catalog__read_in(
+            store__conn(st_err),
+            "extraction_result",
+            "plan_id",
+            "plan-ok"
+        )),
+        1L
+    )
+    st_err$close()
+
+    # 2. Invalidated zero-copy imported extract detaches metadata without
+    #    unlinking the external worker store file.
+    st_recv <- EsgStore$new(file.path(tmp, "store-recv"))
+    on.exit(try(st_recv$close(), silent = TRUE), add = TRUE)
+    st_worker <- EsgStore$new(file.path(st_recv$path, "child-worker"))
+    on.exit(try(st_worker$close(), silent = TRUE), add = TRUE)
+    pq_ext <- file.path(st_worker$path, "extracts", "worker.parquet")
+    dir.create(dirname(pq_ext), recursive = TRUE, showWarnings = FALSE)
+    writeBin(as.raw(1:20), pq_ext)
+    aid_imp <- st_recv$register_artifact(
+        "extract",
+        pq_ext,
+        metadata = list(
+            extraction_receipt_sha256 = "abc123",
+            original_artifact_id = "orig-1"
+        )
+    )
+    store__replace_rows(
+        st_recv,
+        "extraction_plan",
+        data.frame(
+            plan_id = "plan-imp",
+            status = "done",
+            updated_at = state__now_utc(),
+            stringsAsFactors = FALSE
+        ),
+        "plan_id"
+    )
+    store__replace_rows(
+        st_recv,
+        "extraction_result",
+        data.frame(
+            result_id = "res-imp",
+            plan_id = "plan-imp",
+            file_key = "fk-imp",
+            query_id = "q-imp",
+            artifact_id = aid_imp,
+            output_path = pq_ext,
+            year = 2060L,
+            row_count = 10L,
+            storage_state = "internal",
+            stringsAsFactors = FALSE
+        ),
+        "result_id"
+    )
+    store__replace_rows(
+        st_recv,
+        "shift_run",
+        data.frame(
+            run_id = "run-recv",
+            task = "future_epw",
+            status = "completed",
+            plan_ids_json = jsonlite::toJSON("plan-imp", auto_unbox = FALSE),
+            stringsAsFactors = FALSE
+        ),
+        "run_id"
+    )
+    # Tamper worker file so receiver validation marks plan-imp bad.
+    writeBin(as.raw(21:40), pq_ext)
+    reset_ids <- shift_run__reset_invalid_extract_plans(st_recv, "run-recv")
+    expect_identical(reset_ids, "plan-imp")
+    expect_true(file.exists(pq_ext))
+    expect_identical(
+        nrow(store_catalog__read_in(
+            store__conn(st_recv),
+            "extraction_result",
+            "plan_id",
+            "plan-imp"
+        )),
+        0L
+    )
+})
+
 # vim: fdm=marker :

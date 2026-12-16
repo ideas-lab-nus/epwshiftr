@@ -140,14 +140,60 @@ store_exchange__numeric_values <- function(column) {
     values
 }
 
+# Return artifact_id values from an artifact table whose metadata marks them
+# as zero-copy imports referencing an external source store file.
+# store_exchange__imported_artifact_ids {{{
+store_exchange__imported_artifact_ids <- function(arts) {
+    if (
+        is.null(arts) ||
+            !is.data.frame(arts) ||
+            !nrow(arts) ||
+            !"metadata_json" %in% names(arts) ||
+            !"artifact_id" %in% names(arts)
+    ) {
+        return(character())
+    }
+    imported_flag <- vapply(
+        arts[["metadata_json"]],
+        function(raw) {
+            meta <- shift_run_store__decode_json(
+                state__chr1(raw),
+                default = NULL,
+                strict = FALSE
+            )
+            if (!is.list(meta)) {
+                return(FALSE)
+            }
+            rcpt <- state__chr1(meta$extraction_receipt_sha256)
+            orig <- state__chr1(meta$original_artifact_id)
+            (!is.na(rcpt) && nzchar(rcpt)) ||
+                (!is.na(orig) && nzchar(orig))
+        },
+        logical(1L),
+        USE.NAMES = FALSE
+    )
+    collapse::funique(
+        state__chr_nonempty(arts[["artifact_id"]][imported_flag]),
+        sort = FALSE
+    )
+}
+# }}}
+
 # Restore only primitive manifest columns; no R objects or executable serialized
 # state are accepted. JSON nulls retain typed missing values in the local schema.
 store_exchange__decode <- function(columns, template) {
-    if (!identical(names(columns), names(template))) {
+    col_names <- names(columns)
+    tpl_names <- names(template)
+    if (
+        is.null(col_names) ||
+            anyDuplicated(col_names) ||
+            !setequal(col_names, tpl_names)
+    ) {
         cli::cli_abort(
             "Extraction receipt columns do not match the local schema."
         )
     }
+    columns <- columns[tpl_names]
     lengths <- lengths(columns)
     if (length(unique(lengths)) > 1L) {
         cli::cli_abort("Extraction receipt columns have unequal lengths.")

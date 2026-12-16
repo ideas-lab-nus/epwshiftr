@@ -833,6 +833,31 @@ test_that("store_exchange imports and re-verifies multi-year consolidated extrac
     # Re-importing the same completed multi-year receipt succeeds via reused check.
     reimported <- ex__ext(f$owner, receipt)
     expect_true(all(reimported$reused))
+
+    # Schema-repaired store whose pruned_at column was appended at the end
+    # still decodes extraction receipts from a freshly initialized store.
+    ddb_exec(
+        priv(f$owner)$conn,
+        sprintf("DELETE FROM extraction_result WHERE plan_id = '%s'", pid)
+    )
+    ddb_exec(
+        priv(f$owner)$conn,
+        sprintf(
+            "UPDATE extraction_plan SET status = 'pending' WHERE plan_id = '%s'",
+            pid
+        )
+    )
+    ddb_exec(
+        priv(f$owner)$conn,
+        "ALTER TABLE extraction_result DROP COLUMN pruned_at"
+    )
+    owner_path <- f$owner$path
+    f$owner$close()
+    s_rep <- EsgStore$new(owner_path)
+    on.exit(try(s_rep$close(), silent = TRUE), add = TRUE)
+    imp_rep <- ex__ext(s_rep, receipt)
+    expect_identical(imp_rep$plan_id, pid)
+    expect_identical(imp_rep$status, "done")
 })
 # }}}
 

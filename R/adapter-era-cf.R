@@ -1217,6 +1217,74 @@ reanalysis__identities <- function(
 }
 # }}}
 
+# Verify that every requested extraction plan has un-pruned extraction_result
+# rows and intact extract artifacts on disk matching catalog sizes/checksums.
+# reanalysis__plans_artifacts_valid {{{
+reanalysis__plans_artifacts_valid <- function(store, plan_ids) {
+    plan_ids <- collapse::funique(state__chr_nonempty(plan_ids), sort = FALSE)
+    if (!length(plan_ids)) {
+        return(list(ok = FALSE, results = NULL))
+    }
+    conn <- store__conn(store)
+    existing_res <- store_catalog__read_in(
+        conn,
+        "extraction_result",
+        "plan_id",
+        plan_ids
+    )
+    existing_res <- store_catalog__normalize_storage_state(
+        existing_res,
+        default_state = "internal",
+        include_export = FALSE
+    )
+    if (
+        !nrow(existing_res) ||
+            !all(plan_ids %in% existing_res[["plan_id"]]) ||
+            any(existing_res[["storage_state"]] == "pruned")
+    ) {
+        return(list(ok = FALSE, results = NULL))
+    }
+    art_ids <- state__chr_nonempty(existing_res[["artifact_id"]])
+    if (length(art_ids) != nrow(existing_res)) {
+        return(list(ok = FALSE, results = NULL))
+    }
+    uniq_aids <- collapse::funique(art_ids, sort = FALSE)
+    val <- tryCatch(
+        store$validate(artifact_id = uniq_aids),
+        error = function(error) NULL
+    )
+    if (
+        is.null(val) ||
+            !nrow(val) ||
+            !all(uniq_aids %in% val[["artifact_id"]]) ||
+            any(val[["status"]] == "pruned") ||
+            !all(val[["exists"]] %in% TRUE) ||
+            !all(val[["size_ok"]] %in% TRUE) ||
+            !all(val[["checksum_ok"]] %in% TRUE)
+    ) {
+        return(list(ok = FALSE, results = NULL))
+    }
+    rel_paths <- state__chr_nonempty(existing_res[["output_path"]])
+    if (length(rel_paths) != nrow(existing_res)) {
+        return(list(ok = FALSE, results = NULL))
+    }
+    abs_paths <- vapply(
+        collapse::funique(rel_paths, sort = FALSE),
+        store_abs_path,
+        character(1L),
+        root = store$path,
+        USE.NAMES = FALSE
+    )
+    if (
+        !length(abs_paths) ||
+            !all(file.exists(abs_paths) & !dir.exists(abs_paths))
+    ) {
+        return(list(ok = FALSE, results = NULL))
+    }
+    list(ok = TRUE, results = existing_res, abs_paths = abs_paths)
+}
+# }}}
+
 # Restore a complete provider-normalized reference without reading or
 # downloading its raw ERA files again.
 # reanalysis__existing_climate {{{
@@ -1238,6 +1306,13 @@ reanalysis__existing_climate <- function(
         nrow(coverage) != length(identities$plan_ids) ||
             !all(coverage$complete %in% TRUE)
     ) {
+        return(NULL)
+    }
+    art_check <- reanalysis__plans_artifacts_valid(
+        store,
+        unname(identities$plan_ids)
+    )
+    if (!isTRUE(art_check$ok)) {
         return(NULL)
     }
     shift_stage__new(
@@ -1516,61 +1591,12 @@ reanalysis__extract_reusable <- function(
     if (nrow(existing_cov) != 1L || !isTRUE(existing_cov$complete[[1L]])) {
         return(FALSE)
     }
+    art_check <- reanalysis__plans_artifacts_valid(store, plan_id)
+    if (!isTRUE(art_check$ok)) {
+        return(FALSE)
+    }
     conn <- store__conn(store)
-    existing_res <- store_catalog__read_in(
-        conn,
-        "extraction_result",
-        "plan_id",
-        plan_id
-    )
-    existing_res <- store_catalog__normalize_storage_state(
-        existing_res,
-        default_state = "internal",
-        include_export = FALSE
-    )
-    if (
-        !nrow(existing_res) ||
-            any(existing_res[["storage_state"]] == "pruned")
-    ) {
-        return(FALSE)
-    }
-    art_ids <- state__chr_nonempty(existing_res[["artifact_id"]])
-    if (length(art_ids) != nrow(existing_res)) {
-        return(FALSE)
-    }
-    uniq_aids <- collapse::funique(art_ids, sort = FALSE)
-    val <- tryCatch(
-        store$validate(artifact_id = uniq_aids),
-        error = function(error) NULL
-    )
-    if (
-        is.null(val) ||
-            !nrow(val) ||
-            !all(uniq_aids %in% val[["artifact_id"]]) ||
-            any(val[["status"]] == "pruned") ||
-            !all(val[["exists"]] %in% TRUE) ||
-            !all(val[["size_ok"]] %in% TRUE) ||
-            !all(val[["checksum_ok"]] %in% TRUE)
-    ) {
-        return(FALSE)
-    }
-    rel_paths <- state__chr_nonempty(existing_res[["output_path"]])
-    if (length(rel_paths) != nrow(existing_res)) {
-        return(FALSE)
-    }
-    abs_paths <- vapply(
-        collapse::funique(rel_paths, sort = FALSE),
-        store_abs_path,
-        character(1L),
-        root = store$path,
-        USE.NAMES = FALSE
-    )
-    if (
-        !length(abs_paths) ||
-            !all(file.exists(abs_paths) & !dir.exists(abs_paths))
-    ) {
-        return(FALSE)
-    }
+    abs_paths <- art_check$abs_paths
     sql_paths <- paste(ddb_literal(conn, abs_paths), collapse = ", ")
     existing_dt <- tryCatch(
         ddb_query(

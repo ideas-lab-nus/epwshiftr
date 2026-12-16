@@ -1154,6 +1154,53 @@ shift_batch_window__reclaim_completed <- function(batch, statuses = NULL) {
     if (!dir.exists(shared_dir)) {
         return(invisible(character(0)))
     }
+    rl_root <- Sys.readlink(shared_dir)
+    if (!is.na(rl_root) && nzchar(rl_root)) {
+        return(invisible(character(0)))
+    }
+    store_root <- shift_batch__root_from_batch_dir(
+        batch@store_path,
+        fallback = NULL
+    )
+    bid <- state__chr1(batch@ids$batch_id)
+    if (!is.null(store_root) && !is.na(bid) && nzchar(bid)) {
+        sh_rel <- paste0("batches/", bid, "/shared-acquisitions")
+        if (
+            !isTRUE(shift_prune__managed_root_ok(
+                shared_dir,
+                store_root,
+                sh_rel
+            ))
+        ) {
+            return(invisible(character(0)))
+        }
+        store_anchor <- store_root
+        rel_anchor <- sh_rel
+    } else {
+        if (
+            !isTRUE(shift_prune__managed_root_ok(
+                shared_dir,
+                batch@store_path,
+                "shared-acquisitions"
+            ))
+        ) {
+            return(invisible(character(0)))
+        }
+        store_anchor <- batch@store_path
+        rel_anchor <- "shared-acquisitions"
+    }
+    safe_entry <- function(p) {
+        rl <- Sys.readlink(p)
+        if (!is.na(rl) && nzchar(rl)) {
+            return(FALSE)
+        }
+        isTRUE(shift_prune__path_in_subtree(
+            p,
+            shared_dir,
+            store_path = store_anchor,
+            expected_rel = rel_anchor
+        ))
+    }
     children <- batch@meta$children %||% list()
     child_names <- names(children)
     if (is.null(statuses)) {
@@ -1184,10 +1231,12 @@ shift_batch_window__reclaim_completed <- function(batch, statuses = NULL) {
         }
         if (ready) {
             target <- file.path(shared_dir, acq_id)
-            unlink(target, recursive = TRUE, force = TRUE)
-            if (!dir.exists(target)) {
-                n_removed <- n_removed + 1L
-                removed[[n_removed]] <- target
+            if (safe_entry(target)) {
+                unlink(target, recursive = TRUE, force = TRUE, expand = FALSE)
+                if (!dir.exists(target)) {
+                    n_removed <- n_removed + 1L
+                    removed[[n_removed]] <- target
+                }
             }
         }
     }
@@ -1198,15 +1247,21 @@ shift_batch_window__reclaim_completed <- function(batch, statuses = NULL) {
             no.. = TRUE,
             full.names = TRUE
         )
+        rem <- rem[vapply(rem, safe_entry, logical(1L), USE.NAMES = FALSE)]
         if (length(rem)) {
-            unlink(rem, recursive = TRUE, force = TRUE)
+            unlink(rem, recursive = TRUE, force = TRUE, expand = FALSE)
         }
     }
     if (
         dir.exists(shared_dir) &&
+            isTRUE(shift_prune__managed_root_ok(
+                shared_dir,
+                store_anchor,
+                rel_anchor
+            )) &&
             !length(list.files(shared_dir, all.files = TRUE, no.. = TRUE))
     ) {
-        unlink(shared_dir, recursive = TRUE, force = TRUE)
+        unlink(shared_dir, recursive = TRUE, force = TRUE, expand = FALSE)
     }
     invisible(removed[seq_len(n_removed)])
 }

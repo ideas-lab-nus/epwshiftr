@@ -670,15 +670,24 @@ shift_prune__batch_receipt_info <- function(batch_dir, batch_id) {
         error = identity
     )
     if (inherits(receipt, "error") || !is.list(receipt)) {
-        receipt <- snap$data
+        return(list(
+            receipt = NULL,
+            active = TRUE,
+            run_ids = character(),
+            unreadable = TRUE
+        ))
     }
+    rcpt_ver <- suppressWarnings(as.integer(receipt$version))
+    rcpt_bid <- state__chr1(receipt$batch_id)
     top_status <- tryCatch(
         state__chr1(receipt$status),
         error = function(e) NA_character_
     )
     if (
-        (is.na(top_status) || !nzchar(top_status)) &&
-            !"children" %in% names(receipt)
+        !identical(rcpt_ver, STATE_BATCH_RECEIPT_VERSION) ||
+            !identical(rcpt_bid, state__chr1(batch_id)) ||
+            ((is.na(top_status) || !nzchar(top_status)) &&
+                !"children" %in% names(receipt))
     ) {
         return(list(
             receipt = NULL,
@@ -5033,33 +5042,10 @@ shift_prune__scope_extracts <- function(
                 "artifact_id",
                 ext_aids
             )
-            if (nrow(ext_arts) && "metadata_json" %in% names(ext_arts)) {
-                imported_flag <- vapply(
-                    ext_arts[["metadata_json"]],
-                    function(raw) {
-                        meta <- shift_run_store__decode_json(
-                            state__chr1(raw),
-                            default = NULL,
-                            strict = FALSE
-                        )
-                        if (!is.list(meta)) {
-                            return(FALSE)
-                        }
-                        rcpt <- state__chr1(meta$extraction_receipt_sha256)
-                        orig <- state__chr1(meta$original_artifact_id)
-                        (!is.na(rcpt) && nzchar(rcpt)) ||
-                            (!is.na(orig) && nzchar(orig))
-                    },
-                    logical(1L),
-                    USE.NAMES = FALSE
-                )
-                imported_art_ids <- state__chr_nonempty(ext_arts[[
-                    "artifact_id"
-                ]][imported_flag])
-                if (length(imported_art_ids)) {
-                    is_imported_all <- all_ext_rows[["artifact_id"]] %in%
-                        imported_art_ids
-                }
+            imported_art_ids <- store_exchange__imported_artifact_ids(ext_arts)
+            if (length(imported_art_ids)) {
+                is_imported_all <- all_ext_rows[["artifact_id"]] %in%
+                    imported_art_ids
             }
         }
     }

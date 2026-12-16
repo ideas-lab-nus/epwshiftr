@@ -955,13 +955,10 @@ shift_run__reset_invalid_extract_plans <- function(store, run_ids) {
             data.table::data.table()
         }
         val <- if (nrow(existing_arts)) {
-            tryCatch(
-                store$validate(
-                    artifact_id = state__chr_nonempty(
-                        existing_arts[["artifact_id"]]
-                    )
-                ),
-                error = function(e) NULL
+            store$validate(
+                artifact_id = state__chr_nonempty(
+                    existing_arts[["artifact_id"]]
+                )
             )
         } else {
             NULL
@@ -992,12 +989,66 @@ shift_run__reset_invalid_extract_plans <- function(store, run_ids) {
         return(invisible(character()))
     }
     if (nrow(res)) {
-        bad_paths <- state__chr_nonempty(
-            abs_p[res[["plan_id"]] %in% bad_plan_ids]
+        imported_art_ids <- store_exchange__imported_artifact_ids(
+            existing_arts
         )
-        for (bp in collapse::funique(bad_paths, sort = FALSE)) {
-            if (file.exists(bp) && !dir.exists(bp)) {
-                unlink(bp, force = TRUE)
+        bad_mask <- res[["plan_id"]] %in% bad_plan_ids
+        own_bad <- bad_mask &
+            !(as.character(res[["artifact_id"]]) %in% imported_art_ids)
+        bad_paths <- state__chr_nonempty(abs_p[own_bad])
+        if (length(bad_paths)) {
+            bad_paths <- collapse::funique(bad_paths, sort = FALSE)
+            extracts_root <- file.path(store$path, "extracts")
+            owned_in_store <- shift_prune__path_in_subtree(
+                bad_paths,
+                extracts_root,
+                store_path = store$path,
+                expected_rel = "extracts"
+            )
+            bad_paths <- bad_paths[owned_in_store]
+            if (length(bad_paths)) {
+                all_ext <- data.table::as.data.table(ddb_read_table(
+                    conn,
+                    "extraction_result"
+                ))
+                all_ext <- store_catalog__normalize_storage_state(
+                    all_ext,
+                    default_state = "internal",
+                    include_export = FALSE
+                )
+                other_ext <- all_ext[
+                    all_ext[["storage_state"]] != "pruned" &
+                        !(all_ext[["plan_id"]] %in% bad_plan_ids)
+                ]
+                other_norm <- character()
+                if (nrow(other_ext)) {
+                    other_rel <- state__chr_nonempty(other_ext[["output_path"]])
+                    if (length(other_rel)) {
+                        other_abs <- vapply(
+                            collapse::funique(other_rel, sort = FALSE),
+                            store_abs_path,
+                            character(1L),
+                            root = store$path,
+                            USE.NAMES = FALSE
+                        )
+                        other_norm <- normalizePath(
+                            other_abs,
+                            winslash = "/",
+                            mustWork = FALSE
+                        )
+                    }
+                }
+                bad_norm <- normalizePath(
+                    bad_paths,
+                    winslash = "/",
+                    mustWork = FALSE
+                )
+                bad_paths <- bad_paths[!(bad_norm %in% other_norm)]
+            }
+            for (bp in bad_paths) {
+                if (file.exists(bp) && !dir.exists(bp)) {
+                    unlink(bp, force = TRUE, expand = FALSE)
+                }
             }
         }
     }

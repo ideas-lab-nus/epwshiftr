@@ -706,27 +706,59 @@ state__float_vec_to_json <- function(x) {
 # Restore a numeric vector from JSON tokens emitted by state__float_vec_to_json().
 # state__float_vec_from_json {{{
 state__float_vec_from_json <- function(values) {
-    vapply(
-        values,
-        function(el) {
-            if (is.null(el)) {
-                NA_real_
-            } else if (is.character(el)) {
-                if (identical(el, "NaN")) {
-                    NaN
-                } else if (identical(el, "Inf")) {
-                    Inf
-                } else if (identical(el, "-Inf")) {
-                    -Inf
-                } else {
-                    as.double(el)
-                }
+    n <- length(values)
+    if (!n) {
+        return(double())
+    }
+    out <- rep.int(NA_real_, n)
+    lit <- character(n)
+    is_fin <- rep.int(FALSE, n)
+    for (i in seq_len(n)) {
+        el <- values[[i]]
+        if (is.null(el)) {
+            next
+        }
+        if (is.character(el)) {
+            if (is.na(el) || identical(el, "NA")) {
+                next
+            } else if (identical(el, "NaN")) {
+                out[[i]] <- NaN
+            } else if (identical(el, "Inf")) {
+                out[[i]] <- Inf
+            } else if (identical(el, "-Inf")) {
+                out[[i]] <- -Inf
             } else {
-                as.double(el)
+                s <- trimws(el)
+                if (!nzchar(s)) {
+                    next
+                }
+                lit[[i]] <- if (identical(s, "-0")) "-0.0" else s
+                is_fin[[i]] <- TRUE
             }
-        },
-        double(1L)
-    )
+        } else if (is.numeric(el) && length(el) == 1L) {
+            if (is.nan(el)) {
+                out[[i]] <- NaN
+            } else if (is.na(el)) {
+                next
+            } else if (!is.finite(el)) {
+                out[[i]] <- as.double(el)
+            } else {
+                s <- sprintf("%.17g", as.double(el))
+                lit[[i]] <- if (identical(s, "-0")) "-0.0" else s
+                is_fin[[i]] <- TRUE
+            }
+        } else {
+            out[[i]] <- as.double(el)
+        }
+    }
+    if (any(is_fin)) {
+        out[is_fin] <- as.double(jsonlite::fromJSON(paste0(
+            "[",
+            paste(lit[is_fin], collapse = ","),
+            "]"
+        )))
+    }
+    out
 }
 # }}}
 
