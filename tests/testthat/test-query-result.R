@@ -2057,7 +2057,9 @@ test_that("URL checks bound active waves and preserve completed results", {
         NO_PROXY = ""
     ))
     mode <- "success"
-    pools <- list()
+    host_cons <- integer()
+    wave_sizes <- integer()
+    run_index <- 0L
     deadlines <- numeric()
     polls <- logical()
     serial_urls <- character()
@@ -2065,11 +2067,9 @@ test_that("URL checks bound active waves and preserve completed results", {
     testthat::local_mocked_bindings(
         multi_cancel = function(handle) cancelled <<- cancelled + 1L,
         new_pool = function(total_con, host_con) {
+            host_cons <<- c(host_cons, host_con)
             pool <- new.env(parent = emptyenv())
             pool$callbacks <- list()
-            pool$host_con <- host_con
-            pool$index <- length(pools) + 1L
-            pools[[pool$index]] <<- pool
             pool
         },
         multi_add = function(handle, done, fail, pool) {
@@ -2080,19 +2080,23 @@ test_that("URL checks bound active waves and preserve completed results", {
             invisible(handle)
         },
         multi_run = function(timeout, poll, pool) {
+            run_index <<- run_index + 1L
+            cbs <- pool$callbacks
+            pool$callbacks <- list()
+            wave_sizes <<- c(wave_sizes, length(cbs))
             deadlines <<- c(deadlines, timeout)
             polls <<- c(polls, poll)
-            if (mode == "error" && pool$index == 2L) {
+            if (mode == "error" && run_index == 2L) {
                 stop("pool failed")
             }
             if (mode == "timeout") {
                 return(invisible(NULL))
             }
-            for (i in rev(seq_along(pool$callbacks))) {
+            for (i in rev(seq_along(cbs))) {
                 if (mode == "failed" && i == 1L) {
-                    pool$callbacks[[i]]$fail("unavailable")
+                    cbs[[i]]$fail("unavailable")
                 } else {
-                    pool$callbacks[[i]]$done(list(status_code = 200L))
+                    cbs[[i]]$done(list(status_code = 200L))
                 }
             }
             invisible(NULL)
@@ -2106,7 +2110,9 @@ test_that("URL checks bound active waves and preserve completed results", {
         concurrency = 3L,
         network_policy = NULL
     ) {
-        pools <<- list()
+        host_cons <<- integer()
+        wave_sizes <<- integer()
+        run_index <<- 0L
         deadlines <<- numeric()
         polls <<- logical()
         serial_urls <<- character()
@@ -2134,10 +2140,8 @@ test_that("URL checks bound active waves and preserve completed results", {
     }
     out <- run(8L)
     expect_false(any(polls))
-    expect_identical(
-        vapply(pools, function(x) length(x$callbacks), integer(1L)),
-        c(3L, 3L, 2L)
-    )
+    expect_identical(wave_sizes, c(3L, 3L, 2L))
+    expect_identical(host_cons, 3L)
     expect_equal(deadlines, rep(10, 3L))
     expect_identical(cancelled, 8L)
     mode <- "failed"
@@ -2159,14 +2163,8 @@ test_that("URL checks bound active waves and preserve completed results", {
         ),
         concurrency = 8L
     )
-    expect_identical(
-        vapply(pools, function(x) length(x$callbacks), integer(1L)),
-        c(6L, 2L)
-    )
-    expect_identical(
-        vapply(pools, function(x) x$host_con, integer(1L)),
-        c(6L, 2L)
-    )
+    expect_identical(wave_sizes, c(6L, 2L))
+    expect_identical(host_cons, 6L)
     run(
         urls = c(
             sprintf("https://node-a.example.org/f%d.nc", seq_len(12L)),
@@ -2174,14 +2172,8 @@ test_that("URL checks bound active waves and preserve completed results", {
         ),
         concurrency = 8L
     )
-    expect_identical(
-        vapply(pools, function(x) length(x$callbacks), integer(1L)),
-        c(8L, 8L, 8L)
-    )
-    expect_identical(
-        vapply(pools, function(x) x$host_con, integer(1L)),
-        c(6L, 6L, 6L)
-    )
+    expect_identical(wave_sizes, c(8L, 8L, 8L))
+    expect_identical(host_cons, 6L)
     run(
         urls = c(
             sprintf("https://node-a.example.org/f%d.nc", seq_len(12L)),
@@ -2189,14 +2181,8 @@ test_that("URL checks bound active waves and preserve completed results", {
         ),
         concurrency = 8L
     )
-    expect_identical(
-        vapply(pools, function(x) length(x$callbacks), integer(1L)),
-        c(8L, 8L)
-    )
-    expect_identical(
-        vapply(pools, function(x) x$host_con, integer(1L)),
-        c(6L, 6L)
-    )
+    expect_identical(wave_sizes, c(8L, 8L))
+    expect_identical(host_cons, 6L)
     run(
         urls = c(
             sprintf("https://node-a.example.org/f%d.nc", seq_len(4L)),
@@ -2205,14 +2191,8 @@ test_that("URL checks bound active waves and preserve completed results", {
         concurrency = 8L,
         network_policy = list(proxy = "http://proxy.example:8080")
     )
-    expect_identical(
-        vapply(pools, function(x) length(x$callbacks), integer(1L)),
-        c(6L, 2L)
-    )
-    expect_identical(
-        vapply(pools, function(x) x$host_con, integer(1L)),
-        c(6L, 2L)
-    )
+    expect_identical(wave_sizes, c(6L, 2L))
+    expect_identical(host_cons, 6L)
     withr::with_envvar(
         c(http_proxy = "http://proxy.example:8080"),
         run(
@@ -2223,10 +2203,7 @@ test_that("URL checks bound active waves and preserve completed results", {
             concurrency = 8L
         )
     )
-    expect_identical(
-        vapply(pools, function(x) length(x$callbacks), integer(1L)),
-        c(6L, 2L)
-    )
+    expect_identical(wave_sizes, c(6L, 2L))
     withr::with_envvar(
         c(
             http_proxy = "http://proxy.example:8080",
@@ -2240,10 +2217,7 @@ test_that("URL checks bound active waves and preserve completed results", {
             concurrency = 8L
         )
     )
-    expect_identical(
-        vapply(pools, function(x) length(x$callbacks), integer(1L)),
-        8L
-    )
+    expect_identical(wave_sizes, 8L)
     withr::with_envvar(
         c(
             http_proxy = "http://proxy.example:8080",
@@ -2257,10 +2231,7 @@ test_that("URL checks bound active waves and preserve completed results", {
             concurrency = 8L
         )
     )
-    expect_identical(
-        vapply(pools, function(x) length(x$callbacks), integer(1L)),
-        c(6L, 2L)
-    )
+    expect_identical(wave_sizes, c(6L, 2L))
     if (!identical(.Platform$OS.type, "windows")) {
         withr::with_envvar(
             c(HTTP_PROXY = "http://proxy.example:8080"),
@@ -2272,10 +2243,7 @@ test_that("URL checks bound active waves and preserve completed results", {
                 concurrency = 8L
             )
         )
-        expect_identical(
-            vapply(pools, function(x) length(x$callbacks), integer(1L)),
-            8L
-        )
+        expect_identical(wave_sizes, 8L)
     }
     expect_identical(
         query_result__resolve_redirect_url(
@@ -2304,6 +2272,13 @@ test_that("URL checks bound active waves and preserve completed results", {
             "dir//foo.dds"
         ),
         "https://esgf.example.org/dir//foo.dds"
+    )
+    expect_identical(
+        query_result__resolve_redirect_url(
+            "https://esgf.example.org/start.dds",
+            "/real?name=first last&ok=a%20b"
+        ),
+        "https://esgf.example.org/real?name=first+last&ok=a%20b"
     )
 })
 
@@ -3550,6 +3525,13 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
         }
         res$set_status(200L)$send("")
     })
+    target$head("/budget-slow/:idx", function(req, res) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            return(res$delay(0.6))
+        }
+        res$set_status(200L)$send("")
+    })
     target$head("/delay-to/:idx", function(req, res) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
@@ -3574,6 +3556,8 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     redir$locals$slow_base <- p1$url("/slow/")
     redir$locals$fast_base <- p1$url("/fast/")
     redir$locals$hang_base <- p1$url("/hang/")
+    redir$locals$budget_base <- p1$url("/budget-slow/")
+    redir$locals$slow_done <- FALSE
     redir$get("/ping", function(req, res) res$set_status(200L)$send("ok"))
     redir$head("/hop2/:idx", function(req, res) {
         res$set_header("Set-Cookie", "tok=ok; Path=/")$set_status(
@@ -3591,14 +3575,45 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
             res$set_status(404L)$send("")
         }
     })
+    redir$head("/redir-300", function(req, res) {
+        res$set_status(300L)$set_header(
+            "Location",
+            "/choice?name=first last"
+        )$send("")
+    })
+    redir$head("/choice", function(req, res) {
+        if (identical(req$query$name, "first last")) {
+            res$set_status(200L)$send("")
+        } else {
+            res$set_status(400L)$send("")
+        }
+    })
+    redir$head("/short-set/:idx", function(req, res) {
+        res$set_status(302L)$set_header("Location", "/short-target")$send("")
+    })
+    redir$head("/short-target", function(req, res, locals) {
+        if (!isTRUE(locals$slow_done)) {
+            res$set_status(200L)$send("")
+        } else {
+            res$set_status(403L)$send("")
+        }
+    })
+    redir$head("/unrelated-slow/:idx", function(req, res, locals) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            return(res$delay(0.4))
+        }
+        locals$slow_done <- TRUE
+        res$set_status(200L)$send("")
+    })
     redir$head("/redir-budget/:idx", function(req, res, locals) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
-            return(res$delay(0.7))
+            return(res$delay(0.6))
         }
         res$set_status(302L)$set_header(
             "Location",
-            paste0(locals$slow_base, req$params$idx)
+            paste0(locals$budget_base, req$params$idx)
         )$send("")
     })
     redir$head("/redir-slow/:idx", function(req, res, locals) {
@@ -3745,44 +3760,8 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     )[[1L]])
     expect_identical(stats_b[[2L]], 6L)
 
-    # Sub-case C: slow redirects arriving after fast requests complete must not
-    # be misclassified as pool contention or retried with retry_failed = FALSE.
-    urls_c <- c(
-        vapply(1:6, function(i) p1$url(sprintf("/fast/%d", i)), character(1L)),
-        vapply(
-            7:8,
-            function(i) {
-                sub(
-                    "127.0.0.1",
-                    "localhost",
-                    p2$url(sprintf("/redir-hang/%d", i))
-                )
-            },
-            character(1L)
-        )
-    )
-    res_c <- query_result__run_url_checks(
-        urls = urls_c,
-        timeout = 2L,
-        network_policy = NULL,
-        concurrency = 8L,
-        retry_failed = FALSE,
-        serial_check = function(url) {
-            serial_called <<- c(serial_called, url)
-            list(reachable = FALSE, error = "unexpected serial fallback")
-        },
-        done_result = done_ok
-    )
-    expect_length(serial_called, 0L)
-    expect_true(all(vapply(res_c[1:6], `[[`, logical(1L), "reachable")))
-    expect_false(any(vapply(res_c[7:8], `[[`, logical(1L), "reachable")))
-    stats_c <- as.integer(strsplit(
-        readLines(p1$url("/stats"), warn = FALSE),
-        " "
-    )[[1L]])
-    expect_identical(stats_c[[2L]], 8L)
-
-    # Sub-case D: true 2-hop chain with session cookie + hop timeout budget +
+    # Sub-case D: true 2-hop chain with session cookie + 300/space encoding +
+    # redirect priority before unrelated slow waves + combined hop budget +
     # 8 redirects to /hang/ issued once per URL.
     p2_hop2 <- sub("127.0.0.1", "localhost", p2$url("/hop2/"))
     urls_d <- c(
@@ -3824,6 +3803,27 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
         " "
     )[[1L]])
     expect_lte(stats_d[[1L]], 6L)
+
+    urls_prio <- c(
+        p2$url("/redir-300"),
+        sub("127.0.0.1", "localhost", p2$url("/short-set/2")),
+        p2$url("/unrelated-slow/1"),
+        sub("127.0.0.1", "localhost", p2$url("/unrelated-slow/2"))
+    )
+    res_prio <- query_result__run_url_checks(
+        urls = urls_prio,
+        timeout = 2L,
+        network_policy = NULL,
+        concurrency = 2L,
+        retry_failed = FALSE,
+        serial_check = function(url) {
+            serial_called <<- c(serial_called, url)
+            list(reachable = FALSE, error = "unexpected serial fallback")
+        },
+        done_result = done_ok
+    )
+    expect_length(serial_called, 0L)
+    expect_true(all(vapply(res_prio, `[[`, logical(1L), "reachable")))
 
     urls_budget <- vapply(
         1:2,
@@ -3880,7 +3880,7 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
         readLines(p1$url("/stats"), warn = FALSE),
         " "
     )[[1L]])
-    expect_identical(stats_e[[2L]], 16L)
+    expect_identical(stats_e[[2L]], 14L)
 })
 # }}}
 

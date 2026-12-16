@@ -506,6 +506,77 @@ query_result__wave_indices <- function(
 }
 # }}}
 
+# Encode unsafe bytes in resolved redirect path or query segments consistently
+# with libcurl without double-encoding existing percent escapes.
+# query_result__encode_redirect_part {{{
+query_result__encode_redirect_part <- function(text, space_as_plus = FALSE) {
+    if (is.null(text) || !nzchar(text)) {
+        return(text)
+    }
+    if (
+        !grepl(
+            "[^A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%%-]",
+            text,
+            perl = TRUE
+        )
+    ) {
+        return(text)
+    }
+    raw_bytes <- charToRaw(enc2utf8(text))
+    safe_raw <- charToRaw(paste0(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+        "-._~:/?#[]@!$&'()*+,;=%"
+    ))
+    out <- character(length(raw_bytes))
+    for (i in seq_along(raw_bytes)) {
+        b <- raw_bytes[[i]]
+        if (b %in% safe_raw) {
+            out[[i]] <- rawToChar(b)
+        } else if (identical(b, as.raw(0x20L))) {
+            out[[i]] <- if (isTRUE(space_as_plus)) "+" else "%20"
+        } else {
+            out[[i]] <- sprintf("%%%02X", as.integer(b))
+        }
+    }
+    paste0(out, collapse = "")
+}
+# }}}
+
+# query_result__encode_redirect_url {{{
+query_result__encode_redirect_url <- function(url) {
+    if (is.null(url) || !query_result__url_http(url)) {
+        return(url)
+    }
+    origin <- sub(
+        "^([A-Za-z][A-Za-z0-9+.-]*://[^/?#]*).*$",
+        "\\1",
+        url
+    )
+    rest <- substring(url, nchar(origin) + 1L)
+    if (!nzchar(rest)) {
+        return(url)
+    }
+    if (grepl("\\?", rest, fixed = FALSE)) {
+        path_part <- sub("\\?.*$", "", rest)
+        query_part <- sub("^[^?]*\\?", "", rest)
+        paste0(
+            origin,
+            query_result__encode_redirect_part(
+                path_part,
+                space_as_plus = FALSE
+            ),
+            "?",
+            query_result__encode_redirect_part(query_part, space_as_plus = TRUE)
+        )
+    } else {
+        paste0(
+            origin,
+            query_result__encode_redirect_part(rest, space_as_plus = FALSE)
+        )
+    }
+}
+# }}}
+
 # Resolve HTTP redirect Location targets against the current request URL.
 # query_result__resolve_redirect_url {{{
 query_result__resolve_redirect_url <- function(base_url, location) {
@@ -515,14 +586,14 @@ query_result__resolve_redirect_url <- function(base_url, location) {
     }
     loc <- sub("#.*$", "", loc)
     if (!nzchar(loc)) {
-        return(sub("#.*$", "", base_url))
+        return(query_result__encode_redirect_url(sub("#.*$", "", base_url)))
     }
     if (grepl("^[A-Za-z][A-Za-z0-9+.-]*:", loc)) {
-        return(loc)
+        return(query_result__encode_redirect_url(loc))
     }
     scheme <- sub("^([A-Za-z][A-Za-z0-9+.-]*):.*$", "\\1", base_url)
     if (startsWith(loc, "//")) {
-        return(paste0(scheme, ":", loc))
+        return(query_result__encode_redirect_url(paste0(scheme, ":", loc)))
     }
     origin <- sub(
         "^([A-Za-z][A-Za-z0-9+.-]*://[^/?#]+).*$",
@@ -530,12 +601,12 @@ query_result__resolve_redirect_url <- function(base_url, location) {
         base_url
     )
     if (startsWith(loc, "/")) {
-        return(paste0(origin, loc))
+        return(query_result__encode_redirect_url(paste0(origin, loc)))
     }
     base_no_frag <- sub("#.*$", "", base_url)
     base_no_query <- sub("\\?.*$", "", base_no_frag)
     if (startsWith(loc, "?")) {
-        return(paste0(base_no_query, loc))
+        return(query_result__encode_redirect_url(paste0(base_no_query, loc)))
     }
     rel_path <- sub("\\?.*$", "", loc)
     rel_query <- if (grepl("\\?", loc, fixed = FALSE)) {
@@ -578,7 +649,7 @@ query_result__resolve_redirect_url <- function(base_url, location) {
         }
     }
     norm_path <- paste0("/", paste(stack, collapse = "/"))
-    paste0(origin, norm_path, rel_query)
+    query_result__encode_redirect_url(paste0(origin, norm_path, rel_query))
 }
 # }}}
 
@@ -650,9 +721,17 @@ query_result__run_url_checks <- function(
     failed <- rep(FALSE, length(urls))
     failure_messages <- rep(NA_character_, length(urls))
 
-    # Each wave runs followlocation = FALSE so redirect hops re-enter wave
-    # admission under the next host's cap, while reusing per-URL handles to
-    # preserve session cookies and subtracting active hop durations from budget.
+    make_pool <- function() {
+        curl::new_pool(
+            total_con = concurrency,
+            host_con = min(concurrency, host_limit)
+        )
+    }
+    pool <- make_pool()
+
+    # Each wave runs followlocation = FALSE against one reused bounded pool so
+    # keep-alive sockets stay capped within host_limit, cookies persist per URL,
+    # and active hop durations subtract from the per-URL timeout budget.
     run_wave <- function(indices) {
         redirected <- integer()
         wave_active <- integer()
@@ -667,10 +746,6 @@ query_result__run_url_checks <- function(
                 }
             },
             add = TRUE
-        )
-        pool <- curl::new_pool(
-            total_con = length(indices),
-            host_con = min(length(indices), host_limit)
         )
         max_rem <- 0
         for (j in indices) {
@@ -746,7 +821,8 @@ query_result__run_url_checks <- function(
                         ))
                         if (
                             isTRUE(
-                                status %in% c(301L, 302L, 303L, 307L, 308L)
+                                status %in%
+                                    c(300L, 301L, 302L, 303L, 307L, 308L)
                             ) &&
                                 length(response$headers) > 0L
                         ) {
@@ -837,27 +913,41 @@ query_result__run_url_checks <- function(
         redirected
     }
 
-    pending <- seq_along(urls)
-    while (length(pending)) {
-        waves <- query_result__wave_indices(
-            active_urls[pending],
-            concurrency = concurrency,
-            host_limit = host_limit,
-            proxy = proxy
-        )
-        next_pending <- integer()
-        for (wave_pos in waves) {
-            indices <- pending[wave_pos]
-            # A failed wave does not classify later, unattempted URLs as failures.
-            redirected <- tryCatch(
-                run_wave(indices),
-                error = function(error) integer()
-            )
-            if (length(redirected)) {
-                next_pending <- c(next_pending, redirected)
-            }
+    initial_waves <- query_result__wave_indices(
+        active_urls,
+        concurrency = concurrency,
+        host_limit = host_limit,
+        proxy = proxy
+    )
+    initial_pos <- 1L
+    redirect_queue <- integer()
+    while (
+        length(redirect_queue) > 0L || initial_pos <= length(initial_waves)
+    ) {
+        if (length(redirect_queue) > 0L) {
+            rw <- query_result__wave_indices(
+                active_urls[redirect_queue],
+                concurrency = concurrency,
+                host_limit = host_limit,
+                proxy = proxy
+            )[[1L]]
+            indices <- redirect_queue[rw]
+            redirect_queue <- redirect_queue[-rw]
+        } else {
+            indices <- initial_waves[[initial_pos]]
+            initial_pos <- initial_pos + 1L
         }
-        pending <- next_pending
+        # A failed wave resets the shared pool and lets unreported URLs recover.
+        redirected <- tryCatch(
+            run_wave(indices),
+            error = function(error) {
+                pool <<- make_pool()
+                integer()
+            }
+        )
+        if (length(redirected)) {
+            redirect_queue <- c(redirect_queue, redirected)
+        }
     }
 
     # Pool errors retain completed callbacks and use the same bounded recovery
