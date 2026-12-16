@@ -371,9 +371,27 @@ query_result__proxy_bypassed <- function(hosts, no_proxy) {
     if (identical(raw, "*")) {
         return(!is.na(hosts) & hosts != "_default")
     }
-    entries <- tolower(trimws(strsplit(raw, ",", fixed = TRUE)[[1L]]))
-    entries <- sub("^\\.", "", entries)
-    entries <- entries[nzchar(entries) & entries != "*"]
+    raw_parts <- strsplit(raw, ",", fixed = TRUE)[[1L]]
+    entries <- character()
+    for (part in raw_parts) {
+        # libcurl trims only horizontal whitespace around comma-separated entries
+        # and stops parsing once embedded whitespace terminates a token.
+        tok <- sub("^[ \t]+", "", sub("[ \t]+$", "", part))
+        if (!nzchar(tok)) {
+            next
+        }
+        has_blank <- grepl("[ \t]", tok)
+        if (has_blank) {
+            tok <- sub("[ \t].*$", "", tok)
+        }
+        tok <- sub("^\\.", "", tolower(tok))
+        if (nzchar(tok) && tok != "*") {
+            entries <- c(entries, tok)
+        }
+        if (has_blank) {
+            break
+        }
+    }
     if (!length(entries)) {
         return(out)
     }
@@ -882,27 +900,20 @@ query_result__run_url_checks <- function(
             return(NULL)
         }
         hdr_bytes <- rawToChar(raw_hdr)
-        if (
-            isTRUE(require_terminator) &&
-                !grepl("(\r?\n){2}$", hdr_bytes, useBytes = TRUE)
-        ) {
+        status_re <- "(^|\r?\n)HTTP/[0-9]+(\\.[0-9]+)?[ \t]+[0-9]{3}"
+        m <- gregexpr(status_re, hdr_bytes, useBytes = TRUE)[[1L]]
+        if (m[[1L]] == -1L) {
             return(NULL)
         }
-        blocks <- strsplit(hdr_bytes, "(\r?\n){2}", useBytes = TRUE)[[1L]]
-        blocks <- blocks[nzchar(blocks)]
-        status_blocks <- blocks[grepl(
-            "^HTTP/[0-9]+(\\.[0-9]+)?[ \t]+[0-9]{3}",
-            blocks,
-            useBytes = TRUE
-        )]
-        if (!length(status_blocks)) {
+        last_pos <- m[[length(m)]]
+        tail_bytes <- rawToChar(raw_hdr[last_pos:length(raw_hdr)])
+        tail_bytes <- sub("^\r?\n", "", tail_bytes, useBytes = TRUE)
+        has_term <- grepl("(\r?\n){2}", tail_bytes, useBytes = TRUE)
+        if (isTRUE(require_terminator) && !has_term) {
             return(NULL)
         }
-        lines <- strsplit(
-            status_blocks[[length(status_blocks)]],
-            "\r?\n",
-            useBytes = TRUE
-        )[[1L]]
+        block <- strsplit(tail_bytes, "(\r?\n){2}", useBytes = TRUE)[[1L]][[1L]]
+        lines <- strsplit(block, "\r?\n", useBytes = TRUE)[[1L]]
         if (length(lines) <= 1L) {
             return(NULL)
         }

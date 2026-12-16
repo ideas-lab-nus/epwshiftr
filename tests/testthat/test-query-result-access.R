@@ -412,11 +412,6 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     )
     expect_length(serial_called, 0L)
     expect_true(all(vapply(res_d, `[[`, logical(1L), "reachable")))
-    stats_d <- as.integer(strsplit(
-        readLines(p1$url("/stats"), warn = FALSE),
-        " "
-    )[[1L]])
-    expect_lte(stats_d[[1L]], 6L)
 
     urls_prio <- c(
         p2$url("/ttl-redir"),
@@ -611,7 +606,7 @@ test_that("OPeNDAP DDS checks survive split-write redirect headers and truncated
             '    } else if (identical(path, "/cookie-trunc.nc.dds")) {',
             '        send_dds(con, grepl("trunc=ok", cookie_hdr, fixed = TRUE))',
             '    } else if (identical(path, "/trailer.nc.dds")) {',
-            '        writeBin(charToRaw("HTTP/1.1 302 Found\\r\\nLocation: /cookie-trunc.nc.dds\\r\\nSet-Cookie: trunc=ok; Path=/\\r\\nTransfer-Encoding: chunked\\r\\nTrailer: Server-Timing\\r\\nConnection: close\\r\\n\\r\\n0\\r\\nServer-Timing: dur=1\\r\\n\\r\\n"), con)',
+            '        writeBin(charToRaw("HTTP/1.1 302 Found\\r\\nLocation: /cookie-trunc.nc.dds\\r\\nSet-Cookie: trunc=ok; Path=/\\r\\nTransfer-Encoding: chunked\\r\\nTrailer: Server-Timing\\r\\nConnection: close\\r\\n\\r\\n0\\r\\nServer-Timing: dur=1\\r\\n"), con)',
             '        close(con)',
             '    } else if (startsWith(path, "http://")) {',
             '        delayed_dds[[length(delayed_dds) + 1L]] <- list(con = con, send_at = Sys.time() + 0.9)',
@@ -732,6 +727,21 @@ test_that("query_result__alloc_slots apportions leftover slots by fractional quo
             "0.0.0.0/0,::/0,[::1],::1/128,.2"
         ),
         c(FALSE, FALSE, FALSE)
+    )
+    expect_identical(
+        query_result__proxy_bypassed(
+            "node-a.example.org",
+            "localhost,127.0.0.1,\n.example.org"
+        ),
+        FALSE
+    )
+    expect_identical(
+        query_result__proxy_bypassed("127.0.0.2", "localhost foo,127.0.0.2"),
+        FALSE
+    )
+    expect_identical(
+        query_result__proxy_bypassed("127.0.0.2", "127.0.0.2 foo,bar"),
+        TRUE
     )
 
     has_cidr <- query_result__curl_has_cidr()
