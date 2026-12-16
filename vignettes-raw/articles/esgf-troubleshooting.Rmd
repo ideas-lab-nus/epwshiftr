@@ -245,9 +245,11 @@ before forcing opt-in scopes:
 
 Default `shift_prune()` scopes keep run provenance, extracted climate Parquet
 caches (`extracts/`), and verified external EPWs intact so `shift_resume()` can
-continue offline without repeating remote reads. If `shared_acquisitions` was
-reclaimed before a partial batch child completed extraction, resuming that
-child rebuilds only the missing neighborhood cache slices. See
+continue offline when complete extracts, retained neighborhood caches, or local
+NetCDF downloads already cover the remaining work. If `shared_acquisitions` was
+reclaimed before a partial batch child completed extraction and no local NetCDF
+downloads cover those missing slices, resuming that child re-acquires the
+missing neighborhood slices online from ESGF. See
 [Manage ESG Stores](esg-store.html#prune-and-compact-a-store) for scope rules.
 
 # Extraction Coverage

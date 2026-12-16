@@ -74,9 +74,9 @@ store_path <- file.path(workflow_root, "store")
 store <- esg_store(store_path)
 
 store$path
-#> [1] "/private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpIICoTI/epwshiftr-esg-store/store"
+#> [1] "/private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpmAtA2D/epwshiftr-esg-store/store"
 store$manifest
-#> [1] "/private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpIICoTI/epwshiftr-esg-store/store/manifest.duckdb"
+#> [1] "/private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpmAtA2D/epwshiftr-esg-store/store/manifest.duckdb"
 list.files(store$path, all.files = TRUE, no.. = TRUE)
 #>  [1] "dicts"               "downloads"           "extracts"
 #>  [4] "logs"                "manifest.duckdb"     "manifest.duckdb.wal"
@@ -282,9 +282,9 @@ store$tag_query(query_id, c("cmip6", "future-weather", "singapore"))
 #> 3: 5d39c15ebf854957e1b4a8e847538e490c19236ba509df5f9b4187b4cab42a91
 #>               tag          created_at
 #>            <char>              <POSc>
-#> 1:          cmip6 2026-12-16 12:00:15
-#> 2: future-weather 2026-12-16 12:00:15
-#> 3:      singapore 2026-12-16 12:00:15
+#> 1:          cmip6 2026-12-16 12:13:02
+#> 2: future-weather 2026-12-16 12:13:02
+#> 3:      singapore 2026-12-16 12:13:02
 select_cols(store$queries(), c(
     "query_id", "label", "index_node", "tracked", "created_at"
 ))
@@ -293,7 +293,7 @@ select_cols(store$queries(), c(
 #> 1: 5d39c15ebf854957e1b4a8e847538e490c19236ba509df5f9b4187b4cab42a91
 #>                    label                index_node tracked          created_at
 #>                   <char>                    <char>  <lgcl>              <POSc>
-#> 1: singapore-ssp585-amon https://esgf-data.dkrz.de    TRUE 2026-12-16 12:00:15
+#> 1: singapore-ssp585-amon https://esgf-data.dkrz.de    TRUE 2026-12-16 12:13:02
 store$query_tags(query_id)
 #>                                                              tag_id
 #>                                                              <char>
@@ -307,9 +307,9 @@ store$query_tags(query_id)
 #> 3: 5d39c15ebf854957e1b4a8e847538e490c19236ba509df5f9b4187b4cab42a91
 #>               tag          created_at
 #>            <char>              <POSc>
-#> 1:          cmip6 2026-12-16 12:00:15
-#> 2: future-weather 2026-12-16 12:00:15
-#> 3:      singapore 2026-12-16 12:00:15
+#> 1:          cmip6 2026-12-16 12:13:02
+#> 2: future-weather 2026-12-16 12:13:02
+#> 3:      singapore 2026-12-16 12:13:02
 ```
 
 The query snapshot is written under `queries/`, while the query identity and
@@ -590,6 +590,27 @@ Checksum validation is useful, but it must read files and can be expensive on a
 large store. Layout validation is cheaper and catches many broken local-path or
 artifact-record problems.
 
+## Recreate an Incompatible Store
+
+Store schemas are not migrated between incompatible development versions. If a
+package update rejects an older manifest, recreate the default store with:
+
+```r
+esg_store_reset()
+```
+
+The previous store is moved to a timestamped sibling, so its queries,
+downloads, extracts, generated EPWs, and run history remain available for
+manual recovery. Permanent removal requires both safeguards explicitly:
+
+```r
+esg_store_reset(backup = FALSE, force = TRUE)
+```
+
+Close open store handles and stop active jobs before resetting. To retain
+the old store in place, pass a new directory through the `store` argument or
+change `epwshiftr.dir.store` instead.
+
 # Prune and Compact a Store
 
 Use `shift_prune()` to reclaim recoverable temporary files, morphed Parquet
@@ -608,7 +629,7 @@ empty store if absent), a store path, an `EsgStore` handle, a `ShiftRun`, or a
 | `shared_acquisitions` | Yes | Transient batch OPeNDAP neighborhood caches (`batches/<batch_id>/shared-acquisitions/`). | Skipped for active batches and single-run targets. |
 | `morph_parquet` | Yes | Intermediate `outputs/epw-morph/*.parquet` files for inactive morphs. | Requires verified `epw_output` deliverables on disk; marks `epw_morph_result` and `artifact` rows `"pruned"`. |
 | `exported_outputs` | Yes | Redundant store-internal EPW copies under `outputs/`. | Reclaims only when every referencing run's external EPW exists on disk and passes byte-size and SHA-256 checks against both the manifest and the internal copy. |
-| `tmp` | Yes | Files in `tmp/` and temporary staging files under `outputs/`. | Preserves `*.rds` process provenance, protected deliverables, and all files if any run/job is active. |
+| `tmp` | Yes | Files in `tmp/` and temporary staging files under `outputs/`. | Store targets only; preserves `*.rds` process provenance, protected deliverables, and all files if any run/job is active. |
 | `orphan_records` | Yes | Store-wide orphan `esg_file` records and unlinked local NetCDFs with no extraction lineage. | Store targets only; skipped while any run, batch, or downloader session is active. |
 | `morph_process` | Opt-in | `process-*.rds` morph provenance sidecars under `outputs/epw-morph/`. | Protects active morph plans and marks affected `artifact` rows `"pruned"`. |
 | `untracked_files` | Opt-in | Unregistered files in `downloads/`. | Store targets only; excludes `downloads/_downloader/`, external symlinks, cataloged files, and EPW outputs. |
@@ -629,7 +650,7 @@ writeBin(raw(4096L), tmp_stage)
 preview_prune <- shift_prune(store, dry_run = TRUE)
 preview_prune
 #> <shift_prune_result> [dry-run] (store:store)
-#> Store: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpIICoTI/epwshiftr-esg-store/store
+#> Store: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpmAtA2D/epwshiftr-esg-store/store
 #> Compacted: FALSE | Skipped active: 0
 #>                scope items bytes pruned_items pruned_bytes
 #>               <char> <int> <num>        <int>        <num>
@@ -646,7 +667,7 @@ preview_prune$items[, .(scope, action, relative_path, size, pruned)]
 applied_prune <- shift_prune(store, dry_run = FALSE, compact = TRUE)
 applied_prune
 #> <shift_prune_result> [applied] (store:store)
-#> Store: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpIICoTI/epwshiftr-esg-store/store
+#> Store: /private/var/folders/8f/t8sk2pps6135xbp47cs8qb2r0000gn/T/RtmpmAtA2D/epwshiftr-esg-store/store
 #> Compacted: TRUE | Skipped active: 0
 #>                scope items bytes pruned_items pruned_bytes
 #>               <char> <int> <num>        <int>        <num>
@@ -682,27 +703,6 @@ shift_prune(
     dry_run = FALSE
 )
 ```
-
-## Recreate an Incompatible Store
-
-Store schemas are not migrated between incompatible development versions. If a
-package update rejects an older manifest, recreate the default store with:
-
-```r
-esg_store_reset()
-```
-
-The previous store is moved to a timestamped sibling, so its queries,
-downloads, extracts, generated EPWs, and run history remain available for
-manual recovery. Permanent removal requires both safeguards explicitly:
-
-```r
-esg_store_reset(backup = FALSE, force = TRUE)
-```
-
-Close open store handles and stop active jobs before resetting. To retain
-the old store in place, pass a new directory through the `store` argument or
-change `epwshiftr.dir.store` instead.
 
 # Store Boundaries
 

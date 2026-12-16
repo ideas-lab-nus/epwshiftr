@@ -1168,8 +1168,9 @@ provenance, query catalogs, and reusable extracted climate Parquet files
 (`extracts/`), while `shift_epw_future()` reclaims temporary morphing Parquet
 intermediates and avoids duplicate internal EPW copies by default
 (`keep_internal_outputs = FALSE`). In a manual staged pipeline (`shift_morph()`
-followed by `shift_write()`), store-internal morphing intermediates and EPW
-artifacts remain in place until exported or pruned.
+followed by `shift_write()`), exporting to a directory copies the EPW files
+while keeping store-internal EPW copies and morphing Parquet intermediates in
+place until explicitly reclaimed with `shift_prune()`.
 
 ```{r outputs}
 outputs <- shift_outputs(epws)
@@ -1195,13 +1196,15 @@ external EPWs intact:
 shift_prune(run)
 shift_prune(batch)
 
-# Apply cleanup across a batch (or restrict by age) and compact manifest.duckdb
+# Apply cleanup across a batch or entire store and compact manifest.duckdb
 shift_prune(batch, dry_run = FALSE, older_than = "7d")
+shift_prune(store_path, dry_run = FALSE, older_than = "7d")
 ```
 
-See [Manage ESG Stores](esg-store.html#prune-and-compact-a-store) for the full
-scope table, opt-in `extracts`/`morph_process` cleanup, and active-run
-safeguards.
+Run and batch targets reclaim their own scoped artifacts, while store-wide
+scopes (`tmp` and `orphan_records`) apply when targeting the root store. See
+[Manage ESG Stores](esg-store.html#prune-and-compact-a-store) for the full scope
+table, opt-in `extracts`/`morph_process` cleanup, and active-run safeguards.
 
 ## Advanced: Manifest IDs
 
