@@ -2046,6 +2046,16 @@ test_that("sampled service preflight checks sample per node and keep missing-met
 })
 
 test_that("URL checks bound active waves and preserve completed results", {
+    withr::local_envvar(c(
+        http_proxy = "",
+        HTTP_PROXY = "",
+        https_proxy = "",
+        HTTPS_PROXY = "",
+        all_proxy = "",
+        ALL_PROXY = "",
+        no_proxy = "",
+        NO_PROXY = ""
+    ))
     mode <- "success"
     pools <- list()
     deadlines <- numeric()
@@ -2202,6 +2212,37 @@ test_that("URL checks bound active waves and preserve completed results", {
     expect_identical(
         vapply(pools, function(x) x$host_con, integer(1L)),
         c(6L, 2L)
+    )
+    withr::with_envvar(
+        c(http_proxy = "http://proxy.example:8080"),
+        run(
+            urls = c(
+                sprintf("http://node-a.example.org/f%d.nc", seq_len(4L)),
+                sprintf("http://node-b.example.org/f%d.nc", seq_len(4L))
+            ),
+            concurrency = 8L
+        )
+    )
+    expect_identical(
+        vapply(pools, function(x) length(x$callbacks), integer(1L)),
+        c(6L, 2L)
+    )
+    withr::with_envvar(
+        c(
+            http_proxy = "http://proxy.example:8080",
+            no_proxy = "node-a.example.org,node-b.example.org"
+        ),
+        run(
+            urls = c(
+                sprintf("http://node-a.example.org/f%d.nc", seq_len(4L)),
+                sprintf("http://node-b.example.org/f%d.nc", seq_len(4L))
+            ),
+            concurrency = 8L
+        )
+    )
+    expect_identical(
+        vapply(pools, function(x) length(x$callbacks), integer(1L)),
+        8L
     )
 })
 
@@ -3355,66 +3396,18 @@ test_that("query_result__reach_urls() unifies http and node modes with exact sch
     )
 })
 
-test_that("query_result__run_url_checks drains slow staggered handles without premature cancellation", {
+test_that("query_result__run_url_checks drains concurrent staggered HTTP/1.1 handles without pipewait or premature cancellation", {
     skip_on_cran()
     skip_if_not_installed("webfakes")
 
     app <- webfakes::new_app()
-    # Delay handles 2..8 asynchronously well past fast handle 1 (0.02s) so
-    # any premature poll=TRUE return or same-host pool starvation would fail.
+    # Delay handle 1 (1.0s) and handle 2 (1.55s) so poll = TRUE cancels
+    # handle 2 early and pipewait serialization pushes handle 2 past timeout = 2s.
     app$head("/stagger/:idx", function(req, res) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
-            idx <- as.integer(req$params$idx)
-            delay_sec <- if (idx == 1L) 0.02 else 2.2
+            delay_sec <- if (identical(req$params$idx, "1")) 1.0 else 1.55
             return(res$delay(delay_sec))
-        }
-        res$set_status(200L)$send("")
-    })
-    proc <- webfakes::new_app_process(
-        app,
-        opts = webfakes::server_opts(num_threads = 12L)
-    )
-    withr::defer(proc$stop())
-
-    urls <- vapply(
-        seq_len(8L),
-        function(i) proc$url(sprintf("/stagger/%d", i)),
-        character(1L)
-    )
-    serial_called <- character()
-    res <- query_result__run_url_checks(
-        urls = urls,
-        timeout = 5,
-        network_policy = NULL,
-        concurrency = 8L,
-        retry_failed = FALSE,
-        serial_check = function(url) {
-            serial_called <<- c(serial_called, url)
-            list(reachable = FALSE, error = "unexpected serial fallback")
-        },
-        done_result = function(response, url, started_at) {
-            list(
-                reachable = identical(as.integer(response$status_code), 200L),
-                error = NA_character_
-            )
-        }
-    )
-
-    expect_length(serial_called, 0L)
-    expect_named(res, urls)
-    expect_true(all(vapply(res, `[[`, logical(1L), "reachable")))
-})
-
-test_that("query_result__run_url_checks runs same-host HTTP/1.1 checks concurrently without pipewait serialization", {
-    skip_on_cran()
-    skip_if_not_installed("webfakes")
-
-    app <- webfakes::new_app()
-    app$head("/slow/:idx", function(req, res) {
-        if (is.null(res$locals$waited)) {
-            res$locals$waited <- TRUE
-            return(res$delay(1.2))
         }
         res$set_status(200L)$send("")
     })
@@ -3426,7 +3419,7 @@ test_that("query_result__run_url_checks runs same-host HTTP/1.1 checks concurren
 
     urls <- vapply(
         1:2,
-        function(i) proc$url(sprintf("/slow/%d", i)),
+        function(i) proc$url(sprintf("/stagger/%d", i)),
         character(1L)
     )
     serial_called <- character()
@@ -3488,6 +3481,13 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
         }
         res$set_status(200L)$send("")
     })
+    target$head("/delay-to/:idx", function(req, res) {
+        if (is.null(res$locals$waited)) {
+            res$locals$waited <- TRUE
+            return(res$delay(1.25))
+        }
+        res$set_status(302L)$set_header("Location", req$query$loc)$send("")
+    })
     target$get("/stats", function(req, res, locals) {
         res$set_status(200L)$send(sprintf(
             "%d %d",
@@ -3506,6 +3506,7 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
     redir$locals$fast_base <- p1$url("/fast/")
     redir$locals$hang_base <- p1$url("/hang/")
     redir$get("/ping", function(req, res) res$set_status(200L)$send("ok"))
+    redir$head("/ok", function(req, res) res$set_status(200L)$send(""))
     redir$head("/redir-slow/:idx", function(req, res, locals) {
         if (is.null(res$locals$waited)) {
             res$locals$waited <- TRUE
@@ -3683,6 +3684,42 @@ test_that("query_result__run_url_checks caps redirected host concurrency and rec
         " "
     )[[1L]])
     expect_identical(stats_c[[2L]], 8L)
+
+    # Sub-case D: handles occupying host A for 1.25s before redirecting to B
+    # must count toward host-A occupancy for B -> A redirects arriving at 0.05s.
+    p2_ok <- sub("127.0.0.1", "localhost", p2$url("/ok"))
+    urls_d <- c(
+        vapply(
+            1:6,
+            function(i) p1$url(sprintf("/delay-to/%d?loc=%s", i, p2_ok)),
+            character(1L)
+        ),
+        vapply(
+            7:8,
+            function(i) {
+                sub(
+                    "127.0.0.1",
+                    "localhost",
+                    p2$url(sprintf("/redir-slow/%d", i))
+                )
+            },
+            character(1L)
+        )
+    )
+    res_d <- query_result__run_url_checks(
+        urls = urls_d,
+        timeout = 2L,
+        network_policy = NULL,
+        concurrency = 8L,
+        retry_failed = FALSE,
+        serial_check = function(url) {
+            serial_called <<- c(serial_called, url)
+            list(reachable = FALSE, error = "unexpected serial fallback")
+        },
+        done_result = done_ok
+    )
+    expect_length(serial_called, 0L)
+    expect_true(all(vapply(res_d, `[[`, logical(1L), "reachable")))
 })
 # }}}
 

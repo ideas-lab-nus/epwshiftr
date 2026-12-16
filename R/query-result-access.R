@@ -283,10 +283,107 @@ query_result__reach_node_url <- function(
 }
 # }}}
 
+# Check whether normalized bare hosts match any comma-separated no_proxy entry.
+# query_result__proxy_bypassed {{{
+query_result__proxy_bypassed <- function(hosts, no_proxy) {
+    n <- length(hosts)
+    out <- rep(FALSE, n)
+    raw <- state__nonempty_chr1(no_proxy, default = NULL)
+    if (!n || is.null(raw)) {
+        return(out)
+    }
+    entries <- tolower(trimws(strsplit(raw, ",", fixed = TRUE)[[1L]]))
+    entries <- sub("^\\.", "", entries)
+    entries <- sub(":[0-9]*$", "", entries)
+    entries <- entries[nzchar(entries)]
+    if (!length(entries)) {
+        return(out)
+    }
+    if ("*" %in% entries) {
+        return(!is.na(hosts) & hosts != "_default")
+    }
+    suffixes <- paste0(".", entries)
+    valid <- !is.na(hosts) & hosts != "_default"
+    if (!any(valid)) {
+        return(out)
+    }
+    out[valid] <- vapply(
+        hosts[valid],
+        function(h) h %in% entries || any(endsWith(h, suffixes)),
+        logical(1L)
+    )
+    out
+}
+# }}}
+
+# Resolve the effective proxy URL per target matching network_policy$proxy or
+# libcurl proxy environment variables when no_proxy does not bypass the host.
+# query_result__effective_proxy {{{
+query_result__effective_proxy <- function(urls, hosts, proxy = NULL) {
+    n <- length(urls)
+    out <- rep(NA_character_, n)
+    is_http <- !is.na(urls) & grepl("^https?://", urls, ignore.case = TRUE)
+    if (!any(is_http)) {
+        return(out)
+    }
+    no_proxy <- state__nonempty_chr1(
+        Sys.getenv("no_proxy", unset = ""),
+        default = state__nonempty_chr1(
+            Sys.getenv("NO_PROXY", unset = ""),
+            default = NULL
+        )
+    )
+    bypassed <- query_result__proxy_bypassed(hosts, no_proxy)
+    active <- is_http & !bypassed
+    if (!any(active)) {
+        return(out)
+    }
+
+    explicit_proxy <- state__nonempty_chr1(proxy, default = NULL)
+    if (!is.null(explicit_proxy)) {
+        out[active] <- explicit_proxy
+        return(out)
+    }
+
+    first_env <- function(keys) {
+        for (k in keys) {
+            val <- state__nonempty_chr1(
+                Sys.getenv(k, unset = ""),
+                default = NULL
+            )
+            if (!is.null(val)) {
+                return(val)
+            }
+        }
+        NULL
+    }
+    http_proxy <- first_env(c(
+        "http_proxy",
+        "HTTP_PROXY",
+        "all_proxy",
+        "ALL_PROXY"
+    ))
+    https_proxy <- first_env(c(
+        "https_proxy",
+        "HTTPS_PROXY",
+        "all_proxy",
+        "ALL_PROXY"
+    ))
+    is_https <- grepl("^https://", urls, ignore.case = TRUE)
+    if (!is.null(https_proxy)) {
+        out[active & is_https] <- https_proxy
+    }
+    if (!is.null(http_proxy)) {
+        out[active & !is_https] <- http_proxy
+    }
+    out
+}
+# }}}
+
 # Extract normalized lower-case host keys so wave admission and contention
-# tracking match across default ports, userinfo, and host casing. When a shared
-# proxy is configured, HTTP/HTTPS URLs collapse onto one proxy key so waves
-# respect libcurl's per-proxy host connection cap.
+# tracking match across default ports, userinfo, and host casing. When an
+# explicit or environment proxy applies, HTTP/HTTPS URLs collapse onto one proxy
+# key so waves respect libcurl's per-proxy host connection cap.
 # query_result__wave_host {{{
 query_result__wave_host <- function(urls, proxy = NULL) {
     n <- length(urls)
@@ -294,14 +391,6 @@ query_result__wave_host <- function(urls, proxy = NULL) {
         return(character())
     }
     raw_urls <- as.character(urls)
-    proxy <- state__nonempty_chr1(proxy, default = NULL)
-    if (!is.null(proxy)) {
-        hosts <- rep.int("_default", n)
-        is_http <- !is.na(raw_urls) &
-            grepl("^https?://", raw_urls, ignore.case = TRUE)
-        hosts[is_http] <- "_proxy"
-        return(hosts)
-    }
     hosts <- rep.int("_default", n)
     has_scheme <- !is.na(raw_urls) &
         grepl("^[A-Za-z][A-Za-z0-9+.-]*://", raw_urls)
@@ -323,6 +412,11 @@ query_result__wave_host <- function(urls, proxy = NULL) {
         auth <- tolower(auth)
         ok <- !is.na(auth) & nzchar(auth)
         hosts[which(has_scheme)[ok]] <- auth[ok]
+    }
+    eff_proxy <- query_result__effective_proxy(raw_urls, hosts, proxy = proxy)
+    use_proxy <- !is.na(eff_proxy) & nzchar(eff_proxy)
+    if (any(use_proxy)) {
+        hosts[use_proxy] <- paste0("_proxy:", tolower(eff_proxy[use_proxy]))
     }
     hosts
 }
@@ -455,10 +549,41 @@ query_result__run_url_checks <- function(
     # the next wave or attempting serial recovery, including pool-level errors.
     run_wave <- function(indices, allow_retry = TRUE) {
         handles <- vector("list", length(indices))
+        wave_orig_urls <- req_urls[indices]
         wave_eff_urls <- req_urls[indices]
         wave_redirected <- rep(FALSE, length(indices))
+        wave_start <- rep(NA_real_, length(indices))
         wave_end <- rep(NA_real_, length(indices))
         wave_redirect_at <- rep(NA_real_, length(indices))
+        record_handle_timing <- function(pos, j, finished_at, eff_url, times) {
+            wave_end[[pos]] <<- finished_at
+            eff_url <- state__nonempty_chr1(eff_url, default = NULL)
+            if (!is.null(eff_url)) {
+                wave_eff_urls[[pos]] <<- eff_url
+            }
+            redir_s <- if (is.numeric(times) && "redirect" %in% names(times)) {
+                unname(times[["redirect"]])
+            } else {
+                NA_real_
+            }
+            total_s <- if (is.numeric(times) && "total" %in% names(times)) {
+                unname(times[["total"]])
+            } else {
+                NA_real_
+            }
+            did_redirect <- isTRUE(is.finite(redir_s) && redir_s > 0) ||
+                (!is.null(eff_url) && !identical(eff_url, req_urls[[j]]))
+            if (isTRUE(did_redirect)) {
+                wave_redirected[[pos]] <<- TRUE
+                wave_redirect_at[[pos]] <<- if (
+                    is.finite(total_s) && is.finite(redir_s)
+                ) {
+                    finished_at - max(0, total_s - redir_s)
+                } else {
+                    wave_start[[pos]]
+                }
+            }
+        }
         clear_handles <- function() {
             for (i in seq_along(handles)) {
                 if (!is.null(handles[[i]])) {
@@ -481,6 +606,7 @@ query_result__run_url_checks <- function(
                 pos <- position
                 j <- indices[[pos]]
                 started_at <- clock()
+                wave_start[[pos]] <<- started_at
                 handle <- query_result__curl_handle(
                     timeout = timeout,
                     network_policy = network_policy,
@@ -502,15 +628,13 @@ query_result__run_url_checks <- function(
                 curl::multi_add(
                     handle,
                     done = function(response) {
-                        wave_end[[pos]] <<- clock()
-                        if (
-                            is.character(response$url) &&
-                                length(response$url) == 1L &&
-                                !is.na(response$url) &&
-                                nzchar(response$url)
-                        ) {
-                            wave_eff_urls[[pos]] <<- response$url
-                        }
+                        record_handle_timing(
+                            pos = pos,
+                            j = j,
+                            finished_at = clock(),
+                            eff_url = response$url,
+                            times = response$times
+                        )
                         res <- done_result(
                             response = response,
                             url = urls[[j]],
@@ -523,53 +647,17 @@ query_result__run_url_checks <- function(
                         }
                     },
                     fail = function(error) {
-                        failed_at <- clock()
-                        wave_end[[pos]] <<- failed_at
                         hdata <- tryCatch(
                             curl::handle_data(handle),
                             error = function(e) NULL
                         )
-                        eff_url <- if (is.list(hdata)) hdata$url else NULL
-                        times <- if (is.list(hdata)) hdata$times else NULL
-                        redir_s <- if (
-                            is.numeric(times) && "redirect" %in% names(times)
-                        ) {
-                            unname(times[["redirect"]])
-                        } else {
-                            NA_real_
-                        }
-                        total_s <- if (
-                            is.numeric(times) && "total" %in% names(times)
-                        ) {
-                            unname(times[["total"]])
-                        } else {
-                            NA_real_
-                        }
-                        if (
-                            is.character(eff_url) &&
-                                length(eff_url) == 1L &&
-                                !is.na(eff_url) &&
-                                nzchar(eff_url)
-                        ) {
-                            wave_eff_urls[[pos]] <<- eff_url
-                        } else {
-                            eff_url <- NULL
-                        }
-                        did_redirect <- isTRUE(
-                            is.finite(redir_s) && redir_s > 0
-                        ) ||
-                            (!is.null(eff_url) &&
-                                !identical(eff_url, req_urls[[j]]))
-                        if (isTRUE(did_redirect)) {
-                            wave_redirected[[pos]] <<- TRUE
-                            wave_redirect_at[[pos]] <<- if (
-                                is.finite(total_s) && is.finite(redir_s)
-                            ) {
-                                failed_at - max(0, total_s - redir_s)
-                            } else {
-                                started_at
-                            }
-                        }
+                        record_handle_timing(
+                            pos = pos,
+                            j = j,
+                            finished_at = clock(),
+                            eff_url = if (is.list(hdata)) hdata$url else NULL,
+                            times = if (is.list(hdata)) hdata$times else NULL
+                        )
                         failed[[j]] <<- TRUE
                         failure_messages[[j]] <<- if (
                             inherits(
@@ -593,10 +681,12 @@ query_result__run_url_checks <- function(
             poll = FALSE,
             pool = pool
         )
-        # Re-run only timed-out redirected handles whose target host had >
-        # host_limit overlapping requests active at redirect arrival.
+        # Re-run timed-out redirected handles only when initial-host plus
+        # redirected-host occupancy overlapping target arrival exceeds host_limit.
         if (isTRUE(allow_retry) && length(indices) > host_limit) {
+            orig_hosts <- query_result__wave_host(wave_orig_urls, proxy = proxy)
             eff_hosts <- query_result__wave_host(wave_eff_urls, proxy = proxy)
+            orig_end <- ifelse(wave_redirected, wave_redirect_at, wave_end)
             wave_msgs <- failure_messages[indices]
             candidates <- which(
                 failed[indices] &
@@ -611,12 +701,17 @@ query_result__run_url_checks <- function(
             contended <- vapply(
                 candidates,
                 function(k) {
+                    target <- eff_hosts[[k]]
                     arr <- wave_redirect_at[[k]]
-                    overlap <- sum(
-                        eff_hosts == eff_hosts[[k]] &
-                            (is.na(wave_end) | wave_end >= arr)
-                    )
-                    overlap > host_limit
+                    on_orig <- orig_hosts == target &
+                        (is.na(wave_start) | wave_start <= arr + 0.01) &
+                        (is.na(orig_end) | orig_end >= arr)
+                    on_eff <- wave_redirected &
+                        eff_hosts == target &
+                        (is.na(wave_redirect_at) |
+                            wave_redirect_at <= arr + 0.01) &
+                        (is.na(wave_end) | wave_end >= arr)
+                    sum(on_orig | on_eff) > host_limit
                 },
                 logical(1L)
             )
