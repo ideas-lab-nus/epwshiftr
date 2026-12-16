@@ -766,6 +766,11 @@ test_that("shift_epw_future() resumes referenced scenarios after an export inter
     )
     failed_run <- spec_test__future_run(
         transform = monthly_transform("bws_btws"),
+        control = shift_control(
+            strict = TRUE,
+            overwrite = TRUE,
+            keep_internal_outputs = TRUE
+        ),
         ui = shift_ui("none")
     )
     expect_equal(shift_status(failed_run), "failed")

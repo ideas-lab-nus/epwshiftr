@@ -735,6 +735,24 @@ test_that("shift_write() exports ShiftOutputs without rewriting store EPWs", {
     store_files <- file.path(store_path, shift_outputs(epws)$path)
     expect_true(all(file.exists(store_files)))
 
+    export_dir_flat <- withr::local_tempdir()
+    flat_out <- shift_write(
+        morphed,
+        dir = "shift-epw-flat",
+        separate = FALSE,
+        export_dir = export_dir_flat,
+        ui = shift_ui("none")
+    )
+    reopened_flat <- shift_outputs(shift_get(flat_out))
+    expect_identical(
+        dirname(reopened_flat$export_path[[1L]]),
+        normalizePath(export_dir_flat, winslash = "/", mustWork = TRUE)
+    )
+    expect_equal(
+        nrow(shift_check(shift_get(flat_out))[severity == "error"]),
+        0L
+    )
+
     expect_error(
         shift_write(epws, ui = shift_ui("none")),
         "requires a target directory"
@@ -749,28 +767,105 @@ test_that("shift_write() exports ShiftOutputs without rewriting store EPWs", {
         "only one of `dir` or `export_dir`"
     )
 
-    testthat::local_mocked_bindings(
-        epw_morpher = function(...) stop("Store EPWs should not be rewritten")
-    )
-    exported <- shift_write(epws, dir = export_dir, ui = shift_ui("none"))
-    expect_true(S7::S7_inherits(exported, ShiftOutputs))
-    expect_true(all(file.exists(shift_outputs(exported)$export_path)))
-    expect_identical(
-        normalizePath(
-            exported@meta$export_dir,
-            winslash = "/",
-            mustWork = TRUE
-        ),
-        normalizePath(export_dir, winslash = "/", mustWork = TRUE)
-    )
-    expect_identical(shift_status(shift_get(exported)), "completed")
+    exported <- NULL
+    exported2 <- NULL
+    local({
+        testthat::local_mocked_bindings(
+            epw_morpher = function(...) {
+                stop("Store EPWs should not be rewritten")
+            }
+        )
+        exported <<- shift_write(epws, dir = export_dir, ui = shift_ui("none"))
+        expect_true(S7::S7_inherits(exported, ShiftOutputs))
+        expect_true(all(file.exists(shift_outputs(exported)$export_path)))
+        expect_identical(
+            normalizePath(
+                exported@meta$export_dir,
+                winslash = "/",
+                mustWork = TRUE
+            ),
+            normalizePath(export_dir, winslash = "/", mustWork = TRUE)
+        )
+        expect_identical(shift_status(shift_get(exported)), "completed")
 
-    exported2 <- shift_write(
-        epws,
-        export_dir = export_dir2,
+        exported2 <<- shift_write(
+            epws,
+            export_dir = export_dir2,
+            ui = shift_ui("none")
+        )
+        expect_true(all(file.exists(shift_outputs(exported2)$export_path)))
+
+        # Secondary exports leave the prior internal-only stage isolated, and content
+        # mismatches abort without overwrite = TRUE.
+        expect_true(all(is.na(shift_outputs(epws)$export_path)))
+        writeLines("TAMPERED", shift_outputs(exported2)$export_path[[1L]])
+        expect_error(
+            shift_write(
+                epws,
+                dir = export_dir2,
+                overwrite = FALSE,
+                resume = TRUE,
+                ui = shift_ui("none")
+            ),
+            "different content"
+        )
+        unlink(shift_outputs(exported)$export_path)
+        expect_equal(nrow(shift_check(epws)[severity == "error"]), 0L)
+    })
+
+    # Reusing the same epw_output row for an internal-only shift_write() clears
+    # secondary export fields across both the returned and reopened handles.
+    unlink(shift_outputs(exported2)$export_path)
+    epws_int_reuse <- shift_write(
+        morphed,
+        dir = "shift-epw",
         ui = shift_ui("none")
     )
-    expect_true(all(file.exists(shift_outputs(exported2)$export_path)))
+    reopened_int <- shift_persist__stage_from_ref(
+        shift_persist__stage_ref(epws_int_reuse)
+    )
+    expect_true(all(is.na(shift_outputs(epws_int_reuse)$export_path)))
+    expect_true(all(is.na(shift_outputs(reopened_int)$export_path)))
+    expect_equal(nrow(shift_check(reopened_int)[severity == "error"]), 0L)
+
+    # Directory targets are rejected before export writes or backups mutate them.
+    dir_collide <- withr::local_tempdir()
+    tgt_dir <- shift_export__export_target_path(
+        shift_outputs(epws)[1L],
+        dir = dir_collide,
+        separate = TRUE
+    )
+    dir.create(tgt_dir, recursive = TRUE, showWarnings = FALSE)
+    expect_error(
+        shift_write(
+            epws,
+            dir = dir_collide,
+            overwrite = TRUE,
+            ui = shift_ui("none")
+        ),
+        "existing directory"
+    )
+    expect_true(dir.exists(tgt_dir))
+
+    # morph_store__epw_output_file_valid() matches shift_check() require_integrity = TRUE.
+    ext_only_row <- data.table::copy(shift_outputs(exported)[1L])
+    data.table::set(ext_only_row, j = "export_sha256", value = NA_character_)
+    data.table::set(ext_only_row, j = "export_size", value = NA_real_)
+    data.table::set(ext_only_row, j = "artifact_id", value = NA_character_)
+    ext_file <- file.path(withr::local_tempdir(), "no-meta.epw")
+    writeLines("EPW-PLACEHOLDER", ext_file)
+    data.table::set(ext_only_row, j = "export_path", value = ext_file)
+    expect_false(morph_store__epw_output_file_valid(
+        ext_only_row,
+        store_path,
+        check_export = TRUE
+    ))
+    expect_true(morph_store__epw_output_file_valid(
+        ext_only_row,
+        store_path,
+        check_export = TRUE,
+        require_integrity = FALSE
+    ))
 })
 
 test_that("shift_extract() accepts named-list periods and shift_inspect() respects refresh", {
@@ -863,6 +958,126 @@ test_that("shift_get() does not treat a non-batch store directory matching id as
     expect_false(called_batch)
     expect_true(called_run)
     expect_identical(res$id, run_id)
+})
+
+test_that("effective output paths fall back on NA export_path and attach_export_path keeps existing values", {
+    rows <- data.table::data.table(
+        output_id = c("o1", "o2"),
+        path = c("outputs/a.epw", "outputs/b.epw"),
+        export_path = c(NA_character_, "/export/b.epw")
+    )
+    expect_identical(
+        shift_stage__effective_output_paths(rows),
+        c("outputs/a.epw", "/export/b.epw")
+    )
+    expect_identical(
+        shift_stage__effective_output_paths(rows[0L]),
+        character()
+    )
+
+    attached <- shift_outputs_enrich__attach_export_path(
+        rows,
+        data.table::data.table(
+            output_id = c("o1", "o2"),
+            export_path = c("/export/a.epw", NA_character_)
+        ),
+        overwrite = TRUE
+    )
+    expect_identical(attached$export_path, c("/export/a.epw", "/export/b.epw"))
+})
+
+test_that("shift_stage__check_outputs distinguishes pruned EPW artifacts from missing external EPWs", {
+    tmp <- withr::local_tempdir()
+    rows <- data.table::data.table(
+        output_id = c("o-ext", "o-pruned"),
+        morph_id = c("m1", "m1"),
+        case_id = c("c1", "c2"),
+        period = c("2060s", "2060s"),
+        path = c(NA_character_, "outputs/future-epw/c2.epw"),
+        export_path = c(file.path(tmp, "missing-ext.epw"), NA_character_),
+        storage_state = c("external", "pruned"),
+        readback_verified = c(TRUE, TRUE),
+        qa_status = c("pass", "pass"),
+        qa_json = c("{}", "{}")
+    )
+
+    diags <- shift_stage__check_outputs(
+        outputs = rows,
+        store_path = tmp,
+        morph_id = "m1",
+        expected_outputs = TRUE
+    )
+    expect_identical(
+        diags$code,
+        c("missing_exported_epw_output", "pruned_epw_output")
+    )
+    expect_identical(diags$severity, c("error", "warning"))
+
+    # Resolve paths preserves 1:1 row alignment even when a middle row lacks paths.
+    aligned <- shift_stage__resolve_output_paths(
+        data.table::data.table(
+            path = c("outputs/a.epw", NA_character_, "outputs/c.epw"),
+            export_path = c(NA_character_, NA_character_, NA_character_),
+            storage_state = c("internal", "internal", "internal")
+        ),
+        store_path = tmp
+    )
+    expect_identical(
+        aligned,
+        c(
+            store_abs_path("outputs/a.epw", root = tmp),
+            NA_character_,
+            store_abs_path("outputs/c.epw", root = tmp)
+        )
+    )
+})
+
+test_that("shift_check(ShiftMorphed) distinguishes pruned from missing morph results", {
+    tmp <- withr::local_tempdir()
+    store <- EsgStore$new(tmp)
+    on.exit(try(store$close(), silent = TRUE), add = TRUE)
+    now <- state__now_utc()
+    store__replace_rows(
+        store,
+        "epw_morph_result",
+        data.frame(
+            result_id = c("r-pruned", "r-missing"),
+            morph_id = c("m1", "m1"),
+            case_id = c("c1", "c2"),
+            artifact_id = c(NA_character_, NA_character_),
+            output_path = c(
+                "outputs/epw-morph/r1.parquet",
+                "outputs/epw-morph/r2.parquet"
+            ),
+            row_count = c(8760L, 8760L),
+            output_type = c("representative_year", "representative_year"),
+            sequence_id = c(NA_character_, NA_character_),
+            weather_year = c(NA_integer_, NA_integer_),
+            calendar = c(NA_character_, NA_character_),
+            stochastic_seed = c(NA_integer_, NA_integer_),
+            member_count = c(1L, 1L),
+            provenance_json = c("{}", "{}"),
+            storage_state = c("pruned", "internal"),
+            pruned_at = c(now, state__na_utc()),
+            created_at = c(now, now),
+            stringsAsFactors = FALSE
+        ),
+        "result_id"
+    )
+    store$close()
+
+    morphed <- shift_stage__new(
+        ShiftMorphed,
+        "morphed",
+        store_path = tmp,
+        ids = list(morph_id = "m1")
+    )
+    diags <- shift_check(morphed)
+    expect_identical(
+        diags$code,
+        c("pruned_morph_result", "missing_morph_result")
+    )
+    expect_identical(diags$severity, c("warning", "error"))
 })
 
 # vim: fdm=marker :

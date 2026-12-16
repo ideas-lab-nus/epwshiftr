@@ -485,6 +485,11 @@ EpwFile <- R6::R6Class(
                 winslash = "/",
                 mustWork = FALSE
             )
+            if (dir.exists(path)) {
+                cli::cli_abort(
+                    "Cannot save EPW output because target path is an existing directory: {.path {path}}."
+                )
+            }
             if (file.exists(path) && !isTRUE(overwrite)) {
                 cli::cli_abort("EPW output already exists: {.path {path}}.")
             }
@@ -520,10 +525,24 @@ EpwFile <- R6::R6Class(
                     expected_weather = private$weather
                 )
             }
-            if (file.exists(path)) {
-                unlink(path)
+            # Prefer POSIX atomic rename over existing target; only fall back to a
+            # reversible sibling backup when direct replacement fails (e.g. Windows).
+            renamed <- suppressWarnings(epw_file__rename(temp, path))
+            if (!isTRUE(renamed) && file.exists(path) && !dir.exists(path)) {
+                backup <- tempfile(
+                    pattern = paste0(".", basename(path), ".bak-"),
+                    tmpdir = dirname(path)
+                )
+                if (epw_file__rename(path, backup)) {
+                    renamed <- suppressWarnings(epw_file__rename(temp, path))
+                    if (isTRUE(renamed)) {
+                        unlink(backup)
+                    } else {
+                        epw_file__rename(backup, path)
+                    }
+                }
             }
-            if (!file.rename(temp, path)) {
+            if (!isTRUE(renamed)) {
                 cli::cli_abort("Failed to save EPW output to {.path {path}}.")
             }
             private$source_path <- normalizePath(
@@ -554,6 +573,14 @@ EpwFile <- R6::R6Class(
         }
     )
 )
+# }}}
+
+# Isolate atomic EPW rename calls so tests can deterministically exercise
+# overwrite failure and backup recovery without modifying base bindings.
+# epw_file__rename {{{
+epw_file__rename <- function(from, to) {
+    file.rename(from, to)
+}
 # }}}
 
 # Create the internal EPW representation used throughout the package.

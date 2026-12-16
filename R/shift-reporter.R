@@ -692,10 +692,7 @@ ShiftReporter <- R6::R6Class(
             if (identical(status, "completed")) {
                 private$completed_stages <- private$stage_sequence
             }
-            paths <- shift_ui_state__nonempty(shift_stage__coalesce(
-                outputs$export_path,
-                outputs$path
-            ))
+            paths <- shift_stage__effective_output_paths(outputs)
             out_dir <- if (
                 nrow(run@meta$run) && "output_dir" %in% names(run@meta$run)
             ) {

@@ -443,7 +443,12 @@ shift_batch_plan__shared_plan <- function(catalog, consumers) {
 # Reuse the File records already cached by model discovery. This planning read
 # performs no remote query and leaves each child's execution store untouched.
 # shift_batch_plan__plan_from_discovery {{{
-shift_batch_plan__plan_from_discovery <- function(children, manifest, path) {
+shift_batch_plan__plan_from_discovery <- function(
+    children,
+    manifest,
+    path,
+    query_ids = NULL
+) {
     consumers <- shift_batch_plan__consumers(children, manifest)
     if (!nrow(consumers)) {
         return(shift_batch_plan__shared_plan(
@@ -459,15 +464,29 @@ shift_batch_plan__plan_from_discovery <- function(children, manifest, path) {
     }
     store <- shift_inspect__store(path)
     on.exit(store$close(), add = TRUE)
-    sql <- sprintf(
-        paste(
-            "SELECT * FROM file_catalog",
-            "WHERE source_id IN (%s) AND experiment_id IN (%s)",
-            "AND variable_id IN (%s)"
+    where_parts <- c(
+        sprintf(
+            "source_id IN (%s)",
+            shift_stage__query_ids(unique(consumers$source_id))
         ),
-        shift_stage__query_ids(unique(consumers$source_id)),
-        shift_stage__query_ids(unique(consumers$experiment_id)),
-        shift_stage__query_ids(unique(consumers$variable_id))
+        sprintf(
+            "experiment_id IN (%s)",
+            shift_stage__query_ids(unique(consumers$experiment_id))
+        ),
+        sprintf(
+            "variable_id IN (%s)",
+            shift_stage__query_ids(unique(consumers$variable_id))
+        )
+    )
+    if (!is.null(query_ids) && length(query_ids) > 0L) {
+        where_parts <- c(
+            shift_inspect__file_membership_sql(unique(query_ids)),
+            where_parts
+        )
+    }
+    sql <- sprintf(
+        "SELECT * FROM file_catalog WHERE %s",
+        paste(where_parts, collapse = " AND ")
     )
     shift_batch_plan__shared_plan(store$query(sql), consumers)
 }
@@ -482,20 +501,40 @@ shift_batch_plan__resolve_inputs <- function(batch, reporter = NULL) {
         return(batch)
     }
     children <- batch@meta$children
-    plans <- lapply(children, shift_batch_plan__child_plan)
-    pending <- which(vapply(
+    candidate_idx <- which(vapply(
         seq_along(children),
         function(index) {
             status <- shift_status(children[[index]], refresh = FALSE)
-            input <- plans[[index]]@meta$shared_inputs
             !status %in%
-                c("completed", "queued", "running", "stopping", "waiting") &&
-                (is.null(input) || !is.null(input$failure))
+                c("completed", "queued", "running", "stopping", "waiting")
         },
         logical(1L)
     ))
+    if (!length(candidate_idx)) {
+        return(batch)
+    }
+    plans <- vector("list", length(children))
+    for (index in candidate_idx) {
+        plans[[index]] <- shift_batch_plan__child_plan(children[[index]])
+    }
+    pending <- candidate_idx[vapply(
+        candidate_idx,
+        function(index) {
+            input <- plans[[index]]@meta$shared_inputs
+            is.null(input) || !is.null(input$failure)
+        },
+        logical(1L)
+    )]
     if (!length(pending)) {
         return(batch)
+    }
+    for (idx in pending) {
+        if (S7::S7_inherits(children[[idx]], ShiftRun)) {
+            shift_persist__verify_baseline_identity(jsonlite::fromJSON(
+                children[[idx]]@meta$run$spec_json[[1L]],
+                simplifyVector = TRUE
+            ))
+        }
     }
     groups <- vapply(
         plans[pending],
@@ -522,9 +561,12 @@ shift_batch_plan__resolve_inputs <- function(batch, reporter = NULL) {
         }
         child <- plans[[positions[[1L]]]]
         child@meta$shared_inputs <- NULL
-        # Auxiliary catalog runs belong to the shared cache, not a city's
-        # public workflow history.
-        child@store_path <- file.path(batch@store_path, "shared-inputs")
+        # Resolve shared File catalogs in the unified root store while keeping
+        # batch-local JSON snapshots under batches/<batch_id>/shared-inputs/.
+        child@store_path <- shift_batch__root_from_batch_dir(
+            batch@store_path,
+            fallback = plans[[positions[[1L]]]]@store_path
+        )
         resolved <- tryCatch(
             shift_resolve__collect_resolved_inputs(
                 child,
@@ -658,19 +700,30 @@ shift_batch_plan__resolve_inputs <- function(batch, reporter = NULL) {
 # Reconstruct run intent while retaining a batch's explicitly retried selection.
 # Old failed run specs remain evidence; the batch receipt owns the new snapshot.
 # shift_batch_plan__child_plan {{{
-shift_batch_plan__child_plan <- function(child) {
+shift_batch_plan__child_plan <- function(child, verify_baseline = FALSE) {
+    checkmate::assert_flag(verify_baseline)
     if (S7::S7_inherits(child, ShiftPlan)) {
         return(child)
     }
+    spec <- jsonlite::fromJSON(
+        child@meta$run$spec_json[[1L]],
+        simplifyVector = TRUE
+    )
+    if (isTRUE(verify_baseline)) {
+        shift_persist__verify_baseline_identity(spec)
+    }
     plan <- shift_persist__plan_from_spec(
-        jsonlite::fromJSON(
-            child@meta$run$spec_json[[1L]],
-            simplifyVector = TRUE
-        ),
+        spec,
         store = child@store_path
     )
     if (!is.null(child@meta$shared_inputs)) {
         plan@meta$shared_inputs <- child@meta$shared_inputs
+    }
+    if (!is.null(child@meta$reanalysis_store)) {
+        plan@meta$reanalysis_store <- child@meta$reanalysis_store
+    }
+    if (!is.null(child@meta$subset_store)) {
+        plan@meta$subset_store <- child@meta$subset_store
     }
     plan
 }

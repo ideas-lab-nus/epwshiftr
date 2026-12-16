@@ -396,13 +396,8 @@ test_that("background batches share reads through one coordinator", {
     expect_null(job$progress)
     expect_false(identical(job$pid, Sys.getpid()))
     expect_true(observed)
-    expect_true(
-        length(list.files(
-            file.path(batch@store_path, "shared-acquisitions"),
-            pattern = "[.]json$",
-            recursive = TRUE
-        )) >
-            0L
+    expect_false(
+        dir.exists(file.path(batch@store_path, "shared-acquisitions"))
     )
     restored <- shift_inspect__refresh(background)
     expect_true(all(vapply(
@@ -569,6 +564,18 @@ test_that("missing and corrupt batch receipts remain distinguishable", {
         root,
         "batch-job.json"
     ))))
+})
+
+test_that("background batch launch aborts clearly when caller holds open EsgStore", {
+    fixture <- shared_inputs_test__fixture()
+    root_store <- dirname(dirname(fixture$batch@store_path))
+    s <- esg_store(root_store)
+    on.exit(s$close(), add = TRUE)
+    expect_error(
+        shift_run(fixture$batch, background = TRUE, ui = shift_ui("none")),
+        "store\\$close\\(\\)"
+    )
+    expect_null(shift_batch_execution__job_read(fixture$batch@store_path))
 })
 
 # vim: fdm=marker :

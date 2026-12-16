@@ -1471,6 +1471,11 @@ shift_spec__request_from_cmip6 <- function(climate, periods, transform) {
 #'   `lock.json` reproducibility records upon terminal completion
 #'   (`"completed"` or `"partial"`) across foreground, resumed, and background
 #'   runs.
+#' @param keep_internal_outputs If `FALSE` (the default) and an export
+#'   directory is configured, end-to-end runs publish verified EPW files
+#'   atomically directly to the export directory without keeping duplicate
+#'   internal store copies. When `TRUE`, both internal store copies and exported
+#'   copies are retained.
 #' @export
 # shift_control {{{
 shift_control <- function(
@@ -1484,7 +1489,8 @@ shift_control <- function(
     output_layout = c("nested", "flat"),
     dry_run = FALSE,
     background = FALSE,
-    write_lock = FALSE
+    write_lock = FALSE,
+    keep_internal_outputs = FALSE
 ) {
     checkmate::assert_flag(strict)
     checkmate::assert_flag(allow_partial)
@@ -1497,6 +1503,7 @@ shift_control <- function(
     checkmate::assert_flag(dry_run)
     checkmate::assert_flag(background)
     checkmate::assert_flag(write_lock)
+    checkmate::assert_flag(keep_internal_outputs)
     if (isTRUE(dry_run) && isTRUE(background)) {
         cli::cli_abort(
             "`dry_run = TRUE` cannot be combined with `background = TRUE`."
@@ -1514,7 +1521,8 @@ shift_control <- function(
         output_layout = output_layout,
         dry_run = dry_run,
         background = background,
-        write_lock = write_lock
+        write_lock = write_lock,
+        keep_internal_outputs = keep_internal_outputs
     )
 }
 # }}}
@@ -1800,6 +1808,12 @@ shift_spec__plan <- function(
         "epw",
         c("dir", "separate", "export_dir")
     )
+    if (is.list(epw) && !is.null(epw$export_dir)) {
+        exp_str <- state__nonempty_chr1(epw$export_dir, default = NULL)
+        if (!is.null(exp_str)) {
+            epw$export_dir <- shift_path__canonical_workflow_path(exp_str)
+        }
+    }
 
     shift_stage__new(
         ShiftPlan,

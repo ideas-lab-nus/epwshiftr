@@ -391,6 +391,27 @@ CLI_RENDER_SPECS <- local({
                     )
                 )
             ),
+            "shift:prune" = sec(
+                "Shift store prune",
+                list(
+                    sum_k(
+                        "target dry_run compacted skipped_active db_bytes_before db_bytes_after"
+                    )
+                ),
+                list(
+                    tbl(
+                        "Summary",
+                        "scope items bytes pruned_items pruned_bytes",
+                        "summary"
+                    ),
+                    tbl(
+                        "Items",
+                        "scope action relative_path size pruned",
+                        "items",
+                        show_types = FALSE
+                    )
+                )
+            ),
             "morph:run" = sec(
                 "Morph run",
                 list(sum_k("status morph_id diagnostic_count")),
@@ -447,6 +468,7 @@ CLI_RENDER_SPECS <- local({
                 lock = "Workflow provenance lock",
                 verify = "Workflow lock verification",
                 replay = "Workflow replay",
+                prune = "Shift store prune",
                 .default = "Shift result"
             ),
             extract = c(.default = "Extraction result"),
@@ -667,6 +689,12 @@ epwshiftr_cli_render_shift <- function(result, command) {
             inherits(result, "shift_replay_result")
     ) {
         return(cli_render__shift_replay(result))
+    }
+    if (
+        identical(command, "prune") ||
+            inherits(result, "shift_prune_result")
+    ) {
+        return(cli_render__dispatch_section(result, "shift:prune"))
     }
     if (identical(command, "list")) {
         return(cli_shift__render_history(result))

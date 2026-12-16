@@ -258,7 +258,9 @@ shift_resolve__cmip6_coverage_catalog <- function(request, store, ui, label) {
         label = label,
         ui = ui
     )
-    shift_inspect__file_catalog(file_store, files@ids$query_id)
+    catalog <- shift_inspect__file_catalog(file_store, files@ids$query_id)
+    attr(catalog, "query_id") <- files@ids$query_id
+    catalog
 }
 # }}}
 
@@ -354,6 +356,10 @@ shift_resolve__cmip6_coverage_candidates <- function(
         "batch-file-coverage",
         catalog_reader = catalog_reader
     )
+    qid <- attr(catalog, "query_id", exact = TRUE)
+    if (!is.null(cache) && checkmate::test_string(qid, min.chars = 1L)) {
+        cache[[".__query_ids"]] <- unique(c(cache[[".__query_ids"]], qid))
+    }
     candidates <- shift_resolve__cmip6_candidates(
         catalog,
         models = meta$source,

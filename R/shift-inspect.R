@@ -262,6 +262,34 @@ shift_history <- function(
         return(shift_inspect__history_empty())
     }
     pieces <- list()
+    paths <- if (file.exists(shift_batch__receipt_path(root))) {
+        root
+    } else {
+        list.dirs(
+            file.path(root, "batches"),
+            recursive = FALSE,
+            full.names = TRUE
+        )
+    }
+    # Collect batch children before standalone root runs so unique(out, by =
+    # c("type", "id", "store")) preserves the batch_id/method/model metadata.
+    for (path in paths) {
+        # Isolate every receipt, including readable JSON files with invalid
+        # nested structures, while keeping filters and healthy rows intact.
+        pieces[[length(pieces) + 1L]] <- tryCatch(
+            shift_inspect__history_batch(path, type),
+            error = function(error) {
+                id <- basename(path)
+                shift_inspect__history_unavailable(
+                    "batch",
+                    id,
+                    path,
+                    error,
+                    batch_id = id
+                )
+            }
+        )
+    }
     if (
         type != "batch" &&
             (file.exists(file.path(root, "manifest.duckdb")) ||
@@ -278,32 +306,6 @@ shift_history <- function(
         } else {
             shift_inspect__history_runs(runs, root)
         }
-    }
-    paths <- if (file.exists(shift_batch__receipt_path(root))) {
-        root
-    } else {
-        list.dirs(
-            file.path(root, "batches"),
-            recursive = FALSE,
-            full.names = TRUE
-        )
-    }
-    for (path in paths) {
-        # Isolate every receipt, including readable RDS files with invalid
-        # nested structures, while keeping filters and healthy rows intact.
-        pieces[[length(pieces) + 1L]] <- tryCatch(
-            shift_inspect__history_batch(path, type),
-            error = function(error) {
-                id <- basename(path)
-                shift_inspect__history_unavailable(
-                    "batch",
-                    id,
-                    path,
-                    error,
-                    batch_id = id
-                )
-            }
-        )
     }
     out <- data.table::rbindlist(
         c(list(shift_inspect__history_empty()), pieces),
@@ -525,22 +527,27 @@ shift_inspect__summary_child <- function(child, identity, weather) {
         factor(links$summary_group, levels = partitions$summary_group)
     )
     file_rows <- lapply(file_rows, sort)
-    # Resolve each path and query filesystem existence once, independently of
-    # the number of scientific groups which consume that file.
-    source_paths <- unique(outputs$path)
-    absolute <- vapply(
-        source_paths,
-        store_abs_path,
-        character(1L),
-        root = child@store_path
+    # Resolve each path and validate integrity against its store manifest
+    # once, independently of the number of scientific groups consuming it.
+    verified <- shift_run_store__with_store(
+        child,
+        function(store) {
+            shift_inspect__resolve_verified_epw_paths(outputs, store)
+        },
+        allow_error = TRUE,
+        default = NULL
     )
-    paths <- unname(absolute[match(outputs$path, source_paths)])
-    if ("export_path" %in% names(outputs)) {
-        exported <- outputs$export_path
-        present <- !is.na(exported) & nzchar(exported) & file.exists(exported)
-        paths[present] <- exported[present]
+    if (!is.null(verified)) {
+        paths <- verified$paths
+        present <- verified$status == "ok"
+    } else {
+        paths <- shift_stage__resolve_output_paths(
+            outputs,
+            store_path = child@store_path,
+            prefer_existing_export = TRUE
+        )
+        present <- !is.na(paths) & nzchar(paths) & file.exists(paths)
     }
-    present <- file.exists(paths)
     status <- shift_status(child, refresh = FALSE)
     # Link both case-ID namespaces once; global diagnostics apply to every
     # group, while duplicate links must never inflate warning/error counts.
@@ -623,7 +630,36 @@ shift_inspect__summary_child <- function(child, identity, weather) {
             )
         )
         if (weather) {
-            row <- c(row, shift_inspect__weather(paths[indices]))
+            if (!is.null(verified)) {
+                ok_idx <- indices[present[indices]]
+                bad_idx <- indices[!present[indices]]
+                w <- shift_inspect__weather(paths[ok_idx])
+                if (length(bad_idx)) {
+                    w$unreadable_files <- as.integer(w$unreadable_files) +
+                        length(bad_idx)
+                    bad_msgs <- vapply(
+                        bad_idx,
+                        function(idx) {
+                            sprintf(
+                                "EPW output %s is %s",
+                                state__nonempty_chr1(
+                                    outputs[["output_id"]][[idx]],
+                                    "<unknown>"
+                                ),
+                                verified$status[[idx]]
+                            )
+                        },
+                        character(1L)
+                    )
+                    w$weather_error <- paste(
+                        collapse::na_rm(c(w$weather_error, bad_msgs)),
+                        collapse = "; "
+                    )
+                }
+                row <- c(row, w)
+            } else {
+                row <- c(row, shift_inspect__weather(paths[indices]))
+            }
         }
         row
     })
@@ -899,16 +935,436 @@ shift_inspect__morph_result_rows <- function(store, morph_id, case_id = NULL) {
 }
 # }}}
 
-# Select only requested EPW records and preserve stable case/path ordering.
+# Select only requested EPW records and preserve deterministic case, sequence,
+# chronological year, and path ordering even for external rows with path = NA.
 # shift_inspect__epw_output_rows {{{
 shift_inspect__epw_output_rows <- function(store, morph_id, case_id = NULL) {
-    shift_inspect__morph_rows(
+    rows <- shift_inspect__morph_rows(
         store,
         "epw_output",
         morph_id,
         "path",
         case_id = case_id
     )
+    if (!nrow(rows)) {
+        return(rows)
+    }
+    rows <- data.table::as.data.table(rows)
+    eff <- data.table::fifelse(
+        !is.na(rows[["path"]]) & nzchar(rows[["path"]]),
+        as.character(rows[["path"]]),
+        if ("export_path" %in% names(rows)) {
+            data.table::fifelse(
+                !is.na(rows[["export_path"]]) & nzchar(rows[["export_path"]]),
+                as.character(rows[["export_path"]]),
+                ""
+            )
+        } else {
+            rep.int("", nrow(rows))
+        }
+    )
+    seq_key <- if ("sequence_id" %in% names(rows)) {
+        data.table::fifelse(
+            is.na(rows[["sequence_id"]]),
+            "",
+            as.character(rows[["sequence_id"]])
+        )
+    } else {
+        rep.int("", nrow(rows))
+    }
+    yr_key <- if ("weather_year" %in% names(rows)) {
+        suppressWarnings(as.integer(rows[["weather_year"]]))
+    } else {
+        rep.int(NA_integer_, nrow(rows))
+    }
+    ord <- order(
+        as.character(rows[["case_id"]]),
+        seq_key,
+        yr_key,
+        eff,
+        as.character(rows[["output_id"]]),
+        na.last = FALSE,
+        method = "radix"
+    )
+    rows[ord]
+}
+# }}}
+
+# Resolve a persisted delivery directory to an absolute root, recovering the
+# original directory from recorded case export paths for older relative receipts.
+# shift_inspect__resolve_target_dir_norm {{{
+shift_inspect__resolve_target_dir_norm <- function(
+    target_dir,
+    target_layout = NULL,
+    matched = NULL,
+    cases = NULL
+) {
+    if (!grepl("^(/|[A-Za-z]:[/\\\\]|~)", target_dir)) {
+        cand <- data.table::data.table()
+        if (
+            !is.null(cases) &&
+                is.data.frame(cases) &&
+                nrow(cases) &&
+                "export_path" %in% names(cases)
+        ) {
+            exp_cases <- as.character(cases[["export_path"]])
+            abs_idx <- collapse::whichv(
+                !is.na(exp_cases) & grepl("^(/|[A-Za-z]:[/\\\\])", exp_cases),
+                TRUE
+            )
+            if (length(abs_idx)) {
+                c_dt <- data.table::as.data.table(
+                    cases[abs_idx[1L], , drop = FALSE]
+                )
+                if (
+                    !is.null(matched) &&
+                        is.data.frame(matched) &&
+                        nrow(matched) &&
+                        "output_id" %in% names(c_dt) &&
+                        "output_id" %in% names(matched)
+                ) {
+                    oid <- state__chr1(c_dt[["output_id"]][[1L]])
+                    m_row <- matched[matched[["output_id"]] == oid]
+                    if (nrow(m_row)) {
+                        c_dt <- data.table::copy(m_row[1L])
+                        data.table::set(
+                            c_dt,
+                            j = "export_path",
+                            value = exp_cases[[abs_idx[1L]]]
+                        )
+                    }
+                }
+                cand <- c_dt
+            }
+        }
+        if (
+            !nrow(cand) &&
+                !is.null(matched) &&
+                is.data.frame(matched) &&
+                nrow(matched) &&
+                "export_path" %in% names(matched)
+        ) {
+            exp_out <- as.character(matched[["export_path"]])
+            abs_idx <- collapse::whichv(
+                !is.na(exp_out) & grepl("^(/|[A-Za-z]:[/\\\\])", exp_out),
+                TRUE
+            )
+            if (length(abs_idx)) {
+                cand <- data.table::as.data.table(
+                    matched[abs_idx[1L], , drop = FALSE]
+                )
+            }
+        }
+        if (nrow(cand)) {
+            abs_p <- sub(
+                "/+$",
+                "",
+                normalizePath(
+                    cand[["export_path"]][[1L]],
+                    winslash = "/",
+                    mustWork = FALSE
+                )
+            )
+            layouts <- if (!is.null(target_layout)) {
+                identical(target_layout, "nested")
+            } else {
+                c(TRUE, FALSE)
+            }
+            for (sep_flag in layouts) {
+                suffix <- sub(
+                    "^\\./+",
+                    "",
+                    shift_export__export_target_path(
+                        cand,
+                        dir = ".",
+                        separate = sep_flag
+                    )
+                )
+                if (
+                    !is.na(suffix) &&
+                        nzchar(suffix) &&
+                        endsWith(abs_p, paste0("/", suffix))
+                ) {
+                    return(substr(
+                        abs_p,
+                        1L,
+                        nchar(abs_p) - nchar(suffix) - 1L
+                    ))
+                }
+            }
+        }
+    }
+    sub(
+        "/+$",
+        "",
+        shift_path__canonical_workflow_path(target_dir)
+    )
+}
+# }}}
+
+# Scope morph_id-wide epw_output rows to the specific run or delivery directory
+# so writing another external delivery directory never hijacks earlier runs.
+# shift_inspect__filter_run_outputs {{{
+shift_inspect__filter_run_outputs <- function(
+    outputs,
+    run = NULL,
+    cases = NULL,
+    export_dir = NULL,
+    output_ids = NULL
+) {
+    outputs <- data.table::as.data.table(outputs)
+    if (!nrow(outputs)) {
+        return(outputs)
+    }
+    outputs <- store_catalog__normalize_storage_state(
+        outputs,
+        default_state = "internal",
+        include_export = TRUE
+    )
+    stage_oids <- state__chr_nonempty(output_ids)
+    if (length(stage_oids) && "output_id" %in% names(outputs)) {
+        stage_matched <- outputs[outputs[["output_id"]] %in% stage_oids]
+        if (nrow(stage_matched)) {
+            return(stage_matched)
+        }
+    }
+
+    spec <- NULL
+    target_dir <- state__nonempty_chr1(export_dir, default = NULL)
+    if (!is.null(run)) {
+        if (is.null(target_dir)) {
+            run_dir <- if (S7::S7_inherits(run, ShiftRun)) {
+                run@meta$run$output_dir[[1L]]
+            } else if (S7::S7_inherits(run, ShiftOutputs)) {
+                run@meta$export_dir
+            } else if (is.data.frame(run) && "output_dir" %in% names(run)) {
+                run[["output_dir"]][[1L]]
+            } else {
+                NULL
+            }
+            target_dir <- state__nonempty_chr1(run_dir, default = NULL)
+        }
+        spec_json <- if (S7::S7_inherits(run, ShiftRun)) {
+            run@meta$run$spec_json[[1L]]
+        } else if (is.data.frame(run) && "spec_json" %in% names(run)) {
+            run[["spec_json"]][[1L]]
+        } else {
+            NULL
+        }
+        spec_raw <- state__nonempty_chr1(spec_json, default = NULL)
+        if (!is.null(spec_raw)) {
+            spec <- shift_run_store__decode_json(
+                spec_raw,
+                default = list(),
+                strict = FALSE
+            )
+        }
+    }
+    target_layout <- if (!is.null(spec) && is.list(spec$control)) {
+        state__nonempty_chr1(spec$control$output_layout, default = NULL)
+    } else {
+        NULL
+    }
+    keep_internal_flag <- if (!is.null(spec) && is.list(spec$control)) {
+        spec$control$keep_internal_outputs
+    } else {
+        NULL
+    }
+
+    case_ids <- if (
+        !is.null(cases) &&
+            is.data.frame(cases) &&
+            "output_id" %in% names(cases)
+    ) {
+        state__chr_nonempty(cases[["output_id"]])
+    } else {
+        character()
+    }
+    matched <- if (length(case_ids) && "output_id" %in% names(outputs)) {
+        outputs[outputs[["output_id"]] %in% case_ids]
+    } else {
+        outputs[0L]
+    }
+    if (length(case_ids) && "output_id" %in% names(outputs)) {
+        if (nrow(matched)) {
+            matched_norm <- morph_store__normalize_result_manifest(matched)
+            mc <- suppressWarnings(as.integer(matched_norm[["member_count"]]))
+            if (all(!is.na(mc) & mc == 1L)) {
+                return(matched)
+            }
+            if (any(matched[["storage_state"]] %in% c("internal", "pruned"))) {
+                internal_rows <- outputs[
+                    outputs[["storage_state"]] != "external"
+                ]
+                if (
+                    "case_id" %in%
+                        names(internal_rows) &&
+                        "case_id" %in% names(matched)
+                ) {
+                    matched_cases <- state__chr_nonempty(matched[["case_id"]])
+                    if (length(matched_cases)) {
+                        internal_rows <- internal_rows[
+                            internal_rows[["case_id"]] %in% matched_cases
+                        ]
+                    }
+                }
+                if (
+                    !is.null(target_layout) &&
+                        "path" %in% names(internal_rows) &&
+                        nrow(internal_rows)
+                ) {
+                    separate_flag <- identical(target_layout, "nested")
+                    matched_dt <- data.table::as.data.table(matched[
+                        1L,
+                        ,
+                        drop = FALSE
+                    ])
+                    m_path <- sub(
+                        "^\\./+",
+                        "",
+                        state__chr1(matched_dt[["path"]][[1L]])
+                    )
+                    m_suffix <- sub(
+                        "^\\./+",
+                        "",
+                        shift_export__export_target_path(
+                            matched_dt,
+                            dir = ".",
+                            separate = separate_flag
+                        )
+                    )
+                    matched_root <- if (
+                        !is.na(m_path) &&
+                            nzchar(m_path) &&
+                            !is.na(m_suffix) &&
+                            nzchar(m_suffix) &&
+                            endsWith(m_path, paste0("/", m_suffix))
+                    ) {
+                        substr(
+                            m_path,
+                            1L,
+                            nchar(m_path) - nchar(m_suffix) - 1L
+                        )
+                    } else {
+                        NA_character_
+                    }
+                    rel_paths <- sub(
+                        "^\\./+",
+                        "",
+                        as.character(internal_rows[["path"]])
+                    )
+                    if (!is.na(matched_root) && nzchar(matched_root)) {
+                        keep_layout <- vapply(
+                            seq_len(nrow(internal_rows)),
+                            function(k) {
+                                expected_k <- sub(
+                                    "^\\./+",
+                                    "",
+                                    shift_export__export_target_path(
+                                        data.table::as.data.table(
+                                            internal_rows[k, , drop = FALSE]
+                                        ),
+                                        dir = matched_root,
+                                        separate = separate_flag
+                                    )
+                                )
+                                identical(rel_paths[[k]], expected_k)
+                            },
+                            logical(1L)
+                        )
+                    } else {
+                        internal_root <- if (
+                            !is.null(spec) && is.list(spec$epw)
+                        ) {
+                            state__nonempty_chr1(
+                                spec$epw$dir,
+                                default = "outputs/future-epw"
+                            )
+                        } else {
+                            "outputs/future-epw"
+                        }
+                        internal_root <- sub(
+                            "^\\./+",
+                            "",
+                            sub("/+$", "", internal_root)
+                        )
+                        rel_dirs <- sub("/+$", "", dirname(rel_paths))
+                        root_prefix <- paste0(internal_root, "/")
+                        keep_layout <- if (identical(target_layout, "flat")) {
+                            rel_dirs == internal_root
+                        } else if (identical(target_layout, "nested")) {
+                            startsWith(rel_paths, root_prefix) &
+                                rel_dirs != internal_root
+                        } else {
+                            rep.int(TRUE, nrow(internal_rows))
+                        }
+                    }
+                    if (any(keep_layout)) {
+                        internal_rows <- internal_rows[keep_layout]
+                    }
+                }
+                if (nrow(internal_rows)) {
+                    return(internal_rows)
+                }
+            }
+        }
+    }
+
+    if (!is.null(target_dir) && "export_path" %in% names(outputs)) {
+        target_norm <- shift_inspect__resolve_target_dir_norm(
+            target_dir,
+            target_layout = target_layout,
+            matched = matched,
+            cases = cases
+        )
+        prefix <- paste0(target_norm, "/")
+        exp_raw <- as.character(outputs[["export_path"]])
+        in_dir <- rep.int(FALSE, nrow(outputs))
+        non_empty <- collapse::whichv(!is.na(exp_raw) & nzchar(exp_raw), TRUE)
+        if (length(non_empty)) {
+            exp_norm <- vapply(
+                exp_raw[non_empty],
+                function(p) {
+                    normalizePath(
+                        path.expand(p),
+                        winslash = "/",
+                        mustWork = FALSE
+                    )
+                },
+                character(1L)
+            )
+            in_dir[non_empty] <- if (identical(target_layout, "flat")) {
+                dirname(exp_norm) == target_norm
+            } else if (identical(target_layout, "nested")) {
+                startsWith(exp_norm, prefix) & dirname(exp_norm) != target_norm
+            } else {
+                startsWith(exp_norm, prefix) | exp_norm == target_norm
+            }
+        }
+        ext_in_dir <- outputs[
+            outputs[["storage_state"]] == "external" & in_dir
+        ]
+        if (nrow(ext_in_dir)) {
+            return(ext_in_dir)
+        }
+        if (isFALSE(keep_internal_flag)) {
+            return(ext_in_dir)
+        }
+        internal_rows <- outputs[outputs[["storage_state"]] != "external"]
+        if (nrow(internal_rows)) {
+            return(internal_rows)
+        }
+        return(outputs[0L])
+    }
+
+    if (isFALSE(keep_internal_flag)) {
+        return(outputs[outputs[["storage_state"]] == "external"])
+    }
+    internal_rows <- outputs[outputs[["storage_state"]] != "external"]
+    if (nrow(internal_rows)) {
+        return(internal_rows)
+    }
+    outputs
 }
 # }}}
 
@@ -1188,6 +1644,39 @@ shift_inspect__read_artifact_rows <- function(
 # Read morphed Parquet artifacts with their persisted result identity columns.
 # shift_inspect__read_morph_data {{{
 shift_inspect__read_morph_data <- function(store, results, n, columns) {
+    results <- store_catalog__normalize_storage_state(
+        results,
+        default_state = "internal",
+        include_export = FALSE
+    )
+    if (nrow(results)) {
+        for (i in seq_len(nrow(results))) {
+            if (
+                !identical(
+                    state__chr1(results[["storage_state"]][[i]]),
+                    "pruned"
+                )
+            ) {
+                next
+            }
+            rel_p <- state__chr1(results[["output_path"]][[i]])
+            abs_p <- if (!is.na(rel_p) && nzchar(rel_p)) {
+                store_abs_path(rel_p, root = store$path)
+            } else {
+                ""
+            }
+            if (!nzchar(abs_p) || !file.exists(abs_p)) {
+                cli::cli_abort(
+                    c(
+                        "Morphed Parquet artifact has been pruned after EPW generation.",
+                        "x" = "Missing pruned artifact for result {.val {results$result_id[[i]]}}.",
+                        "i" = "Inspect final EPW data via {.fn shift_outputs} / {.fn shift_data}, or run {.fn shift_resume} to rebuild offline."
+                    ),
+                    class = "epwshiftr_artifact_pruned"
+                )
+            }
+        }
+    }
     shift_inspect__read_artifact_rows(
         store,
         results,
@@ -1217,46 +1706,245 @@ shift_inspect__read_morph_data <- function(store, results, n, columns) {
 }
 # }}}
 
+# Extract non-empty output IDs persisted on a ShiftOutputs stage object.
+# shift_inspect__stage_output_ids {{{
+shift_inspect__stage_output_ids <- function(stage) {
+    if (
+        is.null(stage) ||
+            !S7::S7_inherits(stage, ShiftOutputs) ||
+            !is.data.frame(stage@meta$outputs) ||
+            !nrow(stage@meta$outputs) ||
+            !"output_id" %in% names(stage@meta$outputs)
+    ) {
+        return(character())
+    }
+    state__chr_nonempty(stage@meta$outputs$output_id)
+}
+# }}}
+
+# Resolve one integrity-verified disk path and status ("ok", "missing",
+# "pruned", or "corrupted") per epw_output row, preferring validated exports
+# and safely falling back to verified store-internal EPW copies when present.
+# shift_inspect__resolve_verified_epw_paths {{{
+shift_inspect__resolve_verified_epw_paths <- function(outputs, store) {
+    outputs <- store_catalog__normalize_storage_state(
+        outputs,
+        default_state = "internal",
+        include_export = TRUE
+    )
+    n <- nrow(outputs)
+    paths <- rep.int(NA_character_, n)
+    status <- rep.int("missing", n)
+    if (!n) {
+        return(list(paths = paths, status = status))
+    }
+    store_path <- if (is.character(store)) {
+        state__chr1(store)
+    } else if (!is.null(store)) {
+        state__chr1(store$path)
+    } else {
+        NA_character_
+    }
+    path_cols <- intersect(
+        c("path", "output_path", "relative_path"),
+        names(outputs)
+    )
+    int_col <- if (length(path_cols)) path_cols[[1L]] else NULL
+    has_exp <- "export_path" %in% names(outputs)
+
+    for (i in seq_len(n)) {
+        row_i <- data.table::copy(outputs[i, , drop = FALSE])
+        st <- state__chr1(row_i[["storage_state"]][[1L]])
+        exp_raw <- if (has_exp) {
+            state__chr1(row_i[["export_path"]][[1L]])
+        } else {
+            NA_character_
+        }
+        exp_abs <- if (!is.na(exp_raw) && nzchar(exp_raw)) {
+            path.expand(exp_raw)
+        } else {
+            NA_character_
+        }
+        int_raw <- if (!is.null(int_col)) {
+            state__chr1(row_i[[int_col]][[1L]])
+        } else {
+            NA_character_
+        }
+        int_abs <- if (
+            !is.na(int_raw) &&
+                nzchar(int_raw) &&
+                !is.na(store_path) &&
+                nzchar(store_path)
+        ) {
+            store_abs_path(int_raw, root = store_path)
+        } else {
+            NA_character_
+        }
+
+        if (identical(st, "external")) {
+            if (is.na(exp_abs) || !file.exists(exp_abs)) {
+                status[[i]] <- "missing"
+            } else if (
+                morph_store__export_file_valid(
+                    row_i,
+                    store,
+                    export_path = exp_abs,
+                    verify_hash = TRUE,
+                    require_integrity = TRUE
+                )
+            ) {
+                paths[[i]] <- exp_abs
+                status[[i]] <- "ok"
+            } else {
+                status[[i]] <- "corrupted"
+            }
+            next
+        }
+
+        if (identical(st, "pruned")) {
+            if (is.na(exp_abs) || !file.exists(exp_abs)) {
+                status[[i]] <- "pruned"
+            } else if (
+                morph_store__export_file_valid(
+                    row_i,
+                    store,
+                    export_path = exp_abs,
+                    verify_hash = TRUE,
+                    require_integrity = TRUE
+                )
+            ) {
+                paths[[i]] <- exp_abs
+                status[[i]] <- "ok"
+            } else {
+                status[[i]] <- "corrupted"
+            }
+            next
+        }
+
+        if (
+            !is.na(exp_abs) &&
+                file.exists(exp_abs) &&
+                morph_store__export_file_valid(
+                    row_i,
+                    store,
+                    export_path = exp_abs,
+                    verify_hash = TRUE,
+                    require_integrity = TRUE
+                )
+        ) {
+            paths[[i]] <- exp_abs
+            status[[i]] <- "ok"
+            next
+        }
+        if (
+            !is.na(int_abs) &&
+                file.exists(int_abs) &&
+                morph_store__epw_output_file_valid(
+                    row_i,
+                    store,
+                    verify_hash = TRUE,
+                    check_export = FALSE
+                )
+        ) {
+            paths[[i]] <- int_abs
+            status[[i]] <- "ok"
+        } else if (
+            (!is.na(int_abs) && file.exists(int_abs)) ||
+                (!is.na(exp_abs) && file.exists(exp_abs))
+        ) {
+            status[[i]] <- "corrupted"
+        } else {
+            status[[i]] <- "missing"
+        }
+    }
+    list(paths = paths, status = status)
+}
+# }}}
+
 # Read EPW artifacts with output-manifest identity and bounded weather rows.
 # shift_inspect__read_epw_output_data {{{
 shift_inspect__read_epw_output_data <- function(store, outputs, n, columns) {
-    shift_inspect__read_artifact_rows(
-        store,
+    outputs <- store_catalog__normalize_storage_state(
         outputs,
-        n = n,
-        columns = columns,
-        path_column = "path",
-        reader = function(path, limit, columns) {
-            dt <- epw_file_read(path)$data()
-            if (!is.infinite(limit)) {
-                dt <- utils::head(dt, limit)
-            }
-            dt
-        },
-        metadata = function(records, i) {
-            list(
-                output_id = records$output_id[[i]],
-                morph_id = records$morph_id[[i]],
-                case_id = records$case_id[[i]],
-                source_id = records$source_id[[i]],
-                experiment_id = records$experiment_id[[i]],
-                variant_label = records$variant_label[[i]],
-                period = records$period[[i]],
-                output_type = records$output_type[[i]],
-                sequence_id = records$sequence_id[[i]],
-                weather_year = records$weather_year[[i]],
-                calendar = records$calendar[[i]],
-                stochastic_seed = records$stochastic_seed[[i]],
-                path = records$path[[i]]
-            )
-        },
-        missing = c(
-            "EPW output file is missing.",
-            "x" = "{.path {path}}",
-            "i" = "Run {.fn shift_write} again or inspect {.fn shift_outputs}."
-        ),
-        stage = "EPW output"
+        default_state = "internal",
+        include_export = TRUE
     )
+    n_rows <- nrow(outputs)
+    if (!n_rows || isTRUE(n <= 0L)) {
+        return(data.table::data.table())
+    }
+    pieces <- vector("list", n_rows)
+    remaining <- n
+    for (i in seq_len(n_rows)) {
+        if (remaining <= 0L) {
+            break
+        }
+        row_i <- outputs[i, , drop = FALSE]
+        resolved <- shift_inspect__resolve_verified_epw_paths(row_i, store)
+        st_res <- resolved$status[[1L]]
+        if (identical(st_res, "corrupted")) {
+            cli::cli_abort(
+                c(
+                    "EPW output artifact failed integrity verification.",
+                    "x" = "Corrupted artifact for output {.val {row_i$output_id[[1L]]}}.",
+                    "i" = "Run {.fn shift_resume} or {.fn shift_write} with {.code overwrite = TRUE} to rebuild this EPW output."
+                ),
+                class = "epwshiftr_artifact_corrupted"
+            )
+        }
+        if (identical(st_res, "pruned")) {
+            cli::cli_abort(
+                c(
+                    "EPW output artifact has been pruned from store storage.",
+                    "x" = "Missing pruned artifact for output {.val {row_i$output_id[[1L]]}}.",
+                    "i" = "Run {.fn shift_resume} to rebuild this EPW output offline."
+                ),
+                class = "epwshiftr_artifact_pruned"
+            )
+        }
+        if (!identical(st_res, "ok")) {
+            cli::cli_abort(c(
+                "EPW output file path is missing for output {.val {row_i$output_id[[1L]]}}.",
+                "i" = "Run {.fn shift_write} or {.fn shift_resume} to rebuild this EPW output."
+            ))
+        }
+        dt <- data.table::as.data.table(
+            epw_file_read(resolved$paths[[1L]])$data()
+        )
+        if (!is.infinite(remaining)) {
+            dt <- utils::head(dt, remaining)
+        }
+        dt <- shift_inspect__add_constant_columns(
+            dt,
+            list(
+                output_id = row_i$output_id[[1L]],
+                morph_id = row_i$morph_id[[1L]],
+                case_id = row_i$case_id[[1L]],
+                source_id = row_i$source_id[[1L]],
+                experiment_id = row_i$experiment_id[[1L]],
+                variant_label = row_i$variant_label[[1L]],
+                period = row_i$period[[1L]],
+                output_type = row_i$output_type[[1L]],
+                sequence_id = row_i$sequence_id[[1L]],
+                weather_year = row_i$weather_year[[1L]],
+                calendar = row_i$calendar[[1L]],
+                stochastic_seed = row_i$stochastic_seed[[1L]],
+                path = row_i$path[[1L]],
+                export_path = row_i$export_path[[1L]]
+            )
+        )
+        pieces[[i]] <- shift_inspect__select_data_columns(
+            dt,
+            columns,
+            "EPW output"
+        )
+        remaining <- remaining - nrow(dt)
+    }
+    pieces <- Filter(Negate(is.null), pieces)
+    if (!length(pieces)) {
+        return(data.table::data.table())
+    }
+    data.table::rbindlist(pieces, use.names = TRUE, fill = TRUE)
 }
 # }}}
 
@@ -1682,6 +2370,17 @@ shift_inspect__result <- function(x, store = NULL) {
                     nzchar(morph_id)
             ) {
                 outputs <- shift_inspect__epw_output_rows(opened, morph_id)
+                cases <- shift_run_store__cases_read(opened, run@ids$run_id)
+                outputs <- shift_inspect__filter_run_outputs(
+                    outputs,
+                    run = run,
+                    cases = cases
+                )
+                outputs <- shift_outputs_enrich__attach_run_export_paths(
+                    outputs,
+                    run = run,
+                    cases = cases
+                )
                 if (nrow(outputs)) {
                     export_dir <- state__chr1(run@meta$run$output_dir[[1L]])
                     if (is.na(export_dir) || !nzchar(export_dir)) {
@@ -1702,7 +2401,9 @@ shift_inspect__result <- function(x, store = NULL) {
                         meta = list(
                             format = "epw",
                             outputs = outputs,
-                            paths = outputs$path,
+                            paths = shift_stage__effective_output_paths(
+                                outputs
+                            ),
                             export_dir = export_dir
                         )
                     ))
@@ -2051,7 +2752,13 @@ shift_data <- function(
                 "epw",
                 store_path = x@store_path,
                 ids = list(morph_id = morph_id),
-                meta = list(outputs = shift_outputs(x))
+                meta = list(
+                    outputs = shift_outputs(x),
+                    export_dir = state__nonempty_chr1(
+                        x@meta$run$output_dir[[1L]],
+                        default = NULL
+                    )
+                )
             )
         }
         return(shift_data(
@@ -2118,6 +2825,8 @@ shift_data <- function(
             if (!nrow(results)) {
                 return(data.table::data.table())
             }
+            # Multi-year plans share one Parquet file across annual summary rows.
+            results <- unique(results, by = "output_path")
 
             # Keep Parquet projection in DuckDB across bounded multi-file batches
             # while preserving record ordering and the cross-file row allowance.
@@ -2170,6 +2879,24 @@ shift_data <- function(
                 store,
                 ids$morph_id,
                 case_id = case_id
+            )
+            stage_oids <- shift_inspect__stage_output_ids(x)
+            outputs <- shift_inspect__filter_run_outputs(
+                outputs,
+                run = x,
+                export_dir = x@meta$export_dir,
+                output_ids = stage_oids
+            )
+            if (is.data.frame(x@meta$outputs) && nrow(x@meta$outputs)) {
+                outputs <- shift_outputs_enrich__attach_export_path(
+                    outputs,
+                    x@meta$outputs,
+                    overwrite = TRUE
+                )
+            }
+            outputs <- shift_outputs_enrich__strip_secondary_exports(
+                outputs,
+                x
             )
             if (!nrow(outputs)) {
                 return(data.table::data.table())
@@ -2608,6 +3335,11 @@ shift_outputs <- function(x, store = NULL, refresh = TRUE, aggregated = FALSE) {
                         raw <- shift_inspect__epw_output_rows(
                             run_store,
                             morph_id
+                        )
+                        raw <- shift_inspect__filter_run_outputs(
+                            raw,
+                            run = stage,
+                            cases = cases
                         )
                         shift_outputs_enrich__attach_export_path(
                             raw,

@@ -364,9 +364,7 @@ shift_run__task_output_paths <- function(result) {
     if (!S7::S7_inherits(result, ShiftOutputs)) {
         return(character())
     }
-    rows <- shift_outputs(result)
-    path <- if ("export_path" %in% names(rows)) rows$export_path else rows$path
-    as.character(path[!is.na(path) & nzchar(path)])
+    shift_stage__effective_output_paths(shift_outputs(result))
 }
 # }}}
 
@@ -405,7 +403,7 @@ shift_run__task_execute <- function(
     checkmate::assert_flag(auto_complete)
     ui <- shift_run__task_ui(ui)
     store_value <- shift_run__task_store_value(x, store)
-    opened <- shift_inspect__store(store_value, create = TRUE)
+    opened <- shift_run_store__open_with_retry(store_value, create = TRUE)
     own_store <- !inherits(store_value, "EsgStore")
     if (isTRUE(own_store)) {
         on.exit(try(opened$close(), silent = TRUE), add = TRUE)
@@ -699,6 +697,379 @@ shift_run__task_execute <- function(
 }
 # }}}
 
+# Decode a persisted JSON array of plan or reference identifiers.
+# shift_run__decode_id_json {{{
+shift_run__decode_id_json <- function(raw) {
+    vals <- shift_run_store__decode_json(
+        raw,
+        default = character(),
+        strict = FALSE
+    )
+    state__chr_nonempty(unlist(vals, use.names = FALSE))
+}
+# }}}
+
+# Check whether all persisted extraction plans and Parquet files for a completed
+# future_epw run still exist on disk and pass store integrity validation so
+# offline batch repair skips source prefetch only when extracts are intact.
+# shift_run__extracts_complete {{{
+shift_run__extracts_complete <- function(store, run_id) {
+    run <- shift_run_store__read_run(store, run_id)
+    if (nrow(run) != 1L) {
+        return(FALSE)
+    }
+    cases <- shift_run_store__cases_read(store, run_id)
+    if (!nrow(cases) || any(!cases[["status"]] %in% c("ready", "completed"))) {
+        return(FALSE)
+    }
+    future_ids <- shift_run__decode_id_json(run[["plan_ids_json"]][[1L]])
+    if (!length(future_ids)) {
+        return(FALSE)
+    }
+    ref_ids <- shift_run__decode_id_json(run[["reference_plan_ids_json"]][[1L]])
+    all_ids <- collapse::funique(c(future_ids, ref_ids), sort = FALSE)
+    cov <- store$coverage(plan_id = all_ids)
+    if (
+        !nrow(cov) ||
+            !all(all_ids %in% cov[["plan_id"]]) ||
+            !all(cov[["complete"]] %in% TRUE)
+    ) {
+        return(FALSE)
+    }
+    res <- store_catalog__read_in(
+        store__conn(store),
+        "extraction_result",
+        "plan_id",
+        all_ids
+    )
+    res <- store_catalog__normalize_storage_state(
+        res,
+        default_state = "internal",
+        include_export = FALSE
+    )
+    if (!nrow(res) || any(res[["storage_state"]] == "pruned")) {
+        return(FALSE)
+    }
+    rel_paths <- res[["output_path"]]
+    if (anyNA(rel_paths) || any(!nzchar(rel_paths))) {
+        return(FALSE)
+    }
+    abs_paths <- vapply(
+        collapse::funique(rel_paths, sort = FALSE),
+        store_abs_path,
+        character(1L),
+        root = store$path,
+        USE.NAMES = FALSE
+    )
+    if (!all(file.exists(abs_paths))) {
+        return(FALSE)
+    }
+    art_ids <- state__chr_nonempty(res[["artifact_id"]])
+    if (length(art_ids) != nrow(res)) {
+        return(FALSE)
+    }
+    val <- tryCatch(
+        store$validate(artifact_id = collapse::funique(art_ids, sort = FALSE)),
+        error = function(e) NULL
+    )
+    !is.null(val) &&
+        nrow(val) > 0L &&
+        all(art_ids %in% val[["artifact_id"]]) &&
+        !any(val[["status"]] == "pruned") &&
+        all(val[["exists"]] %in% TRUE) &&
+        all(val[["checksum_ok"]] %in% TRUE) &&
+        all(val[["size_ok"]] %in% TRUE)
+}
+# }}}
+
+# Collect all disk EPW paths and persisted output IDs already owned by
+# completed cases of a persisted run so recovery may safely replace its own
+# damaged or re-morphable deliveries without overwriting unrelated runs.
+# shift_run__owned_outputs {{{
+shift_run__owned_outputs <- function(store, run_id) {
+    empty <- list(paths = character(), output_ids = character())
+    run <- shift_run_store__read_run(store, run_id)
+    if (nrow(run) != 1L) {
+        return(empty)
+    }
+    cases <- shift_run_store__cases_read(store, run_id)
+    completed <- cases[cases[["status"]] == "completed"]
+    if (!nrow(completed)) {
+        return(empty)
+    }
+    owned <- state__chr_nonempty(completed[["export_path"]])
+    owned_ids <- if ("output_id" %in% names(completed)) {
+        state__chr_nonempty(completed[["output_id"]])
+    } else {
+        character()
+    }
+    morph_id <- state__chr1(run[["morph_id"]][[1L]])
+    if (!is.na(morph_id) && nzchar(morph_id)) {
+        outputs <- shift_inspect__filter_run_outputs(
+            store_catalog__read_in(
+                store__conn(store),
+                "epw_output",
+                "morph_id",
+                morph_id
+            ),
+            run = run[1L],
+            cases = completed
+        )
+        outputs <- shift_outputs_enrich__attach_run_export_paths(
+            outputs,
+            run = run[1L],
+            cases = completed
+        )
+        if (nrow(outputs)) {
+            if ("output_id" %in% names(outputs)) {
+                owned_ids <- c(
+                    owned_ids,
+                    state__chr_nonempty(outputs[["output_id"]])
+                )
+            }
+            if ("export_path" %in% names(outputs)) {
+                owned <- c(
+                    owned,
+                    state__chr_nonempty(outputs[["export_path"]])
+                )
+            }
+            if ("path" %in% names(outputs)) {
+                int_rel <- state__chr_nonempty(outputs[["path"]])
+                if (length(int_rel)) {
+                    owned <- c(
+                        owned,
+                        vapply(
+                            int_rel,
+                            store_abs_path,
+                            character(1L),
+                            root = store$path,
+                            USE.NAMES = FALSE
+                        )
+                    )
+                }
+            }
+        }
+    }
+    owned <- state__chr_nonempty(owned)
+    owned_ids <- collapse::funique(state__chr_nonempty(owned_ids), sort = FALSE)
+    paths <- if (length(owned)) {
+        collapse::funique(
+            normalizePath(path.expand(owned), winslash = "/", mustWork = FALSE),
+            sort = FALSE
+        )
+    } else {
+        character()
+    }
+    list(paths = paths, output_ids = owned_ids)
+}
+# }}}
+
+# Return all normalized disk EPW paths owned by completed cases of a run.
+# shift_run__owned_output_paths {{{
+shift_run__owned_output_paths <- function(store, run_id) {
+    shift_run__owned_outputs(store, run_id)$paths
+}
+# }}}
+
+# Return all persisted output_id values owned by completed cases of a run.
+# shift_run__owned_output_ids {{{
+shift_run__owned_output_ids <- function(store, run_id) {
+    shift_run__owned_outputs(store, run_id)$output_ids
+}
+# }}}
+
+# Reset only saved extraction plans whose Parquet artifacts are missing, pruned,
+# or fail integrity validation so recovery re-extracts damaged partitions
+# while reusing intact historical and future plans offline.
+# shift_run__reset_invalid_extract_plans {{{
+shift_run__reset_invalid_extract_plans <- function(store, run_ids) {
+    run_ids <- collapse::funique(state__chr_nonempty(run_ids), sort = FALSE)
+    if (!length(run_ids)) {
+        return(invisible(character()))
+    }
+    conn <- store__conn(store)
+    runs <- store_catalog__read_in(conn, "shift_run", "run_id", run_ids)
+    if (!nrow(runs)) {
+        return(invisible(character()))
+    }
+    all_ids <- collapse::funique(
+        unlist(
+            lapply(seq_len(nrow(runs)), function(i) {
+                c(
+                    shift_run__decode_id_json(runs[["plan_ids_json"]][[i]]),
+                    shift_run__decode_id_json(
+                        runs[["reference_plan_ids_json"]][[i]]
+                    )
+                )
+            }),
+            use.names = FALSE
+        ),
+        sort = FALSE
+    )
+    if (!length(all_ids)) {
+        return(invisible(character()))
+    }
+    plans <- store_catalog__read_in(conn, "extraction_plan", "plan_id", all_ids)
+    done_ids <- if (nrow(plans) && "status" %in% names(plans)) {
+        state__chr_nonempty(plans[["plan_id"]][plans[["status"]] == "done"])
+    } else {
+        character()
+    }
+    if (!length(done_ids)) {
+        return(invisible(character()))
+    }
+    res <- store_catalog__read_in(
+        conn,
+        "extraction_result",
+        "plan_id",
+        done_ids
+    )
+    res <- store_catalog__normalize_storage_state(
+        res,
+        default_state = "internal",
+        include_export = FALSE
+    )
+    bad_plan_ids <- setdiff(done_ids, state__chr_nonempty(res[["plan_id"]]))
+    abs_p <- character(nrow(res))
+    if (nrow(res)) {
+        rel_p <- as.character(res[["output_path"]])
+        has_rel <- !is.na(rel_p) & nzchar(rel_p)
+        if (any(has_rel)) {
+            abs_p[has_rel] <- vapply(
+                rel_p[has_rel],
+                store_abs_path,
+                character(1L),
+                root = store$path,
+                USE.NAMES = FALSE
+            )
+        }
+        file_ok <- has_rel &
+            nzchar(abs_p) &
+            file.exists(abs_p) &
+            !dir.exists(abs_p)
+        art_col <- as.character(res[["artifact_id"]])
+        art_ids <- collapse::funique(state__chr_nonempty(art_col), sort = FALSE)
+        existing_arts <- if (length(art_ids)) {
+            store_catalog__read_in(conn, "artifact", "artifact_id", art_ids)
+        } else {
+            data.table::data.table()
+        }
+        val <- if (nrow(existing_arts)) {
+            store$validate(
+                artifact_id = state__chr_nonempty(
+                    existing_arts[["artifact_id"]]
+                )
+            )
+        } else {
+            NULL
+        }
+        art_ok <- rep.int(FALSE, nrow(res))
+        if (!is.null(val) && nrow(val)) {
+            idx_v <- match(art_col, val[["artifact_id"]])
+            has_v <- !is.na(idx_v)
+            art_ok[has_v] <- (val[["exists"]][idx_v[has_v]] %in% TRUE) &
+                (val[["checksum_ok"]][idx_v[has_v]] %in% TRUE) &
+                (val[["size_ok"]][idx_v[has_v]] %in% TRUE) &
+                (val[["status"]][idx_v[has_v]] != "pruned")
+        }
+        row_bad <- (res[["storage_state"]] == "pruned") |
+            !has_rel |
+            !file_ok |
+            is.na(art_col) |
+            !nzchar(art_col) |
+            !art_ok
+        if (any(row_bad)) {
+            bad_plan_ids <- collapse::funique(
+                c(bad_plan_ids, state__chr_nonempty(res[["plan_id"]][row_bad])),
+                sort = FALSE
+            )
+        }
+    }
+    if (!length(bad_plan_ids)) {
+        return(invisible(character()))
+    }
+    if (nrow(res)) {
+        imported_art_ids <- store_exchange__imported_artifact_ids(
+            existing_arts
+        )
+        bad_mask <- res[["plan_id"]] %in% bad_plan_ids
+        own_bad <- bad_mask &
+            !(as.character(res[["artifact_id"]]) %in% imported_art_ids)
+        bad_paths <- state__chr_nonempty(abs_p[own_bad])
+        if (length(bad_paths)) {
+            bad_paths <- collapse::funique(bad_paths, sort = FALSE)
+            extracts_root <- file.path(store$path, "extracts")
+            owned_in_store <- shift_prune__path_in_subtree(
+                bad_paths,
+                extracts_root,
+                store_path = store$path,
+                expected_rel = "extracts"
+            )
+            bad_paths <- bad_paths[owned_in_store]
+            if (length(bad_paths)) {
+                all_ext <- data.table::as.data.table(ddb_read_table(
+                    conn,
+                    "extraction_result"
+                ))
+                all_ext <- store_catalog__normalize_storage_state(
+                    all_ext,
+                    default_state = "internal",
+                    include_export = FALSE
+                )
+                other_ext <- all_ext[
+                    all_ext[["storage_state"]] != "pruned" &
+                        !(all_ext[["plan_id"]] %in% bad_plan_ids)
+                ]
+                other_norm <- character()
+                if (nrow(other_ext)) {
+                    other_rel <- state__chr_nonempty(other_ext[["output_path"]])
+                    if (length(other_rel)) {
+                        other_abs <- vapply(
+                            collapse::funique(other_rel, sort = FALSE),
+                            store_abs_path,
+                            character(1L),
+                            root = store$path,
+                            USE.NAMES = FALSE
+                        )
+                        other_norm <- normalizePath(
+                            other_abs,
+                            winslash = "/",
+                            mustWork = FALSE
+                        )
+                    }
+                }
+                bad_norm <- normalizePath(
+                    bad_paths,
+                    winslash = "/",
+                    mustWork = FALSE
+                )
+                bad_paths <- bad_paths[!(bad_norm %in% other_norm)]
+            }
+            for (bp in bad_paths) {
+                if (file.exists(bp) && !dir.exists(bp)) {
+                    unlink(bp, force = TRUE, expand = FALSE)
+                }
+            }
+        }
+    }
+    store__with_store_lock(store, {
+        store__delete_by_key(
+            store,
+            "extraction_result",
+            "plan_id",
+            bad_plan_ids
+        )
+        sql <- sprintf(
+            "UPDATE extraction_plan SET status = 'pending', updated_at = %s WHERE plan_id IN (%s)",
+            ddb_literal(conn, state__now_utc()),
+            paste(ddb_literal(conn, bad_plan_ids), collapse = ",")
+        )
+        ddb_exec(conn, sql)
+    })
+    invisible(bad_plan_ids)
+}
+# }}}
+
 # Verify that a completed run still owns every required EPW and exported file.
 # A terminal database status alone is insufficient after files have been moved
 # or manually removed from either the store or the delivery directory.
@@ -722,6 +1093,20 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
         return(FALSE)
     }
 
+    has_json <- if ("exports_json" %in% names(required)) {
+        ej <- as.character(required[["exports_json"]])
+        !is.na(ej) & nzchar(ej)
+    } else {
+        rep.int(FALSE, nrow(required))
+    }
+    if (
+        any(!has_json) &&
+            (anyNA(required[["output_id"]][!has_json]) ||
+                any(!nzchar(required[["output_id"]][!has_json])))
+    ) {
+        return(FALSE)
+    }
+
     morph_id <- state__chr1(run[["morph_id"]][[1L]])
     if (is.na(morph_id) || !nzchar(morph_id)) {
         return(FALSE)
@@ -734,19 +1119,11 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
             morph_id
         )
     )
-    run_export_dir <- if ("output_dir" %in% names(run)) {
-        state__nonempty_chr1(run[["output_dir"]][[1L]], default = NULL)
-    } else {
-        NULL
-    }
-    has_json <- if ("exports_json" %in% names(required)) {
-        ej <- as.character(required[["exports_json"]])
-        !is.na(ej) & nzchar(ej)
-    } else {
-        rep.int(FALSE, nrow(required))
-    }
-
-    req_parts <- list()
+    decoded_by_case <- stats::setNames(
+        vector("list", nrow(required)),
+        seq_len(nrow(required))
+    )
+    req_json_ids <- character()
     if (any(has_json)) {
         json_idx <- collapse::whichv(has_json, TRUE)
         decoded <- lapply(
@@ -756,85 +1133,201 @@ shift_run__run_artifacts_complete <- function(store, run_id) {
         if (any(vapply(decoded, nrow, integer(1L)) == 0L)) {
             return(FALSE)
         }
-        req_parts <- c(req_parts, decoded)
-    }
-    if (any(!has_json)) {
-        legacy_req <- required[!has_json]
-        if (!nrow(all_outputs)) {
+        req_dt <- data.table::rbindlist(decoded, use.names = TRUE)
+        if (
+            !nrow(req_dt) ||
+                anyNA(req_dt[["output_id"]]) ||
+                any(!nzchar(req_dt[["output_id"]]))
+        ) {
             return(FALSE)
         }
-        m_out <- shift_outputs_enrich__match_rows(
-            all_outputs,
-            legacy_req,
-            c("source_id", "experiment_id", "variant_label", "period")
-        )
-        matched_rows <- collapse::whichNA(m_out, invert = TRUE)
-        if (!length(matched_rows)) {
+        req_json_paths <- state__chr_nonempty(req_dt[["export_path"]])
+        if (
+            length(req_json_paths) &&
+                any(!file.exists(path.expand(req_json_paths)))
+        ) {
             return(FALSE)
         }
-        legacy_out <- data.table::copy(all_outputs[matched_rows])
-        grp <- m_out[matched_rows]
-        counts <- tabulate(grp, nbins = nrow(legacy_req))
-        if (any(counts == 0L)) {
-            return(FALSE)
+        req_json_ids <- collapse::funique(
+            as.character(req_dt[["output_id"]]),
+            sort = FALSE
+        )
+        for (idx_k in seq_along(json_idx)) {
+            decoded_by_case[[json_idx[[idx_k]]]] <- decoded[[idx_k]]
         }
-        mc <- as.integer(legacy_out[["member_count"]])
-        for (g_i in seq_len(nrow(legacy_req))) {
-            g_mc <- collapse::na_rm(unique(mc[grp == g_i]))
-            if (length(g_mc) != 1L || counts[[g_i]] != g_mc) {
-                return(FALSE)
-            }
+    }
+
+    outputs <- shift_inspect__filter_run_outputs(
+        all_outputs,
+        run = run,
+        cases = required,
+        output_ids = if (all(has_json) && length(req_json_ids)) {
+            req_json_ids
+        } else {
+            NULL
         }
-        shift_outputs_enrich__attach_case_exports(
-            legacy_out,
-            legacy_req,
-            export_dir = run_export_dir
-        )
-        req_parts[[length(req_parts) + 1L]] <- data.table::data.table(
-            output_id = as.character(legacy_out[["output_id"]]),
-            export_path = if ("export_path" %in% names(legacy_out)) {
-                as.character(legacy_out[["export_path"]])
-            } else {
-                rep.int(NA_character_, nrow(legacy_out))
-            }
-        )
-    }
-    req_dt <- if (length(req_parts)) {
-        data.table::rbindlist(req_parts, use.names = TRUE)
-    } else {
-        data.table::data.table(
-            output_id = character(),
-            export_path = character()
-        )
-    }
-    req_ids <- req_dt[["output_id"]]
-    req_paths <- req_dt[["export_path"]]
+    )
+    outputs <- store_catalog__normalize_storage_state(
+        outputs,
+        default_state = "internal",
+        include_export = TRUE
+    )
     if (
-        !length(req_ids) ||
-            anyNA(req_ids) ||
-            any(!nzchar(req_ids)) ||
-            anyNA(req_paths) ||
-            any(!nzchar(req_paths)) ||
-            any(!file.exists(path.expand(req_paths)))
+        !nrow(outputs) ||
+            (length(req_json_ids) &&
+                !all(req_json_ids %in% outputs[["output_id"]]))
     ) {
         return(FALSE)
     }
 
-    outputs <- all_outputs[all_outputs[["output_id"]] %in% req_ids]
-    if (
-        nrow(outputs) != data.table::uniqueN(req_ids) ||
-            any(is.na(outputs[["path"]])) ||
-            any(!nzchar(outputs[["path"]]))
-    ) {
+    exp_req <- required[["export_path"]]
+    exp_req <- exp_req[!is.na(exp_req) & nzchar(exp_req)]
+    if (length(exp_req) && any(!file.exists(path.expand(exp_req)))) {
         return(FALSE)
     }
-    paths <- vapply(
-        outputs[["path"]],
-        store_abs_path,
-        character(1L),
-        root = store$path
+
+    outputs <- morph_store__normalize_result_manifest(outputs)
+    run_dir_raw <- state__nonempty_chr1(
+        run[["output_dir"]][[1L]],
+        default = NULL
     )
-    all(file.exists(paths))
+    run_spec <- shift_run_store__decode_json(
+        state__nonempty_chr1(run[["spec_json"]][[1L]], default = ""),
+        default = list(),
+        strict = FALSE
+    )
+    run_layout <- if (is.list(run_spec$control)) {
+        state__nonempty_chr1(
+            run_spec$control$output_layout,
+            default = "nested"
+        )
+    } else {
+        "nested"
+    }
+    for (j in seq_len(nrow(required))) {
+        req_oid <- required[["output_id"]][[j]]
+        hit <- outputs[
+            outputs[["source_id"]] == required[["source_id"]][[j]] &
+                outputs[["experiment_id"]] ==
+                    required[["experiment_id"]][[
+                        j
+                    ]] &
+                outputs[["variant_label"]] ==
+                    required[["variant_label"]][[
+                        j
+                    ]] &
+                outputs[["period"]] == required[["period"]][[j]]
+        ]
+        dec_j <- decoded_by_case[[j]]
+        if (!nrow(hit)) {
+            return(FALSE)
+        }
+        if (isTRUE(has_json[[j]])) {
+            if (!all(dec_j[["output_id"]] %in% hit[["output_id"]])) {
+                return(FALSE)
+            }
+        } else if (!req_oid %in% hit[["output_id"]]) {
+            return(FALSE)
+        }
+        expected <- collapse::na_rm(collapse::funique(
+            as.integer(hit[["member_count"]]),
+            sort = FALSE
+        ))
+        member_keys <- paste(
+            hit[["output_type"]],
+            hit[["sequence_id"]],
+            hit[["weather_year"]],
+            sep = "\r"
+        )
+        if (
+            length(expected) != 1L ||
+                nrow(hit) != expected ||
+                anyDuplicated(member_keys)
+        ) {
+            return(FALSE)
+        }
+        dec_exp_map <- if (isTRUE(has_json[[j]]) && nrow(dec_j)) {
+            stats::setNames(
+                as.character(dec_j[["export_path"]]),
+                as.character(dec_j[["output_id"]])
+            )
+        } else {
+            character()
+        }
+        req_exp <- state__chr1(required[["export_path"]][[j]])
+        sep_j <- if (
+            nrow(hit) > 1L &&
+                !is.null(run_dir_raw) &&
+                !is.na(req_exp) &&
+                nzchar(req_exp)
+        ) {
+            !identical(
+                store_normalize_path(dirname(req_exp)),
+                store_normalize_path(run_dir_raw)
+            )
+        } else {
+            identical(run_layout, "nested")
+        }
+        for (m in seq_len(nrow(hit))) {
+            row_m <- data.table::copy(hit[m])
+            st_m <- state__chr1(row_m[["storage_state"]][[1L]])
+            row_exp <- state__chr1(row_m[["export_path"]][[1L]])
+            oid_m <- state__chr1(row_m[["output_id"]][[1L]])
+            check_exp <- TRUE
+            if (oid_m %in% names(dec_exp_map)) {
+                dec_exp_m <- state__chr1(dec_exp_map[[oid_m]])
+                if (!is.na(dec_exp_m) && nzchar(dec_exp_m)) {
+                    data.table::set(
+                        row_m,
+                        j = "export_path",
+                        value = dec_exp_m
+                    )
+                } else if (identical(st_m, "internal")) {
+                    check_exp <- FALSE
+                }
+            } else if (st_m %in% c("internal", "pruned")) {
+                if (nrow(hit) == 1L && !is.na(req_exp) && nzchar(req_exp)) {
+                    req_norm <- store_normalize_path(req_exp)
+                    row_norm <- if (!is.na(row_exp) && nzchar(row_exp)) {
+                        store_normalize_path(row_exp)
+                    } else {
+                        NA_character_
+                    }
+                    if (!identical(row_norm, req_norm)) {
+                        data.table::set(
+                            row_m,
+                            j = "export_path",
+                            value = req_exp
+                        )
+                    }
+                } else if (nrow(hit) > 1L && !is.null(run_dir_raw)) {
+                    member_exp <- shift_export__export_target_path(
+                        row_m,
+                        dir = run_dir_raw,
+                        separate = sep_j
+                    )
+                    data.table::set(
+                        row_m,
+                        j = "export_path",
+                        value = member_exp
+                    )
+                } else if (identical(st_m, "internal")) {
+                    check_exp <- FALSE
+                }
+            }
+            if (
+                !morph_store__epw_output_file_valid(
+                    row_m,
+                    store,
+                    verify_hash = TRUE,
+                    check_export = check_exp
+                )
+            ) {
+                return(FALSE)
+            }
+        }
+    }
+    TRUE
 }
 # }}}
 
@@ -2311,7 +2804,8 @@ shift_run__extract_reanalysis <- function(
             raw = raw,
             identities = identities,
             overwrite = overwrite,
-            extraction_method = extraction_method
+            extraction_method = extraction_method,
+            resume = resume
         )
         plan_id_list[[s_idx]] <- as.character(persisted@ids$plan_id)
         diagnostics_list[[s_idx]] <- persisted@diagnostics
@@ -4089,6 +4583,12 @@ shift_run__plan_phase_extract <- function(
         vector("list", length(roles)),
         names(roles)
     )
+    # Re-acquiring after saved-extract validation failed must overwrite only
+    # plans whose saved artifacts actually failed integrity validation.
+    if (!isTRUE(ctx$overwrite) && isTRUE(ctx$repair_corrupted)) {
+        shift_run__reset_invalid_extract_plans(ctx$store, ctx$exclude_run_ids)
+    }
+    extract_overwrite <- isTRUE(ctx$overwrite)
     # Future and reference are two ordered I/O stages. Share their
     # execution contract while preserving role-specific selection and overrides.
     for (role in names(roles)) {
@@ -4107,7 +4607,7 @@ shift_run__plan_phase_extract <- function(
             ),
             method = ctx$control@extraction_method,
             fallback = fallback,
-            overwrite = ctx$overwrite,
+            overwrite = extract_overwrite,
             resume = ctx$resume,
             overrides = input$overrides,
             reporter = ctx$reporter
@@ -4115,7 +4615,7 @@ shift_run__plan_phase_extract <- function(
         extracted <- shift_climate__derive_hurs_climate(
             extracted,
             ctx$meta$recipe,
-            overwrite = ctx$overwrite,
+            overwrite = extract_overwrite,
             resume = ctx$resume,
             reporter = ctx$reporter
         )
@@ -4338,14 +4838,29 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
             dir = "outputs/future-epw",
             separate = identical(ctx$control@output_layout, "nested"),
             export_dir = NULL,
+            keep_internal_outputs = isTRUE(ctx$control@keep_internal_outputs),
+            reclaim_morph_parquet = TRUE,
             overwrite = ctx$overwrite,
-            resume = ctx$resume
+            resume = ctx$resume,
+            repair_corrupted = isTRUE(ctx$repair_corrupted),
+            owned_export_paths = shift_stage__coalesce(
+                ctx$owned_export_paths,
+                character()
+            ),
+            owned_output_ids = shift_stage__coalesce(
+                ctx$owned_output_ids,
+                character()
+            ),
+            exclude_run_ids = shift_stage__coalesce(
+                ctx$exclude_run_ids,
+                character()
+            )
         ),
         ctx$meta$epw
     )
     outputs_stage <- shift_run__do_call_with_reporter(
         ctx$reporter,
-        shift_write,
+        shift_run__write_morphed_outputs,
         c(list(morphed), epw_args)
     )
     output_rows <- shift_outputs(outputs_stage)
@@ -4393,6 +4908,94 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
 }
 # }}}
 
+# Reconstruct ready climate stages directly from complete persisted extraction
+# plans during resume so offline EPW repair works without remote catalog or
+# subset-store re-resolution across foreground and background execution.
+# shift_run__plan_phase_saved_extracts {{{
+shift_run__plan_phase_saved_extracts <- function(ctx) {
+    if (
+        !isTRUE(ctx$resume) ||
+            !isTRUE(shift_run__extracts_complete(ctx$store, ctx$run_id))
+    ) {
+        return(NULL)
+    }
+    run <- shift_run_store__read_run(ctx$store, ctx$run_id)
+    cases <- shift_run_store__cases_read(ctx$store, ctx$run_id)
+    if (nrow(run) != 1L || !nrow(cases)) {
+        return(NULL)
+    }
+    future_ids <- shift_run__decode_id_json(run[["plan_ids_json"]][[1L]])
+    if (!length(future_ids)) {
+        return(NULL)
+    }
+    ref_ids <- shift_run__decode_id_json(run[["reference_plan_ids_json"]][[1L]])
+
+    future_cov <- ctx$store$coverage(plan_id = future_ids)
+    future_climate <- shift_stage__new(
+        ShiftClimate,
+        "climate",
+        store_path = ctx$store$path,
+        ids = list(plan_id = future_ids),
+        meta = list(
+            site = ctx$meta$site,
+            periods = ctx$meta$periods,
+            variables = unique(future_cov$variable_id),
+            coverage = future_cov
+        ),
+        diagnostics = shift_stage__diagnostics_from_coverage(future_cov)
+    )
+    future_climate <- shift_climate__derive_hurs_climate(
+        future_climate,
+        ctx$meta$recipe,
+        overwrite = FALSE,
+        resume = TRUE,
+        reporter = ctx$reporter
+    )
+    future_cov <- shift_coverage(future_climate)
+
+    ref_climate <- NULL
+    ref_cov <- data.table::data.table()
+    if (length(ref_ids)) {
+        ref_cov <- ctx$store$coverage(plan_id = ref_ids)
+        ref_climate <- shift_stage__new(
+            ShiftClimate,
+            "climate",
+            store_path = ctx$store$path,
+            ids = list(plan_id = ref_ids),
+            meta = list(
+                site = ctx$meta$site,
+                periods = ctx$meta$reference@periods,
+                variables = unique(ref_cov$variable_id),
+                coverage = ref_cov
+            ),
+            diagnostics = shift_stage__diagnostics_from_coverage(ref_cov)
+        )
+        ref_climate <- shift_climate__derive_hurs_climate(
+            ref_climate,
+            ctx$meta$recipe,
+            overwrite = FALSE,
+            resume = TRUE,
+            reporter = ctx$reporter
+        )
+        ref_cov <- shift_coverage(ref_climate)
+    }
+
+    list(
+        cases = cases,
+        extracted = list(
+            climate = future_climate,
+            reference_climate = ref_climate,
+            coverages = list(future = future_cov, reference = ref_cov),
+            method_reference = shift_stage__coalesce(
+                ref_climate,
+                ctx$meta$reference
+            )
+        ),
+        reference_stage = NULL
+    )
+}
+# }}}
+
 # Execute a persisted ShiftPlan through the existing stage primitives while
 # enforcing task-level selection, coverage, and completion contracts.
 # shift_run__plan_run {{{
@@ -4422,8 +5025,32 @@ shift_run__plan_run <- function(
     ctx$run_id <- run_id
     ctx$job_id <- job_id
     ctx$reporter <- reporter
+    ctx$repair_owned_paths <- state__chr_nonempty(x@meta$repair_owned_paths)
     ctx$overwrite <- isTRUE(ctx$control@overwrite)
-    ctx$resume <- isTRUE(ctx$control@resume) || isTRUE(resume_existing)
+    ctx$resume <- isTRUE(ctx$control@resume) ||
+        isTRUE(resume_existing) ||
+        length(ctx$repair_owned_paths) > 0L
+    ctx$repair_corrupted <- isTRUE(resume_existing) ||
+        length(ctx$repair_owned_paths) > 0L
+    run_owned <- shift_run__owned_outputs(store, run_id)
+    ctx$owned_export_paths <- collapse::funique(
+        c(
+            run_owned$paths,
+            ctx$repair_owned_paths
+        ),
+        sort = FALSE
+    )
+    ctx$owned_output_ids <- collapse::funique(
+        c(
+            run_owned$output_ids,
+            state__chr_nonempty(x@meta$repair_owned_output_ids)
+        ),
+        sort = FALSE
+    )
+    ctx$exclude_run_ids <- collapse::funique(
+        state__chr_nonempty(c(run_id, x@meta$repair_run_id)),
+        sort = FALSE
+    )
     ctx$current_stage <- "planned"
     reference_expected <- S7::S7_inherits(
         ctx$meta$reference,
@@ -4460,7 +5087,24 @@ shift_run__plan_run <- function(
 
     tryCatch(
         {
-            # Fast path: reuse verified Stage 2 subset_blocks from the shared
+            # Fast path 1: reuse complete persisted extraction Parquets from
+            # this run (including detached workers and subset-backed batches).
+            saved_extracts <- shift_run__plan_phase_saved_extracts(ctx)
+            if (!is.null(saved_extracts)) {
+                ctx$enter_stage(
+                    "coverage",
+                    "Checking requested case and reference coverage."
+                )
+                checked <- shift_run__plan_phase_coverage(
+                    ctx,
+                    saved_extracts$cases,
+                    saved_extracts$extracted,
+                    saved_extracts$reference_stage
+                )
+                return(shift_run__plan_phase_morph_export(ctx, checked))
+            }
+
+            # Fast path 2: reuse verified Stage 2 subset_blocks from the shared
             # root store (or child store) with zero remote ESGF/OPeNDAP calls.
             subset_hit <- subset_adapter__child_extract(ctx)
             if (!is.null(subset_hit)) {
@@ -4833,23 +5477,36 @@ S7::method(shift_morph, ShiftClimate) <- function(
 }
 # }}}
 
-# S7::method(shift_write, ShiftMorphed) {{{
-S7::method(shift_write, ShiftMorphed) <- function(
+# Materialize EPWs from a ShiftMorphed stage either directly into an external
+# export directory or inside the internal store (with optional copy export).
+# shift_run__write_morphed_outputs {{{
+shift_run__write_morphed_outputs <- function(
     x,
     dir = NULL,
     separate = TRUE,
     export_dir = NULL,
+    keep_internal_outputs = TRUE,
+    reclaim_morph_parquet = FALSE,
     overwrite = FALSE,
     resume = TRUE,
-    ui = shift_ui()
+    repair_corrupted = FALSE,
+    owned_export_paths = character(),
+    owned_output_ids = character(),
+    exclude_run_ids = character()
 ) {
     reporter <- shift_run__current_reporter()
     dir <- shift_stage__coalesce(dir, "outputs/future-epw")
     checkmate::assert_string(dir, min.chars = 1L)
     checkmate::assert_flag(separate)
     checkmate::assert_string(export_dir, min.chars = 1L, null.ok = TRUE)
+    checkmate::assert_flag(keep_internal_outputs)
+    checkmate::assert_flag(reclaim_morph_parquet)
     checkmate::assert_flag(overwrite)
     checkmate::assert_flag(resume)
+    checkmate::assert_flag(repair_corrupted)
+    checkmate::assert_character(owned_export_paths, any.missing = FALSE)
+    checkmate::assert_character(owned_output_ids, any.missing = FALSE)
+    checkmate::assert_character(exclude_run_ids, any.missing = FALSE)
 
     store <- shift_inspect__store(x)
     on.exit(try(store$close(), silent = TRUE), add = TRUE)
@@ -4867,15 +5524,26 @@ S7::method(shift_write, ShiftMorphed) <- function(
         morph_id = ids$morph_id,
         dir = dir,
         separate = separate,
+        export_dir = export_dir,
+        keep_internal_outputs = keep_internal_outputs,
         overwrite = overwrite,
         resume = resume,
+        reclaim_morph_parquet = reclaim_morph_parquet,
+        repair_corrupted = repair_corrupted,
+        owned_output_paths = owned_export_paths,
+        owned_output_ids = owned_output_ids,
+        exclude_run_ids = exclude_run_ids,
         reporter = reporter
     )
-    path_col <- intersect(
-        c("path", "output_path", "relative_path"),
-        names(outputs)
-    )
-    paths <- if (length(path_col)) outputs[[path_col[[1L]]]] else character()
+    if (is.null(export_dir)) {
+        outputs <- shift_outputs_enrich__clear_internal_export_fields(outputs)
+    }
+    paths <- shift_stage__effective_output_paths(outputs)
+    resolved_export_dir <- if (!is.null(export_dir)) {
+        shift_path__canonical_workflow_path(export_dir)
+    } else {
+        NULL
+    }
 
     stage <- shift_stage__new(
         ShiftOutputs,
@@ -4887,21 +5555,47 @@ S7::method(shift_write, ShiftMorphed) <- function(
             format = "epw",
             outputs = outputs,
             paths = paths,
-            export_dir = export_dir
+            export_dir = resolved_export_dir
         ),
         diagnostics = shift_stage__diagnostics_empty()
     )
-    if (!is.null(export_dir)) {
+    if (!is.null(export_dir) && isTRUE(keep_internal_outputs)) {
         stage <- shift_export__export_outputs(
             stage,
             dir = export_dir,
             separate = separate,
             overwrite = overwrite,
             resume = resume,
+            repair_corrupted = repair_corrupted,
+            owned_export_paths = owned_export_paths,
+            owned_output_ids = owned_output_ids,
+            exclude_run_ids = exclude_run_ids,
             reporter = reporter
         )
     }
     stage
+}
+# }}}
+
+# S7::method(shift_write, ShiftMorphed) {{{
+S7::method(shift_write, ShiftMorphed) <- function(
+    x,
+    dir = NULL,
+    separate = TRUE,
+    export_dir = NULL,
+    overwrite = FALSE,
+    resume = TRUE,
+    ui = shift_ui()
+) {
+    shift_run__write_morphed_outputs(
+        x = x,
+        dir = dir,
+        separate = separate,
+        export_dir = export_dir,
+        keep_internal_outputs = TRUE,
+        overwrite = overwrite,
+        resume = resume
+    )
 }
 # }}}
 

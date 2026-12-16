@@ -1137,9 +1137,37 @@ repro_future__control_to_spec <- function(
 # }}}
 
 # Extract persisted run spec + morph step spec + store context for a single
+# Collect unit metadata across a batch while sharing one read-only DuckDB
+# connection per unique store root (typically a single root manifest.duckdb).
+# repro_future__collect_contexts {{{
+repro_future__collect_contexts <- function(units, store = NULL) {
+    conn_cache <- new.env(parent = emptyenv())
+    on.exit(
+        for (key in ls(conn_cache, all.names = TRUE)) {
+            entry <- conn_cache[[key]]
+            if (!is.null(entry$conn)) {
+                try(ddb_disconnect(entry$conn), silent = TRUE)
+            }
+        },
+        add = TRUE
+    )
+    lapply(
+        units,
+        repro_future__collect_unit_context,
+        store = store,
+        conn_cache = conn_cache
+    )
+}
+# }}}
+
+# Collect manifest metadata, run specifications, and artifact rows for one
 # ShiftRun, ShiftPlan, or ShiftOutputs target.
 # repro_future__collect_unit_context {{{
-repro_future__collect_unit_context <- function(unit, store = NULL) {
+repro_future__collect_unit_context <- function(
+    unit,
+    store = NULL,
+    conn_cache = NULL
+) {
     ctx <- list(
         kind = NULL,
         store_path = NULL,
@@ -1266,16 +1294,38 @@ repro_future__collect_unit_context <- function(unit, store = NULL) {
         NULL
     }
     if (!is.null(manifest_path) && file.exists(manifest_path)) {
-        conn <- tryCatch(
-            ddb_connect(manifest_path, read_only = TRUE),
-            error = function(e) NULL
-        )
-    }
-    if (!is.null(conn)) {
-        on.exit(try(ddb_disconnect(conn), silent = TRUE), add = TRUE)
-        tables <- tryCatch(ddb_list_tables(conn), error = function(e) {
-            character()
-        })
+        if (!is.null(conn_cache)) {
+            key <- store_normalize_path(manifest_path)
+            entry <- conn_cache[[key]]
+            if (is.null(entry)) {
+                c_new <- tryCatch(
+                    ddb_connect(manifest_path, read_only = TRUE),
+                    error = function(e) NULL
+                )
+                t_new <- if (!is.null(c_new)) {
+                    tryCatch(ddb_list_tables(c_new), error = function(e) {
+                        character()
+                    })
+                } else {
+                    character()
+                }
+                entry <- list(conn = c_new, tables = t_new)
+                conn_cache[[key]] <- entry
+            }
+            conn <- entry$conn
+            tables <- entry$tables
+        } else {
+            conn <- tryCatch(
+                ddb_connect(manifest_path, read_only = TRUE),
+                error = function(e) NULL
+            )
+            if (!is.null(conn)) {
+                on.exit(try(ddb_disconnect(conn), silent = TRUE), add = TRUE)
+                tables <- tryCatch(ddb_list_tables(conn), error = function(e) {
+                    character()
+                })
+            }
+        }
     }
 
     read_in_safe <- function(table, col, vals) {
@@ -1512,7 +1562,7 @@ repro_future__build_spec <- function(
     } else {
         list(target)
     }
-    contexts <- lapply(units, repro_future__collect_unit_context, store = store)
+    contexts <- repro_future__collect_contexts(units, store = store)
 
     # 1. Sites (deduplicated by site_id, sorted deterministically)
     site_map <- list()
@@ -3880,7 +3930,7 @@ repro_future__build_lock <- function(
     } else {
         list(target)
     }
-    contexts <- lapply(units, repro_future__collect_unit_context, store = store)
+    contexts <- repro_future__collect_contexts(units, store = store)
 
     # Determine effective output base directory for relativizing path_hint.
     effective_output_dir <- state__nonempty_chr1(output_dir, default = NULL)

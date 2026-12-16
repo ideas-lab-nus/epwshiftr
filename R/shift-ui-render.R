@@ -687,12 +687,7 @@ shift_print__print_outputs_stage <- function(
         shift_inspect__epw_output_rows(store, shift_inspect__ids(x)$morph_id)
     })
     outs <- read$data
-    pcols <- intersect(c("export_path", "path", "output_path"), names(outs))
-    existing <- if (length(pcols) && nrow(outs)) {
-        length(shift_ui_state__nonempty(outs[[pcols[[1L]]]]))
-    } else {
-        0L
-    }
+    existing <- length(shift_stage__effective_output_paths(outs))
     shift_print__print_stage_receipt(
         x,
         title = "EPW Outputs",

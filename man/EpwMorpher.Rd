@@ -311,8 +311,15 @@ member and weather year.
   morph_id,
   dir,
   separate = TRUE,
+  export_dir = NULL,
+  keep_internal_outputs = TRUE,
   overwrite = FALSE,
   resume = TRUE,
+  reclaim_morph_parquet = FALSE,
+  repair_corrupted = FALSE,
+  owned_output_paths = character(),
+  owned_output_ids = character(),
+  exclude_run_ids = character(),
   reporter = NULL
 )}
     \if{html}{\out{</div>}}
@@ -326,8 +333,23 @@ resolved under the store root. If \code{NULL}, the workflow stops
 after writing morph result Parquet files and does not write EPW
 outputs.}
       \item{\code{separate}}{Whether to create case subdirectories.}
+      \item{\code{export_dir}}{Optional external directory where EPW files are
+published when \code{keep_internal_outputs} is \code{FALSE}.}
+      \item{\code{keep_internal_outputs}}{Whether to keep store-internal EPW
+outputs instead of publishing directly to \code{export_dir}.}
       \item{\code{overwrite}}{Whether to overwrite existing EPW files.}
       \item{\code{resume}}{Whether to reuse complete existing EPW outputs.}
+      \item{\code{reclaim_morph_parquet}}{Whether to unlink each verified case's
+intermediate morphed Parquet immediately after readback QA.}
+      \item{\code{repair_corrupted}}{Logical; whether to atomically replace existing
+manifest-owned EPW files that fail integrity verification.}
+      \item{\code{owned_output_paths}}{Optional character vector of file paths already
+owned by prior manifests of the same run that may be replaced
+when \code{repair_corrupted = TRUE}.}
+      \item{\code{owned_output_ids}}{Optional character vector of \code{output_id} values
+already owned by prior manifests of the same run.}
+      \item{\code{exclude_run_ids}}{Optional character vector of \code{run_id} values
+belonging to the active run to exclude from cross-run checks.}
       \item{\code{reporter}}{Optional workflow reporter used by task-level runs.}
     }
     \if{html}{\out{</div>}}

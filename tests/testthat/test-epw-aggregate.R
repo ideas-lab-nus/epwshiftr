@@ -1369,4 +1369,29 @@ test_that("epw_agg__close_physical records sky-cover, dew-point, wind-direction,
     expect_identical(res$corrections$radiation_night_zeroed, 1L)
 })
 
+test_that("epw_agg__resolve_groups falls back row-wise when data.frame export_path has NAs", {
+    dir <- withr::local_tempdir("epw-agg-export-fallback-")
+    epw_a <- file.path(dir, "a.epw")
+    epw_b <- file.path(dir, "b.epw")
+    file.copy(get_cache_epw(), epw_a)
+    file.copy(get_cache_epw(), epw_b)
+
+    tbl <- data.table::data.table(
+        site_id = c("site1", "site1"),
+        source_id = c("EC-Earth3", "EC-Earth3"),
+        experiment_id = c("ssp585", "ssp585"),
+        variant_label = c("r1i1p1f1", "r1i1p1f1"),
+        period = c("2041", "2042"),
+        export_path = c(NA_character_, epw_b),
+        path = c(epw_a, file.path(dir, "unused.epw"))
+    )
+
+    groups <- epw_agg__resolve_groups(tbl)
+    expect_length(groups, 1L)
+    expect_identical(
+        groups[[1L]]$paths,
+        normalizePath(c(epw_a, epw_b), winslash = "/", mustWork = TRUE)
+    )
+})
+
 # vim: fdm=marker :

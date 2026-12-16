@@ -126,15 +126,17 @@ shift_run_store__with_store_or_locked <- function(
 # shift_run_store__open_with_retry {{{
 shift_run_store__open_with_retry <- function(
     store_path,
+    create = FALSE,
     timeout = 60,
     interval = 0.1
 ) {
+    checkmate::assert_flag(create)
     checkmate::assert_number(timeout, lower = 0, finite = TRUE)
     checkmate::assert_number(interval, lower = 0.01, finite = TRUE)
     started <- Sys.time()
     repeat {
         store <- tryCatch(
-            EsgStore$new(store_path, create = FALSE),
+            shift_run_store__open(store_path, create = create),
             error = function(e) e
         )
         if (!inherits(store, "error")) {
@@ -1628,7 +1630,16 @@ shift_run_store__live_snapshot_write <- function(
     outputs <- data.table::data.table()
     morph_id <- state__chr1(run$morph_id[[1L]])
     if (!is.na(morph_id) && nzchar(morph_id)) {
-        outputs <- rows("epw_output", "morph_id", morph_id)
+        outputs <- shift_inspect__filter_run_outputs(
+            rows("epw_output", "morph_id", morph_id),
+            run = run,
+            cases = cases
+        )
+        outputs <- shift_outputs_enrich__attach_run_export_paths(
+            outputs,
+            run = run[1L],
+            cases = cases
+        )
     }
     payload <- list(
         version = STATE_SHIFT_LIVE_SNAPSHOT_VERSION,

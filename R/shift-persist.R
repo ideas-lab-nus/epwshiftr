@@ -261,6 +261,13 @@ shift_persist__plan_spec <- function(x) {
     } else {
         shift_stage__coalesce(meta$epw_identity$path, NULL)
     }
+    epw_stage <- meta$epw
+    if (is.list(epw_stage) && !is.null(epw_stage$export_dir)) {
+        exp_str <- state__nonempty_chr1(epw_stage$export_dir, default = NULL)
+        if (!is.null(exp_str)) {
+            epw_stage$export_dir <- shift_path__canonical_workflow_path(exp_str)
+        }
+    }
     spec <- list(
         version = STATE_SHIFT_PLAN_SCHEMA_VERSION,
         # Earlier completed runs may have omitted a failed mandatory fragment.
@@ -303,7 +310,8 @@ shift_persist__plan_spec <- function(x) {
             overwrite = control@overwrite,
             refresh = control@refresh,
             extraction_method = control@extraction_method,
-            output_layout = control@output_layout
+            output_layout = control@output_layout,
+            keep_internal_outputs = isTRUE(control@keep_internal_outputs)
         ),
         store = x@store_path,
         stages = list(
@@ -311,7 +319,7 @@ shift_persist__plan_spec <- function(x) {
             download = meta$download,
             extract = meta$extract,
             morph = meta$morph,
-            epw = meta$epw
+            epw = epw_stage
         )
     )
     # Only resolved batch children carry shared inputs; ordinary task identity
@@ -725,11 +733,18 @@ shift_persist__stage_ref <- function(x) {
             x@meta$outputs,
             data.table::data.table()
         ))
-        exports <- if (all(c("output_id", "export_path") %in% names(outputs))) {
+        has_exports <- all(c("output_id", "export_path") %in% names(outputs)) &&
+            any(!is.na(outputs$export_path) & nzchar(outputs$export_path))
+        exports <- if (has_exports) {
             list(
                 output_id = outputs$output_id,
                 export_path = outputs$export_path
             )
+        } else {
+            NULL
+        }
+        output_ids <- if ("output_id" %in% names(outputs)) {
+            state__chr_nonempty(outputs$output_id)
         } else {
             NULL
         }
@@ -738,6 +753,7 @@ shift_persist__stage_ref <- function(x) {
             format = x@meta$format,
             paths = x@meta$paths,
             export_dir = x@meta$export_dir,
+            output_ids = output_ids,
             exports = exports
         )
     } else {
@@ -943,10 +959,51 @@ shift_persist__stage_from_ref <- function(ref) {
             )
         },
         outputs = {
+            export_dir <- shift_persist__chr_or_null(meta$export_dir)
+            stage_oids <- state__chr_nonempty(c(
+                shift_persist__chr_vec(meta$output_ids),
+                if (!is.null(meta$exports)) {
+                    shift_persist__chr_vec(meta$exports$output_id)
+                } else {
+                    character()
+                }
+            ))
             outputs <- shift_inspect__with_store(
                 env$store_path,
                 function(store) {
-                    shift_inspect__epw_output_rows(store, env$ids$morph_id)
+                    raw <- shift_inspect__epw_output_rows(
+                        store,
+                        env$ids$morph_id
+                    )
+                    filtered <- shift_inspect__filter_run_outputs(
+                        raw,
+                        export_dir = export_dir,
+                        output_ids = stage_oids
+                    )
+                    if (
+                        !length(stage_oids) &&
+                            length(meta$paths) &&
+                            nrow(filtered)
+                    ) {
+                        meta_paths <- normalizePath(
+                            path.expand(shift_persist__chr_vec(meta$paths)),
+                            winslash = "/",
+                            mustWork = FALSE
+                        )
+                        res_paths <- normalizePath(
+                            shift_stage__resolve_output_paths(
+                                filtered,
+                                store_path = env$store_path
+                            ),
+                            winslash = "/",
+                            mustWork = FALSE
+                        )
+                        keep <- res_paths %in% meta_paths
+                        if (any(keep)) {
+                            filtered <- filtered[keep]
+                        }
+                    }
+                    filtered
                 }
             )
             if (!is.null(meta$exports)) {
@@ -956,12 +1013,14 @@ shift_persist__stage_from_ref <- function(ref) {
                         meta$exports$export_path
                     )
                 )
-                outputs <- merge(
+                outputs <- shift_outputs_enrich__attach_export_path(
                     outputs,
                     exports,
-                    by = "output_id",
-                    all.x = TRUE,
-                    sort = FALSE
+                    overwrite = TRUE
+                )
+            } else if (is.null(export_dir)) {
+                outputs <- shift_outputs_enrich__clear_internal_export_fields(
+                    outputs
                 )
             }
             build(
@@ -974,12 +1033,53 @@ shift_persist__stage_from_ref <- function(ref) {
                     )),
                     outputs = outputs,
                     paths = shift_persist__chr_vec(meta$paths),
-                    export_dir = shift_persist__chr_or_null(meta$export_dir)
+                    export_dir = export_dir
                 )
             )
         },
         cli::cli_abort("Unsupported persisted shift stage: {.val {env$stage}}.")
     )
+}
+# }}}
+
+# Verify that a persisted run's baseline EPW file on disk still matches the
+# SHA-256 recorded in its specification before resuming or repairing outputs.
+# shift_persist__verify_baseline_identity {{{
+shift_persist__verify_baseline_identity <- function(spec) {
+    site_spec <- if (is.list(spec)) spec$site else NULL
+    if (!is.list(site_spec)) {
+        return(invisible(TRUE))
+    }
+    expected_sha <- state__chr1(
+        if (is.list(site_spec$identity)) site_spec$identity$checksum else NULL
+    )
+    epw_path <- state__chr1(site_spec$epw)
+    if (
+        is.na(expected_sha) ||
+            !nzchar(expected_sha) ||
+            is.na(epw_path) ||
+            !nzchar(epw_path)
+    ) {
+        return(invisible(TRUE))
+    }
+    current_sha <- tryCatch(
+        checksum_file(path.expand(epw_path)),
+        error = function(e) NA_character_
+    )
+    if (
+        is.na(current_sha) ||
+            !identical(tolower(current_sha), tolower(expected_sha))
+    ) {
+        cli::cli_abort(
+            c(
+                "Baseline EPW changed since this run was created.",
+                "x" = "Checksum mismatch for {.path {epw_path}}.",
+                "i" = "Restore the original baseline EPW file or launch a new {.fn shift_epw_future} run."
+            ),
+            class = "epwshiftr_baseline_changed"
+        )
+    }
+    invisible(TRUE)
 }
 # }}}
 

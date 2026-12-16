@@ -527,6 +527,8 @@ shift_batch_execution__job_main <- function(root, id) {
             ) {
                 cli::cli_abort("The batch launch is no longer current.")
             }
+            job$pid <- Sys.getpid()
+            shift_batch_execution__job_write(root, job)
             ui <- do.call(shift_ui, job$ui)
             x <- shift_batch_get(job$batch_id, store = root)
             shift_batch_execution__run_execution(x, job, ui)
@@ -551,6 +553,22 @@ shift_batch_execution__resume <- function(
     selected_options <- shift_execution__options()
     if (!is.null(shift_batch__active_job(x@store_path))) {
         return(shift_batch__refresh(x))
+    }
+    if (isTRUE(background)) {
+        store_root <- shift_batch__root_from_batch_dir(
+            x@store_path,
+            fallback = if (length(x@meta$children)) {
+                x@meta$children[[1L]]@store_path
+            } else {
+                NULL
+            }
+        )
+        if (!is.null(store_root) && store__has_open_handle(store_root)) {
+            cli::cli_abort(c(
+                "Cannot launch a background batch while an {.cls EsgStore} handle to {.path {store_root}} is open in this session.",
+                "i" = "Close the open store handle first with {.code store$close()} and retry."
+            ))
+        }
     }
     dir.create(x@store_path, recursive = TRUE, showWarnings = FALSE)
     state__with_lock(

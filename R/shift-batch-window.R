@@ -329,17 +329,29 @@ shift_batch_window__metadata_read <- function(path, identity, demand_ids) {
     if (!file.exists(path)) {
         return(NULL)
     }
-    record <- tryCatch(readRDS(path), error = base::identity)
+    record <- tryCatch(
+        jsonlite::read_json(path, simplifyVector = FALSE),
+        error = base::identity
+    )
+    data <- if (
+        !inherits(record, "error") &&
+            is.list(record) &&
+            identical(record$identity, identity) &&
+            !is.null(record$data)
+    ) {
+        tryCatch(state__value_from_json(record$data), error = base::identity)
+    } else {
+        NULL
+    }
     if (
         inherits(record, "error") ||
-            !is.list(record) ||
-            !identical(record$identity, identity) ||
-            !is.list(record$data) ||
-            !identical(record$sha256, state__hash(record$data)) ||
-            !data.table::is.data.table(record$data$windows) ||
+            inherits(data, "error") ||
+            !is.list(data) ||
+            !identical(record$sha256, state__hash(data)) ||
+            !data.table::is.data.table(data$windows) ||
             !all(
                 as.character(demand_ids) %in%
-                    names(record$data$available_counts)
+                    names(data$available_counts)
             )
     ) {
         cli::cli_abort(
@@ -347,7 +359,7 @@ shift_batch_window__metadata_read <- function(path, identity, demand_ids) {
             class = "epwshiftr_shared_cache_error"
         )
     }
-    record$data
+    data
 }
 # }}}
 
@@ -355,18 +367,21 @@ shift_batch_window__metadata_read <- function(path, identity, demand_ids) {
 # Existing valid metadata is left untouched across interrupted attempts.
 # shift_batch_window__metadata_write {{{
 shift_batch_window__metadata_write <- function(path, identity, data) {
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    temporary <- tempfile(pattern = "source-metadata-", tmpdir = dirname(path))
-    on.exit(if (file.exists(temporary)) unlink(temporary), add = TRUE)
-    saveRDS(
-        list(identity = identity, data = data, sha256 = state__hash(data)),
-        temporary,
-        version = 3L,
-        compress = "gzip"
+    payload <- list(
+        identity = identity,
+        data = state__value_to_json(data),
+        sha256 = state__hash(data)
     )
-    if (!file.rename(temporary, path)) {
-        cli::cli_abort("Could not publish shared source metadata.", call = NULL)
-    }
+    state__write_json_atomic(
+        payload,
+        path,
+        auto_unbox = TRUE,
+        null = "null",
+        na = "null",
+        digits = NA,
+        allow_copy = FALSE,
+        error_message = "Could not publish shared source metadata."
+    )
     invisible(path)
 }
 # }}}
@@ -673,7 +688,7 @@ shift_batch_window__prefetch_acquisition <- function(
         acquisition$acquisition_id[[1L]],
         source_identity
     )
-    metadata_path <- file.path(directory, "source-metadata.rds")
+    metadata_path <- file.path(directory, "source-metadata.json")
     metadata <- shift_batch_window__metadata_read(
         metadata_path,
         source_identity,
@@ -917,6 +932,9 @@ shift_batch_window__prefetch_acquisition <- function(
 # remote read blocks only its dependent children, without per-city retries.
 # shift_batch_window__prefetch {{{
 shift_batch_window__prefetch <- function(batch, reporter = NULL) {
+    if (isTRUE(batch@meta$discovery$from_subset_store)) {
+        return(invisible(0L))
+    }
     shared <- batch@meta$shared_plan
     if (
         is.null(shared) ||
@@ -1124,6 +1142,128 @@ shift_batch_read__read_acquisition <- function(
     attr(values, "grid_sources") <- sources
     attr(values, "read_slices") <- slices
     values
+}
+# }}}
+
+# Reclaim transient shared-acquisitions directories progressively once every
+# dependent child of an acquisition reaches "completed", or remove the entire
+# scratch directory once the full batch finishes cleanly.
+# shift_batch_window__reclaim_completed {{{
+shift_batch_window__reclaim_completed <- function(batch, statuses = NULL) {
+    shared_dir <- file.path(batch@store_path, "shared-acquisitions")
+    if (!dir.exists(shared_dir)) {
+        return(invisible(character(0)))
+    }
+    rl_root <- Sys.readlink(shared_dir)
+    if (!is.na(rl_root) && nzchar(rl_root)) {
+        return(invisible(character(0)))
+    }
+    store_root <- shift_batch__root_from_batch_dir(
+        batch@store_path,
+        fallback = NULL
+    )
+    bid <- state__chr1(batch@ids$batch_id)
+    if (!is.null(store_root) && !is.na(bid) && nzchar(bid)) {
+        sh_rel <- paste0("batches/", bid, "/shared-acquisitions")
+        if (
+            !isTRUE(shift_prune__managed_root_ok(
+                shared_dir,
+                store_root,
+                sh_rel
+            ))
+        ) {
+            return(invisible(character(0)))
+        }
+        store_anchor <- store_root
+        rel_anchor <- sh_rel
+    } else {
+        if (
+            !isTRUE(shift_prune__managed_root_ok(
+                shared_dir,
+                batch@store_path,
+                "shared-acquisitions"
+            ))
+        ) {
+            return(invisible(character(0)))
+        }
+        store_anchor <- batch@store_path
+        rel_anchor <- "shared-acquisitions"
+    }
+    safe_entry <- function(p) {
+        rl <- Sys.readlink(p)
+        if (!is.na(rl) && nzchar(rl)) {
+            return(FALSE)
+        }
+        isTRUE(shift_prune__path_in_subtree(
+            p,
+            shared_dir,
+            store_path = store_anchor,
+            expected_rel = rel_anchor
+        ))
+    }
+    children <- batch@meta$children %||% list()
+    child_names <- names(children)
+    if (is.null(statuses)) {
+        statuses <- shift_batch__child_statuses(children)
+    }
+    all_completed <- length(statuses) > 0L &&
+        all(statuses == "completed") &&
+        is.null(batch@meta[["shared_failure"]])
+    consumers <- batch@meta$shared_plan$consumers
+    dep_map <- if (data.table::is.data.table(consumers) && nrow(consumers)) {
+        split(
+            as.character(consumers$child_key),
+            as.character(consumers$acquisition_id)
+        )
+    } else {
+        list()
+    }
+    acq_dirs <- list.dirs(shared_dir, full.names = FALSE, recursive = FALSE)
+    removed <- character(length(acq_dirs))
+    n_removed <- 0L
+    for (acq_id in acq_dirs) {
+        deps <- unique(dep_map[[acq_id]])
+        ready <- if (length(deps)) {
+            dep_statuses <- statuses[match(deps, child_names)]
+            !anyNA(dep_statuses) && all(dep_statuses == "completed")
+        } else {
+            all_completed
+        }
+        if (ready) {
+            target <- file.path(shared_dir, acq_id)
+            if (safe_entry(target)) {
+                unlink(target, recursive = TRUE, force = TRUE, expand = FALSE)
+                if (!dir.exists(target)) {
+                    n_removed <- n_removed + 1L
+                    removed[[n_removed]] <- target
+                }
+            }
+        }
+    }
+    if (all_completed) {
+        rem <- list.files(
+            shared_dir,
+            all.files = TRUE,
+            no.. = TRUE,
+            full.names = TRUE
+        )
+        rem <- rem[vapply(rem, safe_entry, logical(1L), USE.NAMES = FALSE)]
+        if (length(rem)) {
+            unlink(rem, recursive = TRUE, force = TRUE, expand = FALSE)
+        }
+    }
+    if (
+        dir.exists(shared_dir) &&
+            isTRUE(shift_prune__managed_root_ok(
+                shared_dir,
+                store_anchor,
+                rel_anchor
+            )) &&
+            !length(list.files(shared_dir, all.files = TRUE, no.. = TRUE))
+    ) {
+        unlink(shared_dir, recursive = TRUE, force = TRUE, expand = FALSE)
+    }
+    invisible(removed[seq_len(n_removed)])
 }
 # }}}
 

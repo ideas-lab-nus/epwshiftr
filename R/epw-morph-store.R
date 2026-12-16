@@ -386,10 +386,10 @@ morph_store__extraction_rows <- function(store, plan_id) {
     if (n <= chunk_size) {
         sql <- sprintf(
             paste(
-                "SELECT plan_id, output_path",
+                "SELECT DISTINCT plan_id, output_path",
                 "FROM %s",
                 "WHERE %s IN (%s)",
-                "ORDER BY plan_id, year"
+                "ORDER BY plan_id, output_path"
             ),
             q_table,
             q_plan,
@@ -402,7 +402,7 @@ morph_store__extraction_rows <- function(store, plan_id) {
         e <- min(s + chunk_size - 1L, n)
         sql <- sprintf(
             paste(
-                "SELECT plan_id, year, output_path",
+                "SELECT DISTINCT plan_id, output_path",
                 "FROM %s",
                 "WHERE %s IN (%s)"
             ),
@@ -412,11 +412,13 @@ morph_store__extraction_rows <- function(store, plan_id) {
         )
         data.table::as.data.table(ddb_query(conn, sql))
     })
-    out <- data.table::rbindlist(parts, use.names = TRUE)
+    out <- unique(
+        data.table::rbindlist(parts, use.names = TRUE),
+        by = c("plan_id", "output_path")
+    )
     if (nrow(out)) {
-        data.table::setorderv(out, c("plan_id", "year"), na.last = TRUE)
+        data.table::setorderv(out, c("plan_id", "output_path"), na.last = TRUE)
     }
-    data.table::set(out, j = "year", value = NULL)
     out[]
 }
 # }}}
@@ -719,10 +721,10 @@ morph_store__parquet_read_many <- function(
             if ("plan_id" %in% names(dt)) {
                 data.table::set(dt, j = "plan_id", value = NULL)
             }
-            map_dt <- data.table::data.table(
+            map_dt <- unique(data.table::data.table(
                 `__epwshiftr_file__` = paths,
                 plan_id = plan_ids
-            )
+            ))
             dt <- dt[
                 map_dt,
                 on = file_col,
@@ -785,6 +787,10 @@ morph_store__inspect_extraction_parquet <- function(
     target_years,
     required_cols = c("time", "variable_id", "value")
 ) {
+    result <- unique(
+        data.table::as.data.table(result),
+        by = c("plan_id", "output_path")
+    )
     paths <- vapply(
         result$output_path,
         store_abs_path,
@@ -1230,12 +1236,675 @@ morph_store__save_results <- function(store, morph_id, results) {
 }
 # }}}
 
-# Replace persisted EPW output manifest rows for one morphing plan.
+# Persist EPW output manifest rows transactionally by output_id so concurrent
+# or sibling deliveries across layouts and directories never overwrite each other.
 # morph_store__save_outputs {{{
 morph_store__save_outputs <- function(store, morph_id, outputs) {
-    store__delete_by_key(store, "epw_output", "morph_id", morph_id)
-    store__replace_rows(store, "epw_output", outputs, "output_id")
+    if (is.null(outputs) || !is.data.frame(outputs) || !nrow(outputs)) {
+        return(invisible(outputs))
+    }
+    conn <- store__conn(store)
+    store__with_store_lock(store, {
+        committed <- FALSE
+        ddb_exec(conn, "BEGIN TRANSACTION")
+        on.exit(
+            if (!committed) try(ddb_exec(conn, "ROLLBACK"), silent = TRUE),
+            add = TRUE
+        )
+        store__replace_rows(store, "epw_output", outputs, "output_id")
+        ddb_exec(conn, "COMMIT")
+        committed <- TRUE
+    })
     invisible(outputs)
+}
+# }}}
+
+# Verify one file path against optional expected size and checksum metadata.
+# morph_store__file_matches_integrity {{{
+morph_store__file_matches_integrity <- function(
+    full,
+    expected_size = NA_real_,
+    expected_sha = NA_character_,
+    hash_type = "sha256",
+    verify_hash = TRUE
+) {
+    if (
+        is.na(full) || !nzchar(full) || !file.exists(full) || dir.exists(full)
+    ) {
+        return(FALSE)
+    }
+    if (!is.na(expected_size) && is.finite(expected_size)) {
+        actual_sz <- as.numeric(file.info(full, extra_cols = FALSE)$size)
+        if (is.na(actual_sz) || actual_sz != expected_size) {
+            return(FALSE)
+        }
+    }
+    if (
+        isTRUE(verify_hash) &&
+            !is.na(expected_sha) &&
+            nzchar(expected_sha)
+    ) {
+        actual_sha <- tryCatch(
+            store_hash_file(full, hash_type),
+            error = function(e) NA_character_
+        )
+        if (
+            is.na(actual_sha) ||
+                !identical(tolower(actual_sha), tolower(expected_sha))
+        ) {
+            return(FALSE)
+        }
+    }
+    TRUE
+}
+# }}}
+
+# Verify an exported EPW copy for one epw_output row, falling back to its
+# linked internal artifact checksum/size when export_sha256 is unset.
+# morph_store__export_file_valid {{{
+morph_store__export_file_valid <- function(
+    row,
+    store = NULL,
+    export_path = NULL,
+    verify_hash = TRUE,
+    require_integrity = FALSE
+) {
+    if (is.null(row) || !is.data.frame(row) || !nrow(row)) {
+        return(FALSE)
+    }
+    conn <- if (!is.character(store) && !is.null(store)) {
+        tryCatch(store__conn(store), error = function(e) NULL)
+    } else {
+        NULL
+    }
+    norm <- store_catalog__normalize_storage_state(
+        row[1L, , drop = FALSE],
+        default_state = "internal",
+        include_export = TRUE
+    )
+    target <- if (!is.null(export_path)) {
+        state__chr1(export_path)
+    } else {
+        state__chr1(norm[["export_path"]][[1L]])
+    }
+    if (is.na(target) || !nzchar(target)) {
+        return(FALSE)
+    }
+    exp_size <- suppressWarnings(as.numeric(norm[["export_size"]][[1L]]))
+    exp_sha <- state__chr1(norm[["export_sha256"]][[1L]])
+    hash_type <- "sha256"
+
+    # Legacy base-branch internal exports recorded an internal artifact without
+    # export_sha256/export_size; consult that linked artifact when present.
+    if ((is.na(exp_sha) || !nzchar(exp_sha)) && !is.null(conn)) {
+        art_id <- state__chr1(norm[["artifact_id"]][[1L]])
+        if (!is.na(art_id) && nzchar(art_id)) {
+            art <- store_catalog__read_in(
+                conn,
+                "artifact",
+                "artifact_id",
+                art_id
+            )
+            if (nrow(art) == 1L) {
+                art_size <- suppressWarnings(as.numeric(art[["size"]][[1L]]))
+                art_sha <- state__chr1(art[["checksum"]][[1L]])
+                art_type <- state__nonempty_chr1(
+                    art[["checksum_type"]][[1L]],
+                    "sha256"
+                )
+                if (is.na(exp_size) || !is.finite(exp_size)) {
+                    exp_size <- art_size
+                }
+                if (!is.na(art_sha) && nzchar(art_sha)) {
+                    exp_sha <- art_sha
+                    hash_type <- art_type
+                }
+            }
+        }
+    }
+    if (
+        isTRUE(require_integrity) &&
+            (is.na(exp_size) ||
+                !is.finite(exp_size) ||
+                is.na(exp_sha) ||
+                !nzchar(exp_sha))
+    ) {
+        return(FALSE)
+    }
+    morph_store__file_matches_integrity(
+        path.expand(target),
+        expected_size = exp_size,
+        expected_sha = exp_sha,
+        hash_type = hash_type,
+        verify_hash = verify_hash
+    )
+}
+# }}}
+
+# Verify one persisted epw_output row against its disk file, checking size
+# and SHA-256 checksum metadata for both internal artifacts and external exports.
+# morph_store__epw_output_file_valid {{{
+morph_store__epw_output_file_valid <- function(
+    row,
+    store,
+    verify_hash = TRUE,
+    check_export = TRUE,
+    require_integrity = TRUE
+) {
+    checkmate::assert_flag(require_integrity)
+    if (is.null(row) || !is.data.frame(row) || !nrow(row)) {
+        return(FALSE)
+    }
+    store_path <- if (is.character(store)) {
+        state__chr1(store)
+    } else if (!is.null(store)) {
+        state__chr1(store$path)
+    } else {
+        NA_character_
+    }
+    conn <- if (!is.character(store) && !is.null(store)) {
+        tryCatch(store__conn(store), error = function(e) NULL)
+    } else {
+        NULL
+    }
+
+    norm <- store_catalog__normalize_storage_state(
+        row[1L, , drop = FALSE],
+        default_state = "internal",
+        include_export = TRUE
+    )
+    st <- state__chr1(norm[["storage_state"]][[1L]])
+    int_path <- state__chr1(norm[["path"]][[1L]])
+    art_id <- state__chr1(norm[["artifact_id"]][[1L]])
+    exp_path <- state__chr1(norm[["export_path"]][[1L]])
+
+    if (identical(st, "external") || identical(st, "pruned")) {
+        if (!isTRUE(check_export)) {
+            return(FALSE)
+        }
+        return(morph_store__export_file_valid(
+            row,
+            store = store,
+            verify_hash = verify_hash,
+            require_integrity = require_integrity
+        ))
+    }
+
+    if (
+        is.na(int_path) ||
+            !nzchar(int_path) ||
+            is.na(store_path) ||
+            !nzchar(store_path)
+    ) {
+        return(FALSE)
+    }
+    full_int <- store_abs_path(int_path, root = store_path)
+    if (!is.null(conn) && !is.na(art_id) && nzchar(art_id)) {
+        art <- store_catalog__read_in(conn, "artifact", "artifact_id", art_id)
+        if (nrow(art) != 1L) {
+            return(FALSE)
+        }
+        art_size <- suppressWarnings(as.numeric(art[["size"]][[1L]]))
+        art_sha <- state__chr1(art[["checksum"]][[1L]])
+        art_type <- state__nonempty_chr1(art[["checksum_type"]][[1L]], "sha256")
+        if (
+            !morph_store__file_matches_integrity(
+                full_int,
+                art_size,
+                art_sha,
+                art_type,
+                verify_hash = verify_hash
+            )
+        ) {
+            return(FALSE)
+        }
+    } else if (
+        !morph_store__file_matches_integrity(
+            full_int,
+            verify_hash = verify_hash
+        )
+    ) {
+        return(FALSE)
+    }
+
+    if (isTRUE(check_export) && !is.na(exp_path) && nzchar(exp_path)) {
+        return(morph_store__export_file_valid(
+            row,
+            store = store,
+            verify_hash = verify_hash,
+            require_integrity = require_integrity
+        ))
+    }
+    TRUE
+}
+# }}}
+
+# Check whether a disk output path already matches another registered valid
+# epw_output row or persisted run delivery outside the caller's excluded
+# output/morph/run IDs so repair never overwrites another run's valid deliverable.
+# morph_store__path_owned_by_other_valid_output {{{
+morph_store__path_owned_by_other_valid_output <- function(
+    store,
+    target_path,
+    exclude_output_ids = character(),
+    exclude_morph_ids = character(),
+    exclude_run_ids = character()
+) {
+    target_raw <- state__chr1(target_path)
+    if (is.na(target_raw) || !nzchar(target_raw)) {
+        return(FALSE)
+    }
+    target_norm <- normalizePath(
+        path.expand(target_raw),
+        winslash = "/",
+        mustWork = FALSE
+    )
+    if (
+        !file.exists(target_norm) || dir.exists(target_norm) || is.null(store)
+    ) {
+        return(FALSE)
+    }
+    conn <- tryCatch(store__conn(store), error = function(e) NULL)
+    if (is.null(conn) || !("epw_output" %in% ddb_list_tables(conn))) {
+        return(FALSE)
+    }
+    excl_out <- state__chr_nonempty(exclude_output_ids)
+    excl_morph <- state__chr_nonempty(exclude_morph_ids)
+    excl_run <- state__chr_nonempty(exclude_run_ids)
+    store_path <- state__chr1(store$path)
+
+    rows <- tryCatch(
+        store$query(
+            "SELECT * FROM epw_output WHERE export_path IS NOT NULL OR path IS NOT NULL"
+        ),
+        error = function(e) data.table::data.table()
+    )
+    if (nrow(rows)) {
+        rows <- data.table::as.data.table(rows)
+        if (length(excl_out) && "output_id" %in% names(rows)) {
+            rows <- rows[!rows[["output_id"]] %in% excl_out]
+        }
+        if (length(excl_morph) && "morph_id" %in% names(rows)) {
+            rows <- rows[!rows[["morph_id"]] %in% excl_morph]
+        }
+        if (nrow(rows)) {
+            exp_raw <- if ("export_path" %in% names(rows)) {
+                as.character(rows[["export_path"]])
+            } else {
+                rep.int(NA_character_, nrow(rows))
+            }
+            exp_norm <- rep.int(NA_character_, nrow(rows))
+            exp_idx <- collapse::whichv(!is.na(exp_raw) & nzchar(exp_raw), TRUE)
+            if (length(exp_idx)) {
+                exp_norm[exp_idx] <- normalizePath(
+                    path.expand(exp_raw[exp_idx]),
+                    winslash = "/",
+                    mustWork = FALSE
+                )
+            }
+            int_raw <- if ("path" %in% names(rows)) {
+                as.character(rows[["path"]])
+            } else {
+                rep.int(NA_character_, nrow(rows))
+            }
+            int_norm <- rep.int(NA_character_, nrow(rows))
+            if (!is.na(store_path) && nzchar(store_path)) {
+                int_idx <- collapse::whichv(
+                    !is.na(int_raw) & nzchar(int_raw),
+                    TRUE
+                )
+                if (length(int_idx)) {
+                    int_abs <- vapply(
+                        int_raw[int_idx],
+                        store_abs_path,
+                        character(1L),
+                        root = store_path,
+                        USE.NAMES = FALSE
+                    )
+                    int_norm[int_idx] <- normalizePath(
+                        int_abs,
+                        winslash = "/",
+                        mustWork = FALSE
+                    )
+                }
+            }
+            match_exp <- !is.na(exp_norm) & exp_norm == target_norm
+            match_int <- !is.na(int_norm) & int_norm == target_norm
+            for (k in collapse::whichv(match_exp | match_int, TRUE)) {
+                row_k <- rows[k]
+                if (
+                    isTRUE(match_exp[[k]]) &&
+                        isTRUE(morph_store__export_file_valid(
+                            row_k,
+                            store,
+                            export_path = target_norm,
+                            verify_hash = TRUE,
+                            require_integrity = TRUE
+                        ))
+                ) {
+                    return(TRUE)
+                }
+                if (
+                    isTRUE(match_int[[k]]) &&
+                        isTRUE(morph_store__epw_output_file_valid(
+                            row_k,
+                            store,
+                            verify_hash = TRUE,
+                            check_export = FALSE
+                        ))
+                ) {
+                    return(TRUE)
+                }
+            }
+        }
+    }
+
+    # Check earlier persisted run deliveries (e.g. dual-copy runs whose shared
+    # epw_output.export_path was subsequently overwritten by another export).
+    conn_tables <- ddb_list_tables(conn)
+    if (all(c("shift_run", "shift_run_case") %in% conn_tables)) {
+        runs <- tryCatch(
+            store$query(
+                "SELECT * FROM shift_run WHERE task = 'future_epw' AND status IN ('completed', 'partial') AND morph_id IS NOT NULL"
+            ),
+            error = function(e) data.table::data.table()
+        )
+        if (nrow(runs)) {
+            runs <- data.table::as.data.table(runs)
+            if (length(excl_run) && "run_id" %in% names(runs)) {
+                runs <- runs[!runs[["run_id"]] %in% excl_run]
+            }
+            if (length(excl_morph) && "morph_id" %in% names(runs)) {
+                runs <- runs[!runs[["morph_id"]] %in% excl_morph]
+            }
+            for (r in seq_len(nrow(runs))) {
+                run_r <- runs[r]
+                rid <- state__chr1(run_r[["run_id"]][[1L]])
+                mid <- state__chr1(run_r[["morph_id"]][[1L]])
+                if (is.na(rid) || !nzchar(rid) || is.na(mid) || !nzchar(mid)) {
+                    next
+                }
+                cases_r <- tryCatch(
+                    shift_run_store__cases_read(store, rid),
+                    error = function(e) data.table::data.table()
+                )
+                completed_r <- if (
+                    nrow(cases_r) && "status" %in% names(cases_r)
+                ) {
+                    cases_r[cases_r[["status"]] == "completed"]
+                } else {
+                    data.table::data.table()
+                }
+                if (!nrow(completed_r)) {
+                    next
+                }
+                dir_r <- state__chr1(run_r[["output_dir"]][[1L]])
+                dir_match <- FALSE
+                if (!is.na(dir_r) && nzchar(dir_r)) {
+                    dir_norm <- sub(
+                        "/+$",
+                        "",
+                        shift_path__canonical_workflow_path(dir_r)
+                    )
+                    dir_match <- identical(target_norm, dir_norm) ||
+                        startsWith(target_norm, paste0(dir_norm, "/"))
+                }
+                case_exp <- state__chr_nonempty(completed_r[["export_path"]])
+                case_match <- length(case_exp) > 0L &&
+                    any(
+                        normalizePath(
+                            path.expand(case_exp),
+                            winslash = "/",
+                            mustWork = FALSE
+                        ) ==
+                            target_norm
+                    )
+                if (!dir_match && !case_match) {
+                    next
+                }
+                morph_rows <- tryCatch(
+                    store_catalog__read_in(conn, "epw_output", "morph_id", mid),
+                    error = function(e) data.table::data.table()
+                )
+                if (!nrow(morph_rows)) {
+                    next
+                }
+                scoped <- shift_inspect__filter_run_outputs(
+                    morph_rows,
+                    run = run_r,
+                    cases = completed_r
+                )
+                scoped <- shift_outputs_enrich__attach_run_export_paths(
+                    scoped,
+                    run = run_r,
+                    cases = completed_r
+                )
+                if (!nrow(scoped)) {
+                    next
+                }
+                if (length(excl_out) && "output_id" %in% names(scoped)) {
+                    scoped <- scoped[!scoped[["output_id"]] %in% excl_out]
+                }
+                if (length(excl_morph) && "morph_id" %in% names(scoped)) {
+                    scoped <- scoped[!scoped[["morph_id"]] %in% excl_morph]
+                }
+                if (!nrow(scoped) || !"export_path" %in% names(scoped)) {
+                    next
+                }
+                sc_raw <- as.character(scoped[["export_path"]])
+                sc_idx <- collapse::whichv(
+                    !is.na(sc_raw) & nzchar(sc_raw),
+                    TRUE
+                )
+                if (!length(sc_idx)) {
+                    next
+                }
+                sc_norm <- rep.int(NA_character_, nrow(scoped))
+                sc_norm[sc_idx] <- normalizePath(
+                    path.expand(sc_raw[sc_idx]),
+                    winslash = "/",
+                    mustWork = FALSE
+                )
+                for (k in collapse::whichv(
+                    !is.na(sc_norm) & sc_norm == target_norm,
+                    TRUE
+                )) {
+                    if (
+                        isTRUE(morph_store__export_file_valid(
+                            scoped[k],
+                            store,
+                            export_path = target_norm,
+                            verify_hash = TRUE,
+                            require_integrity = TRUE
+                        ))
+                    ) {
+                        return(TRUE)
+                    }
+                }
+            }
+        }
+    }
+    FALSE
+}
+# }}}
+
+# Return TRUE when a morph_id is referenced by any standalone shift_morph() run
+# or step so automatic future_epw reclamation keeps its Parquet artifacts alive.
+# morph_store__referenced_by_standalone_stage {{{
+morph_store__referenced_by_standalone_stage <- function(store, morph_id) {
+    mid <- state__chr1(morph_id)
+    if (is.na(mid) || !nzchar(mid) || is.null(store)) {
+        return(FALSE)
+    }
+    conn <- tryCatch(store__conn(store), error = function(e) NULL)
+    if (is.null(conn)) {
+        return(FALSE)
+    }
+    conn_tables <- ddb_list_tables(conn)
+    if ("shift_run" %in% conn_tables) {
+        cnt <- tryCatch(
+            store$query(sprintf(
+                "SELECT COUNT(*) AS n FROM shift_run WHERE morph_id = %s AND task IN ('morph', 'morph_epw')",
+                ddb_literal(conn, mid)
+            )),
+            error = function(e) data.table::data.table()
+        )
+        if (nrow(cnt) && isTRUE(as.integer(cnt$n[[1L]]) > 0L)) {
+            return(TRUE)
+        }
+    }
+    if ("shift_run_step" %in% conn_tables) {
+        steps <- tryCatch(
+            store$query(
+                "SELECT output_stage_json FROM shift_run_step WHERE task = 'morph' AND output_stage_json IS NOT NULL"
+            ),
+            error = function(e) data.table::data.table()
+        )
+        if (nrow(steps) && "output_stage_json" %in% names(steps)) {
+            jsons <- state__chr_nonempty(steps[["output_stage_json"]])
+            if (length(jsons) && any(grepl(mid, jsons, fixed = TRUE))) {
+                return(TRUE)
+            }
+        }
+    }
+    FALSE
+}
+# }}}
+
+# Unlink one verified EPW case's intermediate Parquet file immediately after
+# EPW write, readback QA, and file integrity verification succeed, while keeping
+# process-*.rds provenance intact.
+# morph_store__reclaim_result_parquet {{{
+morph_store__reclaim_result_parquet <- function(store, result_row, output_row) {
+    if (
+        is.null(result_row) ||
+            !is.data.frame(result_row) ||
+            !nrow(result_row) ||
+            is.null(output_row) ||
+            !is.data.frame(output_row) ||
+            !nrow(output_row)
+    ) {
+        return(invisible(FALSE))
+    }
+    if (!isTRUE(output_row[["readback_verified"]][[1L]])) {
+        return(invisible(FALSE))
+    }
+    norm_out <- store_catalog__normalize_storage_state(
+        output_row[1L, , drop = FALSE],
+        default_state = "internal",
+        include_export = TRUE
+    )
+    st_out <- state__chr1(norm_out[["storage_state"]][[1L]])
+    if (
+        !morph_store__epw_output_file_valid(
+            norm_out,
+            store,
+            verify_hash = TRUE,
+            check_export = identical(st_out, "external")
+        )
+    ) {
+        return(invisible(FALSE))
+    }
+    norm_res <- store_catalog__normalize_storage_state(
+        result_row[1L, , drop = FALSE],
+        default_state = "internal",
+        include_export = FALSE
+    )
+    if (
+        !identical(state__chr1(norm_res[["storage_state"]][[1L]]), "internal")
+    ) {
+        return(invisible(FALSE))
+    }
+    morph_id <- state__chr1(norm_res[["morph_id"]][[1L]])
+    if (
+        !is.na(morph_id) &&
+            nzchar(morph_id) &&
+            isTRUE(morph_store__referenced_by_standalone_stage(store, morph_id))
+    ) {
+        return(invisible(FALSE))
+    }
+    rel_p <- state__chr1(norm_res[["output_path"]][[1L]])
+    if (is.na(rel_p) || !nzchar(rel_p)) {
+        return(invisible(FALSE))
+    }
+    abs_parquet <- store_abs_path(rel_p, root = store$path)
+    if (file.exists(abs_parquet)) {
+        unlink(abs_parquet, force = TRUE)
+    }
+    if (file.exists(abs_parquet)) {
+        return(invisible(FALSE))
+    }
+    store_catalog__mark_pruned(
+        store,
+        "epw_morph_result",
+        "result_id",
+        norm_res[["result_id"]][[1L]]
+    )
+    art_id <- state__chr1(norm_res[["artifact_id"]][[1L]])
+    if (!is.na(art_id) && nzchar(art_id)) {
+        store_catalog__mark_pruned(store, "artifact", "artifact_id", art_id)
+    }
+    invisible(TRUE)
+}
+# }}}
+
+# Persist export delivery path, SHA-256 checksum, and byte size on existing
+# epw_output rows so dual-copy exports remain verifiable before internal pruning.
+# morph_store__update_epw_exports {{{
+morph_store__update_epw_exports <- function(
+    store,
+    output_ids,
+    export_paths,
+    export_sha256,
+    export_size
+) {
+    output_ids <- as.character(output_ids)
+    n <- length(output_ids)
+    if (!n) {
+        return(invisible(0L))
+    }
+    checkmate::assert_character(export_paths, len = n)
+    checkmate::assert_character(export_sha256, len = n)
+    export_size <- as.numeric(export_size)
+    checkmate::assert_numeric(export_size, len = n)
+
+    conn <- store__conn(store)
+    store__with_store_lock(store, {
+        q_table <- ddb_ident(conn, "epw_output")
+        q_id <- ddb_ident(conn, "output_id")
+        q_path <- ddb_ident(conn, "export_path")
+        q_sha <- ddb_ident(conn, "export_sha256")
+        q_size <- ddb_ident(conn, "export_size")
+        committed <- FALSE
+        ddb_exec(conn, "BEGIN TRANSACTION")
+        on.exit(
+            if (!committed) try(ddb_exec(conn, "ROLLBACK"), silent = TRUE),
+            add = TRUE
+        )
+        updated <- 0L
+        for (i in seq_len(n)) {
+            oid <- output_ids[[i]]
+            if (is.na(oid) || !nzchar(oid)) {
+                next
+            }
+            sql <- sprintf(
+                "UPDATE %s SET %s = %s, %s = %s, %s = %s WHERE %s = %s",
+                q_table,
+                q_path,
+                ddb_literal(conn, export_paths[[i]]),
+                q_sha,
+                ddb_literal(conn, export_sha256[[i]]),
+                q_size,
+                ddb_literal(conn, export_size[[i]]),
+                q_id,
+                ddb_literal(conn, oid)
+            )
+            updated <- updated + as.integer(ddb_exec(conn, sql))
+        }
+        ddb_exec(conn, "COMMIT")
+        committed <- TRUE
+        invisible(updated)
+    })
 }
 # }}}
 
@@ -1310,11 +1979,50 @@ morph_store__process_write <- function(store, result, plan, case, diagnostics) {
 }
 # }}}
 
+# Check whether a missing morph process artifact was intentionally marked
+# pruned in the catalog so reusable weather Parquets remain valid.
+# morph_store__process_artifact_pruned {{{
+morph_store__process_artifact_pruned <- function(reference, store = NULL) {
+    if (is.null(store) || is.character(store) || !is.list(reference)) {
+        return(FALSE)
+    }
+    conn <- tryCatch(store__conn(store), error = function(e) NULL)
+    if (is.null(conn) || !"artifact" %in% ddb_list_tables(conn)) {
+        return(FALSE)
+    }
+    art <- data.table::data.table()
+    art_id <- state__chr1(reference$artifact_id)
+    if (!is.na(art_id) && nzchar(art_id)) {
+        art <- store_catalog__read_in(conn, "artifact", "artifact_id", art_id)
+    }
+    if (!nrow(art)) {
+        rel <- state__chr1(reference$path)
+        if (!is.na(rel) && nzchar(rel)) {
+            art <- store_catalog__read_in(
+                conn,
+                "artifact",
+                "relative_path",
+                rel
+            )
+        }
+    }
+    nrow(art) > 0L &&
+        "storage_state" %in% names(art) &&
+        any(art[["storage_state"]] == "pruned", na.rm = TRUE)
+}
+# }}}
+
 # Resolve a case's shared process reference and verify its content before either
 # resuming results or exposing data. Old results remain usable as weather files
 # but their missing scientific products must never be reconstructed as actuals.
 # morph_store__process_reference {{{
-morph_store__process_reference <- function(rows, store_root, required = TRUE) {
+morph_store__process_reference <- function(
+    rows,
+    store_root,
+    required = TRUE,
+    store = NULL,
+    allow_pruned = FALSE
+) {
     references <- lapply(rows$provenance_json, function(value) {
         jsonlite::fromJSON(value, simplifyVector = FALSE)$process_data
     })
@@ -1332,10 +2040,23 @@ morph_store__process_reference <- function(rows, store_root, required = TRUE) {
         cli::cli_abort("Result members reference different process data.")
     }
     path <- store_abs_path(reference$path, root = store_root)
-    if (
-        !file.exists(path) ||
-            !identical(checksum_file(path), reference$sha256)
-    ) {
+    if (!file.exists(path)) {
+        if (morph_store__process_artifact_pruned(reference, store)) {
+            if (isTRUE(allow_pruned)) {
+                return(reference)
+            }
+            if (!isTRUE(required)) {
+                return(NULL)
+            }
+            cli::cli_abort(
+                "Morphing process data were pruned. Rerun with `overwrite = TRUE` to regenerate them."
+            )
+        }
+        cli::cli_abort(
+            "Morphing process data are missing or damaged. Restore the saved artifact or rerun with `overwrite = TRUE`."
+        )
+    }
+    if (!identical(checksum_file(path), reference$sha256)) {
         cli::cli_abort(
             "Morphing process data are missing or damaged. Restore the saved artifact or rerun with `overwrite = TRUE`."
         )
@@ -1348,6 +2069,7 @@ morph_store__process_reference <- function(rows, store_root, required = TRUE) {
 # morph_store__normalize_result_manifest {{{
 morph_store__normalize_result_manifest <- function(rows) {
     rows <- data.table::as.data.table(data.table::copy(rows))
+    n_rows <- nrow(rows)
     defaults <- list(
         output_type = "representative_year",
         sequence_id = NA_character_,
@@ -1359,43 +2081,59 @@ morph_store__normalize_result_manifest <- function(rows) {
     )
     for (name in names(defaults)) {
         if (!name %in% names(rows)) {
-            data.table::set(rows, j = name, value = defaults[[name]])
+            data.table::set(
+                rows,
+                j = name,
+                value = rep(defaults[[name]], n_rows)
+            )
+            next
+        }
+        if (
+            !n_rows ||
+                name %in%
+                    c(
+                        "sequence_id",
+                        "weather_year",
+                        "calendar",
+                        "stochastic_seed"
+                    )
+        ) {
             next
         }
         missing <- is.na(rows[[name]])
         if (is.character(rows[[name]])) {
             missing <- missing | !nzchar(rows[[name]])
         }
-        if (
-            name %in%
-                c(
-                    "sequence_id",
-                    "weather_year",
-                    "calendar",
-                    "stochastic_seed"
-                )
-        ) {
-            next
+        if (any(missing)) {
+            data.table::set(
+                rows,
+                i = which(missing),
+                j = name,
+                value = defaults[[name]]
+            )
         }
-        data.table::set(
-            rows,
-            i = which(missing),
-            j = name,
-            value = defaults[[name]]
-        )
     }
     # Representative-year rows written before member manifests were added can
     # contain a non-positive count. Their one-file contract is unambiguous and
     # can be upgraded without rerunning the scientific method kernel.
-    representative <- rows[["output_type"]] == "representative_year" &
-        (is.na(rows[["member_count"]]) | rows[["member_count"]] < 1L)
-    data.table::set(
+    if (n_rows > 0L) {
+        representative <- rows[["output_type"]] == "representative_year" &
+            (is.na(rows[["member_count"]]) | rows[["member_count"]] < 1L)
+        if (any(representative)) {
+            data.table::set(
+                rows,
+                i = which(representative),
+                j = "member_count",
+                value = 1L
+            )
+        }
+    }
+    store_catalog__normalize_storage_state(
         rows,
-        i = which(representative),
-        j = "member_count",
-        value = 1L
+        default_state = "internal",
+        include_export = FALSE,
+        copy = FALSE
     )
-    rows[]
 }
 # }}}
 
@@ -1430,14 +2168,23 @@ morph_store__normalize_output_qa <- function(rows) {
             }
         }
     }
-    rows[]
+    store_catalog__normalize_storage_state(
+        rows,
+        default_state = "internal",
+        include_export = TRUE,
+        copy = FALSE
+    )
 }
 # }}}
 
 # A resumed case is complete only when every member promised by its manifest
 # still exists; one surviving year must not hide a missing sibling year.
 # morph_store__result_case_complete {{{
-morph_store__result_case_complete <- function(rows, store_root = NULL) {
+morph_store__result_case_complete <- function(
+    rows,
+    store_root = NULL,
+    store = NULL
+) {
     if (!nrow(rows)) {
         return(FALSE)
     }
@@ -1452,7 +2199,12 @@ morph_store__result_case_complete <- function(rows, store_root = NULL) {
             return(FALSE)
         }
         # New results promise durable process data as well as hourly weather.
-        morph_store__process_reference(rows, store_root, required = FALSE)
+        morph_store__process_reference(
+            rows,
+            store_root,
+            required = FALSE,
+            store = store
+        )
     }
     expected <- collapse::funique(as.integer(rows$member_count), sort = FALSE)
     member_keys <- paste(

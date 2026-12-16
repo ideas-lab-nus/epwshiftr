@@ -140,14 +140,60 @@ store_exchange__numeric_values <- function(column) {
     values
 }
 
+# Return artifact_id values from an artifact table whose metadata marks them
+# as zero-copy imports referencing an external source store file.
+# store_exchange__imported_artifact_ids {{{
+store_exchange__imported_artifact_ids <- function(arts) {
+    if (
+        is.null(arts) ||
+            !is.data.frame(arts) ||
+            !nrow(arts) ||
+            !"metadata_json" %in% names(arts) ||
+            !"artifact_id" %in% names(arts)
+    ) {
+        return(character())
+    }
+    imported_flag <- vapply(
+        arts[["metadata_json"]],
+        function(raw) {
+            meta <- shift_run_store__decode_json(
+                state__chr1(raw),
+                default = NULL,
+                strict = FALSE
+            )
+            if (!is.list(meta)) {
+                return(FALSE)
+            }
+            rcpt <- state__chr1(meta$extraction_receipt_sha256)
+            orig <- state__chr1(meta$original_artifact_id)
+            (!is.na(rcpt) && nzchar(rcpt)) ||
+                (!is.na(orig) && nzchar(orig))
+        },
+        logical(1L),
+        USE.NAMES = FALSE
+    )
+    collapse::funique(
+        state__chr_nonempty(arts[["artifact_id"]][imported_flag]),
+        sort = FALSE
+    )
+}
+# }}}
+
 # Restore only primitive manifest columns; no R objects or executable serialized
 # state are accepted. JSON nulls retain typed missing values in the local schema.
 store_exchange__decode <- function(columns, template) {
-    if (!identical(names(columns), names(template))) {
+    col_names <- names(columns)
+    tpl_names <- names(template)
+    if (
+        is.null(col_names) ||
+            anyDuplicated(col_names) ||
+            !setequal(col_names, tpl_names)
+    ) {
         cli::cli_abort(
             "Extraction receipt columns do not match the local schema."
         )
     }
+    columns <- columns[tpl_names]
     lengths <- lengths(columns)
     if (length(unique(lengths)) > 1L) {
         cli::cli_abort("Extraction receipt columns have unequal lengths.")
@@ -429,7 +475,7 @@ store_exchange__import <- function(
                 )
             }
 
-            linked_indices <- integer(n_art)
+            linked_indices <- vector("list", n_art)
             for (i in seq_len(n_art)) {
                 if (
                     !art_exists[[i]] ||
@@ -448,9 +494,14 @@ store_exchange__import <- function(
                 }
                 ap <- art_res_pos[[i]]
                 linked_idx <- if (is.na(ap)) integer() else res_splits[[ap]]
-                if (length(linked_idx) != 1L) {
+                if (!length(linked_idx)) {
                     cli::cli_abort(
-                        "An extraction artifact must belong to exactly one result."
+                        "An extraction artifact must belong to at least one result."
+                    )
+                }
+                if (length(unique(results$plan_id[linked_idx])) != 1L) {
+                    cli::cli_abort(
+                        "An extraction artifact must belong to a single plan."
                     )
                 }
                 linked_indices[[i]] <- linked_idx
@@ -473,17 +524,15 @@ store_exchange__import <- function(
                 union_by_name = TRUE,
                 select_sql = paste0(
                     q_source,
-                    ", plan_id, file_key, query_id, site_id, variable_id,",
+                    ", plan_id, file_key, query_id, site_id, variable_id, year,",
                     " COUNT(*) AS row_count,",
                     " COUNT(DISTINCT time) AS unique_time_count,",
                     " MIN(time) AS time_min,",
-                    " MAX(time) AS time_max,",
-                    " MIN(year) AS first_year,",
-                    " MAX(year) AS last_year"
+                    " MAX(time) AS time_max"
                 ),
                 group_by = paste0(
                     q_source,
-                    ", plan_id, file_key, query_id, site_id, variable_id"
+                    ", plan_id, file_key, query_id, site_id, variable_id, year"
                 )
             )
             sum_splits <- list()
@@ -519,28 +568,50 @@ store_exchange__import <- function(
                 } else {
                     collapse::ss(summaries, sum_splits[[sp]], check = FALSE)
                 }
-                expected <- plans[plan_pos[[linked_idx]]]
+                summary_id <- unique(collapse::ss(
+                    summary,
+                    j = id_cols,
+                    check = FALSE
+                ))
+                expected <- plans[plan_pos[[linked_idx[[1L]]]]]
                 store_exchange__identity(
-                    collapse::ss(summary, j = id_cols, check = FALSE),
+                    summary_id,
                     expected,
                     id_cols,
                     "plan_id"
                 )
+                exp_rows <- results[linked_idx]
                 if (
-                    nrow(summary) != 1L ||
-                        summary$row_count != results$row_count[[linked_idx]] ||
-                        summary$unique_time_count !=
-                            results$unique_time_count[[linked_idx]] ||
+                    nrow(summary) != nrow(exp_rows) ||
+                        anyDuplicated(summary$year) ||
+                        anyDuplicated(exp_rows$year)
+                ) {
+                    cli::cli_abort(
+                        "Extraction Parquet coverage disagrees with its receipt."
+                    )
+                }
+                yr_pos <- collapse::fmatch(
+                    as.integer(exp_rows$year),
+                    as.integer(summary$year)
+                )
+                if (
+                    anyNA(yr_pos) ||
                         !identical(
-                            as.double(summary$time_min),
-                            as.double(results$time_min[[linked_idx]])
+                            as.integer(summary$row_count[yr_pos]),
+                            as.integer(exp_rows$row_count)
                         ) ||
                         !identical(
-                            as.double(summary$time_max),
-                            as.double(results$time_max[[linked_idx]])
+                            as.integer(summary$unique_time_count[yr_pos]),
+                            as.integer(exp_rows$unique_time_count)
                         ) ||
-                        summary$first_year != results$year[[linked_idx]] ||
-                        summary$last_year != results$year[[linked_idx]]
+                        !identical(
+                            as.double(summary$time_min[yr_pos]),
+                            as.double(exp_rows$time_min)
+                        ) ||
+                        !identical(
+                            as.double(summary$time_max[yr_pos]),
+                            as.double(exp_rows$time_max)
+                        )
                 ) {
                     cli::cli_abort(
                         "Extraction Parquet coverage disagrees with its receipt."
@@ -656,7 +727,15 @@ store_exchange__import <- function(
                     old_art_ids,
                     old_artifacts_all$artifact_id
                 ))
-                expected_hash <- artifacts$checksum[inc_art_pos[inc_idx]]
+                inc_art_ids <- collapse::funique(
+                    results$artifact_id[inc_idx],
+                    sort = FALSE
+                )
+                ia_idx <- collapse::na_rm(collapse::fmatch(
+                    inc_art_ids,
+                    artifacts$artifact_id
+                ))
+                expected_hash <- artifacts$checksum[ia_idx]
                 if (
                     !identical(
                         local$status[reused_loc_pos[[k]]],
@@ -780,6 +859,8 @@ store_exchange__import <- function(
                         source_tag = rep(NA_character_, length(reg_idx)),
                         source_commit = rep(NA_character_, length(reg_idx)),
                         metadata_json = meta_jsons,
+                        storage_state = rep("internal", length(reg_idx)),
+                        pruned_at = state__na_utc(length(reg_idx)),
                         created_at = rep(now_reg, length(reg_idx)),
                         updated_at = rep(now_reg, length(reg_idx)),
                         stringsAsFactors = FALSE

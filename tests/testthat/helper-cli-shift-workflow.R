@@ -230,7 +230,9 @@ cli_shift_test_mock_monthly_fixtures <- function(env = parent.frame()) {
         )
     )
     test_local_serial_source_apply(env = env)
-    shift_test__mock_collect(docs, env = env)
+    calls <- shift_test__mock_collect(docs, env = env)
+    calls$files <- files
+    calls
 }
 # }}}
 

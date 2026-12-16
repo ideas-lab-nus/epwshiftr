@@ -615,4 +615,129 @@ test_that("shift_batch_window__window_write stores uncompressed RDS chunks with 
     expect_identical(unname(verified), unname(chunks))
 })
 
+test_that("shared source-metadata.json round-trips typed metadata and rejects tampering", {
+    root <- withr::local_tempdir()
+    path <- file.path(
+        root,
+        "shared-acquisitions",
+        "acq-1",
+        "id-1",
+        "source-metadata.json"
+    )
+    t0 <- as.POSIXct("2020-01-01 00:00:00", tz = "UTC")
+    metadata <- list(
+        identity = "id-1",
+        windows = data.table::data.table(
+            time_start = t0,
+            time_stop = t0 + 3600,
+            first_index = 1L,
+            last_index = 2L,
+            window_id = "win-1"
+        ),
+        units = NA_character_,
+        available_counts = c("1" = 2L, "2" = 4L),
+        actual_start = t0,
+        actual_end = t0 + 7200
+    )
+
+    shift_batch_window__metadata_write(path, "id-1", metadata)
+    expect_true(file.exists(path))
+    restored <- shift_batch_window__metadata_read(path, "id-1", c("1", "2"))
+    expect_identical(restored, metadata)
+
+    raw <- jsonlite::read_json(path, simplifyVector = FALSE)
+    raw$data$values[[3L]]$values[[1L]] <- "degC"
+    jsonlite::write_json(
+        raw,
+        path,
+        auto_unbox = TRUE,
+        null = "null",
+        na = "null"
+    )
+    expect_error(
+        shift_batch_window__metadata_read(path, "id-1", c("1", "2")),
+        class = "epwshiftr_shared_cache_error"
+    )
+})
+
+test_that("shift_batch_window__reclaim_completed prunes only completed acquisitions", {
+    root <- withr::local_tempdir()
+    shared_dir <- file.path(root, "shared-acquisitions")
+    acq1_file <- file.path(shared_dir, "acq-1", "id-1", "source-metadata.json")
+    acq2_file <- file.path(shared_dir, "acq-2", "id-2", "source-metadata.json")
+    dir.create(dirname(acq1_file), recursive = TRUE, showWarnings = FALSE)
+    dir.create(dirname(acq2_file), recursive = TRUE, showWarnings = FALSE)
+    writeLines("{}", acq1_file)
+    writeLines("{}", acq2_file)
+
+    children <- list(
+        c1 = ShiftRun(
+            stage = "epw",
+            meta = list(run = data.table::data.table(status = "completed"))
+        ),
+        c2 = ShiftPlan(stage = "epw")
+    )
+    batch <- ShiftBatch(
+        stage = "batch",
+        store_path = root,
+        meta = list(
+            children = children,
+            shared_plan = list(
+                consumers = data.table::data.table(
+                    acquisition_id = c("acq-1", "acq-2"),
+                    child_key = c("c1", "c2")
+                )
+            ),
+            shared_failure = NULL
+        )
+    )
+
+    shift_batch_window__reclaim_completed(batch)
+    expect_false(dir.exists(file.path(shared_dir, "acq-1")))
+    expect_true(dir.exists(file.path(shared_dir, "acq-2")))
+
+    batch@meta$children$c2 <- ShiftRun(
+        stage = "epw",
+        meta = list(run = data.table::data.table(status = "completed"))
+    )
+    shift_batch_window__reclaim_completed(batch)
+    expect_false(dir.exists(shared_dir))
+
+    if (.Platform$OS.type != "windows") {
+        sym_tmp <- withr::local_tempdir()
+        ext_target <- file.path(sym_tmp, "external-target")
+        dir.create(file.path(ext_target, "acq-keep"), recursive = TRUE)
+        sentinel <- file.path(ext_target, "acq-keep", "sentinel.rds")
+        saveRDS(list(keep = TRUE), sentinel)
+        batch_dir2 <- file.path(sym_tmp, "store-sym", "batches", "b-sym")
+        dir.create(batch_dir2, recursive = TRUE)
+        linked <- isTRUE(file.symlink(
+            ext_target,
+            file.path(batch_dir2, "shared-acquisitions")
+        ))
+        if (linked) {
+            b_sym <- ShiftBatch(
+                stage = "batch",
+                store_path = batch_dir2,
+                ids = list(batch_id = "b-sym"),
+                meta = list(
+                    children = list(
+                        c1 = ShiftRun(
+                            stage = "epw",
+                            meta = list(
+                                run = data.table::data.table(
+                                    status = "completed"
+                                )
+                            )
+                        )
+                    ),
+                    shared_failure = NULL
+                )
+            )
+            shift_batch_window__reclaim_completed(b_sym)
+            expect_true(file.exists(sentinel))
+        }
+    }
+})
+
 # vim: fdm=marker :

@@ -2138,7 +2138,9 @@ test_that("EpwMorpher$write_epw() persists lightweight QA in DuckDB, migrates ex
     expect_identical(qa_warn$summary$abnormal_replaced_total, 2L)
     expect_identical(qa_warn$physical_checks$dew_point_exceeds_dry_bulb, 1L)
     expect_identical(morpher2$status(morph_plan$morph_id)$status, "epw_written")
-    stored_warn <- morpher2$outputs(morph_plan$morph_id)
+    stored_warn <- morpher2$outputs(morph_plan$morph_id)[
+        output_id %in% warn_outputs$output_id
+    ]
     expect_identical(stored_warn$qa_status, "warning")
     expect_identical(stored_warn$readback_verified, TRUE)
 

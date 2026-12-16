@@ -217,7 +217,7 @@ reanalysis_store__infer_batch_root <- function(path) {
         if (
             identical(basename(cur), "batches") &&
                 !is.null(prev) &&
-                (file.exists(file.path(prev, "batch-receipt.rds")) ||
+                (file.exists(file.path(prev, "batch-receipt.json")) ||
                     dir.exists(file.path(parent, "reanalysis")))
         ) {
             return(normalizePath(parent, winslash = "/", mustWork = FALSE))
@@ -1193,6 +1193,11 @@ reanalysis_store__read_series <- function(
                 grid_sources = grid_sources,
                 access = rows$access[[1L]],
                 asset_sha256 = unique(collapse::na_rm(rows$asset_sha256)),
+                all_assets_hashed = nrow(rows) > 0L &&
+                    all(
+                        !is.na(rows$asset_sha256) &
+                            nzchar(rows$asset_sha256)
+                    ),
                 parquet_paths = paths,
                 path = paths[[1L]]
             )
@@ -2975,6 +2980,12 @@ reanalysis_store__read_cf_raw <- function(
         units = entry$units,
         variable = source_variable,
         path = entry$path,
+        parquet_paths = entry$parquet_paths,
+        asset_sha256 = if (isTRUE(entry$all_assets_hashed)) {
+            sort(unique(tolower(state__chr_nonempty(entry$asset_sha256))))
+        } else {
+            character()
+        },
         request_id = NA_character_,
         provider_variable = era_var,
         requested_years = sort(unique(as.integer(years))),

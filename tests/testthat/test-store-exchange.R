@@ -766,6 +766,99 @@ test_that("store_exchange__import handles Parquet files with a pre-existing file
     ))
     expect_gt(ext_res$row_count[[1L]], 0L)
 })
+
+test_that("store_exchange imports and re-verifies multi-year consolidated extraction Parquet", {
+    withr::local_options(epwshiftr.cache = FALSE, epwshiftr.progress = FALSE)
+    f <- ex__setup(need_second = TRUE)
+    pid <- f$plans$plan_id[[1L]]
+    plan <- f$source$query(sprintf(
+        "SELECT * FROM extraction_plan WHERE plan_id = '%s'",
+        pid
+    ))
+    file <- f$source$query(sprintf(
+        "SELECT * FROM file_catalog WHERE file_key = '%s'",
+        plan$file_key[[1L]]
+    ))
+    dt <- data.table::data.table(
+        plan_id = pid,
+        file_key = plan$file_key[[1L]],
+        query_id = plan$query_id[[1L]],
+        site_id = plan$site_id[[1L]],
+        variable_id = plan$variable_id[[1L]],
+        time = as.POSIXct(
+            c("2060-01-01 00:00:00", "2061-01-01 00:00:00"),
+            tz = "UTC"
+        ),
+        cf_year = c(2060L, 2061L),
+        lon = c(103.98, 103.98),
+        lat = c(1.37, 1.37),
+        value = c(295.0, 296.0)
+    )
+    res_rows <- store__write_extract_partitions(
+        f$source,
+        dt = dt,
+        plan = plan,
+        file = file,
+        overwrite = TRUE,
+        source_lineage = list(
+            schema = "epwshiftr-source-lineage-v1",
+            request = source_recovery__describe(file),
+            access_method = "OPeNDAP",
+            target = file$url_opendap[[1L]]
+        )
+    )
+    priv(f$source)$append_rows("extraction_result", as.data.frame(res_rows))
+    ddb_exec(
+        priv(f$source)$conn,
+        sprintf(
+            "UPDATE extraction_plan SET status = 'done' WHERE plan_id = '%s'",
+            pid
+        )
+    )
+
+    receipt <- f$source$export_extracts(
+        pid,
+        file.path(f$root, "multi-year.json")
+    )
+    imported <- ex__ext(f$owner, receipt)
+    expect_identical(imported$plan_id, pid)
+    expect_identical(imported$status, "done")
+    expect_identical(
+        f$owner$query(sprintf(
+            "SELECT year FROM extraction_result WHERE plan_id = '%s' ORDER BY year",
+            pid
+        ))$year,
+        c(2060L, 2061L)
+    )
+    # Re-importing the same completed multi-year receipt succeeds via reused check.
+    reimported <- ex__ext(f$owner, receipt)
+    expect_true(all(reimported$reused))
+
+    # Schema-repaired store whose pruned_at column was appended at the end
+    # still decodes extraction receipts from a freshly initialized store.
+    ddb_exec(
+        priv(f$owner)$conn,
+        sprintf("DELETE FROM extraction_result WHERE plan_id = '%s'", pid)
+    )
+    ddb_exec(
+        priv(f$owner)$conn,
+        sprintf(
+            "UPDATE extraction_plan SET status = 'pending' WHERE plan_id = '%s'",
+            pid
+        )
+    )
+    ddb_exec(
+        priv(f$owner)$conn,
+        "ALTER TABLE extraction_result DROP COLUMN pruned_at"
+    )
+    owner_path <- f$owner$path
+    f$owner$close()
+    s_rep <- EsgStore$new(owner_path)
+    on.exit(try(s_rep$close(), silent = TRUE), add = TRUE)
+    imp_rep <- ex__ext(s_rep, receipt)
+    expect_identical(imp_rep$plan_id, pid)
+    expect_identical(imp_rep$status, "done")
+})
 # }}}
 
 # vim: fdm=marker :
