@@ -136,11 +136,12 @@ shift_inspect__history_batch <- function(path, type) {
     # A lock fallback remains read-only; refresh/reconciliation is deliberately
     # excluded from history inspection.
     runs <- stats::setNames(
-        lapply(paths, function(path) {
+        lapply(paths, function(store_path) {
             tryCatch(
                 {
-                    ids <- registered[list(path), on = "path"]$run_id
-                    value <- shift_inspect__runs(path, unique(ids))
+                    target <- data.table::data.table(path = store_path)
+                    ids <- registered[target, on = "path"]$run_id
+                    value <- shift_inspect__runs(store_path, unique(ids))
                     data.table::setindexv(value, "run_id")
                     value
                 },
@@ -164,7 +165,8 @@ shift_inspect__history_batch <- function(path, type) {
                 if (inherits(rows, "error")) {
                     stop(rows)
                 }
-                matching <- rows[list(run_id), on = "run_id", nomatch = 0L]
+                target <- data.table::data.table(run_id = run_id)
+                matching <- rows[target, on = "run_id", nomatch = 0L]
                 if (!nrow(matching)) {
                     stop(
                         sprintf("Saved run '%s' is missing.", run_id),
