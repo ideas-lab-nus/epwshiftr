@@ -304,9 +304,11 @@
 ## Performance & reliability
 
 * Vectorized core weather interpolation, morphing, bias-adjustment, catalog,
-  and extraction hot paths using `collapse` and `data.table`, alongside keyed
-  DuckDB SQL pushdown, chunked multi-file Parquet reads, batched manifest
-  updates, and compiled schema reuse (#295, #334, #335, #336, #337).
+  and extraction hot paths using `collapse` and `data.table`, standardized
+  internal equi-joins and keyed lookups on `collapse::join()`,
+  `collapse::fmatch()`, and `collapse::whichv()`, alongside keyed DuckDB SQL
+  pushdown, chunked multi-file Parquet reads, batched manifest updates, and
+  compiled schema reuse (#295, #334, #335, #336, #337, #362).
 
 * Shared physical NetCDF reads across sites in bounded native-time windows,
   standardized session-scoped local `mirai` worker pools on loopback TCP with

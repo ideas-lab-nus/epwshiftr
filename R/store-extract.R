@@ -2103,14 +2103,27 @@ store_extract__coverage <- function(self, private, plan_id = NULL) {
         )
     }
 
-    out <- merge(
+    out <- collapse::join(
         plans,
         catalog,
-        by = c("query_id", "file_key"),
-        all.x = TRUE,
-        suffixes = c("", "_file")
+        on = c("query_id", "file_key"),
+        how = "left",
+        multiple = TRUE,
+        suffix = c("", "_file"),
+        sort = TRUE,
+        verbose = 0L,
+        overid = 2L
     )
-    out <- merge(out, agg, by = "plan_id", all.x = TRUE)
+    out <- collapse::join(
+        out,
+        agg,
+        on = "plan_id",
+        how = "left",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        sort = TRUE,
+        verbose = 0L
+    )
     miss_count <- which(is.na(out$output_file_count))
     if (length(miss_count)) {
         data.table::set(

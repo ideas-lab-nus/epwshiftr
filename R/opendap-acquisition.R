@@ -743,16 +743,19 @@ opendap__commit <- function(store, job, path, progress, received = NULL) {
         fileext = ".parquet"
     )
     on.exit(if (file.exists(staged)) unlink(staged), add = TRUE)
-    values <- merge(
+    values <- collapse::join(
         chunk$values,
         chunk$time,
-        by = c(
+        on = c(
             "file_index",
             "time_index",
             if ("variable" %in% names(chunk$time)) "variable"
         ),
-        all.x = TRUE,
-        sort = FALSE
+        how = "left",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        verbose = 0L,
+        overid = 2L
     )
     data.table::set(values, j = "source_key", value = job$source_key)
     store__write_parquet(store, values, staged, overwrite = FALSE)

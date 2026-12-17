@@ -383,11 +383,15 @@ subset_store__merge_table_rows <- function(
         keys <- reg[[table]]$merge_keys
     }
     if (length(keys)) {
-        common <- merge(
+        common <- collapse::join(
             incoming,
             prior,
-            by = keys,
-            suffixes = c(".incoming", ".prior")
+            on = keys,
+            how = "inner",
+            multiple = TRUE,
+            suffix = c(".incoming", ".prior"),
+            verbose = 0L,
+            overid = 2L
         )
         if (table == "subset_blocks" && nrow(common)) {
             stable <- c("source_key", "contract", "sha256", "metadata_sha256")
@@ -404,7 +408,14 @@ subset_store__merge_table_rows <- function(
                     )
                 }
             }
-            existing <- prior[incoming, on = keys, nomatch = 0L]
+            existing <- collapse::join(
+                prior,
+                incoming,
+                on = keys,
+                how = "semi",
+                verbose = 0L,
+                overid = 2L
+            )
             stopifnot(all(vapply(
                 seq_len(nrow(existing)),
                 function(i) opendap__block_valid(existing[i]),
@@ -427,7 +438,14 @@ subset_store__merge_table_rows <- function(
                 stopifnot(identical(x, y))
             }
         }
-        incoming <- incoming[!prior, on = keys]
+        incoming <- collapse::join(
+            incoming,
+            prior,
+            on = keys,
+            how = "anti",
+            verbose = 0L,
+            overid = 2L
+        )
     } else {
         incoming <- data.table::fsetdiff(incoming, prior)
     }

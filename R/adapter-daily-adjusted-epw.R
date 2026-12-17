@@ -204,12 +204,14 @@ daily_adjustment__temperature_targets <- function(
         by = "target_day",
         .SDcols = "dry_bulb_temperature"
     ]
-    targets <- merge(
+    targets <- collapse::join(
         climatology,
         baseline_daily,
-        by = "target_day",
-        all.x = TRUE,
-        sort = FALSE
+        on = "target_day",
+        how = "left",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        verbose = 0L
     )
     data.table::setnames(targets, "climatology", "adjusted_mean")
     data.table::set(

@@ -197,6 +197,10 @@ test_that("history retains unavailable children after reading an earlier child",
     state__json_write_typed(shift_batch__receipt_to_json(receipt), path)
     rows <- shift_history(root, type = "run")
     expect_equal(nrow(rows), 4L)
+    expect_setequal(
+        rows$id,
+        paste0("missing-run-", seq_along(receipt$children))
+    )
     expect_true(all(rows$status == "unavailable"))
     expect_true(all(nzchar(rows$error)))
     expect_false(any(grepl("allow.cartesian", rows$error, fixed = TRUE)))

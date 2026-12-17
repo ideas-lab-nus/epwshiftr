@@ -725,12 +725,14 @@ morph_store__parquet_read_many <- function(
                 `__epwshiftr_file__` = paths,
                 plan_id = plan_ids
             ))
-            dt <- dt[
+            dt <- collapse::join(
                 map_dt,
+                dt,
                 on = file_col,
-                nomatch = 0L,
-                allow.cartesian = TRUE
-            ]
+                how = "inner",
+                multiple = TRUE,
+                verbose = 0L
+            )
             if (file_col %in% names(dt)) {
                 data.table::set(dt, j = file_col, value = NULL)
             }

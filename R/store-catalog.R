@@ -1604,12 +1604,14 @@ store_catalog__query_files <- function(self, private, query_id, status = NULL) {
         "file_key",
         links$file_key
     )
-    out <- merge(
+    out <- collapse::join(
         links,
         files,
-        by = "file_key",
-        all.x = TRUE,
-        sort = FALSE
+        on = "file_key",
+        how = "left",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        verbose = 0L
     )
     data.table::setcolorder(
         out,

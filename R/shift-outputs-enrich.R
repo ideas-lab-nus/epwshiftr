@@ -81,7 +81,13 @@ shift_outputs_enrich__match_rows <- function(
         }
     }
     rhs <- unique(rhs, by = by)
-    rhs[lhs, on = by, mult = "first"][["..ref_idx"]]
+    idx <- collapse::fmatch(
+        lhs,
+        collapse::ss(rhs, j = by, check = FALSE),
+        nomatch = NA_integer_,
+        overid = 2L
+    )
+    rhs[["..ref_idx"]][idx]
 }
 # }}}
 
@@ -627,12 +633,13 @@ shift_outputs_enrich__summary_lineage <- function(store, summary_ids) {
         c("plan_id", "file_key", "site_id", "method"),
         names(ep)
     )
-    joined <- merge(
+    joined <- collapse::join(
         unique(lineage[, c("summary_id", "plan_id"), with = FALSE]),
         ep[, ep_cols, with = FALSE],
-        by = "plan_id",
-        all.x = TRUE,
-        sort = FALSE
+        on = "plan_id",
+        how = "left",
+        multiple = TRUE,
+        verbose = 0L
     )
     single_nonempty <- function(x) {
         vals <- collapse::funique(state__chr_nonempty(x), sort = FALSE)
@@ -695,17 +702,17 @@ shift_outputs_enrich__summary_lineage <- function(store, summary_ids) {
                     )
             ) {
                 fc_unique <- unique(fc[, fc_cols, with = FALSE])
-                fc_joined <- merge(
+                fc_joined <- collapse::join(
                     unique(joined[
                         !is.na(joined[["file_key"]]),
                         c("summary_id", "file_key"),
                         with = FALSE
                     ]),
                     fc_unique,
-                    by = "file_key",
-                    all.x = FALSE,
-                    sort = FALSE,
-                    allow.cartesian = TRUE
+                    on = "file_key",
+                    how = "inner",
+                    multiple = TRUE,
+                    verbose = 0L
                 )
                 if (nrow(fc_joined)) {
                     grid_by_case <- fc_joined[,

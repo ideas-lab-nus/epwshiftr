@@ -414,7 +414,15 @@ store_download__status <- function(
         query_id = links$query_id,
         query_file_status = links$status
     )
-    merge(tasks, link_cols, by = "file_key", all.x = TRUE, sort = FALSE)
+    collapse::join(
+        tasks,
+        link_cols,
+        on = "file_key",
+        how = "left",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        verbose = 0L
+    )
 }
 # }}}
 

@@ -127,12 +127,13 @@ shift_batch_plan__consumers <- function(children, manifest) {
                 ),
                 with = FALSE
             ])
-            demand <- merge(
+            demand <- collapse::join(
                 windows,
                 partitions,
-                by = "role",
-                allow.cartesian = TRUE,
-                sort = FALSE
+                on = "role",
+                how = "inner",
+                multiple = TRUE,
+                verbose = 0L
             )
             data.table::set(demand, j = "required", value = NULL)
             data.table::set(demand, j = "input_id", value = inputs$input_id)

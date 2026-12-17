@@ -584,13 +584,15 @@ subset_adapter__read_table <- function(
         "subset_neighborhoods",
         sk
     ))
-    neighborhoods <- merge(
+    neighborhoods <- collapse::join(
         links,
         membership,
-        by.x = c("source_key", "lon", "lat"),
-        by.y = c("source_key", "target_lon", "target_lat"),
-        sort = FALSE,
-        allow.cartesian = TRUE
+        on = c("source_key", "lon" = "target_lon", "lat" = "target_lat"),
+        how = "inner",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        verbose = 0L,
+        overid = 2L
     )
     if (!nrow(neighborhoods)) {
         return(data.table::data.table())
@@ -599,7 +601,6 @@ subset_adapter__read_table <- function(
         c("source_key", "ind_lat", "ind_lon", "time_start", "time_stop"),
         with = FALSE
     ])
-    data.table::setindexv(selections, "source_key")
     block_read <- subset_read__blocks(
         conn,
         blocks,
@@ -634,12 +635,15 @@ subset_adapter__read_table <- function(
             with = FALSE
         ])
         data.table::setnames(corner_map, "role", "corner_role")
-        out <- merge(
+        out <- collapse::join(
             raw_vals,
             corner_map,
-            by = c("source_key", "ind_lat", "ind_lon"),
-            allow.cartesian = TRUE,
-            sort = FALSE
+            on = c("source_key", "ind_lat", "ind_lon"),
+            how = "inner",
+            multiple = TRUE,
+            suffix = c(".x", ".y"),
+            verbose = 0L,
+            overid = 2L
         )
         if (has_req) {
             data.table::set(out, j = "site_id", value = out$requested_site_id)
@@ -986,19 +990,20 @@ subset_adapter__materialize_to_store <- function(
         )
     }
 
-    neighborhoods <- merge(
+    neighborhoods <- collapse::join(
         complete_links,
         membership,
-        by.x = c("source_key", "lon", "lat"),
-        by.y = c("source_key", "target_lon", "target_lat"),
-        sort = FALSE,
-        allow.cartesian = TRUE
+        on = c("source_key", "lon" = "target_lon", "lat" = "target_lat"),
+        how = "inner",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        verbose = 0L,
+        overid = 2L
     )
     selections <- unique(neighborhoods[,
         c("source_key", "ind_lat", "ind_lon", "time_start", "time_stop"),
         with = FALSE
     ])
-    data.table::setindexv(selections, "source_key")
     block_read <- subset_read__blocks(
         src_conn,
         valid_blocks,

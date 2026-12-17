@@ -962,11 +962,15 @@ eligibility__requirements <- function(
             how = "longer",
             factor = FALSE
         ))
-        rows <- data.table::rbindlist(role_rows)[
+        rows <- collapse::join(
             path_roles,
+            data.table::rbindlist(role_rows),
             on = c("role", "alternative"),
-            allow.cartesian = TRUE
-        ]
+            how = "left",
+            multiple = TRUE,
+            verbose = 0L,
+            overid = 2L
+        )
         data.table::setorderv(
             rows,
             c("path_id", "role_order", "variable_order")
@@ -1000,14 +1004,18 @@ eligibility__requirements <- function(
             list(allowed = list(Reduce(intersect, allowed))),
             by = c("path_id", "variable_id")
         ]
-        lookup <- shared[
+        lookup <- collapse::join(
             unique(pairs[,
                 c("path_id", "variable_id", "experiment_id"),
                 with = FALSE
             ]),
+            shared,
             on = c("path_id", "variable_id"),
-            allow.cartesian = TRUE
-        ]
+            how = "left",
+            multiple = TRUE,
+            verbose = 0L,
+            overid = 2L
+        )
         counts <- lengths(lookup$allowed)
         choices <- lookup$allowed
         lookup <- lookup[
@@ -1388,7 +1396,15 @@ eligibility__select <- function(future, scenarios, common) {
         scores,
         by = c("source_id", "variant_label", "grid_label", "transform_key")
     )
-    matrix <- future[chosen, on = group, nomatch = 0L]
+    matrix <- collapse::join(
+        chosen,
+        future,
+        on = group,
+        how = "inner",
+        multiple = TRUE,
+        verbose = 0L,
+        overid = 2L
+    )
     matrix[, method_eligible := score == length(scenarios)]
     matrix[
         is.na(missing) & !method_eligible,

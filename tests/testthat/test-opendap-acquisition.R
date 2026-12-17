@@ -4335,6 +4335,45 @@ test_that("fetch_subset handles NA-only discovery, stored NA placeholders, and c
     expect_false(res2$complete)
     expect_false(grepl("Contains missing values", res2$jobs$error[[1L]]))
 })
+
+test_that("subset_read__pending_selection avoids column shadowing when selections contains a key column", {
+    d <- withr::local_tempdir()
+    meta_path <- file.path(d, "pending.rds")
+    saveRDS(
+        list(
+            demands = data.frame(
+                demand_id = "dem-1",
+                value = 42,
+                stringsAsFactors = FALSE
+            ),
+            neighborhoods = data.frame(target_lon = 10.25, target_lat = 0.25)
+        ),
+        meta_path
+    )
+    selections <- data.table::data.table(
+        source_key = c("src-1", "src-2", "src-1"),
+        observed_at = as.POSIXct(
+            c("2026-01-01", "2026-01-02", "2026-01-03"),
+            tz = "UTC"
+        ),
+        metadata_path = c("missing.rds", meta_path, meta_path),
+        metadata_sha256 = c(
+            "bad",
+            checksum_file(meta_path),
+            checksum_file(meta_path)
+        )
+    )
+    data.table::set(selections, j = "key", value = c("k1", "k2", "k3"))
+    hit <- subset_read__pending_selection(selections, "src-1", "dem-1")
+    expect_false(is.null(hit))
+    expect_identical(hit$descriptor$demand_id, "dem-1")
+    expect_equal(hit$descriptor$value, 42)
+    expect_null(subset_read__pending_selection(
+        selections,
+        "src-missing",
+        "dem-1"
+    ))
+})
 # }}}
 
 # }}}

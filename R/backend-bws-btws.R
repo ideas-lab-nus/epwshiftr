@@ -242,12 +242,15 @@ bws_btws__monthly_climatology <- function(
         month = seq_len(12L),
         unique = TRUE
     )
-    monthly <- merge(
+    monthly <- collapse::join(
         expected,
         monthly,
-        by = c("variable_id", "month"),
-        all.x = TRUE,
-        sort = FALSE
+        on = c("variable_id", "month"),
+        how = "left",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        verbose = 0L,
+        overid = 2L
     )
     incomplete <- !is.finite(monthly[["climatology"]]) |
         is.na(monthly[["n"]]) |
@@ -277,13 +280,15 @@ bws_btws__monthly_changes <- function(
     checkmate::assert_data_frame(future_climatology)
     checkmate::assert_data_frame(historical_climatology)
     keys <- c("variable_id", "month")
-    changes <- merge(
-        data.table::as.data.table(data.table::copy(future_climatology)),
-        data.table::as.data.table(data.table::copy(historical_climatology)),
-        by = keys,
-        all = TRUE,
-        suffixes = c("_future", "_historical"),
-        sort = FALSE
+    changes <- collapse::join(
+        data.table::as.data.table(future_climatology),
+        data.table::as.data.table(historical_climatology),
+        on = keys,
+        how = "full",
+        multiple = TRUE,
+        suffix = c("_future", "_historical"),
+        verbose = 0L,
+        overid = 2L
     )
     required <- c(
         "climatology_future",
@@ -453,7 +458,7 @@ bws_btws__daily_temperature_targets <- function(monthly) {
         month = rep.int(seq_len(12L), month_days),
         annual_phase = daily__phase_grid(365L)
     )
-    target <- merge(
+    target <- collapse::join(
         target,
         monthly[,
             c(
@@ -466,9 +471,11 @@ bws_btws__daily_temperature_targets <- function(monthly) {
             ),
             with = FALSE
         ],
-        by = "month",
-        all.x = TRUE,
-        sort = FALSE
+        on = "month",
+        how = "left",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        verbose = 0L
     )
     data.table::setorderv(target, "target_day")
     data.table::setcolorder(

@@ -361,7 +361,14 @@ EpwMorpher <- R6::R6Class(
                     available_years = periods[["year"]]
                 )
             )
-            rows <- period_years[rows, on = "period"]
+            rows <- collapse::join(
+                rows,
+                period_years,
+                on = "period",
+                how = "left",
+                multiple = TRUE,
+                verbose = 0L
+            )
             created_at <- state__now_utc()
             n_rows <- nrow(rows)
             data.table::set(

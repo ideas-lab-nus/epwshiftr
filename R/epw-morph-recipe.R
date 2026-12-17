@@ -529,12 +529,14 @@ morpher__period_climate <- function(
     retain_padding = FALSE
 ) {
     if (!isTRUE(retain_padding)) {
-        return(climate[
+        return(collapse::join(
             period_years,
+            climate,
             on = "year",
-            nomatch = 0L,
-            allow.cartesian = TRUE
-        ])
+            how = "inner",
+            multiple = TRUE,
+            verbose = 0L
+        ))
     }
     pieces <- lapply(unique(period_years$period), function(period_name) {
         years <- period_years$year[period_years$period == period_name]

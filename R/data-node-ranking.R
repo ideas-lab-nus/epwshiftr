@@ -1071,14 +1071,34 @@ data_node_ranking__cooling_until <- function(
         j = c("source_key", "url"),
         check = FALSE
     ))
-    hit_ep <- fail_ep[cand_ep, on = c("source_key", "url"), nomatch = NULL]
+    hit_ep <- collapse::join(
+        cand_ep,
+        fail_ep,
+        on = c("source_key", "url"),
+        how = "semi",
+        verbose = 0L,
+        overid = 2L
+    )
     if (nrow(hit_ep)) {
-        ep_rows <- recent[hit_ep, on = c("source_key", "url"), nomatch = NULL]
+        ep_rows <- collapse::join(
+            recent,
+            hit_ep,
+            on = c("source_key", "url"),
+            how = "semi",
+            verbose = 0L,
+            overid = 2L
+        )
         endpoints <- ep_rows[,
             list(deadline = data_node_ranking__cooldown_deadline(.SD, seconds)),
             by = c("source_key", "url")
         ]
-        until <- endpoints[cand_dt, on = c("source_key", "url")]$deadline
+        ep_idx <- collapse::fmatch(
+            collapse::ss(cand_dt, j = c("source_key", "url"), check = FALSE),
+            collapse::ss(endpoints, j = c("source_key", "url"), check = FALSE),
+            nomatch = NA_integer_,
+            overid = 2L
+        )
+        until <- endpoints$deadline[ep_idx]
         collapse::setv(until, NA_real_, 0)
     }
 
@@ -1113,7 +1133,12 @@ data_node_ranking__cooling_until <- function(
         ),
         by = "data_node"
     ]
-    node_until <- nodes[cand_dt, on = "data_node"]$deadline
+    node_idx <- collapse::fmatch(
+        cand_dt$data_node,
+        nodes$data_node,
+        nomatch = NA_integer_
+    )
+    node_until <- nodes$deadline[node_idx]
     collapse::setv(node_until, NA_real_, 0)
     pmax(until, node_until)
 }
@@ -1264,7 +1289,14 @@ data_node_ranking__candidate_cooling_live <- function(
         j = c("source_key", "url"),
         check = FALSE
     ))
-    ep_rows <- recent[cand_ep, on = c("source_key", "url"), nomatch = NULL]
+    ep_rows <- collapse::join(
+        recent,
+        cand_ep,
+        on = c("source_key", "url"),
+        how = "semi",
+        verbose = 0L,
+        overid = 2L
+    )
     if (!nrow(ep_rows)) {
         return(rep.int(TRUE, n_cand))
     }
@@ -1274,10 +1306,13 @@ data_node_ranking__candidate_cooling_live <- function(
         ),
         by = c("source_key", "url")
     ]
-    live <- ep_live[
+    live_idx <- collapse::fmatch(
         collapse::ss(cand_dt, j = c("source_key", "url"), check = FALSE),
-        on = c("source_key", "url")
-    ]$live
+        collapse::ss(ep_live, j = c("source_key", "url"), check = FALSE),
+        nomatch = NA_integer_,
+        overid = 2L
+    )
+    live <- ep_live$live[live_idx]
     collapse::setv(live, NA, TRUE)
     as.logical(live)
 }

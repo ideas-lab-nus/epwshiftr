@@ -6,7 +6,11 @@
 # native denominator before the writer publishes the target's demand receipt.
 # subset_read__pending_selection {{{
 subset_read__pending_selection <- function(selections, key, id) {
-    pending <- selections[list(key), on = "source_key", nomatch = 0L]
+    pending <- collapse::ss(
+        selections,
+        collapse::whichv(selections$source_key, key),
+        check = FALSE
+    )
     pending <- pending[order(pending$observed_at, decreasing = TRUE)]
     for (i in seq_len(nrow(pending))) {
         path <- pending$metadata_path[[i]]
@@ -1192,12 +1196,20 @@ subset_read__filter_source_values <- function(values, needed, time = NULL) {
             axis_coords,
             c(windows$time_start[[j]], windows$time_stop[[j]])
         )
-        positions <- values[
-            points,
-            on = c("ind_lat", "ind_lon"),
-            which = TRUE,
-            nomatch = 0L
-        ]
+        positions <- collapse::whichv(
+            collapse::fmatch(
+                collapse::ss(
+                    values,
+                    j = c("ind_lat", "ind_lon"),
+                    check = FALSE
+                ),
+                points,
+                nomatch = 0L,
+                overid = 2L
+            ),
+            0L,
+            invert = TRUE
+        )
         keep[positions] <- keep[positions] |
             values$time_index[positions] %in% axis$time_index[selected]
     }
@@ -1277,11 +1289,11 @@ subset_read__blocks <- function(
     needed_list <- vector("list", n_sk)
     pred_vec <- character(n_sk)
     for (k in seq_len(n_sk)) {
-        needed_k <- selections[
-            list(sk_keys[[k]]),
-            on = "source_key",
-            nomatch = 0L
-        ]
+        needed_k <- collapse::ss(
+            selections,
+            collapse::whichv(selections$source_key, sk_keys[[k]]),
+            check = FALSE
+        )
         needed_list[[k]] <- needed_k
         pred_vec[[k]] <- subset_read__source_predicate(conn, needed_k, var_pred)
     }
@@ -1505,13 +1517,15 @@ read_subset <- function(
         "subset_neighborhoods",
         source_keys
     ))
-    neighborhoods <- merge(
+    neighborhoods <- collapse::join(
         links,
         membership,
-        by.x = c("source_key", "lon", "lat"),
-        by.y = c("source_key", "target_lon", "target_lat"),
-        sort = FALSE,
-        allow.cartesian = TRUE
+        on = c("source_key", "lon" = "target_lon", "lat" = "target_lat"),
+        how = "inner",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        verbose = 0L,
+        overid = 2L
     )
     # City/case labels retain their full association rows above, but physical
     # selection depends only on source, native corner and requested window.
@@ -1525,7 +1539,6 @@ read_subset <- function(
         ),
         with = FALSE
     ])
-    data.table::setindexv(selections, "source_key")
     block_read <- subset_read__blocks(
         conn,
         blocks,

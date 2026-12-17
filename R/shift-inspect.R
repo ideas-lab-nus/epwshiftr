@@ -132,18 +132,17 @@ shift_inspect__history_batch <- function(path, type) {
     registered <- data.table::data.table(path = child_paths, run_id = run_ids)
     registered <- registered[!is.na(registered$run_id)]
     paths <- unique(registered$path)
-    data.table::setindexv(registered, "path")
     # A lock fallback remains read-only; refresh/reconciliation is deliberately
     # excluded from history inspection.
     runs <- stats::setNames(
         lapply(paths, function(store_path) {
             tryCatch(
                 {
-                    target <- data.table::data.table(path = store_path)
-                    ids <- registered[target, on = "path"]$run_id
-                    value <- shift_inspect__runs(store_path, unique(ids))
-                    data.table::setindexv(value, "run_id")
-                    value
+                    ids <- registered$run_id[collapse::whichv(
+                        registered$path,
+                        store_path
+                    )]
+                    shift_inspect__runs(store_path, unique(ids))
                 },
                 error = identity
             )
@@ -165,8 +164,11 @@ shift_inspect__history_batch <- function(path, type) {
                 if (inherits(rows, "error")) {
                     stop(rows)
                 }
-                target <- data.table::data.table(run_id = run_id)
-                matching <- rows[target, on = "run_id", nomatch = 0L]
+                matching <- collapse::ss(
+                    rows,
+                    collapse::whichv(rows$run_id, run_id),
+                    check = FALSE
+                )
                 if (!nrow(matching)) {
                     stop(
                         sprintf("Saved run '%s' is missing.", run_id),
@@ -492,12 +494,14 @@ shift_inspect__summary_child <- function(child, identity, weather) {
             j = "output_row",
             value = seq_len(nrow(outputs))
         )
-        links <- merge(
+        links <- collapse::join(
             owners,
             source,
-            by = keys,
-            sort = FALSE,
-            allow.cartesian = TRUE
+            on = keys,
+            how = "inner",
+            multiple = TRUE,
+            verbose = 0L,
+            overid = 2L
         )
     } else if (nrow(cases) && "case_id" %in% names(outputs)) {
         owners <- data.table::data.table(
@@ -511,12 +515,13 @@ shift_inspect__summary_child <- function(child, identity, weather) {
             case_id = outputs$case_id,
             output_row = seq_len(nrow(outputs))
         )
-        links <- unique(merge(
+        links <- unique(collapse::join(
             owners,
             source,
-            by = "case_id",
-            sort = FALSE,
-            allow.cartesian = TRUE
+            on = "case_id",
+            how = "inner",
+            multiple = TRUE,
+            verbose = 0L
         ))
     } else {
         links <- data.table::CJ(
@@ -575,12 +580,13 @@ shift_inspect__summary_child <- function(child, identity, weather) {
             diagnostic_row = seq_len(nrow(diagnostics))
         )
         global <- which(is.na(source$case_id))
-        linked <- unique(merge(
+        linked <- unique(collapse::join(
             owners[!is.na(owners$case_id)],
             source[!is.na(source$case_id)],
-            by = "case_id",
-            sort = FALSE,
-            allow.cartesian = TRUE
+            on = "case_id",
+            how = "inner",
+            multiple = TRUE,
+            verbose = 0L
         ))
         check_rows <- split(
             linked$diagnostic_row,

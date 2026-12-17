@@ -82,11 +82,15 @@ opendap_recovery__merge_replicas <- function(saved, incoming) {
     if (is.null(incoming_dt)) {
         return(saved_dt)
     }
-    common <- merge(
+    common <- collapse::join(
         incoming_dt,
         saved_dt,
-        by = c("source_key", "url"),
-        suffixes = c(".incoming", ".saved")
+        on = c("source_key", "url"),
+        how = "inner",
+        multiple = TRUE,
+        suffix = c(".incoming", ".saved"),
+        verbose = 0L,
+        overid = 2L
     )
     if (nrow(common)) {
         for (col in c(
