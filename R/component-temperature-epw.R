@@ -66,6 +66,7 @@ temperature__factor_rows <- function(targets, projected) {
         how = "left",
         multiple = TRUE,
         suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
         verbose = 0L,
         overid = 2L
     )
@@ -160,6 +161,7 @@ temperature__hourly_result <- function(data, options, projector) {
         how = "left",
         multiple = TRUE,
         suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
         verbose = 0L
     )
     data.table::setorderv(hourly, ".daily_row")

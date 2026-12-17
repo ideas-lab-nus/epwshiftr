@@ -280,16 +280,22 @@ test_that("climate statistics preserve all-missing groups as missing", {
 test_that("climate records expand across overlapping morphing periods", {
     climate <- data.table::data.table(
         year = rep(c(2030L, 2040L, 2050L), each = 100L),
-        record_id = seq_len(300L)
+        record_id = seq_len(300L),
+        value = as.numeric(seq_len(300L))
     )
     periods <- data.table::data.table(
         period = rep(c("2030", "2040"), each = 2L),
-        year = c(2030L, 2040L, 2040L, 2050L)
+        year = c(2030L, 2040L, 2040L, 2050L),
+        value = rep(2, 4L)
     )
 
     assigned <- morph_planner__assign_periods(climate, periods)
 
+    expect_true(data.table::is.data.table(assigned))
     expect_equal(nrow(assigned), 400L)
+    expect_setequal(names(assigned), c("period", "year", "record_id", "value"))
+    expect_false("i.value" %in% names(assigned))
+    expect_identical(assigned$value, as.numeric(assigned$record_id))
     expect_equal(assigned[, .N, by = period]$N, c(200L, 200L))
     expect_equal(assigned[year == 2040L, data.table::uniqueN(period)], 2L)
     expect_equal(assigned[year == 2040L, data.table::uniqueN(record_id)], 100L)

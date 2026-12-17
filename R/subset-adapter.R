@@ -591,6 +591,7 @@ subset_adapter__read_table <- function(
         how = "inner",
         multiple = TRUE,
         suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
         verbose = 0L,
         overid = 2L
     )
@@ -642,6 +643,7 @@ subset_adapter__read_table <- function(
             how = "inner",
             multiple = TRUE,
             suffix = c(".x", ".y"),
+            keep.col.order = FALSE,
             verbose = 0L,
             overid = 2L
         )
@@ -997,6 +999,7 @@ subset_adapter__materialize_to_store <- function(
         how = "inner",
         multiple = TRUE,
         suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
         verbose = 0L,
         overid = 2L
     )

@@ -417,6 +417,7 @@ ek__hourly_reconstruct <- function(data, options = NULL) {
         how = "left",
         multiple = TRUE,
         suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
         verbose = 0L,
         overid = 2L
     )

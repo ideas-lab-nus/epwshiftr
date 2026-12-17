@@ -754,6 +754,7 @@ opendap__commit <- function(store, job, path, progress, received = NULL) {
         how = "left",
         multiple = TRUE,
         suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
         verbose = 0L,
         overid = 2L
     )

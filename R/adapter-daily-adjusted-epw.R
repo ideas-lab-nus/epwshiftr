@@ -211,6 +211,7 @@ daily_adjustment__temperature_targets <- function(
         how = "left",
         multiple = TRUE,
         suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
         verbose = 0L
     )
     data.table::setnames(targets, "climatology", "adjusted_mean")

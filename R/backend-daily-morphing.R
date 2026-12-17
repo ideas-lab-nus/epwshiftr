@@ -914,6 +914,7 @@ daily_morph__physics_apply <- function(data, options, context) {
         how = "left",
         multiple = TRUE,
         suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
         verbose = 0L
     )
     data.table::setorderv(combined_factors, "target_day")

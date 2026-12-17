@@ -1283,15 +1283,31 @@ subset_read__blocks <- function(
         g_sk,
         use.g.names = FALSE
     )
+    sel_keys <- character()
+    sel_splits <- list()
+    if (nrow(selections)) {
+        g_sel <- collapse::GRP(selections$source_key, sort = FALSE)
+        sel_keys <- g_sel$groups[[1L]]
+        sel_splits <- collapse::gsplit(
+            seq_len(nrow(selections)),
+            g_sel,
+            use.g.names = FALSE
+        )
+    }
+    sel_pos <- collapse::fmatch(sk_keys, sel_keys, nomatch = 0L)
     n_sk <- length(sk_keys)
     needed_list <- vector("list", n_sk)
     pred_vec <- character(n_sk)
     for (k in seq_len(n_sk)) {
-        needed_k <- collapse::ss(
-            selections,
-            collapse::whichv(selections$source_key, sk_keys[[k]]),
-            check = FALSE
-        )
+        needed_k <- if (sel_pos[[k]] > 0L) {
+            collapse::ss(
+                selections,
+                sel_splits[[sel_pos[[k]]]],
+                check = FALSE
+            )
+        } else {
+            selections[0L]
+        }
         needed_list[[k]] <- needed_k
         pred_vec[[k]] <- subset_read__source_predicate(conn, needed_k, var_pred)
     }
@@ -1522,6 +1538,7 @@ read_subset <- function(
         how = "inner",
         multiple = TRUE,
         suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
         verbose = 0L,
         overid = 2L
     )
