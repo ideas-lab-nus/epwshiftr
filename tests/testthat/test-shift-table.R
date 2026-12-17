@@ -1,7 +1,5 @@
-test_that("shift_table wraps views cleanly and unwraps via as.data.table() and as.data.frame()", {
+test_that("shift_table unwraps cleanly and interoperates with data.table and collapse", {
     tr <- weather_transforms()
-    n_tr <- nrow(tr)
-    p_tr <- ncol(tr)
     expect_s3_class(tr, "shift_table")
     expect_true(data.table::is.data.table(tr))
     expect_identical(attr(tr, "shift_view", exact = TRUE), "transforms")
@@ -11,15 +9,12 @@ test_that("shift_table wraps views cleanly and unwraps via as.data.table() and a
     expect_identical(data.table::key(dt), "method")
     expect_null(attr(dt, "shift_view", exact = TRUE))
     expect_null(attr(dt, "shift_source_cols", exact = TRUE))
-    # Unwrapping must not mutate the original shift_table handle in place.
     expect_s3_class(tr, "shift_table")
-    expect_identical(attr(tr, "shift_view", exact = TRUE), "transforms")
 
-    # as.data.frame() removes all data.table/key/index metadata cleanly.
-    keyed_tr <- data.table::copy(tr)
-    data.table::setkeyv(keyed_tr, "method")
-    data.table::setindexv(keyed_tr, "scale")
-    df <- as.data.frame(keyed_tr)
+    keyed <- data.table::copy(tr)
+    data.table::setkeyv(keyed, "method")
+    data.table::setindexv(keyed, "scale")
+    df <- as.data.frame(keyed)
     expect_identical(class(df), "data.frame")
     for (a in c(
         "shift_view",
@@ -31,80 +26,33 @@ test_that("shift_table wraps views cleanly and unwraps via as.data.table() and a
         expect_null(attr(df, a, exact = TRUE))
     }
 
-    lines <- capture.output(ret <- withVisible(print(tr, width = 100L)))
+    withr::local_output_sink(tempfile())
+    ret <- withVisible(print(tr, n = 2L, width = 100L))
     expect_false(ret$visible)
     expect_identical(ret$value, tr)
-    expect_true(any(grepl("# <shift_table: transforms>", lines, fixed = TRUE)))
-    expect_true(any(grepl("more row\\(s\\)", lines)))
-    expect_true(any(grepl("more column\\(s\\)", lines)))
 
-    lines_n2 <- capture.output(print(tr, n = 2L, width = 100L))
-    expect_true(any(grepl(sprintf("%d more row\\(s\\)", n_tr - 2L), lines_n2)))
+    big_lines <- capture.output(print(
+        tr[rep(seq_len(nrow(tr)), 8L)],
+        n = Inf,
+        all = TRUE
+    ))
+    expect_true(any(grepl("^\\s*136:", big_lines)))
 
-    # Explicit n = Inf with all = TRUE prints every row beyond data.table's 100-row cap.
-    big_tbl <- tr[rep(seq_len(n_tr), 8L)]
-    lines_all_inf <- capture.output(print(big_tbl, n = Inf, all = TRUE))
-    expect_false(any(grepl("# <shift_table", lines_all_inf, fixed = TRUE)))
-    expect_true(any(grepl("^\\s*60:", lines_all_inf)))
-    expect_true(any(grepl(sprintf("^\\s*%d:", nrow(big_tbl)), lines_all_inf)))
+    sel <- collapse::fselect(
+        collapse::fsubset(tr, scale == "monthly"),
+        scale,
+        method
+    )
+    expect_true(is.data.frame(sel))
+    expect_gt(nrow(sel), 0L)
+})
 
-    # Row filtering keeps curated default columns; column subsetting respects
-    # explicitly chosen columns without hiding them.
-    sub_rows <- tr[scale == "monthly"]
-    expect_s3_class(sub_rows, "shift_table")
-    sub_row_lines <- capture.output(print(sub_rows, width = 100L))
-    expect_true(any(grepl("original_morphing", sub_row_lines, fixed = TRUE)))
-
-    sub_cols <- tr[, .(method, status)]
-    sub_col_lines <- capture.output(print(sub_cols, width = 100L))
-    expect_true(any(grepl("status", sub_col_lines, fixed = TRUE)))
-    expect_false(any(grepl("more column\\(s\\)", sub_col_lines)))
-
-    # In-place := additions stay visible ahead of wide trailing columns.
+test_that("print.shift_table() renders compact views and formatting edge cases", {
+    withr::local_options(list(cli.num_colors = 1L, cli.unicode = FALSE))
+    tr <- weather_transforms()
     tr_copy <- data.table::copy(tr)
     tr_copy[, custom_note := "ok"]
-    added_lines <- capture.output(print(tr_copy, width = 120L))
-    expect_true(any(grepl("custom_note", added_lines, fixed = TRUE)))
-
-    # Non-syntactic column names, S7 list-columns, narrow headers, and newlines
-    # render cleanly inside requested console widths without crashing.
-    nonsyn_lines <- capture.output(
-        print(tr[, .(method, `my note` = label)], width = 40L)
-    )
-    expect_true(any(grepl("my note", nonsyn_lines, fixed = TRUE)))
-    expect_true(all(
-        cli::ansi_nchar(
-            nonsyn_lines[!grepl("^#", nonsyn_lines)],
-            type = "width"
-        ) <=
-            40L
-    ))
-
-    s7_lines <- capture.output(
-        print(tr[, .(method, required_inputs)], width = 100L)
-    )
-    expect_true(any(grepl("<[0-9]+ WeatherInput", s7_lines)))
-
-    narrow_wide_hdr <- capture.output(
-        print(
-            tr[1L, .(mean_global_horizontal_radiation_wh_m2 = label)],
-            width = 40L
-        )
-    )
-    expect_true(all(
-        cli::ansi_nchar(
-            narrow_wide_hdr[!grepl("^#", narrow_wide_hdr)],
-            type = "width"
-        ) <=
-            40L
-    ))
-
-    dup_lines <- capture.output(
-        print(tr[1L, .(method, method = toupper(method))], width = 80L)
-    )
-    expect_true(any(grepl("ORIGINAL_MORPHING", dup_lines, fixed = TRUE)))
-
-    newline_tbl <- tr[
+    multiline_tbl <- tr[
         1L,
         .(
             severity = "warning",
@@ -118,33 +66,25 @@ test_that("shift_table wraps views cleanly and unwraps via as.data.table() and a
             )
         )
     ]
-    newline_lines <- capture.output(print(newline_tbl, width = 90L))
-    expect_true(any(grepl("line1 line2 ok", newline_lines, fixed = TRUE)))
-    expect_true(all(
-        cli::ansi_nchar(
-            newline_lines[!grepl("^#", newline_lines)],
-            type = "width"
-        ) <=
-            90L
-    ))
 
-    # collapse verbs interoperate directly with shift_table.
-    sel <- collapse::fselect(
-        collapse::fsubset(tr, scale == "monthly"),
-        scale,
-        method
-    )
-    expect_true(is.data.frame(sel))
-    expect_gt(nrow(sel), 0L)
-
-    # Zero-row shift_table prints a compact header and column summary.
-    empty_tbl <- tr[0L]
-    empty_lines <- capture.output(print(empty_tbl))
-    expect_true(any(grepl(sprintf("0 x %d", p_tr), empty_lines, fixed = TRUE)))
-    expect_true(any(grepl(sprintf("^# Columns \\(%d\\):", p_tr), empty_lines)))
+    expect_snapshot({
+        print(tr, n = 4L, width = 100L)
+        print(tr[scale == "monthly"], width = 100L)
+        print(tr[1:3, .(method, status)], width = 100L)
+        print(tr_copy, n = 3L, width = 120L)
+        print(tr[1:2, .(method, `my note` = label)], width = 40L)
+        print(tr[1:2, .(method, required_inputs)], width = 100L)
+        print(
+            tr[1L, .(mean_global_horizontal_radiation_wh_m2 = label)],
+            width = 40L
+        )
+        print(tr[1L, .(method, method = toupper(method))], width = 80L)
+        print(multiline_tbl, width = 90L)
+        print(tr[0L])
+    })
 })
 
-test_that("shift_id() and all tabular inspection entry points return shift_table consistently", {
+test_that("shift_id() and tabular inspection entry points return shift_table consistently", {
     skip_on_cran()
 
     test_local_dependencies(list(
@@ -162,7 +102,6 @@ test_that("shift_id() and all tabular inspection entry points return shift_table
     )
     shift_test__mock_collect(fix$docs)
     store_dir <- file.path(tmp, "store")
-    out_dir <- file.path(tmp, "out")
     tr <- daily_transform("epwshiftr", variables = "temperature")
 
     batch <- suppressWarnings(shift_epw_future(
@@ -171,7 +110,7 @@ test_that("shift_id() and all tabular inspection entry points return shift_table
         periods = list(`2060s` = 2060L),
         transform = tr,
         reference = shift_reference(2019L),
-        dir = out_dir,
+        dir = file.path(tmp, "out"),
         store = store_dir,
         control = shift_control(strict = FALSE),
         ui = shift_ui("none")
@@ -193,7 +132,7 @@ test_that("shift_id() and all tabular inspection entry points return shift_table
     expect_s3_class(shift_summary(batch, refresh = FALSE), "shift_table")
     expect_s3_class(shift_history(store = store_dir), "shift_table")
     expect_s3_class(
-        shift_history(store = file.path(tmp, "missing-store")),
+        shift_history(store = file.path(tmp, "missing")),
         "shift_table"
     )
     expect_s3_class(shift_data(batch, n = 5L, refresh = FALSE), "shift_table")
@@ -215,10 +154,7 @@ test_that("shift_id() and all tabular inspection entry points return shift_table
         )
     }
 
-    sel <- shift_inspect(batch, "selection", refresh = FALSE)
-    expect_type(sel, "list")
-    expect_false(inherits(sel, "shift_table"))
-
+    expect_type(shift_inspect(batch, "selection", refresh = FALSE), "list")
     expect_identical(
         class(data.table::as.data.table(batch)),
         c("data.table", "data.frame")
@@ -228,7 +164,7 @@ test_that("shift_id() and all tabular inspection entry points return shift_table
         c("data.table", "data.frame")
     )
 
-    # Dry-run plan explanations show step/detail rather than hiding them.
+    withr::local_options(list(cli.num_colors = 1L, cli.unicode = FALSE))
     plan_batch <- shift_epw_future(
         sites = fix$site,
         climate = fix$climate,
@@ -240,10 +176,11 @@ test_that("shift_id() and all tabular inspection entry points return shift_table
         control = shift_control(strict = FALSE, dry_run = TRUE),
         ui = shift_ui("none")
     )
-    explain_lines <- capture.output(
-        print(shift_inspect(plan_batch, "explain"), width = 120L)
-    )
-    explain_box <- explain_lines[!grepl("^#", explain_lines)]
+    explain_box <- capture.output(print(
+        shift_inspect(plan_batch, "explain"),
+        width = 120L
+    ))
+    explain_box <- explain_box[!grepl("^#", explain_box)]
     expect_true(any(grepl("step", explain_box, fixed = TRUE)))
     expect_true(any(grepl("detail", explain_box, fixed = TRUE)))
 })

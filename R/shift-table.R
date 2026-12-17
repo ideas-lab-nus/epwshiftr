@@ -499,7 +499,7 @@ shift_table__fit_columns <- function(
 #' - `as.data.table.shift_table()` returns a plain `data.table`.
 #' - `as.data.frame.shift_table()` returns a plain `data.frame`.
 #' @name shift_table
-#' @exportS3Method base::print shift_table
+#' @export
 # print.shift_table {{{
 print.shift_table <- function(x, n = 10L, width = NULL, all = FALSE, ...) {
     if (is.null(n)) {
@@ -679,7 +679,7 @@ as.data.table.shift_table <- function(x, keep.rownames = FALSE, ...) {
 # }}}
 
 #' @rdname shift_table
-#' @exportS3Method base::as.data.frame shift_table
+#' @export
 # as.data.frame.shift_table {{{
 as.data.frame.shift_table <- function(
     x,
