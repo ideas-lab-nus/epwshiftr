@@ -294,7 +294,6 @@ test_that("climate records expand across overlapping morphing periods", {
     expect_true(data.table::is.data.table(assigned))
     expect_equal(nrow(assigned), 400L)
     expect_setequal(names(assigned), c("period", "year", "record_id", "value"))
-    expect_false("i.value" %in% names(assigned))
     expect_identical(assigned$value, as.numeric(assigned$record_id))
     expect_equal(assigned[, .N, by = period]$N, c(200L, 200L))
     expect_equal(assigned[year == 2040L, data.table::uniqueN(period)], 2L)

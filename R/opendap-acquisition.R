@@ -1921,9 +1921,6 @@ opendap__select_candidate <- function(
                     now
                 )
             )
-            if (nrow(cached_recent)) {
-                data.table::setindexv(cached_recent, c("source_key", "url"))
-            }
             ctx$recent_attempts <- cached_recent
             ctx$recent_attempts_revision <- ctx$history_revision
             ctx$recent_attempts_at <- now

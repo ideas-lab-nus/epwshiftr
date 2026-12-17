@@ -60,7 +60,7 @@ temperature__factor_rows <- function(targets, projected) {
         .SDcols = projection_columns
     ]
     factors <- collapse::join(
-        targets,
+        data.table::copy(targets),
         daily_projection,
         on = c("target_day", "dtr_status"),
         how = "left",

@@ -202,8 +202,7 @@ test_that("history retains unavailable children after reading an earlier child",
         paste0("missing-run-", seq_along(receipt$children))
     )
     expect_true(all(rows$status == "unavailable"))
-    expect_true(all(nzchar(rows$error)))
-    expect_false(any(grepl("allow.cartesian", rows$error, fixed = TRUE)))
+    expect_identical(rows$error, sprintf("Saved run '%s' is missing.", rows$id))
     expect_equal(nrow(shift_history(root, status = "planned")), 0L)
 })
 
