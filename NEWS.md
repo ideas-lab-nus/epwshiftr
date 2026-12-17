@@ -90,12 +90,14 @@
   #358).
 
 * Added detached background execution, live terminal dashboards, and durable
-  cross-session inspection and recovery via `shift_run()`, `shift_get()`,
-  `shift_watch()`, `shift_resume()`, `shift_cancel()`, `shift_status()`,
-  `shift_inspect()`, `shift_outputs()`, `shift_data()` (supporting raw 2x2
-  native neighborhoods as well as `"nearest"`, `"bilinear"`, `"idw"`, and
-  `"mean"` point resampling), `shift_history()`, `shift_summary()`, and
-  `shift_check()` (#255, #288, #334, #338, #340, #362).
+  cross-session inspection and recovery via `shift_run()`, `shift_id()`,
+  `shift_get()`, `shift_watch()`, `shift_resume()`, `shift_cancel()`,
+  `shift_status()`, `shift_inspect()`, `shift_outputs()`, `shift_data()`
+  (supporting raw 2x2 native neighborhoods as well as `"nearest"`, `"bilinear"`,
+  `"idw"`, and `"mean"` point resampling), `shift_history()`, and
+  `shift_summary()` (returning compact `shift_table` views with `as.data.table()`
+  unwrap and `print(..., all = TRUE)` support), alongside `shift_check()` (#255,
+  #288, #334, #338, #340, #362).
 
 * Added write-time EPW readback verification, lightweight timeline/abnormal-value/
   physical-plausibility QA auditing, and deterministic, path-independent
@@ -116,7 +118,7 @@
   opt-in scopes (`"morph_process"`, `"untracked_files"`, `"extracts"`), with
   optional DuckDB compaction, non-mutating active-run/batch/downloader
   protection, canonical root checks, and symlink-safe accounting. Combined
-  with `shift_control(keep_internal_outputs = FALSE)` (default), future EPW
+  with `shift_control(internal_outputs = FALSE)` (default), future EPW
   runs now publish verified external EPWs directly without duplicating internal
   copies and automatically reclaim intermediate morph Parquet files once
   deliveries verify intact (#360).

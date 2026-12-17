@@ -312,7 +312,7 @@ member and weather year.
   dir,
   separate = TRUE,
   export_dir = NULL,
-  keep_internal_outputs = TRUE,
+  internal_outputs = TRUE,
   overwrite = FALSE,
   resume = TRUE,
   reclaim_morph_parquet = FALSE,
@@ -334,8 +334,8 @@ after writing morph result Parquet files and does not write EPW
 outputs.}
       \item{\code{separate}}{Whether to create case subdirectories.}
       \item{\code{export_dir}}{Optional external directory where EPW files are
-published when \code{keep_internal_outputs} is \code{FALSE}.}
-      \item{\code{keep_internal_outputs}}{Whether to keep store-internal EPW
+published when \code{internal_outputs} is \code{FALSE}.}
+      \item{\code{internal_outputs}}{Whether to keep store-internal EPW
 outputs instead of publishing directly to \code{export_dir}.}
       \item{\code{overwrite}}{Whether to overwrite existing EPW files.}
       \item{\code{resume}}{Whether to reuse complete existing EPW outputs.}

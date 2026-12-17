@@ -1825,7 +1825,7 @@ shift_batch__future_epw <- function(
             extraction_method = control@extraction_method,
             output_layout = control@output_layout,
             download = control@download,
-            keep_internal_outputs = isTRUE(control@keep_internal_outputs)
+            internal_outputs = isTRUE(control@internal_outputs)
         )
     )
     batch_root <- file.path(store_root, "batches", batch_id)

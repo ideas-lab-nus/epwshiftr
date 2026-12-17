@@ -1471,7 +1471,7 @@ shift_spec__request_from_cmip6 <- function(climate, periods, transform) {
 #'   `lock.json` reproducibility records upon terminal completion
 #'   (`"completed"` or `"partial"`) across foreground, resumed, and background
 #'   runs.
-#' @param keep_internal_outputs If `FALSE` (the default) and an export
+#' @param internal_outputs If `FALSE` (the default) and an export
 #'   directory is configured, end-to-end runs publish verified EPW files
 #'   atomically directly to the export directory without keeping duplicate
 #'   internal store copies. When `TRUE`, both internal store copies and exported
@@ -1490,7 +1490,7 @@ shift_control <- function(
     dry_run = FALSE,
     background = FALSE,
     write_lock = FALSE,
-    keep_internal_outputs = FALSE
+    internal_outputs = FALSE
 ) {
     checkmate::assert_flag(strict)
     checkmate::assert_flag(allow_partial)
@@ -1503,7 +1503,7 @@ shift_control <- function(
     checkmate::assert_flag(dry_run)
     checkmate::assert_flag(background)
     checkmate::assert_flag(write_lock)
-    checkmate::assert_flag(keep_internal_outputs)
+    checkmate::assert_flag(internal_outputs)
     if (isTRUE(dry_run) && isTRUE(background)) {
         cli::cli_abort(
             "`dry_run = TRUE` cannot be combined with `background = TRUE`."
@@ -1522,7 +1522,7 @@ shift_control <- function(
         dry_run = dry_run,
         background = background,
         write_lock = write_lock,
-        keep_internal_outputs = keep_internal_outputs
+        internal_outputs = internal_outputs
     )
 }
 # }}}

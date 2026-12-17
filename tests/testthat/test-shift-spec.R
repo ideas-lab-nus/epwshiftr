@@ -769,7 +769,7 @@ test_that("shift_epw_future() resumes referenced scenarios after an export inter
         control = shift_control(
             strict = TRUE,
             overwrite = TRUE,
-            keep_internal_outputs = TRUE
+            internal_outputs = TRUE
         ),
         ui = shift_ui("none")
     )

@@ -9,6 +9,7 @@
 \alias{shift_write}
 \alias{shift_check}
 \alias{shift_ui}
+\alias{shift_id}
 \alias{shift_get}
 \alias{shift_inspect}
 \alias{shift_data}
@@ -26,7 +27,7 @@
 \alias{shift_control}
 \alias{shift_epw_future}
 \alias{shift_reference}
-\title{Store-native shift workflow API}
+\title{Return the persisted identifier for a workflow stage, run, or batch}
 \usage{
 shift_collect(
   x,
@@ -102,6 +103,8 @@ shift_ui(
   refresh = 0.12,
   heartbeat = 10
 )
+
+shift_id(x)
 
 shift_get(id, store = NULL)
 
@@ -199,7 +202,7 @@ shift_control(
   dry_run = FALSE,
   background = FALSE,
   write_lock = FALSE,
-  keep_internal_outputs = FALSE
+  internal_outputs = FALSE
 )
 
 shift_epw_future(
@@ -521,7 +524,7 @@ combined with \code{background = TRUE}.}
 (\code{"completed"} or \code{"partial"}) across foreground, resumed, and background
 runs.}
 
-\item{keep_internal_outputs}{If \code{FALSE} (the default) and an export
+\item{internal_outputs}{If \code{FALSE} (the default) and an export
 directory is configured, end-to-end runs publish verified EPW files
 atomically directly to the export directory without keeping duplicate
 internal store copies. When \code{TRUE}, both internal store copies and exported

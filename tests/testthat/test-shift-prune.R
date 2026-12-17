@@ -55,7 +55,7 @@ test_that("shift_prune() previews and applies safe default scopes while verifyin
         store = store_dir,
         control = shift_control(
             strict = FALSE,
-            keep_internal_outputs = TRUE
+            internal_outputs = TRUE
         ),
         ui = shift_ui("none")
     ))
@@ -197,7 +197,7 @@ test_that("shift_prune() skips active runs and active batches across all scopes"
         store = store_dir,
         control = shift_control(
             strict = FALSE,
-            keep_internal_outputs = TRUE
+            internal_outputs = TRUE
         ),
         ui = shift_ui("none")
     ))
@@ -338,7 +338,7 @@ test_that("shift_prune() supports EsgStore, ShiftRun, ShiftBatch targets and CLI
         reference = shift_reference(2019L),
         dir = file.path(tmp, "out-a"),
         store = store_dir,
-        control = shift_control(strict = FALSE, keep_internal_outputs = TRUE),
+        control = shift_control(strict = FALSE, internal_outputs = TRUE),
         ui = shift_ui("none")
     ))
     b_b <- suppressWarnings(shift_epw_future(
@@ -351,7 +351,7 @@ test_that("shift_prune() supports EsgStore, ShiftRun, ShiftBatch targets and CLI
         store = store_dir,
         control = shift_control(
             strict = FALSE,
-            keep_internal_outputs = TRUE,
+            internal_outputs = TRUE,
             extraction_method = "bilinear"
         ),
         ui = shift_ui("none")
@@ -641,7 +641,7 @@ test_that("shift_prune() protects waiting standalone morphs, shared outputs, tmp
         reference = shift_reference(2019L),
         dir = file.path(tmp, "exp-1"),
         store = store_shared,
-        control = shift_control(strict = FALSE, keep_internal_outputs = TRUE),
+        control = shift_control(strict = FALSE, internal_outputs = TRUE),
         ui = shift_ui("none")
     ))
     b2 <- suppressWarnings(shift_epw_future(
@@ -652,7 +652,7 @@ test_that("shift_prune() protects waiting standalone morphs, shared outputs, tmp
         reference = shift_reference(2019L),
         dir = file.path(tmp, "exp-2"),
         store = store_shared,
-        control = shift_control(strict = FALSE, keep_internal_outputs = TRUE),
+        control = shift_control(strict = FALSE, internal_outputs = TRUE),
         ui = shift_ui("none")
     ))
     ext_only <- suppressWarnings(shift_epw_future(
@@ -663,7 +663,7 @@ test_that("shift_prune() protects waiting standalone morphs, shared outputs, tmp
         reference = shift_reference(2019L),
         dir = file.path(tmp, "exp-ext-only"),
         store = store_shared,
-        control = shift_control(strict = FALSE, keep_internal_outputs = FALSE),
+        control = shift_control(strict = FALSE, internal_outputs = FALSE),
         ui = shift_ui("none")
     ))
     out1 <- shift_outputs(b1, refresh = FALSE)
@@ -2861,7 +2861,7 @@ test_that("shift_prune() protects active batches with unreadable receipts, rejec
         reference = shift_reference(2019L),
         dir = out_unr,
         store = store_unr,
-        control = shift_control(strict = FALSE, keep_internal_outputs = TRUE),
+        control = shift_control(strict = FALSE, internal_outputs = TRUE),
         ui = shift_ui("none")
     ))
     bid_unr <- batch_unr@ids$batch_id

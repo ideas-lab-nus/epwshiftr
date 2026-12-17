@@ -171,6 +171,7 @@ Collate:
     'shift-reporter.R'
     'shift-resolve.R'
     'shift-spec.R'
+    'shift-table.R'
     'shift-ui-runtime.R'
     'source-pool.R'
     'source-read.R'

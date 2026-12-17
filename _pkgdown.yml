@@ -95,6 +95,7 @@ reference:
     desc: Execute, monitor, resume, and inspect persisted runs, batches, diagnostics, and outputs.
     contents:
       - shift_run
+      - shift_id
       - shift_get
       - shift_resume
       - shift_watch
@@ -104,6 +105,7 @@ reference:
       - shift_summary
       - shift_outputs
       - shift_data
+      - shift_table
       - shift_check
       - shift_inspect
       - shift_prune

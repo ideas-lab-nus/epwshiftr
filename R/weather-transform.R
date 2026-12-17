@@ -1315,11 +1315,12 @@ weather_transforms <- function() {
             )
         })
     })
-    data.table::rbindlist(
+    out <- data.table::rbindlist(
         unlist(rows, recursive = FALSE),
         use.names = TRUE,
         fill = TRUE
     )[]
+    shift_table__new(out, view = "transforms")
 }
 # }}}
 
