@@ -1037,9 +1037,12 @@ shift_spec__resolve_epw <- function(x) {
 #' package's query, store, download, and morphing infrastructure. Each step
 #' returns a small S7 stage object that can be printed, inspected, saved, and
 #' passed to the next step without manually passing manifest IDs.
-#' Saved runs and method/model batches can be reopened with [shift_get()] and
-#' inspected with [shift_status()], [shift_summary()], [shift_outputs()],
-#' [shift_data()], and [shift_inspect()].
+#' Saved runs and method/model batches can be reopened with [shift_get()],
+#' identified cleanly via [shift_id()] (`batch_id` for `ShiftBatch`, `run_id`
+#' for `ShiftRun`, or the primary persisted stage ID—or `NA_character_` when
+#' unpersisted—for other `ShiftStage` objects), and inspected with
+#' [shift_status()], [shift_summary()], [shift_outputs()], [shift_data()], and
+#' [shift_inspect()] (tabular views return [shift_table] objects).
 #' [shift_watch()] follows all active children; [shift_resume()] starts saved
 #' child plans or resumes interrupted runs independently.
 #'

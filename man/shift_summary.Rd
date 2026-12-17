@@ -27,8 +27,10 @@ codes are excluded, and every mean includes its valid-hour denominator.}
 \item{ui}{Presentation options from \code{\link[=shift_ui]{shift_ui()}} for optional EPW reads.}
 }
 \value{
-A data.table with one row per site (when supplied), method, model, scenario and period
-(and member/grid where applicable), counts, field roles and optional means.
+A \link{shift_table} object with one row per site (when supplied), method,
+model, scenario and period (and member/grid where applicable), counts,
+field roles and optional means. Call \code{\link[data.table:as.data.table]{data.table::as.data.table()}} to strip
+the display wrapper.
 }
 \description{
 Compare method/model/scenario/period groups without conflating cases with

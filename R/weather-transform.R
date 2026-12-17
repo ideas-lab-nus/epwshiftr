@@ -1254,7 +1254,8 @@ hourly_transform <- function(method, reconstruction = NULL, ...) {
 #' source-frequency, input-role, evidence, and output contracts used by the
 #' three transform constructors.
 #'
-#' @return A data table with one row per selectable configuration.
+#' @return A [shift_table] object with one row per selectable configuration.
+#'   Call [data.table::as.data.table()] to strip the display wrapper.
 #'
 #' @seealso [monthly_transform()]
 #' @export

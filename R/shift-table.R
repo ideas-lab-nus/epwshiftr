@@ -122,6 +122,8 @@ SHIFT_TABLE_VIEWS <- list(
         columns = c(
             "method",
             "model",
+            "step",
+            "detail",
             "field",
             "value"
         )
@@ -182,7 +184,13 @@ shift_table__new <- function(x, view = NULL) {
     if (!is.null(view)) {
         checkmate::assert_string(view, min.chars = 1L)
     }
-    out <- data.table::copy(shift_table__unwrap(x))
+    out <- if (inherits(x, "shift_table")) {
+        shift_table__unwrap(x)
+    } else if (data.table::is.data.table(x)) {
+        data.table::copy(x)
+    } else {
+        data.table::as.data.table(x)
+    }
     data.table::setattr(out, "shift_view", view)
     data.table::setattr(out, "shift_source_cols", names(out))
     data.table::setattr(
@@ -227,7 +235,9 @@ shift_table__default_columns <- function(x, view = NULL) {
             return(FALSE)
         }
         vals <- x[[col]]
-        if (is.character(vals)) {
+        if (is.list(vals)) {
+            any(lengths(vals) > 0L)
+        } else if (is.character(vals)) {
             any(!is.na(vals) & nzchar(vals))
         } else {
             any(!is.na(vals))
@@ -269,34 +279,67 @@ shift_table__default_columns <- function(x, view = NULL) {
 }
 # }}}
 
+# Format one list-column element safely without calling as.character() on S7
+# or compound objects.
+# shift_table__format_list_elem {{{
+shift_table__format_list_elem <- function(el) {
+    if (is.null(el) || !length(el)) {
+        return("-")
+    }
+    if (is.atomic(el) && !is.object(el)) {
+        return(paste(term__format_cell(el), collapse = ","))
+    }
+    if (is.list(el) && !is.object(el)) {
+        classes <- unique(vapply(
+            el,
+            function(item) sub("^.*::", "", class(item)[[1L]]),
+            character(1L)
+        ))
+        has_obj <- any(vapply(el, is.object, logical(1L)))
+        if (length(classes) == 1L && has_obj) {
+            return(sprintf("<%d %s>", length(el), classes))
+        }
+        return(sprintf("<list[%d]>", length(el)))
+    }
+    sprintf("<%s>", sub("^.*::", "", class(el)[[1L]]))
+}
+# }}}
+
 # Format one column cleanly for boxed table display without mutating underlying
 # data.table storage.
 # shift_table__format_column {{{
 shift_table__format_column <- function(col, name, terminal = NULL) {
-    if (is.double(col) && !inherits(col, c("POSIXct", "POSIXlt", "Date"))) {
+    out <- if (is.list(col) && !is.data.frame(col)) {
+        vapply(col, shift_table__format_list_elem, character(1L))
+    } else if (
+        is.double(col) && !inherits(col, c("POSIXct", "POSIXlt", "Date"))
+    ) {
         if (grepl("bytes|size", name, ignore.case = TRUE)) {
-            return(term__format_bytes(col, binary = FALSE, na = "-"))
+            term__format_bytes(col, binary = FALSE, na = "-")
+        } else {
+            formatted <- rep("-", length(col))
+            ok <- !is.na(col) & is.finite(col)
+            if (any(ok)) {
+                formatted[ok] <- trimws(format(
+                    signif(col[ok], 5L),
+                    scientific = FALSE,
+                    drop0trailing = TRUE
+                ))
+            }
+            nan_mask <- is.nan(col)
+            inf_mask <- is.infinite(col)
+            if (any(nan_mask)) {
+                formatted[nan_mask] <- "NaN"
+            }
+            if (any(inf_mask)) {
+                formatted[inf_mask] <- as.character(col[inf_mask])
+            }
+            formatted
         }
-        out <- rep("-", length(col))
-        ok <- !is.na(col) & is.finite(col)
-        if (any(ok)) {
-            out[ok] <- trimws(format(
-                signif(col[ok], 5L),
-                scientific = FALSE,
-                drop0trailing = TRUE
-            ))
-        }
-        nan_mask <- is.nan(col)
-        inf_mask <- is.infinite(col)
-        if (any(nan_mask)) {
-            out[nan_mask] <- "NaN"
-        }
-        if (any(inf_mask)) {
-            out[inf_mask] <- as.character(col[inf_mask])
-        }
-        return(out)
+    } else {
+        term__format_named_cell(col, name, terminal = terminal)
     }
-    term__format_named_cell(col, name, terminal = terminal)
+    gsub("[\r\n\t]+", " ", out)
 }
 # }}}
 
@@ -318,16 +361,54 @@ shift_table__fit_columns <- function(
             }),
             names(shown)
         ),
-        stringsAsFactors = FALSE
+        stringsAsFactors = FALSE,
+        check.names = FALSE
     )
     widths <- term__column_widths(display, header, types)
     sep_w <- cli::ansi_nchar(chars$vertical, type = "width")
     pad_w <- 2L * chars$margin + sep_w
     totals <- cumsum(widths) + pad_w * seq_along(widths) + sep_w
+    min_col_floor <- function(i) {
+        max(
+            8L,
+            min(
+                widths[[i]],
+                max(
+                    cli::ansi_nchar(header[[i]], type = "width"),
+                    cli::ansi_nchar(types[[i]], type = "width")
+                )
+            )
+        )
+    }
     min_cols <- max(1L, min(2L, ncol(display)))
     keep <- ncol(display)
     while (keep > min_cols && totals[[keep]] > max_width) {
+        # Shrink the rightmost flexible column to fit the remaining width when
+        # enough room remains, avoiding hiding key trailing message/detail cols.
+        prev_total <- totals[[keep - 1L]]
+        avail <- max_width - prev_total - pad_w
+        if (prev_total <= max_width && avail >= min_col_floor(keep)) {
+            nm <- names(display)[[keep]]
+            display[[nm]] <- term__truncate(raw_cells[[nm]], avail)
+            widths[[keep]] <- term__display_max(c(
+                header[[keep]],
+                types[[keep]],
+                as.character(display[[nm]])
+            ))
+            totals <- cumsum(widths) + pad_w * seq_along(widths) + sep_w
+            if (totals[[keep]] <= max_width) {
+                break
+            }
+        }
         keep <- keep - 1L
+    }
+    if (keep == 2L && totals[[2L]] > max_width) {
+        floor_2 <- sum(vapply(seq_len(2L), min_col_floor, integer(1L))) +
+            2L * pad_w +
+            sep_w
+        if (floor_2 > max_width) {
+            keep <- 1L
+        }
     }
     kept_names <- names(display)[seq_len(keep)]
     display <- display[seq_len(keep)]
@@ -336,25 +417,14 @@ shift_table__fit_columns <- function(
     types <- types[seq_len(keep)]
     widths <- widths[seq_len(keep)]
 
-    # Shrink widest content columns if even min_cols exceed console width.
+    # Shrink widest content columns if selected columns still exceed console width.
+    min_col_w <- vapply(
+        seq_len(keep),
+        min_col_floor,
+        integer(1L)
+    )
     total_w <- sum(widths) + pad_w * length(widths) + sep_w
     while (total_w > max_width) {
-        min_col_w <- vapply(
-            seq_along(kept_names),
-            function(i) {
-                max(
-                    8L,
-                    min(
-                        widths[[i]],
-                        max(
-                            cli::ansi_nchar(header[[i]], type = "width"),
-                            cli::ansi_nchar(types[[i]], type = "width")
-                        )
-                    )
-                )
-            },
-            integer(1L)
-        )
         slack <- widths - min_col_w
         if (all(slack <= 0L)) {
             break
@@ -431,10 +501,16 @@ print.shift_table <- function(x, n = 10L, width = NULL, all = FALSE, ...) {
 
     if (isTRUE(all)) {
         plain <- as.data.table.shift_table(x)
-        if (!missing(n) && is.finite(n)) {
-            print(utils::head(plain, n), ...)
+        dots <- list(...)
+        target <- if (!missing(n) && is.finite(n)) {
+            utils::head(plain, n)
         } else {
-            print(plain, ...)
+            plain
+        }
+        if (!missing(n) && !"nrows" %in% names(dots)) {
+            print(target, nrows = if (is.infinite(n)) Inf else n, ...)
+        } else {
+            print(target, ...)
         }
         return(invisible(x))
     }
@@ -501,7 +577,8 @@ print.shift_table <- function(x, n = 10L, width = NULL, all = FALSE, ...) {
     )
     shown <- as.data.frame(
         plain_head[, candidate_cols, with = FALSE],
-        stringsAsFactors = FALSE
+        stringsAsFactors = FALSE,
+        check.names = FALSE
     )
     raw_cells <- stats::setNames(
         lapply(names(shown), function(name) {
@@ -567,7 +644,7 @@ print.shift_table <- function(x, n = 10L, width = NULL, all = FALSE, ...) {
 # as.data.table.shift_table {{{
 as.data.table.shift_table <- function(x, keep.rownames = FALSE, ...) {
     out <- shift_table__unwrap(x)
-    if (!isFALSE(keep.rownames)) {
+    if (!isFALSE(keep.rownames) || ...length() > 0L) {
         out <- data.table::as.data.table(
             out,
             keep.rownames = keep.rownames,
@@ -593,7 +670,9 @@ as.data.frame.shift_table <- function(
         optional = optional,
         ...
     )
-    attr(out, ".internal.selfref") <- NULL
+    for (attr_name in c(".internal.selfref", "sorted", "index")) {
+        attr(out, attr_name) <- NULL
+    }
     out
 }
 # }}}

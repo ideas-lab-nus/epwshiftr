@@ -245,8 +245,9 @@ shift_inspect__history_batch <- function(path, type) {
 #' @param store Root workflow store, batch directory, or an open `EsgStore`.
 #' @param type Include all records, only runs, or only batches.
 #' @param status Optional character vector of states to retain.
-#' @return A data.table with type, full ID, status, parent batch, method, model,
-#'   update time, store path, and inspection error, sorted newest first.
+#' @return A [shift_table] object with type, full ID, status, parent batch,
+#'   method, model, update time, store path, and inspection error, sorted newest
+#'   first. Call [data.table::as.data.table()] to strip the display wrapper.
 #' @export
 # shift_history {{{
 shift_history <- function(
@@ -695,8 +696,10 @@ shift_inspect__summary_child <- function(child, identity, weather) {
 #'   Missing files and read errors are counted explicitly. Missing EPW sentinel
 #'   codes are excluded, and every mean includes its valid-hour denominator.
 #' @param ui Presentation options from [shift_ui()] for optional EPW reads.
-#' @return A data.table with one row per site (when supplied), method, model, scenario and period
-#'   (and member/grid where applicable), counts, field roles and optional means.
+#' @return A [shift_table] object with one row per site (when supplied), method,
+#'   model, scenario and period (and member/grid where applicable), counts,
+#'   field roles and optional means. Call [data.table::as.data.table()] to strip
+#'   the display wrapper.
 #' @export
 # shift_summary {{{
 shift_summary <- function(
@@ -1183,10 +1186,7 @@ shift_inspect__filter_run_outputs <- function(
         NULL
     }
     internal_outputs_flag <- if (!is.null(spec) && is.list(spec$control)) {
-        shift_stage__coalesce(
-            spec$control$internal_outputs,
-            spec$control$keep_internal_outputs
-        )
+        spec$control$internal_outputs
     } else {
         NULL
     }
@@ -2216,8 +2216,6 @@ shift_inspect__runs <- function(store, run_ids = NULL) {
 }
 # }}}
 
-#' Return the persisted identifier for a workflow stage, run, or batch
-#'
 #' @rdname shift_api
 #' @export
 # shift_id {{{

@@ -27,7 +27,7 @@
 \alias{shift_control}
 \alias{shift_epw_future}
 \alias{shift_reference}
-\title{Return the persisted identifier for a workflow stage, run, or batch}
+\title{Store-native shift workflow API}
 \usage{
 shift_collect(
   x,
@@ -561,9 +561,12 @@ A shift stage or specification object.
 package's query, store, download, and morphing infrastructure. Each step
 returns a small S7 stage object that can be printed, inspected, saved, and
 passed to the next step without manually passing manifest IDs.
-Saved runs and method/model batches can be reopened with \code{\link[=shift_get]{shift_get()}} and
-inspected with \code{\link[=shift_status]{shift_status()}}, \code{\link[=shift_summary]{shift_summary()}}, \code{\link[=shift_outputs]{shift_outputs()}},
-\code{\link[=shift_data]{shift_data()}}, and \code{\link[=shift_inspect]{shift_inspect()}}.
+Saved runs and method/model batches can be reopened with \code{\link[=shift_get]{shift_get()}},
+identified cleanly via \code{\link[=shift_id]{shift_id()}} (\code{batch_id} for \code{ShiftBatch}, \code{run_id}
+for \code{ShiftRun}, or the primary persisted stage ID—or \code{NA_character_} when
+unpersisted—for other \code{ShiftStage} objects), and inspected with
+\code{\link[=shift_status]{shift_status()}}, \code{\link[=shift_summary]{shift_summary()}}, \code{\link[=shift_outputs]{shift_outputs()}}, \code{\link[=shift_data]{shift_data()}}, and
+\code{\link[=shift_inspect]{shift_inspect()}} (tabular views return \link{shift_table} objects).
 \code{\link[=shift_watch]{shift_watch()}} follows all active children; \code{\link[=shift_resume]{shift_resume()}} starts saved
 child plans or resumes interrupted runs independently.
 }
