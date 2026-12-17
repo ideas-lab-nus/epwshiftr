@@ -97,7 +97,7 @@
   `"idw"`, and `"mean"` point resampling), `shift_history()`, and
   `shift_summary()` (returning compact `shift_table` views with `as.data.table()`
   unwrap and `print(..., all = TRUE)` support), alongside `shift_check()` (#255,
-  #288, #334, #338, #340, #362).
+  #288, #334, #338, #340, #362, #363).
 
 * Added write-time EPW readback verification, lightweight timeline/abnormal-value/
   physical-plausibility QA auditing, and deterministic, path-independent
@@ -121,7 +121,7 @@
   with `shift_control(internal_outputs = FALSE)` (default), future EPW
   runs now publish verified external EPWs directly without duplicating internal
   copies and automatically reclaim intermediate morph Parquet files once
-  deliveries verify intact (#360).
+  deliveries verify intact (#360, #363).
 
 * Added standard JSON Schema (Draft 2020-12) reproducible workflow
   specifications (`Spec`) and execution provenance locks (`Lock`) spanning all
