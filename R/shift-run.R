@@ -4838,7 +4838,7 @@ shift_run__plan_phase_morph_export <- function(ctx, checked) {
             dir = "outputs/future-epw",
             separate = identical(ctx$control@output_layout, "nested"),
             export_dir = NULL,
-            keep_internal_outputs = isTRUE(ctx$control@keep_internal_outputs),
+            internal_outputs = isTRUE(ctx$control@internal_outputs),
             reclaim_morph_parquet = TRUE,
             overwrite = ctx$overwrite,
             resume = ctx$resume,
@@ -5485,7 +5485,7 @@ shift_run__write_morphed_outputs <- function(
     dir = NULL,
     separate = TRUE,
     export_dir = NULL,
-    keep_internal_outputs = TRUE,
+    internal_outputs = TRUE,
     reclaim_morph_parquet = FALSE,
     overwrite = FALSE,
     resume = TRUE,
@@ -5499,7 +5499,7 @@ shift_run__write_morphed_outputs <- function(
     checkmate::assert_string(dir, min.chars = 1L)
     checkmate::assert_flag(separate)
     checkmate::assert_string(export_dir, min.chars = 1L, null.ok = TRUE)
-    checkmate::assert_flag(keep_internal_outputs)
+    checkmate::assert_flag(internal_outputs)
     checkmate::assert_flag(reclaim_morph_parquet)
     checkmate::assert_flag(overwrite)
     checkmate::assert_flag(resume)
@@ -5525,7 +5525,7 @@ shift_run__write_morphed_outputs <- function(
         dir = dir,
         separate = separate,
         export_dir = export_dir,
-        keep_internal_outputs = keep_internal_outputs,
+        internal_outputs = internal_outputs,
         overwrite = overwrite,
         resume = resume,
         reclaim_morph_parquet = reclaim_morph_parquet,
@@ -5559,7 +5559,7 @@ shift_run__write_morphed_outputs <- function(
         ),
         diagnostics = shift_stage__diagnostics_empty()
     )
-    if (!is.null(export_dir) && isTRUE(keep_internal_outputs)) {
+    if (!is.null(export_dir) && isTRUE(internal_outputs)) {
         stage <- shift_export__export_outputs(
             stage,
             dir = export_dir,
@@ -5592,7 +5592,7 @@ S7::method(shift_write, ShiftMorphed) <- function(
         dir = dir,
         separate = separate,
         export_dir = export_dir,
-        keep_internal_outputs = TRUE,
+        internal_outputs = TRUE,
         overwrite = overwrite,
         resume = resume
     )

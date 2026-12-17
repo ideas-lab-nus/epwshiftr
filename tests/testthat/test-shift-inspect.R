@@ -587,7 +587,7 @@ test_that("shift_inspect__filter_run_outputs isolates external runs across neste
             list(
                 control = list(
                     output_layout = "nested",
-                    keep_internal_outputs = FALSE
+                    internal_outputs = FALSE
                 )
             ),
             auto_unbox = TRUE
@@ -600,7 +600,7 @@ test_that("shift_inspect__filter_run_outputs isolates external runs across neste
             list(
                 control = list(
                     output_layout = "flat",
-                    keep_internal_outputs = FALSE
+                    internal_outputs = FALSE
                 )
             ),
             auto_unbox = TRUE

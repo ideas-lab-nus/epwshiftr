@@ -1037,9 +1037,12 @@ shift_spec__resolve_epw <- function(x) {
 #' package's query, store, download, and morphing infrastructure. Each step
 #' returns a small S7 stage object that can be printed, inspected, saved, and
 #' passed to the next step without manually passing manifest IDs.
-#' Saved runs and method/model batches can be reopened with [shift_get()] and
-#' inspected with [shift_status()], [shift_summary()], [shift_outputs()],
-#' [shift_data()], and [shift_inspect()].
+#' Saved runs and method/model batches can be reopened with [shift_get()],
+#' identified cleanly via [shift_id()] (`batch_id` for `ShiftBatch`, `run_id`
+#' for `ShiftRun`, or the primary persisted stage ID—or `NA_character_` when
+#' unpersisted—for other `ShiftStage` objects), and inspected with
+#' [shift_status()], [shift_summary()], [shift_outputs()], [shift_data()], and
+#' [shift_inspect()] (tabular views return [shift_table] objects).
 #' [shift_watch()] follows all active children; [shift_resume()] starts saved
 #' child plans or resumes interrupted runs independently.
 #'
@@ -1075,7 +1078,10 @@ shift_spec__resolve_epw <- function(x) {
 #'   [shift_reference()], forwarded historical options include `experiment`,
 #'   `activity`, `match`, `filters`, `options`, `collect`, and `extract`.
 #'
-#' @return A shift stage or specification object.
+#' @return A shift stage or specification object, or—depending on the helper—a
+#'   scalar status or identifier (`shift_status()`, `shift_id()`) or a
+#'   [shift_table] inspection table (`shift_outputs()`, `shift_data()`, and
+#'   tabular `shift_inspect()` views).
 #'
 #' @name shift_api
 NULL
@@ -1471,7 +1477,7 @@ shift_spec__request_from_cmip6 <- function(climate, periods, transform) {
 #'   `lock.json` reproducibility records upon terminal completion
 #'   (`"completed"` or `"partial"`) across foreground, resumed, and background
 #'   runs.
-#' @param keep_internal_outputs If `FALSE` (the default) and an export
+#' @param internal_outputs If `FALSE` (the default) and an export
 #'   directory is configured, end-to-end runs publish verified EPW files
 #'   atomically directly to the export directory without keeping duplicate
 #'   internal store copies. When `TRUE`, both internal store copies and exported
@@ -1490,7 +1496,7 @@ shift_control <- function(
     dry_run = FALSE,
     background = FALSE,
     write_lock = FALSE,
-    keep_internal_outputs = FALSE
+    internal_outputs = FALSE
 ) {
     checkmate::assert_flag(strict)
     checkmate::assert_flag(allow_partial)
@@ -1503,7 +1509,7 @@ shift_control <- function(
     checkmate::assert_flag(dry_run)
     checkmate::assert_flag(background)
     checkmate::assert_flag(write_lock)
-    checkmate::assert_flag(keep_internal_outputs)
+    checkmate::assert_flag(internal_outputs)
     if (isTRUE(dry_run) && isTRUE(background)) {
         cli::cli_abort(
             "`dry_run = TRUE` cannot be combined with `background = TRUE`."
@@ -1522,7 +1528,7 @@ shift_control <- function(
         dry_run = dry_run,
         background = background,
         write_lock = write_lock,
-        keep_internal_outputs = keep_internal_outputs
+        internal_outputs = internal_outputs
     )
 }
 # }}}

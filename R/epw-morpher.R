@@ -1157,8 +1157,8 @@ EpwMorpher <- R6::R6Class(
         #'        outputs.
         #' @param separate Whether to create case subdirectories.
         #' @param export_dir Optional external directory where EPW files are
-        #'        published when `keep_internal_outputs` is `FALSE`.
-        #' @param keep_internal_outputs Whether to keep store-internal EPW
+        #'        published when `internal_outputs` is `FALSE`.
+        #' @param internal_outputs Whether to keep store-internal EPW
         #'        outputs instead of publishing directly to `export_dir`.
         #' @param overwrite Whether to overwrite existing EPW files.
         #' @param resume Whether to reuse complete existing EPW outputs.
@@ -1180,7 +1180,7 @@ EpwMorpher <- R6::R6Class(
             dir,
             separate = TRUE,
             export_dir = NULL,
-            keep_internal_outputs = TRUE,
+            internal_outputs = TRUE,
             overwrite = FALSE,
             resume = TRUE,
             reclaim_morph_parquet = FALSE,
@@ -1194,7 +1194,7 @@ EpwMorpher <- R6::R6Class(
             checkmate::assert_string(dir, min.chars = 1L)
             checkmate::assert_flag(separate)
             checkmate::assert_string(export_dir, min.chars = 1L, null.ok = TRUE)
-            checkmate::assert_flag(keep_internal_outputs)
+            checkmate::assert_flag(internal_outputs)
             checkmate::assert_flag(overwrite)
             checkmate::assert_flag(resume)
             checkmate::assert_flag(reclaim_morph_parquet)
@@ -1222,7 +1222,7 @@ EpwMorpher <- R6::R6Class(
                 )
             }
             direct_external <- !is.null(export_dir) &&
-                !isTRUE(keep_internal_outputs)
+                !isTRUE(internal_outputs)
             plan <- private$get_plan(morph_id)
             results <- morph_store__read_morph_rows(
                 private$store,

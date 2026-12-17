@@ -245,8 +245,9 @@ shift_inspect__history_batch <- function(path, type) {
 #' @param store Root workflow store, batch directory, or an open `EsgStore`.
 #' @param type Include all records, only runs, or only batches.
 #' @param status Optional character vector of states to retain.
-#' @return A data.table with type, full ID, status, parent batch, method, model,
-#'   update time, store path, and inspection error, sorted newest first.
+#' @return A [shift_table] object with type, full ID, status, parent batch,
+#'   method, model, update time, store path, and inspection error, sorted newest
+#'   first. Call [data.table::as.data.table()] to strip the display wrapper.
 #' @export
 # shift_history {{{
 shift_history <- function(
@@ -263,7 +264,10 @@ shift_history <- function(
         normalizePath(path.expand(root), winslash = "/", mustWork = FALSE)
     }
     if (!dir.exists(root)) {
-        return(shift_inspect__history_empty())
+        return(shift_table__new(
+            shift_inspect__history_empty(),
+            view = "history"
+        ))
     }
     pieces <- list()
     paths <- if (file.exists(shift_batch__receipt_path(root))) {
@@ -332,7 +336,7 @@ shift_history <- function(
         c(-1L, 1L, 1L),
         na.last = TRUE
     )
-    out[]
+    shift_table__new(out[], view = "history")
 }
 # }}}
 
@@ -692,8 +696,10 @@ shift_inspect__summary_child <- function(child, identity, weather) {
 #'   Missing files and read errors are counted explicitly. Missing EPW sentinel
 #'   codes are excluded, and every mean includes its valid-hour denominator.
 #' @param ui Presentation options from [shift_ui()] for optional EPW reads.
-#' @return A data.table with one row per site (when supplied), method, model, scenario and period
-#'   (and member/grid where applicable), counts, field roles and optional means.
+#' @return A [shift_table] object with one row per site (when supplied), method,
+#'   model, scenario and period (and member/grid where applicable), counts,
+#'   field roles and optional means. Call [data.table::as.data.table()] to strip
+#'   the display wrapper.
 #' @export
 # shift_summary {{{
 shift_summary <- function(
@@ -753,7 +759,10 @@ shift_summary <- function(
                 weather
             )
         })
-        return(data.table::rbindlist(rows, fill = TRUE))
+        return(shift_table__new(
+            data.table::rbindlist(rows, fill = TRUE),
+            view = "summary"
+        ))
     }
     spec <- if (S7::S7_inherits(x, ShiftPlan)) {
         shift_persist__plan_spec(x)
@@ -761,16 +770,19 @@ shift_summary <- function(
         shift_run_store__decode_json(x@meta$run$spec_json, strict = TRUE)
     }
     transform <- spec$transform
-    shift_inspect__summary_child(
-        x,
-        list(
-            method = state__chr1(transform$method),
-            scale = state__chr1(transform$scale),
-            reconstruction = state__chr1(transform$reconstruction),
-            model = NA_character_,
-            run_id = state__chr1(x@ids$run_id)
+    shift_table__new(
+        shift_inspect__summary_child(
+            x,
+            list(
+                method = state__chr1(transform$method),
+                scale = state__chr1(transform$scale),
+                reconstruction = state__chr1(transform$reconstruction),
+                model = NA_character_,
+                run_id = state__chr1(x@ids$run_id)
+            ),
+            weather
         ),
-        weather
+        view = "summary"
     )
 }
 # }}}
@@ -1173,8 +1185,8 @@ shift_inspect__filter_run_outputs <- function(
     } else {
         NULL
     }
-    keep_internal_flag <- if (!is.null(spec) && is.list(spec$control)) {
-        spec$control$keep_internal_outputs
+    internal_outputs_flag <- if (!is.null(spec) && is.list(spec$control)) {
+        spec$control$internal_outputs
     } else {
         NULL
     }
@@ -1355,7 +1367,7 @@ shift_inspect__filter_run_outputs <- function(
         if (nrow(ext_in_dir)) {
             return(ext_in_dir)
         }
-        if (isFALSE(keep_internal_flag)) {
+        if (isFALSE(internal_outputs_flag)) {
             return(ext_in_dir)
         }
         internal_rows <- outputs[outputs[["storage_state"]] != "external"]
@@ -1365,7 +1377,7 @@ shift_inspect__filter_run_outputs <- function(
         return(outputs[0L])
     }
 
-    if (isFALSE(keep_internal_flag)) {
+    if (isFALSE(internal_outputs_flag)) {
         return(outputs[outputs[["storage_state"]] == "external"])
     }
     internal_rows <- outputs[outputs[["storage_state"]] != "external"]
@@ -2206,6 +2218,40 @@ shift_inspect__runs <- function(store, run_ids = NULL) {
 
 #' @rdname shift_api
 #' @export
+# shift_id {{{
+shift_id <- function(x) {
+    shift_stage__assert_stage(x)
+    if (S7::S7_inherits(x, ShiftBatch)) {
+        return(state__nonempty_chr1(x@ids$batch_id, default = NA_character_))
+    }
+    if (S7::S7_inherits(x, ShiftRun)) {
+        return(state__nonempty_chr1(x@ids$run_id, default = NA_character_))
+    }
+    ids <- x@ids
+    if (!is.list(ids) || !length(ids)) {
+        return(NA_character_)
+    }
+    priority <- c(
+        "batch_id",
+        "run_id",
+        "morph_id",
+        "plan_id",
+        "session_id",
+        "query_id",
+        "request_id"
+    )
+    for (key in priority) {
+        val <- state__nonempty_chr1(ids[[key]], default = NULL)
+        if (!is.null(val)) {
+            return(val)
+        }
+    }
+    NA_character_
+}
+# }}}
+
+#' @rdname shift_api
+#' @export
 # shift_get {{{
 shift_get <- function(id, store = NULL) {
     if (S7::S7_inherits(id, ShiftBatch)) {
@@ -2286,7 +2332,7 @@ shift_inspect <- function(
     resolved_from_id <- is.character(x)
     target <- shift_inspect__resolve_target(x, store = store)
     effective_refresh <- if (resolved_from_id) FALSE else refresh
-    switch(
+    res <- switch(
         what,
         diagnostics = shift_diagnostics(
             target,
@@ -2325,6 +2371,20 @@ shift_inspect <- function(
             target
         )
     )
+    if (
+        what %in%
+            c(
+                "diagnostics",
+                "cases",
+                "missing",
+                "coverage",
+                "explain",
+                "logs"
+            )
+    ) {
+        return(shift_table__new(res, view = what))
+    }
+    res
 }
 # }}}
 
@@ -2609,6 +2669,37 @@ shift_data <- function(
     refresh = TRUE
 ) {
     spatial <- match.arg(spatial)
+    out <- shift_inspect__data_impl(
+        x = x,
+        n = n,
+        variables = variables,
+        sites = sites,
+        experiments = experiments,
+        spatial = spatial,
+        case_id = case_id,
+        columns = columns,
+        store = store,
+        refresh = refresh
+    )
+    shift_table__new(out, view = "data")
+}
+# }}}
+
+# Internal unboxed worker for shift_data() so recursive batch and child calls
+# avoid redundant shift_table wrapping before final return.
+# shift_inspect__data_impl {{{
+shift_inspect__data_impl <- function(
+    x,
+    n = 100L,
+    variables = NULL,
+    sites = NULL,
+    experiments = NULL,
+    spatial = "raw_neighborhood",
+    case_id = NULL,
+    columns = NULL,
+    store = NULL,
+    refresh = TRUE
+) {
     checkmate::assert_character(
         variables,
         any.missing = FALSE,
@@ -2694,7 +2785,7 @@ shift_data <- function(
             if (S7::S7_inherits(child, ShiftPlan)) {
                 next
             }
-            value <- shift_data(
+            value <- shift_inspect__data_impl(
                 child,
                 n = remaining,
                 variables = variables,
@@ -2737,7 +2828,7 @@ shift_data <- function(
             if (!isTRUE(supported)) {
                 return(data.table::data.table())
             }
-            return(shift_data(
+            return(shift_inspect__data_impl(
                 stage,
                 n = n,
                 variables = variables,
@@ -2769,7 +2860,7 @@ shift_data <- function(
                 )
             )
         }
-        return(shift_data(
+        return(shift_inspect__data_impl(
             stage,
             n = n,
             variables = variables,
@@ -3289,6 +3380,28 @@ shift_coverage <- function(x, refresh = TRUE) {
 # shift_outputs {{{
 shift_outputs <- function(x, store = NULL, refresh = TRUE, aggregated = FALSE) {
     checkmate::assert_flag(aggregated)
+    out <- shift_inspect__outputs_impl(
+        x = x,
+        store = store,
+        refresh = refresh,
+        aggregated = aggregated
+    )
+    shift_table__new(
+        out,
+        view = if (isTRUE(aggregated)) "outputs_aggregated" else "outputs"
+    )
+}
+# }}}
+
+# Internal unboxed worker for shift_outputs() so batch/stage recursion works on
+# plain data.tables before wrapping at the public boundary.
+# shift_inspect__outputs_impl {{{
+shift_inspect__outputs_impl <- function(
+    x,
+    store = NULL,
+    refresh = TRUE,
+    aggregated = FALSE
+) {
     resolved_from_id <- is.character(x)
     x <- shift_inspect__resolve_target(x, store = store)
     if (isTRUE(aggregated)) {
@@ -3778,28 +3891,28 @@ shift_inspect__stage_as_data_table <- function(x, ...) {
     if (S7::S7_inherits(x, ShiftPlan)) {
         cases <- shift_cases(x, refresh = FALSE)
         if (nrow(cases)) {
-            return(cases)
+            return(shift_table__unwrap(cases))
         }
-        return(shift_summary(x, refresh = FALSE))
+        return(shift_table__unwrap(shift_summary(x, refresh = FALSE)))
     }
 
     if (S7::S7_inherits(x, ShiftBatch) || S7::S7_inherits(x, ShiftRun)) {
         outputs <- shift_outputs(x, refresh = FALSE)
         if (nrow(outputs)) {
-            return(outputs)
+            return(shift_table__unwrap(outputs))
         }
         cases <- shift_cases(x, refresh = FALSE)
         if (nrow(cases)) {
-            return(cases)
+            return(shift_table__unwrap(cases))
         }
         return(tryCatch(
-            shift_summary(x, refresh = FALSE),
+            shift_table__unwrap(shift_summary(x, refresh = FALSE)),
             error = function(e) summary(x)
         ))
     }
 
     if (S7::S7_inherits(x, ShiftOutputs)) {
-        return(shift_outputs(x, refresh = FALSE))
+        return(shift_table__unwrap(shift_outputs(x, refresh = FALSE)))
     }
 
     ids <- shift_inspect__ids(x)

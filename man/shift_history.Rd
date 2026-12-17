@@ -14,8 +14,9 @@ shift_history(store = NULL, type = c("all", "run", "batch"), status = NULL)
 \item{status}{Optional character vector of states to retain.}
 }
 \value{
-A data.table with type, full ID, status, parent batch, method, model,
-update time, store path, and inspection error, sorted newest first.
+A \link{shift_table} object with type, full ID, status, parent batch,
+method, model, update time, store path, and inspection error, sorted newest
+first. Call \code{\link[data.table:as.data.table]{data.table::as.data.table()}} to strip the display wrapper.
 }
 \description{
 Read local run records and batch receipts without contacting climate services

@@ -311,7 +311,7 @@ shift_persist__plan_spec <- function(x) {
             refresh = control@refresh,
             extraction_method = control@extraction_method,
             output_layout = control@output_layout,
-            keep_internal_outputs = isTRUE(control@keep_internal_outputs)
+            internal_outputs = isTRUE(control@internal_outputs)
         ),
         store = x@store_path,
         stages = list(

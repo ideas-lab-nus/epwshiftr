@@ -9,6 +9,7 @@
 \alias{shift_write}
 \alias{shift_check}
 \alias{shift_ui}
+\alias{shift_id}
 \alias{shift_get}
 \alias{shift_inspect}
 \alias{shift_data}
@@ -102,6 +103,8 @@ shift_ui(
   refresh = 0.12,
   heartbeat = 10
 )
+
+shift_id(x)
 
 shift_get(id, store = NULL)
 
@@ -199,7 +202,7 @@ shift_control(
   dry_run = FALSE,
   background = FALSE,
   write_lock = FALSE,
-  keep_internal_outputs = FALSE
+  internal_outputs = FALSE
 )
 
 shift_epw_future(
@@ -521,7 +524,7 @@ combined with \code{background = TRUE}.}
 (\code{"completed"} or \code{"partial"}) across foreground, resumed, and background
 runs.}
 
-\item{keep_internal_outputs}{If \code{FALSE} (the default) and an export
+\item{internal_outputs}{If \code{FALSE} (the default) and an export
 directory is configured, end-to-end runs publish verified EPW files
 atomically directly to the export directory without keeping duplicate
 internal store copies. When \code{TRUE}, both internal store copies and exported
@@ -551,16 +554,22 @@ climate data in \code{\link[=shift_reference]{shift_reference()}}.}
 only for an observational plan-backed reference.}
 }
 \value{
-A shift stage or specification object.
+A shift stage or specification object, or—depending on the helper—a
+scalar status or identifier (\code{shift_status()}, \code{shift_id()}) or a
+\link{shift_table} inspection table (\code{shift_outputs()}, \code{shift_data()}, and
+tabular \code{shift_inspect()} views).
 }
 \description{
 \verb{shift_*()} functions provide a stage-oriented workflow facade over the
 package's query, store, download, and morphing infrastructure. Each step
 returns a small S7 stage object that can be printed, inspected, saved, and
 passed to the next step without manually passing manifest IDs.
-Saved runs and method/model batches can be reopened with \code{\link[=shift_get]{shift_get()}} and
-inspected with \code{\link[=shift_status]{shift_status()}}, \code{\link[=shift_summary]{shift_summary()}}, \code{\link[=shift_outputs]{shift_outputs()}},
-\code{\link[=shift_data]{shift_data()}}, and \code{\link[=shift_inspect]{shift_inspect()}}.
+Saved runs and method/model batches can be reopened with \code{\link[=shift_get]{shift_get()}},
+identified cleanly via \code{\link[=shift_id]{shift_id()}} (\code{batch_id} for \code{ShiftBatch}, \code{run_id}
+for \code{ShiftRun}, or the primary persisted stage ID—or \code{NA_character_} when
+unpersisted—for other \code{ShiftStage} objects), and inspected with
+\code{\link[=shift_status]{shift_status()}}, \code{\link[=shift_summary]{shift_summary()}}, \code{\link[=shift_outputs]{shift_outputs()}}, \code{\link[=shift_data]{shift_data()}}, and
+\code{\link[=shift_inspect]{shift_inspect()}} (tabular views return \link{shift_table} objects).
 \code{\link[=shift_watch]{shift_watch()}} follows all active children; \code{\link[=shift_resume]{shift_resume()}} starts saved
 child plans or resumes interrupted runs independently.
 }

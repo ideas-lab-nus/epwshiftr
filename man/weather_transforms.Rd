@@ -7,7 +7,8 @@
 weather_transforms()
 }
 \value{
-A data table with one row per selectable configuration.
+A \link{shift_table} object with one row per selectable configuration.
+Call \code{\link[data.table:as.data.table]{data.table::as.data.table()}} to strip the display wrapper.
 }
 \description{
 \code{weather_transforms()} lists the same public scale, method, reconstruction,

@@ -454,7 +454,7 @@ ShiftControl <- S7::new_class(
         dry_run = S7::new_property(S7::class_logical, default = FALSE),
         background = S7::new_property(S7::class_logical, default = FALSE),
         write_lock = S7::new_property(S7::class_logical, default = FALSE),
-        keep_internal_outputs = S7::new_property(
+        internal_outputs = S7::new_property(
             S7::class_logical,
             default = FALSE
         )

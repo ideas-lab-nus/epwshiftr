@@ -705,7 +705,7 @@ test_that("shift_epw_future() publishes external EPWs directly, auto-reclaims mo
     })
 })
 
-test_that("shift_control(keep_internal_outputs = TRUE) hashes separately, keeps internal copies, and isolates dual-copy runs", {
+test_that("shift_control(internal_outputs = TRUE) hashes separately, keeps internal copies, and isolates dual-copy runs", {
     skip_on_cran()
 
     calls <- cli_shift_test_mock_monthly_fixtures()
@@ -745,7 +745,7 @@ test_that("shift_control(keep_internal_outputs = TRUE) hashes separately, keeps 
         store = store_path,
         control = shift_control(
             strict = FALSE,
-            keep_internal_outputs = TRUE
+            internal_outputs = TRUE
         ),
         ui = shift_ui("none")
     )
@@ -838,7 +838,7 @@ test_that("shift_control(keep_internal_outputs = TRUE) hashes separately, keeps 
         store = store_path,
         control = shift_control(
             strict = FALSE,
-            keep_internal_outputs = TRUE
+            internal_outputs = TRUE
         ),
         ui = shift_ui("none")
     )
@@ -883,7 +883,7 @@ test_that("shift_control(keep_internal_outputs = TRUE) hashes separately, keeps 
         store = store_path,
         control = shift_control(
             strict = FALSE,
-            keep_internal_outputs = TRUE,
+            internal_outputs = TRUE,
             output_layout = "flat"
         ),
         ui = shift_ui("none")
@@ -1096,7 +1096,7 @@ test_that("multi-member dual-copy runs stay isolated across layouts, bound shift
         store = store_dir,
         control = shift_control(
             strict = FALSE,
-            keep_internal_outputs = TRUE,
+            internal_outputs = TRUE,
             output_layout = "nested"
         ),
         ui = shift_ui("none")
@@ -1112,7 +1112,7 @@ test_that("multi-member dual-copy runs stay isolated across layouts, bound shift
         store = store_dir,
         control = shift_control(
             strict = FALSE,
-            keep_internal_outputs = TRUE,
+            internal_outputs = TRUE,
             output_layout = "flat"
         ),
         ui = shift_ui("none")
@@ -1217,7 +1217,7 @@ test_that("repair refuses cross-run valid EPWs, validates baseline identity, and
         store = store_dir,
         control = shift_control(
             strict = FALSE,
-            keep_internal_outputs = TRUE,
+            internal_outputs = TRUE,
             extraction_method = "nearest"
         ),
         ui = shift_ui("none")
@@ -1270,7 +1270,7 @@ test_that("repair refuses cross-run valid EPWs, validates baseline identity, and
         control = shift_control(
             strict = FALSE,
             overwrite = TRUE,
-            keep_internal_outputs = TRUE,
+            internal_outputs = TRUE,
             extraction_method = "bilinear"
         ),
         ui = shift_ui("none")
