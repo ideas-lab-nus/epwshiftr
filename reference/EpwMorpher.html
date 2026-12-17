@@ -442,7 +442,7 @@ member and weather year.</p><div class="section">
 <span>  <span class="va">dir</span>,</span>
 <span>  separate <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  export_dir <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  keep_internal_outputs <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  internal_outputs <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  overwrite <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  resume <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  reclaim_morph_parquet <span class="op">=</span> <span class="cn">FALSE</span>,</span>
@@ -468,9 +468,9 @@ outputs.</p></dd>
 
       <dt><code>export_dir</code></dt>
 <dd><p>Optional external directory where EPW files are
-published when <code>keep_internal_outputs</code> is <code>FALSE</code>.</p></dd>
+published when <code>internal_outputs</code> is <code>FALSE</code>.</p></dd>
 
-      <dt><code>keep_internal_outputs</code></dt>
+      <dt><code>internal_outputs</code></dt>
 <dd><p>Whether to keep store-internal EPW
 outputs instead of publishing directly to <code>export_dir</code>.</p></dd>
 

@@ -3,9 +3,12 @@
 package's query, store, download, and morphing infrastructure. Each step
 returns a small S7 stage object that can be printed, inspected, saved, and
 passed to the next step without manually passing manifest IDs.
-Saved runs and method/model batches can be reopened with shift_get() and
-inspected with shift_status(), shift_summary(), shift_outputs(),
-shift_data(), and shift_inspect().
+Saved runs and method/model batches can be reopened with shift_get(),
+identified cleanly via shift_id() (batch_id for ShiftBatch, run_id
+for ShiftRun, or the primary persisted stage ID—or NA_character_ when
+unpersisted—for other ShiftStage objects), and inspected with
+shift_status(), shift_summary(), shift_outputs(), shift_data(), and
+shift_inspect() (tabular views return shift_table objects).
 shift_watch() follows all active children; shift_resume() starts saved
 child plans or resumes interrupted runs independently."><meta property="og:image" content="https://ideas-lab-nus.github.io/epwshiftr/logo.svg"><!-- mathjax --><script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/MathJax.js" integrity="sha256-nvJJv9wWKEm88qvoQl9ekL2J+k/RWIsaSScxxlsrv8k=" crossorigin="anonymous"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/config/TeX-AMS-MML_HTMLorMML.js" integrity="sha256-84DKXVJXs0/F8OTMzX4UR909+jtl4G7SPypPavF+GfA=" crossorigin="anonymous"></script><!--[if lt IE 9]>
 <script src="https://oss.maxcdn.com/html5shiv/3.7.3/html5shiv.min.js"></script>
@@ -110,9 +113,12 @@ child plans or resumes interrupted runs independently."><meta property="og:image
 package's query, store, download, and morphing infrastructure. Each step
 returns a small S7 stage object that can be printed, inspected, saved, and
 passed to the next step without manually passing manifest IDs.
-Saved runs and method/model batches can be reopened with <code>shift_get()</code> and
-inspected with <code>shift_status()</code>, <code><a href="shift_summary.html">shift_summary()</a></code>, <code>shift_outputs()</code>,
-<code>shift_data()</code>, and <code>shift_inspect()</code>.
+Saved runs and method/model batches can be reopened with <code>shift_get()</code>,
+identified cleanly via <code>shift_id()</code> (<code>batch_id</code> for <code>ShiftBatch</code>, <code>run_id</code>
+for <code>ShiftRun</code>, or the primary persisted stage ID—or <code>NA_character_</code> when
+unpersisted—for other <code>ShiftStage</code> objects), and inspected with
+<code>shift_status()</code>, <code><a href="shift_summary.html">shift_summary()</a></code>, <code>shift_outputs()</code>, <code>shift_data()</code>, and
+<code>shift_inspect()</code> (tabular views return <a href="shift_table.html">shift_table</a> objects).
 <code>shift_watch()</code> follows all active children; <code>shift_resume()</code> starts saved
 child plans or resumes interrupted runs independently.</p>
     </div>
@@ -192,6 +198,8 @@ child plans or resumes interrupted runs independently.</p>
 <span>  refresh <span class="op">=</span> <span class="fl">0.12</span>,</span>
 <span>  heartbeat <span class="op">=</span> <span class="fl">10</span></span>
 <span><span class="op">)</span></span>
+<span></span>
+<span><span class="fu">shift_id</span><span class="op">(</span><span class="va">x</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_get</span><span class="op">(</span><span class="va">id</span>, store <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span>
 <span></span>
@@ -289,7 +297,7 @@ child plans or resumes interrupted runs independently.</p>
 <span>  dry_run <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  background <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  write_lock <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  keep_internal_outputs <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span>  internal_outputs <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">shift_epw_future</span><span class="op">(</span></span>
@@ -763,7 +771,7 @@ combined with <code>background = TRUE</code>.</p></dd>
 runs.</p></dd>
 
 
-<dt id="arg-keep-internal-outputs">keep_internal_outputs<a class="anchor" aria-label="anchor" href="#arg-keep-internal-outputs"></a></dt>
+<dt id="arg-internal-outputs">internal_outputs<a class="anchor" aria-label="anchor" href="#arg-internal-outputs"></a></dt>
 <dd><p>If <code>FALSE</code> (the default) and an export
 directory is configured, end-to-end runs publish verified EPW files
 atomically directly to the export directory without keeping duplicate
@@ -808,7 +816,10 @@ only for an observational plan-backed reference.</p></dd>
 </dl></div>
     <div id="value">
     <h2>Value</h2>
-    <p>A shift stage or specification object.</p>
+    <p>A shift stage or specification object, or—depending on the helper—a
+scalar status or identifier (<code>shift_status()</code>, <code>shift_id()</code>) or a
+<a href="shift_table.html">shift_table</a> inspection table (<code>shift_outputs()</code>, <code>shift_data()</code>, and
+tabular <code>shift_inspect()</code> views).</p>
     </div>
 
   </div>
