@@ -247,13 +247,15 @@ ek__daily_temperature_factors <- function(
     checkmate::assert_data_frame(historical_climatology)
     checkmate::assert_number(tolerance, lower = 0, finite = TRUE)
     keys <- c("variable_id", "target_day", "annual_phase")
-    aligned <- merge(
-        data.table::as.data.table(data.table::copy(future_climatology)),
-        data.table::as.data.table(data.table::copy(historical_climatology)),
-        by = keys,
-        all = TRUE,
-        suffixes = c("_future", "_historical"),
-        sort = FALSE
+    aligned <- collapse::join(
+        data.table::as.data.table(future_climatology),
+        data.table::as.data.table(historical_climatology),
+        on = keys,
+        how = "full",
+        multiple = TRUE,
+        suffix = c("_future", "_historical"),
+        verbose = 0L,
+        overid = 2L
     )
     required <- c(
         "climatology_future",
@@ -408,12 +410,16 @@ ek__hourly_reconstruct <- function(data, options = NULL) {
             }
         )
     }
-    factors <- merge(
+    factors <- collapse::join(
         targets,
         data.table::rbindlist(daily_rows),
-        by = c("target_day", "annual_phase"),
-        all.x = TRUE,
-        sort = FALSE
+        on = c("target_day", "annual_phase"),
+        how = "left",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
+        verbose = 0L,
+        overid = 2L
     )
     data.table::set(
         factors,

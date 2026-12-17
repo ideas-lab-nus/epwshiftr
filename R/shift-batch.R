@@ -913,11 +913,15 @@ shift_batch__candidate_reader <- function(
                             )),
                             by = "frequency"
                         ]
-                        catalog <- catalog[
+                        catalog <- collapse::join(
+                            catalog,
                             partitions,
                             on = c("variable_id", "frequency"),
-                            nomatch = 0L
-                        ]
+                            how = "inner",
+                            multiple = TRUE,
+                            verbose = 0L,
+                            overid = 2L
+                        )
                         catalog <- catalog[table_id == wanted_table]
                         data.table::set(
                             catalog,
@@ -945,7 +949,15 @@ shift_batch__candidate_reader <- function(
                         c(group, "alternative", "frequency_spec", "table"),
                         with = FALSE
                     ]
-                    future[status, on = group]
+                    collapse::join(
+                        status,
+                        future,
+                        on = group,
+                        how = "left",
+                        multiple = TRUE,
+                        verbose = 0L,
+                        overid = 2L
+                    )
                 },
                 error = identity
             )

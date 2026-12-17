@@ -907,12 +907,15 @@ daily_morph__physics_apply <- function(data, options, context) {
     )
 
     # Combine temperature and non-temperature daily factors into one 365-row table.
-    combined_factors <- merge(
+    combined_factors <- collapse::join(
         factors,
         targets,
-        by = "target_day",
-        all.x = TRUE,
-        sort = FALSE
+        on = "target_day",
+        how = "left",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
+        verbose = 0L
     )
     data.table::setorderv(combined_factors, "target_day")
 

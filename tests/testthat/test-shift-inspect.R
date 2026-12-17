@@ -197,8 +197,12 @@ test_that("history retains unavailable children after reading an earlier child",
     state__json_write_typed(shift_batch__receipt_to_json(receipt), path)
     rows <- shift_history(root, type = "run")
     expect_equal(nrow(rows), 4L)
+    expect_setequal(
+        rows$id,
+        paste0("missing-run-", seq_along(receipt$children))
+    )
     expect_true(all(rows$status == "unavailable"))
-    expect_true(all(nzchar(rows$error)))
+    expect_identical(rows$error, sprintf("Saved run '%s' is missing.", rows$id))
     expect_equal(nrow(shift_history(root, status = "planned")), 0L)
 })
 
@@ -612,6 +616,59 @@ test_that("shift_inspect__filter_run_outputs isolates external runs across neste
         shift_inspect__filter_run_outputs(outputs, run = run_flat)$output_id,
         "out-flat"
     )
+})
+
+test_that("shift_history reads multi-child unified-store batches without column shadowing", {
+    root <- tempfile("ui-history-multi-")
+    withr::defer(unlink(root, recursive = TRUE, expand = FALSE))
+    withr::defer(unlink(
+        paste0(root, "-exports"),
+        recursive = TRUE,
+        expand = FALSE
+    ))
+    batch <- ui_workflows__batch(root)
+    store <- esg_store(root, create = TRUE)
+    withr::defer(store$close())
+    path <- shift_batch__receipt_path(batch@store_path)
+    receipt <- shift_batch__receipt_from_json(
+        jsonlite::read_json(path, simplifyVector = FALSE)
+    )
+    statuses <- c("completed", "completed", "failed", "completed")
+    run_ids <- vapply(
+        seq_along(receipt$children),
+        function(i) {
+            run_id <- shift_run_store__task_run_register(
+                store,
+                task = "future_epw",
+                status = "queued"
+            )
+            shift_run_store__table_update(
+                store,
+                "shift_run",
+                "run_id",
+                run_id,
+                "run",
+                list(status = statuses[[i]])
+            )
+            receipt$children[[i]]$run_id <<- run_id
+            run_id
+        },
+        character(1L)
+    )
+    state__json_write_typed(shift_batch__receipt_to_json(receipt), path)
+
+    hist_runs <- shift_history(root, type = "run")
+    expect_equal(nrow(hist_runs), 4L)
+    expect_true(all(is.na(hist_runs$error)))
+    expect_identical(
+        hist_runs$status[match(run_ids, hist_runs$id)],
+        statuses
+    )
+
+    hist_batch <- shift_history(root, type = "batch")
+    expect_equal(nrow(hist_batch), 1L)
+    expect_true(is.na(hist_batch$error))
+    expect_identical(hist_batch$status, "failed")
 })
 
 # vim: fdm=marker :

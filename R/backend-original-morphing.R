@@ -758,15 +758,21 @@ original_morphing__huss_state <- function(data_epw, context, tdb, pressure) {
             "atmospheric_pressure"
         )
     ]
-    hourly[
-        baseline,
-        on = ORIGINAL_MORPHING_TIME_COLS,
-        `:=`(
-            baseline_tdb = i.dry_bulb_temperature,
-            baseline_rh = i.relative_humidity,
-            baseline_pressure = i.atmospheric_pressure
+    base_idx <- collapse::fmatch(
+        collapse::ss(hourly, j = ORIGINAL_MORPHING_TIME_COLS, check = FALSE),
+        collapse::ss(baseline, j = ORIGINAL_MORPHING_TIME_COLS, check = FALSE),
+        nomatch = NA_integer_,
+        overid = 2L
+    )
+    data.table::set(
+        hourly,
+        j = c("baseline_tdb", "baseline_rh", "baseline_pressure"),
+        value = list(
+            baseline$dry_bulb_temperature[base_idx],
+            baseline$relative_humidity[base_idx],
+            baseline$atmospheric_pressure[base_idx]
         )
-    ]
+    )
     hourly[, future_pressure := NA_real_]
     if (nrow(pressure)) {
         pressure_join <- intersect(
@@ -779,11 +785,21 @@ original_morphing__huss_state <- function(data_epw, context, tdb, pressure) {
             ),
             intersect(names(hourly), names(pressure))
         )
-        hourly[
-            pressure,
-            on = pressure_join,
-            future_pressure := i.atmospheric_pressure
-        ]
+        p_idx <- collapse::fmatch(
+            collapse::ss(hourly, j = pressure_join, check = FALSE),
+            collapse::ss(pressure, j = pressure_join, check = FALSE),
+            nomatch = NA_integer_,
+            overid = 2L
+        )
+        p_hit <- collapse::whichNA(p_idx, invert = TRUE)
+        if (length(p_hit)) {
+            data.table::set(
+                hourly,
+                i = p_hit,
+                j = "future_pressure",
+                value = pressure$atmospheric_pressure[p_idx[p_hit]]
+            )
+        }
     }
     hourly[is.na(future_pressure), future_pressure := baseline_pressure]
     hourly[,
@@ -798,7 +814,17 @@ original_morphing__huss_state <- function(data_epw, context, tdb, pressure) {
         ORIGINAL_MORPHING_PROJECTED_EXTREME_IDENTITY_COLUMNS,
         intersect(names(hourly), names(future))
     )
-    hourly[future, on = join_cols, climate_huss_target := i.huss_target]
+    f_idx <- collapse::fmatch(
+        collapse::ss(hourly, j = join_cols, check = FALSE),
+        collapse::ss(future, j = join_cols, check = FALSE),
+        nomatch = NA_integer_,
+        overid = 2L
+    )
+    data.table::set(
+        hourly,
+        j = "climate_huss_target",
+        value = future$huss_target[f_idx]
+    )
     hourly <- original_morphing__by_case(hourly, function(rows) {
         if (external_reference) {
             delta_target <- morpher__monthly_target_vector(
@@ -913,11 +939,18 @@ original_morphing__tdew <- function(tdb, rh) {
             "Cannot derive dew point without a shared datetime column."
         )
     }
-    tdew <- data.table::copy(tdb)[
-        rh,
-        on = join_cols,
-        relative_humidity := i.relative_humidity
-    ]
+    tdew <- data.table::copy(tdb)
+    rh_idx <- collapse::fmatch(
+        collapse::ss(tdew, j = join_cols, check = FALSE),
+        collapse::ss(rh, j = join_cols, check = FALSE),
+        nomatch = NA_integer_,
+        overid = 2L
+    )
+    data.table::set(
+        tdew,
+        j = "relative_humidity",
+        value = rh$relative_humidity[rh_idx]
+    )
 
     tdew[
         !is.na(dry_bulb_temperature) & !is.na(relative_humidity),
@@ -955,14 +988,17 @@ original_morphing__diffuse_radiation <- function(data_epw, glob_rad) {
     if (!nrow(diff_rad)) {
         return(data.table::data.table())
     }
-    diff_rad[
-        data_epw[,
-            .SD,
-            .SDcols = c("month", "day", "hour", "diffuse_horizontal_radiation")
-        ],
-        on = c("month", "day", "hour"),
-        diffuse_horizontal_radiation := i.diffuse_horizontal_radiation * alpha
-    ]
+    epw_idx <- collapse::fmatch(
+        collapse::ss(diff_rad, j = c("month", "day", "hour"), check = FALSE),
+        collapse::ss(data_epw, j = c("month", "day", "hour"), check = FALSE),
+        nomatch = NA_integer_,
+        overid = 2L
+    )
+    data.table::set(
+        diff_rad,
+        j = "diffuse_horizontal_radiation",
+        value = data_epw$diffuse_horizontal_radiation[epw_idx] * diff_rad$alpha
+    )
     diff_rad[, global_horizontal_radiation := NULL]
     diff_rad[,
         diffuse_horizontal_radiation := as.numeric(diffuse_horizontal_radiation)
@@ -1019,23 +1055,21 @@ original_morphing__opaque_sky_cover <- function(data_epw, total_sky_cover) {
     if (!nrow(total_sky_cover)) {
         return(data.table::data.table())
     }
-    data <- data.table::copy(total_sky_cover)[
-        data_epw[,
-            .SD,
-            .SDcols = c(
-                "month",
-                "day",
-                "hour",
-                "opaque_sky_cover",
-                "total_sky_cover"
-            )
-        ],
-        on = c("month", "day", "hour"),
-        `:=`(
-            baseline_opaque_sky_cover = i.opaque_sky_cover,
-            baseline_total_sky_cover = i.total_sky_cover
+    data <- data.table::copy(total_sky_cover)
+    epw_idx <- collapse::fmatch(
+        collapse::ss(data, j = c("month", "day", "hour"), check = FALSE),
+        collapse::ss(data_epw, j = c("month", "day", "hour"), check = FALSE),
+        nomatch = NA_integer_,
+        overid = 2L
+    )
+    data.table::set(
+        data,
+        j = c("baseline_opaque_sky_cover", "baseline_total_sky_cover"),
+        value = list(
+            data_epw$opaque_sky_cover[epw_idx],
+            data_epw$total_sky_cover[epw_idx]
         )
-    ]
+    )
     data[,
         opaque_sky_cover := epwphys__opaque_sky_cover(
             total_sky_cover,
@@ -1226,8 +1260,23 @@ original_morphing__prepare_monthly_inputs <- function(
             "month",
             "interval"
         )
-        data_mean[data_max, on = join_cols, value_max := i.value]
-        data_mean[data_min, on = join_cols, value_min := i.value]
+        max_idx <- collapse::fmatch(
+            collapse::ss(data_mean, j = join_cols, check = FALSE),
+            collapse::ss(data_max, j = join_cols, check = FALSE),
+            nomatch = NA_integer_,
+            overid = 2L
+        )
+        min_idx <- collapse::fmatch(
+            collapse::ss(data_mean, j = join_cols, check = FALSE),
+            collapse::ss(data_min, j = join_cols, check = FALSE),
+            nomatch = NA_integer_,
+            overid = 2L
+        )
+        data.table::set(
+            data_mean,
+            j = c("value_max", "value_min"),
+            value = list(data_max$value[max_idx], data_min$value[min_idx])
+        )
         if (isTRUE(warn_missing_extrema)) {
             missing_rows <- data_mean[is.na(value_max) | is.na(value_min)]
             case_fallback <- original_morphing__extreme_fallback_cases(
@@ -1240,22 +1289,32 @@ original_morphing__prepare_monthly_inputs <- function(
 
     if (identical(summary_mode, "dtr")) {
         monthly <- original_morphing__epw_monthly_dtr(data_epw, var)
-        data_mean[
-            monthly,
-            on = "month",
-            `:=`(epw_mean = i.val_mean, epw_dtr = i.val_dtr)
-        ]
+        m_idx <- collapse::fmatch(
+            data_mean$month,
+            monthly$month,
+            nomatch = NA_integer_
+        )
+        data.table::set(
+            data_mean,
+            j = c("epw_mean", "epw_dtr"),
+            value = list(monthly$val_mean[m_idx], monthly$val_dtr[m_idx])
+        )
     } else {
         monthly <- original_morphing__epw_monthly(data_epw, var)
-        data_mean[
-            monthly,
-            on = "month",
-            `:=`(
-                epw_mean = i.val_mean,
-                epw_max = i.val_max,
-                epw_min = i.val_min
+        m_idx <- collapse::fmatch(
+            data_mean$month,
+            monthly$month,
+            nomatch = NA_integer_
+        )
+        data.table::set(
+            data_mean,
+            j = c("epw_mean", "epw_max", "epw_min"),
+            value = list(
+                monthly$val_mean[m_idx],
+                monthly$val_max[m_idx],
+                monthly$val_min[m_idx]
             )
-        ]
+        )
     }
 
     list(
@@ -1269,10 +1328,18 @@ original_morphing__prepare_monthly_inputs <- function(
 # Expand prepared monthly factor rows onto hourly baseline EPW records by month.
 # original_morphing__expand_monthly_hourly {{{
 original_morphing__expand_monthly_hourly <- function(data_epw, data_mean, var) {
-    data_epw[,
-        .SD,
-        .SDcols = c(ORIGINAL_MORPHING_TIME_COLS, var)
-    ][data_mean, on = "month", allow.cartesian = TRUE]
+    collapse::join(
+        data_mean,
+        collapse::ss(
+            data_epw,
+            j = c(ORIGINAL_MORPHING_TIME_COLS, var),
+            check = FALSE
+        ),
+        on = "month",
+        how = "left",
+        multiple = TRUE,
+        verbose = 0L
+    )
 }
 # }}}
 
@@ -1359,7 +1426,20 @@ original_morphing__from_monthly <- function(
                     epw_dtr
             ]
             if (nrow(case_fallback)) {
-                data[case_fallback, on = names(case_fallback), alpha := 0.0]
+                fb_cols <- names(case_fallback)
+                hit <- collapse::whichv(
+                    collapse::fmatch(
+                        collapse::ss(data, j = fb_cols, check = FALSE),
+                        case_fallback,
+                        nomatch = 0L,
+                        overid = 2L
+                    ),
+                    0L,
+                    invert = TRUE
+                )
+                if (length(hit)) {
+                    data.table::set(data, i = hit, j = "alpha", value = 0.0)
+                }
             }
             data[
                 is.na(alpha) | !is.finite(as.numeric(alpha)),
@@ -1401,7 +1481,20 @@ original_morphing__from_monthly <- function(
                 (epw_max - epw_min)
         ]
         if (nrow(case_fallback)) {
-            data[case_fallback, on = names(case_fallback), alpha := 0.0]
+            fb_cols <- names(case_fallback)
+            hit <- collapse::whichv(
+                collapse::fmatch(
+                    collapse::ss(data, j = fb_cols, check = FALSE),
+                    case_fallback,
+                    nomatch = 0L,
+                    overid = 2L
+                ),
+                0L,
+                invert = TRUE
+            )
+            if (length(hit)) {
+                data.table::set(data, i = hit, j = "alpha", value = 0.0)
+            }
         }
     } else {
         data[, alpha := value / epw_mean]
@@ -2326,7 +2419,16 @@ original_morphing__total_sky_cover_enhanced <- function(
         by = "month"
     ]
     data_mean <- data.table::copy(data_mean)
-    data_mean[baseline_monthly, on = "month", epw_mean := i.epw_mean]
+    m_idx <- collapse::fmatch(
+        data_mean$month,
+        baseline_monthly$month,
+        nomatch = NA_integer_
+    )
+    data.table::set(
+        data_mean,
+        j = "epw_mean",
+        value = baseline_monthly$epw_mean[m_idx]
+    )
     data_mean[,
         target_mean := if (isTRUE(change_factor)) {
             epw_mean + as.numeric(value) / 10
@@ -2340,10 +2442,18 @@ original_morphing__total_sky_cover_enhanced <- function(
         method_applied = "shift",
         factor_status = "ok"
     )]
-    hourly <- data_epw[,
-        .SD,
-        .SDcols = c(ORIGINAL_MORPHING_TIME_COLS, "total_sky_cover")
-    ][data_mean, on = "month", allow.cartesian = TRUE]
+    hourly <- collapse::join(
+        data_mean,
+        collapse::ss(
+            data_epw,
+            j = c(ORIGINAL_MORPHING_TIME_COLS, "total_sky_cover"),
+            check = FALSE
+        ),
+        on = "month",
+        how = "left",
+        multiple = TRUE,
+        verbose = 0L
+    )
     hourly <- morpher__smooth_enhanced_factors(
         hourly,
         "total_sky_cover",
@@ -2407,14 +2517,18 @@ original_morphing__total_sky_cover <- function(
     ) |>
         data.table::copy() |>
         data.table::setDT()
-    data <- data_epw[,
-        .SD,
-        .SDcols = c(ORIGINAL_MORPHING_TIME_COLS, var)
-    ][
+    data <- collapse::join(
         data_mean,
+        collapse::ss(
+            data_epw,
+            j = c(ORIGINAL_MORPHING_TIME_COLS, var),
+            check = FALSE
+        ),
         on = "month",
-        allow.cartesian = TRUE
-    ]
+        how = "left",
+        multiple = TRUE,
+        verbose = 0L
+    )
     data.table::set(data, NULL, "value", as.numeric(data$value))
     if (isTRUE(change_factor)) {
         data[,
@@ -2559,10 +2673,18 @@ original_morphing__snow_depth <- function(data_epw, context) {
             "ok"
         )
     )
-    hourly <- data_epw[,
-        .SD,
-        .SDcols = c(ORIGINAL_MORPHING_TIME_COLS, "snow_depth")
-    ][future, on = "month", allow.cartesian = TRUE]
+    hourly <- collapse::join(
+        future,
+        collapse::ss(
+            data_epw,
+            j = c(ORIGINAL_MORPHING_TIME_COLS, "snow_depth"),
+            check = FALSE
+        ),
+        on = "month",
+        how = "left",
+        multiple = TRUE,
+        verbose = 0L
+    )
     hourly <- original_morphing__by_case(hourly, function(rows) {
         alpha_target <- morpher__monthly_target_vector(rows, "alpha_target")
         alpha_vec <- morpher__constrained_month_series(
@@ -2919,7 +3041,14 @@ original_morphing__precip_from_monthly <- function(
         )
     ]
 
-    data <- baseline[data_mean, on = "month", allow.cartesian = TRUE]
+    data <- collapse::join(
+        data_mean,
+        baseline,
+        on = "month",
+        how = "left",
+        multiple = TRUE,
+        verbose = 0L
+    )
     scale <- data.table::fcase(
         !is.finite(data$baseline_total) ,
         NA_real_                        ,

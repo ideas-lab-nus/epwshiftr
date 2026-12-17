@@ -383,12 +383,19 @@ morph_planner__pooled_mean <- function(rows) {
 # mapping, so the cartesian expansion is allowed only at this explicit join.
 # morph_planner__assign_periods {{{
 morph_planner__assign_periods <- function(climate, periods) {
-    climate[
-        periods,
+    period_cols <- collapse::ss(
+        data.table::as.data.table(periods),
+        j = c("period", "year"),
+        check = FALSE
+    )
+    collapse::join(
+        period_cols,
+        climate,
         on = "year",
-        nomatch = 0L,
-        allow.cartesian = TRUE
-    ]
+        how = "inner",
+        multiple = TRUE,
+        verbose = 0L
+    )
 }
 # }}}
 
@@ -906,7 +913,14 @@ morph_planner__missing_month_diagnostics <- function(
         month = 1:12,
         unique = TRUE
     )
-    missing <- expected[!present, on = c("variable_id", "period", "month")]
+    missing <- collapse::join(
+        expected,
+        present,
+        on = c("variable_id", "period", "month"),
+        how = "anti",
+        verbose = 0L,
+        overid = 2L
+    )
     if (!nrow(missing)) {
         return(morpher__empty_diagnostics())
     }
@@ -1288,7 +1302,14 @@ morph_planner__preflight_baseline <- function(
             month = 1:12,
             unique = TRUE
         )
-        missing <- expected[!present, on = c("epw_field", "month")]
+        missing <- collapse::join(
+            expected,
+            present,
+            on = c("epw_field", "month"),
+            how = "anti",
+            verbose = 0L,
+            overid = 2L
+        )
         # A documented all-month EPW sentinel already has a more precise hourly
         # diagnostic above; do not report the same gap again as a generic
         # missing summary month.
@@ -1302,7 +1323,14 @@ morph_planner__preflight_baseline <- function(
             check = FALSE
         )
         if (nrow(sentinel_months)) {
-            missing <- missing[!sentinel_months, on = c("epw_field", "month")]
+            missing <- collapse::join(
+                missing,
+                sentinel_months,
+                on = c("epw_field", "month"),
+                how = "anti",
+                verbose = 0L,
+                overid = 2L
+            )
         }
         month_diags <- if (nrow(missing)) {
             n_mm <- nrow(missing)

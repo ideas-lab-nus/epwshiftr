@@ -770,7 +770,7 @@ shift_resolve__cmip6_resolution_diagnostic <- function(
 
     if (isTRUE(reference_required)) {
         reference <- normalize_role(reference, "reference")
-        combined <- data.table::as.data.table(data.table::copy(collapse::join(
+        combined <- collapse::join(
             future,
             reference,
             on = identity,
@@ -779,7 +779,7 @@ shift_resolve__cmip6_resolution_diagnostic <- function(
             sort = FALSE,
             verbose = 0L,
             overid = 2L
-        )))
+        )
     } else {
         combined <- data.table::copy(future)
         data.table::set(
@@ -2716,23 +2716,29 @@ shift_selection__evidence <- function(
     if (nrow(future)) {
         matched_reference <- rep(!isTRUE(reference_required), nrow(future))
         if (isTRUE(reference_required) && nrow(historical)) {
-            matching <- future[
-                historical[historical$complete %in% TRUE],
-                on = identity,
-                which = TRUE,
-                nomatch = 0L
-            ]
-            matched_reference[unique(matching)] <- TRUE
+            complete_hist <- collapse::ss(
+                historical,
+                collapse::whichv(historical$complete, TRUE),
+                identity,
+                check = FALSE
+            )
+            matched_reference <- collapse::fmatch(
+                collapse::ss(future, j = identity, check = FALSE),
+                complete_hist,
+                nomatch = 0L,
+                overid = 2L
+            ) >
+                0L
         }
         chosen <- rep(FALSE, nrow(future))
         if (nrow(selected)) {
-            matching <- future[
-                selected,
-                on = identity,
-                which = TRUE,
-                nomatch = 0L
-            ]
-            chosen[unique(matching)] <- TRUE
+            chosen <- collapse::fmatch(
+                collapse::ss(future, j = identity, check = FALSE),
+                collapse::ss(selected, j = identity, check = FALSE),
+                nomatch = 0L,
+                overid = 2L
+            ) >
+                0L
         }
         reason <- rep(
             if (nrow(selected)) {

@@ -59,12 +59,16 @@ temperature__factor_rows <- function(targets, projected) {
         by = "target_day",
         .SDcols = projection_columns
     ]
-    factors <- merge(
+    factors <- collapse::join(
         data.table::copy(targets),
         daily_projection,
-        by = c("target_day", "dtr_status"),
-        all.x = TRUE,
-        sort = FALSE
+        on = c("target_day", "dtr_status"),
+        how = "left",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
+        verbose = 0L,
+        overid = 2L
     )
     data.table::set(
         factors,
@@ -150,12 +154,15 @@ temperature__hourly_result <- function(data, options, projector) {
         "maximum_delta",
         "dtr_delta"
     )
-    hourly <- merge(
+    hourly <- collapse::join(
         projected,
         targets[, target_columns, with = FALSE],
-        by = "target_day",
-        all.x = TRUE,
-        sort = FALSE
+        on = "target_day",
+        how = "left",
+        multiple = TRUE,
+        suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
+        verbose = 0L
     )
     data.table::setorderv(hourly, ".daily_row")
     result <- list(
