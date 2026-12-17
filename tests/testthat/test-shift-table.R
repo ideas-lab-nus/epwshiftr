@@ -15,8 +15,10 @@ test_that("shift_table wraps views cleanly and unwraps via as.data.table() and a
     expect_s3_class(tr, "shift_table")
     expect_identical(attr(tr, "shift_view", exact = TRUE), "transforms")
 
-    # as.data.frame() removes all data.table/key metadata including sorted/index.
-    keyed_tr <- shift_table__new(dt, view = "transforms")
+    # as.data.frame() removes all data.table/key/index metadata cleanly.
+    keyed_tr <- data.table::copy(tr)
+    data.table::setkeyv(keyed_tr, "method")
+    data.table::setindexv(keyed_tr, "scale")
     df <- as.data.frame(keyed_tr)
     expect_identical(class(df), "data.frame")
     for (a in c(
@@ -40,14 +42,11 @@ test_that("shift_table wraps views cleanly and unwraps via as.data.table() and a
     expect_true(any(grepl(sprintf("%d more row\\(s\\)", n_tr - 2L), lines_n2)))
 
     # Explicit n = Inf with all = TRUE prints every row beyond data.table's 100-row cap.
-    big_tbl <- shift_table__new(
-        data.table::data.table(id = seq_len(120L), val = seq_len(120L)),
-        view = "history"
-    )
+    big_tbl <- tr[rep(seq_len(n_tr), 8L)]
     lines_all_inf <- capture.output(print(big_tbl, n = Inf, all = TRUE))
     expect_false(any(grepl("# <shift_table", lines_all_inf, fixed = TRUE)))
     expect_true(any(grepl("^\\s*60:", lines_all_inf)))
-    expect_true(any(grepl("^\\s*120:", lines_all_inf)))
+    expect_true(any(grepl(sprintf("^\\s*%d:", nrow(big_tbl)), lines_all_inf)))
 
     # Row filtering keeps curated default columns; column subsetting respects
     # explicitly chosen columns without hiding them.
@@ -88,7 +87,7 @@ test_that("shift_table wraps views cleanly and unwraps via as.data.table() and a
 
     narrow_wide_hdr <- capture.output(
         print(
-            tr[, .(reconstruction_label, optional_variable_frequencies)],
+            tr[1L, .(mean_global_horizontal_radiation_wh_m2 = label)],
             width = 40L
         )
     )
@@ -100,22 +99,27 @@ test_that("shift_table wraps views cleanly and unwraps via as.data.table() and a
             40L
     ))
 
-    newline_tbl <- shift_table__new(
-        data.table::data.table(
+    dup_lines <- capture.output(
+        print(tr[1L, .(method, method = toupper(method))], width = 80L)
+    )
+    expect_true(any(grepl("ORIGINAL_MORPHING", dup_lines, fixed = TRUE)))
+
+    newline_tbl <- tr[
+        1L,
+        .(
             severity = "warning",
             stage = "morph",
-            method = "bws_btws",
+            method = method,
             model = "EC-Earth3",
             code = "multiline",
             message = paste(
-                "line1\nline2\tindented",
+                "line1\nline2\tok",
                 paste(rep("long diagnostic text", 8L), collapse = " ")
             )
-        ),
-        view = "diagnostics"
-    )
+        )
+    ]
     newline_lines <- capture.output(print(newline_tbl, width = 90L))
-    expect_true(any(grepl("line1 line2 indented", newline_lines, fixed = TRUE)))
+    expect_true(any(grepl("line1 line2 ok", newline_lines, fixed = TRUE)))
     expect_true(all(
         cli::ansi_nchar(
             newline_lines[!grepl("^#", newline_lines)],
@@ -239,7 +243,9 @@ test_that("shift_id() and all tabular inspection entry points return shift_table
     explain_lines <- capture.output(
         print(shift_inspect(plan_batch, "explain"), width = 120L)
     )
-    expect_true(any(grepl("detail", explain_lines, fixed = TRUE)))
+    explain_box <- explain_lines[!grepl("^#", explain_lines)]
+    expect_true(any(grepl("step", explain_box, fixed = TRUE)))
+    expect_true(any(grepl("detail", explain_box, fixed = TRUE)))
 })
 
 # vim: fdm=marker :

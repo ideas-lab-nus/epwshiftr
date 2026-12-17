@@ -354,15 +354,20 @@ shift_table__fit_columns <- function(
 ) {
     header <- names(shown)
     types <- term__table_types(shown)
-    display <- as.data.frame(
+    n_cols <- ncol(shown)
+    n_rows <- nrow(shown)
+    display <- structure(
         stats::setNames(
-            lapply(names(shown), function(name) {
-                term__truncate(raw_cells[[name]], term__column_max_width(name))
+            lapply(seq_len(n_cols), function(i) {
+                term__truncate(
+                    raw_cells[[i]],
+                    term__column_max_width(header[[i]])
+                )
             }),
-            names(shown)
+            header
         ),
-        stringsAsFactors = FALSE,
-        check.names = FALSE
+        row.names = .set_row_names(n_rows),
+        class = "data.frame"
     )
     widths <- term__column_widths(display, header, types)
     sep_w <- cli::ansi_nchar(chars$vertical, type = "width")
@@ -380,20 +385,19 @@ shift_table__fit_columns <- function(
             )
         )
     }
-    min_cols <- max(1L, min(2L, ncol(display)))
-    keep <- ncol(display)
+    min_cols <- max(1L, min(2L, n_cols))
+    keep <- n_cols
     while (keep > min_cols && totals[[keep]] > max_width) {
         # Shrink the rightmost flexible column to fit the remaining width when
         # enough room remains, avoiding hiding key trailing message/detail cols.
         prev_total <- totals[[keep - 1L]]
         avail <- max_width - prev_total - pad_w
         if (prev_total <= max_width && avail >= min_col_floor(keep)) {
-            nm <- names(display)[[keep]]
-            display[[nm]] <- term__truncate(raw_cells[[nm]], avail)
+            display[[keep]] <- term__truncate(raw_cells[[keep]], avail)
             widths[[keep]] <- term__display_max(c(
                 header[[keep]],
                 types[[keep]],
-                as.character(display[[nm]])
+                as.character(display[[keep]])
             ))
             totals <- cumsum(widths) + pad_w * seq_along(widths) + sep_w
             if (totals[[keep]] <= max_width) {
@@ -410,7 +414,7 @@ shift_table__fit_columns <- function(
             keep <- 1L
         }
     }
-    kept_names <- names(display)[seq_len(keep)]
+    kept_names <- header[seq_len(keep)]
     display <- display[seq_len(keep)]
     shown <- shown[seq_len(keep)]
     header <- header[seq_len(keep)]
@@ -432,18 +436,27 @@ shift_table__fit_columns <- function(
         idx <- which.max(slack)
         step <- min(slack[[idx]], total_w - max_width)
         target_w <- widths[[idx]] - step
-        nm <- kept_names[[idx]]
-        display[[nm]] <- term__truncate(raw_cells[[nm]], target_w)
+        display[[idx]] <- term__truncate(raw_cells[[idx]], target_w)
         widths[[idx]] <- term__display_max(c(
             header[[idx]],
             types[[idx]],
-            as.character(display[[nm]])
+            as.character(display[[idx]])
         ))
         new_total <- sum(widths) + pad_w * length(widths) + sep_w
         if (new_total >= total_w) {
             break
         }
         total_w <- new_total
+    }
+    if (keep == 1L && total_w > max_width) {
+        avail_1 <- max(8L, max_width - pad_w - sep_w)
+        header[[1L]] <- term__truncate(header[[1L]], avail_1)
+        display[[1L]] <- term__truncate(raw_cells[[1L]], avail_1)
+        widths[[1L]] <- term__display_max(c(
+            header[[1L]],
+            types[[1L]],
+            as.character(display[[1L]])
+        ))
     }
 
     list(
@@ -575,17 +588,19 @@ print.shift_table <- function(x, n = 10L, width = NULL, all = FALSE, ...) {
     plain_head <- data.table::as.data.table(
         if (is.finite(n) && nrow(x) > n) utils::head(x, n) else x
     )
-    shown <- as.data.frame(
-        plain_head[, candidate_cols, with = FALSE],
-        stringsAsFactors = FALSE,
-        check.names = FALSE
+    shown_dt <- if (identical(candidate_cols, names(plain_head))) {
+        plain_head
+    } else {
+        plain_head[, candidate_cols, with = FALSE]
+    }
+    shown <- structure(
+        stats::setNames(as.list(shown_dt), names(shown_dt)),
+        row.names = .set_row_names(nrow(shown_dt)),
+        class = "data.frame"
     )
-    raw_cells <- stats::setNames(
-        lapply(names(shown), function(name) {
-            shift_table__format_column(shown[[name]], name)
-        }),
-        names(shown)
-    )
+    raw_cells <- lapply(seq_len(ncol(shown)), function(i) {
+        shift_table__format_column(shown[[i]], names(shown)[[i]])
+    })
     chars <- term__table_border("single")
     max_width <- term__width(state__coalesce(width, getOption("width", 80L)))
     if (max_width < 40L) {
@@ -613,7 +628,15 @@ print.shift_table <- function(x, n = 10L, width = NULL, all = FALSE, ...) {
             )
         )
     }
-    hidden_cols <- setdiff(names(x), fitted$kept_names)
+    hidden_cols <- if (identical(candidate_cols, names(x))) {
+        if (length(fitted$kept_names) < ncol(x)) {
+            names(x)[seq.int(length(fitted$kept_names) + 1L, ncol(x))]
+        } else {
+            character()
+        }
+    } else {
+        setdiff(names(x), fitted$kept_names)
+    }
     if (length(hidden_cols)) {
         preview_hidden <- utils::head(hidden_cols, 6L)
         col_list <- paste(preview_hidden, collapse = ", ")

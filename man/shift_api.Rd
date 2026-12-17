@@ -554,7 +554,10 @@ climate data in \code{\link[=shift_reference]{shift_reference()}}.}
 only for an observational plan-backed reference.}
 }
 \value{
-A shift stage or specification object.
+A shift stage or specification object, or—depending on the helper—a
+scalar status or identifier (\code{shift_status()}, \code{shift_id()}) or a
+\link{shift_table} inspection table (\code{shift_outputs()}, \code{shift_data()}, and
+tabular \code{shift_inspect()} views).
 }
 \description{
 \verb{shift_*()} functions provide a stage-oriented workflow facade over the

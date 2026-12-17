@@ -1078,7 +1078,10 @@ shift_spec__resolve_epw <- function(x) {
 #'   [shift_reference()], forwarded historical options include `experiment`,
 #'   `activity`, `match`, `filters`, `options`, `collect`, and `extract`.
 #'
-#' @return A shift stage or specification object.
+#' @return A shift stage or specification object, or—depending on the helper—a
+#'   scalar status or identifier (`shift_status()`, `shift_id()`) or a
+#'   [shift_table] inspection table (`shift_outputs()`, `shift_data()`, and
+#'   tabular `shift_inspect()` views).
 #'
 #' @name shift_api
 NULL
