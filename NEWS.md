@@ -95,7 +95,7 @@
   `shift_inspect()`, `shift_outputs()`, `shift_data()` (supporting raw 2x2
   native neighborhoods as well as `"nearest"`, `"bilinear"`, `"idw"`, and
   `"mean"` point resampling), `shift_history()`, `shift_summary()`, and
-  `shift_check()` (#255, #288, #334, #338, #340).
+  `shift_check()` (#255, #288, #334, #338, #340, #362).
 
 * Added write-time EPW readback verification, lightweight timeline/abnormal-value/
   physical-plausibility QA auditing, and deterministic, path-independent
