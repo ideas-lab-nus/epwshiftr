@@ -441,8 +441,6 @@ opendap__coverage_status <- function(conn, source_key = NULL) {
         logical(1L)
     )
     blocks <- blocks[valid]
-    data.table::setindexv(blocks, "source_key")
-    data.table::setindexv(membership, "source_key")
     coverage <- opendap__coverage(
         links,
         demands,

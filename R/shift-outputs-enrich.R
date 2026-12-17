@@ -39,8 +39,8 @@ shift_outputs_enrich__fill_na_chr <- function(target, source) {
 }
 # }}}
 
-# Perform exact multi-column row matching from `target` into `ref` using a
-# keyed data.table join, returning first-match integer row indices in `ref`
+# Perform exact multi-column row matching from `target` into `ref` using
+# `collapse::fmatch()`, returning first-match integer row indices in `ref`
 # (or NA_integer_ where unmatched). Eliminates delimiter-based string key
 # concatenation and avoids NA-to-NA false matches when `ignore_na = TRUE`.
 # shift_outputs_enrich__match_rows {{{

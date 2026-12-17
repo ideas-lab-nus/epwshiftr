@@ -383,8 +383,13 @@ morph_planner__pooled_mean <- function(rows) {
 # mapping, so the cartesian expansion is allowed only at this explicit join.
 # morph_planner__assign_periods {{{
 morph_planner__assign_periods <- function(climate, periods) {
+    period_cols <- collapse::ss(
+        data.table::as.data.table(periods),
+        j = c("period", "year"),
+        check = FALSE
+    )
     collapse::join(
-        periods,
+        period_cols,
         climate,
         on = "year",
         how = "inner",

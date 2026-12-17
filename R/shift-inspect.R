@@ -488,7 +488,7 @@ shift_inspect__summary_child <- function(child, identity, weather) {
     keys <- intersect(groups, names(outputs))
     if (nrow(cases) && length(keys)) {
         owners <- partitions[, c(keys, "summary_group"), with = FALSE]
-        source <- data.table::copy(outputs[, keys, with = FALSE])
+        source <- outputs[, keys, with = FALSE]
         data.table::set(
             source,
             j = "output_row",

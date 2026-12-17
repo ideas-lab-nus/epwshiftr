@@ -2192,6 +2192,7 @@ store_extract__coverage <- function(self, private, plan_id = NULL) {
         )
     )
     data.table::setcolorder(out, c(leading, setdiff(names(out), leading)))
+    data.table::setkeyv(out, "plan_id")
     out[]
 }
 # }}}

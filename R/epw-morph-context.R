@@ -1325,9 +1325,7 @@ morpher__engine_complete_data <- function(epw, parts, by = character()) {
         suffix = ".morphed",
         verbose = 0L,
         overid = 2L
-    ) |>
-        data.table::copy() |>
-        data.table::setDT()
+    )
     for (col in value_cols) {
         morphed_col <- paste0(col, ".morphed")
         if (morphed_col %in% names(complete)) {

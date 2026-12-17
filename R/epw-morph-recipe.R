@@ -529,8 +529,13 @@ morpher__period_climate <- function(
     retain_padding = FALSE
 ) {
     if (!isTRUE(retain_padding)) {
+        period_cols <- collapse::ss(
+            data.table::as.data.table(period_years),
+            j = c("period", "year"),
+            check = FALSE
+        )
         return(collapse::join(
-            period_years,
+            period_cols,
             climate,
             on = "year",
             how = "inner",

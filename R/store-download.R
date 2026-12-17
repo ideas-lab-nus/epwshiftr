@@ -421,6 +421,7 @@ store_download__status <- function(
         how = "left",
         multiple = TRUE,
         suffix = c(".x", ".y"),
+        keep.col.order = FALSE,
         verbose = 0L
     )
 }

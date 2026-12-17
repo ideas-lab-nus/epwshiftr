@@ -623,4 +623,21 @@ test_that("morph_planner__index_role_climate() matches morph_planner__filter_cas
     }
 })
 
+test_that("morph_planner__assign_periods ignores extra period columns and preserves data.table output", {
+    climate <- data.table::data.table(
+        year = c(2050L, 2051L),
+        value = c(299.5, 300.5)
+    )
+    periods_df <- data.frame(
+        period = c(2050L, 2050L),
+        year = c(2050L, 2051L),
+        value = c(2, 2),
+        stringsAsFactors = FALSE
+    )
+    assigned <- morph_planner__assign_periods(climate, periods_df)
+    expect_true(data.table::is.data.table(assigned))
+    expect_identical(assigned$value, c(299.5, 300.5))
+    expect_identical(assigned$period, c(2050L, 2050L))
+})
+
 # vim: fdm=marker :

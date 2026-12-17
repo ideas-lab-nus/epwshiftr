@@ -770,7 +770,7 @@ shift_resolve__cmip6_resolution_diagnostic <- function(
 
     if (isTRUE(reference_required)) {
         reference <- normalize_role(reference, "reference")
-        combined <- data.table::as.data.table(data.table::copy(collapse::join(
+        combined <- collapse::join(
             future,
             reference,
             on = identity,
@@ -779,7 +779,7 @@ shift_resolve__cmip6_resolution_diagnostic <- function(
             sort = FALSE,
             verbose = 0L,
             overid = 2L
-        )))
+        )
     } else {
         combined <- data.table::copy(future)
         data.table::set(

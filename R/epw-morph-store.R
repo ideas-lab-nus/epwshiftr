@@ -721,17 +721,18 @@ morph_store__parquet_read_many <- function(
             if ("plan_id" %in% names(dt)) {
                 data.table::set(dt, j = "plan_id", value = NULL)
             }
-            map_dt <- unique(data.table::data.table(
-                `__epwshiftr_file__` = paths,
-                plan_id = plan_ids
-            ))
+            map_dt <- unique(data.table::setDT(stats::setNames(
+                list(paths, plan_ids),
+                c(file_col, "plan_id")
+            )))
             dt <- collapse::join(
                 map_dt,
                 dt,
                 on = file_col,
                 how = "inner",
                 multiple = TRUE,
-                verbose = 0L
+                verbose = 0L,
+                overid = 2L
             )
             if (file_col %in% names(dt)) {
                 data.table::set(dt, j = file_col, value = NULL)
