@@ -186,13 +186,22 @@ query_result__curl_handle <- function(
         policy$ssl_verifypeer
     }
     handle <- curl::new_handle()
+    # Convert seconds to positive integer milliseconds so subsecond timeouts do
+    # not truncate to 0 (infinite) in libcurl.
+    to_timeout_ms <- function(sec) {
+        if (!is.finite(sec) || sec <= 0) {
+            0L
+        } else {
+            as.integer(min(.Machine$integer.max, ceiling(sec * 1000)))
+        }
+    }
     opts <- list(
-        timeout = timeout,
+        timeout_ms = to_timeout_ms(timeout),
         followlocation = TRUE,
         ssl_verifypeer = isTRUE(ssl_verifypeer)
     )
     if (!is.null(connect_timeout)) {
-        opts$connecttimeout <- connect_timeout
+        opts$connecttimeout_ms <- to_timeout_ms(connect_timeout)
     }
     proxy <- state__nonempty_chr1(policy$proxy, default = NULL)
     if (!is.null(proxy)) {
@@ -283,7 +292,206 @@ query_result__reach_node_url <- function(
 }
 # }}}
 
-# Execute a normalized batch of URL checks through one shared curl pool.
+# Extract normalized lower-case hostnames from URLs or proxy specs without scheme.
+# query_result__extract_host {{{
+query_result__extract_host <- function(values, allow_schemeless = FALSE) {
+    n <- length(values)
+    if (!n) {
+        return(character())
+    }
+    raw_vals <- trimws(as.character(values))
+    hosts <- rep.int("_default", n)
+    has_scheme <- !is.na(raw_vals) &
+        grepl("^[A-Za-z][A-Za-z0-9+.-]*://", raw_vals)
+    if (isTRUE(allow_schemeless)) {
+        add_scheme <- !is.na(raw_vals) & nzchar(raw_vals) & !has_scheme
+        if (any(add_scheme)) {
+            raw_vals[add_scheme] <- paste0("http://", raw_vals[add_scheme])
+            has_scheme[add_scheme] <- TRUE
+        }
+    }
+    if (any(has_scheme)) {
+        auth <- sub(
+            "^[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*).*$",
+            "\\1",
+            raw_vals[has_scheme]
+        )
+        auth <- sub("^.*@", "", auth)
+        is_v6 <- startsWith(auth, "[")
+        if (any(is_v6)) {
+            auth[is_v6] <- sub("^(\\[[^]]+\\])(:[0-9]*)?$", "\\1", auth[is_v6])
+        }
+        if (any(!is_v6)) {
+            auth[!is_v6] <- sub("\\.$", "", sub(":[0-9]*$", "", auth[!is_v6]))
+        }
+        auth <- tolower(auth)
+        ok <- !is.na(auth) & nzchar(auth)
+        hosts[which(has_scheme)[ok]] <- auth[ok]
+    }
+    hosts
+}
+# }}}
+
+# Resolve per-URL admission host keys, grouping proxied URLs conservatively by
+# normalized proxy endpoint while honoring simple exact and suffix no_proxy rules.
+# query_result__wave_host {{{
+query_result__wave_host <- function(urls, proxy = NULL) {
+    n <- length(urls)
+    if (!n) {
+        return(character())
+    }
+    raw_urls <- as.character(urls)
+    hosts <- query_result__extract_host(raw_urls, allow_schemeless = FALSE)
+    is_http <- !is.na(raw_urls) &
+        grepl("^https?://", raw_urls, ignore.case = TRUE)
+    if (!any(is_http)) {
+        return(hosts)
+    }
+    no_proxy <- state__nonempty_chr1(
+        Sys.getenv("no_proxy", unset = ""),
+        default = state__nonempty_chr1(
+            Sys.getenv("NO_PROXY", unset = ""),
+            default = NULL
+        )
+    )
+    if (identical(no_proxy, "*")) {
+        return(hosts)
+    }
+    explicit_proxy <- state__nonempty_chr1(proxy, default = NULL)
+    eff_proxy <- rep(NA_character_, n)
+    if (!is.null(explicit_proxy)) {
+        eff_proxy[is_http] <- explicit_proxy
+    } else {
+        first_env <- function(keys) {
+            for (k in keys) {
+                val <- state__nonempty_chr1(
+                    Sys.getenv(k, unset = ""),
+                    default = NULL
+                )
+                if (!is.null(val)) {
+                    return(val)
+                }
+            }
+            NULL
+        }
+        is_https <- grepl("^https://", raw_urls, ignore.case = TRUE)
+        http_proxy <- first_env(c(
+            "http_proxy",
+            if (identical(.Platform$OS.type, "windows")) "HTTP_PROXY",
+            "all_proxy",
+            "ALL_PROXY"
+        ))
+        https_proxy <- first_env(c(
+            "https_proxy",
+            "HTTPS_PROXY",
+            "all_proxy",
+            "ALL_PROXY"
+        ))
+        if (!is.null(https_proxy)) {
+            eff_proxy[is_http & is_https] <- https_proxy
+        }
+        if (!is.null(http_proxy)) {
+            eff_proxy[is_http & !is_https] <- http_proxy
+        }
+    }
+    use_proxy <- is_http & !is.na(eff_proxy) & nzchar(eff_proxy)
+    if (!any(use_proxy)) {
+        return(hosts)
+    }
+    if (!is.null(no_proxy)) {
+        parts <- strsplit(no_proxy, ",", fixed = TRUE)[[1L]]
+        toks <- sub("^[ \t]+", "", sub("[ \t]+$", "", parts))
+        toks <- tolower(toks[nzchar(toks) & !grepl("[/* \t]", toks)])
+        if (length(toks)) {
+            dns_entries <- sub("\\.$", "", sub("^\\.", "", toks))
+            dns_entries <- dns_entries[nzchar(dns_entries)]
+            suffixes <- if (length(dns_entries)) {
+                paste0(".", dns_entries)
+            } else {
+                character()
+            }
+            valid <- which(use_proxy & !is.na(hosts) & hosts != "_default")
+            bypassed <- vapply(
+                hosts[valid],
+                function(h) {
+                    if (startsWith(h, "[") && endsWith(h, "]")) {
+                        return(substr(h, 2L, nchar(h) - 1L) %in% dns_entries)
+                    }
+                    if (grepl("^[0-9]+(\\.[0-9]+){3}$", h)) {
+                        return(h %in% toks)
+                    }
+                    h_dns <- sub("\\.$", "", h)
+                    h_dns %in%
+                        dns_entries ||
+                        (length(suffixes) > 0L &&
+                            any(endsWith(h_dns, suffixes)))
+                },
+                logical(1L)
+            )
+            use_proxy[valid[bypassed]] <- FALSE
+        }
+    }
+    if (any(use_proxy)) {
+        hosts[use_proxy] <- paste0(
+            "_proxy:",
+            query_result__extract_host(
+                eff_proxy[use_proxy],
+                allow_schemeless = TRUE
+            )
+        )
+    }
+    hosts
+}
+# }}}
+
+# Allocate bounded integer slots across hosts proportionally to remaining queue
+# lengths using capped Hamilton (largest-remainder) apportionment.
+# query_result__alloc_slots {{{
+query_result__alloc_slots <- function(rem, cap, target) {
+    n_act <- length(rem)
+    target <- as.integer(target)
+    if (!n_act || is.na(target) || target <= 0L) {
+        return(integer(n_act))
+    }
+    rem <- as.integer(rem)
+    cap <- pmin.int(rem, as.integer(cap))
+    if (sum(cap) <= target) {
+        return(cap)
+    }
+    take <- integer(n_act)
+    repeat {
+        free <- which(take < cap)
+        rem_target <- target - sum(take)
+        if (!length(free) || rem_target <= 0L) {
+            break
+        }
+        w <- as.numeric(rem[free])
+        total_w <- sum(w)
+        if (!is.finite(total_w) || total_w <= 0) {
+            break
+        }
+        quota <- (w * rem_target) / total_w
+        over <- quota >= cap[free]
+        if (any(over)) {
+            take[free[over]] <- cap[free[over]]
+            next
+        }
+        base_take <- as.integer(floor(quota))
+        take[free] <- base_take
+        leftover <- target - sum(take)
+        if (leftover > 0L) {
+            frac <- quota - base_take
+            ord <- free[order(frac, rem[free], decreasing = TRUE)]
+            bump <- ord[seq_len(min(leftover, length(ord)))]
+            take[bump] <- take[bump] + 1L
+        }
+        break
+    }
+    take
+}
+# }}}
+
+# Execute a normalized batch of URL checks through a host-bounded curl pool.
 # query_result__run_url_checks {{{
 query_result__run_url_checks <- function(
     urls,
@@ -310,92 +518,211 @@ query_result__run_url_checks <- function(
         return(serial(urls))
     }
 
+    concurrency <- max(1L, as.integer(concurrency))
+    host_limit <- 6L
+    proxy <- state__nonempty_chr1(
+        if (is.list(network_policy)) network_policy$proxy else NULL,
+        default = NULL
+    )
+    elapsed_secs <- function(t1, t0) {
+        if (inherits(t1, "POSIXt")) {
+            as.numeric(difftime(t1, t0, units = "secs"))
+        } else {
+            as.numeric(t1 - t0)
+        }
+    }
+
+    req_urls <- vapply(urls, request_url, character(1L), USE.NAMES = FALSE)
+    handles_by_url <- vector("list", length(urls))
+    on.exit(
+        {
+            for (h in handles_by_url) {
+                if (!is.null(h)) {
+                    try(curl::multi_cancel(h), silent = TRUE)
+                }
+            }
+        },
+        add = TRUE
+    )
+    has_pipewait <- "pipewait" %in% names(curl::curl_options())
     out <- vector("list", length(urls))
     names(out) <- urls
     failed <- rep(FALSE, length(urls))
     failure_messages <- rep(NA_character_, length(urls))
 
-    # Each wave owns its handles. Remove unfinished requests before admitting
-    # the next wave or attempting serial recovery, including pool-level errors.
-    run_wave <- function(indices) {
-        handles <- vector("list", length(indices))
-        on.exit(
-            {
-                for (handle in handles) {
-                    if (!is.null(handle)) {
-                        try(curl::multi_cancel(handle), silent = TRUE)
-                    }
-                }
-            },
-            add = TRUE
-        )
-        pool <- curl::new_pool(
-            total_con = length(indices),
-            host_con = length(indices)
-        )
-        # Capture each index and start value before registering its
-        # callbacks in the current active wave.
-        for (position in seq_along(indices)) {
-            local({
-                j <- indices[[position]]
-                started_at <- clock()
-                handle <- query_result__curl_handle(
-                    timeout = timeout,
-                    network_policy = network_policy,
-                    nobody = nobody,
-                    failonerror = failonerror
-                )
-                handles[[position]] <<- handle
-                curl::handle_setopt(
-                    handle,
-                    url = request_url(urls[[j]])
-                )
-                curl::multi_add(
-                    handle,
-                    done = function(response) {
-                        res <- done_result(
-                            response = response,
-                            url = urls[[j]],
-                            started_at = started_at
-                        )
-                        # Avoid out[[j]] <<- NULL, which removes element j and
-                        # shifts subsequent list entries in R.
-                        if (!is.null(res)) {
-                            out[[j]] <<- res
-                        }
-                    },
-                    fail = function(error) {
-                        failed[[j]] <<- TRUE
-                        failure_messages[[j]] <<- if (
-                            inherits(
-                                error,
-                                "condition"
-                            )
-                        ) {
-                            conditionMessage(error)
-                        } else {
-                            as.character(error)[[1L]]
-                        }
-                    },
-                    pool = pool
-                )
-            })
+    cancel_handle <- function(idx) {
+        h <- handles_by_url[[idx]]
+        if (!is.null(h)) {
+            try(curl::multi_cancel(h), silent = TRUE)
+            handles_by_url[idx] <<- list(NULL)
         }
-        curl::multi_run(
-            timeout = max(2 * timeout, 1),
-            poll = TRUE,
+    }
+    make_pool <- function() {
+        # admit_available() already enforces per-host pacing (host_limit = 6L)
+        # before admission; matching host_con to concurrency prevents admitted
+        # cross-host redirects from stalling in libcurl's queue, and disabling
+        # multiplex avoids HTTP/1.1 pipewait serialization across libcurl builds.
+        curl::new_pool(
+            total_con = concurrency,
+            host_con = concurrency,
+            multiplex = FALSE
+        )
+    }
+    pool <- make_pool()
+
+    init_hosts <- query_result__wave_host(req_urls, proxy = proxy)
+    init_levels <- unique(init_hosts)
+    init_queues <- split(seq_along(urls), match(init_hosts, init_levels))
+    init_len <- lengths(init_queues)
+    init_pos <- rep.int(1L, length(init_queues))
+    active_init_hosts <- seq_along(init_queues)
+    in_flight <- integer()
+    in_flight_host <- character(length(urls))
+
+    admit_handle <- function(idx, host_key) {
+        handle <- query_result__curl_handle(
+            timeout = timeout,
+            network_policy = network_policy,
+            nobody = nobody,
+            failonerror = failonerror
+        )
+        opt_args <- list(
+            handle = handle,
+            url = req_urls[[idx]],
+            cookiefile = ""
+        )
+        if (isTRUE(has_pipewait)) {
+            opt_args$pipewait <- 0L
+        }
+        do.call(curl::handle_setopt, opt_args)
+        handles_by_url[[idx]] <<- handle
+        started_at <- clock()
+        in_flight <<- c(in_flight, idx)
+        in_flight_host[[idx]] <<- host_key
+
+        curl::multi_add(
+            handle,
+            done = function(response) {
+                in_flight <<- in_flight[in_flight != idx]
+                res <- done_result(
+                    response = response,
+                    url = urls[[idx]],
+                    started_at = started_at
+                )
+                # Avoid out[[idx]] <<- NULL, which drops element idx.
+                if (!is.null(res)) {
+                    out[[idx]] <<- res
+                }
+                cancel_handle(idx)
+            },
+            fail = function(error) {
+                in_flight <<- in_flight[in_flight != idx]
+                failed[[idx]] <<- TRUE
+                failure_messages[[idx]] <<- if (inherits(error, "condition")) {
+                    conditionMessage(error)
+                } else {
+                    as.character(error)[[1L]]
+                }
+                cancel_handle(idx)
+            },
             pool = pool
         )
     }
-    starts <- seq.int(1L, length(urls), by = concurrency)
-    for (start in starts) {
-        indices <- seq.int(start, min(start + concurrency - 1L, length(urls)))
-        # A failed wave does not classify later, unattempted URLs as failures.
-        tryCatch(run_wave(indices), error = function(error) NULL)
+
+    admit_available <- function() {
+        host_count <- function(host_key) {
+            if (!length(in_flight)) {
+                return(0L)
+            }
+            sum(in_flight_host[in_flight] == host_key)
+        }
+        while (
+            length(in_flight) < concurrency && length(active_init_hosts) > 0L
+        ) {
+            n_act <- length(active_init_hosts)
+            rem <- init_len[active_init_hosts] -
+                init_pos[active_init_hosts] +
+                1L
+            headroom <- vapply(
+                init_levels[active_init_hosts],
+                function(hk) max(0L, host_limit - host_count(hk)),
+                integer(1L)
+            )
+            cap <- pmin.int(rem, headroom)
+            avail <- sum(cap)
+            if (avail <= 0L) {
+                break
+            }
+            target <- min(concurrency - length(in_flight), avail)
+            take <- query_result__alloc_slots(rem, cap, target)
+            drop <- logical(n_act)
+            for (i in seq_len(n_act)) {
+                h <- active_init_hosts[[i]]
+                tk <- take[[i]]
+                if (tk > 0L) {
+                    pos <- init_pos[[h]]
+                    src_end <- pos + tk - 1L
+                    hk <- init_levels[[h]]
+                    for (idx in init_queues[[h]][pos:src_end]) {
+                        admit_handle(idx, hk)
+                    }
+                    init_pos[[h]] <<- src_end + 1L
+                }
+                if (init_pos[[h]] > init_len[[h]]) {
+                    drop[[i]] <- TRUE
+                }
+            }
+            if (any(drop)) {
+                active_init_hosts <<- active_init_hosts[!drop]
+            }
+        }
     }
 
-    # Pool errors retain completed callbacks and use the same bounded recovery
-    # as a timeout; never restart every previously successful URL.
+    step_timeout <- max(2 * timeout, 2)
+    no_progress_elapsed <- 0
+    while (length(active_init_hosts) > 0L || length(in_flight) > 0L) {
+        admit_available()
+        if (!length(in_flight)) {
+            break
+        }
+        before_in_flight <- in_flight
+        step_t0 <- clock()
+        st <- tryCatch(
+            curl::multi_run(timeout = step_timeout, poll = TRUE, pool = pool),
+            error = function(error) {
+                structure(list(error = error), class = "epwshiftr_pool_error")
+            }
+        )
+        if (inherits(st, "epwshiftr_pool_error")) {
+            for (idx in in_flight) {
+                cancel_handle(idx)
+            }
+            in_flight <- integer()
+            pool <- make_pool()
+            no_progress_elapsed <- 0
+            next
+        }
+        if (!identical(in_flight, before_in_flight)) {
+            no_progress_elapsed <- 0
+        } else if (is.null(st) || (is.list(st) && isTRUE(st$pending == 0L))) {
+            for (idx in in_flight) {
+                cancel_handle(idx)
+            }
+            in_flight <- integer()
+            no_progress_elapsed <- 0
+        } else {
+            step_dt <- max(0, elapsed_secs(clock(), step_t0))
+            no_progress_elapsed <- no_progress_elapsed +
+                max(step_dt, step_timeout * 0.5)
+            if (no_progress_elapsed >= step_timeout) {
+                for (idx in in_flight) {
+                    cancel_handle(idx)
+                }
+                in_flight <- integer()
+                no_progress_elapsed <- 0
+            }
+        }
+    }
 
     # HTTP checks may need a serial HEAD-to-Range recovery. A failed DDS GET is
     # already conclusive and should not repeat the same timeout one URL at a
@@ -405,13 +732,8 @@ query_result__run_url_checks <- function(
         retry_unreported <- isTRUE(retry_failed) ||
             sum(unreported) <= min(concurrency, 8L)
         if (isTRUE(retry_unreported)) {
-            # HTTP reachability checks and a small indeterminate tail retain
-            # serial recovery without reopening hundreds of timed-out handles.
             out[unreported] <- lapply(urls[unreported], serial_check)
         } else {
-            # A large OPeNDAP pool may reach its wall-clock limit before every
-            # queued handle invokes a callback. Classify those handles without
-            # turning one bounded concurrent check into hours of serial retries.
             out[unreported] <- lapply(which(unreported), function(index) {
                 list(
                     reachable = FALSE,

@@ -2046,60 +2046,100 @@ test_that("sampled service preflight checks sample per node and keep missing-met
 })
 
 test_that("URL checks bound active waves and preserve completed results", {
+    withr::local_envvar(c(
+        http_proxy = "",
+        HTTP_PROXY = "",
+        https_proxy = "",
+        HTTPS_PROXY = "",
+        all_proxy = "",
+        ALL_PROXY = "",
+        no_proxy = "",
+        NO_PROXY = ""
+    ))
     mode <- "success"
-    pools <- list()
+    host_cons <- integer()
+    multiplexes <- logical()
+    wave_sizes <- integer()
+    wave_urls <- list()
+    run_index <- 0L
     deadlines <- numeric()
     serial_urls <- character()
     cancelled <- 0L
     testthat::local_mocked_bindings(
         multi_cancel = function(handle) cancelled <<- cancelled + 1L,
-        new_pool = function(total_con, host_con) {
+        new_pool = function(total_con, host_con, multiplex = TRUE) {
+            host_cons <<- c(host_cons, host_con)
+            multiplexes <<- c(multiplexes, isTRUE(multiplex))
             pool <- new.env(parent = emptyenv())
             pool$callbacks <- list()
-            pool$index <- length(pools) + 1L
-            pools[[pool$index]] <<- pool
             pool
         },
         multi_add = function(handle, done, fail, pool) {
             pool$callbacks[[length(pool$callbacks) + 1L]] <- list(
                 done = done,
-                fail = fail
+                fail = fail,
+                url = tryCatch(
+                    curl::handle_data(handle)$url,
+                    error = function(e) NA_character_
+                )
             )
             invisible(handle)
         },
         multi_run = function(timeout, poll, pool) {
+            run_index <<- run_index + 1L
+            cbs <- pool$callbacks
+            pool$callbacks <- list()
+            wave_sizes <<- c(wave_sizes, length(cbs))
+            wave_urls[[run_index]] <<- vapply(cbs, `[[`, character(1L), "url")
             deadlines <<- c(deadlines, timeout)
-            if (mode == "error" && pool$index == 2L) {
+            if (mode == "error" && run_index == 2L) {
                 stop("pool failed")
             }
             if (mode == "timeout") {
                 return(invisible(NULL))
             }
-            for (i in rev(seq_along(pool$callbacks))) {
+            if (mode == "partial") {
+                cbs[[1L]]$done(list(status_code = 200L))
+                pool$callbacks <- cbs[-1L]
+                return(list(pending = length(pool$callbacks)))
+            }
+            for (i in rev(seq_along(cbs))) {
                 if (mode == "failed" && i == 1L) {
-                    pool$callbacks[[i]]$fail("unavailable")
+                    cbs[[i]]$fail("unavailable")
                 } else {
-                    pool$callbacks[[i]]$done(list(status_code = 200L))
+                    cbs[[i]]$done(list(status_code = 200L))
                 }
             }
             invisible(NULL)
         },
         .package = "curl"
     )
-    run <- function(count, retry = FALSE) {
-        pools <<- list()
+    run <- function(
+        count = 0L,
+        retry = FALSE,
+        urls = NULL,
+        concurrency = 3L,
+        network_policy = NULL
+    ) {
+        host_cons <<- integer()
+        multiplexes <<- logical()
+        wave_sizes <<- integer()
+        wave_urls <<- list()
+        run_index <<- 0L
         deadlines <<- numeric()
         serial_urls <<- character()
         cancelled <<- 0L
         query_result__run_url_checks(
-            if (count) {
+            if (!is.null(urls)) {
+                urls
+            } else if (count) {
                 paste0("https://example.org/", seq_len(count))
             } else {
                 character()
             },
             timeout = 5,
-            network_policy = NULL,
-            concurrency = 3L,
+            network_policy = network_policy,
+            concurrency = concurrency,
             retry_failed = retry,
             serial_check = function(url) {
                 serial_urls <<- c(serial_urls, url)
@@ -2111,12 +2151,16 @@ test_that("URL checks bound active waves and preserve completed results", {
         )
     }
     out <- run(8L)
-    expect_identical(
-        vapply(pools, function(x) length(x$callbacks), integer(1L)),
-        c(3L, 3L, 2L)
-    )
+    expect_identical(wave_sizes, c(3L, 3L, 2L))
+    expect_identical(host_cons, 3L)
+    expect_false(any(multiplexes))
     expect_equal(deadlines, rep(10, 3L))
     expect_identical(cancelled, 8L)
+    mode <- "partial"
+    out_partial <- run(4L, concurrency = 2L)
+    expect_identical(wave_sizes, c(2L, 2L, 2L, 1L))
+    expect_length(serial_urls, 0L)
+    expect_true(all(vapply(out_partial, `[[`, logical(1L), "reachable")))
     mode <- "failed"
     expect_equal(sum(vapply(run(8L), `[[`, logical(1L), "reachable")), 5L)
     mode <- "timeout"
@@ -2127,6 +2171,63 @@ test_that("URL checks bound active waves and preserve completed results", {
     expect_equal(sum(vapply(run(8L), `[[`, logical(1L), "reachable")), 8L)
     expect_identical(serial_urls, paste0("https://example.org/", 4:6))
     expect_identical(run(0L), stats::setNames(list(), character()))
+    mode <- "success"
+    run(
+        urls = c(
+            sprintf("https://node.example/f%d.nc", seq_len(6L)),
+            "https://node.example:443/f7.nc",
+            "HTTPS://user:pass@NODE.EXAMPLE:443/f8.nc"
+        ),
+        concurrency = 8L
+    )
+    expect_identical(wave_sizes, c(6L, 2L))
+    expect_identical(host_cons, 8L)
+    run(
+        urls = c(
+            sprintf("https://node-a.example.org/f%d.nc", seq_len(12L)),
+            sprintf("https://node-b.example.org/f%d.nc", seq_len(4L))
+        ),
+        concurrency = 8L
+    )
+    expect_identical(wave_sizes, c(8L, 8L))
+    w1_hosts <- query_result__url_host(wave_urls[[1L]])
+    expect_identical(sum(w1_hosts == "node-a.example.org"), 6L)
+    expect_identical(sum(w1_hosts == "node-b.example.org"), 2L)
+    run(
+        urls = c(
+            sprintf("https://node-a.example.org/f%d.nc", seq_len(6L)),
+            sprintf("https://node-b.example.org/f%d.nc", seq_len(4L))
+        ),
+        concurrency = 2L
+    )
+    expect_identical(wave_sizes[[1L]], 2L)
+    expect_setequal(
+        query_result__url_host(wave_urls[[1L]]),
+        c("node-a.example.org", "node-b.example.org")
+    )
+    run(
+        urls = c(
+            sprintf("https://node-a.example.org/f%d.nc", seq_len(4L)),
+            sprintf("https://node-b.example.org/f%d.nc", seq_len(4L))
+        ),
+        concurrency = 8L,
+        network_policy = list(proxy = "http://proxy.example:8080")
+    )
+    expect_identical(wave_sizes, c(6L, 2L))
+    withr::with_envvar(
+        c(
+            http_proxy = "http://proxy.example:8080",
+            no_proxy = "node-a.example.org,node-b.example.org"
+        ),
+        run(
+            urls = c(
+                sprintf("http://node-a.example.org/f%d.nc", seq_len(4L)),
+                sprintf("http://node-b.example.org/f%d.nc", seq_len(4L))
+            ),
+            concurrency = 8L
+        )
+    )
+    expect_identical(wave_sizes, 8L)
 })
 
 test_that("EsgResultFile$download_plan() builds logical IDs, deduplicates checks, reuses cache, and ranks nodes", {

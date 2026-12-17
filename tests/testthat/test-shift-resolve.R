@@ -234,7 +234,8 @@ test_that("workflow resolver resolves both File service paths", {
     )
 
     expect_identical(resolver_calls, 1L)
-    expect_identical(resolver_check$concurrency, 32L)
+    expect_identical(resolver_check$timeout, 10)
+    expect_identical(resolver_check$concurrency, 8L)
     expect_identical(resolver_check$cache_seconds, 3600L)
     expect_identical(resolver_check$cache_failures_seconds, 1800L)
     expect_s7_class(resolved, ShiftFiles)
