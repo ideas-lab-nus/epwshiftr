@@ -18,6 +18,39 @@
       #   optional_inputs, source_frequencies, ... (+10 more). Use `data.table::as.data.table(x)` or
       #   `print(x, all = TRUE)`.
     Code
+      print(tr, n = 4L, width = 80L)
+    Output
+      # <shift_table: transforms> 17 x 21
+      +---------+-------------------+----------------+---------------------+
+      | scale   | method            | reconstruction | output_type         |
+      | <char>  | <char>            | <char>         | <char>              |
+      +---------+-------------------+----------------+---------------------+
+      | monthly | original_morphing | -              | representative_year |
+      | monthly | epwshiftr         | -              | representative_year |
+      | monthly | bws_btws          | -              | representative_year |
+      | daily   | epwshiftr         | power          | representative_year |
+      +---------+-------------------+----------------+---------------------+
+      # i 13 more row(s). Use `print(x, n = Inf)` for all rows.
+      # i 17 more column(s): label, reconstruction_label, default_reconstruction,
+      #   required_inputs, optional_inputs, source_frequencies, ... (+11 more). Use
+      #   `data.table::as.data.table(x)` or `print(x, all = TRUE)`.
+    Code
+      print(narrow_tbl, width = 40L)
+    Output
+      # <shift_table> 2 x 3
+      +-------------------+------------+
+      | method            | long_col   |
+      | <char>            | <char>     |
+      +-------------------+------------+
+      | original_morphing | production |
+      | epwshiftr         | production |
+      +-------------------+------------+
+      # i 1 more column(s):
+      #   mean_global_horizontal_radiation_wh_
+      #   m2.
+      #   Use `data.table::as.data.table(x)`
+      #   or `print(x, all = TRUE)`.
+    Code
       print(tr[scale == "monthly"], width = 100L)
     Output
       # <shift_table: transforms> 3 x 21
@@ -101,6 +134,73 @@
       +-------------------+-------------------+
       | original_morphing | ORIGINAL_MORPHING |
       +-------------------+-------------------+
+    Code
+      print(outs_det, width = 160L)
+    Output
+      # <shift_table: outputs> 1 x 10
+      +-------------------+-----------+---------------+--------+-----------+-------------------+---------------------+----------------+
+      | method            | model     | experiment_id | period | qa_status | readback_verified | output_type         | export_path    |
+      | <char>            | <char>    | <char>        | <char> | <char>    | <lgcl>            | <char>              | <char>         |
+      +-------------------+-----------+---------------+--------+-----------+-------------------+---------------------+----------------+
+      | original_morphing | EC-Earth3 | ssp585        | 2060s  | ok        | yes               | representative_year | /tmp/out-a.epw |
+      +-------------------+-----------+---------------+--------+-----------+-------------------+---------------------+----------------+
+      # i 2 more column(s): weather_year, path. Use `data.table::as.data.table(x)` or `print(x, all = TRUE)`.
+    Code
+      print(outs_multi, width = 120L)
+    Output
+      # <shift_table: outputs> 1 x 10
+      +-------------------+-----------+---------------+--------+--------------+-----------+-------------------+--------------+
+      | method            | model     | experiment_id | period | weather_year | qa_status | readback_verified | output_type  |
+      | <char>            | <char>    | <char>        | <char> | <int>        | <char>    | <lgcl>            | <char>       |
+      +-------------------+-----------+---------------+--------+--------------+-----------+-------------------+--------------+
+      | original_morphing | EC-Earth3 | ssp585        | 2060s  |         2060 | ok        | yes               | represent... |
+      +-------------------+-----------+---------------+--------+--------------+-----------+-------------------+--------------+
+      # i 2 more column(s): export_path, path. Use `data.table::as.data.table(x)` or `print(x, all = TRUE)`.
+    Code
+      print(outs_mixed, width = 200L)
+    Output
+      # <shift_table: outputs> 2 x 10
+      +-------------------+-----------+---------------+--------+-----------+-------------------+---------------------+----------------+---------------+
+      | method            | model     | experiment_id | period | qa_status | readback_verified | output_type         | export_path    | path          |
+      | <char>            | <char>    | <char>        | <char> | <char>    | <lgcl>            | <char>              | <char>         | <char>        |
+      +-------------------+-----------+---------------+--------+-----------+-------------------+---------------------+----------------+---------------+
+      | original_morphing | EC-Earth3 | ssp585        | 2060s  | ok        | yes               | representative_year | -              | outputs/a.epw |
+      | original_morphing | EC-Earth3 | ssp585        | 2060s  | ok        | yes               | representative_year | /tmp/out-a.epw | outputs/a.epw |
+      +-------------------+-----------+---------------+--------+-----------+-------------------+---------------------+----------------+---------------+
+      # i 1 more column(s): weather_year. Use `data.table::as.data.table(x)` or `print(x, all = TRUE)`.
+    Code
+      print(sum_plain, width = 92L)
+    Output
+      # <shift_table: summary> 1 x 7
+      +-----------+-----------+----------+--------+-----------+-----------+
+      | method    | model     | scenario | period | status    | epw_files |
+      | <char>    | <char>    | <char>   | <char> | <char>    | <int>     |
+      +-----------+-----------+----------+--------+-----------+-----------+
+      | epwshiftr | EC-Earth3 | ssp585   | 2060s  | completed |         1 |
+      +-----------+-----------+----------+--------+-----------+-----------+
+      # i 1 more column(s): site_id. Use `data.table::as.data.table(x)` or `print(x, all =
+      #   TRUE)`.
+    Code
+      print(sum_weather, width = 120L)
+    Output
+      # <shift_table: summary> 1 x 8
+      +-----------+-----------+----------+--------+-----------+--------------------+-----------+
+      | method    | model     | scenario | period | epw_files | mean_temperature_c | status    |
+      | <char>    | <char>    | <char>   | <char> | <int>     | <num>              | <char>    |
+      +-----------+-----------+----------+--------+-----------+--------------------+-----------+
+      | epwshiftr | EC-Earth3 | ssp585   | 2060s  |         1 |              28.12 | completed |
+      +-----------+-----------+----------+--------+-----------+--------------------+-----------+
+      # i 1 more column(s): site_id. Use `data.table::as.data.table(x)` or `print(x, all = TRUE)`.
+    Code
+      print(explain_det, width = 120L)
+    Output
+      # <shift_table: explain> 1 x 4
+      +-----------+-----------+-----------+----------------------------+
+      | method    | model     | step      | detail                     |
+      | <char>    | <char>    | <char>    | <char>                     |
+      +-----------+-----------+-----------+----------------------------+
+      | epwshiftr | EC-Earth3 | transform | Daily temperature morphing |
+      +-----------+-----------+-----------+----------------------------+
     Code
       print(multiline_tbl, width = 90L)
     Output

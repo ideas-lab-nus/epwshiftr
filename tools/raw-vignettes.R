@@ -77,6 +77,42 @@ vignette__resolve_targets <- function(sources, names = NULL) {
 }
 # }}}
 
+# Ensure partial rendering never certifies unselected articles unless every
+# unselected source already has an existing checksum baseline in `path`.
+# vignette__assert_partial_baselines {{{
+vignette__assert_partial_baselines <- function(
+    sources,
+    targets,
+    path = "vignettes-raw/precompiled-checksums.csv"
+) {
+    unselected <- setdiff(sources, targets)
+    if (!length(unselected)) {
+        return(invisible(NULL))
+    }
+    if (!file.exists(path)) {
+        stop(
+            "Partial render requires an existing checksum manifest; run a full render first.",
+            call. = FALSE
+        )
+    }
+    recorded <- utils::read.csv(
+        path,
+        colClasses = "character",
+        check.names = FALSE,
+        stringsAsFactors = FALSE
+    )
+    pos <- match(unselected, recorded$source)
+    if (anyNA(pos)) {
+        stop(
+            "Partial render cannot certify unselected vignette(s) without an existing checksum baseline (run a full render first):\n",
+            paste0("- ", unselected[is.na(pos)], collapse = "\n"),
+            call. = FALSE
+        )
+    }
+    invisible(recorded)
+}
+# }}}
+
 # Write checksums only after local rendering and output validation succeed.
 # When rendering a subset of targets, preserve existing checksums for unselected
 # articles so unrendered edits cannot be certified silently.
@@ -86,25 +122,17 @@ vignette__write_checksum_manifest <- function(
     targets = NULL
 ) {
     manifest <- vignette__checksum_manifest()
-    if (!is.null(targets) && file.exists(path)) {
-        recorded <- utils::read.csv(
-            path,
-            colClasses = "character",
-            check.names = FALSE,
-            stringsAsFactors = FALSE
+    if (!is.null(targets)) {
+        recorded <- vignette__assert_partial_baselines(
+            manifest$source,
+            targets,
+            path = path
         )
         keep_idx <- !manifest$source %in% targets
-        if (any(keep_idx)) {
+        if (any(keep_idx) && !is.null(recorded)) {
             pos <- match(manifest$source[keep_idx], recorded$source)
-            valid <- !is.na(pos)
-            if (any(valid)) {
-                manifest$source_md5[keep_idx][valid] <- recorded$source_md5[
-                    pos[valid]
-                ]
-                manifest$output_md5[keep_idx][valid] <- recorded$output_md5[
-                    pos[valid]
-                ]
-            }
+            manifest$source_md5[keep_idx] <- recorded$source_md5[pos]
+            manifest$output_md5[keep_idx] <- recorded$output_md5[pos]
         }
     }
     utils::write.csv(
@@ -320,6 +348,9 @@ vignette__render <- function(names = NULL) {
         full.names = TRUE
     ))
     target_sources <- vignette__resolve_targets(all_sources, names = names)
+    if (!is.null(names)) {
+        vignette__assert_partial_baselines(all_sources, target_sources)
+    }
     expected_outputs <- sub("^vignettes-raw/", "vignettes/", target_sources)
 
     lib_dir <- vignette__install_temp(".")

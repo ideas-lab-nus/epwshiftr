@@ -245,7 +245,7 @@ readme__terminal <- function(options) {
                 "verified <- shift_verify(lock_file)",
                 "stopifnot(isTRUE(attr(verified, 'all_valid')))",
                 "lock_doc <- jsonlite::read_json(lock_file, simplifyVector = FALSE)",
-                "cmip6_inputs <- lock_doc$inputs$cmip6",
+                "cmip6_inputs <- lock_doc$inputs$cmip6_files",
                 "stopifnot(length(cmip6_inputs) > 0L)",
                 "protocols <- vapply(cmip6_inputs, function(x) as.character(x$used_replica$protocol), character(1L))",
                 "if (!all(protocols == 'opendap')) stop(paste('Non-OPeNDAP protocol used:', paste(unique(protocols), collapse = ', ')), call. = FALSE)",

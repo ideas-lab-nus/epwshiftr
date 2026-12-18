@@ -588,4 +588,49 @@ test_that("background batch launch aborts clearly when caller holds open EsgStor
     expect_null(shift_batch_execution__job_read(fixture$batch@store_path))
 })
 
+test_that("watching a completed batch child does not wait on coordinator PID", {
+    batch_root <- withr::local_tempdir()
+    file.create(file.path(batch_root, "batch-job.json"))
+    child_job <- data.table::data.table(
+        attempt = 1L,
+        mode = "process",
+        pid = 999999L,
+        log_path = file.path(batch_root, "batch-job-1.log")
+    )
+    standalone_job <- data.table::data.table(
+        attempt = 1L,
+        mode = "process",
+        pid = 999999L,
+        log_path = file.path(batch_root, "run-1.log")
+    )
+    expect_true(shift_job__is_batch_child_job(child_job))
+    expect_false(shift_job__is_batch_child_job(standalone_job))
+
+    mock_run <- shift_stage__new(
+        ShiftRun,
+        "run",
+        store_path = withr::local_tempdir(),
+        ids = list(run_id = "run-child-1"),
+        meta = list(
+            run = data.table::data.table(
+                run_id = "run-child-1",
+                status = "completed"
+            ),
+            jobs = child_job
+        )
+    )
+    waited <- 0L
+    local_mocked_bindings(
+        shift_run_store__run_get = function(x, store = NULL) mock_run,
+        shift_tui__watch_loop = function(...) mock_run,
+        shift_job__wait_for_exit = function(...) {
+            waited <<- waited + 1L
+            invisible(TRUE)
+        }
+    )
+    res <- shift_watch(mock_run, follow = TRUE, ui = shift_ui("none"))
+    expect_identical(shift_id(res), "run-child-1")
+    expect_identical(waited, 0L)
+})
+
 # vim: fdm=marker :

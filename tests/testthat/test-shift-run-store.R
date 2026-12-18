@@ -209,6 +209,24 @@ test_that("shift_run_store__retry_locked retries only manifest lock errors until
         "corrupt database header"
     )
     expect_identical(non_lock, 1L)
+
+    timeout_attempts <- 0L
+    expect_error(
+        shift_run_store__retry_locked(
+            function() {
+                timeout_attempts <<- timeout_attempts + 1L
+                stop(simpleError(
+                    'Could not set lock on file "manifest.duckdb"'
+                ))
+            },
+            timeout = 0.25,
+            interval = 0.1,
+            now_fn = function() now_clock,
+            sleep_fn = function(sec) now_clock <<- now_clock + sec
+        ),
+        "Could not set lock"
+    )
+    expect_identical(timeout_attempts, 4L)
 })
 
 # vim: fdm=marker :
