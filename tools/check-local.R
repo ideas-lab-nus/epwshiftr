@@ -137,7 +137,7 @@ local_check__stage_source <- function(root, output) {
 local_check__main <- function() {
     args <- commandArgs(trailingOnly = TRUE)
     cran_mode <- "--cran" %in% args
-    args <- setdiff(args, "--cran")
+    args <- args[args != "--cran"]
     env_not_cran <- Sys.getenv("NOT_CRAN", unset = "")
     # Default to NOT_CRAN=true so local checks match Linux/macOS CI coverage.
     not_cran <- if (cran_mode) {
