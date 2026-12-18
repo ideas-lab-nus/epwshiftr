@@ -6,6 +6,12 @@ readme__compact_cast <- function(
     max_redraw_frames = 80L,
     target_duration = 28
 ) {
+    stopifnot(
+        is.numeric(target_duration),
+        length(target_duration) == 1L,
+        is.finite(target_duration),
+        target_duration > 4
+    )
     out <- cast$output
     if (!nrow(out)) {
         return(cast)
@@ -111,6 +117,7 @@ readme__terminal <- function(options) {
     )
     recording <- file.path(cache, "terminal", key)
     dir.create(recording, recursive = TRUE, showWarnings = FALSE)
+    work_dir <- file.path(recording, "work")
     cast_path <- file.path(recording, "session.cast")
     result_path <- file.path(recording, "results.rds")
 
@@ -123,9 +130,12 @@ readme__terminal <- function(options) {
         }
         code_path <- file.path(recording, "example.R")
         runner <- file.path(recording, "run.R")
+        batch_out <- file.path(recording, "batch_id.txt")
+        unlink(batch_out)
         writeLines(options$code, code_path)
         # The child uses this R and its libraries; no shell startup or user
-        # profile is needed. The displayed example is the only workflow call.
+        # profile is needed. It runs inside a key-scoped persistent `work_dir`
+        # so persisted store/lock paths remain valid while displayed paths compact.
         literal <- function(x) paste(capture.output(dput(x)), collapse = "\n")
         use_installed <- nzchar(system.file(
             "Meta",
@@ -146,13 +156,14 @@ readme__terminal <- function(options) {
                 paste0(".libPaths(", literal(.libPaths()), ")"),
                 load_line,
                 paste0("cache_dir <- ", literal(cache)),
-                "work_dir <- file.path(tempdir(), 'epwshiftr-readme')",
+                paste0("work_dir <- ", literal(work_dir)),
                 "unlink(work_dir, recursive = TRUE)",
                 "dir.create(work_dir, recursive = TRUE, showWarnings = FALSE)",
-                "file.copy(file.path(cache_dir, c('Singapore.epw', 'SanFrancisco.epw')), work_dir, overwrite = TRUE)",
+                "stopifnot(all(file.copy(file.path(cache_dir, c('Singapore.epw', 'SanFrancisco.epw')), work_dir, overwrite = TRUE)))",
                 "setwd(work_dir)",
-                # Match an ordinary colour-capable terminal.
-                "options(width = 110, cli.width = 110, cli.num_colors = 256, epwshiftr.ui_height = 30)",
+                # Match an ordinary colour-capable terminal while hiding absolute
+                # user paths behind compact relative display paths.
+                "options(width = 110, cli.width = 110, cli.num_colors = 256, epwshiftr.ui_height = 30, epwshiftr.ui.display_root = work_dir)",
                 "stopifnot(isatty(stdout()), isatty(stderr()))",
                 "cat('\\033[2J\\033[H')",
                 paste0(
@@ -168,15 +179,8 @@ readme__terminal <- function(options) {
                 "    Sys.sleep(8)",
                 "}",
                 "stopifnot(identical(shift_status(batch), 'completed'))",
-                paste0(
-                    "saveRDS(list(batch_id = shift_id(batch)), ",
-                    literal(result_path),
-                    ")"
-                ),
-                "Sys.sleep(8)",
-                "unlink(file.path(cache_dir, c('future-epw-batch', 'store')), recursive = TRUE)",
-                "invisible(file.copy('future-epw-batch', cache_dir, recursive = TRUE))",
-                "invisible(file.copy('store', cache_dir, recursive = TRUE))"
+                paste0("writeLines(shift_id(batch), ", literal(batch_out), ")"),
+                "Sys.sleep(8)"
             ),
             runner
         )
@@ -212,9 +216,53 @@ readme__terminal <- function(options) {
             ),
             env = rec_env
         )
-        if (status != 0L || !file.exists(result_path)) {
+        if (status != 0L || !file.exists(batch_out)) {
             stop("README recording failed; inspect ", recording, call. = FALSE)
         }
+        batch_id <- readLines(batch_out, warn = FALSE)[[1L]]
+        verifier <- file.path(recording, "verify.R")
+        writeLines(
+            c(
+                paste0(".libPaths(", literal(.libPaths()), ")"),
+                load_line,
+                paste0("setwd(", literal(work_dir), ")"),
+                paste0(
+                    "reopened <- shift_get(",
+                    literal(batch_id),
+                    ", store = ",
+                    literal(file.path(work_dir, "store")),
+                    ")"
+                ),
+                "stopifnot(identical(shift_status(reopened), 'completed'))",
+                paste0(
+                    "verified <- shift_verify(",
+                    literal(file.path(
+                        work_dir,
+                        "future-epw-batch",
+                        "lock.json"
+                    )),
+                    ")"
+                ),
+                "stopifnot(isTRUE(attr(verified, 'all_valid')))"
+            ),
+            verifier
+        )
+        verify_status <- system2(
+            file.path(R.home("bin"), "Rscript"),
+            c("--vanilla", shQuote(verifier)),
+            env = rec_env
+        )
+        if (verify_status != 0L) {
+            stop(
+                "README cross-process recovery verification failed; inspect ",
+                recording,
+                call. = FALSE
+            )
+        }
+        saveRDS(
+            list(batch_id = batch_id, work_dir = work_dir),
+            result_path
+        )
     }
 
     # Keep every meaningful output event; coalesce PTY bursts and thin redundant

@@ -92,7 +92,8 @@
   #358, #364).
 
 * Added detached background execution, live terminal dashboards (with compacted
-  `<tempdir>` output paths in batch snapshots), and durable
+  `<tempdir>` output paths in batch snapshots, worker-exit synchronization in
+  `shift_watch()`, and transient read-only DuckDB lock retries), and durable
   cross-session inspection and recovery via `shift_run()`, `shift_id()`,
   `shift_get()`, `shift_watch()`, `shift_resume()`, `shift_cancel()`,
   `shift_status()`, `shift_inspect()`, `shift_outputs()`, `shift_data()`
@@ -162,8 +163,9 @@
 
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
-  transform specification without downloading NetCDF payloads (#133, #242,
-  #269).
+  transform specification without downloading NetCDF payloads (defaulting to an
+  `"ORNL"`-first `index_nodes` order matching `shift_cmip6()`) (#133, #242,
+  #269, #364).
 
 ### ERA5 reference weather & reanalysis EPW workflows
 

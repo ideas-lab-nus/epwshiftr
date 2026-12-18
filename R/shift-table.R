@@ -16,9 +16,9 @@ SHIFT_TABLE_VIEWS <- list(
             "source_id",
             "experiment_id",
             "period",
+            "weather_year",
             "qa_status",
             "readback_verified",
-            "weather_year",
             "output_type",
             "export_path",
             "path"
@@ -234,7 +234,6 @@ shift_table__default_columns <- function(x, view = NULL) {
                     "site_id",
                     "method",
                     "model",
-                    "source_id",
                     "scenario",
                     "period",
                     "epw_files"
@@ -244,19 +243,21 @@ shift_table__default_columns <- function(x, view = NULL) {
             cols <- unique(c(lead, mean_cols, setdiff(cols, lead)))
         }
     }
-    has_nonempty <- function(col) {
-        if (!col %in% cols) {
+    col_check <- function(col, fn) {
+        if (!col %in% cols || !nrow(x)) {
             return(FALSE)
         }
         vals <- x[[col]]
         if (is.list(vals)) {
-            any(lengths(vals) > 0L)
+            fn(lengths(vals) > 0L)
         } else if (is.character(vals)) {
-            any(!is.na(vals) & nzchar(vals))
+            fn(!is.na(vals) & nzchar(vals))
         } else {
-            any(!is.na(vals))
+            fn(!is.na(vals))
         }
     }
+    has_nonempty <- function(col) col_check(col, any)
+    all_nonempty <- function(col) col_check(col, all)
     if (
         identical(view, "outputs") &&
             "weather_year" %in% cols &&
@@ -264,14 +265,14 @@ shift_table__default_columns <- function(x, view = NULL) {
     ) {
         cols <- setdiff(cols, "weather_year")
     }
-    if ("model" %in% cols && "source_id" %in% cols && has_nonempty("model")) {
+    if ("model" %in% cols && "source_id" %in% cols && all_nonempty("model")) {
         cols <- setdiff(cols, "source_id")
     }
     if (
         "export_path" %in%
             cols &&
             "path" %in% cols &&
-            has_nonempty("export_path")
+            all_nonempty("export_path")
     ) {
         cols <- setdiff(cols, "path")
     }
@@ -279,9 +280,9 @@ shift_table__default_columns <- function(x, view = NULL) {
         cols <- setdiff(cols, c("year", "month", "day", "hour"))
     }
     if (identical(view, "outputs_aggregated") && "epw" %in% cols) {
-        if ("export_path" %in% cols && has_nonempty("export_path")) {
+        if ("export_path" %in% cols && all_nonempty("export_path")) {
             cols <- setdiff(cols, "epw")
-        } else {
+        } else if (all_nonempty("epw")) {
             cols <- setdiff(cols, "path")
         }
     }
@@ -491,11 +492,11 @@ shift_table__fit_columns <- function(
 }
 # }}}
 
-# Wrap a printed footer notice at word boundaries within the active console
-# width so rendered tables never overflow or soft-wrap mid-token.
+# Wrap a printed footer notice within the active console width, hard-wrapping
+# oversized tokens so rendered tables never overflow or soft-wrap mid-word.
 # shift_table__wrap_footer {{{
 shift_table__wrap_footer <- function(text, width) {
-    wrapped <- strwrap(text, width = max(20L, width - 4L))
+    wrapped <- term__wrap_lines(text, width = max(1L, width - 4L))
     if (!length(wrapped)) {
         return(character())
     }
@@ -688,7 +689,7 @@ print.shift_table <- function(x, n = 10L, width = NULL, all = FALSE, ...) {
             footer,
             shift_table__wrap_footer(
                 sprintf(
-                    "%d more column(s): %s. Use `as.data.table(x)` or `print(x, all = TRUE)`.",
+                    "%d more column(s): %s. Use `data.table::as.data.table(x)` or `print(x, all = TRUE)`.",
                     length(hidden_cols),
                     col_list
                 ),

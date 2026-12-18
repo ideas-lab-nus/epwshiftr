@@ -1671,11 +1671,12 @@ test_that("curl HTTP status survives JSON error wrapping without message matchin
     status <- 503L
     error <- tryCatch(cache__read_json(url, cache = FALSE), error = identity)
     expect_false(inherits(error, "epwshiftr_query_uri_too_long"))
+    expect_match(conditionMessage(error), "Failed to query the ESGF index node")
     expect_match(conditionMessage(error), "localized transport message")
     status <- 0L
     expect_error(
         cache__read_json(url, cache = FALSE),
-        "localized transport message"
+        "Failed to query the ESGF index node.*localized transport message"
     )
 })
 

@@ -142,11 +142,19 @@ batch <- shift_epw_future(
 *Actual terminal recording of `shift_epw_future()`, condensed for playback.*
 
 ```{r restore-example, include = FALSE}
-# The recording runs in a separate R process inside `cache`. Reopen its
-# persisted batch so subsequent snippets inspect the exact generated outputs.
+# The recording runs in a separate R process inside a key-scoped work directory.
+# Link its persisted store and outputs into `cache` and reopen its batch cleanly.
 recording <- readLines(file.path(cache, "terminal", "latest"))
 receipt <- readRDS(file.path(recording, "results.rds"))
-batch <- shift_get(receipt$batch_id, store = "store")
+work_dir <- if (!is.null(receipt$work_dir)) receipt$work_dir else cache
+unlink(c("future-epw-batch", "store"), recursive = TRUE)
+if (!identical(normalizePath(work_dir, winslash = "/", mustWork = FALSE), normalizePath(cache, winslash = "/", mustWork = FALSE))) {
+    stopifnot(
+        file.symlink(file.path(work_dir, "future-epw-batch"), "future-epw-batch"),
+        file.symlink(file.path(work_dir, "store"), "store")
+    )
+}
+batch <- shift_get(receipt$batch_id, store = file.path(work_dir, "store"))
 stopifnot(identical(shift_status(batch), "completed"))
 unlink(c("era5-epw", "era5-tmy"), recursive = TRUE)
 ```

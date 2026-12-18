@@ -42,6 +42,17 @@ test_that("shift_table unwraps cleanly and interoperates with data.table and col
     expect_true(all(nchar(wrapped_lines) <= 80L))
     expect_true(any(grepl("^#   ", wrapped_lines)))
 
+    narrow_tbl <- tr[
+        1:2,
+        .(
+            method = method,
+            long_col = status,
+            mean_global_horizontal_radiation_wh_m2 = 1.0
+        )
+    ]
+    narrow_lines <- capture.output(print(narrow_tbl, width = 40L))
+    expect_true(all(nchar(narrow_lines) <= 40L))
+
     sel <- collapse::fselect(
         collapse::fsubset(tr, scale == "monthly"),
         scale,
@@ -136,14 +147,24 @@ test_that("shift_id() and tabular inspection entry points return shift_table con
     expect_s3_class(shift_summary(batch, refresh = FALSE), "shift_table")
     expect_s3_class(shift_history(store = store_dir), "shift_table")
 
-    outs_box <- capture.output(print(
-        shift_outputs(batch, refresh = FALSE),
-        width = 92L
-    ))
+    outs <- shift_outputs(batch, refresh = FALSE)
+    outs_box <- capture.output(print(outs, width = 160L))
     outs_header <- paste(outs_box[!grepl("^#", outs_box)], collapse = "\n")
     expect_match(outs_header, "qa_status")
     expect_match(outs_header, "readback_verified")
     expect_no_match(outs_header, "weather_year")
+
+    outs_multi <- data.table::copy(outs)
+    outs_multi[, weather_year := 2060L]
+    multi_box <- capture.output(print(outs_multi, width = 92L))
+    multi_header <- paste(multi_box[!grepl("^#", multi_box)], collapse = "\n")
+    expect_match(multi_header, "weather_year")
+
+    outs_mixed <- data.table::copy(outs)
+    outs_mixed[1L, export_path := NA_character_]
+    mixed_box <- capture.output(print(outs_mixed, width = 200L))
+    mixed_header <- paste(mixed_box[!grepl("^#", mixed_box)], collapse = "\n")
+    expect_match(mixed_header, "\\bpath\\b")
 
     sum_plain <- capture.output(print(
         shift_summary(batch, refresh = FALSE),

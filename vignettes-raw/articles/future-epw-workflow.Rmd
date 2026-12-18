@@ -37,9 +37,11 @@ if (!identical(Sys.getenv("EPWSHIFTR_RAW_RENDER"), "true")) {
 projections using a single, resumable workflow centered on `shift_epw_future()`.
 Given a baseline EPW file, target models and scenarios, future periods, and one
 or more weather-generation transforms, `epwshiftr` discovers complete CMIP6 data,
-extracts only the required spatial neighborhood from remote files, applies each
-transform consistently, verifies every output file, and writes ready-to-simulate
-EPWs to your output directory.
+prefers OPeNDAP spatial-neighborhood extraction (falling back to HTTP downloads
+under the default `download = "auto"` if OPeNDAP is unavailable, or forbidding
+whole-file downloads when `shift_control(download = "never")` is set), applies
+each transform consistently, verifies every output file, and writes
+ready-to-simulate EPWs to your output directory.
 
 Every example below executes live against real CMIP6 OPeNDAP projections (and
 ERA5 reanalysis in the optional calibration section), showing the actual objects,
@@ -78,16 +80,13 @@ weather_transforms()
 
 ## Generate Future EPW Files with `shift_epw_future()`
 
-Use a temporary working directory for this walkthrough so every run is
-self-contained; in a real project, replace `workflow_root` with a persistent
-project folder so cached climate extracts and store history can be reused
-across sessions.
+Use a fresh temporary directory for this walkthrough so every run is
+self-contained; in a real project, use an existing or new persistent folder
+instead so cached climate extracts and store history can be reused across
+sessions.
 
 ```{r workspace-setup}
-workflow_root <- file.path(tempdir(), "epwshiftr-future-epw-workflow")
-if (dir.exists(workflow_root)) {
-    unlink(workflow_root, recursive = TRUE)
-}
+workflow_root <- tempfile("epwshiftr-future-epw-workflow-")
 dir.create(workflow_root, recursive = TRUE, showWarnings = FALSE)
 
 epw <- system.file(
@@ -101,8 +100,9 @@ out_dir <- file.path(workflow_root, "future-epw")
 
 The `shift_epw_future()` call below pairs each input directly with one parameter:
 
-- **`sites`**: `shift_site(epw = epw)` reads station coordinates, timezone, and
-  hourly baseline weather from the bundled Singapore IWEC `.epw` file.
+- **`sites`**: `shift_site(epw = epw)` reads station metadata from the bundled
+  Singapore IWEC `.epw` `LOCATION` header and records the file path so hourly
+  baseline weather is read during execution.
 - **`climate`**: `shift_cmip6(model = "MIROC6", scenarios = c("ssp126", "ssp585"), member = "r1i1p1f1")`
   selects `MIROC6` (`r1i1p1f1`) across SSP1-2.6 and SSP5-8.5; pass an integer
   such as `model = 3L` to auto-select complete models instead.
@@ -111,7 +111,8 @@ The `shift_epw_future()` call below pairs each input directly with one parameter
 - **`transform`**: `list(monthly_transform("original_morphing"), monthly_transform("bws_btws"))`
   compares canonical monthly morphing against monthly BWS+BTWS (BTWS
   reconstructs hourly temperature; BWS transforms bounded solar radiation and
-  total sky cover) on identical model inputs.
+  total sky cover) on the same model, member, scenario, and evaluation period,
+  each requesting its declared monthly CMIP6 variables.
 - **`reference`**: `shift_reference(1995:2014)` specifies the 1995–2014 CMIP6
   historical experiment used to compute climate changes.
 - **`store`**: `store_dir` names the persistent store directory for run state,
@@ -165,9 +166,9 @@ path-independent `product_id` identifiers, write-time QA checks (`qa_status`,
 Tabular inspection functions (`shift_outputs()`, `shift_summary()`,
 `shift_data()`, `shift_history()`, `weather_transforms()`, and tabular
 `shift_inspect()` views) return a `shift_table` object inheriting from
-`data.table` with a compact console view by default. Call `as.data.table(x)` to
-strip the wrapper back to a plain `data.table`, or `print(x, all = TRUE)` to
-display all columns.
+`data.table` with a compact console view by default. Call
+`data.table::as.data.table(x)` to strip the wrapper back to a plain
+`data.table`, or `print(x, all = TRUE)` to display all columns.
 
 ```{r status-and-outputs}
 shift_status(res)
@@ -181,8 +182,13 @@ basename(outs$export_path)
 ### Hourly Weather Data (`shift_data()`)
 
 Use `shift_data()` to read generated hourly EPW weather columns directly from
-verified outputs without manually parsing `.epw` files (omit `n` to return all
-hours, or filter with `columns`, `case_id`, or `variables`).
+verified outputs without manually parsing `.epw` files. By default it returns at
+most `n = 100L` rows across the batch; pass `n = Inf` to read all hours, filter
+rows with `case_id`, select columns with `columns`, and keep `"experiment_id"`
+and `"period"` in `columns` when analyzing multiple scenarios or periods
+together. Representative-year EPW rows display calendar year `2001` with a
+`UTC` label because the EPW reader constructs end-of-hour calendar timestamps
+without applying the station timezone offset.
 
 ```{r inspect-weather-data}
 shift_data(
@@ -223,7 +229,7 @@ or why particular models were skipped.
 diags <- shift_inspect(res, "diagnostics")
 diags
 
-diags$message[[1L]]
+head(diags$message, 1L)
 ```
 
 ## Browse History and Reopen Saved Runs
@@ -268,7 +274,8 @@ scientific settings:
     `internal_outputs = TRUE` only if you explicitly want duplicate store copies
     alongside `dir`.
 - **`shift_ui()`**: Controls console feedback:
-  - `progress` chooses `"auto"` (live terminal dashboard), `"log"` (append-only
+  - `progress` chooses `"auto"` (`"dynamic"` in interactive terminals and `"log"`
+    otherwise), `"dynamic"` (live terminal dashboard), `"log"` (append-only
     lines suited for batch logs), or `"none"`.
   - `detail` switches between `"normal"`, `"detail"` (selection and reuse paths),
     and `"debug"` (full URLs and paths).
@@ -328,10 +335,13 @@ shift_status(bg)
 ### Bias-Adjustment Methods with ERA5 Calibration (`shift_era5()`)
 
 Methods that declare an observational calibration role—such as
-`daily_transform("isimip3basd")`—use ERA5 reanalysis over the historical baseline
-window to calibrate daily bias adjustments. Add `calibration = shift_era5(years = 1995:2014)`
-to the same `shift_epw_future()` call; monthly morphing methods ignore ERA5
-automatically, while `isimip3basd` consumes it side by side on identical model inputs.
+`daily_transform("isimip3basd")`, an experimental daily temperature
+bias-adjustment adapter—use ERA5 reanalysis over the historical baseline window
+to calibrate daily temperatures while remaining weather fields follow the
+method's reconstruction and physical-closure policies. Add
+`calibration = shift_era5(years = 1995:2014)` to `shift_epw_future()` on the
+same model, member, scenario, and evaluation period; monthly morphing methods
+ignore ERA5 automatically, while `isimip3basd` uses it.
 
 ERA5 retrieval requires a local Copernicus Climate Data Store (CDS) token
 configured via `ECMWF_DATASTORES_KEY`, `~/.ecmwfdatastoresrc`, or `~/.cdsapirc`,

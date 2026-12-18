@@ -149,35 +149,58 @@ shift_ui_state__failure_fields <- function(details) {
 }
 # }}}
 
-# Compact paths below the session temp directory lexically or via parent norm.
+# Compact paths below an explicit display root or the session temp directory
+# lexically or via parent normalization.
 # shift_print__display_path {{{
 shift_print__display_path <- function(path, temp_root = tempdir()) {
-    if (is.null(path) || !nzchar(path)) {
-        return(path)
+    if (
+        is.null(path) ||
+            !length(path) ||
+            (is.character(path) && (is.na(path[[1L]]) || !nzchar(path[[1L]])))
+    ) {
+        return(NULL)
     }
     checkmate::assert_string(path, min.chars = 1L)
     checkmate::assert_string(temp_root, min.chars = 1L)
     lex <- function(v) sub("/+$", "", gsub("\\\\", "/", path.expand(v)))
     norm <- function(p) lex(normalizePath(p, winslash = "/", mustWork = FALSE))
-    compact <- function(cand, root) {
+    compact <- function(cand, root, label = "<tempdir>") {
         win <- grepl("^[A-Za-z]:/", cand) || grepl("^[A-Za-z]:/", root)
         ck <- if (win) tolower(cand) else cand
         rk <- if (win) tolower(root) else root
-        if (identical(ck, rk) || startsWith(ck, paste0(rk, "/"))) {
-            paste0("<tempdir>", substring(cand, nchar(root) + 1L))
+        if (identical(ck, rk)) {
+            return(label)
+        }
+        if (startsWith(ck, paste0(rk, "/"))) {
+            return(paste0(label, substring(cand, nchar(root) + 1L)))
+        }
+        NULL
+    }
+    match_root <- function(root, label) {
+        exp_p <- lex(path)
+        if (!is.null(hit <- compact(exp_p, lex(root), label = label))) {
+            return(hit)
+        }
+        norm_p <- norm(path)
+        norm_r <- norm(root)
+        if (!is.null(hit <- compact(norm_p, norm_r, label = label))) {
+            return(hit)
+        }
+        rebuilt <- paste0(norm(dirname(exp_p)), "/", basename(exp_p))
+        compact(rebuilt, norm_r, label = label)
+    }
+    display_root <- getOption("epwshiftr.ui.display_root", NULL)
+    if (
+        is.character(display_root) &&
+            length(display_root) == 1L &&
+            !is.na(display_root) &&
+            nzchar(display_root)
+    ) {
+        if (!is.null(hit <- match_root(display_root, "."))) {
+            return(hit)
         }
     }
-    exp_p <- lex(path)
-    if (!is.null(hit <- compact(exp_p, lex(temp_root)))) {
-        return(hit)
-    }
-    norm_p <- norm(path)
-    norm_t <- norm(temp_root)
-    if (!is.null(hit <- compact(norm_p, norm_t))) {
-        return(hit)
-    }
-    rebuilt <- paste0(norm(dirname(exp_p)), "/", basename(exp_p))
-    shift_stage__coalesce(compact(rebuilt, norm_t), norm_p)
+    shift_stage__coalesce(match_root(temp_root, "<tempdir>"), norm(path))
 }
 # }}}
 

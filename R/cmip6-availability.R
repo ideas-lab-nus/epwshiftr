@@ -316,7 +316,7 @@ availability__collect <- function(request, store, ui) {
 # Resolve one or more public index-node names/URLs to unique normalized endpoints.
 # availability__index_nodes {{{
 availability__index_nodes <- function(index_nodes) {
-    query__normalize_nodes(index_nodes, default = "DKRZ")
+    query__normalize_nodes(index_nodes, default = "ORNL")
 }
 # }}}
 
@@ -397,8 +397,8 @@ availability__method_summary <- function(evaluated, index_node) {
 #' @param activity Future CMIP6 activity ID.
 #' @param historical_activity Historical CMIP6 activity ID.
 #' @param index_nodes One or more ESGF index-node names or URLs tried in order
-#'   on failover. `NULL` uses DKRZ; `"ORNL"` and `"LLNL"` use the ORNL ESGF 1.5
-#'   Bridge endpoint.
+#'   on failover. `NULL` uses `"ORNL"`; `"ORNL"` and `"LLNL"` use the ORNL ESGF
+#'   1.5 Bridge endpoint.
 #' @param data_node Optional ESGF data-node filter.
 #' @param filters Additional named ESGF filters. Core availability arguments
 #'   take precedence when names overlap.

@@ -46,12 +46,67 @@ vignette__checksum_manifest <- function() {
 }
 # }}}
 
+# Resolve requested raw-vignette target names against discovered raw sources
+# under `vignettes-raw/` so typos or missing inputs abort cleanly.
+# vignette__resolve_targets {{{
+vignette__resolve_targets <- function(sources, names = NULL) {
+    if (is.null(names)) {
+        return(sources)
+    }
+    if (!is.character(names) || !length(names) || anyNA(names)) {
+        stop(
+            "Target vignette names must be a non-empty character vector.",
+            call. = FALSE
+        )
+    }
+    norm_one <- function(x) {
+        x <- sub("^vignettes-raw/", "", gsub("\\\\", "/", trimws(x)))
+        x <- sub("[.]Rmd$", "", x)
+        file.path("vignettes-raw", paste0(x, ".Rmd"))
+    }
+    targets <- unique(vapply(names, norm_one, character(1L)))
+    unknown <- setdiff(targets, sources)
+    if (length(unknown)) {
+        stop(
+            "Unknown raw vignette target(s):\n",
+            paste0("- ", unknown, collapse = "\n"),
+            call. = FALSE
+        )
+    }
+    targets
+}
+# }}}
+
 # Write checksums only after local rendering and output validation succeed.
+# When rendering a subset of targets, preserve existing checksums for unselected
+# articles so unrendered edits cannot be certified silently.
 # vignette__write_checksum_manifest {{{
 vignette__write_checksum_manifest <- function(
-    path = "vignettes-raw/precompiled-checksums.csv"
+    path = "vignettes-raw/precompiled-checksums.csv",
+    targets = NULL
 ) {
     manifest <- vignette__checksum_manifest()
+    if (!is.null(targets) && file.exists(path)) {
+        recorded <- utils::read.csv(
+            path,
+            colClasses = "character",
+            check.names = FALSE,
+            stringsAsFactors = FALSE
+        )
+        keep_idx <- !manifest$source %in% targets
+        if (any(keep_idx)) {
+            pos <- match(manifest$source[keep_idx], recorded$source)
+            valid <- !is.na(pos)
+            if (any(valid)) {
+                manifest$source_md5[keep_idx][valid] <- recorded$source_md5[
+                    pos[valid]
+                ]
+                manifest$output_md5[keep_idx][valid] <- recorded$output_md5[
+                    pos[valid]
+                ]
+            }
+        }
+    }
     utils::write.csv(
         manifest,
         path,
@@ -236,8 +291,8 @@ vignette__install_temp <- function(root = ".") {
             "--no-staged-install",
             "--no-test-load",
             "-l",
-            lib_dir,
-            normalizePath(root, winslash = "/", mustWork = TRUE)
+            shQuote(lib_dir),
+            shQuote(normalizePath(root, winslash = "/", mustWork = TRUE))
         )
     )
     if (!identical(as.integer(status), 0L)) {
@@ -257,6 +312,15 @@ vignette__install_temp <- function(root = ".") {
 vignette__render <- function(names = NULL) {
     vignette__assert_package_root()
     vignette__require_render_dependencies()
+
+    all_sources <- sort(list.files(
+        "vignettes-raw",
+        pattern = "[.]Rmd$",
+        recursive = TRUE,
+        full.names = TRUE
+    ))
+    target_sources <- vignette__resolve_targets(all_sources, names = names)
+    expected_outputs <- sub("^vignettes-raw/", "vignettes/", target_sources)
 
     lib_dir <- vignette__install_temp(".")
     old_libs <- .libPaths()
@@ -298,10 +362,33 @@ vignette__render <- function(names = NULL) {
 
     article_paths <- outputs[grepl("[.]Rmd$", outputs)]
     if (!length(article_paths)) {
-        article_paths <- list.files(
-            "vignettes/articles",
-            pattern = "[.]Rmd$",
-            full.names = TRUE
+        article_paths <- if (is.null(names)) {
+            list.files(
+                "vignettes",
+                pattern = "[.]Rmd$",
+                recursive = TRUE,
+                full.names = TRUE
+            )
+        } else {
+            expected_outputs
+        }
+    }
+    missing_outputs <- setdiff(
+        expected_outputs,
+        gsub("\\\\", "/", article_paths)
+    )
+    if (length(missing_outputs) || any(!file.exists(expected_outputs))) {
+        stop(
+            "Requested vignette render did not produce expected output(s):\n",
+            paste0(
+                "- ",
+                expected_outputs[
+                    !file.exists(expected_outputs) |
+                        expected_outputs %in% missing_outputs
+                ],
+                collapse = "\n"
+            ),
+            call. = FALSE
         )
     }
     invisible(lapply(article_paths, vignette__trim_trailing_whitespace))
@@ -331,7 +418,9 @@ vignette__render <- function(names = NULL) {
         )
     }
 
-    vignette__write_checksum_manifest()
+    vignette__write_checksum_manifest(
+        targets = if (is.null(names)) NULL else target_sources
+    )
     vignette__check_checksum_manifest()
     message("Rendered raw vignettes and updated their checksum manifest.")
     invisible(NULL)

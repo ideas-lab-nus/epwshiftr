@@ -72,6 +72,17 @@ test_that("Shift display paths compact Windows temp roots lexically", {
         shift_print__display_path(path, temp_root = root),
         "<tempdir>/shift-print-output"
     )
+    expect_null(shift_print__display_path(NULL))
+    expect_null(shift_print__display_path(character()))
+    expect_null(shift_print__display_path(NA_character_))
+    expect_null(shift_print__display_path(""))
+
+    display_dir <- file.path(withr::local_tempdir(), "work")
+    withr::local_options(list(epwshiftr.ui.display_root = display_dir))
+    expect_identical(
+        shift_print__display_path(file.path(display_dir, "future-epw-batch")),
+        "./future-epw-batch"
+    )
 })
 
 test_that("watch event deltas never tail away unseen milestones", {
