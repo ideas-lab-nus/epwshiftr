@@ -101,11 +101,27 @@ vignette__assert_partial_baselines <- function(
         check.names = FALSE,
         stringsAsFactors = FALSE
     )
+    if (!all(c("source", "source_md5", "output_md5") %in% names(recorded))) {
+        stop(
+            "Checksum manifest is missing required columns (`source`, `source_md5`, `output_md5`); run a full render first.",
+            call. = FALSE
+        )
+    }
     pos <- match(unselected, recorded$source)
-    if (anyNA(pos)) {
+    missing <- is.na(pos)
+    if (!all(missing)) {
+        idx <- pos[!missing]
+        src_md5 <- recorded$source_md5[idx]
+        out_md5 <- recorded$output_md5[idx]
+        missing[!missing] <- is.na(src_md5) |
+            !nzchar(src_md5) |
+            is.na(out_md5) |
+            !nzchar(out_md5)
+    }
+    if (any(missing)) {
         stop(
             "Partial render cannot certify unselected vignette(s) without an existing checksum baseline (run a full render first):\n",
-            paste0("- ", unselected[is.na(pos)], collapse = "\n"),
+            paste0("- ", unselected[missing], collapse = "\n"),
             call. = FALSE
         )
     }

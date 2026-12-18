@@ -153,24 +153,6 @@ shift_job__resume_generic_task <- function(run, step, ui, background = FALSE) {
 }
 # }}}
 
-# Identify completed or running batch child job rows whose logged process PID
-# belongs to the multi-child batch coordinator rather than a standalone worker.
-# shift_job__is_batch_child_job {{{
-shift_job__is_batch_child_job <- function(job_row) {
-    if (
-        !is.data.frame(job_row) ||
-            !nrow(job_row) ||
-            !"log_path" %in% names(job_row)
-    ) {
-        return(FALSE)
-    }
-    log_path <- state__nonempty_chr1(job_row$log_path[[1L]], default = NULL)
-    !is.null(log_path) &&
-        startsWith(basename(log_path), "batch-job-") &&
-        file.exists(file.path(dirname(log_path), "batch-job.json"))
-}
-# }}}
-
 #' @rdname shift_api
 #' @export
 # shift_resume {{{
@@ -516,24 +498,6 @@ shift_watch <- function(
         }
     }
     shift_run_store__run_get(run_id, store = store_path)
-}
-# }}}
-
-# Identify completed or running batch child job rows whose logged process PID
-# belongs to the multi-child batch coordinator rather than a standalone worker.
-# shift_job__is_batch_child_job {{{
-shift_job__is_batch_child_job <- function(job_row) {
-    if (
-        !is.data.frame(job_row) ||
-            !nrow(job_row) ||
-            !"log_path" %in% names(job_row)
-    ) {
-        return(FALSE)
-    }
-    log_path <- state__nonempty_chr1(job_row$log_path[[1L]], default = NULL)
-    !is.null(log_path) &&
-        startsWith(basename(log_path), "batch-job-") &&
-        file.exists(file.path(dirname(log_path), "batch-job.json"))
 }
 # }}}
 
