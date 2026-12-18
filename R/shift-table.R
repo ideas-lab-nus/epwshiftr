@@ -1,4 +1,4 @@
-#' @include terminal-primitives.R
+#' @include terminal-primitives.R shift-ui-state.R
 NULL
 
 # Tabular display wrapper for everyday shift_*() inspection outputs.
@@ -39,6 +39,34 @@ SHIFT_TABLE_VIEWS <- list(
             "export_path",
             "epw",
             "path"
+        )
+    ),
+    reanalysis = list(
+        title = "reanalysis EPWs",
+        columns = c(
+            "site",
+            "year",
+            "status",
+            "reused",
+            "epw",
+            "error"
+        )
+    ),
+    epw_aggregate = list(
+        title = "aggregated EPWs",
+        columns = c(
+            "site",
+            "method",
+            "n_years",
+            "model",
+            "source_id",
+            "experiment_id",
+            "period",
+            "status",
+            "reused",
+            "qa_status",
+            "readback_verified",
+            "epw"
         )
     ),
     summary = list(
@@ -265,6 +293,13 @@ shift_table__default_columns <- function(x, view = NULL) {
     ) {
         cols <- setdiff(cols, "weather_year")
     }
+    if (
+        identical(view, "reanalysis") &&
+            "error" %in% cols &&
+            !has_nonempty("error")
+    ) {
+        cols <- setdiff(cols, "error")
+    }
     if ("model" %in% cols && "source_id" %in% cols && all_nonempty("model")) {
         cols <- setdiff(cols, "source_id")
     }
@@ -358,6 +393,23 @@ shift_table__format_column <- function(col, name, terminal = NULL) {
             }
             formatted
         }
+    } else if (
+        is.character(col) &&
+            name %in% c("epw", "export_path", "path", "receipt", "qa_json")
+    ) {
+        formatted <- rep("-", length(col))
+        ok <- !is.na(col) & nzchar(col)
+        if (any(ok)) {
+            formatted[ok] <- vapply(
+                col[ok],
+                function(p) {
+                    state__coalesce(shift_print__display_path(p), p)
+                },
+                character(1L),
+                USE.NAMES = FALSE
+            )
+        }
+        formatted
     } else {
         term__format_named_cell(col, name, terminal = terminal)
     }
@@ -508,8 +560,9 @@ shift_table__wrap_footer <- function(text, width) {
 #' Tabular inspection output wrapper
 #'
 #' @description
-#' Tabular `shift_*()` inspection functions (`shift_outputs()`,
-#' `shift_summary()`, `shift_history()`, `shift_data()`,
+#' Tabular `shift_*()` inspection and EPW-generation functions
+#' (`shift_outputs()`, `shift_summary()`, `shift_history()`, `shift_data()`,
+#' `shift_check()`, `shift_epw_reanalysis()`, `shift_epw_aggregate()`,
 #' `weather_transforms()`, and tabular `shift_inspect()` views) return a
 #' lightweight `shift_table` object inheriting from
 #' `c("shift_table", "data.table", "data.frame")`. It supports standard

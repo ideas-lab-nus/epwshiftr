@@ -81,9 +81,10 @@ elevation without consulting ERA5 geopotential. The resolved source is
 recorded in \code{receipt$provenance$elevation_source}.}
 }
 \value{
-A data.table with one row per site/year, status, reuse flag, EPW and
-receipt paths, and any error. Partial failures are retained and warned.
-\code{complete} means conversion and EPW readback passed, not building validation.
+A \link{shift_table} (inheriting from \code{data.table}) with one row per
+site/year, status, reuse flag, EPW and receipt paths, and any error.
+Partial failures are retained and warned. \code{complete} means conversion and
+EPW readback passed, not building validation.
 }
 \description{
 Create independent annual weather files without a baseline EPW or GCM.

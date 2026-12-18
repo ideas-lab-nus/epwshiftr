@@ -47,7 +47,8 @@ match.}
 \item{ui}{A \code{\link[=shift_ui]{shift_ui()}} options object controlling progress presentation.}
 }
 \value{
-A \code{data.table} with one row per aggregated site/group containing
+A \link{shift_table} (inheriting from \code{data.table}) with one row per
+aggregated site/group containing
 \code{product_id} (deterministic path-independent product identifier), \code{site},
 \code{method}, \code{n_years}, \code{status}, \code{reused}, \code{epw}, \code{sha256}, \code{file_size},
 \code{package_version}, write-time QA columns (\code{qa_status}, \code{readback_verified},

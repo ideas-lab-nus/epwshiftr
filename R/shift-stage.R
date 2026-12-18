@@ -984,7 +984,8 @@ shift_check <- S7::new_generic(
     ) {
         checkmate::assert_flag(strict)
         checkmate::assert_flag(network)
-        S7::S7_dispatch()
+        out <- S7::S7_dispatch()
+        shift_table__new(out, view = "diagnostics")
     }
 )
 

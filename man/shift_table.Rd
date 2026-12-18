@@ -36,8 +36,9 @@ all columns are printed without view narrowing.}
 }
 }
 \description{
-Tabular \verb{shift_*()} inspection functions (\code{shift_outputs()},
-\code{shift_summary()}, \code{shift_history()}, \code{shift_data()},
+Tabular \verb{shift_*()} inspection and EPW-generation functions
+(\code{shift_outputs()}, \code{shift_summary()}, \code{shift_history()}, \code{shift_data()},
+\code{shift_check()}, \code{shift_epw_reanalysis()}, \code{shift_epw_aggregate()},
 \code{weather_transforms()}, and tabular \code{shift_inspect()} views) return a
 lightweight \code{shift_table} object inheriting from
 \code{c("shift_table", "data.table", "data.frame")}. It supports standard

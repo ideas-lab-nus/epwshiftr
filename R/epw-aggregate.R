@@ -2400,7 +2400,8 @@ epw_agg__manifest_row <- function(
 #'   match.
 #' @param ui A [shift_ui()] options object controlling progress presentation.
 #'
-#' @return A `data.table` with one row per aggregated site/group containing
+#' @return A [shift_table] (inheriting from `data.table`) with one row per
+#'   aggregated site/group containing
 #'   `product_id` (deterministic path-independent product identifier), `site`,
 #'   `method`, `n_years`, `status`, `reused`, `epw`, `sha256`, `file_size`,
 #'   `package_version`, write-time QA columns (`qa_status`, `readback_verified`,
@@ -2764,7 +2765,7 @@ shift_epw_aggregate <- function(
     }
 
     out <- data.table::rbindlist(rows, use.names = TRUE, fill = TRUE)
-    out[]
+    shift_table__new(out, view = "epw_aggregate")
 }
 # }}}
 

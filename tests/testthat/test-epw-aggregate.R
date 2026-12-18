@@ -1394,4 +1394,24 @@ test_that("epw_agg__resolve_groups falls back row-wise when data.frame export_pa
     )
 })
 
+test_that("shift_epw_aggregate() returns a shift_table with epw_aggregate view", {
+    in_dir <- withr::local_tempdir("epw-agg-in-")
+    out_dir <- withr::local_tempdir("epw-agg-out-")
+    p1 <- epw_agg_test__write_year_epw(file.path(in_dir, "2020.epw"), 2020L)
+    p2 <- epw_agg_test__write_year_epw(file.path(in_dir, "2021.epw"), 2021L)
+
+    res <- suppressWarnings(shift_epw_aggregate(
+        c(p1, p2),
+        method = epw_aggregate("tmy"),
+        dir = out_dir,
+        sites = "TestCity"
+    ))
+    expect_s3_class(res, "shift_table")
+    expect_identical(attr(res, "shift_view", exact = TRUE), "epw_aggregate")
+    expect_identical(
+        class(data.table::as.data.table(res)),
+        c("data.table", "data.frame")
+    )
+})
+
 # vim: fdm=marker :

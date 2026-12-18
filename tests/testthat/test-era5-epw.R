@@ -1467,4 +1467,15 @@ test_that("ERA5 packing quantization tolerances clamp audibly, preserve strict a
     )
 })
 
+test_that("shift_epw_reanalysis() returns a shift_table with reanalysis view", {
+    out_dir <- withr::local_tempdir("era5-epw-shift-table-")
+    res <- reference_test__run(out_dir)
+    expect_s3_class(res, "shift_table")
+    expect_identical(attr(res, "shift_view", exact = TRUE), "reanalysis")
+    expect_identical(
+        class(data.table::as.data.table(res)),
+        c("data.table", "data.frame")
+    )
+})
+
 # vim: fdm=marker :

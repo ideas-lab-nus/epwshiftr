@@ -1291,16 +1291,49 @@ cds__download <- function(
         if (file.exists(temporary)) unlink(temporary, force = TRUE),
         add = TRUE
     )
-    transport$download_stream(
-        url = asset$url,
-        target = temporary,
-        key = state__coalesce(config$key, ""),
-        timeout = timeout,
-        base_url = config$url,
-        max_bytes = max_bytes,
-        remaining_fn = remaining_fn,
-        observer = observer
-    )
+    max_attempts <- 3L
+    for (attempt in seq_len(max_attempts)) {
+        if (file.exists(temporary)) {
+            unlink(temporary, force = TRUE, expand = FALSE)
+        }
+        err <- tryCatch(
+            {
+                transport$download_stream(
+                    url = asset$url,
+                    target = temporary,
+                    key = state__coalesce(config$key, ""),
+                    timeout = timeout,
+                    base_url = config$url,
+                    max_bytes = max_bytes,
+                    remaining_fn = remaining_fn,
+                    observer = observer
+                )
+                NULL
+            },
+            epwshiftr_cds_request_error = function(e) e
+        )
+        if (is.null(err)) {
+            break
+        }
+        retryable <- identical(err$code, "transport_failed") &&
+            !inherits(err, "epwshiftr_cds_timeout") &&
+            !inherits(err, "epwshiftr_cds_auth_error") &&
+            attempt < max_attempts
+        if (!retryable) {
+            stop(err)
+        }
+        wait_s <- as.numeric(attempt)
+        if (is.function(remaining_fn)) {
+            rem <- remaining_fn()
+            if (is.finite(rem) && rem <= 0) {
+                stop(err)
+            }
+            if (is.finite(rem)) {
+                wait_s <- min(wait_s, rem)
+            }
+        }
+        Sys.sleep(wait_s)
+    }
     actual_size <- file.info(temporary)$size
     if (
         length(asset$size) &&

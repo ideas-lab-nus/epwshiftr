@@ -239,6 +239,26 @@ test_that("shift_id() and tabular inspection entry points return shift_table con
         class(data.table::as.data.table(child)),
         c("data.table", "data.frame")
     )
+
+    chk_batch <- shift_check(batch)
+    expect_s3_class(chk_batch, "shift_table")
+    expect_identical(attr(chk_batch, "shift_view", exact = TRUE), "diagnostics")
+    chk_child <- shift_check(child)
+    expect_s3_class(chk_child, "shift_table")
+    expect_identical(attr(chk_child, "shift_view", exact = TRUE), "diagnostics")
+})
+
+test_that("shift_era5() print and shift_check() expose public workflow summaries", {
+    withr::local_options(list(cli.num_colors = 1L, cli.unicode = FALSE))
+    era5 <- shift_era5(2015:2024)
+    expect_match(
+        paste(capture.output(print(era5), type = "message"), collapse = "\n"),
+        "inferred by workflow",
+        fixed = TRUE
+    )
+    chk <- shift_check(era5)
+    expect_s3_class(chk, "shift_table")
+    expect_identical(attr(chk, "shift_view", exact = TRUE), "diagnostics")
 })
 
 # vim: fdm=marker :
