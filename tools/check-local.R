@@ -136,6 +136,17 @@ local_check__stage_source <- function(root, output) {
 # a separate process: native socket waits cannot be interrupted by R time limits.
 local_check__main <- function() {
     args <- commandArgs(trailingOnly = TRUE)
+    cran_mode <- "--cran" %in% args
+    args <- args[args != "--cran"]
+    env_not_cran <- Sys.getenv("NOT_CRAN", unset = "")
+    # Default to NOT_CRAN=true so local checks match Linux/macOS CI coverage.
+    not_cran <- if (cran_mode) {
+        "false"
+    } else if (nzchar(env_not_cran)) {
+        env_not_cran
+    } else {
+        "true"
+    }
     timeout <- if (length(args)) as.numeric(args[[1L]]) else 1800
     stopifnot(length(timeout) == 1L, is.finite(timeout), timeout > 0)
     root <- normalizePath(".", mustWork = TRUE)
@@ -173,6 +184,8 @@ local_check__main <- function() {
     }
     writeLines(
         c(
+            paste0("NOT_CRAN=", not_cran),
+            "",
             capture.output(sessionInfo()),
             "",
             libraries,
@@ -183,10 +196,11 @@ local_check__main <- function() {
     check_path <- local_check__stage_source(root, output)
     message("Check artifacts: ", output)
     process <- callr::r_bg(
-        function(check_path, output, libraries) {
+        function(check_path, output, libraries, not_cran) {
             .libPaths(libraries)
             Sys.setenv(
-                R_LIBS_USER = paste(libraries, collapse = .Platform$path.sep)
+                R_LIBS_USER = paste(libraries, collapse = .Platform$path.sep),
+                NOT_CRAN = not_cran
             )
             if (!nzchar(Sys.getenv("R_PROFILE_USER", unset = ""))) {
                 Sys.setenv(R_PROFILE_USER = base::nullfile())
@@ -204,7 +218,7 @@ local_check__main <- function() {
                 notes = result$notes
             )
         },
-        args = list(check_path, output, libraries),
+        args = list(check_path, output, libraries, not_cran),
         libpath = libraries,
         stdout = file.path(output, "stdout.log"),
         stderr = file.path(output, "stderr.log"),
