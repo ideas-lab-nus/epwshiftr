@@ -98,10 +98,11 @@
   `shift_status()`, `shift_inspect()`, `shift_outputs()`, `shift_data()`
   (supporting raw 2x2 native neighborhoods as well as `"nearest"`, `"bilinear"`,
   `"idw"`, and `"mean"` point resampling), `shift_history()`, and
-  `shift_summary()` (returning compact `shift_table` views that prioritize
-  QA, `mean_*` weather-summary, and non-empty fields with word-wrapped footers,
-  `as.data.table()` unwrap, and `print(..., all = TRUE)` support), alongside
-  `shift_check()` (#255, #288, #334, #338, #340, #362, #363, #364).
+  `shift_summary()` (returning compact `shift_table` views with `<tempdir>`
+  path compaction that prioritize QA, `mean_*` weather-summary, and non-empty
+  fields with word-wrapped footers, `as.data.table()` unwrap, and
+  `print(..., all = TRUE)` support), alongside `shift_check()` (#255, #288,
+  #334, #338, #340, #362, #363, #364, #366).
 
 * Added write-time EPW readback verification, lightweight timeline/abnormal-value/
   physical-plausibility QA auditing, and deterministic, path-independent
@@ -189,9 +190,9 @@
   solar-projection-weighted shortwave splitting and audited float32 packing
   tolerances recorded in `receipt.json`, with matching bounded packing
   tolerances applied in the hourly ERA5 CF calibration adapter),
-  multi-site/multi-year requests, and
-  durable resumable downloads (#283, #319, #334, #335, #339, #349, #353,
-  #359).
+  multi-site/multi-year requests, transient CDS download-stream retries,
+  `shift_table` output printing, and durable resumable downloads (#283, #319,
+  #334, #335, #339, #349, #353, #359, #366).
 
 * Added `epw_aggregate()` and `shift_epw_aggregate()` to synthesize 8760-hour
   EPW files from multi-year annual EPWs using ISO 15927-4 (`"tmy"`), Sandia /
@@ -337,10 +338,11 @@
 
 * Added a dedicated `v0.1.4` migration guide and split vignettes covering ESGF
   queries, dictionaries, stores, downloader usage, OPeNDAP acquisition, ERA5
-  reference EPWs, EPW morphing, future EPW workflows (with live-executed
-  `shift_epw_future()`, background `shift_watch()`, and ERA5 calibration
-  examples), troubleshooting, and the CLI (#108, #121, #286, #335, #338,
-  #364).
+  reference EPWs (with live-executed multi-city ERA5 ARCO conversion,
+  TMY/TMY3/XMY comparison plots, and shared-store extraction), EPW morphing,
+  future EPW workflows (with live-executed `shift_epw_future()`, background
+  `shift_watch()`, and ERA5 calibration examples), troubleshooting, and the CLI
+  (#108, #121, #286, #335, #338, #364, #366).
 
 # epwshiftr 0.1.4
 
