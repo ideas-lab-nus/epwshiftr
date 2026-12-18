@@ -726,8 +726,9 @@ overrides individual variables.</p></dd>
 
 
 <dt id="arg-index-nodes">index_nodes<a class="anchor" aria-label="anchor" href="#arg-index-nodes"></a></dt>
-<dd><p>Ordered ESGF index-node names (such as <code>"ORNL"</code>, <code>"DKRZ"</code>,
-<code>"NCI"</code>) or URLs used for failover.</p></dd>
+<dd><p>Ordered ESGF index-node names or URLs used for failover.
+<code>NULL</code> defaults to <code>c("ORNL", "DKRZ", "CEDA", "NCI", "IPSL", "LIU")</code>, where
+<code>"ORNL"</code> (and alias <code>"LLNL"</code>) resolves to the ORNL ESGF 1.5 Bridge endpoint.</p></dd>
 
 
 <dt id="arg-data-node">data_node<a class="anchor" aria-label="anchor" href="#arg-data-node"></a></dt>
