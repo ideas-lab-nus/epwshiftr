@@ -189,8 +189,8 @@
 <code class="sourceCode R"><span><span class="fu"><a href="reference/shift_verify.html">shift_verify</a></span><span class="op">(</span><span class="st">"future-epw-batch/lock.json"</span><span class="op">)</span></span>
 <span><span class="co">#&gt; ══ Lock Verification [future_epw] ══════════════════════════════════════════════</span></span>
 <span><span class="co">#&gt; • Result: 4/4 output(s) valid (ok: 4)</span></span>
-<span><span class="co">#&gt; • Lock SHA-256: e434576abed6</span></span>
-<span><span class="co">#&gt; • Spec SHA-256: b6d9973f3459</span></span>
+<span><span class="co">#&gt; • Lock SHA-256: 50c5bf14b7e1</span></span>
+<span><span class="co">#&gt; • Spec SHA-256: f5b221b1e07e</span></span>
 <span><span class="co">#&gt; ── Outputs ─────────────────────────────────────────────────────────────────────</span></span>
 <span><span class="co">#&gt; ┌──────────────────────────────┬────────┬──────┬─────┬──────────┬────┐</span></span>
 <span><span class="co">#&gt; │ Product Id                   │ Status │ Size │ SHA │ Readback │ QA │</span></span>
@@ -203,12 +203,16 @@
 <span></span>
 <span><span class="va">summary</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/shift_summary.html">shift_summary</a></span><span class="op">(</span><span class="va">batch</span>, weather <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="va">summary</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span><span class="va">site_id</span>, <span class="va">method</span>, <span class="va">weather_hours</span>, <span class="va">mean_temperature_c</span><span class="op">)</span><span class="op">]</span></span>
-<span><span class="co">#&gt;         site_id            method weather_hours mean_temperature_c</span></span>
-<span><span class="co">#&gt;          &lt;char&gt;            &lt;char&gt;         &lt;int&gt;              &lt;num&gt;</span></span>
-<span><span class="co">#&gt; 1: SanFrancisco original_morphing          8760           15.75700</span></span>
-<span><span class="co">#&gt; 2: SanFrancisco          bws_btws          8760           15.75700</span></span>
-<span><span class="co">#&gt; 3:    Singapore original_morphing          8760           28.38965</span></span>
-<span><span class="co">#&gt; 4:    Singapore          bws_btws          8760           28.38965</span></span></code></pre></div>
+<span><span class="co">#&gt; # &lt;shift_table&gt; 4 x 4</span></span>
+<span><span class="co">#&gt; ┌──────────────┬───────────────────┬───────────────┬────────────────────┐</span></span>
+<span><span class="co">#&gt; │ site_id      │ method            │ weather_hours │ mean_temperature_c │</span></span>
+<span><span class="co">#&gt; │ &lt;char&gt;       │ &lt;char&gt;            │ &lt;int&gt;         │ &lt;num&gt;              │</span></span>
+<span><span class="co">#&gt; ├──────────────┼───────────────────┼───────────────┼────────────────────┤</span></span>
+<span><span class="co">#&gt; │ SanFrancisco │ original_morphing │          8760 │             15.757 │</span></span>
+<span><span class="co">#&gt; │ SanFrancisco │ bws_btws          │          8760 │             15.757 │</span></span>
+<span><span class="co">#&gt; │ Singapore    │ original_morphing │          8760 │              28.39 │</span></span>
+<span><span class="co">#&gt; │ Singapore    │ bws_btws          │          8760 │              28.39 │</span></span>
+<span><span class="co">#&gt; └──────────────┴───────────────────┴───────────────┴────────────────────┘</span></span></code></pre></div>
 </div>
 <div class="section level3">
 <h3 id="era5-reference-and-tmy-epws">ERA5 reference and TMY EPWs<a class="anchor" aria-label="anchor" href="#era5-reference-and-tmy-epws"></a>
@@ -240,7 +244,7 @@
 <span><span class="fu"><a href="reference/shift_lock.html">shift_lock</a></span><span class="op">(</span><span class="va">tmy</span>, path <span class="op">=</span> <span class="st">"era5-tmy/lock.json"</span><span class="op">)</span></span>
 <span><span class="co">#&gt; ══ Workflow Lock [aggregate_epw] ═══════════════════════════════════════════════</span></span>
 <span><span class="co">#&gt; • Schema: 1.0.0</span></span>
-<span><span class="co">#&gt; • Created: 2026-12-11T12:46:27Z</span></span>
+<span><span class="co">#&gt; • Created: 2026-12-18T05:59:43Z</span></span>
 <span><span class="co">#&gt; • Spec SHA-256: 3a35ed5f235d</span></span>
 <span><span class="co">#&gt; • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)</span></span>
 <span><span class="co">#&gt; • Input EPWs: 3 files (2020, 2021, 2023)</span></span>
@@ -248,7 +252,7 @@
 <span><span class="co">#&gt; ┌──────────────────────────┬────────┬──────────────────────┬────┬──────────┐</span></span>
 <span><span class="co">#&gt; │ Product Id               │ Size   │ Status               │ QA │ Readback │</span></span>
 <span><span class="co">#&gt; ├──────────────────────────┼────────┼──────────────────────┼────┼──────────┤</span></span>
-<span><span class="co">#&gt; │ Singapore--...87d5763bcc │ 2.3 MB │ usable_with_warnings │  ✔ │     ✔    │</span></span>
+<span><span class="co">#&gt; │ Singapore--...15ae970b22 │ 2.3 MB │ usable_with_warnings │  ✔ │     ✔    │</span></span>
 <span><span class="co">#&gt; └──────────────────────────┴────────┴──────────────────────┴────┴──────────┘</span></span></code></pre></div>
 </div>
 </div>

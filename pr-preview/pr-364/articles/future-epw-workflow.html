@@ -301,7 +301,7 @@ ID, and child workflow status table:</p>
 <span><span class="co">#&gt; • Models: 1</span></span>
 <span><span class="co">#&gt; • Children: 2</span></span>
 <span><span class="co">#&gt; • Output directory:</span></span>
-<span><span class="co">#&gt;   &lt;tempdir&gt;/epwshiftr-future-epw-workflow-d06586bab16/future-epw</span></span>
+<span><span class="co">#&gt;   &lt;tempdir&gt;/epwshiftr-future-epw-workflow-b4a93793db0c/future-epw</span></span>
 <span><span class="co">#&gt; ── Method and model runs ───────────────────────────────────────────────────────</span></span>
 <span><span class="co">#&gt; ┌───────────────────┬─────────┬────────┬──────────┬──────┬───────────┐</span></span>
 <span><span class="co">#&gt; │ Method            │ Scale   │ Model  │ Member   │ Grid │ Status    │</span></span>
@@ -351,19 +351,19 @@ display all columns.</p>
 <span><span class="co">#&gt; │ method            │ model  │ experiment_id │ period │ qa_status │ readback_verified │</span></span>
 <span><span class="co">#&gt; │ &lt;char&gt;            │ &lt;char&gt; │ &lt;char&gt;        │ &lt;char&gt; │ &lt;char&gt;    │ &lt;lgcl&gt;            │</span></span>
 <span><span class="co">#&gt; ├───────────────────┼────────┼───────────────┼────────┼───────────┼───────────────────┤</span></span>
-<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ ssp126        │ 2050   │ ok        │         ✔         │</span></span>
 <span><span class="co">#&gt; │ original_morphing │ MIROC6 │ ssp585        │ 2050   │ ok        │         ✔         │</span></span>
-<span><span class="co">#&gt; │ bws_btws          │ MIROC6 │ ssp126        │ 2050   │ ok        │         ✔         │</span></span>
+<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ ssp126        │ 2050   │ ok        │         ✔         │</span></span>
 <span><span class="co">#&gt; │ bws_btws          │ MIROC6 │ ssp585        │ 2050   │ ok        │         ✔         │</span></span>
+<span><span class="co">#&gt; │ bws_btws          │ MIROC6 │ ssp126        │ 2050   │ ok        │         ✔         │</span></span>
 <span><span class="co">#&gt; └───────────────────┴────────┴───────────────┴────────┴───────────┴───────────────────┘</span></span>
 <span><span class="co">#&gt; # i 38 more column(s): site_id, child_key, scale, reconstruction, member, grid, ... (+32 more). Use</span></span>
 <span><span class="co">#&gt; #   `data.table::as.data.table(x)` or `print(x, all = TRUE)`.</span></span>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/basename.html" class="external-link">basename</a></span><span class="op">(</span><span class="va">outs</span><span class="op">$</span><span class="va">export_path</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] "99333599974e-SGP_Singapore.486980_IWEC.MIROC6.ssp126.r1i1p1f1.2050.epw"</span></span>
-<span><span class="co">#&gt; [2] "99333599974e-SGP_Singapore.486980_IWEC.MIROC6.ssp585.r1i1p1f1.2050.epw"</span></span>
-<span><span class="co">#&gt; [3] "99333599974e-SGP_Singapore.486980_IWEC.MIROC6.ssp126.r1i1p1f1.2050.epw"</span></span>
-<span><span class="co">#&gt; [4] "99333599974e-SGP_Singapore.486980_IWEC.MIROC6.ssp585.r1i1p1f1.2050.epw"</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] "99333599974e-SGP_Singapore.486980_IWEC.MIROC6.ssp585.r1i1p1f1.2050.epw"</span></span>
+<span><span class="co">#&gt; [2] "99333599974e-SGP_Singapore.486980_IWEC.MIROC6.ssp126.r1i1p1f1.2050.epw"</span></span>
+<span><span class="co">#&gt; [3] "99333599974e-SGP_Singapore.486980_IWEC.MIROC6.ssp585.r1i1p1f1.2050.epw"</span></span>
+<span><span class="co">#&gt; [4] "99333599974e-SGP_Singapore.486980_IWEC.MIROC6.ssp126.r1i1p1f1.2050.epw"</span></span></code></pre></div>
 </div>
 <div class="section level3">
 <h3 id="hourly-weather-data-shift_data">Hourly Weather Data (<code>shift_data()</code>)<a class="anchor" aria-label="anchor" href="#hourly-weather-data-shift_data"></a>
@@ -375,10 +375,12 @@ columns directly from verified outputs without manually parsing
 to read all hours, filter rows with <code>case_id</code>, select columns
 with <code>columns</code>, and keep <code>"experiment_id"</code> and
 <code>"period"</code> in <code>columns</code> when analyzing multiple
-scenarios or periods together. Representative-year EPW rows display
-calendar year <code>2001</code> with a <code>UTC</code> label because
-the EPW reader constructs end-of-hour calendar timestamps without
-applying the station timezone offset.</p>
+scenarios or periods together. The bundled Singapore IWEC baseline
+preserves calendar year <code>2001</code>; the EPW reader labels hourly
+timestamps as <code>UTC</code> while keeping local standard end-of-hour
+timestamps without applying the station timezone offset (and only falls
+back to <code>2001</code> when source years are missing or out of
+range).</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/shift_api.html">shift_data</a></span><span class="op">(</span></span>
 <span>    <span class="va">res</span>,</span>
@@ -395,12 +397,12 @@ applying the station timezone offset.</p>
 <span><span class="co">#&gt; │ method            │ model  │ datetime                │ dry_bulb_temperature │ relative_humidity │</span></span>
 <span><span class="co">#&gt; │ &lt;char&gt;            │ &lt;char&gt; │ &lt;POSc&gt;                  │ &lt;num&gt;                │ &lt;num&gt;             │</span></span>
 <span><span class="co">#&gt; ├───────────────────┼────────┼─────────────────────────┼──────────────────────┼───────────────────┤</span></span>
-<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ 2001-01-01 01:00:00 UTC │               24.256 │            88.362 │</span></span>
-<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ 2001-01-01 02:00:00 UTC │               24.156 │            90.362 │</span></span>
-<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ 2001-01-01 03:00:00 UTC │               24.056 │            90.362 │</span></span>
-<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ 2001-01-01 04:00:00 UTC │               24.156 │            90.362 │</span></span>
-<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ 2001-01-01 05:00:00 UTC │               24.256 │            88.362 │</span></span>
-<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ 2001-01-01 06:00:00 UTC │               24.555 │            86.362 │</span></span>
+<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ 2001-01-01 01:00:00 UTC │               24.924 │            87.779 │</span></span>
+<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ 2001-01-01 02:00:00 UTC │               24.822 │            89.779 │</span></span>
+<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ 2001-01-01 03:00:00 UTC │               24.721 │            89.779 │</span></span>
+<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ 2001-01-01 04:00:00 UTC │               24.822 │            89.779 │</span></span>
+<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ 2001-01-01 05:00:00 UTC │               24.924 │            87.779 │</span></span>
+<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ 2001-01-01 06:00:00 UTC │                25.23 │            85.779 │</span></span>
 <span><span class="co">#&gt; └───────────────────┴────────┴─────────────────────────┴──────────────────────┴───────────────────┘</span></span>
 <span><span class="co">#&gt; # i 7 more column(s): site_id, child_key, scale, reconstruction, member, grid, ... (+1 more). Use</span></span>
 <span><span class="co">#&gt; #   `data.table::as.data.table(x)` or `print(x, all = TRUE)`.</span></span></code></pre></div>
@@ -480,8 +482,8 @@ transient network error, pass the reopened handle to
 <span><span class="co">#&gt; │ &lt;char&gt; │ &lt;char&gt;                       │ &lt;char&gt;    │ &lt;char&gt;                   │ &lt;char&gt; │</span></span>
 <span><span class="co">#&gt; ├────────┼──────────────────────────────┼───────────┼──────────────────────────┼────────┤</span></span>
 <span><span class="co">#&gt; │ batch  │ 60df6c8b09a92c3b9d482f7d2... │ completed │ original_morphing, bw... │ MIROC6 │</span></span>
-<span><span class="co">#&gt; │ run    │ run_ad102f19928cfa4f184c91a7 │ completed │ bws_btws                 │ MIROC6 │</span></span>
-<span><span class="co">#&gt; │ run    │ run_8b7abf0021cbfebb690aede4 │ completed │ original_morphing        │ MIROC6 │</span></span>
+<span><span class="co">#&gt; │ run    │ run_2dae5797f6522eebab3bb314 │ completed │ bws_btws                 │ MIROC6 │</span></span>
+<span><span class="co">#&gt; │ run    │ run_1f2962b11742157bbabf9571 │ completed │ original_morphing        │ MIROC6 │</span></span>
 <span><span class="co">#&gt; └────────┴──────────────────────────────┴───────────┴──────────────────────────┴────────┘</span></span>
 <span><span class="co">#&gt; # i 4 more column(s): batch_id, updated_at, store, error. Use `data.table::as.data.table(x)` or</span></span>
 <span><span class="co">#&gt; #   `print(x, all = TRUE)`.</span></span></code></pre></div>
@@ -498,7 +500,7 @@ transient network error, pass the reopened handle to
 <span><span class="co">#&gt; • Models: 1</span></span>
 <span><span class="co">#&gt; • Children: 2</span></span>
 <span><span class="co">#&gt; • Output directory:</span></span>
-<span><span class="co">#&gt;   &lt;tempdir&gt;/epwshiftr-future-epw-workflow-d06586bab16/future-epw</span></span>
+<span><span class="co">#&gt;   &lt;tempdir&gt;/epwshiftr-future-epw-workflow-b4a93793db0c/future-epw</span></span>
 <span><span class="co">#&gt; ── Method and model runs ───────────────────────────────────────────────────────</span></span>
 <span><span class="co">#&gt; ┌───────────────────┬─────────┬────────┬──────────┬──────┬───────────┐</span></span>
 <span><span class="co">#&gt; │ Method            │ Scale   │ Model  │ Member   │ Grid │ Status    │</span></span>
@@ -529,8 +531,8 @@ cases without downloading or running morphing, so you can review
 <code>shift_run(plan)</code>.</li>
 <li>
 <code>background = TRUE</code> starts the workflow in a detached R
-process and returns immediately; monitor it with
-<code>shift_watch(run)</code> or stop it with
+process and returns once model discovery and plan preparation complete;
+monitor it with <code>shift_watch(run)</code> or stop it with
 <code>shift_cancel(run)</code>.</li>
 <li>
 <code>internal_outputs = FALSE</code> (the default) exports verified
@@ -593,7 +595,7 @@ morphing:</p>
 <span><span class="co">#&gt; • Models: 1</span></span>
 <span><span class="co">#&gt; • Children: 1</span></span>
 <span><span class="co">#&gt; • Output directory:</span></span>
-<span><span class="co">#&gt;   &lt;tempdir&gt;/epwshiftr-future-epw-workflow-d06586bab16/future-epw-bg</span></span>
+<span><span class="co">#&gt;   &lt;tempdir&gt;/epwshiftr-future-epw-workflow-b4a93793db0c/future-epw-bg</span></span>
 <span><span class="co">#&gt; ── Method and model runs ───────────────────────────────────────────────────────</span></span>
 <span><span class="co">#&gt; ┌───────────────────┬─────────┬────────┬──────────┬──────┬─────────┐</span></span>
 <span><span class="co">#&gt; │ Method            │ Scale   │ Model  │ Member   │ Grid │ Status  │</span></span>
@@ -615,8 +617,8 @@ morphing:</p>
 <span><span class="co">#&gt; │ original_morphing │ MIROC6 │ selection          │ member=r1i1p1f1; grid=gn                       │</span></span>
 <span><span class="co">#&gt; │ original_morphing │ MIROC6 │ index_nodes        │ https://esgf-node.ornl.gov/esgf-1-5-bridge,... │</span></span>
 <span><span class="co">#&gt; │ original_morphing │ MIROC6 │ partial            │ all requested cases required                   │</span></span>
-<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ store              │ &lt;tempdir&gt;/epwshiftr-future-epw-workflow-d06... │</span></span>
-<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ output             │ &lt;tempdir&gt;/epwshiftr-future-epw-workflow-d06... │</span></span>
+<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ store              │ &lt;tempdir&gt;/epwshiftr-future-epw-workflow-b4a... │</span></span>
+<span><span class="co">#&gt; │ original_morphing │ MIROC6 │ output             │ &lt;tempdir&gt;/epwshiftr-future-epw-workflow-b4a... │</span></span>
 <span><span class="co">#&gt; └───────────────────┴────────┴────────────────────┴────────────────────────────────────────────────┘</span></span>
 <span><span class="co">#&gt; # i 6 more column(s): site_id, child_key, scale, reconstruction, member, grid. Use</span></span>
 <span><span class="co">#&gt; #   `data.table::as.data.table(x)` or `print(x, all = TRUE)`.</span></span></code></pre></div>
@@ -634,7 +636,7 @@ cleanly in a non-interactive document):</p>
 <span><span class="co">#&gt; • Methods: 1</span></span>
 <span><span class="co">#&gt; • Models: 1</span></span>
 <span><span class="co">#&gt; • Children: 1</span></span>
-<span><span class="co">#&gt; • Output directory: &lt;tempdir&gt;/epwshiftr-future-epw-workflow-d06586bab16/future-epw-bg</span></span>
+<span><span class="co">#&gt; • Output directory: &lt;tempdir&gt;/epwshiftr-future-epw-workflow-b4a93793db0c/future-epw-bg</span></span>
 <span><span class="co">#&gt; ── Method and model runs ───────────────────────────────────────────────────────────────────────────</span></span>
 <span><span class="co">#&gt; ┌───────────────────┬─────────┬────────┬──────────┬──────┬─────────┐</span></span>
 <span><span class="co">#&gt; │ Method            │ Scale   │ Model  │ Member   │ Grid │ Status  │</span></span>
@@ -652,93 +654,93 @@ cleanly in a non-interactive document):</p>
 <span><span class="co">#&gt; │          monthly · original_morphing_field_equations                                            │</span></span>
 <span><span class="co">#&gt; ├─ Results ───────────────────────────────────────────────────────────────────────────────────────┤</span></span>
 <span><span class="co">#&gt; │ Summary  0 EPW files · 0 warnings                                                               │</span></span>
-<span><span class="co">#&gt; │ Output   &lt;tempdir&gt;/epwshiftr-future-epw-workflow-d06586bab16/future-epw-bg                      │</span></span>
+<span><span class="co">#&gt; │ Output   &lt;tempdir&gt;/epwshiftr-future-epw-workflow-b4a93793db0c/future-epw-bg                     │</span></span>
 <span><span class="co">#&gt; ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:20 [original_morphing][MIROC6][Plan] Workflow run registered.</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:20 [original_morphing][MIROC6][Resolve] Resolving complete CMIP6 workflow inputs.</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:20 [original_morphing][MIROC6][Resolve] Recorded input selection evidence.</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] done psl</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] done hurs</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] done clt</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] Extracting future climate data.</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Resolve][ORNL] Resolved ORNL with member r1i1p1f1</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:37 [original_morphing][MIROC6][Resolve] Recorded input selection evidence.</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:37 [original_morphing][MIROC6][Plan] Workflow run registered.</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:37 [original_morphing][MIROC6][Extract future] done clt</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:37 [original_morphing][MIROC6][Extract future] Extracting future climate data.</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:37 [original_morphing][MIROC6][Extract future] ssp126 · hurs · 2041-01-01 to</span></span>
+<span><span class="co">#&gt; 2060-12-31</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:37 [original_morphing][MIROC6][Resolve] Resolving complete CMIP6 workflow inputs.</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:37 [original_morphing][MIROC6][Resolve][ORNL] Resolved ORNL with member r1i1p1f1</span></span>
 <span><span class="co">#&gt; and partitions mon/Amon=gn.</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] ssp126 · hurs · 2041-01-01 to</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:37 [original_morphing][MIROC6][Extract future] ssp126 · clt · 2041-01-01 to</span></span>
 <span><span class="co">#&gt; 2060-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] done pr</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] ssp126 · psl · 2041-01-01 to</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] ssp126 · sfcWind · 2041-01-01 to</span></span>
 <span><span class="co">#&gt; 2060-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] ssp126 · clt · 2041-01-01 to</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] ssp126 · tas · 2041-01-01 to</span></span>
 <span><span class="co">#&gt; 2060-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] ssp126 · pr · 2041-01-01 to</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] ssp126 · psl · 2041-01-01 to</span></span>
 <span><span class="co">#&gt; 2060-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] done rsds</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] done sfcWind</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] done tasmin</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] ssp126 · rsds · 2041-01-01 to</span></span>
-<span><span class="co">#&gt; 2060-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] done rlds</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] done tasmax</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] ssp126 · tasmax · 2041-01-01 to</span></span>
-<span><span class="co">#&gt; 2060-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] ssp126 · sfcWind · 2041-01-01 to</span></span>
-<span><span class="co">#&gt; 2060-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] ssp126 · tasmin · 2041-01-01 to</span></span>
-<span><span class="co">#&gt; 2060-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] ssp126 · tas · 2041-01-01 to</span></span>
-<span><span class="co">#&gt; 2060-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] ssp126 · rlds · 2041-01-01 to</span></span>
-<span><span class="co">#&gt; 2060-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:21 [original_morphing][MIROC6][Extract future] done tas</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] Reused tasmin</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] historical · pr · 1995-01-01 to</span></span>
-<span><span class="co">#&gt; 2014-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract future] Extracted future climate: 10/10</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] done tasmin</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] done pr</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] Extracted future climate: 10/10</span></span>
 <span><span class="co">#&gt; plan(s) complete.</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] historical · hurs · 1995-01-01</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] done sfcWind</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] ssp126 · tasmax · 2041-01-01 to</span></span>
+<span><span class="co">#&gt; 2060-12-31</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] done psl</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] done rlds</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] ssp126 · rlds · 2041-01-01 to</span></span>
+<span><span class="co">#&gt; 2060-12-31</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] done rsds</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] ssp126 · rsds · 2041-01-01 to</span></span>
+<span><span class="co">#&gt; 2060-12-31</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] ssp126 · pr · 2041-01-01 to</span></span>
+<span><span class="co">#&gt; 2060-12-31</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] ssp126 · tasmin · 2041-01-01 to</span></span>
+<span><span class="co">#&gt; 2060-12-31</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] done hurs</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] done tasmax</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract future] done tas</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] historical · rsds · 1995-01-01</span></span>
 <span><span class="co">#&gt; to 2014-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] Reused pr</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] Extracting historical reference</span></span>
-<span><span class="co">#&gt; climate data.</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] historical · clt · 1995-01-01 to</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] Reused tas</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] Reused rsds</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] Reused rlds</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] Reused hurs</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] historical · pr · 1995-01-01 to</span></span>
 <span><span class="co">#&gt; 2014-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] Reused psl</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] Reused tasmax</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] Reused rsds</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] Reused hurs</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] historical · tasmax · 1995-01-01</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] historical · tasmax · 1995-01-01</span></span>
 <span><span class="co">#&gt; to 2014-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] historical · rlds · 1995-01-01</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] Reused sfcWind</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] historical · hurs · 1995-01-01</span></span>
 <span><span class="co">#&gt; to 2014-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] historical · sfcWind ·</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] historical · psl · 1995-01-01 to</span></span>
+<span><span class="co">#&gt; 2014-12-31</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] historical · sfcWind ·</span></span>
 <span><span class="co">#&gt; 1995-01-01 to 2014-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] historical · rsds · 1995-01-01</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] Reused pr</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] historical · tas · 1995-01-01 to</span></span>
+<span><span class="co">#&gt; 2014-12-31</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] historical · clt · 1995-01-01 to</span></span>
+<span><span class="co">#&gt; 2014-12-31</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] historical · rlds · 1995-01-01</span></span>
 <span><span class="co">#&gt; to 2014-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] Reused rlds</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Coverage] Checking requested case and reference</span></span>
-<span><span class="co">#&gt; coverage.</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] Reused clt</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] Extracted reference climate:</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] Reused psl</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] Extracting historical reference</span></span>
+<span><span class="co">#&gt; climate data.</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:38 [original_morphing][MIROC6][Extract reference] Reused clt</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:39 [original_morphing][MIROC6][Extract reference] Extracted reference climate:</span></span>
 <span><span class="co">#&gt; 10/10 plan(s) complete.</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] Reused sfcWind</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Coverage] Coverage ready for 1/1 requested case(s).</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] historical · tasmin · 1995-01-01</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:39 [original_morphing][MIROC6][Extract reference] historical · tasmin · 1995-01-01</span></span>
 <span><span class="co">#&gt; to 2014-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] Reused tas</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] historical · psl · 1995-01-01 to</span></span>
-<span><span class="co">#&gt; 2014-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Extract reference] historical · tas · 1995-01-01 to</span></span>
-<span><span class="co">#&gt; 2014-12-31</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:22 [original_morphing][MIROC6][Morph] Morphing all complete requested cases.</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:23 [original_morphing][MIROC6][Morph] ssp126 | r1i1p1f1 | 2050</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:24 [original_morphing][MIROC6][Morph] Morphed ssp126 | r1i1p1f1 | 2050</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:24 [original_morphing][MIROC6][Write EPW] Wrote EPW MIROC6.ssp126.r1i1p1f1.2050</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:24 [original_morphing][MIROC6][Morph] Morphed 1 requested case(s); 0 failed</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:39 [original_morphing][MIROC6][Coverage] Coverage ready for 1/1 requested case(s).</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:39 [original_morphing][MIROC6][Extract reference] Reused tasmax</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:39 [original_morphing][MIROC6][Extract reference] Reused tasmin</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:39 [original_morphing][MIROC6][Coverage] Checking requested case and reference</span></span>
+<span><span class="co">#&gt; coverage.</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:39 [original_morphing][MIROC6][Morph] ssp126 | r1i1p1f1 | 2050</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:39 [original_morphing][MIROC6][Morph] Morphing all complete requested cases.</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:40 [original_morphing][MIROC6][Morph] Morphed ssp126 | r1i1p1f1 | 2050</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:40 [original_morphing][MIROC6][Morph] Morphed 1 requested case(s); 0 failed</span></span>
 <span><span class="co">#&gt; independently.</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:24 [original_morphing][MIROC6][Write EPW] Writing and exporting final EPW files.</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:24 [original_morphing][MIROC6][Write EPW] Wrote and exported 1 EPW file(s).</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:24 [original_morphing][MIROC6][Completed] Produced 1 final EPW file(s).</span></span>
-<span><span class="co">#&gt; 2026-12-18 03:57:24 [original_morphing][MIROC6][Write EPW] ssp126 | r1i1p1f1 | 2050</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:40 [original_morphing][MIROC6][Write EPW] Writing and exporting final EPW files.</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:40 [original_morphing][MIROC6][Write EPW] ssp126 | r1i1p1f1 | 2050</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:41 [original_morphing][MIROC6][Write EPW] Wrote EPW MIROC6.ssp126.r1i1p1f1.2050</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:41 [original_morphing][MIROC6][Write EPW] Wrote and exported 1 EPW file(s).</span></span>
+<span><span class="co">#&gt; 2026-12-18 06:01:41 [original_morphing][MIROC6][Completed] Produced 1 final EPW file(s).</span></span>
 <span><span class="co">#&gt; ╭─ Future EPW Batch  COMPLETED ───────────────────────────────────────────────────────────────────╮</span></span>
 <span><span class="co">#&gt; │ Batch    a308b3ed19296d7de674d48efd059fa07c72404c990d1066c6dc76f337cd6451                       │</span></span>
 <span><span class="co">#&gt; │ Matrix   1 configurations · 1 models · 1 children · 1 cases                                     │</span></span>
@@ -748,7 +750,7 @@ cleanly in a non-interactive document):</p>
 <span><span class="co">#&gt; │          monthly · original_morphing_field_equations · Completed                                │</span></span>
 <span><span class="co">#&gt; ├─ Results ───────────────────────────────────────────────────────────────────────────────────────┤</span></span>
 <span><span class="co">#&gt; │ Summary  1 EPW files · 0 warnings                                                               │</span></span>
-<span><span class="co">#&gt; │ Output   &lt;tempdir&gt;/epwshiftr-future-epw-workflow-d06586bab16/future-epw-bg                      │</span></span>
+<span><span class="co">#&gt; │ Output   &lt;tempdir&gt;/epwshiftr-future-epw-workflow-b4a93793db0c/future-epw-bg                     │</span></span>
 <span><span class="co">#&gt; ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯</span></span>
 <span><span class="fu"><a href="../reference/shift_api.html">shift_status</a></span><span class="op">(</span><span class="va">bg</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] "completed"</span></span></code></pre></div>
@@ -804,7 +806,7 @@ methods side by side:</p>
 <span><span class="co">#&gt; • Models: 1</span></span>
 <span><span class="co">#&gt; • Children: 2</span></span>
 <span><span class="co">#&gt; • Output directory:</span></span>
-<span><span class="co">#&gt;   &lt;tempdir&gt;/epwshiftr-future-epw-workflow-d06586bab16/future-epw-era5</span></span>
+<span><span class="co">#&gt;   &lt;tempdir&gt;/epwshiftr-future-epw-workflow-b4a93793db0c/future-epw-era5</span></span>
 <span><span class="co">#&gt; ── Method and model runs ───────────────────────────────────────────────────────</span></span>
 <span><span class="co">#&gt; ┌───────────────────┬─────────┬────────┬──────────┬──────┬───────────┐</span></span>
 <span><span class="co">#&gt; │ Method            │ Scale   │ Model  │ Member   │ Grid │ Status    │</span></span>
