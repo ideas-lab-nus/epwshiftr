@@ -616,6 +616,7 @@ shift_batch_ui__watch <- function(
     now_fn = shift_job__watch_now,
     sleep_fn = shift_job__watch_sleep
 ) {
+    interrupted <- FALSE
     shift_tui__watch_loop(
         poll = function(polls) {
             x <<- refresh_fn(x)
@@ -657,6 +658,7 @@ shift_batch_ui__watch <- function(
         initial_cursor = list(),
         gap_message = "Older batch events are no longer available.",
         on_interrupt = function(mode) {
+            interrupted <<- TRUE
             if (!identical(mode, "none")) {
                 cli::cli_alert_info(
                     "Stopped watching; batch children continue. Use shift_cancel() to cancel them."
@@ -667,6 +669,21 @@ shift_batch_ui__watch <- function(
         sleep_fn = sleep_fn,
         terminal = terminal
     )
+    if (
+        isTRUE(follow) &&
+            !isTRUE(interrupted) &&
+            S7::S7_inherits(x, ShiftBatch)
+    ) {
+        job <- shift_batch_execution__job_read(x@store_path)
+        if (!is.null(job) && isTRUE(job$background)) {
+            shift_job__wait_for_exit(
+                job$pid,
+                now_fn = now_fn,
+                sleep_fn = sleep_fn
+            )
+            x <- refresh_fn(x)
+        }
+    }
     x
 }
 # }}}

@@ -70,8 +70,9 @@
   `ShiftRun` handles. `shift_extract()` supports both catalog-backed extraction
   and direct independent multi-city CMIP6 acquisition from `shift_cmip6()`
   (accepting named ESGF index-node aliases such as `"ORNL"` and `"DKRZ"` as
-  well as full URLs, with local time filtering of multi-file CMIP6 catalogs)
-  without requiring baseline EPWs, including separate historical and scenario
+  well as full URLs, defaulting to an `"ORNL"`-first failover order with local
+  time filtering of multi-file CMIP6 catalogs and distinct index-node transport
+  vs JSON parse diagnostics) without requiring baseline EPWs, including separate historical and scenario
   year ranges (`years = list(historical = ..., future = ...)`), `transform`- or
   `variables`-driven selection, `acquisition = c("opendap", "auto", "http")`
   (OPeNDAP multi-replica failover with optional per-file HTTP fallback into the
@@ -87,17 +88,20 @@
   cross-frequency resampling, and direct spatial resampling (`"nearest"`,
   `"bilinear"`, `"idw"`, `"mean"`) into `shift_morph()` and `shift_epw_future()`
   with zero duplicate remote calls (#107, #126, #334, #340, #352, #354, #355,
-  #358).
+  #358, #364).
 
-* Added detached background execution, live terminal dashboards, and durable
+* Added detached background execution, live terminal dashboards (with compacted
+  `<tempdir>` output paths in batch snapshots, worker-exit synchronization in
+  `shift_watch()`, and transient read-only DuckDB lock retries), and durable
   cross-session inspection and recovery via `shift_run()`, `shift_id()`,
   `shift_get()`, `shift_watch()`, `shift_resume()`, `shift_cancel()`,
   `shift_status()`, `shift_inspect()`, `shift_outputs()`, `shift_data()`
   (supporting raw 2x2 native neighborhoods as well as `"nearest"`, `"bilinear"`,
   `"idw"`, and `"mean"` point resampling), `shift_history()`, and
-  `shift_summary()` (returning compact `shift_table` views with `as.data.table()`
-  unwrap and `print(..., all = TRUE)` support), alongside `shift_check()` (#255,
-  #288, #334, #338, #340, #362, #363).
+  `shift_summary()` (returning compact `shift_table` views that prioritize
+  QA, `mean_*` weather-summary, and non-empty fields with word-wrapped footers,
+  `as.data.table()` unwrap, and `print(..., all = TRUE)` support), alongside
+  `shift_check()` (#255, #288, #334, #338, #340, #362, #363, #364).
 
 * Added write-time EPW readback verification, lightweight timeline/abnormal-value/
   physical-plausibility QA auditing, and deterministic, path-independent
@@ -158,8 +162,9 @@
 
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
-  transform specification without downloading NetCDF payloads (#133, #242,
-  #269).
+  transform specification without downloading NetCDF payloads (defaulting
+  `index_nodes` to `"ORNL"` like `shift_cmip6()`'s primary node) (#133, #242,
+  #269, #364).
 
 ### ERA5 reference weather & reanalysis EPW workflows
 
@@ -326,13 +331,16 @@
 
 ## Documentation
 
-* Rewrote the README around the `shift_*()` workflow with a recorded multi-site
-  example (#273).
+* Rewrote the README around the `shift_*()` workflow with live OPeNDAP
+  terminal recordings of the multi-site `shift_epw_future()` workflow (#273,
+  #364).
 
 * Added a dedicated `v0.1.4` migration guide and split vignettes covering ESGF
   queries, dictionaries, stores, downloader usage, OPeNDAP acquisition, ERA5
-  reference EPWs, EPW morphing, future EPW workflows, troubleshooting, and the
-  CLI (#108, #121, #286, #335, #338).
+  reference EPWs, EPW morphing, future EPW workflows (with live-executed
+  `shift_epw_future()`, background `shift_watch()`, and ERA5 calibration
+  examples), troubleshooting, and the CLI (#108, #121, #286, #335, #338,
+  #364).
 
 # epwshiftr 0.1.4
 

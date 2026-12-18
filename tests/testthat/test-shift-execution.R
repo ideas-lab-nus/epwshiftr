@@ -387,21 +387,31 @@ test_that("background batches share reads through one coordinator", {
         "finished",
         info = if (!identical(job$status, "finished")) failure_info(job)
     )
-    # Completion is published before R releases handles and removes temporary
-    # launch files. Observe normal process exit before disposing this fixture.
-    while (state__pid_alive(job$pid) && Sys.time() < deadline) {
-        Sys.sleep(0.1)
-    }
+    # Wait for detached worker teardown via the public watcher so callers can
+    # immediately reopen the shared DuckDB store without seeing implicit prints.
+    watched <- shift_watch(
+        background,
+        follow = TRUE,
+        interval = 0.1,
+        ui = shift_ui("none")
+    )
     expect_false(state__pid_alive(job$pid))
+    root_store <- dirname(dirname(batch@store_path))
+    reopened_store <- esg_store(root_store, create = FALSE)
+    reopened_store$close()
+    log_lines <- suppressWarnings(readLines(
+        file.path(batch@store_path, paste0(job$id, ".log")),
+        warn = FALSE
+    ))
+    expect_false(any(grepl("Future EPW Batch", log_lines, fixed = TRUE)))
     expect_null(job$progress)
     expect_false(identical(job$pid, Sys.getpid()))
     expect_true(observed)
     expect_false(
         dir.exists(file.path(batch@store_path, "shared-acquisitions"))
     )
-    restored <- shift_inspect__refresh(background)
     expect_true(all(vapply(
-        restored@meta$children,
+        watched@meta$children,
         function(child) S7::S7_inherits(child, ShiftRun),
         logical(1L)
     )))
@@ -576,6 +586,51 @@ test_that("background batch launch aborts clearly when caller holds open EsgStor
         "store\\$close\\(\\)"
     )
     expect_null(shift_batch_execution__job_read(fixture$batch@store_path))
+})
+
+test_that("watching a completed batch child does not wait on coordinator PID", {
+    batch_root <- withr::local_tempdir()
+    file.create(file.path(batch_root, "batch-job.json"))
+    child_job <- data.table::data.table(
+        attempt = 1L,
+        mode = "process",
+        pid = 999999L,
+        log_path = file.path(batch_root, "batch-job-1.log")
+    )
+    standalone_job <- data.table::data.table(
+        attempt = 1L,
+        mode = "process",
+        pid = 999999L,
+        log_path = file.path(batch_root, "run-1.log")
+    )
+    expect_true(shift_job__is_batch_child_job(child_job))
+    expect_false(shift_job__is_batch_child_job(standalone_job))
+
+    mock_run <- shift_stage__new(
+        ShiftRun,
+        "run",
+        store_path = withr::local_tempdir(),
+        ids = list(run_id = "run-child-1"),
+        meta = list(
+            run = data.table::data.table(
+                run_id = "run-child-1",
+                status = "completed"
+            ),
+            jobs = child_job
+        )
+    )
+    waited <- 0L
+    local_mocked_bindings(
+        shift_run_store__run_get = function(x, store = NULL) mock_run,
+        shift_tui__watch_loop = function(...) mock_run,
+        shift_job__wait_for_exit = function(...) {
+            waited <<- waited + 1L
+            invisible(TRUE)
+        }
+    )
+    res <- shift_watch(mock_run, follow = TRUE, ui = shift_ui("none"))
+    expect_identical(shift_id(res), "run-child-1")
+    expect_identical(waited, 0L)
 })
 
 # vim: fdm=marker :

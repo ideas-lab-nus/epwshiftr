@@ -1307,8 +1307,9 @@ shift_sites <- function(
 #'   scalar pins every variable to one table; a named character vector
 #'   overrides individual variables.
 #' @param activity CMIP6 activity ID.
-#' @param index_nodes Ordered ESGF index-node names (such as `"ORNL"`, `"DKRZ"`,
-#'   `"NCI"`) or URLs used for failover.
+#' @param index_nodes Ordered ESGF index-node names or URLs used for failover.
+#'   `NULL` defaults to `c("ORNL", "DKRZ", "CEDA", "NCI", "IPSL", "LIU")`, where
+#'   `"ORNL"` (and alias `"LLNL"`) resolves to the ORNL ESGF 1.5 Bridge endpoint.
 #' @param data_node Optional ESGF data-node filter.
 #' @export
 # shift_cmip6 {{{
@@ -1344,10 +1345,9 @@ shift_cmip6 <- function(
     index_nodes <- query__normalize_nodes(
         index_nodes,
         default = c(
+            "ORNL",
             "DKRZ",
             "CEDA",
-            "ORNL",
-            "LLNL",
             "NCI",
             "IPSL",
             "LIU"

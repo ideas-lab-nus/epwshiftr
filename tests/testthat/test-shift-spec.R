@@ -1070,6 +1070,10 @@ test_that("shift_cmip6() resolves ESGF index-node short aliases consistently wit
         climate@index_nodes,
         availability__index_nodes(c("ORNL", "LLNL", "dkrz", "NCI"))
     )
+    expect_identical(
+        shift_cmip6(scenarios = "ssp585")@index_nodes[[1L]],
+        bridge_url
+    )
     expect_identical(esg_query(index_node = "ORNL")$index_node(), bridge_url)
     expect_identical(esg_query(index_node = "dkrz")$index_node(), dkrz_url)
     expect_error(shift_cmip6("ACCESS-CM2", "ssp585", index_nodes = ""))

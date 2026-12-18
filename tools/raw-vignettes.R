@@ -46,12 +46,111 @@ vignette__checksum_manifest <- function() {
 }
 # }}}
 
-# Write checksums only after local rendering and output validation succeed.
-# vignette__write_checksum_manifest {{{
-vignette__write_checksum_manifest <- function(
+# Resolve requested raw-vignette target names against discovered raw sources
+# under `vignettes-raw/` so typos or missing inputs abort cleanly.
+# vignette__resolve_targets {{{
+vignette__resolve_targets <- function(sources, names = NULL) {
+    if (is.null(names)) {
+        return(sources)
+    }
+    if (!is.character(names) || !length(names) || anyNA(names)) {
+        stop(
+            "Target vignette names must be a non-empty character vector.",
+            call. = FALSE
+        )
+    }
+    norm_one <- function(x) {
+        x <- sub("^vignettes-raw/", "", gsub("\\\\", "/", trimws(x)))
+        x <- sub("[.]Rmd$", "", x)
+        file.path("vignettes-raw", paste0(x, ".Rmd"))
+    }
+    targets <- unique(vapply(names, norm_one, character(1L)))
+    unknown <- setdiff(targets, sources)
+    if (length(unknown)) {
+        stop(
+            "Unknown raw vignette target(s):\n",
+            paste0("- ", unknown, collapse = "\n"),
+            call. = FALSE
+        )
+    }
+    targets
+}
+# }}}
+
+# Ensure partial rendering never certifies unselected articles unless every
+# unselected source already has an existing checksum baseline in `path`.
+# vignette__assert_partial_baselines {{{
+vignette__assert_partial_baselines <- function(
+    sources,
+    targets,
     path = "vignettes-raw/precompiled-checksums.csv"
 ) {
+    unselected <- setdiff(sources, targets)
+    if (!length(unselected)) {
+        return(invisible(NULL))
+    }
+    if (!file.exists(path)) {
+        stop(
+            "Partial render requires an existing checksum manifest; run a full render first.",
+            call. = FALSE
+        )
+    }
+    recorded <- utils::read.csv(
+        path,
+        colClasses = "character",
+        check.names = FALSE,
+        stringsAsFactors = FALSE
+    )
+    if (!all(c("source", "source_md5", "output_md5") %in% names(recorded))) {
+        stop(
+            "Checksum manifest is missing required columns (`source`, `source_md5`, `output_md5`); run a full render first.",
+            call. = FALSE
+        )
+    }
+    pos <- match(unselected, recorded$source)
+    missing <- is.na(pos)
+    if (!all(missing)) {
+        idx <- pos[!missing]
+        src_md5 <- recorded$source_md5[idx]
+        out_md5 <- recorded$output_md5[idx]
+        missing[!missing] <- is.na(src_md5) |
+            !nzchar(src_md5) |
+            is.na(out_md5) |
+            !nzchar(out_md5)
+    }
+    if (any(missing)) {
+        stop(
+            "Partial render cannot certify unselected vignette(s) without an existing checksum baseline (run a full render first):\n",
+            paste0("- ", unselected[missing], collapse = "\n"),
+            call. = FALSE
+        )
+    }
+    invisible(recorded)
+}
+# }}}
+
+# Write checksums only after local rendering and output validation succeed.
+# When rendering a subset of targets, preserve existing checksums for unselected
+# articles so unrendered edits cannot be certified silently.
+# vignette__write_checksum_manifest {{{
+vignette__write_checksum_manifest <- function(
+    path = "vignettes-raw/precompiled-checksums.csv",
+    targets = NULL
+) {
     manifest <- vignette__checksum_manifest()
+    if (!is.null(targets)) {
+        recorded <- vignette__assert_partial_baselines(
+            manifest$source,
+            targets,
+            path = path
+        )
+        keep_idx <- !manifest$source %in% targets
+        if (any(keep_idx) && !is.null(recorded)) {
+            pos <- match(manifest$source[keep_idx], recorded$source)
+            manifest$source_md5[keep_idx] <- recorded$source_md5[pos]
+            manifest$output_md5[keep_idx] <- recorded$output_md5[pos]
+        }
+    }
     utils::write.csv(
         manifest,
         path,
@@ -167,9 +266,6 @@ vignette__check <- function() {
 # Require the packages used only by the expensive local rendering path.
 # vignette__require_render_dependencies {{{
 vignette__require_render_dependencies <- function() {
-    if (!requireNamespace("pkgload", quietly = TRUE)) {
-        stop("Install pkgload before rendering raw vignettes.", call. = FALSE)
-    }
     if (!requireNamespace("rawvignette", quietly = TRUE)) {
         stop(
             "Install rawvignette before rendering raw vignettes:\n",
@@ -218,21 +314,120 @@ vignette__render_errors <- function(article_paths) {
 }
 # }}}
 
+# Install the current package source into an isolated temporary library so both
+# in-process knitr evaluation and spawned mirai worker processes load the
+# up-to-date package metadata.
+# vignette__install_temp {{{
+vignette__install_temp <- function(root = ".") {
+    lib_dir <- tempfile("raw-vignettes-lib-")
+    dir.create(lib_dir, recursive = TRUE, showWarnings = FALSE)
+    lib_dir <- normalizePath(lib_dir, winslash = "/", mustWork = TRUE)
+    status <- system2(
+        file.path(R.home("bin"), "R"),
+        c(
+            "CMD",
+            "INSTALL",
+            "--no-multiarch",
+            "--no-docs",
+            "--no-help",
+            "--no-byte-compile",
+            "--no-demo",
+            "--no-staged-install",
+            "--no-test-load",
+            "-l",
+            shQuote(lib_dir),
+            shQuote(normalizePath(root, winslash = "/", mustWork = TRUE))
+        )
+    )
+    if (!identical(as.integer(status), 0L)) {
+        unlink(lib_dir, recursive = TRUE, force = TRUE)
+        stop(
+            "Failed to install epwshiftr into temporary library.",
+            call. = FALSE
+        )
+    }
+    lib_dir
+}
+# }}}
+
 # Render raw vignettes locally, validate generated output, and record the exact
 # committed source/output checksums consumed later by CI.
 # vignette__render {{{
-vignette__render <- function() {
+vignette__render <- function(names = NULL) {
     vignette__assert_package_root()
     vignette__require_render_dependencies()
 
-    pkgload::load_all(".", quiet = TRUE, export_all = FALSE)
-    rawvignette::precompile_raw_vignettes()
-
-    article_paths <- list.files(
-        "vignettes/articles",
+    all_sources <- sort(list.files(
+        "vignettes-raw",
         pattern = "[.]Rmd$",
+        recursive = TRUE,
         full.names = TRUE
+    ))
+    target_sources <- vignette__resolve_targets(all_sources, names = names)
+    if (!is.null(names)) {
+        vignette__assert_partial_baselines(all_sources, target_sources)
+    }
+    expected_outputs <- sub("^vignettes-raw/", "vignettes/", target_sources)
+
+    lib_dir <- vignette__install_temp(".")
+    old_libs <- .libPaths()
+    old_r_libs <- Sys.getenv("R_LIBS", unset = NA_character_)
+    old_r_libs_user <- Sys.getenv("R_LIBS_USER", unset = NA_character_)
+    old_render_flag <- Sys.getenv("EPWSHIFTR_RAW_RENDER", unset = NA_character_)
+    libs <- unique(c(lib_dir, old_libs))
+    .libPaths(libs)
+    lib_env <- paste(libs, collapse = .Platform$path.sep)
+    Sys.setenv(
+        R_LIBS = lib_env,
+        R_LIBS_USER = lib_env,
+        EPWSHIFTR_RAW_RENDER = "true"
     )
+    on.exit(
+        {
+            .libPaths(old_libs)
+            if (is.na(old_r_libs)) {
+                Sys.unsetenv("R_LIBS")
+            } else {
+                Sys.setenv(R_LIBS = old_r_libs)
+            }
+            if (is.na(old_r_libs_user)) {
+                Sys.unsetenv("R_LIBS_USER")
+            } else {
+                Sys.setenv(R_LIBS_USER = old_r_libs_user)
+            }
+            if (is.na(old_render_flag)) {
+                Sys.unsetenv("EPWSHIFTR_RAW_RENDER")
+            } else {
+                Sys.setenv(EPWSHIFTR_RAW_RENDER = old_render_flag)
+            }
+            unlink(lib_dir, recursive = TRUE, force = TRUE)
+        },
+        add = TRUE
+    )
+
+    render_names <- if (is.null(names)) {
+        NULL
+    } else {
+        sub("[.]Rmd$", "", sub("^vignettes-raw/", "", target_sources))
+    }
+    outputs <- rawvignette::precompile_raw_vignettes(names = render_names)
+
+    article_paths <- gsub("\\\\", "/", outputs[grepl("[.]Rmd$", outputs)])
+    missing_outputs <- setdiff(expected_outputs, article_paths)
+    if (length(missing_outputs) || any(!file.exists(expected_outputs))) {
+        stop(
+            "Requested vignette render did not produce expected output(s):\n",
+            paste0(
+                "- ",
+                expected_outputs[
+                    !file.exists(expected_outputs) |
+                        expected_outputs %in% missing_outputs
+                ],
+                collapse = "\n"
+            ),
+            call. = FALSE
+        )
+    }
     invisible(lapply(article_paths, vignette__trim_trailing_whitespace))
 
     freshness <- rawvignette::check_raw_vignettes()
@@ -260,7 +455,9 @@ vignette__render <- function() {
         )
     }
 
-    vignette__write_checksum_manifest()
+    vignette__write_checksum_manifest(
+        targets = if (is.null(names)) NULL else target_sources
+    )
     vignette__check_checksum_manifest()
     message("Rendered raw vignettes and updated their checksum manifest.")
     invisible(NULL)
@@ -272,17 +469,25 @@ vignette__render <- function() {
 # vignette__main {{{
 vignette__main <- function(args = commandArgs(trailingOnly = TRUE)) {
     choices <- c("check", "render")
-    if (length(args) != 1L || !args[[1L]] %in% choices) {
+    if (!length(args) || !args[[1L]] %in% choices) {
         stop(
-            "Usage: Rscript tools/raw-vignettes.R <check|render>",
+            "Usage: Rscript tools/raw-vignettes.R <check|render> [vignette ...]",
             call. = FALSE
         )
     }
+    cmd <- args[[1L]]
+    if (identical(cmd, "check") && length(args) != 1L) {
+        stop(
+            "Usage: Rscript tools/raw-vignettes.R <check|render> [vignette ...]",
+            call. = FALSE
+        )
+    }
+    targets <- if (length(args) > 1L) args[-1L] else NULL
 
     switch(
-        args[[1L]],
+        cmd,
         check = vignette__check(),
-        render = vignette__render()
+        render = vignette__render(names = targets)
     )
 }
 # }}}

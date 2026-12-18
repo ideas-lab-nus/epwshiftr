@@ -495,7 +495,9 @@ shift_batch_execution__run_execution <- function(x, job, ui) {
         reporter$operation_started("collect", "Read shared batch sources")
         shift_batch__execute(x, ui, reporter, context)
     })
-    shift_batch_ui__report(result, ui)
+    if (!isTRUE(job$background)) {
+        shift_batch_ui__report(result, ui)
+    }
     result
 }
 # }}}
@@ -535,6 +537,7 @@ shift_batch_execution__job_main <- function(root, id) {
         },
         timeout = 60
     )
+    invisible(TRUE)
 }
 # }}}
 

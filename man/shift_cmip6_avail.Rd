@@ -54,8 +54,8 @@ at the frequencies declared by their contracts; leave this unspecified.}
 \item{historical_activity}{Historical CMIP6 activity ID.}
 
 \item{index_nodes}{One or more ESGF index-node names or URLs tried in order
-on failover. \code{NULL} uses DKRZ; \code{"ORNL"} and \code{"LLNL"} use the ORNL ESGF 1.5
-Bridge endpoint.}
+on failover. \code{NULL} uses \code{"ORNL"}; \code{"ORNL"} and \code{"LLNL"} use the ORNL ESGF
+1.5 Bridge endpoint.}
 
 \item{data_node}{Optional ESGF data-node filter.}
 

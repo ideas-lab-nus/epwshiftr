@@ -401,7 +401,7 @@ test_that("availability accepts named table overrides", {
     expect_identical(result$table[[1L]], c(tas = "3hr", uas = "E3hr"))
 })
 
-test_that("shift_cmip6_avail supports the named ORNL Bridge endpoint", {
+test_that("shift_cmip6_avail defaults to the named ORNL Bridge endpoint", {
     bridge_url <- "https://esgf-node.ornl.gov/esgf-1-5-bridge"
     expect_identical(query__normalize_node("llnl"), bridge_url)
     expect_identical(availability__index_nodes("llnl"), bridge_url)
@@ -423,8 +423,7 @@ test_that("shift_cmip6_avail supports the named ORNL Bridge endpoint", {
     result <- shift_cmip6_avail(
         variables = c("tas", "pr"),
         scenarios = "ssp245",
-        include_historical = FALSE,
-        index_nodes = "ORNL"
+        include_historical = FALSE
     )
     request <- calls$request
     url <- shift_resolve__as_query(request)$url()

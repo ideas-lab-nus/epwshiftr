@@ -31,12 +31,10 @@ test_that("shift_table unwraps cleanly and interoperates with data.table and col
     expect_false(ret$visible)
     expect_identical(ret$value, tr)
 
-    big_lines <- capture.output(print(
-        tr[rep(seq_len(nrow(tr)), 8L)],
-        n = Inf,
-        all = TRUE
-    ))
-    expect_true(any(grepl("^\\s*136:", big_lines)))
+    expect_output(
+        print(tr[rep(seq_len(nrow(tr)), 8L)], n = Inf, all = TRUE),
+        "136:"
+    )
 
     sel <- collapse::fselect(
         collapse::fsubset(tr, scale == "monthly"),
@@ -52,6 +50,72 @@ test_that("print.shift_table() renders compact views and formatting edge cases",
     tr <- weather_transforms()
     tr_copy <- data.table::copy(tr)
     tr_copy[, custom_note := "ok"]
+    narrow_tbl <- tr[
+        1:2,
+        .(
+            method = method,
+            long_col = status,
+            mean_global_horizontal_radiation_wh_m2 = 1.0
+        )
+    ]
+    outs_det <- shift_table__new(
+        data.table::data.table(
+            method = "original_morphing",
+            model = "EC-Earth3",
+            experiment_id = "ssp585",
+            period = "2060s",
+            weather_year = NA_integer_,
+            qa_status = "ok",
+            readback_verified = TRUE,
+            output_type = "representative_year",
+            export_path = "/tmp/out-a.epw",
+            path = "outputs/a.epw"
+        ),
+        view = "outputs"
+    )
+    outs_multi <- data.table::copy(outs_det)
+    data.table::set(outs_multi, j = "weather_year", value = 2060L)
+    outs_mixed <- outs_det[c(1L, 1L)]
+    data.table::set(
+        outs_mixed,
+        i = 1L,
+        j = "export_path",
+        value = NA_character_
+    )
+    sum_plain <- shift_table__new(
+        data.table::data.table(
+            site_id = "SGP",
+            method = "epwshiftr",
+            model = "EC-Earth3",
+            scenario = "ssp585",
+            period = "2060s",
+            status = "completed",
+            epw_files = 1L
+        ),
+        view = "summary"
+    )
+    sum_weather <- shift_table__new(
+        data.table::data.table(
+            site_id = "SGP",
+            method = "epwshiftr",
+            model = "EC-Earth3",
+            scenario = "ssp585",
+            period = "2060s",
+            status = "completed",
+            epw_files = 1L,
+            mean_temperature_c = 28.12
+        ),
+        view = "summary"
+    )
+    explain_det <- shift_table__new(
+        data.table::data.table(
+            method = "epwshiftr",
+            model = "EC-Earth3",
+            step = "transform",
+            detail = "Daily temperature morphing"
+        ),
+        view = "explain"
+    )
     multiline_tbl <- tr[
         1L,
         .(
@@ -69,6 +133,8 @@ test_that("print.shift_table() renders compact views and formatting edge cases",
 
     expect_snapshot({
         print(tr, n = 4L, width = 100L)
+        print(tr, n = 4L, width = 80L)
+        print(narrow_tbl, width = 40L)
         print(tr[scale == "monthly"], width = 100L)
         print(tr[1:3, .(method, status)], width = 100L)
         print(tr_copy, n = 3L, width = 120L)
@@ -79,6 +145,12 @@ test_that("print.shift_table() renders compact views and formatting edge cases",
             width = 40L
         )
         print(tr[1L, .(method, method = toupper(method))], width = 80L)
+        print(outs_det, width = 160L)
+        print(outs_multi, width = 120L)
+        print(outs_mixed, width = 200L)
+        print(sum_plain, width = 92L)
+        print(sum_weather, width = 120L)
+        print(explain_det, width = 120L)
         print(multiline_tbl, width = 90L)
         print(tr[0L])
     })
@@ -130,6 +202,10 @@ test_that("shift_id() and tabular inspection entry points return shift_table con
         "shift_table"
     )
     expect_s3_class(shift_summary(batch, refresh = FALSE), "shift_table")
+    expect_s3_class(
+        shift_summary(batch, weather = TRUE, refresh = FALSE),
+        "shift_table"
+    )
     expect_s3_class(shift_history(store = store_dir), "shift_table")
     expect_s3_class(
         shift_history(store = file.path(tmp, "missing")),
@@ -163,26 +239,6 @@ test_that("shift_id() and tabular inspection entry points return shift_table con
         class(data.table::as.data.table(child)),
         c("data.table", "data.frame")
     )
-
-    withr::local_options(list(cli.num_colors = 1L, cli.unicode = FALSE))
-    plan_batch <- shift_epw_future(
-        sites = fix$site,
-        climate = fix$climate,
-        periods = list(`2060s` = 2060L),
-        transform = tr,
-        reference = shift_reference(2019L),
-        dir = file.path(tmp, "out-dry"),
-        store = store_dir,
-        control = shift_control(strict = FALSE, dry_run = TRUE),
-        ui = shift_ui("none")
-    )
-    explain_box <- capture.output(print(
-        shift_inspect(plan_batch, "explain"),
-        width = 120L
-    ))
-    explain_box <- explain_box[!grepl("^#", explain_box)]
-    expect_true(any(grepl("step", explain_box, fixed = TRUE)))
-    expect_true(any(grepl("detail", explain_box, fixed = TRUE)))
 })
 
 # vim: fdm=marker :

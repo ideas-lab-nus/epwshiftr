@@ -1506,6 +1506,27 @@ subset_adapter__materialize_to_store <- function(
 }
 # }}}
 
+# Open a manifest DuckDB connection read-only with bounded retries for
+# transient cross-process lock release during background worker shutdown.
+# subset_adapter__connect_read_only {{{
+subset_adapter__connect_read_only <- function(
+    db_path,
+    timeout = 10,
+    interval = 0.1,
+    now_fn = Sys.time,
+    sleep_fn = Sys.sleep
+) {
+    checkmate::assert_string(db_path, min.chars = 1L)
+    shift_run_store__retry_locked(
+        function() ddb_connect(db_path, read_only = TRUE),
+        timeout = timeout,
+        interval = interval,
+        now_fn = now_fn,
+        sleep_fn = sleep_fn
+    )
+}
+# }}}
+
 # Check whether a store's persisted subset_blocks completely cover a Stage 3
 # shift_epw_future() batch (models, scenarios, reference historical years,
 # transform variables, frequencies, and all sites by ID or <= 1e-6 deg coords).
@@ -1525,7 +1546,7 @@ subset_adapter__batch_discovery <- function(
     if (!file.exists(db_path)) {
         return(NULL)
     }
-    conn <- ddb_connect(db_path, read_only = TRUE)
+    conn <- subset_adapter__connect_read_only(db_path)
     on.exit(ddb_disconnect(conn), add = TRUE)
     tables <- ddb_list_tables(conn)
     if (

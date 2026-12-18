@@ -16,10 +16,10 @@ SHIFT_TABLE_VIEWS <- list(
             "source_id",
             "experiment_id",
             "period",
-            "output_type",
             "weather_year",
             "qa_status",
             "readback_verified",
+            "output_type",
             "export_path",
             "path"
         )
@@ -228,29 +228,51 @@ shift_table__default_columns <- function(x, view = NULL) {
     cols <- intersect(SHIFT_TABLE_VIEWS[[view]]$columns, all_cols)
     if (identical(view, "summary")) {
         mean_cols <- grep("^mean_", all_cols, value = TRUE)
-        cols <- unique(c(cols, mean_cols))
+        if (length(mean_cols)) {
+            lead <- intersect(
+                c(
+                    "site_id",
+                    "method",
+                    "model",
+                    "scenario",
+                    "period",
+                    "epw_files"
+                ),
+                cols
+            )
+            cols <- unique(c(lead, mean_cols, setdiff(cols, lead)))
+        }
     }
-    has_nonempty <- function(col) {
-        if (!col %in% cols) {
+    col_check <- function(col, fn) {
+        if (!col %in% cols || !nrow(x)) {
             return(FALSE)
         }
         vals <- x[[col]]
         if (is.list(vals)) {
-            any(lengths(vals) > 0L)
+            fn(lengths(vals) > 0L)
         } else if (is.character(vals)) {
-            any(!is.na(vals) & nzchar(vals))
+            fn(!is.na(vals) & nzchar(vals))
         } else {
-            any(!is.na(vals))
+            fn(!is.na(vals))
         }
     }
-    if ("model" %in% cols && "source_id" %in% cols && has_nonempty("model")) {
+    has_nonempty <- function(col) col_check(col, any)
+    all_nonempty <- function(col) col_check(col, all)
+    if (
+        identical(view, "outputs") &&
+            "weather_year" %in% cols &&
+            !has_nonempty("weather_year")
+    ) {
+        cols <- setdiff(cols, "weather_year")
+    }
+    if ("model" %in% cols && "source_id" %in% cols && all_nonempty("model")) {
         cols <- setdiff(cols, "source_id")
     }
     if (
         "export_path" %in%
             cols &&
             "path" %in% cols &&
-            has_nonempty("export_path")
+            all_nonempty("export_path")
     ) {
         cols <- setdiff(cols, "path")
     }
@@ -258,9 +280,9 @@ shift_table__default_columns <- function(x, view = NULL) {
         cols <- setdiff(cols, c("year", "month", "day", "hour"))
     }
     if (identical(view, "outputs_aggregated") && "epw" %in% cols) {
-        if ("export_path" %in% cols && has_nonempty("export_path")) {
+        if ("export_path" %in% cols && all_nonempty("export_path")) {
             cols <- setdiff(cols, "epw")
-        } else {
+        } else if (all_nonempty("epw")) {
             cols <- setdiff(cols, "path")
         }
     }
@@ -470,6 +492,19 @@ shift_table__fit_columns <- function(
 }
 # }}}
 
+# Wrap a printed footer notice within the active console width, hard-wrapping
+# oversized tokens so rendered tables never overflow or soft-wrap mid-word.
+# shift_table__wrap_footer {{{
+shift_table__wrap_footer <- function(text, width) {
+    wrapped <- term__wrap_lines(text, width = max(1L, width - 4L))
+    if (!length(wrapped)) {
+        return(character())
+    }
+    prefixes <- c("# i ", rep("#   ", length(wrapped) - 1L))
+    paste0(prefixes, wrapped)
+}
+# }}}
+
 #' Tabular inspection output wrapper
 #'
 #' @description
@@ -622,9 +657,12 @@ print.shift_table <- function(x, n = 10L, width = NULL, all = FALSE, ...) {
     if (extra_rows > 0L) {
         footer <- c(
             footer,
-            sprintf(
-                "# i %d more row(s). Use `print(x, n = Inf)` for all rows.",
-                extra_rows
+            shift_table__wrap_footer(
+                sprintf(
+                    "%d more row(s). Use `print(x, n = Inf)` for all rows.",
+                    extra_rows
+                ),
+                width = max_width
             )
         )
     }
@@ -649,10 +687,13 @@ print.shift_table <- function(x, n = 10L, width = NULL, all = FALSE, ...) {
         }
         footer <- c(
             footer,
-            sprintf(
-                "# i %d more column(s): %s. Use `as.data.table(x)` or `print(x, all = TRUE)`.",
-                length(hidden_cols),
-                col_list
+            shift_table__wrap_footer(
+                sprintf(
+                    "%d more column(s): %s. Use `data.table::as.data.table(x)` or `print(x, all = TRUE)`.",
+                    length(hidden_cols),
+                    col_list
+                ),
+                width = max_width
             )
         )
     }

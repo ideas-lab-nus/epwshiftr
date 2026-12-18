@@ -494,8 +494,9 @@ overrides individual variables.}
 
 \item{activity}{CMIP6 activity ID.}
 
-\item{index_nodes}{Ordered ESGF index-node names (such as \code{"ORNL"}, \code{"DKRZ"},
-\code{"NCI"}) or URLs used for failover.}
+\item{index_nodes}{Ordered ESGF index-node names or URLs used for failover.
+\code{NULL} defaults to \code{c("ORNL", "DKRZ", "CEDA", "NCI", "IPSL", "LIU")}, where
+\code{"ORNL"} (and alias \code{"LLNL"}) resolves to the ORNL ESGF 1.5 Bridge endpoint.}
 
 \item{data_node}{Optional ESGF data-node filter.}
 

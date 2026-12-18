@@ -341,6 +341,55 @@ shift_job__watch_sleep <- function(seconds) {
 }
 # }}}
 
+# Wait briefly for a detached worker process to finish OS-level teardown after
+# publishing its terminal status so DuckDB locks are released before returning.
+# shift_job__wait_for_exit {{{
+shift_job__wait_for_exit <- function(
+    pid,
+    timeout = 10,
+    interval = 0.05,
+    now_fn = shift_job__watch_now,
+    sleep_fn = shift_job__watch_sleep
+) {
+    if (!length(pid)) {
+        return(invisible(TRUE))
+    }
+    pid <- suppressWarnings(as.integer(pid[[1L]]))
+    if (is.na(pid) || pid <= 0L || identical(pid, Sys.getpid())) {
+        return(invisible(TRUE))
+    }
+    started <- now_fn()
+    repeat {
+        if (!isTRUE(state__pid_alive(pid))) {
+            return(invisible(TRUE))
+        }
+        elapsed <- as.numeric(difftime(now_fn(), started, units = "secs"))
+        if (elapsed >= timeout) {
+            return(invisible(FALSE))
+        }
+        sleep_fn(interval)
+    }
+}
+# }}}
+
+# Identify completed or running batch child job rows whose logged process PID
+# belongs to the multi-child batch coordinator rather than a standalone worker.
+# shift_job__is_batch_child_job {{{
+shift_job__is_batch_child_job <- function(job_row) {
+    if (
+        !is.data.frame(job_row) ||
+            !nrow(job_row) ||
+            !"log_path" %in% names(job_row)
+    ) {
+        return(FALSE)
+    }
+    log_path <- state__nonempty_chr1(job_row$log_path[[1L]], default = NULL)
+    !is.null(log_path) &&
+        startsWith(basename(log_path), "batch-job-") &&
+        file.exists(file.path(dirname(log_path), "batch-job.json"))
+}
+# }}}
+
 #' @rdname shift_api
 #' @param follow Whether to continue watching until the run reaches a terminal
 #'   status.
@@ -380,6 +429,7 @@ shift_watch <- function(
     run_id <- run@ids$run_id
     store_path <- run@store_path
     terminal <- STATE_WATCH_TERMINAL_STATUSES
+    interrupted <- FALSE
     last <- shift_tui__watch_loop(
         poll = function(polls) {
             if (polls == 1L && !isTRUE(follow)) {
@@ -423,6 +473,7 @@ shift_watch <- function(
             )
         },
         on_interrupt = function(mode) {
+            interrupted <<- TRUE
             if (!identical(mode, "none")) {
                 cli::cli_alert_info(
                     "Stopped watching {.val {run_id}}; the workflow continues. Use {.fn shift_cancel} to cancel it."
@@ -432,6 +483,19 @@ shift_watch <- function(
     )
     if (!isTRUE(follow)) {
         return(last)
+    }
+    if (!isTRUE(interrupted)) {
+        jobs <- data.table::as.data.table(last@meta$jobs)
+        if (nrow(jobs)) {
+            latest <- jobs[which.max(jobs[["attempt"]])]
+            if (
+                nrow(latest) &&
+                    identical(as.character(latest$mode[[1L]]), "process") &&
+                    !shift_job__is_batch_child_job(latest)
+            ) {
+                shift_job__wait_for_exit(latest$pid[[1L]])
+            }
+        }
     }
     shift_run_store__run_get(run_id, store = store_path)
 }

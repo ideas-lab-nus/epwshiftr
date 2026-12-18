@@ -1811,7 +1811,15 @@ shift_batch_ui__view <- function(
                 )
             )
         },
-        field("Output", s$output_dir)
+        if (
+            !is.null(
+                out_dir <- shift_print__display_path(
+                    shift_ui_state__chr1(s$output_dir)
+                )
+            )
+        ) {
+            field("Output", out_dir)
+        }
     )
     omitted <- 0L
     shortened <- FALSE
