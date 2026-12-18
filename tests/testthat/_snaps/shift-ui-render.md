@@ -87,9 +87,9 @@
       +----------+--------------------------+
       | Priority | Index Node               |
       +----------+--------------------------+
-      |        1 | https://esgf-data.dkr... |
-      |        2 | https://esgf.ceda.ac.uk  |
-      |        3 | https://esgf-node.orn... |
+      |        1 | https://esgf-node.orn... |
+      |        2 | https://esgf-data.dkr... |
+      |        3 | https://esgf.ceda.ac.uk  |
       +----------+--------------------------+
       i 3 more rows; increase `n` to show every index node.
       == Shift Control ===================================================================================
@@ -259,9 +259,9 @@
       * Frequency: tas=mon | tasmax=mon | tasmin=mon | hurs=mon | huss=mon | ps=mon | psl=mon | rlds=mon
         | rsds=mon | sfcWind=mon | clt=mon | pr=mon
       * Table: auto by variable
-      * Index nodes: https://esgf-data.dkrz.de, https://esgf.ceda.ac.uk,
-        https://esgf-node.ornl.gov/esgf-1-5-bridge, https://esgf.nci.org.au,
-        https://esgf-node.ipsl.upmc.fr, https://esg-dn1.nsc.liu.se
+      * Index nodes: https://esgf-node.ornl.gov/esgf-1-5-bridge, https://esgf-data.dkrz.de,
+        https://esgf.ceda.ac.uk, https://esgf.nci.org.au, https://esgf-node.ipsl.upmc.fr,
+        https://esg-dn1.nsc.liu.se
       * Download: auto
       * Remote refresh: FALSE
       * Partial outputs: FALSE

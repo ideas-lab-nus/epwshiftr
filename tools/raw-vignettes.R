@@ -167,9 +167,6 @@ vignette__check <- function() {
 # Require the packages used only by the expensive local rendering path.
 # vignette__require_render_dependencies {{{
 vignette__require_render_dependencies <- function() {
-    if (!requireNamespace("pkgload", quietly = TRUE)) {
-        stop("Install pkgload before rendering raw vignettes.", call. = FALSE)
-    }
     if (!requireNamespace("rawvignette", quietly = TRUE)) {
         stop(
             "Install rawvignette before rendering raw vignettes:\n",
@@ -218,21 +215,95 @@ vignette__render_errors <- function(article_paths) {
 }
 # }}}
 
+# Install the current package source into an isolated temporary library so both
+# in-process knitr evaluation and spawned mirai worker processes load the
+# up-to-date package metadata.
+# vignette__install_temp {{{
+vignette__install_temp <- function(root = ".") {
+    lib_dir <- tempfile("raw-vignettes-lib-")
+    dir.create(lib_dir, recursive = TRUE, showWarnings = FALSE)
+    lib_dir <- normalizePath(lib_dir, winslash = "/", mustWork = TRUE)
+    status <- system2(
+        file.path(R.home("bin"), "R"),
+        c(
+            "CMD",
+            "INSTALL",
+            "--no-multiarch",
+            "--no-docs",
+            "--no-help",
+            "--no-byte-compile",
+            "--no-demo",
+            "--no-staged-install",
+            "--no-test-load",
+            "-l",
+            lib_dir,
+            normalizePath(root, winslash = "/", mustWork = TRUE)
+        )
+    )
+    if (!identical(as.integer(status), 0L)) {
+        unlink(lib_dir, recursive = TRUE, force = TRUE)
+        stop(
+            "Failed to install epwshiftr into temporary library.",
+            call. = FALSE
+        )
+    }
+    lib_dir
+}
+# }}}
+
 # Render raw vignettes locally, validate generated output, and record the exact
 # committed source/output checksums consumed later by CI.
 # vignette__render {{{
-vignette__render <- function() {
+vignette__render <- function(names = NULL) {
     vignette__assert_package_root()
     vignette__require_render_dependencies()
 
-    pkgload::load_all(".", quiet = TRUE, export_all = FALSE)
-    rawvignette::precompile_raw_vignettes()
-
-    article_paths <- list.files(
-        "vignettes/articles",
-        pattern = "[.]Rmd$",
-        full.names = TRUE
+    lib_dir <- vignette__install_temp(".")
+    old_libs <- .libPaths()
+    old_r_libs <- Sys.getenv("R_LIBS", unset = NA_character_)
+    old_r_libs_user <- Sys.getenv("R_LIBS_USER", unset = NA_character_)
+    old_render_flag <- Sys.getenv("EPWSHIFTR_RAW_RENDER", unset = NA_character_)
+    libs <- unique(c(lib_dir, old_libs))
+    .libPaths(libs)
+    lib_env <- paste(libs, collapse = .Platform$path.sep)
+    Sys.setenv(
+        R_LIBS = lib_env,
+        R_LIBS_USER = lib_env,
+        EPWSHIFTR_RAW_RENDER = "true"
     )
+    on.exit(
+        {
+            .libPaths(old_libs)
+            if (is.na(old_r_libs)) {
+                Sys.unsetenv("R_LIBS")
+            } else {
+                Sys.setenv(R_LIBS = old_r_libs)
+            }
+            if (is.na(old_r_libs_user)) {
+                Sys.unsetenv("R_LIBS_USER")
+            } else {
+                Sys.setenv(R_LIBS_USER = old_r_libs_user)
+            }
+            if (is.na(old_render_flag)) {
+                Sys.unsetenv("EPWSHIFTR_RAW_RENDER")
+            } else {
+                Sys.setenv(EPWSHIFTR_RAW_RENDER = old_render_flag)
+            }
+            unlink(lib_dir, recursive = TRUE, force = TRUE)
+        },
+        add = TRUE
+    )
+
+    outputs <- rawvignette::precompile_raw_vignettes(names = names)
+
+    article_paths <- outputs[grepl("[.]Rmd$", outputs)]
+    if (!length(article_paths)) {
+        article_paths <- list.files(
+            "vignettes/articles",
+            pattern = "[.]Rmd$",
+            full.names = TRUE
+        )
+    }
     invisible(lapply(article_paths, vignette__trim_trailing_whitespace))
 
     freshness <- rawvignette::check_raw_vignettes()
@@ -272,17 +343,25 @@ vignette__render <- function() {
 # vignette__main {{{
 vignette__main <- function(args = commandArgs(trailingOnly = TRUE)) {
     choices <- c("check", "render")
-    if (length(args) != 1L || !args[[1L]] %in% choices) {
+    if (!length(args) || !args[[1L]] %in% choices) {
         stop(
-            "Usage: Rscript tools/raw-vignettes.R <check|render>",
+            "Usage: Rscript tools/raw-vignettes.R <check|render> [vignette ...]",
             call. = FALSE
         )
     }
+    cmd <- args[[1L]]
+    if (identical(cmd, "check") && length(args) != 1L) {
+        stop(
+            "Usage: Rscript tools/raw-vignettes.R <check|render> [vignette ...]",
+            call. = FALSE
+        )
+    }
+    targets <- if (length(args) > 1L) args[-1L] else NULL
 
     switch(
-        args[[1L]],
+        cmd,
         check = vignette__check(),
-        render = vignette__render()
+        render = vignette__render(names = targets)
     )
 }
 # }}}

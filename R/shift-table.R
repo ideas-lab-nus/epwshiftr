@@ -16,10 +16,10 @@ SHIFT_TABLE_VIEWS <- list(
             "source_id",
             "experiment_id",
             "period",
-            "output_type",
-            "weather_year",
             "qa_status",
             "readback_verified",
+            "weather_year",
+            "output_type",
             "export_path",
             "path"
         )
@@ -228,7 +228,21 @@ shift_table__default_columns <- function(x, view = NULL) {
     cols <- intersect(SHIFT_TABLE_VIEWS[[view]]$columns, all_cols)
     if (identical(view, "summary")) {
         mean_cols <- grep("^mean_", all_cols, value = TRUE)
-        cols <- unique(c(cols, mean_cols))
+        if (length(mean_cols)) {
+            lead <- intersect(
+                c(
+                    "site_id",
+                    "method",
+                    "model",
+                    "source_id",
+                    "scenario",
+                    "period",
+                    "epw_files"
+                ),
+                cols
+            )
+            cols <- unique(c(lead, mean_cols, setdiff(cols, lead)))
+        }
     }
     has_nonempty <- function(col) {
         if (!col %in% cols) {
@@ -242,6 +256,13 @@ shift_table__default_columns <- function(x, view = NULL) {
         } else {
             any(!is.na(vals))
         }
+    }
+    if (
+        identical(view, "outputs") &&
+            "weather_year" %in% cols &&
+            !has_nonempty("weather_year")
+    ) {
+        cols <- setdiff(cols, "weather_year")
     }
     if ("model" %in% cols && "source_id" %in% cols && has_nonempty("model")) {
         cols <- setdiff(cols, "source_id")
@@ -470,6 +491,19 @@ shift_table__fit_columns <- function(
 }
 # }}}
 
+# Wrap a printed footer notice at word boundaries within the active console
+# width so rendered tables never overflow or soft-wrap mid-token.
+# shift_table__wrap_footer {{{
+shift_table__wrap_footer <- function(text, width) {
+    wrapped <- strwrap(text, width = max(20L, width - 4L))
+    if (!length(wrapped)) {
+        return(character())
+    }
+    prefixes <- c("# i ", rep("#   ", length(wrapped) - 1L))
+    paste0(prefixes, wrapped)
+}
+# }}}
+
 #' Tabular inspection output wrapper
 #'
 #' @description
@@ -622,9 +656,12 @@ print.shift_table <- function(x, n = 10L, width = NULL, all = FALSE, ...) {
     if (extra_rows > 0L) {
         footer <- c(
             footer,
-            sprintf(
-                "# i %d more row(s). Use `print(x, n = Inf)` for all rows.",
-                extra_rows
+            shift_table__wrap_footer(
+                sprintf(
+                    "%d more row(s). Use `print(x, n = Inf)` for all rows.",
+                    extra_rows
+                ),
+                width = max_width
             )
         )
     }
@@ -649,10 +686,13 @@ print.shift_table <- function(x, n = 10L, width = NULL, all = FALSE, ...) {
         }
         footer <- c(
             footer,
-            sprintf(
-                "# i %d more column(s): %s. Use `as.data.table(x)` or `print(x, all = TRUE)`.",
-                length(hidden_cols),
-                col_list
+            shift_table__wrap_footer(
+                sprintf(
+                    "%d more column(s): %s. Use `as.data.table(x)` or `print(x, all = TRUE)`.",
+                    length(hidden_cols),
+                    col_list
+                ),
+                width = max_width
             )
         )
     }

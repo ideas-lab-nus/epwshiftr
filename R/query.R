@@ -176,7 +176,8 @@ cache__read_json <- function(
         }
     }
 
-    res <- if (inherits(json_source, "error")) {
+    fetch_failed <- inherits(json_source, "error")
+    res <- if (fetch_failed) {
         json_source
     } else {
         tryCatch(
@@ -188,10 +189,12 @@ cache__read_json <- function(
     timestamp <- Sys.time()
 
     if (inherits(res, "warning") || inherits(res, "error")) {
-        msg <- paste0(
-            "Failed to read the JSON response. Details: \n",
-            conditionMessage(res)
-        )
+        prefix <- if (fetch_failed) {
+            "Failed to query the ESGF index node. Details: \n"
+        } else {
+            "Failed to read the JSON response. Details: \n"
+        }
+        msg <- paste0(prefix, conditionMessage(res))
         if (isTRUE(strict)) {
             if (inherits(res, "epwshiftr_query_uri_too_long")) {
                 stop(res)

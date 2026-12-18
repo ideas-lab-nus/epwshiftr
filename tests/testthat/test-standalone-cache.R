@@ -383,6 +383,24 @@ test_that("cache__read_json() handles modes, Solr null maxScore, non-strict fail
     expect_null(bad)
     expect_equal(cache$size(), 0L)
 
+    testthat::with_mocked_bindings(
+        curl_fetch_memory = function(url, handle) {
+            stop("Timeout was reached [esgf-data.dkrz.de]")
+        },
+        .package = "curl",
+        {
+            expect_warning(
+                err_res <- cache__read_json(
+                    "https://example.org/esg-search/search",
+                    strict = FALSE,
+                    cache = FALSE
+                ),
+                "Failed to query the ESGF index node"
+            )
+            expect_null(err_res)
+        }
+    )
+
     # Long HTTP URLs (>2084 bytes) routed via curl with progress callbacks
     url <- paste0("https://example.org/esg-search/search?", strrep("a", 2100L))
     seen <- NULL

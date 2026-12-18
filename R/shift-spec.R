@@ -1344,9 +1344,9 @@ shift_cmip6 <- function(
     index_nodes <- query__normalize_nodes(
         index_nodes,
         default = c(
+            "ORNL",
             "DKRZ",
             "CEDA",
-            "ORNL",
             "LLNL",
             "NCI",
             "IPSL",

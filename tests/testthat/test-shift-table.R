@@ -38,6 +38,10 @@ test_that("shift_table unwraps cleanly and interoperates with data.table and col
     ))
     expect_true(any(grepl("^\\s*136:", big_lines)))
 
+    wrapped_lines <- capture.output(print(tr, n = 4L, width = 80L))
+    expect_true(all(nchar(wrapped_lines) <= 80L))
+    expect_true(any(grepl("^#   ", wrapped_lines)))
+
     sel <- collapse::fselect(
         collapse::fsubset(tr, scale == "monthly"),
         scale,
@@ -131,6 +135,32 @@ test_that("shift_id() and tabular inspection entry points return shift_table con
     )
     expect_s3_class(shift_summary(batch, refresh = FALSE), "shift_table")
     expect_s3_class(shift_history(store = store_dir), "shift_table")
+
+    outs_box <- capture.output(print(
+        shift_outputs(batch, refresh = FALSE),
+        width = 92L
+    ))
+    outs_header <- paste(outs_box[!grepl("^#", outs_box)], collapse = "\n")
+    expect_match(outs_header, "qa_status")
+    expect_match(outs_header, "readback_verified")
+    expect_no_match(outs_header, "weather_year")
+
+    sum_plain <- capture.output(print(
+        shift_summary(batch, refresh = FALSE),
+        width = 92L
+    ))
+    expect_match(
+        paste(sum_plain[!grepl("^#", sum_plain)], collapse = "\n"),
+        "status"
+    )
+    sum_weather <- capture.output(print(
+        shift_summary(batch, weather = TRUE, refresh = FALSE),
+        width = 92L
+    ))
+    expect_match(
+        paste(sum_weather[!grepl("^#", sum_weather)], collapse = "\n"),
+        "mean_temperature_c"
+    )
     expect_s3_class(
         shift_history(store = file.path(tmp, "missing")),
         "shift_table"

@@ -97,6 +97,7 @@ readme__terminal <- function(options) {
     cache <- file.path(tools::R_user_dir("epwshiftr", "cache"), "readme")
     inputs <- c(
         file.path(root, "DESCRIPTION"),
+        file.path(root, "tools/readme-asciicast.R"),
         list.files(file.path(root, "R"), pattern = "[.]R$", full.names = TRUE),
         file.path(cache, c("Singapore.epw", "SanFrancisco.epw"))
     )
@@ -144,8 +145,12 @@ readme__terminal <- function(options) {
             c(
                 paste0(".libPaths(", literal(.libPaths()), ")"),
                 load_line,
-                paste0("setwd(", literal(cache), ")"),
-                "unlink('future-epw-batch', recursive = TRUE)",
+                paste0("cache_dir <- ", literal(cache)),
+                "work_dir <- file.path(tempdir(), 'epwshiftr-readme')",
+                "unlink(work_dir, recursive = TRUE)",
+                "dir.create(work_dir, recursive = TRUE, showWarnings = FALSE)",
+                "file.copy(file.path(cache_dir, c('Singapore.epw', 'SanFrancisco.epw')), work_dir, overwrite = TRUE)",
+                "setwd(work_dir)",
                 # Match an ordinary colour-capable terminal.
                 "options(width = 110, cli.width = 110, cli.num_colors = 256, epwshiftr.ui_height = 30)",
                 "stopifnot(isatty(stdout()), isatty(stderr()))",
@@ -164,11 +169,14 @@ readme__terminal <- function(options) {
                 "}",
                 "stopifnot(identical(shift_status(batch), 'completed'))",
                 paste0(
-                    "saveRDS(list(batch_id = batch@ids$batch_id), ",
+                    "saveRDS(list(batch_id = shift_id(batch)), ",
                     literal(result_path),
                     ")"
                 ),
-                "Sys.sleep(8)"
+                "Sys.sleep(8)",
+                "unlink(file.path(cache_dir, c('future-epw-batch', 'store')), recursive = TRUE)",
+                "invisible(file.copy('future-epw-batch', cache_dir, recursive = TRUE))",
+                "invisible(file.copy('store', cache_dir, recursive = TRUE))"
             ),
             runner
         )

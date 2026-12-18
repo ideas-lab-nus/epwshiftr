@@ -14,7 +14,9 @@
       | daily   | epwshiftr         | power          | representative_year | experimental |
       +---------+-------------------+----------------+---------------------+--------------+
       # i 13 more row(s). Use `print(x, n = Inf)` for all rows.
-      # i 16 more column(s): label, reconstruction_label, default_reconstruction, required_inputs, optional_inputs, source_frequencies, ... (+10 more). Use `as.data.table(x)` or `print(x, all = TRUE)`.
+      # i 16 more column(s): label, reconstruction_label, default_reconstruction, required_inputs,
+      #   optional_inputs, source_frequencies, ... (+10 more). Use `as.data.table(x)` or `print(x, all =
+      #   TRUE)`.
     Code
       print(tr[scale == "monthly"], width = 100L)
     Output
@@ -27,7 +29,9 @@
       | monthly | epwshiftr         | -              | representative_year | production   |
       | monthly | bws_btws          | -              | representative_year | experimental |
       +---------+-------------------+----------------+---------------------+--------------+
-      # i 16 more column(s): label, reconstruction_label, default_reconstruction, required_inputs, optional_inputs, source_frequencies, ... (+10 more). Use `as.data.table(x)` or `print(x, all = TRUE)`.
+      # i 16 more column(s): label, reconstruction_label, default_reconstruction, required_inputs,
+      #   optional_inputs, source_frequencies, ... (+10 more). Use `as.data.table(x)` or `print(x, all =
+      #   TRUE)`.
     Code
       print(tr[1:3, .(method, status)], width = 100L)
     Output
@@ -53,7 +57,8 @@
       | monthly | bws_btws          | -              | representative_year | experimental |                1 | ok          |
       +---------+-------------------+----------------+---------------------+--------------+------------------+-------------+
       # i 14 more row(s). Use `print(x, n = Inf)` for all rows.
-      # i 15 more column(s): label, reconstruction_label, default_reconstruction, required_inputs, optional_inputs, source_frequencies, ... (+9 more). Use `as.data.table(x)` or `print(x, all = TRUE)`.
+      # i 15 more column(s): label, reconstruction_label, default_reconstruction, required_inputs, optional_inputs,
+      #   source_frequencies, ... (+9 more). Use `as.data.table(x)` or `print(x, all = TRUE)`.
     Code
       print(tr[1:2, .(method, `my note` = label)], width = 40L)
     Output
