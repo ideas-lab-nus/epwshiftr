@@ -156,7 +156,8 @@ shift_print__display_path <- function(path, temp_root = tempdir()) {
     if (
         is.null(path) ||
             !length(path) ||
-            (is.character(path) && (is.na(path[[1L]]) || !nzchar(path[[1L]])))
+            (is.atomic(path) && is.na(path[[1L]])) ||
+            (is.character(path) && !nzchar(path[[1L]]))
     ) {
         return(NULL)
     }
@@ -164,6 +165,7 @@ shift_print__display_path <- function(path, temp_root = tempdir()) {
     checkmate::assert_string(temp_root, min.chars = 1L)
     lex <- function(v) sub("/+$", "", gsub("\\\\", "/", path.expand(v)))
     norm <- function(p) lex(normalizePath(p, winslash = "/", mustWork = FALSE))
+    exp_p <- lex(path)
     compact <- function(cand, root, label = "<tempdir>") {
         win <- grepl("^[A-Za-z]:/", cand) || grepl("^[A-Za-z]:/", root)
         ck <- if (win) tolower(cand) else cand
@@ -177,7 +179,6 @@ shift_print__display_path <- function(path, temp_root = tempdir()) {
         NULL
     }
     match_root <- function(root, label) {
-        exp_p <- lex(path)
         if (!is.null(hit <- compact(exp_p, lex(root), label = label))) {
             return(hit)
         }

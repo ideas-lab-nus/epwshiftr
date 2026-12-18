@@ -143,20 +143,22 @@ batch <- shift_epw_future(
 
 ```{r restore-example, include = FALSE}
 # The recording runs in a separate R process inside a key-scoped work directory.
-# Link its persisted store and outputs into `cache` and reopen its batch cleanly.
+# Inspect and verify its outputs directly in `work_dir` without modifying `cache`.
 recording <- readLines(file.path(cache, "terminal", "latest"))
 receipt <- readRDS(file.path(recording, "results.rds"))
-work_dir <- if (!is.null(receipt$work_dir)) receipt$work_dir else cache
-unlink(c("future-epw-batch", "store"), recursive = TRUE)
-if (!identical(normalizePath(work_dir, winslash = "/", mustWork = FALSE), normalizePath(cache, winslash = "/", mustWork = FALSE))) {
-    stopifnot(
-        file.symlink(file.path(work_dir, "future-epw-batch"), "future-epw-batch"),
-        file.symlink(file.path(work_dir, "store"), "store")
+work_dir <- receipt$work_dir
+stopifnot(
+    !is.null(work_dir),
+    nzchar(work_dir),
+    dir.exists(work_dir),
+    !identical(
+        normalizePath(work_dir, winslash = "/", mustWork = FALSE),
+        normalizePath(cache, winslash = "/", mustWork = FALSE)
     )
-}
+)
 batch <- shift_get(receipt$batch_id, store = file.path(work_dir, "store"))
 stopifnot(identical(shift_status(batch), "completed"))
-unlink(c("era5-epw", "era5-tmy"), recursive = TRUE)
+knitr::opts_knit$set(root.dir = work_dir)
 ```
 
 Verify every delivered EPW offline against `lock.json` and summarize weather
@@ -167,6 +169,11 @@ shift_verify("future-epw-batch/lock.json")
 
 summary <- shift_summary(batch, weather = TRUE)
 summary[, .(site_id, method, weather_hours, mean_temperature_c)]
+```
+
+```{r restore-cache-root, include = FALSE}
+knitr::opts_knit$set(root.dir = cache)
+unlink(file.path(cache, c("era5-epw", "era5-tmy")), recursive = TRUE)
 ```
 
 ### ERA5 reference and TMY EPWs

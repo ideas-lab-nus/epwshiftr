@@ -107,8 +107,8 @@ weather statistics:
 shift_verify("future-epw-batch/lock.json")
 #> ══ Lock Verification [future_epw] ══════════════════════════════════════════════
 #> • Result: 4/4 output(s) valid (ok: 4)
-#> • Lock SHA-256: e434576abed6
-#> • Spec SHA-256: b6d9973f3459
+#> • Lock SHA-256: 50c5bf14b7e1
+#> • Spec SHA-256: f5b221b1e07e
 #> ── Outputs ─────────────────────────────────────────────────────────────────────
 #> ┌──────────────────────────────┬────────┬──────┬─────┬──────────┬────┐
 #> │ Product Id                   │ Status │ Size │ SHA │ Readback │ QA │
@@ -121,12 +121,16 @@ shift_verify("future-epw-batch/lock.json")
 
 summary <- shift_summary(batch, weather = TRUE)
 summary[, .(site_id, method, weather_hours, mean_temperature_c)]
-#>         site_id            method weather_hours mean_temperature_c
-#>          <char>            <char>         <int>              <num>
-#> 1: SanFrancisco original_morphing          8760           15.75700
-#> 2: SanFrancisco          bws_btws          8760           15.75700
-#> 3:    Singapore original_morphing          8760           28.38965
-#> 4:    Singapore          bws_btws          8760           28.38965
+#> # <shift_table> 4 x 4
+#> ┌──────────────┬───────────────────┬───────────────┬────────────────────┐
+#> │ site_id      │ method            │ weather_hours │ mean_temperature_c │
+#> │ <char>       │ <char>            │ <int>         │ <num>              │
+#> ├──────────────┼───────────────────┼───────────────┼────────────────────┤
+#> │ SanFrancisco │ original_morphing │          8760 │             15.757 │
+#> │ SanFrancisco │ bws_btws          │          8760 │             15.757 │
+#> │ Singapore    │ original_morphing │          8760 │              28.39 │
+#> │ Singapore    │ bws_btws          │          8760 │              28.39 │
+#> └──────────────┴───────────────────┴───────────────┴────────────────────┘
 ```
 
 ### ERA5 reference and TMY EPWs
@@ -162,7 +166,7 @@ tmy <- shift_epw_aggregate(
 shift_lock(tmy, path = "era5-tmy/lock.json")
 #> ══ Workflow Lock [aggregate_epw] ═══════════════════════════════════════════════
 #> • Schema: 1.0.0
-#> • Created: 2026-12-11T12:46:27Z
+#> • Created: 2026-12-18T05:59:43Z
 #> • Spec SHA-256: 3a35ed5f235d
 #> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
 #> • Input EPWs: 3 files (2020, 2021, 2023)
@@ -170,7 +174,7 @@ shift_lock(tmy, path = "era5-tmy/lock.json")
 #> ┌──────────────────────────┬────────┬──────────────────────┬────┬──────────┐
 #> │ Product Id               │ Size   │ Status               │ QA │ Readback │
 #> ├──────────────────────────┼────────┼──────────────────────┼────┼──────────┤
-#> │ Singapore--...87d5763bcc │ 2.3 MB │ usable_with_warnings │  ✔ │     ✔    │
+#> │ Singapore--...15ae970b22 │ 2.3 MB │ usable_with_warnings │  ✔ │     ✔    │
 #> └──────────────────────────┴────────┴──────────────────────┴────┴──────────┘
 ```
 

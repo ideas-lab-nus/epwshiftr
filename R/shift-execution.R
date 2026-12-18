@@ -537,6 +537,7 @@ shift_batch_execution__job_main <- function(root, id) {
         },
         timeout = 60
     )
+    invisible(TRUE)
 }
 # }}}
 

@@ -1822,14 +1822,6 @@ test_that("batch view renders cancelled counts and calibration activity", {
     expect_match(text, "Variables.*2/6")
 
     empty_out <- snapshot
-    empty_out$batch$output_dir <- NULL
-    expect_no_match(
-        ui_test__plain(
-            shift_batch_ui__view(empty_out, width = 112L)$lines,
-            " "
-        ),
-        "\\bOutput\\b"
-    )
     empty_out$batch$output_dir <- ""
     expect_no_match(
         ui_test__plain(

@@ -173,4 +173,42 @@ test_that("shift_run_store__live_snapshot_write scopes single and multi-member o
     )))
 })
 
+test_that("shift_run_store__retry_locked retries only manifest lock errors until timeout", {
+    now_clock <- as.POSIXct("2026-01-01 00:00:00", tz = "UTC")
+    attempts <- 0L
+    res <- shift_run_store__retry_locked(
+        function() {
+            attempts <<- attempts + 1L
+            if (attempts < 3L) {
+                stop(simpleError(
+                    'Could not set lock on file "manifest.duckdb"'
+                ))
+            }
+            "connected"
+        },
+        timeout = 2,
+        interval = 0.1,
+        now_fn = function() now_clock,
+        sleep_fn = function(sec) now_clock <<- now_clock + sec
+    )
+    expect_identical(res, "connected")
+    expect_identical(attempts, 3L)
+
+    non_lock <- 0L
+    expect_error(
+        shift_run_store__retry_locked(
+            function() {
+                non_lock <<- non_lock + 1L
+                stop(simpleError("corrupt database header"))
+            },
+            timeout = 2,
+            interval = 0.1,
+            now_fn = function() now_clock,
+            sleep_fn = function(sec) now_clock <<- now_clock + sec
+        ),
+        "corrupt database header"
+    )
+    expect_identical(non_lock, 1L)
+})
+
 # vim: fdm=marker :

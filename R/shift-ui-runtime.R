@@ -681,6 +681,7 @@ shift_batch_ui__watch <- function(
                 now_fn = now_fn,
                 sleep_fn = sleep_fn
             )
+            x <- refresh_fn(x)
         }
     }
     x

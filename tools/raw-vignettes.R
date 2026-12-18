@@ -358,25 +358,15 @@ vignette__render <- function(names = NULL) {
         add = TRUE
     )
 
-    outputs <- rawvignette::precompile_raw_vignettes(names = names)
-
-    article_paths <- outputs[grepl("[.]Rmd$", outputs)]
-    if (!length(article_paths)) {
-        article_paths <- if (is.null(names)) {
-            list.files(
-                "vignettes",
-                pattern = "[.]Rmd$",
-                recursive = TRUE,
-                full.names = TRUE
-            )
-        } else {
-            expected_outputs
-        }
+    render_names <- if (is.null(names)) {
+        NULL
+    } else {
+        sub("[.]Rmd$", "", sub("^vignettes-raw/", "", target_sources))
     }
-    missing_outputs <- setdiff(
-        expected_outputs,
-        gsub("\\\\", "/", article_paths)
-    )
+    outputs <- rawvignette::precompile_raw_vignettes(names = render_names)
+
+    article_paths <- gsub("\\\\", "/", outputs[grepl("[.]Rmd$", outputs)])
+    missing_outputs <- setdiff(expected_outputs, article_paths)
     if (length(missing_outputs) || any(!file.exists(expected_outputs))) {
         stop(
             "Requested vignette render did not produce expected output(s):\n",

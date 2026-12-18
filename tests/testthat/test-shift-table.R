@@ -160,8 +160,16 @@ test_that("shift_id() and tabular inspection entry points return shift_table con
     multi_header <- paste(multi_box[!grepl("^#", multi_box)], collapse = "\n")
     expect_match(multi_header, "weather_year")
 
-    outs_mixed <- data.table::copy(outs)
-    outs_mixed[1L, export_path := NA_character_]
+    outs_mixed <- shift_table__new(
+        data.table::rbindlist(list(outs, outs)),
+        view = "outputs"
+    )
+    data.table::set(
+        outs_mixed,
+        i = 1L,
+        j = "export_path",
+        value = NA_character_
+    )
     mixed_box <- capture.output(print(outs_mixed, width = 200L))
     mixed_header <- paste(mixed_box[!grepl("^#", mixed_box)], collapse = "\n")
     expect_match(mixed_header, "\\bpath\\b")

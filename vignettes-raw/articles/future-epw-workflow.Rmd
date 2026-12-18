@@ -146,6 +146,13 @@ status table:
 res
 ```
 
+```{r assert-main-workflow, include = FALSE}
+stopifnot(
+    identical(shift_status(res), "completed"),
+    nrow(shift_outputs(res)) == 4L
+)
+```
+
 Each row under `Method and model runs` reports the selected transform `scale`,
 scientific `method`, `model`, `member`, `grid`, and completion `status`.
 
@@ -186,9 +193,10 @@ verified outputs without manually parsing `.epw` files. By default it returns at
 most `n = 100L` rows across the batch; pass `n = Inf` to read all hours, filter
 rows with `case_id`, select columns with `columns`, and keep `"experiment_id"`
 and `"period"` in `columns` when analyzing multiple scenarios or periods
-together. Representative-year EPW rows display calendar year `2001` with a
-`UTC` label because the EPW reader constructs end-of-hour calendar timestamps
-without applying the station timezone offset.
+together. The bundled Singapore IWEC baseline preserves calendar year `2001`;
+the EPW reader labels hourly timestamps as `UTC` while keeping local standard
+end-of-hour timestamps without applying the station timezone offset (and only
+falls back to `2001` when source years are missing or out of range).
 
 ```{r inspect-weather-data}
 shift_data(
@@ -267,8 +275,8 @@ scientific settings:
     downloading or running morphing, so you can review `shift_inspect(plan, "explain")`
     before launching with `shift_run(plan)`.
   - `background = TRUE` starts the workflow in a detached R process and returns
-    immediately; monitor it with `shift_watch(run)` or stop it with
-    `shift_cancel(run)`.
+    once model discovery and plan preparation complete; monitor it with
+    `shift_watch(run)` or stop it with `shift_cancel(run)`.
   - `internal_outputs = FALSE` (the default) exports verified EPWs directly to
     `dir` and avoids storing duplicate internal copies in the store; pass
     `internal_outputs = TRUE` only if you explicitly want duplicate store copies
@@ -332,6 +340,13 @@ bg <- shift_watch(bg, ui = shift_ui(progress = "log"))
 shift_status(bg)
 ```
 
+```{r assert-background-workflow, include = FALSE}
+stopifnot(
+    identical(shift_status(bg), "completed"),
+    nrow(shift_outputs(bg)) == 1L
+)
+```
+
 ### Bias-Adjustment Methods with ERA5 Calibration (`shift_era5()`)
 
 Methods that declare an observational calibration role—such as
@@ -378,6 +393,13 @@ res_cal
 
 ```{r era5-calibration-summary}
 shift_summary(res_cal, weather = TRUE)
+```
+
+```{r assert-era5-workflow, include = FALSE}
+stopifnot(
+    identical(shift_status(res_cal), "completed"),
+    nrow(shift_outputs(res_cal)) == 4L
+)
 ```
 
 ## Next Steps and Companion Articles

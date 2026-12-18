@@ -1512,26 +1512,18 @@ subset_adapter__materialize_to_store <- function(
 subset_adapter__connect_read_only <- function(
     db_path,
     timeout = 10,
-    interval = 0.1
+    interval = 0.1,
+    now_fn = Sys.time,
+    sleep_fn = Sys.sleep
 ) {
     checkmate::assert_string(db_path, min.chars = 1L)
-    checkmate::assert_number(timeout, lower = 0, finite = TRUE)
-    checkmate::assert_number(interval, lower = 0.01, finite = TRUE)
-    started <- Sys.time()
-    repeat {
-        conn <- tryCatch(
-            ddb_connect(db_path, read_only = TRUE),
-            error = identity
-        )
-        if (!inherits(conn, "error")) {
-            return(conn)
-        }
-        elapsed <- as.numeric(difftime(Sys.time(), started, units = "secs"))
-        if (!shift_run_store__manifest_locked(conn) || elapsed >= timeout) {
-            stop(conn)
-        }
-        Sys.sleep(interval)
-    }
+    shift_run_store__retry_locked(
+        function() ddb_connect(db_path, read_only = TRUE),
+        timeout = timeout,
+        interval = interval,
+        now_fn = now_fn,
+        sleep_fn = sleep_fn
+    )
 }
 # }}}
 

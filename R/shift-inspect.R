@@ -3137,7 +3137,7 @@ shift_inspect__subset_coverage <- function(stage) {
             "Acquisition manifest not found at {.path {manifest_path}}."
         )
     }
-    conn <- ddb_connect(manifest_path, read_only = TRUE)
+    conn <- subset_adapter__connect_read_only(manifest_path)
     on.exit(ddb_disconnect(conn), add = TRUE)
 
     empty_dt <- shift_inspect__empty_subset_coverage()

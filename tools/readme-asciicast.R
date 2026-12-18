@@ -111,13 +111,15 @@ readme__terminal <- function(options) {
         list(
             code = options$code,
             inputs = unname(tools::md5sum(inputs)),
-            cache = cache
+            cache = cache,
+            cache_isolation = "isolated-v1"
         ),
         algo = "sha256"
     )
     recording <- file.path(cache, "terminal", key)
     dir.create(recording, recursive = TRUE, showWarnings = FALSE)
     work_dir <- file.path(recording, "work")
+    rec_cache <- file.path(recording, "epwshiftr-cache")
     cast_path <- file.path(recording, "session.cast")
     result_path <- file.path(recording, "results.rds")
 
@@ -157,13 +159,16 @@ readme__terminal <- function(options) {
                 load_line,
                 paste0("cache_dir <- ", literal(cache)),
                 paste0("work_dir <- ", literal(work_dir)),
+                paste0("rec_cache <- ", literal(rec_cache)),
                 "unlink(work_dir, recursive = TRUE)",
+                "unlink(rec_cache, recursive = TRUE)",
                 "dir.create(work_dir, recursive = TRUE, showWarnings = FALSE)",
+                "dir.create(rec_cache, recursive = TRUE, showWarnings = FALSE)",
                 "stopifnot(all(file.copy(file.path(cache_dir, c('Singapore.epw', 'SanFrancisco.epw')), work_dir, overwrite = TRUE)))",
                 "setwd(work_dir)",
                 # Match an ordinary colour-capable terminal while hiding absolute
                 # user paths behind compact relative display paths.
-                "options(width = 110, cli.width = 110, cli.num_colors = 256, epwshiftr.ui_height = 30, epwshiftr.ui.display_root = work_dir)",
+                "options(width = 110, cli.width = 110, cli.num_colors = 256, epwshiftr.ui.height = 30, epwshiftr.ui.display_root = work_dir, epwshiftr.dir.cache = rec_cache)",
                 "stopifnot(isatty(stdout()), isatty(stderr()))",
                 "cat('\\033[2J\\033[H')",
                 paste0(
@@ -221,6 +226,8 @@ readme__terminal <- function(options) {
         }
         batch_id <- readLines(batch_out, warn = FALSE)[[1L]]
         verifier <- file.path(recording, "verify.R")
+        lock_file <- file.path(work_dir, "future-epw-batch", "lock.json")
+        store_dir <- file.path(work_dir, "store")
         writeLines(
             c(
                 paste0(".libPaths(", literal(.libPaths()), ")"),
@@ -230,20 +237,26 @@ readme__terminal <- function(options) {
                     "reopened <- shift_get(",
                     literal(batch_id),
                     ", store = ",
-                    literal(file.path(work_dir, "store")),
+                    literal(store_dir),
                     ")"
                 ),
                 "stopifnot(identical(shift_status(reopened), 'completed'))",
+                paste0("lock_file <- ", literal(lock_file)),
+                "verified <- shift_verify(lock_file)",
+                "stopifnot(isTRUE(attr(verified, 'all_valid')))",
+                "lock_doc <- jsonlite::read_json(lock_file, simplifyVector = FALSE)",
+                "cmip6_inputs <- lock_doc$inputs$cmip6",
+                "stopifnot(length(cmip6_inputs) > 0L)",
+                "protocols <- vapply(cmip6_inputs, function(x) as.character(x$used_replica$protocol), character(1L))",
+                "if (!all(protocols == 'opendap')) stop(paste('Non-OPeNDAP protocol used:', paste(unique(protocols), collapse = ', ')), call. = FALSE)",
                 paste0(
-                    "verified <- shift_verify(",
-                    literal(file.path(
-                        work_dir,
-                        "future-epw-batch",
-                        "lock.json"
-                    )),
-                    ")"
+                    "st <- esg_store(",
+                    literal(store_dir),
+                    ", create = FALSE)"
                 ),
-                "stopifnot(isTRUE(attr(verified, 'all_valid')))"
+                "on.exit(try(st$close(), silent = TRUE), add = TRUE)",
+                "dl <- st$query(\"SELECT file_key FROM file_catalog WHERE local_path IS NOT NULL AND local_path <> ''\")",
+                "if (nrow(dl) > 0L) stop('Unexpected HTTP-downloaded files in README store.', call. = FALSE)"
             ),
             verifier
         )

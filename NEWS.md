@@ -70,10 +70,9 @@
   `ShiftRun` handles. `shift_extract()` supports both catalog-backed extraction
   and direct independent multi-city CMIP6 acquisition from `shift_cmip6()`
   (accepting named ESGF index-node aliases such as `"ORNL"` and `"DKRZ"` as
-  well as full URLs, defaulting to an `"ORNL"`-first failover order with
-  local time filtering of multi-file CMIP6 catalogs and distinct index-node
-  transport vs JSON parse diagnostics)
-  without requiring baseline EPWs, including separate historical and scenario
+  well as full URLs, defaulting to an `"ORNL"`-first failover order with local
+  time filtering of multi-file CMIP6 catalogs and distinct index-node transport
+  vs JSON parse diagnostics) without requiring baseline EPWs, including separate historical and scenario
   year ranges (`years = list(historical = ..., future = ...)`), `transform`- or
   `variables`-driven selection, `acquisition = c("opendap", "auto", "http")`
   (OPeNDAP multi-replica failover with optional per-file HTTP fallback into the
@@ -163,8 +162,8 @@
 
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
-  transform specification without downloading NetCDF payloads (defaulting to an
-  `"ORNL"`-first `index_nodes` order matching `shift_cmip6()`) (#133, #242,
+  transform specification without downloading NetCDF payloads (defaulting
+  `index_nodes` to `"ORNL"` like `shift_cmip6()`'s primary node) (#133, #242,
   #269, #364).
 
 ### ERA5 reference weather & reanalysis EPW workflows

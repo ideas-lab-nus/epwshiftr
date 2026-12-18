@@ -351,13 +351,11 @@ shift_job__wait_for_exit <- function(
     now_fn = shift_job__watch_now,
     sleep_fn = shift_job__watch_sleep
 ) {
+    if (!length(pid)) {
+        return(invisible(TRUE))
+    }
     pid <- suppressWarnings(as.integer(pid[[1L]]))
-    if (
-        !length(pid) ||
-            is.na(pid) ||
-            pid <= 0L ||
-            identical(pid, Sys.getpid())
-    ) {
+    if (is.na(pid) || pid <= 0L || identical(pid, Sys.getpid())) {
         return(invisible(TRUE))
     }
     started <- now_fn()
@@ -472,7 +470,10 @@ shift_watch <- function(
         jobs <- data.table::as.data.table(last@meta$jobs)
         if (nrow(jobs)) {
             latest <- jobs[which.max(jobs[["attempt"]])]
-            if (identical(as.character(latest$mode[[1L]]), "process")) {
+            if (
+                nrow(latest) &&
+                    identical(as.character(latest$mode[[1L]]), "process")
+            ) {
                 shift_job__wait_for_exit(latest$pid[[1L]])
             }
         }

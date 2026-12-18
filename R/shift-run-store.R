@@ -121,6 +121,36 @@ shift_run_store__with_store_or_locked <- function(
 }
 # }}}
 
+# Retry a DuckDB open callback with bounded waits only when an OS cross-process
+# manifest lock error is observed; all other errors propagate immediately.
+# shift_run_store__retry_locked {{{
+shift_run_store__retry_locked <- function(
+    fn,
+    timeout = 60,
+    interval = 0.1,
+    now_fn = Sys.time,
+    sleep_fn = Sys.sleep
+) {
+    checkmate::assert_function(fn)
+    checkmate::assert_number(timeout, lower = 0, finite = TRUE)
+    checkmate::assert_number(interval, lower = 0.01, finite = TRUE)
+    checkmate::assert_function(now_fn)
+    checkmate::assert_function(sleep_fn)
+    started <- now_fn()
+    repeat {
+        opened <- tryCatch(fn(), error = identity)
+        if (!inherits(opened, "error")) {
+            return(opened)
+        }
+        elapsed <- as.numeric(difftime(now_fn(), started, units = "secs"))
+        if (!shift_run_store__manifest_locked(opened) || elapsed >= timeout) {
+            stop(opened)
+        }
+        sleep_fn(interval)
+    }
+}
+# }}}
+
 # Open the worker manifest with bounded retries because an immediate status or
 # cancel call may briefly own DuckDB between process launch and worker startup.
 # shift_run_store__open_with_retry {{{
@@ -131,23 +161,11 @@ shift_run_store__open_with_retry <- function(
     interval = 0.1
 ) {
     checkmate::assert_flag(create)
-    checkmate::assert_number(timeout, lower = 0, finite = TRUE)
-    checkmate::assert_number(interval, lower = 0.01, finite = TRUE)
-    started <- Sys.time()
-    repeat {
-        store <- tryCatch(
-            shift_run_store__open(store_path, create = create),
-            error = function(e) e
-        )
-        if (!inherits(store, "error")) {
-            return(store)
-        }
-        elapsed <- as.numeric(difftime(Sys.time(), started, units = "secs"))
-        if (!shift_run_store__manifest_locked(store) || elapsed >= timeout) {
-            stop(store)
-        }
-        Sys.sleep(interval)
-    }
+    shift_run_store__retry_locked(
+        function() shift_run_store__open(store_path, create = create),
+        timeout = timeout,
+        interval = interval
+    )
 }
 # }}}
 

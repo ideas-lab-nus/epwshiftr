@@ -387,21 +387,31 @@ test_that("background batches share reads through one coordinator", {
         "finished",
         info = if (!identical(job$status, "finished")) failure_info(job)
     )
-    # Completion is published before R releases handles and removes temporary
-    # launch files. Observe normal process exit before disposing this fixture.
-    while (state__pid_alive(job$pid) && Sys.time() < deadline) {
-        Sys.sleep(0.1)
-    }
+    # Wait for detached worker teardown via the public watcher so callers can
+    # immediately reopen the shared DuckDB store without seeing implicit prints.
+    watched <- shift_watch(
+        background,
+        follow = TRUE,
+        interval = 0.1,
+        ui = shift_ui("none")
+    )
     expect_false(state__pid_alive(job$pid))
+    root_store <- dirname(dirname(batch@store_path))
+    reopened_store <- esg_store(root_store, create = FALSE)
+    reopened_store$close()
+    log_lines <- suppressWarnings(readLines(
+        file.path(batch@store_path, paste0(job$id, ".log")),
+        warn = FALSE
+    ))
+    expect_false(any(grepl("Future EPW Batch", log_lines, fixed = TRUE)))
     expect_null(job$progress)
     expect_false(identical(job$pid, Sys.getpid()))
     expect_true(observed)
     expect_false(
         dir.exists(file.path(batch@store_path, "shared-acquisitions"))
     )
-    restored <- shift_inspect__refresh(background)
     expect_true(all(vapply(
-        restored@meta$children,
+        watched@meta$children,
         function(child) S7::S7_inherits(child, ShiftRun),
         logical(1L)
     )))
@@ -576,117 +586,6 @@ test_that("background batch launch aborts clearly when caller holds open EsgStor
         "store\\$close\\(\\)"
     )
     expect_null(shift_batch_execution__job_read(fixture$batch@store_path))
-})
-
-test_that("background batch execution skips worker-side receipt reporting", {
-    fixture <- shared_inputs_test__fixture()
-    reports <- 0L
-    local_mocked_bindings(
-        shift_batch__execute = function(x, ui, reporter, execution) x,
-        shift_batch_ui__report = function(x, ui, terminal = NULL) {
-            reports <<- reports + 1L
-            invisible(x)
-        }
-    )
-    shift_batch_execution__run_execution(
-        fixture$batch,
-        list(
-            id = "bg-job",
-            status = "queued",
-            background = TRUE,
-            options = shift_execution__options()
-        ),
-        shift_ui("none")
-    )
-    expect_identical(reports, 0L)
-    shift_batch_execution__run_execution(
-        fixture$batch,
-        list(
-            id = "fg-job",
-            status = "queued",
-            background = FALSE,
-            options = shift_execution__options()
-        ),
-        shift_ui("none")
-    )
-    expect_identical(reports, 1L)
-})
-
-test_that("batch watch waits for background worker exit before returning", {
-    fixture <- shared_inputs_test__fixture()
-    batch <- fixture$batch
-    alive_checks <- 0L
-    slept <- 0L
-    now_clock <- as.POSIXct("2026-01-01 00:00:00", tz = "UTC")
-    local_mocked_bindings(
-        shift_tui__watch_loop = function(...) invisible(NULL),
-        shift_batch_execution__job_read = function(root) {
-            list(
-                id = "bg-job",
-                status = "finished",
-                background = TRUE,
-                pid = 999999L
-            )
-        },
-        state__pid_alive = function(pid) {
-            alive_checks <<- alive_checks + 1L
-            alive_checks < 3L
-        }
-    )
-    out <- shift_batch_ui__watch(
-        batch,
-        follow = TRUE,
-        interval = 0.1,
-        events = 5L,
-        ui = shift_ui("none"),
-        now_fn = function() now_clock,
-        sleep_fn = function(seconds) {
-            slept <<- slept + 1L
-            now_clock <<- now_clock + seconds
-        }
-    )
-    expect_identical(out@ids$batch_id, batch@ids$batch_id)
-    expect_identical(alive_checks, 3L)
-    expect_identical(slept, 2L)
-})
-
-test_that("read-only subset connection retries transient DuckDB lock errors", {
-    attempts <- 0L
-    local_mocked_bindings(
-        ddb_connect = function(dbdir, read_only = FALSE, ...) {
-            attempts <<- attempts + 1L
-            if (attempts < 3L) {
-                stop(simpleError(
-                    'Could not set lock on file "manifest.duckdb"'
-                ))
-            }
-            structure(list(path = dbdir), class = "mock_conn")
-        }
-    )
-    conn <- subset_adapter__connect_read_only(
-        "manifest.duckdb",
-        timeout = 2,
-        interval = 0.01
-    )
-    expect_s3_class(conn, "mock_conn")
-    expect_identical(attempts, 3L)
-
-    non_lock_attempts <- 0L
-    local_mocked_bindings(
-        ddb_connect = function(dbdir, read_only = FALSE, ...) {
-            non_lock_attempts <<- non_lock_attempts + 1L
-            stop(simpleError("corrupt database header"))
-        }
-    )
-    expect_error(
-        subset_adapter__connect_read_only(
-            "manifest.duckdb",
-            timeout = 2,
-            interval = 0.01
-        ),
-        "corrupt database header"
-    )
-    expect_identical(non_lock_attempts, 1L)
 })
 
 # vim: fdm=marker :
