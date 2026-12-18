@@ -1011,7 +1011,10 @@ test_that("dry-run batch receipts reopen offline through CLI and R", {
     # Borders must not truncate persisted identifiers, Unicode paths, or
     # diagnostics after the content budget becomes four columns narrower.
     snapshot$batch$batch_id <- paste0("batch_", strrep("abcdef", 18L))
-    snapshot$batch$output_dir <- paste0("/天气/", strrep("future-output/", 12L))
+    snapshot$batch$output_dir <- paste0(
+        "/天气/",
+        paste(rep("future-output", 12L), collapse = "/")
+    )
     snapshot$diagnostics <- data.table::data.table(
         method = "original_morphing",
         model = "Model-A",
