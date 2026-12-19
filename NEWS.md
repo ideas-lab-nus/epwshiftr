@@ -130,14 +130,13 @@
 
 * Added standard JSON Schema (Draft 2020-12) reproducible workflow
   specifications (`Spec`) and execution provenance locks (`Lock`) spanning all
-  four native pipelines—independent CMIP6/ERA5 extraction, ERA5 reanalysis
-  annual EPW generation, future EPW generation (including multi-year annual EPW
-  sequences and built-in multi-year aggregation), and independent multi-year
-  EPW aggregation—exported on demand via `shift_spec()` and `shift_lock()`,
-  optionally emitted automatically on terminal completion (foreground, resumed,
-  and background runs) via `shift_control(write_lock = TRUE)`, and checked
-  offline via `shift_verify()` (accepting `dir` or `store` for store-relative
-  extraction locks saved outside the store root). Locks bind `spec_sha256`,
+  five native pipelines (`future_epw`, `extract_cmip6`, `extract_era5`,
+  `reanalysis_epw`, and `aggregate_epw`)—exported on demand via `shift_spec()`
+  and `shift_lock()`, optionally emitted automatically on terminal completion
+  (foreground, resumed, and background runs) via `shift_control(write_lock =
+  TRUE)`, and checked offline via `shift_verify()` (accepting `dir` or `store`
+  for store-relative extraction locks saved outside the store root, with
+  console-width-responsive `product_id` display). Locks bind `spec_sha256`,
   software environment versions, baseline EPW metadata and SHA-256 digests,
   CMIP6 climate file identities separated from file replica candidates, 2x2
   spatial neighborhoods with native CF calendars, ERA5 provenance and raw asset
@@ -147,19 +146,21 @@
   or mandatory absolute paths (#345, #356, #357).
 
 * Added `shift_replay()` supporting `"strict"`, `"upgrade"`, and `"verify"`
-  reproduction modes across all four native pipelines, with cross-machine
+  reproduction modes across all five native pipelines, with cross-machine
   baseline and input path rebinding (`baselines`, `inputs`), cross-node CMIP6
   replica failover preserving pinned `version`/`tracking_id`/checksum and
-  OPeNDAP 2x2 boundaries, fail-fast diagnostics on baseline mismatches or
-  retracted climate files, 3-tier output drift classification (`"bit_exact"`,
-  `"numerically_equivalent"`, `"materially_drifted"`) under configurable
-  per-field physical tolerances, evidence-only `drift_causes` attribution, and
-  chained provenance locks via `parent_lock_sha256`. Added matching CLI support
-  for Draft 2020-12 declarative `Spec` workflow configuration (`epwshiftr shift
+  OPeNDAP 2x2 boundaries, fail-fast diagnostics with compacted `<tempdir>`
+  paths on baseline mismatches or retracted climate files, 3-tier output drift
+  classification (`"bit_exact"`, `"numerically_equivalent"`,
+  `"materially_drifted"`) under configurable per-field physical tolerances,
+  evidence-only `drift_causes` attribution, structural drift explanations (such
+  as missing-sentinel or timeline mismatches) in replay details, and chained
+  provenance locks via `parent_lock_sha256`. Added matching CLI support for
+  Draft 2020-12 declarative `Spec` workflow configuration (`epwshiftr shift
   config example|validate` and `epwshiftr shift run --config`) alongside
   `epwshiftr shift spec`, `shift lock`, `shift verify`, and `shift replay`
-  subcommands, documented in the new `reproducible-workflows` article (#346,
-  #350).
+  subcommands with compacted local display paths and compact `product_id`
+  tables, documented in the `reproducible-workflows` article (#346, #350).
 
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
@@ -341,8 +342,11 @@
   reference EPWs (with live-executed multi-city ERA5 ARCO conversion,
   TMY/TMY3/XMY comparison plots, and shared-store extraction), EPW morphing,
   future EPW workflows (with live-executed `shift_epw_future()`, background
-  `shift_watch()`, and ERA5 calibration examples), troubleshooting, and the CLI
-  (#108, #121, #286, #335, #338, #364, #366).
+  `shift_watch()`, and ERA5 calibration examples), reproducible workflows (with
+  live-executed CMIP6/ERA5/TMY `Spec`/`Lock` export, offline verification,
+  strict and upgrade replay, baseline-upgrade comparison plots, and CLI
+  automation), troubleshooting, and the CLI (#108, #121, #286, #335, #338,
+  #364, #366).
 
 # epwshiftr 0.1.4
 
