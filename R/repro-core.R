@@ -3108,7 +3108,8 @@ repro__product_id_width <- function(
 # Shorten product_id values for compact console receipt tables by stripping any
 # redundant `<pipeline>--` prefix (already shown in the receipt header) and,
 # when entries still exceed `max_width`, keeping distinguishing segments (plus
-# the trailing short content hash) so multi-row tables stay readable at a glance.
+# the trailing short content hash) or collapsing middle `--` segments cleanly
+# without splitting individual tokens.
 # repro__display_product_id {{{
 repro__display_product_id <- function(pid, pipeline = NULL, max_width = 26L) {
     vals <- as.character(pid)
@@ -3164,6 +3165,69 @@ repro__display_product_id <- function(pid, pipeline = NULL, max_width = 26L) {
             over_ok <- nchar(out[ok]) > max_w
             out[which(ok)[over_ok]] <- shortened[over_ok]
         }
+    }
+    long <- !is.na(out) & nchar(out) > max_w
+    if (any(long)) {
+        out[long] <- vapply(
+            out[long],
+            function(s) {
+                toks <- strsplit(s, "--", fixed = TRUE)[[1L]]
+                k <- length(toks)
+                if (k < 2L) {
+                    return(s)
+                }
+                if (grepl("^[0-9a-f]{12}$", toks[[k]])) {
+                    toks[[k]] <- substr(toks[[k]], 1L, 6L)
+                }
+                joined <- paste(toks, collapse = "--")
+                if (nchar(joined) <= max_w || k < 4L) {
+                    return(joined)
+                }
+                build <- function(l, r) {
+                    paste(
+                        c(toks[seq_len(l)], "...", toks[seq.int(r, k)]),
+                        collapse = "--"
+                    )
+                }
+                left <- 1L
+                right <- k
+                best <- build(left, right)
+                if (nchar(best) > max_w) {
+                    return(joined)
+                }
+                while (left + 1L < right) {
+                    step_order <- if (left < 2L) {
+                        c("left", "right")
+                    } else {
+                        c("right", "left")
+                    }
+                    moved <- FALSE
+                    for (side in step_order) {
+                        cand <- if (identical(side, "left")) {
+                            build(left + 1L, right)
+                        } else {
+                            build(left, right - 1L)
+                        }
+                        if (nchar(cand) <= max_w) {
+                            if (identical(side, "left")) {
+                                left <- left + 1L
+                            } else {
+                                right <- right - 1L
+                            }
+                            best <- cand
+                            moved <- TRUE
+                            break
+                        }
+                    }
+                    if (!moved) {
+                        break
+                    }
+                }
+                best
+            },
+            character(1L),
+            USE.NAMES = FALSE
+        )
     }
     long <- !is.na(out) & nchar(out) > max_w
     if (any(long)) {

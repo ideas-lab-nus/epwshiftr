@@ -136,14 +136,14 @@
   (foreground, resumed, and background runs) via `shift_control(write_lock =
   TRUE)`, and checked offline via `shift_verify()` (accepting `dir` or `store`
   for store-relative extraction locks saved outside the store root, with
-  console-width-responsive `product_id` display). Locks bind `spec_sha256`,
+  console-width-responsive, segment-preserving `product_id` display). Locks bind `spec_sha256`,
   software environment versions, baseline EPW metadata and SHA-256 digests,
   CMIP6 climate file identities separated from file replica candidates, 2x2
   spatial neighborhoods with native CF calendars, ERA5 provenance and raw asset
   hashes, expanded transform/aggregation settings, deterministic `product_id`
   identifiers, per-member exported paths, >2 GiB file sizes, and distinct
   acquisition vs. research-usability statuses without serializing credentials
-  or mandatory absolute paths (#345, #356, #357, #369).
+  or mandatory absolute paths (#345, #356, #357, #369, #370).
 
 * Added `shift_replay()` supporting `"strict"`, `"upgrade"`, and `"verify"`
   reproduction modes across all five native pipelines, with cross-machine
@@ -343,10 +343,10 @@
   TMY/TMY3/XMY comparison plots, and shared-store extraction), EPW morphing,
   future EPW workflows (with live-executed `shift_epw_future()`, background
   `shift_watch()`, and ERA5 calibration examples), reproducible workflows (with
-  live-executed CMIP6/ERA5/TMY `Spec`/`Lock` export, offline verification,
-  strict and upgrade replay, baseline-upgrade comparison plots, and CLI
-  automation), troubleshooting, and the CLI (#108, #121, #286, #335, #338,
-  #364, #366, #369).
+  live-executed zero-credential CMIP6 `Spec`/`Lock` export, offline
+  verification, strict and upgrade replay, and a study handoff checklist),
+  troubleshooting, and the CLI (#108, #121, #286, #335, #338, #364, #366,
+  #369, #370).
 
 # epwshiftr 0.1.4
 
