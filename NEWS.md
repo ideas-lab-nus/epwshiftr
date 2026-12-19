@@ -143,7 +143,7 @@
   hashes, expanded transform/aggregation settings, deterministic `product_id`
   identifiers, per-member exported paths, >2 GiB file sizes, and distinct
   acquisition vs. research-usability statuses without serializing credentials
-  or mandatory absolute paths (#345, #356, #357).
+  or mandatory absolute paths (#345, #356, #357, #369).
 
 * Added `shift_replay()` supporting `"strict"`, `"upgrade"`, and `"verify"`
   reproduction modes across all five native pipelines, with cross-machine
@@ -160,7 +160,7 @@
   config example|validate` and `epwshiftr shift run --config`) alongside
   `epwshiftr shift spec`, `shift lock`, `shift verify`, and `shift replay`
   subcommands with compacted local display paths and compact `product_id`
-  tables, documented in the `reproducible-workflows` article (#346, #350).
+  tables, documented in the `reproducible-workflows` article (#346, #350, #369).
 
 * Added `shift_cmip6_avail()` to discover CMIP6 model/member/grid availability
   across scenarios and optional historical experiments by variable set or by
@@ -346,7 +346,7 @@
   live-executed CMIP6/ERA5/TMY `Spec`/`Lock` export, offline verification,
   strict and upgrade replay, baseline-upgrade comparison plots, and CLI
   automation), troubleshooting, and the CLI (#108, #121, #286, #335, #338,
-  #364, #366).
+  #364, #366, #369).
 
 # epwshiftr 0.1.4
 
