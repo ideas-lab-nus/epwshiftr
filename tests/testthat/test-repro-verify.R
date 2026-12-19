@@ -577,11 +577,136 @@ test_that("shift_verify handles 0-output locks, strict mode, invalid locks, and 
     )))
     expect_true(any(grepl("dry_bulb_temperature", rep_compact, fixed = TRUE)))
     expect_true(any(grepl("spec_modified", rep_compact, fixed = TRUE)))
+    expect_false(any(grepl("exceeded tolerance", rep_compact, fixed = TRUE)))
     expect_false(any(grepl(tmp, rep_compact, fixed = TRUE)))
 
     rep_verbose <- capture.output(print(replay_stub, verbose = TRUE))
     expect_true(any(grepl("expected_sha256", rep_verbose, fixed = TRUE)))
     expect_true(any(grepl(tmp, rep_verbose, fixed = TRUE)))
+
+    # Inf and NA max_abs_diff surface concise structural message in Details
+    inf_stub <- data.table::copy(replay_stub)
+    data.table::set(inf_stub, j = "max_abs_diff", value = Inf)
+    data.table::set(
+        inf_stub,
+        j = "max_abs_diff_field",
+        value = "ceiling_height"
+    )
+    data.table::set(inf_stub, j = "drift_causes", value = list("baseline_epw"))
+    data.table::set(
+        inf_stub,
+        j = "message",
+        value = "EPW missing-sentinel mask mismatch in field 'ceiling_height' (8760 hour(s) differ)."
+    )
+    inf_out <- paste(
+        capture.output(print(inf_stub, width = 100L)),
+        collapse = "\n"
+    )
+    expect_true(grepl("max_diff = Inf (ceiling_height)", inf_out, fixed = TRUE))
+    expect_true(grepl("causes: baseline_epw", inf_out, fixed = TRUE))
+    expect_true(grepl(
+        "missing-sentinel mask mismatch in field 'ceiling_height'",
+        inf_out,
+        fixed = TRUE
+    ))
+
+    na_stub <- data.table::copy(replay_stub)
+    data.table::set(na_stub, j = "max_abs_diff", value = NA_real_)
+    data.table::set(na_stub, j = "max_abs_diff_field", value = NA_character_)
+    data.table::set(na_stub, j = "drift_causes", value = list(character()))
+    data.table::set(
+        na_stub,
+        j = "message",
+        value = "SHA-256 differs and original artifact is unavailable on disk for numeric comparison."
+    )
+    na_out <- paste(
+        capture.output(print(na_stub, width = 100L)),
+        collapse = "\n"
+    )
+    expect_true(grepl("Details", na_out, fixed = TRUE))
+    expect_true(grepl(
+        "original artifact is unavailable on disk",
+        na_out,
+        fixed = TRUE
+    ))
+})
+
+test_that("repro printers adapt product_id width to console width without dropping columns", {
+    testthat::local_reproducible_output(crayon = FALSE, unicode = TRUE)
+    tmp <- withr::local_tempdir("repro-print-width-")
+    epw_path <- file.path(tmp, "ok.epw")
+    file.copy(get_cache_epw(), epw_path)
+
+    long_pid <- "future_epw--Singapore--MIROC6--ssp585--2060s--0123456789ab"
+    short_expected <- "Singapore--MIROC6--ssp585--2060s--0123456789ab"
+    lock_path <- repro_test__write_lock(
+        repro_test__lock(
+            "future_epw",
+            outputs = list(repro_test__output_for_file(
+                epw_path,
+                "ok.epw",
+                long_pid
+            )),
+            external_references = NULL
+        ),
+        file.path(tmp, "lock.json")
+    )
+    lock_obj <- shift_lock(lock_path)
+    ver_res <- shift_verify(lock_path, dir = tmp)
+
+    lock_100 <- capture.output(print(lock_obj, width = 100L))
+    expect_true(any(grepl(short_expected, lock_100, fixed = TRUE)))
+    expect_false(any(grepl("Hidden columns", lock_100, fixed = TRUE)))
+
+    ver_100 <- capture.output(print(ver_res, width = 100L))
+    expect_true(any(grepl(short_expected, ver_100, fixed = TRUE)))
+    expect_false(any(grepl("Hidden columns", ver_100, fixed = TRUE)))
+
+    ver_opt_100 <- withr::with_options(
+        list(width = 100L),
+        capture.output(print(ver_res))
+    )
+    expect_true(any(grepl(short_expected, ver_opt_100, fixed = TRUE)))
+
+    ver_80 <- capture.output(print(ver_res, width = 80L))
+    expect_false(any(grepl(short_expected, ver_80, fixed = TRUE)))
+    expect_false(any(grepl("Hidden columns", ver_80, fixed = TRUE)))
+
+    rep_res <- data.table::data.table(
+        product_id = long_pid,
+        original_product_id = long_pid,
+        pipeline = "future_epw",
+        site_id = "Singapore",
+        classification = "bit_exact",
+        expected_sha256 = strrep("a", 64L),
+        actual_sha256 = strrep("a", 64L),
+        max_abs_diff = 0,
+        max_abs_diff_field = NA_character_,
+        drift_causes = list(character()),
+        qa_status = "pass",
+        path = epw_path,
+        message = NA_character_
+    )
+    data.table::setattr(
+        rep_res,
+        "class",
+        c("shift_replay_result", "data.table", "data.frame")
+    )
+    data.table::setattr(rep_res, "mode", "strict")
+    data.table::setattr(rep_res, "pipeline", "future_epw")
+    data.table::setattr(rep_res, "all_bit_exact", TRUE)
+    data.table::setattr(rep_res, "all_equivalent", TRUE)
+    data.table::setattr(rep_res, "original_lock_sha256", strrep("c", 64L))
+    data.table::setattr(rep_res, "new_lock_sha256", strrep("d", 64L))
+    data.table::setattr(rep_res, "spec_sha256", strrep("e", 64L))
+    data.table::setattr(rep_res, "new_lock_path", NA_character_)
+
+    rep_100 <- capture.output(print(rep_res, width = 100L))
+    expect_true(any(grepl(short_expected, rep_100, fixed = TRUE)))
+    expect_false(any(grepl("Hidden columns", rep_100, fixed = TRUE)))
+
+    rep_80 <- capture.output(print(rep_res, width = 80L))
+    expect_false(any(grepl("Hidden columns", rep_80, fixed = TRUE)))
 })
 
 # vim: fdm=marker :

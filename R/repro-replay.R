@@ -467,105 +467,26 @@ print.shift_replay_result <- function(
                 cli::cli_alert_info("No outputs recorded.")
             } else {
                 max_rows <- if (is.infinite(n)) n_total else as.integer(n)
-                shown_dt <- x[seq_len(min(n_total, max_rows))]
-                raw_pid <- as.character(shown_dt[["product_id"]])
-                if ("original_product_id" %in% names(shown_dt)) {
-                    orig_pid <- as.character(shown_dt[["original_product_id"]])
-                    miss_pid <- is.na(raw_pid) | !nzchar(raw_pid)
-                    raw_pid[miss_pid] <- orig_pid[miss_pid]
-                }
-                diffs <- suppressWarnings(as.numeric(shown_dt[[
-                    "max_abs_diff"
-                ]]))
-                diff_fields <- if ("max_abs_diff_field" %in% names(shown_dt)) {
-                    as.character(shown_dt[["max_abs_diff_field"]])
-                } else {
-                    rep(NA_character_, nrow(shown_dt))
-                }
-                diff_lbl <- vapply(
-                    seq_len(nrow(shown_dt)),
-                    function(i) {
-                        d <- diffs[[i]]
-                        if (is.na(d)) {
-                            return("-")
-                        }
-                        if (is.infinite(d)) {
-                            "Inf"
-                        } else if (d == 0) {
-                            "0"
-                        } else {
-                            formatC(round(d, 3), format = "fg", digits = 6)
-                        }
-                    },
-                    character(1L)
+                tbl <- repro_replay__display_table(
+                    x,
+                    max_rows = max_rows,
+                    pipeline = pipeline,
+                    width = width
                 )
-                causes_lbl <- if ("drift_causes" %in% names(shown_dt)) {
-                    vapply(
-                        shown_dt[["drift_causes"]],
-                        function(v) {
-                            vals <- as.character(unlist(v, use.names = FALSE))
-                            vals <- vals[!is.na(vals) & nzchar(vals)]
-                            if (length(vals)) {
-                                paste(vals, collapse = ", ")
-                            } else {
-                                "-"
-                            }
-                        },
-                        character(1L)
-                    )
-                } else {
-                    rep("-", nrow(shown_dt))
-                }
-
-                disp <- data.frame(
-                    product_id = repro__display_product_id(
-                        raw_pid,
-                        pipeline = pipeline,
-                        max_width = 28L
-                    ),
-                    classification = as.character(shown_dt[["classification"]]),
-                    max_diff = diff_lbl,
-                    qa = as.character(shown_dt[["qa_status"]]),
-                    stringsAsFactors = FALSE
-                )
-
                 term__render_table(
-                    disp,
+                    tbl$disp,
                     max_rows = max_rows,
                     show_types = FALSE,
                     more_hint = "pass n = Inf or verbose = TRUE for all rows.",
                     hidden_hint = "Pass verbose = TRUE for all columns.",
                     total_rows = n_total,
-                    width = width
+                    width = width,
+                    column_max_widths = c(product_id = tbl$pid_max_w)
                 )
-                has_detail <- (!is.na(diff_fields) & nzchar(diff_fields)) |
-                    (causes_lbl != "-")
-                detail_idx <- which(has_detail)
-                if (length(detail_idx)) {
+                if (length(tbl$details)) {
                     cli::cli_rule("Details")
-                    for (i in detail_idx) {
-                        lbl <- disp$product_id[[i]]
-                        parts <- character()
-                        if (
-                            !is.na(diff_fields[[i]]) && nzchar(diff_fields[[i]])
-                        ) {
-                            parts <- c(
-                                parts,
-                                sprintf(
-                                    "max_diff = %s (%s)",
-                                    diff_lbl[[i]],
-                                    diff_fields[[i]]
-                                )
-                            )
-                        }
-                        if (causes_lbl[[i]] != "-") {
-                            parts <- c(
-                                parts,
-                                sprintf("causes: %s", causes_lbl[[i]])
-                            )
-                        }
-                        detail_txt <- paste(parts, collapse = " | ")
-                        cli::cli_bullets(c("*" = "{lbl}: {detail_txt}"))
+                    for (line in tbl$details) {
+                        cli::cli_bullets(c("*" = "{line}"))
                     }
                 }
             }
@@ -583,6 +504,128 @@ print.shift_replay_result <- function(
         print(out, ...)
     }
     invisible(x)
+}
+# }}}
+
+# Build the compact display table, responsive `product_id` width, and `Details`
+# bullets shared by `print.shift_replay_result()` and `cli_render__shift_replay()`.
+# repro_replay__display_table {{{
+repro_replay__display_table <- function(
+    x,
+    max_rows = 10L,
+    pipeline = NULL,
+    width = NULL
+) {
+    n_total <- nrow(x)
+    n_show <- min(
+        n_total,
+        if (is.infinite(max_rows)) n_total else as.integer(max_rows)
+    )
+    shown_dt <- x[seq_len(n_show), , drop = FALSE]
+    all_raw_pid <- as.character(x[["product_id"]])
+    if ("original_product_id" %in% names(x)) {
+        all_orig_pid <- as.character(x[["original_product_id"]])
+        miss_pid <- is.na(all_raw_pid) | !nzchar(all_raw_pid)
+        all_raw_pid[miss_pid] <- all_orig_pid[miss_pid]
+    }
+    diffs <- suppressWarnings(as.numeric(shown_dt[["max_abs_diff"]]))
+    diff_fields <- if ("max_abs_diff_field" %in% names(shown_dt)) {
+        as.character(shown_dt[["max_abs_diff_field"]])
+    } else {
+        rep(NA_character_, nrow(shown_dt))
+    }
+    diff_lbl <- vapply(
+        seq_len(nrow(shown_dt)),
+        function(i) {
+            d <- diffs[[i]]
+            if (is.na(d)) {
+                return("-")
+            }
+            if (is.infinite(d)) {
+                "Inf"
+            } else if (d == 0) {
+                "0"
+            } else {
+                formatC(round(d, 3), format = "fg", digits = 6)
+            }
+        },
+        character(1L)
+    )
+    causes_lbl <- if ("drift_causes" %in% names(shown_dt)) {
+        vapply(
+            shown_dt[["drift_causes"]],
+            function(v) {
+                vals <- as.character(unlist(v, use.names = FALSE))
+                vals <- vals[!is.na(vals) & nzchar(vals)]
+                if (length(vals)) {
+                    paste(vals, collapse = ", ")
+                } else {
+                    "-"
+                }
+            },
+            character(1L)
+        )
+    } else {
+        rep("-", nrow(shown_dt))
+    }
+
+    sib_df <- data.frame(
+        classification = as.character(shown_dt[["classification"]]),
+        max_diff = diff_lbl,
+        qa = as.character(shown_dt[["qa_status"]]),
+        stringsAsFactors = FALSE
+    )
+    pid_max_w <- repro__product_id_width(sib_df, width = width)
+    disp_pids <- repro__display_product_id(
+        all_raw_pid,
+        pipeline = pipeline,
+        max_width = pid_max_w
+    )[seq_len(n_show)]
+    disp <- cbind(
+        data.frame(product_id = disp_pids, stringsAsFactors = FALSE),
+        sib_df
+    )
+
+    msgs <- if ("message" %in% names(shown_dt)) {
+        as.character(shown_dt[["message"]])
+    } else {
+        rep(NA_character_, nrow(shown_dt))
+    }
+    show_msg <- (is.na(diffs) | is.infinite(diffs)) &
+        !is.na(msgs) &
+        nzchar(trimws(msgs))
+    has_detail <- (!is.na(diff_fields) & nzchar(diff_fields)) |
+        (causes_lbl != "-") |
+        show_msg
+    detail_idx <- which(has_detail)
+    details <- character(length(detail_idx))
+    for (k in seq_along(detail_idx)) {
+        i <- detail_idx[[k]]
+        parts <- character()
+        if (!is.na(diff_fields[[i]]) && nzchar(diff_fields[[i]])) {
+            parts <- c(
+                parts,
+                sprintf("max_diff = %s (%s)", diff_lbl[[i]], diff_fields[[i]])
+            )
+        }
+        if (causes_lbl[[i]] != "-") {
+            parts <- c(parts, sprintf("causes: %s", causes_lbl[[i]]))
+        }
+        if (isTRUE(show_msg[[i]])) {
+            parts <- c(parts, trimws(msgs[[i]]))
+        }
+        details[[k]] <- sprintf(
+            "%s: %s",
+            disp$product_id[[i]],
+            paste(parts, collapse = " | ")
+        )
+    }
+
+    list(
+        disp = disp,
+        pid_max_w = pid_max_w,
+        details = details
+    )
 }
 # }}}
 

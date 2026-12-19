@@ -166,10 +166,10 @@ test_that("shift_replay(mode = 'strict') replays future_epw bit-exact across dir
         class = "epwshiftr_replay_baseline_missing"
     )
 
-    # 5. Tampered baseline EPW (SHA-256 mismatch) aborts immediately
+    # 5. Tampered baseline EPW (SHA-256 mismatch) aborts immediately with masked path
     tampered_epw <- file.path(tmp, "tampered.epw")
     repro_test__write_annual_epw(tampered_epw, year = 2019L, offset = 1.0)
-    expect_error(
+    err_base <- expect_error(
         shift_replay(
             spec = spec_path,
             lock = lock_path,
@@ -180,6 +180,14 @@ test_that("shift_replay(mode = 'strict') replays future_epw bit-exact across dir
         ),
         class = "epwshiftr_replay_baseline_mismatch"
     )
+    err_base_msg <- conditionMessage(err_base)
+    expect_true(grepl("<tempdir>/", err_base_msg, fixed = TRUE))
+    expect_false(grepl(
+        store_normalize_path(tempdir()),
+        err_base_msg,
+        fixed = TRUE
+    ))
+    expect_identical(err_base$path, store_normalize_path(tampered_epw))
 })
 
 test_that("strict replay handles cross-node CMIP6 replica failover, ignores newer v2, and aborts on retracted/missing/no-OPeNDAP", {
@@ -795,7 +803,7 @@ test_that("strict replay covers extract_era5, reanalysis_epw, and aggregate_epw 
         2016L,
         offset = 3.5
     )
-    expect_error(
+    err_agg <- expect_error(
         shift_replay(
             spec = agg_spec_path,
             lock = agg_lock_path,
@@ -806,6 +814,7 @@ test_that("strict replay covers extract_era5, reanalysis_epw, and aggregate_epw 
         ),
         class = "epwshiftr_replay_input_mismatch"
     )
+    expect_true(grepl("<tempdir>/", conditionMessage(err_agg), fixed = TRUE))
 })
 
 test_that("strict transform reconstruction preserves expanded options, stochastic_seeds, and checks recipe_version", {
@@ -1013,7 +1022,7 @@ test_that("strict replay enforces local reanalysis assets on missing NetCDF, sto
         file.path(store_tampered, "reanalysis", "raw", "era5_2001.nc"),
         overwrite = TRUE
     )
-    expect_error(
+    err_re_tamper <- expect_error(
         shift_replay(
             spec = era_spec_path,
             lock = era_lock_path,
@@ -1024,10 +1033,15 @@ test_that("strict replay enforces local reanalysis assets on missing NetCDF, sto
         ),
         class = "epwshiftr_replay_input_mismatch"
     )
+    expect_true(grepl(
+        "<tempdir>/",
+        conditionMessage(err_re_tamper),
+        fixed = TRUE
+    ))
 
     # Store whose raw asset file was deleted on disk -> aborts with input_missing.
     unlink(file.path(store_tampered, "reanalysis", "raw", "era5_2001.nc"))
-    expect_error(
+    err_re_del <- expect_error(
         shift_replay(
             spec = era_spec_path,
             lock = era_lock_path,
@@ -1038,6 +1052,7 @@ test_that("strict replay enforces local reanalysis assets on missing NetCDF, sto
         ),
         class = "epwshiftr_replay_input_missing"
     )
+    expect_true(grepl("<tempdir>/", conditionMessage(err_re_del), fixed = TRUE))
 
     # 3. future_epw with ERA5 calibration enforces strict reanalysis asset checks.
     tr_real <- daily_transform("epwshiftr", variables = "temperature")

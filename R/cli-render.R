@@ -987,7 +987,10 @@ cli_render__shift_spec <- function(result) {
         }
     )
     if (!is.null(output_path)) {
-        summary$output <- output_path
+        summary$output <- state__coalesce(
+            shift_print__display_path(output_path),
+            output_path
+        )
     }
     epwshiftr_cli_render_summary(summary, "Summary")
     if (is.null(output_path)) {
@@ -1038,10 +1041,16 @@ cli_render__shift_lock <- function(result) {
         }
     )
     if (!is.null(output_path)) {
-        summary$output <- output_path
+        summary$output <- state__coalesce(
+            shift_print__display_path(output_path),
+            output_path
+        )
     }
     if (!is.null(spec_output_path)) {
-        summary$spec_output <- spec_output_path
+        summary$spec_output <- state__coalesce(
+            shift_print__display_path(spec_output_path),
+            spec_output_path
+        )
     }
     epwshiftr_cli_render_summary(summary, "Summary")
     invisible(NULL)
@@ -1059,26 +1068,41 @@ cli_render__shift_verify <- function(result) {
     } else {
         0L
     }
+    pipeline <- state__chr1(
+        attr(result, "pipeline", exact = TRUE),
+        default = "unknown"
+    )
     summary <- list(
-        pipeline = state__chr1(
-            attr(result, "pipeline", exact = TRUE),
-            default = "unknown"
-        ),
+        pipeline = pipeline,
         status = if (all_valid) "valid" else "failed",
         outputs = sprintf("%d/%d valid", n_ok, n_total),
         lock_sha256 = state__chr1(attr(result, "lock_sha256", exact = TRUE)),
         spec_sha256 = state__chr1(attr(result, "spec_sha256", exact = TRUE))
     )
     epwshiftr_cli_render_summary(summary, "Summary")
-    epwshiftr_cli_render_table(
+    if (!n_total) {
+        epwshiftr_cli_render_table(
+            result,
+            title = "Outputs",
+            show_types = FALSE
+        )
+        return(invisible(NULL))
+    }
+    max_rows <- 20L
+    tbl <- repro_verify__display_table(
         result,
-        title = "Outputs",
-        columns = cli_render__cols(
-            "product_id site_id artifact_type status size_ok sha256_ok readback_ok recorded_qa_status message"
-        ),
-        show_types = FALSE
+        max_rows = max_rows,
+        pipeline = pipeline
     )
-    if (n_total > 0L && all(c("status", "message") %in% names(result))) {
+    epwshiftr_cli_render_table(
+        tbl$disp,
+        title = "Outputs",
+        max_rows = max_rows,
+        show_types = FALSE,
+        total_rows = n_total,
+        column_max_widths = c(product_id = tbl$pid_max_w)
+    )
+    if (all(c("status", "message") %in% names(result))) {
         msgs <- as.character(result[["message"]])
         bad <- which(
             as.character(result[["status"]]) != "ok" &
@@ -1090,7 +1114,7 @@ cli_render__shift_verify <- function(result) {
             max_show <- 10L
             shown <- bad[seq_len(min(length(bad), max_show))]
             for (i in shown) {
-                lbl <- state__chr1(result[["product_id"]][[i]], default = "?")
+                lbl <- state__chr1(tbl$all_disp_pids[[i]], default = "?")
                 msg_i <- msgs[[i]]
                 cli::cli_bullets(c("x" = "{lbl}: {msg_i}"))
             }
@@ -1121,16 +1145,17 @@ cli_render__shift_replay <- function(result) {
     } else {
         0L
     }
+    pipeline <- state__chr1(
+        attr(result, "pipeline", exact = TRUE),
+        default = "unknown"
+    )
     new_lock_path <- state__chr1(attr(result, "new_lock_path", exact = TRUE))
     summary <- list(
         mode = state__chr1(
             attr(result, "mode", exact = TRUE),
             default = "unknown"
         ),
-        pipeline = state__chr1(
-            attr(result, "pipeline", exact = TRUE),
-            default = "unknown"
-        ),
+        pipeline = pipeline,
         status = if (all_bit) {
             "bit_exact"
         } else if (all_eq) {
@@ -1152,17 +1177,48 @@ cli_render__shift_replay <- function(result) {
         spec_sha256 = state__chr1(attr(result, "spec_sha256", exact = TRUE))
     )
     if (!is.na(new_lock_path) && nzchar(new_lock_path)) {
-        summary$lock_file <- new_lock_path
+        summary$lock_file <- state__coalesce(
+            shift_print__display_path(new_lock_path),
+            new_lock_path
+        )
     }
     epwshiftr_cli_render_summary(summary, "Summary")
-    epwshiftr_cli_render_table(
+    if (!n_total) {
+        epwshiftr_cli_render_table(
+            result,
+            title = "Outputs",
+            show_types = FALSE
+        )
+        return(invisible(NULL))
+    }
+    max_rows <- 20L
+    tbl <- repro_replay__display_table(
         result,
-        title = "Outputs",
-        columns = cli_render__cols(
-            "product_id site_id classification max_abs_diff max_abs_diff_field drift_causes qa_status message"
-        ),
-        show_types = FALSE
+        max_rows = max_rows,
+        pipeline = pipeline
     )
+    epwshiftr_cli_render_table(
+        tbl$disp,
+        title = "Outputs",
+        max_rows = max_rows,
+        show_types = FALSE,
+        total_rows = n_total,
+        column_max_widths = c(product_id = tbl$pid_max_w)
+    )
+    if (length(tbl$details)) {
+        cli::cli_h2("Details")
+        max_show <- 10L
+        shown_d <- tbl$details[seq_len(min(length(tbl$details), max_show))]
+        for (line in shown_d) {
+            cli::cli_bullets(c("*" = "{line}"))
+        }
+        if (length(tbl$details) > max_show) {
+            n_more <- length(tbl$details) - max_show
+            cli::cli_bullets(c(
+                "i" = "... and {n_more} more output detail(s)."
+            ))
+        }
+    }
     invisible(NULL)
 }
 # }}}
@@ -1488,7 +1544,8 @@ epwshiftr_cli_render_table <- function(
     show_types = TRUE,
     more_hint = "use --json for full output.",
     hidden_hint = "Use --json for full output.",
-    total_rows = NULL
+    total_rows = NULL,
+    column_max_widths = NULL
 ) {
     term__render_table(
         x,
@@ -1498,7 +1555,8 @@ epwshiftr_cli_render_table <- function(
         show_types = show_types,
         more_hint = more_hint,
         hidden_hint = hidden_hint,
-        total_rows = total_rows
+        total_rows = total_rows,
+        column_max_widths = column_max_widths
     )
 }
 # }}}

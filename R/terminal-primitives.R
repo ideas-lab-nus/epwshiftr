@@ -1491,7 +1491,8 @@ term__render_table <- function(
     hidden_hint = "Use --json for full output.",
     total_rows = NULL,
     width = NULL,
-    terminal = NULL
+    terminal = NULL,
+    column_max_widths = NULL
 ) {
     x <- if (is.null(x)) {
         data.frame()
@@ -1550,13 +1551,21 @@ term__render_table <- function(
     display <- as.data.frame(
         stats::setNames(
             lapply(names(shown), function(name) {
+                col_max_w <- if (
+                    !is.null(column_max_widths) &&
+                        name %in% names(column_max_widths)
+                ) {
+                    as.integer(column_max_widths[[name]])
+                } else {
+                    term__column_max_width(name)
+                }
                 term__truncate(
                     term__format_named_cell(
                         shown[[name]],
                         name,
                         terminal = terminal
                     ),
-                    term__column_max_width(name)
+                    col_max_w
                 )
             }),
             names(shown)

@@ -3003,35 +3003,36 @@ print.shift_lock <- function(
                 logical(1L)
             )
             has_qa <- any(qa_vals != "-") || any(!is.na(rb_vals))
-            pid_max_w <- if (!has_qa) {
-                44L
-            } else if (any(nchar(status_vals) > 10L)) {
-                24L
-            } else {
-                28L
+            size_vals <- vapply(
+                o_rows,
+                function(o) {
+                    v <- suppressWarnings(as.numeric(o$file_size))
+                    if (length(v) == 1L && is.finite(v)) v else NA_real_
+                },
+                numeric(1L)
+            )
+            sib_df <- data.frame(
+                size = size_vals,
+                status = status_vals,
+                stringsAsFactors = FALSE
+            )
+            if (has_qa) {
+                sib_df$qa <- qa_vals
+                sib_df$readback <- rb_vals
             }
+            pid_max_w <- repro__product_id_width(sib_df, width = width)
             disp_pids <- repro__display_product_id(
                 all_pids,
                 pipeline = pipeline,
                 max_width = pid_max_w
             )[seq_len(n_show)]
-            o_df <- data.frame(
-                product_id = disp_pids,
-                size = vapply(
-                    o_rows,
-                    function(o) {
-                        v <- suppressWarnings(as.numeric(o$file_size))
-                        if (length(v) == 1L && is.finite(v)) v else NA_real_
-                    },
-                    numeric(1L)
+            o_df <- cbind(
+                data.frame(
+                    product_id = disp_pids,
+                    stringsAsFactors = FALSE
                 ),
-                status = status_vals,
-                stringsAsFactors = FALSE
+                sib_df
             )
-            if (has_qa) {
-                o_df$qa <- qa_vals
-                o_df$readback <- rb_vals
-            }
             term__render_table(
                 o_df,
                 max_rows = n_show,
@@ -3039,7 +3040,8 @@ print.shift_lock <- function(
                 more_hint = "pass n = Inf or verbose = TRUE for all rows.",
                 hidden_hint = "Pass verbose = TRUE for all columns.",
                 total_rows = length(outputs),
-                width = width
+                width = width,
+                column_max_widths = c(product_id = pid_max_w)
             )
         }
     })
@@ -3080,6 +3082,40 @@ repro__read_json_file <- function(path, label = "JSON") {
             )
         }
     )
+}
+# }}}
+
+# Compute responsive display width for `product_id` from effective console
+# width minus sibling columns and table borders, clamped to `[min_width, max_width]`.
+# Matches `term__render_table()` width resolution so sibling columns are not dropped.
+# repro__product_id_width {{{
+repro__product_id_width <- function(
+    siblings,
+    width = NULL,
+    min_width = 24L,
+    max_width = 56L
+) {
+    eff_w <- term__width(state__coalesce(width, getOption("width", 80L)))
+    if (eff_w < 40L) {
+        eff_w <- 80L
+    }
+    chars <- term__table_border("single")
+    sep_w <- cli::ansi_nchar(chars$vertical, type = "width")
+    n_cols <- ncol(siblings) + 1L
+    border_w <- (2L * chars$margin + sep_w) * n_cols + sep_w
+    sib_w <- if (ncol(siblings) > 0L) {
+        sib_disp <- lapply(names(siblings), function(nm) {
+            term__truncate(
+                term__format_named_cell(siblings[[nm]], nm),
+                term__column_max_width(nm)
+            )
+        })
+        sum(term__column_widths(sib_disp, term__title(names(siblings))))
+    } else {
+        0L
+    }
+    avail <- as.integer(eff_w - border_w - sib_w)
+    as.integer(min(max_width, max(min_width, avail)))
 }
 # }}}
 
