@@ -415,16 +415,16 @@ to unwrap to a plain <code>data.table</code>:</p>
 <span><span class="co">#&gt; │ site      │ year  │ status   │ reused │ epw                                                      │</span></span>
 <span><span class="co">#&gt; │ &lt;char&gt;    │ &lt;int&gt; │ &lt;char&gt;   │ &lt;lgcl&gt; │ &lt;char&gt;                                                   │</span></span>
 <span><span class="co">#&gt; ├───────────┼───────┼──────────┼────────┼──────────────────────────────────────────────────────────┤</span></span>
-<span><span class="co">#&gt; │ Guangzhou │  2015 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-338a47663a26/annua... │</span></span>
-<span><span class="co">#&gt; │ Guangzhou │  2016 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-338a47663a26/annua... │</span></span>
-<span><span class="co">#&gt; │ Guangzhou │  2017 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-338a47663a26/annua... │</span></span>
-<span><span class="co">#&gt; │ Guangzhou │  2018 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-338a47663a26/annua... │</span></span>
-<span><span class="co">#&gt; │ Guangzhou │  2019 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-338a47663a26/annua... │</span></span>
-<span><span class="co">#&gt; │ Guangzhou │  2020 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-338a47663a26/annua... │</span></span>
-<span><span class="co">#&gt; │ Guangzhou │  2021 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-338a47663a26/annua... │</span></span>
-<span><span class="co">#&gt; │ Guangzhou │  2022 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-338a47663a26/annua... │</span></span>
-<span><span class="co">#&gt; │ Guangzhou │  2023 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-338a47663a26/annua... │</span></span>
-<span><span class="co">#&gt; │ Guangzhou │  2024 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-338a47663a26/annua... │</span></span>
+<span><span class="co">#&gt; │ Guangzhou │  2015 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-a440c2d957a/annual... │</span></span>
+<span><span class="co">#&gt; │ Guangzhou │  2016 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-a440c2d957a/annual... │</span></span>
+<span><span class="co">#&gt; │ Guangzhou │  2017 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-a440c2d957a/annual... │</span></span>
+<span><span class="co">#&gt; │ Guangzhou │  2018 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-a440c2d957a/annual... │</span></span>
+<span><span class="co">#&gt; │ Guangzhou │  2019 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-a440c2d957a/annual... │</span></span>
+<span><span class="co">#&gt; │ Guangzhou │  2020 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-a440c2d957a/annual... │</span></span>
+<span><span class="co">#&gt; │ Guangzhou │  2021 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-a440c2d957a/annual... │</span></span>
+<span><span class="co">#&gt; │ Guangzhou │  2022 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-a440c2d957a/annual... │</span></span>
+<span><span class="co">#&gt; │ Guangzhou │  2023 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-a440c2d957a/annual... │</span></span>
+<span><span class="co">#&gt; │ Guangzhou │  2024 │ complete │    ✖   │ &lt;tempdir&gt;/epwshiftr-era5-reference-a440c2d957a/annual... │</span></span>
 <span><span class="co">#&gt; └───────────┴───────┴──────────┴────────┴──────────────────────────────────────────────────────────┘</span></span>
 <span><span class="co">#&gt; # i 10 more row(s). Use `print(x, n = Inf)` for all rows.</span></span>
 <span><span class="co">#&gt; # i 2 more column(s): receipt, error. Use `data.table::as.data.table(x)` or `print(x, all = TRUE)`.</span></span>
@@ -625,7 +625,9 @@ humidity, and daily global horizontal radiation directly with
 <code><a href="https://rdrr.io/pkg/data.table/man/fread.html" class="external-link">data.table::fread()</a></code> and base R graphics—no extra plotting
 packages required—and compare all three synthesized files against the
 10-year (2015–2024) annual ERA5 envelope:</p>
-<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<details><summary>
+Show plotting code
+</summary><div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">read_epw_monthly</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">path</span><span class="op">)</span> <span class="op">{</span></span>
 <span>    <span class="va">dt</span> <span class="op">&lt;-</span> <span class="fu">data.table</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/data.table/man/fread.html" class="external-link">fread</a></span><span class="op">(</span></span>
 <span>        <span class="va">path</span>,</span>
@@ -772,7 +774,7 @@ packages required—and compare all three synthesized files against the
 <span>        <span class="op">)</span></span>
 <span>    <span class="op">}</span></span>
 <span><span class="op">}</span></span></code></pre></div>
-<p><img src="era5-reference-epw_files/figure-html/plot-compare-aggregates-1.png" alt="Monthly dry-bulb temperature, relative humidity, and daily global horizontal radiation comparing TMY, TMY3, and peak-cooling XMY against the 2015-2024 annual ERA5 range for Guangzhou and Singapore." width="864"></p>
+</details><p><img src="era5-reference-epw_files/figure-html/plot-compare-aggregates-1.png" alt="Monthly dry-bulb temperature, relative humidity, and daily global horizontal radiation comparing TMY, TMY3, and peak-cooling XMY against the 2015-2024 annual ERA5 range for Guangzhou and Singapore." width="864"></p>
 <p>In both cities, <strong>TMY</strong> and <strong>TMY3</strong> track
 the middle of the 2015–2024 annual envelope while diverging slightly in
 individual months because TMY3 gives greater weight to solar radiation
@@ -884,7 +886,7 @@ summary record extraction provenance rather than errors):</p>
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/shift_api.html">shift_status</a></span><span class="op">(</span><span class="va">era5_climate</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] "extracted"</span></span>
 <span><span class="fu"><a href="../reference/shift_api.html">shift_id</a></span><span class="op">(</span><span class="va">era5_climate</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] "run_1e134c7fa8ed65da4a9d7b0d"</span></span>
+<span><span class="co">#&gt; [1] "run_082914637b80a3c57c56600a"</span></span>
 <span></span>
 <span><span class="fu"><a href="../reference/shift_api.html">shift_data</a></span><span class="op">(</span></span>
 <span>    <span class="va">era5_climate</span>,</span>
