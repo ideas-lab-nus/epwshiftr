@@ -13,6 +13,7 @@
 ^vignettes$
 ^vignettes-raw$
 ^inst/extdata/vignettes($|/)
+^man/figures/articles($|/)
 ^data-raw$
 ^tools$
 ^cache$
