@@ -45,6 +45,8 @@ point time-series endpoint for nearest-grid extraction). If you already have
 local ERA5 NetCDF files or an in-memory data bundle, passing `data = ...` runs
 completely offline with no credentials.
 
+<img src="../reference/figures/articles/era5-reference-epw-flow.svg" width="100%" alt="Overview of the ERA5 reference EPW workflow from site and input definitions through shift_epw_reanalysis() and shift_epw_aggregate() to shared hourly cache reuse and shift_epw_future() handoff.">
+
 ## Core Concepts
 
 Four building blocks work together across an ERA5 reference-weather workflow:
