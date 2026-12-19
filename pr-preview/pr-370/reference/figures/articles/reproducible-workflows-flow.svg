@@ -1,0 +1,210 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 404" width="1160" height="404" role="img" aria-labelledby="title desc">
+  <title id="title">epwshiftr Reproducible Workflows (Spec, Lock and Replay)</title>
+  <desc id="desc">Four-stage overview diagram showing how native epwshiftr workflows export portable spec.json and lock.json records through shift_spec() and shift_lock() (or optional shift_control(write_lock = TRUE)), verify delivered artifacts offline with shift_verify(), and replay studies in strict or upgrade modes with shift_replay().</desc>
+  <defs>
+    <style>
+      .font-sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .font-mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+      .badge-text { font-size: 10.2px; font-weight: 700; letter-spacing: 0.06em; }
+      .fn-text { font-size: 11.4px; font-weight: 600; fill: #0f172a; }
+      .fn-sm { font-size: 9.1px; font-weight: 600; fill: #0f172a; }
+      .sub-text { font-size: 10.6px; fill: #475569; }
+      .sub-sm { font-size: 10.1px; fill: #475569; }
+      .chip-text { font-size: 10.1px; font-weight: 600; }
+      .edge-label { font-size: 9.4px; font-weight: 600; }
+      .tag-text { font-size: 9.4px; font-weight: 600; }
+    </style>
+
+    <!-- Soft neutral canvas gradient (shared with future-epw and era5-reference SVGs) -->
+    <linearGradient id="bg-canvas" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="55%" stop-color="#f4f8fb"/>
+      <stop offset="100%" stop-color="#eef5f9"/>
+    </linearGradient>
+
+    <!-- Climate / Weather themed header gradients (shared design system) -->
+    <linearGradient id="grad-controls" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#3730a3"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="grad-inputs" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0369a1"/>
+      <stop offset="100%" stop-color="#0891b2"/>
+    </linearGradient>
+    <linearGradient id="grad-workflow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+    <linearGradient id="grad-store" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0f766e"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="grad-inspect" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4338ca"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+
+    <!-- Drop shadows -->
+    <filter id="card-shadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.06"/>
+    </filter>
+    <filter id="hero-shadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4.5" flood-color="#d97706" flood-opacity="0.16"/>
+    </filter>
+
+    <!-- Arrowheads -->
+    <marker id="arrow-ocean" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.5 5 L 0 8.8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.5 5 L 0 8.8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.5 5 L 0 8.8 z" fill="#0d9488"/>
+    </marker>
+    <marker id="arrow-violet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.5 5 L 0 8.8 z" fill="#6d28d9"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas background (crisp on both light and dark pkgdown themes) -->
+  <rect x="1.5" y="1.5" width="1157" height="401" rx="18" fill="url(#bg-canvas)" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <!-- ==================== ROW 1: OPTIONAL AUTO-LOCK ==================== -->
+  <g filter="url(#card-shadow)">
+    <rect x="28" y="22" width="228" height="68" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
+    <rect x="28" y="22" width="228" height="24" rx="12" fill="url(#grad-controls)"/>
+    <rect x="28" y="36" width="228" height="10" fill="url(#grad-controls)"/>
+    <text x="142" y="38" text-anchor="middle" class="font-sans badge-text" fill="#ffffff">OPTIONAL AUTO-LOCK</text>
+    <rect x="38" y="55" width="208" height="25" rx="6" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+    <text x="142" y="71" text-anchor="middle" class="font-mono" font-size="9.4" font-weight="600" fill="#0f172a">shift_control(write_lock = TRUE)</text>
+  </g>
+
+  <line x1="142" y1="90" x2="142" y2="122" stroke="#0284c7" stroke-width="1.7" stroke-dasharray="4 3" marker-end="url(#arrow-ocean)"/>
+
+  <!-- ==================== ROW 2: 4-STAGE REPRODUCIBILITY LIFECYCLE ==================== -->
+
+  <!-- Stage 1: Workflow Runs (Ocean Blue -> Cyan) -->
+  <g filter="url(#card-shadow)">
+    <rect x="28" y="128" width="228" height="224" rx="12" fill="#f0f9ff" stroke="#0ea5e9" stroke-width="1.8"/>
+    <rect x="28" y="128" width="228" height="26" rx="12" fill="url(#grad-inputs)"/>
+    <rect x="28" y="142" width="228" height="12" fill="url(#grad-inputs)"/>
+    <text x="42" y="145" class="font-sans badge-text" fill="#ffffff">1. WORKFLOW RUNS</text>
+
+    <rect x="40" y="168" width="204" height="28" rx="6" fill="#ffffff" stroke="#bae6fd" stroke-width="1"/>
+    <text x="49" y="185.5" class="font-mono" font-size="10.4" font-weight="600" fill="#0f172a">shift_epw_future()</text>
+    <text x="235" y="185.5" text-anchor="end" class="font-sans tag-text" fill="#0369a1">CMIP6</text>
+
+    <rect x="40" y="205" width="204" height="28" rx="6" fill="#ffffff" stroke="#bae6fd" stroke-width="1"/>
+    <text x="49" y="222.5" class="font-mono" font-size="10.0" font-weight="600" fill="#0f172a">shift_epw_reanalysis()</text>
+    <text x="235" y="222.5" text-anchor="end" class="font-sans tag-text" fill="#64748b">ERA5</text>
+
+    <rect x="40" y="242" width="204" height="28" rx="6" fill="#ffffff" stroke="#bae6fd" stroke-width="1"/>
+    <text x="49" y="259.5" class="font-mono" font-size="10.0" font-weight="600" fill="#0f172a">shift_epw_aggregate()</text>
+    <text x="235" y="259.5" text-anchor="end" class="font-sans tag-text" fill="#64748b">TMY</text>
+
+    <rect x="40" y="279" width="204" height="28" rx="6" fill="#ffffff" stroke="#bae6fd" stroke-width="1"/>
+    <text x="49" y="296.5" class="font-mono" font-size="10.4" font-weight="600" fill="#0f172a">shift_extract()</text>
+    <text x="235" y="296.5" text-anchor="end" class="font-sans tag-text" fill="#0369a1">CMIP6 / ERA5</text>
+
+    <text x="142" y="334" text-anchor="middle" class="font-sans" font-size="10.3" fill="#0369a1">Same Spec &amp; Lock across workflows</text>
+  </g>
+
+  <!-- Stage 2: Export Spec & Lock (Solar Amber -> Orange, Hero Card) -->
+  <g filter="url(#hero-shadow)">
+    <rect x="320" y="128" width="228" height="224" rx="12" fill="#fffbeb" stroke="#f59e0b" stroke-width="2.1"/>
+    <rect x="320" y="128" width="228" height="26" rx="12" fill="url(#grad-workflow)"/>
+    <rect x="320" y="142" width="228" height="12" fill="url(#grad-workflow)"/>
+    <text x="334" y="145" class="font-sans badge-text" fill="#ffffff">2. EXPORT SPEC &amp; LOCK</text>
+
+    <rect x="332" y="166" width="98" height="34" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+    <text x="381" y="187" text-anchor="middle" class="font-mono" font-size="11.0" font-weight="700" fill="#92400e">shift_spec()</text>
+
+    <rect x="438" y="166" width="98" height="34" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+    <text x="487" y="187" text-anchor="middle" class="font-mono" font-size="11.0" font-weight="700" fill="#92400e">shift_lock()</text>
+
+    <line x1="349" y1="224" x2="349" y2="316" stroke="#fcd34d" stroke-width="1.8"/>
+
+    <rect x="337" y="214" width="194" height="23" rx="5" fill="#fef3c7" stroke="#fde68a" stroke-width="1"/>
+    <circle cx="349" cy="225.5" r="3" fill="#d97706"/>
+    <text x="359" y="229" class="font-sans chip-text" fill="#78350f">Write portable study spec.json</text>
+
+    <rect x="337" y="244" width="194" height="23" rx="5" fill="#fef3c7" stroke="#fde68a" stroke-width="1"/>
+    <circle cx="349" cy="255.5" r="3" fill="#d97706"/>
+    <text x="359" y="259" class="font-sans chip-text" fill="#78350f">Pin climate &amp; local inputs</text>
+
+    <rect x="337" y="274" width="194" height="23" rx="5" fill="#fef3c7" stroke="#fde68a" stroke-width="1"/>
+    <circle cx="349" cy="285.5" r="3" fill="#d97706"/>
+    <text x="359" y="289" class="font-sans chip-text" fill="#78350f">Record checksums &amp; QA status</text>
+
+    <rect x="337" y="304" width="194" height="23" rx="5" fill="#fef3c7" stroke="#fde68a" stroke-width="1"/>
+    <circle cx="349" cy="315.5" r="3" fill="#d97706"/>
+    <text x="359" y="319" class="font-sans chip-text" fill="#78350f">Assign path-free product_id</text>
+
+    <text x="434" y="340" text-anchor="middle" class="font-sans sub-text" fill="#92400e">Portable &amp; safe to share</text>
+  </g>
+
+  <!-- Stage 3: Verify Offline (Coastal Teal -> Emerald) -->
+  <g filter="url(#card-shadow)">
+    <rect x="612" y="128" width="228" height="224" rx="12" fill="#f0fdfa" stroke="#14b8a6" stroke-width="1.8"/>
+    <rect x="612" y="128" width="228" height="26" rx="12" fill="url(#grad-store)"/>
+    <rect x="612" y="142" width="228" height="12" fill="url(#grad-store)"/>
+    <text x="626" y="145" class="font-sans badge-text" fill="#ffffff">3. VERIFY OFFLINE</text>
+
+    <rect x="624" y="166" width="204" height="28" rx="6" fill="#ffffff" stroke="#5eead4" stroke-width="1.3"/>
+    <text x="726" y="184" text-anchor="middle" class="font-mono fn-text" fill="#0f766e">shift_verify()</text>
+
+    <!-- Four separate verification checks (no middle dots) -->
+    <rect x="624" y="202" width="44" height="22" rx="5" fill="#ffffff" stroke="#99f6e4" stroke-width="1"/>
+    <text x="646" y="216.5" text-anchor="middle" class="font-mono fn-sm">exists</text>
+    <rect x="672" y="202" width="36" height="22" rx="5" fill="#ffffff" stroke="#99f6e4" stroke-width="1"/>
+    <text x="690" y="216.5" text-anchor="middle" class="font-mono fn-sm">size</text>
+    <rect x="712" y="202" width="56" height="22" rx="5" fill="#ffffff" stroke="#99f6e4" stroke-width="1"/>
+    <text x="740" y="216.5" text-anchor="middle" class="font-mono fn-sm">SHA-256</text>
+    <rect x="772" y="202" width="56" height="22" rx="5" fill="#ffffff" stroke="#99f6e4" stroke-width="1"/>
+    <text x="800" y="216.5" text-anchor="middle" class="font-mono fn-sm">readback</text>
+
+    <rect x="624" y="234" width="204" height="104" rx="8" fill="#ffffff" stroke="#6ee7b7" stroke-width="1.2"/>
+    <text x="638" y="256" class="font-sans" font-size="11.2" font-weight="700" fill="#047857">Integrity audit</text>
+    <text x="638" y="279" class="font-sans sub-text">Check in-place or moved files</text>
+    <text x="638" y="299" class="font-sans sub-text">Audit store-relative extracts</text>
+    <text x="638" y="319" class="font-sans sub-text">Catch tampering &amp; QA failures</text>
+  </g>
+
+  <!-- Stage 4: Replay & Upgrade (Atmospheric Indigo -> Violet) -->
+  <g filter="url(#card-shadow)">
+    <rect x="904" y="128" width="228" height="224" rx="12" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="1.8"/>
+    <rect x="904" y="128" width="228" height="26" rx="12" fill="url(#grad-inspect)"/>
+    <rect x="904" y="142" width="228" height="12" fill="url(#grad-inspect)"/>
+    <text x="918" y="145" class="font-sans badge-text" fill="#ffffff">4. REPLAY &amp; UPGRADE</text>
+
+    <rect x="916" y="164" width="204" height="26" rx="6" fill="#ffffff" stroke="#c4b5fd" stroke-width="1.3"/>
+    <text x="1018" y="181" text-anchor="middle" class="font-mono fn-text" fill="#5b21b6">shift_replay()</text>
+
+    <!-- Sub-card A: Strict reproduction -->
+    <rect x="916" y="198" width="204" height="66" rx="8" fill="#ffffff" stroke="#ddd6fe" stroke-width="1.2"/>
+    <text x="928" y="217" class="font-mono" font-size="10.6" font-weight="700" fill="#5b21b6">mode = "strict"</text>
+    <text x="928" y="236" class="font-sans sub-sm">Re-run with exact locked inputs</text>
+    <text x="928" y="253" class="font-sans sub-sm">Match SHA-256 or abort strictly</text>
+
+    <!-- Sub-card B: Drift-aware upgrade -->
+    <rect x="916" y="272" width="204" height="68" rx="8" fill="#ffffff" stroke="#c4b5fd" stroke-width="1.2"/>
+    <text x="928" y="291" class="font-mono" font-size="10.6" font-weight="700" fill="#5b21b6">mode = "upgrade"</text>
+    <text x="928" y="310" class="font-sans sub-sm">Re-run after spec or input updates</text>
+    <text x="928" y="327" class="font-sans sub-sm">Audit physical diffs &amp; chain lock</text>
+  </g>
+
+  <!-- Horizontal Pipeline Connectors (plain text labels, no boxes/fills) -->
+  <line x1="256" y1="240" x2="314" y2="240" stroke="#0284c7" stroke-width="2" marker-end="url(#arrow-ocean)"/>
+  <text x="285" y="230" text-anchor="middle" class="font-mono edge-label" fill="#0369a1">results</text>
+
+  <line x1="548" y1="240" x2="606" y2="240" stroke="#d97706" stroke-width="2" marker-end="url(#arrow-amber)"/>
+  <text x="577" y="230" text-anchor="middle" class="font-mono edge-label" fill="#b45309">lock.json</text>
+
+  <line x1="840" y1="240" x2="898" y2="240" stroke="#0d9488" stroke-width="2" marker-end="url(#arrow-teal)"/>
+  <text x="869" y="230" text-anchor="middle" class="font-mono edge-label" fill="#0f766e">verified</text>
+
+  <!-- Bottom dashed chained-lock verification path: Replay & Upgrade -> Verify Offline -->
+  <path d="M 1018 352 L 1018 368 Q 1018 376 1010 376 L 734 376 Q 726 376 726 368 L 726 358" fill="none" stroke="#6d28d9" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-violet)"/>
+  <text x="872" y="369" text-anchor="middle" class="font-sans edge-label" fill="#5b21b6">verify chained lock.json</text>
+</svg>
