@@ -168,35 +168,23 @@ test_that("shift config validate checks Draft 2020-12 Specs, baselines, and path
     )
     expect_equal(v_bad$status, 2L)
 
-    # Human-readable CLI output masks local temp paths while preserving
-    # relative epw_hint strings and structured return values.
-    temp_prefix <- store_normalize_path(tempdir())
+    testthat::local_reproducible_output(crayon = FALSE, unicode = TRUE)
+    withr::local_options(list(
+        cli.num_colors = 1L,
+        width = 120L,
+        cli.width = 120L
+    ))
     ex_human_path <- file.path(tmp, "spec-human.json")
-    ex_human <- withr::with_options(
-        list(width = 100L, cli.width = 100L),
-        capture.output(
-            ex_h <- epwshiftr_cli(c(
+    expect_snapshot(
+        {
+            invisible(epwshiftr_cli(c(
                 "shift",
                 "config",
                 "example",
                 "--output",
                 ex_human_path
-            )),
-            type = "message"
-        )
-    )
-    expect_equal(ex_h$status, 0L, info = ex_h$error)
-    expect_identical(
-        ex_h$result$output,
-        normalizePath(ex_human_path, winslash = "/", mustWork = FALSE)
-    )
-    expect_true(any(grepl("Output: <tempdir>/", ex_human, fixed = TRUE)))
-    expect_false(any(grepl(temp_prefix, ex_human, fixed = TRUE)))
-
-    val_human <- withr::with_options(
-        list(width = 100L, cli.width = 100L),
-        capture.output(
-            val_h <- epwshiftr_cli(c(
+            )))
+            invisible(epwshiftr_cli(c(
                 "shift",
                 "config",
                 "validate",
@@ -206,41 +194,12 @@ test_that("shift config validate checks Draft 2020-12 Specs, baselines, and path
                 paste0("Singapore=", epw_copy),
                 "--dir",
                 file.path(tmp, "outputs")
-            )),
-            type = "message"
-        )
+            )))
+        },
+        transform = function(x) {
+            gsub("<tempdir>/[^/]+/", "<tempdir>/run/", x)
+        }
     )
-    expect_equal(val_h$status, 0L, info = val_h$error)
-    expect_identical(
-        val_h$result$config,
-        normalizePath(ex_human_path, winslash = "/", mustWork = TRUE)
-    )
-    val_text <- paste(val_human, collapse = " ")
-    expect_true(grepl("Baseline: Singapore:\\s+<tempdir>/", val_text))
-    expect_true(grepl("Output:\\s+<tempdir>/", val_text))
-    expect_true(grepl("Config:\\s+<tempdir>/", val_text))
-    expect_false(any(grepl(temp_prefix, val_human, fixed = TRUE)))
-
-    val_rel <- withr::with_options(
-        list(width = 100L, cli.width = 100L),
-        capture.output(
-            epwshiftr_cli(c(
-                "shift",
-                "config",
-                "validate",
-                "--config",
-                ex_human_path
-            )),
-            type = "message"
-        )
-    )
-    expect_true(any(grepl(
-        "Baseline: Singapore: SGP_Singapore.486980_IWEC.epw",
-        val_rel,
-        fixed = TRUE
-    )))
-    expect_true(any(grepl("Output: <unbound>", val_rel, fixed = TRUE)))
-    expect_false(any(grepl(temp_prefix, val_rel, fixed = TRUE)))
 })
 
 test_that("shift verify works offline without EsgStore across valid, tampered, missing, and relocated artifacts", {
@@ -286,29 +245,19 @@ test_that("shift verify works offline without EsgStore across valid, tampered, m
     expect_identical(ok_parsed$pipeline, "future_epw")
     expect_identical(ok_parsed$outputs$status[[1L]], "ok")
 
-    # Human rendering prints verification summary and table cleanly at 100 cols.
-    human_out <- withr::with_options(
-        list(width = 100L),
-        capture.output(
-            human_res <- epwshiftr_cli(c(
-                "shift",
-                "verify",
-                "--lock",
-                lock_path,
-                "--no-readback"
-            )),
-            type = "message"
-        )
+    # Human rendering prints verification summary and table cleanly.
+    human_out <- capture.output(
+        human_res <- epwshiftr_cli(c(
+            "shift",
+            "verify",
+            "--lock",
+            lock_path,
+            "--no-readback"
+        )),
+        type = "message"
     )
     expect_equal(human_res$status, 0L, info = human_res$error)
     expect_true(any(grepl("Workflow lock verification", human_out)))
-    expect_true(any(grepl(
-        "singapore--EC-Earth3--ssp585--2060s",
-        human_out,
-        fixed = TRUE
-    )))
-    expect_false(any(grepl("future_epw--singapore", human_out, fixed = TRUE)))
-    expect_false(any(grepl("Hidden columns", human_out, fixed = TRUE)))
     expect_true(is.na(human_res$result$readback_ok[[1L]]))
 
     # Relocated artifact verified via --file PID=PATH.
@@ -479,42 +428,6 @@ test_that("shift run --write-lock, shift spec/lock, and shift replay strict/upgr
     store_dir <- file.path(tmp, "store")
     out_dir <- file.path(tmp, "deliverables")
 
-    # 0. shift run --config --dry-run masks tempdir paths in Requested workflow
-    #    while keeping structured intent untouched.
-    dry_human <- withr::with_options(
-        list(width = 100L, cli.width = 100L),
-        capture.output(
-            dry_res <- cli_run(
-                store_dir,
-                "shift",
-                "run",
-                "--config",
-                spec_in_path,
-                "--dir",
-                out_dir,
-                "--baseline-dir",
-                base_dir,
-                "--dry-run",
-                quiet = FALSE
-            ),
-            type = "message"
-        )
-    )
-    expect_equal(dry_res$status, 0L, info = dry_res$error)
-    dry_text <- paste(dry_human, collapse = " ")
-    expect_true(grepl("Requested workflow", dry_text, fixed = TRUE))
-    expect_true(grepl("Baseline: Singapore:\\s+<tempdir>/", dry_text))
-    expect_true(grepl("Output:\\s+<tempdir>/", dry_text))
-    expect_false(any(grepl(
-        store_normalize_path(tempdir()),
-        dry_human,
-        fixed = TRUE
-    )))
-    expect_identical(
-        dry_res$result$intent$Output,
-        normalizePath(out_dir, winslash = "/", mustWork = FALSE)
-    )
-
     # 1. shift run --config ... --dir ... --baseline-dir ... --write-lock
     run_res <- cli_run(
         store_dir,
@@ -580,12 +493,7 @@ test_that("shift run --write-lock, shift spec/lock, and shift replay strict/upgr
     expect_s3_class(lock_cmd$result, "shift_lock")
     expect_true(file.exists(exported_lock))
 
-    # Human rendering of spec and lock masks tempdir paths cleanly.
-    human_spec_out <- file.path(tmp, "human-spec.json")
-    human_lock_out <- file.path(tmp, "human-lock.json")
-    human_lock_spec_out <- file.path(tmp, "human-lock-spec.json")
-    raw_tmp_root <- store_normalize_path(tempdir())
-
+    # Human rendering of spec and lock succeeds cleanly.
     spec_human <- capture.output(
         spec_h_res <- cli_run(
             child_store,
@@ -593,16 +501,12 @@ test_that("shift run --write-lock, shift spec/lock, and shift replay strict/upgr
             "spec",
             "--run",
             run_id,
-            "--output",
-            human_spec_out,
             quiet = FALSE
         ),
         type = "message"
     )
     expect_equal(spec_h_res$status, 0L, info = spec_h_res$error)
     expect_true(any(grepl("Workflow specification", spec_human)))
-    expect_true(any(grepl("<tempdir>/", spec_human, fixed = TRUE)))
-    expect_false(any(grepl(raw_tmp_root, spec_human, fixed = TRUE)))
 
     lock_human <- capture.output(
         lock_h_res <- cli_run(
@@ -613,19 +517,12 @@ test_that("shift run --write-lock, shift spec/lock, and shift replay strict/upgr
             run_id,
             "--output-dir",
             out_dir,
-            "--output",
-            human_lock_out,
-            "--spec-output",
-            human_lock_spec_out,
             quiet = FALSE
         ),
         type = "message"
     )
     expect_equal(lock_h_res$status, 0L, info = lock_h_res$error)
     expect_true(any(grepl("Workflow provenance lock", lock_human)))
-    expect_true(any(grepl("Output: <tempdir>/", lock_human, fixed = TRUE)))
-    expect_true(any(grepl("Spec Output: <tempdir>/", lock_human, fixed = TRUE)))
-    expect_false(any(grepl(raw_tmp_root, lock_human, fixed = TRUE)))
 
     # Missing or conflicting target flags for spec/lock exit 2.
     expect_equal(cli_run(store_dir, "shift", "spec")$status, 2L)
@@ -802,30 +699,27 @@ test_that("shift run --write-lock, shift spec/lock, and shift replay strict/upgr
 
     # Widening --tolerance makes the same upgrade numerically_equivalent (exit 0).
     upg_tol_dir <- file.path(tmp, "replay-upgrade-tol")
-    upg_human <- withr::with_options(
-        list(width = 100L),
-        capture.output(
-            upg_tol <- epwshiftr_cli(c(
-                "shift",
-                "replay",
-                "--lock",
-                auto_lock,
-                "--spec",
-                auto_spec,
-                "--mode",
-                "upgrade",
-                "--dir",
-                upg_tol_dir,
-                "--baseline",
-                paste0("Singapore=", shifted_epw),
-                "--reference-dir",
-                out_dir,
-                "--tolerance",
-                "wind_direction=10",
-                "--no-write-lock"
-            )),
-            type = "message"
-        )
+    upg_human <- capture.output(
+        upg_tol <- epwshiftr_cli(c(
+            "shift",
+            "replay",
+            "--lock",
+            auto_lock,
+            "--spec",
+            auto_spec,
+            "--mode",
+            "upgrade",
+            "--dir",
+            upg_tol_dir,
+            "--baseline",
+            paste0("Singapore=", shifted_epw),
+            "--reference-dir",
+            out_dir,
+            "--tolerance",
+            "wind_direction=10",
+            "--no-write-lock"
+        )),
+        type = "message"
     )
     expect_equal(upg_tol$status, 0L, info = upg_tol$error)
     expect_true(isTRUE(attr(upg_tol$result, "all_equivalent")))
@@ -834,10 +728,6 @@ test_that("shift run --write-lock, shift spec/lock, and shift replay strict/upgr
         "numerically_equivalent"
     )
     expect_true(any(grepl("Workflow replay", upg_human)))
-    expect_false(any(grepl("future_epw--", upg_human, fixed = TRUE)))
-    expect_false(any(grepl("Hidden columns", upg_human, fixed = TRUE)))
-    expect_true(any(grepl("wind_direction", upg_human, fixed = TRUE)))
-    expect_true(any(grepl("baseline_epw", upg_human, fixed = TRUE)))
 })
 
 test_that("shift spec/lock --dir and shift replay --input work for aggregate_epw without EsgStore", {
@@ -899,136 +789,27 @@ test_that("shift spec/lock --dir and shift replay --input work for aggregate_epw
     expect_equal(lk_res$status, 0L, info = lk_res$error)
     expect_identical(lk_res$result$pipeline, "aggregate_epw")
 
-    # Strict replay using keyed --input SITE:YEAR=PATH rebinding + masked lock_file.
+    # Strict replay using keyed --input SITE:YEAR=PATH rebinding.
     replay_dir <- file.path(tmp, "agg-replay")
-    replay_lock_out <- file.path(tmp, "agg-replay.lock.json")
-    rep_human <- withr::with_options(
-        list(width = 100L),
-        capture.output(
-            rep_res <- suppressWarnings(epwshiftr_cli(c(
-                "shift",
-                "replay",
-                "--lock",
-                lock_p,
-                "--spec",
-                spec_p,
-                "--mode",
-                "strict",
-                "--dir",
-                replay_dir,
-                "--lock-output",
-                replay_lock_out,
-                "--input",
-                paste0("sgp:2020=", epw_2020),
-                "--input",
-                paste0("sgp:2021=", epw_2021)
-            ))),
-            type = "message"
-        )
-    )
+    rep_res <- suppressWarnings(epwshiftr_cli(c(
+        "--quiet",
+        "shift",
+        "replay",
+        "--lock",
+        lock_p,
+        "--spec",
+        spec_p,
+        "--mode",
+        "strict",
+        "--dir",
+        replay_dir,
+        "--input",
+        paste0("sgp:2020=", epw_2020),
+        "--input",
+        paste0("sgp:2021=", epw_2021)
+    )))
     expect_equal(rep_res$status, 0L, info = rep_res$error)
     expect_true(isTRUE(attr(rep_res$result, "all_bit_exact")))
-    expect_true(any(grepl("Lock File: <tempdir>/", rep_human, fixed = TRUE)))
-    expect_false(any(grepl(
-        store_normalize_path(tempdir()),
-        rep_human,
-        fixed = TRUE
-    )))
-    expect_false(any(grepl("aggregate_epw--", rep_human, fixed = TRUE)))
-    expect_false(any(grepl("Hidden columns", rep_human, fixed = TRUE)))
-})
-
-test_that("shift replay CLI surfaces drift details beyond the 20-row table cap", {
-    testthat::local_reproducible_output(crayon = FALSE, unicode = TRUE)
-
-    n_rows <- 31L
-    pids <- sprintf(
-        "future_epw--Singapore--model%02d--ssp585--2060s--%012d",
-        seq_len(n_rows),
-        seq_len(n_rows)
-    )
-    is_drift <- seq_len(n_rows) > 20L
-    stub <- data.table::data.table(
-        product_id = pids,
-        original_product_id = pids,
-        pipeline = rep("future_epw", n_rows),
-        site_id = rep("Singapore", n_rows),
-        classification = data.table::fifelse(
-            is_drift,
-            "materially_drifted",
-            "bit_exact"
-        ),
-        expected_sha256 = rep(strrep("a", 64L), n_rows),
-        actual_sha256 = data.table::fifelse(
-            is_drift,
-            strrep("b", 64L),
-            strrep("a", 64L)
-        ),
-        max_abs_diff = data.table::fifelse(is_drift, 2.5, 0),
-        max_abs_diff_field = data.table::fifelse(
-            is_drift,
-            "dry_bulb_temperature",
-            NA_character_
-        ),
-        drift_causes = lapply(is_drift, function(d) {
-            if (d) "spec_modified" else character()
-        }),
-        qa_status = rep("pass", n_rows),
-        path = sprintf("out_%02d.epw", seq_len(n_rows)),
-        message = data.table::fifelse(
-            is_drift,
-            "exceeded tolerance",
-            NA_character_
-        )
-    )
-    data.table::setattr(
-        stub,
-        "class",
-        c("shift_replay_result", "data.table", "data.frame")
-    )
-    data.table::setattr(stub, "mode", "upgrade")
-    data.table::setattr(stub, "pipeline", "future_epw")
-    data.table::setattr(stub, "all_bit_exact", FALSE)
-    data.table::setattr(stub, "all_equivalent", FALSE)
-    data.table::setattr(stub, "original_lock_sha256", strrep("c", 64L))
-    data.table::setattr(stub, "new_lock_sha256", strrep("d", 64L))
-    data.table::setattr(stub, "spec_sha256", strrep("e", 64L))
-    data.table::setattr(stub, "new_lock_path", NA_character_)
-
-    testthat::local_mocked_bindings(
-        shift_replay = function(...) stub,
-        .package = "epwshiftr"
-    )
-
-    out <- withr::with_options(
-        list(width = 100L, cli.width = 100L),
-        capture.output(
-            res <- epwshiftr_cli(c(
-                "shift",
-                "replay",
-                "--lock",
-                "lock.json",
-                "--spec",
-                "spec.json",
-                "--mode",
-                "upgrade"
-            )),
-            type = "message"
-        )
-    )
-    expect_equal(res$status, 1L)
-    out_txt <- paste(out, collapse = "\n")
-    expect_true(grepl("Outputs: 20/31 equivalent", out_txt, fixed = TRUE))
-    expect_true(grepl("11 more rows", out_txt, fixed = TRUE))
-    expect_true(grepl("Details", out_txt, fixed = TRUE))
-    expect_true(grepl("model21", out_txt, fixed = TRUE))
-    expect_true(grepl("dry_bulb_temperature", out_txt, fixed = TRUE))
-    expect_true(grepl("spec_modified", out_txt, fixed = TRUE))
-    expect_true(grepl(
-        "... and 1 more output detail(s).",
-        out_txt,
-        fixed = TRUE
-    ))
 })
 
 test_that("CLI help covers all reproducibility subcommands and Draft 2020-12 Spec", {

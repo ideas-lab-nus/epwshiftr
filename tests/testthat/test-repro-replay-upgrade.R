@@ -252,6 +252,25 @@ test_that("upgrade replay classifies header-only diffs as numerically_equivalent
     expect_identical(res_base_tol$classification, "numerically_equivalent")
     expect_true(isTRUE(attr(res_base_tol, "all_equivalent")))
     expect_true("baseline_epw" %in% res_base_tol$drift_causes[[1L]])
+
+    # Missing reference artifact on disk surfaces structural message in Details
+    res_no_ref <- local({
+        repro_test__mock_esgf(fix$docs)
+        suppressWarnings(shift_replay(
+            spec = spec_path,
+            lock = lock_path,
+            mode = "upgrade",
+            dir = file.path(tmp, "upgrade-no-ref"),
+            baselines = c(sgp = base_warm),
+            reference_dir = file.path(tmp, "missing-ref"),
+            ui = shift_ui("none")
+        ))
+    })
+    expect_true(is.na(res_no_ref$max_abs_diff))
+    expect_output(
+        print(res_no_ref, width = 100L),
+        "original artifact is unavailable on disk"
+    )
 })
 
 test_that("upgrade replay attributes reanalysis_input, input_epws, package_or_recipe, environment, and spec_modified", {

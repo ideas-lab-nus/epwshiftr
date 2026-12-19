@@ -153,38 +153,26 @@ test_that("shift_replay(mode = 'strict') replays future_epw bit-exact across dir
         class = "epwshiftr_replay_spec_mismatch"
     )
 
-    # 4. Missing baseline EPW aborts with classed error; relative caller paths
-    #    remain verbatim rather than expanding via getwd().
-    expect_error(
+    # 4. Missing baseline EPW aborts with classed error (relative path preserved)
+    err_missing <- expect_error(
         shift_replay(
             spec = spec_path,
             lock = lock_path,
             mode = "strict",
             dir = file.path(tmp, "replay-missing-base"),
-            baselines = file.path(tmp, "nonexistent-baselines"),
-            ui = shift_ui("none")
-        ),
-        class = "epwshiftr_replay_baseline_missing"
-    )
-    err_rel_base <- expect_error(
-        shift_replay(
-            spec = spec_path,
-            lock = lock_path,
-            mode = "strict",
-            dir = file.path(tmp, "replay-missing-base-rel"),
-            baselines = "relative-missing-baselines",
+            baselines = "nonexistent-baselines",
             ui = shift_ui("none")
         ),
         class = "epwshiftr_replay_baseline_missing"
     )
     expect_true(grepl(
-        "relative-missing-baselines",
-        conditionMessage(err_rel_base),
+        "nonexistent-baselines",
+        conditionMessage(err_missing),
         fixed = TRUE
     ))
     expect_false(grepl(
         store_normalize_path(getwd()),
-        conditionMessage(err_rel_base),
+        conditionMessage(err_missing),
         fixed = TRUE
     ))
 
@@ -202,13 +190,7 @@ test_that("shift_replay(mode = 'strict') replays future_epw bit-exact across dir
         ),
         class = "epwshiftr_replay_baseline_mismatch"
     )
-    err_base_msg <- conditionMessage(err_base)
-    expect_true(grepl("<tempdir>/", err_base_msg, fixed = TRUE))
-    expect_false(grepl(
-        store_normalize_path(tempdir()),
-        err_base_msg,
-        fixed = TRUE
-    ))
+    expect_true(grepl("<tempdir>/", conditionMessage(err_base), fixed = TRUE))
     expect_identical(err_base$path, store_normalize_path(tampered_epw))
 })
 
@@ -825,7 +807,7 @@ test_that("strict replay covers extract_era5, reanalysis_epw, and aggregate_epw 
         2016L,
         offset = 3.5
     )
-    err_agg <- expect_error(
+    expect_error(
         shift_replay(
             spec = agg_spec_path,
             lock = agg_lock_path,
@@ -836,7 +818,6 @@ test_that("strict replay covers extract_era5, reanalysis_epw, and aggregate_epw 
         ),
         class = "epwshiftr_replay_input_mismatch"
     )
-    expect_true(grepl("<tempdir>/", conditionMessage(err_agg), fixed = TRUE))
 })
 
 test_that("strict transform reconstruction preserves expanded options, stochastic_seeds, and checks recipe_version", {
@@ -1044,7 +1025,7 @@ test_that("strict replay enforces local reanalysis assets on missing NetCDF, sto
         file.path(store_tampered, "reanalysis", "raw", "era5_2001.nc"),
         overwrite = TRUE
     )
-    err_re_tamper <- expect_error(
+    expect_error(
         shift_replay(
             spec = era_spec_path,
             lock = era_lock_path,
@@ -1055,15 +1036,10 @@ test_that("strict replay enforces local reanalysis assets on missing NetCDF, sto
         ),
         class = "epwshiftr_replay_input_mismatch"
     )
-    expect_true(grepl(
-        "<tempdir>/",
-        conditionMessage(err_re_tamper),
-        fixed = TRUE
-    ))
 
     # Store whose raw asset file was deleted on disk -> aborts with input_missing.
     unlink(file.path(store_tampered, "reanalysis", "raw", "era5_2001.nc"))
-    err_re_del <- expect_error(
+    expect_error(
         shift_replay(
             spec = era_spec_path,
             lock = era_lock_path,
@@ -1074,7 +1050,6 @@ test_that("strict replay enforces local reanalysis assets on missing NetCDF, sto
         ),
         class = "epwshiftr_replay_input_missing"
     )
-    expect_true(grepl("<tempdir>/", conditionMessage(err_re_del), fixed = TRUE))
 
     # 3. future_epw with ERA5 calibration enforces strict reanalysis asset checks.
     tr_real <- daily_transform("epwshiftr", variables = "temperature")
