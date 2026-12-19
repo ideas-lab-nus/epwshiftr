@@ -1147,7 +1147,7 @@ term__table_border <- function(border = "single", terminal = NULL) {
 # term__column_max_width {{{
 term__column_max_width <- function(name) {
     name <- tolower(name)
-    if (grepl("url|path|detail|message|error|hint", name)) {
+    if (grepl("url|path|^epw$|^receipt$|detail|message|error|hint", name)) {
         64L
     } else if (grepl("(^|_)id$|_id$|key", name)) {
         28L

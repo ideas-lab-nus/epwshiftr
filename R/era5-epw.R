@@ -1751,9 +1751,10 @@ era_epw__job <- function(
 #' changes calendar continuity; original timestamps and omitted hours remain
 #' available. Solar conversion uses each source record's original calendar date.
 #'
-#' @return A data.table with one row per site/year, status, reuse flag, EPW and
-#'   receipt paths, and any error. Partial failures are retained and warned.
-#'   `complete` means conversion and EPW readback passed, not building validation.
+#' @return A [shift_table] (inheriting from `data.table`) with one row per
+#'   site/year, status, reuse flag, EPW and receipt paths, and any error.
+#'   Partial failures are retained and warned. `complete` means conversion and
+#'   EPW readback passed, not building validation.
 #' @examples
 #' site <- shift_site("example", lon = 113.3, lat = 23.2,
 #'     metadata = list(timezone = 8, elevation = 10))
@@ -2072,7 +2073,7 @@ shift_epw_reanalysis <- function(
                     "{sum(result$status != 'complete')} reference EPW job(s) failed; inspect returned errors and receipts."
                 )
             }
-            result[]
+            shift_table__new(result, view = "reanalysis")
         },
         timeout = 0
     )

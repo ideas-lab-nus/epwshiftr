@@ -202,12 +202,12 @@ S7::method(print, ShiftReanalysisSpec) <- function(x, ...) {
         "Product" = x@product,
         "Years" = sprintf("%d-%d", min(x@years), max(x@years)),
         "Variables" = if (is.null(x@variables)) {
-            "inferred from weather method"
+            "inferred by workflow"
         } else {
             paste(x@variables, collapse = ", ")
         },
         "Frequency" = if (is.null(x@frequency)) {
-            "inferred from weather method"
+            "inferred by workflow"
         } else {
             paste(x@frequency, collapse = ", ")
         },
