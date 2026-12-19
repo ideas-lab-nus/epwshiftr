@@ -45,6 +45,8 @@ with **zero API keys**. Only the later ERA5 reanalysis and TMY section uses a
 free Copernicus Climate Data Store (CDS) personal access token (and local ERA5
 NetCDF files or in-memory bundles run offline with no credentials).
 
+<img src="../reference/figures/articles/reproducible-workflows-flow.svg" width="100%" alt="Overview of the epwshiftr reproducibility lifecycle from workflow runs and optional auto-lock through shift_spec() and shift_lock() export, offline shift_verify() checks, and strict or upgrade shift_replay().">
+
 ## Core Concepts
 
 Two complementary JSON layers separate *what a study intends to compute* from
