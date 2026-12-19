@@ -167,6 +167,39 @@ test_that("shift config validate checks Draft 2020-12 Specs, baselines, and path
         bad_path
     )
     expect_equal(v_bad$status, 2L)
+
+    testthat::local_reproducible_output(crayon = FALSE, unicode = TRUE)
+    withr::local_options(list(
+        cli.num_colors = 1L,
+        width = 120L,
+        cli.width = 120L
+    ))
+    ex_human_path <- file.path(tmp, "spec-human.json")
+    expect_snapshot(
+        {
+            invisible(epwshiftr_cli(c(
+                "shift",
+                "config",
+                "example",
+                "--output",
+                ex_human_path
+            )))
+            invisible(epwshiftr_cli(c(
+                "shift",
+                "config",
+                "validate",
+                "--config",
+                ex_human_path,
+                "--baseline",
+                paste0("Singapore=", epw_copy),
+                "--dir",
+                file.path(tmp, "outputs")
+            )))
+        },
+        transform = function(x) {
+            gsub("<tempdir>/[^/]+/", "<tempdir>/run/", x)
+        }
+    )
 })
 
 test_that("shift verify works offline without EsgStore across valid, tampered, missing, and relocated artifacts", {

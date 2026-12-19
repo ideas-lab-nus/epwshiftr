@@ -708,6 +708,26 @@ repro_replay__pin_esg_result <- function(result, pin, scope_filters = NULL) {
 }
 # }}}
 
+# Format one or more local paths for user-facing error messages via
+# `shift_print__display_path()` without altering structured condition fields
+# or expanding relative caller paths.
+# repro_replay__display_paths {{{
+repro_replay__display_paths <- function(paths) {
+    vapply(
+        as.character(paths),
+        function(p) {
+            v <- state__nonempty_chr1(p, default = NULL)
+            if (is.null(v) || !isTRUE(store_is_abs_path(v))) {
+                return(p)
+            }
+            state__coalesce(shift_print__display_path(v), v)
+        },
+        character(1L),
+        USE.NAMES = FALSE
+    )
+}
+# }}}
+
 # Scan candidate files under a directory or character path pool and compute
 # SHA-256 digests once for deterministic path rebinding.
 # repro_replay__scan_local_files {{{
@@ -851,8 +871,9 @@ repro_replay__rebind_baselines <- function(
             if (
                 length(baselines) == 1L && !file.exists(path.expand(baselines))
             ) {
+                disp_base <- repro_replay__display_paths(baselines)
                 cli::cli_abort(
-                    "Baseline directory or file does not exist: {.path {baselines}}.",
+                    "Baseline directory or file does not exist: {.path {disp_base}}.",
                     class = "epwshiftr_replay_baseline_missing"
                 )
             }
@@ -988,11 +1009,12 @@ repro_replay__rebind_baselines <- function(
                 nzchar(exp_sha) &&
                 !identical(cand_sha, exp_sha)
         ) {
+            disp_path <- repro_replay__display_paths(cand_path)
             cli::cli_abort(
                 c(
                     "Strict replay aborted: baseline EPW SHA-256 mismatch for site {.val {sid}}.",
                     "x" = "Expected: {.val {exp_sha}}",
-                    "x" = "Actual:   {.val {cand_sha}} ({.path {cand_path}})",
+                    "x" = "Actual:   {.val {cand_sha}} ({.path {disp_path}})",
                     "i" = "Provide the exact baseline EPW locked in `lock.json`, or run with `mode = \"upgrade\"`."
                 ),
                 class = "epwshiftr_replay_baseline_mismatch",
@@ -1047,8 +1069,9 @@ repro_replay__rebind_input_epws <- function(
         raw_paths <- path.expand(as.character(inputs[[p_col[[1L]]]]))
         missing_p <- raw_paths[!file.exists(raw_paths) | dir.exists(raw_paths)]
         if (length(missing_p)) {
+            disp_missing <- repro_replay__display_paths(missing_p)
             cli::cli_abort(
-                "Input EPW file(s) not found: {.path {missing_p}}.",
+                "Input EPW file(s) not found: {.path {disp_missing}}.",
                 class = "epwshiftr_replay_input_missing"
             )
         }
@@ -1112,8 +1135,9 @@ repro_replay__rebind_input_epws <- function(
             )
         }
         if (length(inputs) == 1L && !file.exists(path.expand(inputs))) {
+            disp_inputs <- repro_replay__display_paths(inputs)
             cli::cli_abort(
-                "Input EPW directory or file does not exist: {.path {inputs}}.",
+                "Input EPW directory or file does not exist: {.path {disp_inputs}}.",
                 class = "epwshiftr_replay_input_missing"
             )
         }
@@ -1208,11 +1232,12 @@ repro_replay__rebind_input_epws <- function(
                 nzchar(exp_sha) &&
                 !identical(cand_sha, exp_sha)
         ) {
+            disp_path <- repro_replay__display_paths(cand_path)
             cli::cli_abort(
                 c(
                     "Strict replay aborted: input EPW SHA-256 mismatch for site {.val {sid}} year {.val {yr}}.",
                     "x" = "Expected: {.val {exp_sha}}",
-                    "x" = "Actual:   {.val {cand_sha}} ({.path {cand_path}})",
+                    "x" = "Actual:   {.val {cand_sha}} ({.path {disp_path}})",
                     "i" = "Provide the exact annual EPW locked in `lock.json`, or run with `mode = \"upgrade\"`."
                 ),
                 class = "epwshiftr_replay_input_mismatch",
@@ -1251,11 +1276,12 @@ repro_replay__verify_reanalysis_store <- function(
     if (!length(locked_shas)) {
         return(invisible(character()))
     }
+    disp_dir <- repro_replay__display_paths(dir_norm)
     if (is.null(re_db_path) || !file.exists(re_db_path)) {
         cli::cli_abort(
             c(
                 "Strict replay aborted: local reanalysis store is missing {.file reanalysis.duckdb}.",
-                "x" = "Store path: {.path {dir_norm}}",
+                "x" = "Store path: {.path {disp_dir}}",
                 "i" = "Provide a reanalysis store containing the locked ERA5 assets, or run with `mode = \"upgrade\"`."
             ),
             class = "epwshiftr_replay_input_missing",
@@ -1263,6 +1289,7 @@ repro_replay__verify_reanalysis_store <- function(
         )
     }
 
+    disp_db <- repro_replay__display_paths(re_db_path)
     conn <- ddb_connect(re_db_path, read_only = TRUE)
     on.exit(try(ddb_disconnect(conn), silent = TRUE), add = TRUE)
     tbls <- ddb_list_tables(conn)
@@ -1270,7 +1297,7 @@ repro_replay__verify_reanalysis_store <- function(
         cli::cli_abort(
             c(
                 "Strict replay aborted: reanalysis store catalog lacks {.field reanalysis_assets}.",
-                "x" = "Catalog: {.path {re_db_path}}"
+                "x" = "Catalog: {.path {disp_db}}"
             ),
             class = "epwshiftr_replay_input_missing",
             expected_sha256 = locked_shas
@@ -1285,7 +1312,7 @@ repro_replay__verify_reanalysis_store <- function(
         cli::cli_abort(
             c(
                 "Strict replay aborted: reanalysis store contains no recorded assets.",
-                "x" = "Catalog: {.path {re_db_path}}"
+                "x" = "Catalog: {.path {disp_db}}"
             ),
             class = "epwshiftr_replay_input_missing",
             expected_sha256 = locked_shas
@@ -1352,11 +1379,12 @@ repro_replay__verify_reanalysis_store <- function(
 
         if (!verified) {
             if (!is.null(mismatched_path)) {
+                disp_mismatch <- repro_replay__display_paths(mismatched_path)
                 cli::cli_abort(
                     c(
                         "Strict replay aborted: local reanalysis store asset SHA-256 mismatch on disk.",
                         "x" = "Expected: {.val {req_sha}}",
-                        "x" = "Actual:   {.val {mismatched_sha}} ({.path {mismatched_path}})",
+                        "x" = "Actual:   {.val {mismatched_sha}} ({.path {disp_mismatch}})",
                         "i" = "Restore the unmodified locked ERA5 asset in the store, or run with `mode = \"upgrade\"`."
                     ),
                     class = "epwshiftr_replay_input_mismatch",
@@ -1369,7 +1397,7 @@ repro_replay__verify_reanalysis_store <- function(
                 c(
                     "Strict replay aborted: locked reanalysis store asset is missing on disk.",
                     "x" = "Missing asset SHA-256: {.val {req_sha}}",
-                    "x" = "Store path: {.path {dir_norm}}",
+                    "x" = "Store path: {.path {disp_dir}}",
                     "i" = "Supply the locked local ERA5 asset(s) or complete reanalysis store via {.arg inputs}, or run with `mode = \"upgrade\"`."
                 ),
                 class = "epwshiftr_replay_input_missing",
@@ -1424,8 +1452,9 @@ repro_replay__rebind_reanalysis_inputs <- function(
         )
         bad <- norm_p[!file.exists(norm_p) | dir.exists(norm_p)]
         if (length(bad)) {
+            disp_bad <- repro_replay__display_paths(bad)
             cli::cli_abort(
-                "Local reanalysis input file(s) not found: {.path {bad}}.",
+                "Local reanalysis input file(s) not found: {.path {disp_bad}}.",
                 class = "epwshiftr_replay_input_missing"
             )
         }
@@ -1594,8 +1623,9 @@ repro_replay__rebind_reanalysis_inputs <- function(
             }
             nc_pool <- repro_replay__scan_local_files(dir_norm, "\\.nc4?$")
             if (!nrow(nc_pool)) {
+                disp_dir <- repro_replay__display_paths(dir_norm)
                 cli::cli_abort(
-                    "No local NetCDF files or reanalysis store found in {.path {dir_norm}}.",
+                    "No local NetCDF files or reanalysis store found in {.path {disp_dir}}.",
                     class = "epwshiftr_replay_input_missing"
                 )
             }

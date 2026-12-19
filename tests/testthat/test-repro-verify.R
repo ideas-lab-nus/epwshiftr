@@ -584,4 +584,42 @@ test_that("shift_verify handles 0-output locks, strict mode, invalid locks, and 
     expect_true(any(grepl(tmp, rep_verbose, fixed = TRUE)))
 })
 
+test_that("print() adapts product_id width for shift_lock and shift_verify_result", {
+    testthat::local_reproducible_output(crayon = FALSE, unicode = TRUE)
+    withr::local_options(cli.num_colors = 1L)
+    tmp <- withr::local_tempdir("repro-print-width-")
+    epw_path <- file.path(tmp, "ok.epw")
+    writeBin(
+        charToRaw(paste0(
+            paste(readLines(get_cache_epw(), warn = FALSE), collapse = "\n"),
+            "\n"
+        )),
+        epw_path
+    )
+    lock_path <- repro_test__write_lock(
+        repro_test__lock(
+            "future_epw",
+            outputs = list(repro_test__output_for_file(
+                epw_path,
+                "ok.epw",
+                "future_epw--Singapore--MIROC6--ssp585--2060s--0123456789ab"
+            )),
+            external_references = NULL
+        ),
+        file.path(tmp, "lock.json")
+    )
+    lock_obj <- shift_lock(lock_path)
+    ver_res <- shift_verify(lock_path, dir = tmp)
+    expect_snapshot(
+        {
+            print(lock_obj, width = 100L)
+            print(ver_res, width = 80L)
+            print(ver_res, width = 100L)
+        },
+        transform = function(x) {
+            sub("(Lock SHA-256: )[0-9a-f]{12}", "\\1<sha256>", x)
+        }
+    )
+})
+
 # vim: fdm=marker :

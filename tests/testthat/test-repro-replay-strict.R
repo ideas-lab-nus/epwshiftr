@@ -153,23 +153,33 @@ test_that("shift_replay(mode = 'strict') replays future_epw bit-exact across dir
         class = "epwshiftr_replay_spec_mismatch"
     )
 
-    # 4. Missing baseline EPW aborts with classed error
-    expect_error(
+    # 4. Missing baseline EPW aborts with classed error (relative path preserved)
+    err_missing <- expect_error(
         shift_replay(
             spec = spec_path,
             lock = lock_path,
             mode = "strict",
             dir = file.path(tmp, "replay-missing-base"),
-            baselines = file.path(tmp, "nonexistent-baselines"),
+            baselines = "nonexistent-baselines",
             ui = shift_ui("none")
         ),
         class = "epwshiftr_replay_baseline_missing"
     )
+    expect_true(grepl(
+        "nonexistent-baselines",
+        conditionMessage(err_missing),
+        fixed = TRUE
+    ))
+    expect_false(grepl(
+        store_normalize_path(getwd()),
+        conditionMessage(err_missing),
+        fixed = TRUE
+    ))
 
-    # 5. Tampered baseline EPW (SHA-256 mismatch) aborts immediately
+    # 5. Tampered baseline EPW (SHA-256 mismatch) aborts immediately with masked path
     tampered_epw <- file.path(tmp, "tampered.epw")
     repro_test__write_annual_epw(tampered_epw, year = 2019L, offset = 1.0)
-    expect_error(
+    err_base <- expect_error(
         shift_replay(
             spec = spec_path,
             lock = lock_path,
@@ -180,6 +190,8 @@ test_that("shift_replay(mode = 'strict') replays future_epw bit-exact across dir
         ),
         class = "epwshiftr_replay_baseline_mismatch"
     )
+    expect_true(grepl("<tempdir>/", conditionMessage(err_base), fixed = TRUE))
+    expect_identical(err_base$path, store_normalize_path(tampered_epw))
 })
 
 test_that("strict replay handles cross-node CMIP6 replica failover, ignores newer v2, and aborts on retracted/missing/no-OPeNDAP", {

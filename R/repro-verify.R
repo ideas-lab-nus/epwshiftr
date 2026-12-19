@@ -258,22 +258,14 @@ print.shift_verify_result <- function(
                 cli::cli_alert_info("No outputs recorded in lock.")
             } else {
                 max_rows <- if (is.infinite(n)) n_total else as.integer(n)
-                n_show <- min(n_total, max_rows)
-                shown_dt <- x[seq_len(n_show)]
-                disp_pids <- repro__display_product_id(
-                    x[["product_id"]],
+                tbl <- repro_verify__display_table(
+                    x,
+                    max_rows = max_rows,
                     pipeline = pipeline,
-                    max_width = 28L
-                )[seq_len(n_show)]
-                disp <- data.frame(
-                    product_id = disp_pids,
-                    status = as.character(shown_dt[["status"]]),
-                    size = as.logical(shown_dt[["size_ok"]]),
-                    sha = as.logical(shown_dt[["sha256_ok"]]),
-                    readback = as.logical(shown_dt[["readback_ok"]]),
-                    qa = as.character(shown_dt[["recorded_qa_status"]]),
-                    stringsAsFactors = FALSE
+                    width = width
                 )
+                disp <- tbl$disp
+                shown_dt <- tbl$shown
                 term__render_table(
                     disp,
                     max_rows = max_rows,
@@ -281,7 +273,8 @@ print.shift_verify_result <- function(
                     more_hint = "pass n = Inf or verbose = TRUE for all rows.",
                     hidden_hint = "Pass verbose = TRUE for all columns.",
                     total_rows = n_total,
-                    width = width
+                    width = width,
+                    column_max_widths = c(product_id = tbl$pid_max_w)
                 )
                 if ("message" %in% names(shown_dt)) {
                     msgs <- as.character(shown_dt[["message"]])
@@ -310,6 +303,51 @@ print.shift_verify_result <- function(
         print(out, ...)
     }
     invisible(x)
+}
+# }}}
+
+# Build the compact display table and responsive `product_id` width shared by
+# `print.shift_verify_result()` and `cli_render__shift_verify()`.
+# repro_verify__display_table {{{
+repro_verify__display_table <- function(
+    x,
+    max_rows = 10L,
+    pipeline = NULL,
+    width = NULL
+) {
+    n_total <- nrow(x)
+    n_show <- min(
+        n_total,
+        if (is.infinite(max_rows)) n_total else as.integer(max_rows)
+    )
+    shown_dt <- x[seq_len(n_show), , drop = FALSE]
+    sib_df <- data.frame(
+        status = as.character(shown_dt[["status"]]),
+        size = as.logical(shown_dt[["size_ok"]]),
+        sha = as.logical(shown_dt[["sha256_ok"]]),
+        readback = as.logical(shown_dt[["readback_ok"]]),
+        qa = as.character(shown_dt[["recorded_qa_status"]]),
+        stringsAsFactors = FALSE
+    )
+    pid_max_w <- repro__product_id_width(sib_df, width = width)
+    all_disp_pids <- repro__display_product_id(
+        x[["product_id"]],
+        pipeline = pipeline,
+        max_width = pid_max_w
+    )
+    disp <- cbind(
+        data.frame(
+            product_id = all_disp_pids[seq_len(n_show)],
+            stringsAsFactors = FALSE
+        ),
+        sib_df
+    )
+    list(
+        disp = disp,
+        shown = shown_dt,
+        all_disp_pids = all_disp_pids,
+        pid_max_w = pid_max_w
+    )
 }
 # }}}
 

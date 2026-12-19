@@ -713,7 +713,11 @@ epwshiftr_cli_render_shift <- function(result, command) {
         return(cli_shift__render_records(result, command))
     }
     if (identical(command, "run")) {
-        return(cli_render__dispatch_section(result, "shift:run"))
+        disp <- result
+        if (is.list(disp) && !is.data.frame(disp) && !is.null(disp$intent)) {
+            disp$intent <- cli_render__mask_intent(disp$intent)
+        }
+        return(cli_render__dispatch_section(disp, "shift:run"))
     }
     if (identical(command, "show")) {
         return(epwshiftr_cli_render_shift_show(result))
@@ -935,14 +939,71 @@ cli_shift__render_detail_records <- function(rows, title, debug = FALSE) {
 }
 # }}}
 
+# Compact absolute local paths in CLI display summaries while leaving relative
+# path hints and placeholder tokens such as "<unbound>" untouched.
+# cli_render__display_path {{{
+cli_render__display_path <- function(path) {
+    val <- state__nonempty_chr1(path, default = NULL)
+    if (is.null(val) || !isTRUE(store_is_abs_path(val))) {
+        return(path)
+    }
+    state__coalesce(shift_print__display_path(val), val)
+}
+# }}}
+
+# Compact absolute bound baseline paths inside `intent$Baseline` (`SITE: PATH; ...`)
+# while keeping site labels, relative `epw_hint` values, and `<unbound>` intact.
+# cli_render__display_baseline_intent {{{
+cli_render__display_baseline_intent <- function(text) {
+    val <- state__nonempty_chr1(text, default = NULL)
+    if (is.null(val)) {
+        return(text)
+    }
+    parts <- strsplit(val, "; ", fixed = TRUE)[[1L]]
+    masked <- vapply(
+        parts,
+        function(entry) {
+            pos <- regexpr(": ", entry, fixed = TRUE)[[1L]]
+            if (is.na(pos) || pos < 1L) {
+                return(entry)
+            }
+            prefix <- substr(entry, 1L, pos + 1L)
+            loc <- substring(entry, pos + 2L)
+            paste0(prefix, cli_render__display_path(loc))
+        },
+        character(1L)
+    )
+    paste(masked, collapse = "; ")
+}
+# }}}
+
+# Compact absolute local paths inside a `Requested workflow` intent list while
+# leaving relative hints, `<unbound>` placeholders, and structured results intact.
+# cli_render__mask_intent {{{
+cli_render__mask_intent <- function(intent) {
+    if (!is.list(intent) || is.data.frame(intent)) {
+        return(intent)
+    }
+    out <- as.list(intent)
+    if ("Output" %in% names(out)) {
+        out$Output <- cli_render__display_path(out$Output)
+    }
+    if ("Baseline" %in% names(out)) {
+        out$Baseline <- cli_render__display_baseline_intent(out$Baseline)
+    }
+    out
+}
+# }}}
+
 # epwshiftr_cli_render_shift_config {{{
 epwshiftr_cli_render_shift_config <- function(result) {
     if (identical(result$action, "example")) {
         cli::cli_h1("Shift config example")
-        epwshiftr_cli_render_summary(
-            result[intersect(c("status", "output"), names(result))],
-            "Summary"
-        )
+        summary <- result[intersect(c("status", "output"), names(result))]
+        if ("output" %in% names(summary)) {
+            summary$output <- cli_render__display_path(summary$output)
+        }
+        epwshiftr_cli_render_summary(summary, "Summary")
         if (is.na(result$output[[1L]])) {
             json <- jsonlite::toJSON(
                 result$config,
@@ -957,7 +1018,14 @@ epwshiftr_cli_render_shift_config <- function(result) {
         return(invisible(NULL))
     }
     if (identical(result$action, "validate")) {
-        return(cli_render__dispatch_section(result, "shift:config:validate"))
+        disp <- result
+        if ("config" %in% names(disp)) {
+            disp$config <- cli_render__display_path(disp$config)
+        }
+        if (!is.null(disp$intent)) {
+            disp$intent <- cli_render__mask_intent(disp$intent)
+        }
+        return(cli_render__dispatch_section(disp, "shift:config:validate"))
     }
     epwshiftr_cli_render_default(result, title = "Shift config")
 }
@@ -987,7 +1055,7 @@ cli_render__shift_spec <- function(result) {
         }
     )
     if (!is.null(output_path)) {
-        summary$output <- output_path
+        summary$output <- cli_render__display_path(output_path)
     }
     epwshiftr_cli_render_summary(summary, "Summary")
     if (is.null(output_path)) {
@@ -1038,10 +1106,10 @@ cli_render__shift_lock <- function(result) {
         }
     )
     if (!is.null(output_path)) {
-        summary$output <- output_path
+        summary$output <- cli_render__display_path(output_path)
     }
     if (!is.null(spec_output_path)) {
-        summary$spec_output <- spec_output_path
+        summary$spec_output <- cli_render__display_path(spec_output_path)
     }
     epwshiftr_cli_render_summary(summary, "Summary")
     invisible(NULL)
@@ -1059,26 +1127,41 @@ cli_render__shift_verify <- function(result) {
     } else {
         0L
     }
+    pipeline <- state__chr1(
+        attr(result, "pipeline", exact = TRUE),
+        default = "unknown"
+    )
     summary <- list(
-        pipeline = state__chr1(
-            attr(result, "pipeline", exact = TRUE),
-            default = "unknown"
-        ),
+        pipeline = pipeline,
         status = if (all_valid) "valid" else "failed",
         outputs = sprintf("%d/%d valid", n_ok, n_total),
         lock_sha256 = state__chr1(attr(result, "lock_sha256", exact = TRUE)),
         spec_sha256 = state__chr1(attr(result, "spec_sha256", exact = TRUE))
     )
     epwshiftr_cli_render_summary(summary, "Summary")
-    epwshiftr_cli_render_table(
+    if (!n_total) {
+        epwshiftr_cli_render_table(
+            result,
+            title = "Outputs",
+            show_types = FALSE
+        )
+        return(invisible(NULL))
+    }
+    max_rows <- 20L
+    tbl <- repro_verify__display_table(
         result,
-        title = "Outputs",
-        columns = cli_render__cols(
-            "product_id site_id artifact_type status size_ok sha256_ok readback_ok recorded_qa_status message"
-        ),
-        show_types = FALSE
+        max_rows = max_rows,
+        pipeline = pipeline
     )
-    if (n_total > 0L && all(c("status", "message") %in% names(result))) {
+    epwshiftr_cli_render_table(
+        tbl$disp,
+        title = "Outputs",
+        max_rows = max_rows,
+        show_types = FALSE,
+        total_rows = n_total,
+        column_max_widths = c(product_id = tbl$pid_max_w)
+    )
+    if (all(c("status", "message") %in% names(result))) {
         msgs <- as.character(result[["message"]])
         bad <- which(
             as.character(result[["status"]]) != "ok" &
@@ -1090,7 +1173,7 @@ cli_render__shift_verify <- function(result) {
             max_show <- 10L
             shown <- bad[seq_len(min(length(bad), max_show))]
             for (i in shown) {
-                lbl <- state__chr1(result[["product_id"]][[i]], default = "?")
+                lbl <- state__chr1(tbl$all_disp_pids[[i]], default = "?")
                 msg_i <- msgs[[i]]
                 cli::cli_bullets(c("x" = "{lbl}: {msg_i}"))
             }
@@ -1121,16 +1204,17 @@ cli_render__shift_replay <- function(result) {
     } else {
         0L
     }
+    pipeline <- state__chr1(
+        attr(result, "pipeline", exact = TRUE),
+        default = "unknown"
+    )
     new_lock_path <- state__chr1(attr(result, "new_lock_path", exact = TRUE))
     summary <- list(
         mode = state__chr1(
             attr(result, "mode", exact = TRUE),
             default = "unknown"
         ),
-        pipeline = state__chr1(
-            attr(result, "pipeline", exact = TRUE),
-            default = "unknown"
-        ),
+        pipeline = pipeline,
         status = if (all_bit) {
             "bit_exact"
         } else if (all_eq) {
@@ -1152,17 +1236,46 @@ cli_render__shift_replay <- function(result) {
         spec_sha256 = state__chr1(attr(result, "spec_sha256", exact = TRUE))
     )
     if (!is.na(new_lock_path) && nzchar(new_lock_path)) {
-        summary$lock_file <- new_lock_path
+        summary$lock_file <- cli_render__display_path(new_lock_path)
     }
     epwshiftr_cli_render_summary(summary, "Summary")
-    epwshiftr_cli_render_table(
+    if (!n_total) {
+        epwshiftr_cli_render_table(
+            result,
+            title = "Outputs",
+            show_types = FALSE
+        )
+        return(invisible(NULL))
+    }
+    max_rows <- 20L
+    tbl <- repro_replay__display_table(
         result,
-        title = "Outputs",
-        columns = cli_render__cols(
-            "product_id site_id classification max_abs_diff max_abs_diff_field drift_causes qa_status message"
-        ),
-        show_types = FALSE
+        max_rows = max_rows,
+        pipeline = pipeline,
+        details_all_rows = TRUE
     )
+    epwshiftr_cli_render_table(
+        tbl$disp,
+        title = "Outputs",
+        max_rows = max_rows,
+        show_types = FALSE,
+        total_rows = n_total,
+        column_max_widths = c(product_id = tbl$pid_max_w)
+    )
+    if (length(tbl$details)) {
+        cli::cli_h2("Details")
+        max_show <- 10L
+        shown_d <- tbl$details[seq_len(min(length(tbl$details), max_show))]
+        for (line in shown_d) {
+            cli::cli_bullets(c("*" = "{line}"))
+        }
+        if (length(tbl$details) > max_show) {
+            n_more <- length(tbl$details) - max_show
+            cli::cli_bullets(c(
+                "i" = "... and {n_more} more output detail(s)."
+            ))
+        }
+    }
     invisible(NULL)
 }
 # }}}
@@ -1336,7 +1449,10 @@ cli_shift__render_batch <- function(
     detail = shift_stage__coalesce(attr(result, "shift_ui_detail"), "normal")
 ) {
     if (!is.null(result$intent)) {
-        epwshiftr_cli_render_summary(result$intent, "Requested workflow")
+        epwshiftr_cli_render_summary(
+            cli_render__mask_intent(result$intent),
+            "Requested workflow"
+        )
     }
     if (all(c("cases", "outputs", "diagnostics") %in% names(result))) {
         term__print_view(
@@ -1488,7 +1604,8 @@ epwshiftr_cli_render_table <- function(
     show_types = TRUE,
     more_hint = "use --json for full output.",
     hidden_hint = "Use --json for full output.",
-    total_rows = NULL
+    total_rows = NULL,
+    column_max_widths = NULL
 ) {
     term__render_table(
         x,
@@ -1498,7 +1615,8 @@ epwshiftr_cli_render_table <- function(
         show_types = show_types,
         more_hint = more_hint,
         hidden_hint = hidden_hint,
-        total_rows = total_rows
+        total_rows = total_rows,
+        column_max_widths = column_max_widths
     )
 }
 # }}}
