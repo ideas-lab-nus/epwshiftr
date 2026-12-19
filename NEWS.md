@@ -143,7 +143,7 @@
   hashes, expanded transform/aggregation settings, deterministic `product_id`
   identifiers, per-member exported paths, >2 GiB file sizes, and distinct
   acquisition vs. research-usability statuses without serializing credentials
-  or mandatory absolute paths (#345, #356, #357, #369).
+  or mandatory absolute paths (#345, #356, #357, #369, #370).
 
 * Added `shift_replay()` supporting `"strict"`, `"upgrade"`, and `"verify"`
   reproduction modes across all five native pipelines, with cross-machine
@@ -346,7 +346,7 @@
   live-executed zero-credential CMIP6 `Spec`/`Lock` export, offline
   verification, strict and upgrade replay, and a study handoff checklist),
   troubleshooting, and the CLI (#108, #121, #286, #335, #338, #364, #366,
-  #369).
+  #369, #370).
 
 # epwshiftr 0.1.4
 
