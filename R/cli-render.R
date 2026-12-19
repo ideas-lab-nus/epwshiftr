@@ -935,14 +935,53 @@ cli_shift__render_detail_records <- function(rows, title, debug = FALSE) {
 }
 # }}}
 
+# Compact absolute local paths in CLI display summaries while leaving relative
+# path hints and placeholder tokens such as "<unbound>" untouched.
+# cli_render__display_path {{{
+cli_render__display_path <- function(path) {
+    val <- state__nonempty_chr1(path, default = NULL)
+    if (is.null(val) || !isTRUE(store_is_abs_path(val))) {
+        return(path)
+    }
+    state__coalesce(shift_print__display_path(val), val)
+}
+# }}}
+
+# Compact absolute bound baseline paths inside `intent$Baseline` (`SITE: PATH; ...`)
+# while keeping site labels, relative `epw_hint` values, and `<unbound>` intact.
+# cli_render__display_baseline_intent {{{
+cli_render__display_baseline_intent <- function(text) {
+    val <- state__nonempty_chr1(text, default = NULL)
+    if (is.null(val)) {
+        return(text)
+    }
+    parts <- strsplit(val, "; ", fixed = TRUE)[[1L]]
+    masked <- vapply(
+        parts,
+        function(entry) {
+            pos <- regexpr(": ", entry, fixed = TRUE)[[1L]]
+            if (is.na(pos) || pos < 1L) {
+                return(entry)
+            }
+            prefix <- substr(entry, 1L, pos + 1L)
+            loc <- substring(entry, pos + 2L)
+            paste0(prefix, cli_render__display_path(loc))
+        },
+        character(1L)
+    )
+    paste(masked, collapse = "; ")
+}
+# }}}
+
 # epwshiftr_cli_render_shift_config {{{
 epwshiftr_cli_render_shift_config <- function(result) {
     if (identical(result$action, "example")) {
         cli::cli_h1("Shift config example")
-        epwshiftr_cli_render_summary(
-            result[intersect(c("status", "output"), names(result))],
-            "Summary"
-        )
+        summary <- result[intersect(c("status", "output"), names(result))]
+        if ("output" %in% names(summary)) {
+            summary$output <- cli_render__display_path(summary$output)
+        }
+        epwshiftr_cli_render_summary(summary, "Summary")
         if (is.na(result$output[[1L]])) {
             json <- jsonlite::toJSON(
                 result$config,
@@ -957,7 +996,23 @@ epwshiftr_cli_render_shift_config <- function(result) {
         return(invisible(NULL))
     }
     if (identical(result$action, "validate")) {
-        return(cli_render__dispatch_section(result, "shift:config:validate"))
+        disp <- result
+        if ("config" %in% names(disp)) {
+            disp$config <- cli_render__display_path(disp$config)
+        }
+        if (is.list(disp$intent)) {
+            intent <- as.list(disp$intent)
+            if ("Output" %in% names(intent)) {
+                intent$Output <- cli_render__display_path(intent$Output)
+            }
+            if ("Baseline" %in% names(intent)) {
+                intent$Baseline <- cli_render__display_baseline_intent(
+                    intent$Baseline
+                )
+            }
+            disp$intent <- intent
+        }
+        return(cli_render__dispatch_section(disp, "shift:config:validate"))
     }
     epwshiftr_cli_render_default(result, title = "Shift config")
 }

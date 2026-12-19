@@ -167,6 +167,80 @@ test_that("shift config validate checks Draft 2020-12 Specs, baselines, and path
         bad_path
     )
     expect_equal(v_bad$status, 2L)
+
+    # Human-readable CLI output masks local temp paths while preserving
+    # relative epw_hint strings and structured return values.
+    temp_prefix <- store_normalize_path(tempdir())
+    ex_human_path <- file.path(tmp, "spec-human.json")
+    ex_human <- withr::with_options(
+        list(width = 100L, cli.width = 100L),
+        capture.output(
+            ex_h <- epwshiftr_cli(c(
+                "shift",
+                "config",
+                "example",
+                "--output",
+                ex_human_path
+            )),
+            type = "message"
+        )
+    )
+    expect_equal(ex_h$status, 0L, info = ex_h$error)
+    expect_identical(
+        ex_h$result$output,
+        normalizePath(ex_human_path, winslash = "/", mustWork = FALSE)
+    )
+    expect_true(any(grepl("Output: <tempdir>/", ex_human, fixed = TRUE)))
+    expect_false(any(grepl(temp_prefix, ex_human, fixed = TRUE)))
+
+    val_human <- withr::with_options(
+        list(width = 100L, cli.width = 100L),
+        capture.output(
+            val_h <- epwshiftr_cli(c(
+                "shift",
+                "config",
+                "validate",
+                "--config",
+                ex_human_path,
+                "--baseline",
+                paste0("Singapore=", epw_copy),
+                "--dir",
+                file.path(tmp, "outputs")
+            )),
+            type = "message"
+        )
+    )
+    expect_equal(val_h$status, 0L, info = val_h$error)
+    expect_identical(
+        val_h$result$config,
+        normalizePath(ex_human_path, winslash = "/", mustWork = TRUE)
+    )
+    val_text <- paste(val_human, collapse = " ")
+    expect_true(grepl("Baseline: Singapore:\\s+<tempdir>/", val_text))
+    expect_true(grepl("Output:\\s+<tempdir>/", val_text))
+    expect_true(grepl("Config:\\s+<tempdir>/", val_text))
+    expect_false(any(grepl(temp_prefix, val_human, fixed = TRUE)))
+
+    val_rel <- withr::with_options(
+        list(width = 100L, cli.width = 100L),
+        capture.output(
+            epwshiftr_cli(c(
+                "shift",
+                "config",
+                "validate",
+                "--config",
+                ex_human_path
+            )),
+            type = "message"
+        )
+    )
+    expect_true(any(grepl(
+        "Baseline: Singapore: SGP_Singapore.486980_IWEC.epw",
+        val_rel,
+        fixed = TRUE
+    )))
+    expect_true(any(grepl("Output: <unbound>", val_rel, fixed = TRUE)))
+    expect_false(any(grepl(temp_prefix, val_rel, fixed = TRUE)))
 })
 
 test_that("shift verify works offline without EsgStore across valid, tampered, missing, and relocated artifacts", {
