@@ -411,7 +411,10 @@ horizontal radiation directly with `data.table::fread()` and base R graphics—n
 extra plotting packages required—and compare all three synthesized files
 against the 10-year (2015–2024) annual ERA5 envelope:
 
-```{r plot-compare-aggregates, fig.width = 9, fig.height = 7.8, fig.alt = "Monthly dry-bulb temperature, relative humidity, and daily global horizontal radiation comparing TMY, TMY3, and peak-cooling XMY against the 2015-2024 annual ERA5 range for Guangzhou and Singapore."}
+<details>
+<summary>Show plotting code</summary>
+
+```{r plot-compare-aggregates-code, eval = FALSE}
 read_epw_monthly <- function(path) {
     dt <- data.table::fread(
         path,
@@ -558,6 +561,11 @@ for (vi in seq_along(vars_plot)) {
         )
     }
 }
+```
+
+</details>
+
+```{r plot-compare-aggregates, ref.label = "plot-compare-aggregates-code", echo = FALSE, fig.width = 9, fig.height = 7.8, fig.alt = "Monthly dry-bulb temperature, relative humidity, and daily global horizontal radiation comparing TMY, TMY3, and peak-cooling XMY against the 2015-2024 annual ERA5 range for Guangzhou and Singapore."}
 ```
 
 In both cities, **TMY** and **TMY3** track the middle of the 2015–2024 annual

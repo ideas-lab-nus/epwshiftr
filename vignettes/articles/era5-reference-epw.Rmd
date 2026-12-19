@@ -275,16 +275,16 @@ annual
 #> │ site      │ year  │ status   │ reused │ epw                                                      │
 #> │ <char>    │ <int> │ <char>   │ <lgcl> │ <char>                                                   │
 #> ├───────────┼───────┼──────────┼────────┼──────────────────────────────────────────────────────────┤
-#> │ Guangzhou │  2015 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-338a47663a26/annua... │
-#> │ Guangzhou │  2016 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-338a47663a26/annua... │
-#> │ Guangzhou │  2017 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-338a47663a26/annua... │
-#> │ Guangzhou │  2018 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-338a47663a26/annua... │
-#> │ Guangzhou │  2019 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-338a47663a26/annua... │
-#> │ Guangzhou │  2020 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-338a47663a26/annua... │
-#> │ Guangzhou │  2021 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-338a47663a26/annua... │
-#> │ Guangzhou │  2022 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-338a47663a26/annua... │
-#> │ Guangzhou │  2023 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-338a47663a26/annua... │
-#> │ Guangzhou │  2024 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-338a47663a26/annua... │
+#> │ Guangzhou │  2015 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-a440c2d957a/annual... │
+#> │ Guangzhou │  2016 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-a440c2d957a/annual... │
+#> │ Guangzhou │  2017 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-a440c2d957a/annual... │
+#> │ Guangzhou │  2018 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-a440c2d957a/annual... │
+#> │ Guangzhou │  2019 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-a440c2d957a/annual... │
+#> │ Guangzhou │  2020 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-a440c2d957a/annual... │
+#> │ Guangzhou │  2021 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-a440c2d957a/annual... │
+#> │ Guangzhou │  2022 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-a440c2d957a/annual... │
+#> │ Guangzhou │  2023 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-a440c2d957a/annual... │
+#> │ Guangzhou │  2024 │ complete │    ✖   │ <tempdir>/epwshiftr-era5-reference-a440c2d957a/annual... │
 #> └───────────┴───────┴──────────┴────────┴──────────────────────────────────────────────────────────┘
 #> # i 10 more row(s). Use `print(x, n = Inf)` for all rows.
 #> # i 2 more column(s): receipt, error. Use `data.table::as.data.table(x)` or `print(x, all = TRUE)`.
@@ -479,6 +479,9 @@ horizontal radiation directly with `data.table::fread()` and base R graphics—n
 extra plotting packages required—and compare all three synthesized files
 against the 10-year (2015–2024) annual ERA5 envelope:
 
+<details>
+<summary>Show plotting code</summary>
+
 
 ``` r
 read_epw_monthly <- function(path) {
@@ -629,6 +632,8 @@ for (vi in seq_along(vars_plot)) {
 }
 ```
 
+</details>
+
 <img src="era5-reference-epw_files/figure-html/plot-compare-aggregates-1.png" alt="Monthly dry-bulb temperature, relative humidity, and daily global horizontal radiation comparing TMY, TMY3, and peak-cooling XMY against the 2015-2024 annual ERA5 range for Guangzhou and Singapore." width="864" />
 
 In both cities, **TMY** and **TMY3** track the middle of the 2015–2024 annual
@@ -749,7 +754,7 @@ era5_climate
 shift_status(era5_climate)
 #> [1] "extracted"
 shift_id(era5_climate)
-#> [1] "run_1e134c7fa8ed65da4a9d7b0d"
+#> [1] "run_082914637b80a3c57c56600a"
 
 shift_data(
     era5_climate,
