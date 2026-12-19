@@ -157,7 +157,7 @@ batch
 #> • Methods: 1
 #> • Models: 1
 #> • Children: 1
-#> • Output directory: <tempdir>/epwshiftr-reproducible-workflows-9e0228458f49/future-epw
+#> • Output directory: <tempdir>/epwshiftr-reproducible-workflows-f1672f996c6b/future-epw
 #> ── Method and model runs ───────────────────────────────────────────────────────────────────────────
 #> ┌───────────────────┬─────────┬────────┬──────────┬──────┬───────────┐
 #> │ Method            │ Scale   │ Model  │ Member   │ Grid │ Status    │
@@ -217,7 +217,7 @@ lock <- shift_lock(lock_path)
 lock
 #> ══ Workflow Lock [future_epw] ══════════════════════════════════════════════════════════════════════
 #> • Schema: 1.0.0
-#> • Created: 2026-12-19T09:00:13Z
+#> • Created: 2026-12-19T09:34:13Z
 #> • Spec SHA-256: 4f8a81ca0496
 #> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
 #> ── Baselines (1) ───────────────────────────────────────────────────────────────────────────────────
@@ -245,12 +245,13 @@ lock
 #> └──────────────────────────────────────────────────────────┴────────┴────────┴────┴──────────┘
 ```
 
-Notice in `Workflow Lock [future_epw]` that every upstream CMIP6 NetCDF file is
-pinned by node-independent scientific identity (`version`, ESGF handle
-`tracking_id`, publisher SHA-256 checksum, and byte size) together with the
-protocol used (`opendap`), while the baseline EPW is pinned by its relative
-`path_hint` and SHA-256 digest. Expand the section below to inspect the actual
-JSON structure written to disk:
+Notice in `Workflow Lock [future_epw]` that the compact console receipt displays
+each upstream CMIP6 file's `Variable`, `Experiment`, `Version`, ESGF handle
+`Tracking Id`, and `Protocol` (`opendap`), alongside the baseline EPW's relative
+`Path Hint`, `Size`, and truncated `Sha256`. On disk, `lock.json` also records
+every CMIP6 file's full publisher `checksum` (`checksum_type`), byte `size`,
+and replica candidates (`access_candidates` and `used_replica`). Expand the
+section below to inspect excerpts of the actual JSON written to disk:
 
 <details>
 <summary>Inspect exported spec.json and lock.json excerpts</summary>
@@ -342,7 +343,7 @@ JSON structure written to disk:
 }
 ```
 
-**`lock.json` (excerpt)**
+**`lock.json` (excerpt — showing first of 20 `cmip6_files` entries)**
 
 ```json
 {
@@ -364,25 +365,28 @@ JSON structure written to disk:
         "sha256": "cb1d7697e3e8db908f69de3dddd49f5274b164d70b6170bb30e3f673f270c3a7"
       }
     ],
-    "cmip6_files_first": {
-      "variable_id": "clt",
-      "experiment_id": "historical",
-      "dataset_id": "CMIP6.CMIP.MIROC.MIROC6.historical.r1i1p1f1.Amon.clt.gn.v20190311|esgf-data02.diasjp.net",
-      "version": "20190311",
-      "tracking_id": "hdl:21.14100/69681d8e-e6a4-44ad-9f0f-1dd9b7774217",
-      "checksum_type": "SHA256",
-      "checksum": "1a013b323b54b5d38934b23219b25563f94eec9ef3e08e5a7df2a5360c5c1747",
-      "used_replica": {
-        "data_node": "esgf-data02.diasjp.net",
-        "protocol": "opendap",
-        "url": "http://esgf-data02.diasjp.net/thredds/dodsC/esg_dataroot/CMIP6/CMIP/MIROC/MIROC6/historical/r1i1p1f1/Amon/clt/gn/v20190311/clt_Amon_MIROC6_historical_r1i1p1f1_gn_195001-201412.nc",
-        "replica": false,
-        "latest": true,
-        "retracted": false,
-        "priority": 1,
-        "used": true
+    "cmip6_files": [
+      {
+        "variable_id": "clt",
+        "experiment_id": "historical",
+        "dataset_id": "CMIP6.CMIP.MIROC.MIROC6.historical.r1i1p1f1.Amon.clt.gn.v20190311|esgf-data02.diasjp.net",
+        "version": "20190311",
+        "tracking_id": "hdl:21.14100/69681d8e-e6a4-44ad-9f0f-1dd9b7774217",
+        "checksum_type": "SHA256",
+        "checksum": "1a013b323b54b5d38934b23219b25563f94eec9ef3e08e5a7df2a5360c5c1747",
+        "size": 74620073,
+        "used_replica": {
+          "data_node": "esgf-data02.diasjp.net",
+          "protocol": "opendap",
+          "url": "http://esgf-data02.diasjp.net/thredds/dodsC/esg_dataroot/CMIP6/CMIP/MIROC/MIROC6/historical/r1i1p1f1/Amon/clt/gn/v20190311/clt_Amon_MIROC6_historical_r1i1p1f1_gn_195001-201412.nc",
+          "replica": false,
+          "latest": true,
+          "retracted": false,
+          "priority": 1,
+          "used": true
+        }
       }
-    }
+    ]
   },
   "outputs": [
     {
@@ -434,7 +438,7 @@ ver_ok <- shift_verify(lock_path)
 ver_ok
 #> ══ Lock Verification [future_epw] ══════════════════════════════════════════════════════════════════
 #> • Result: 1/1 output(s) valid (ok: 1)
-#> • Lock SHA-256: 495592e0e5b0
+#> • Lock SHA-256: 85050aeab6b9
 #> • Spec SHA-256: 4f8a81ca0496
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
 #> ┌──────────────────────────────────────────────────────────┬────────┬──────┬─────┬──────────┬────┐
@@ -453,7 +457,7 @@ ver_moved <- shift_verify(lock_path, files = stats::setNames(moved_epw, pid))
 ver_moved
 #> ══ Lock Verification [future_epw] ══════════════════════════════════════════════════════════════════
 #> • Result: 1/1 output(s) valid (ok: 1)
-#> • Lock SHA-256: 495592e0e5b0
+#> • Lock SHA-256: 85050aeab6b9
 #> • Spec SHA-256: 4f8a81ca0496
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
 #> ┌──────────────────────────────────────────────────────────┬────────┬──────┬─────┬──────────┬────┐
@@ -472,7 +476,7 @@ ver_bad <- shift_verify(lock_path, files = stats::setNames(tampered_epw, pid))
 ver_bad
 #> ══ Lock Verification [future_epw] ══════════════════════════════════════════════════════════════════
 #> • Result: 0/1 output(s) valid (sha256_mismatch: 1)
-#> • Lock SHA-256: 495592e0e5b0
+#> • Lock SHA-256: 85050aeab6b9
 #> • Spec SHA-256: 4f8a81ca0496
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
 #> ┌───────────────────────────────────────────────────┬─────────────────┬──────┬─────┬──────────┬────┐
@@ -552,8 +556,8 @@ res_cmip6_strict <- shift_replay(
 res_cmip6_strict
 #> ══ Workflow Replay [future_epw · strict] ═══════════════════════════════════════════════════════════
 #> • Result: 1/1 output(s) bit-exact (bit_exact: 1)
-#> • Parent lock: 495592e0e5b0
-#> • New lock: cfd83f629978
+#> • Parent lock: 85050aeab6b9
+#> • New lock: db42a5a28522
 #> • Spec SHA-256: 4f8a81ca0496
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
 #> ┌──────────────────────────────────────────────────────────┬────────────────┬──────────┬────┐
@@ -636,8 +640,8 @@ res_bilinear <- shift_replay(
 res_bilinear
 #> ══ Workflow Replay [future_epw · upgrade] ══════════════════════════════════════════════════════════
 #> • Result: 0/1 output(s) equivalent (materially_drifted: 1)
-#> • Parent lock: 495592e0e5b0
-#> • New lock: 0a9607a009b4
+#> • Parent lock: 85050aeab6b9
+#> • New lock: 34721664c425
 #> • Spec SHA-256: 1e4d8462447d
 #> • Lock file: lock.json
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
@@ -695,8 +699,8 @@ res_bilinear_tol <- shift_replay(
 res_bilinear_tol
 #> ══ Workflow Replay [future_epw · upgrade] ══════════════════════════════════════════════════════════
 #> • Result: 1/1 output(s) equivalent (numerically_equivalent: 1)
-#> • Parent lock: 495592e0e5b0
-#> • New lock: 1c6ce4d0e09d
+#> • Parent lock: 85050aeab6b9
+#> • New lock: 87cefbc96147
 #> • Spec SHA-256: 1e4d8462447d
 #> • Lock file: lock.json
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
@@ -724,7 +728,7 @@ Standalone `shift_extract()` calls share `cmip6_store` without duplicating
 already-acquired neighborhoods. Here we extract monthly `psl` and `tas` for
 Singapore across the same historical and `2060s` windows:
 
-- **`source`**: `shift_cmip6(model = "MIROC6", scenarios = "ssp585", member = "r1i1p1f1", frequency = "mon")`.
+- **`x`**: `shift_cmip6(model = "MIROC6", scenarios = "ssp585", member = "r1i1p1f1", frequency = "mon")`.
 - **`sites`**: `shift_site("Singapore", epw = base_epw)` matches the exact
   Singapore coordinates already cached in `cmip6_store`.
 - **`variables`**: `c("psl", "tas")` selects sea-level pressure and near-surface
@@ -763,7 +767,7 @@ cmip6_ext_lock <- shift_lock(
 cmip6_ext_lock
 #> ══ Workflow Lock [extract_cmip6] ═══════════════════════════════════════════════════════════════════
 #> • Schema: 1.0.0
-#> • Created: 2026-12-19T09:03:04Z
+#> • Created: 2026-12-19T09:37:02Z
 #> • Spec SHA-256: 4ea18863f249
 #> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
 #> ── CMIP6 Files (4) ─────────────────────────────────────────────────────────────────────────────────
@@ -792,7 +796,7 @@ ver_cmip6_ext <- shift_verify(
 ver_cmip6_ext
 #> ══ Lock Verification [extract_cmip6] ═══════════════════════════════════════════════════════════════
 #> • Result: 4/4 output(s) valid (ok: 4)
-#> • Lock SHA-256: a55359a4ae94
+#> • Lock SHA-256: f7d2e1884f4e
 #> • Spec SHA-256: 4ea18863f249
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
 #> ┌────────────────────────────────────┬────────┬──────┬─────┬──────────┬────┐
@@ -826,7 +830,8 @@ requires a free Copernicus Climate Data Store (CDS) personal access token
 configured in `ECMWF_DATASTORES_KEY`, `~/.ecmwfdatastoresrc`, or `~/.cdsapirc`
 (credentials are **never** written into `spec.json` or `lock.json`). If you
 already have local ERA5 NetCDF files or an in-memory data bundle, passing
-`data = ...` runs completely offline with no credentials.
+`data = ...` to `shift_epw_reanalysis()`—or `inputs = ...` to
+`shift_replay()`—runs completely offline with no credentials.
 
 We use three years here to keep the walkthrough concise; formal TMY studies
 should supply at least 10 input years (which is why `aggregate_epw` records
@@ -864,7 +869,7 @@ era5_ext_lock <- shift_lock(
 print(era5_ext_lock, n = 4L)
 #> ══ Workflow Lock [extract_era5] ════════════════════════════════════════════════════════════════════
 #> • Schema: 1.0.0
-#> • Created: 2026-12-19T09:08:02Z
+#> • Created: 2026-12-19T09:41:52Z
 #> • Spec SHA-256: 37d214159833
 #> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
 #> • Reanalysis: single_levels · arco · 20 assets
@@ -886,7 +891,7 @@ ver_era5_ext <- shift_verify(
 print(ver_era5_ext, n = 4L)
 #> ══ Lock Verification [extract_era5] ════════════════════════════════════════════════════════════════
 #> • Result: 30/30 output(s) valid (ok: 30)
-#> • Lock SHA-256: 180ba4c2468e
+#> • Lock SHA-256: 2198438b78cd
 #> • Spec SHA-256: 37d214159833
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
 #> ┌───────────────────────────────┬────────┬──────┬─────┬──────────┬────┐
@@ -920,7 +925,7 @@ era5_epw_lock <- shift_lock(
 era5_epw_lock
 #> ══ Workflow Lock [reanalysis_epw] ══════════════════════════════════════════════════════════════════
 #> • Schema: 1.0.0
-#> • Created: 2026-12-19T09:08:03Z
+#> • Created: 2026-12-19T09:41:54Z
 #> • Spec SHA-256: 272b66658010
 #> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
 #> • Reanalysis: single_levels · arco · 20 assets
@@ -937,7 +942,7 @@ ver_era5_epw <- shift_verify(file.path(era5_epw_dir, "lock.json"))
 ver_era5_epw
 #> ══ Lock Verification [reanalysis_epw] ══════════════════════════════════════════════════════════════
 #> • Result: 3/3 output(s) valid (ok: 3)
-#> • Lock SHA-256: 0d64ad2ec654
+#> • Lock SHA-256: ba4ac96499c2
 #> • Spec SHA-256: 272b66658010
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
 #> ┌─────────────────────────┬────────┬──────┬─────┬──────────┬────┐
@@ -969,7 +974,7 @@ tmy_lock <- shift_lock(tmy_res, path = tmy_lock_path, spec = tmy_spec)
 tmy_lock
 #> ══ Workflow Lock [aggregate_epw] ═══════════════════════════════════════════════════════════════════
 #> • Schema: 1.0.0
-#> • Created: 2026-12-19T09:08:03Z
+#> • Created: 2026-12-19T09:41:54Z
 #> • Spec SHA-256: 3a35ed5f235d
 #> • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)
 #> • Input EPWs: 3 files (2020, 2021, 2023)
@@ -984,7 +989,7 @@ ver_tmy <- shift_verify(tmy_lock_path)
 ver_tmy
 #> ══ Lock Verification [aggregate_epw] ═══════════════════════════════════════════════════════════════
 #> • Result: 1/1 output(s) valid (ok: 1)
-#> • Lock SHA-256: f3e96ff3f01e
+#> • Lock SHA-256: 0eabe55da706
 #> • Spec SHA-256: 3a35ed5f235d
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
 #> ┌──────────────────────────────┬────────┬──────┬─────┬──────────┬────┐
@@ -1004,8 +1009,8 @@ res_tmy_strict <- shift_replay(
 res_tmy_strict
 #> ══ Workflow Replay [aggregate_epw · strict] ════════════════════════════════════════════════════════
 #> • Result: 1/1 output(s) bit-exact (bit_exact: 1)
-#> • Parent lock: f3e96ff3f01e
-#> • New lock: 3dfcd19e3265
+#> • Parent lock: 0eabe55da706
+#> • New lock: 88a7cd76f5ff
 #> • Spec SHA-256: 3a35ed5f235d
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
 #> ┌──────────────────────────────┬────────────────┬──────────┬────┐
@@ -1046,7 +1051,7 @@ cat(strict_abort_msg, "\n")
 #> Strict replay aborted: baseline EPW SHA-256 mismatch for site "Singapore".
 #> ✖ Expected: "cb1d7697e3e8db908f69de3dddd49f5274b164d70b6170bb30e3f673f270c3a7"
 #> ✖ Actual: "c87ae68576531b2104f59581d0284b065a2dd9caa44e8d23269f2e975e0afda8"
-#>   ('<tempdir>/epwshiftr-reproducible-workflows-9e0228458f49/era5-tmy/Singapore-tmy.epw')
+#>   ('<tempdir>/epwshiftr-reproducible-workflows-f1672f996c6b/era5-tmy/Singapore-tmy.epw')
 #> ℹ Provide the exact baseline EPW locked in `lock.json`, or run with `mode = "upgrade"`.
 ```
 
@@ -1068,8 +1073,8 @@ res_cmip6_base_upg <- shift_replay(
 res_cmip6_base_upg
 #> ══ Workflow Replay [future_epw · upgrade] ══════════════════════════════════════════════════════════
 #> • Result: 0/1 output(s) equivalent (materially_drifted: 1)
-#> • Parent lock: 495592e0e5b0
-#> • New lock: d5ce72b2b16b
+#> • Parent lock: 85050aeab6b9
+#> • New lock: fb41fba4c036
 #> • Spec SHA-256: 4f8a81ca0496
 #> • Lock file: lock.json
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
@@ -1311,7 +1316,7 @@ ex_res <- epwshiftr_cli(c(
 #>
 #> ── Summary ─────────────────────────────────────────────────────────────────────────────────────────
 #> Status: written
-#> Output: <tempdir>/epwshiftr-reproducible-workflows-9e0228458f49/starter-spec.json
+#> Output: <tempdir>/epwshiftr-reproducible-workflows-f1672f996c6b/starter-spec.json
 
 val_res <- epwshiftr_cli(c(
     "shift", "config", "validate",
@@ -1322,7 +1327,7 @@ val_res <- epwshiftr_cli(c(
 #>
 #> ── Requested workflow ──────────────────────────────────────────────────────────────────────────────
 #> Baseline: Singapore:
-#> <tempdir>/epwshiftr-reproducible-workflows-9e0228458f49/machine-b-baselines/SGP_Singapore.486980_IWEC.epw
+#> <tempdir>/epwshiftr-reproducible-workflows-f1672f996c6b/machine-b-baselines/SGP_Singapore.486980_IWEC.epw
 #> Methods: original_morphing / monthly / original_morphing_field_equations [production]
 #> Models: BCC-CSM2-MR
 #> Common Models: ✔
@@ -1334,7 +1339,7 @@ val_res <- epwshiftr_cli(c(
 #>
 #> ── Summary ─────────────────────────────────────────────────────────────────────────────────────────
 #> Status: valid
-#> Config: <tempdir>/epwshiftr-reproducible-workflows-9e0228458f49/starter-spec.json
+#> Config: <tempdir>/epwshiftr-reproducible-workflows-f1672f996c6b/starter-spec.json
 #> Validation: local
 #> Readiness: local_checks_passed
 #>
@@ -1377,7 +1382,7 @@ cli_export_spec <- epwshiftr_cli(c(
 #> Spec Sha256: 4f8a81ca049686eb3208ddf8c90630a71341f8fe1a1923b7b64b4da93ba70e23
 #> Sites: 1
 #> Transforms: 1
-#> Output: <tempdir>/epwshiftr-reproducible-workflows-9e0228458f49/cli-spec.json
+#> Output: <tempdir>/epwshiftr-reproducible-workflows-f1672f996c6b/cli-spec.json
 
 cli_export_lock <- epwshiftr_cli(c(
     "--store", cmip6_store,
@@ -1394,7 +1399,7 @@ cli_export_lock <- epwshiftr_cli(c(
 #> Outputs: 1
 #> Baselines: 1
 #> Cmip6 Files: 20
-#> Output: <tempdir>/epwshiftr-reproducible-workflows-9e0228458f49/cli-lock.json
+#> Output: <tempdir>/epwshiftr-reproducible-workflows-f1672f996c6b/cli-lock.json
 ```
 
 Verify the delivered future EPW offline (exit `0`) and confirm that the tampered
@@ -1413,7 +1418,7 @@ cli_ver_ok <- epwshiftr_cli(c(
 #> Pipeline: future_epw
 #> Status: valid
 #> Outputs: 1/1 valid
-#> Lock Sha256: 495592e0e5b0c3465e5db6be8d359feb7e5928fc59ecaa5274d60b936d4a946b
+#> Lock Sha256: 85050aeab6b94af223c0009e5151a1f0e400acc1b1587879960a32bde3a4e290
 #> Spec Sha256: 4f8a81ca049686eb3208ddf8c90630a71341f8fe1a1923b7b64b4da93ba70e23
 #>
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
@@ -1436,7 +1441,7 @@ cli_ver_bad <- epwshiftr_cli(c(
 #> Pipeline: future_epw
 #> Status: failed
 #> Outputs: 0/1 valid
-#> Lock Sha256: 495592e0e5b0c3465e5db6be8d359feb7e5928fc59ecaa5274d60b936d4a946b
+#> Lock Sha256: 85050aeab6b94af223c0009e5151a1f0e400acc1b1587879960a32bde3a4e290
 #> Spec Sha256: 4f8a81ca049686eb3208ddf8c90630a71341f8fe1a1923b7b64b4da93ba70e23
 #>
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
@@ -1474,8 +1479,8 @@ cli_strict <- epwshiftr_cli(c(
 #> Pipeline: aggregate_epw
 #> Status: bit_exact
 #> Outputs: 1/1 equivalent
-#> Original Lock Sha256: f3e96ff3f01e8764bec2505026f76bcf5ad6d2c2d97a37ce3fce5c4426da483c
-#> New Lock Sha256: 37b39d9feb63be0b5a8c44e49a591a513c44bae6ba1dcabd168accc95527d388
+#> Original Lock Sha256: 0eabe55da706a46d1ddc493b26f8c053680b8068e78beab3268ef2a8700c85d0
+#> New Lock Sha256: b6edd67b1755e269e9ddca496447a1f4490ab93b8751980ad66720848f5d1927
 #> Spec Sha256: 3a35ed5f235de2d4572313f7a3bbfaf073256355a04c148831de79e06dd8f9a7
 #>
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
@@ -1514,11 +1519,11 @@ cli_upg <- epwshiftr_cli(c(
 #> Pipeline: future_epw
 #> Status: numerically_equivalent
 #> Outputs: 1/1 equivalent
-#> Original Lock Sha256: 495592e0e5b0c3465e5db6be8d359feb7e5928fc59ecaa5274d60b936d4a946b
-#> New Lock Sha256: c37661843f797dbf488a0b01a10864ef88aaf8f9090128222c6185b0585e3e74
+#> Original Lock Sha256: 85050aeab6b94af223c0009e5151a1f0e400acc1b1587879960a32bde3a4e290
+#> New Lock Sha256: 89da35ca355e3bcfac6790f9eb4aeca5db3a338d12813a2452c367a39f89e96d
 #> Spec Sha256: 1e4d8462447d2b4fb579b7dbfdd6d9292cb31653c0ca4b3ccb0d9c64c3ee1dd2
 #> Lock File:
-#> <tempdir>/epwshiftr-reproducible-workflows-9e0228458f49/cli-cmip6-bilinear-upgrade/lock.json
+#> <tempdir>/epwshiftr-reproducible-workflows-f1672f996c6b/cli-cmip6-bilinear-upgrade/lock.json
 #>
 #> ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────
 #> ┌─────────────────────────────────────────────────────────┬────────────────────────┬──────────┬────┐
@@ -1539,177 +1544,49 @@ machine-readable JSON directly to `stdout` for downstream automation (for
 example piping into `jq` in CI):
 
 <details>
-<summary>Inspect machine-readable --json output (shift spec --json)</summary>
+<summary>Inspect machine-readable --json output (shift verify --json)</summary>
 
 
 ``` r
-cli_spec_json <- epwshiftr_cli(c(
-    "--json",
-    "--store", cmip6_store,
-    "shift", "spec",
-    "--batch", shift_id(batch)
-))
+verify_json <- capture.output(
+    cli_ver_json <- epwshiftr_cli(c(
+        "--json", "shift", "verify",
+        "--lock", lock_path
+    ))
+)
+payload <- jsonlite::fromJSON(
+    paste(verify_json, collapse = "\n"),
+    simplifyVector = FALSE
+)
+# Mask the machine-local absolute path before printing in this article
+payload$outputs[[1L]]$path <- lock$outputs[[1L]]$path_hint
+cat(jsonlite::toJSON(payload, auto_unbox = TRUE, pretty = TRUE, null = "null"))
 #> {
-#>   "$schema": "https://ideas-lab-nus.github.io/epwshiftr/schemas/spec-1.0.0.json",
-#>   "schema_version": "1.0.0",
 #>   "pipeline": "future_epw",
-#>   "sites": [
+#>   "lock_sha256": "85050aeab6b94af223c0009e5151a1f0e400acc1b1587879960a32bde3a4e290",
+#>   "spec_sha256": "4f8a81ca049686eb3208ddf8c90630a71341f8fe1a1923b7b64b4da93ba70e23",
+#>   "all_valid": true,
+#>   "outputs": [
 #>     {
-#>       "id": "Singapore",
-#>       "label": "Singapore",
-#>       "lon": 103.98,
-#>       "lat": 1.37,
-#>       "timezone": 8,
-#>       "elevation": 15,
-#>       "elevation_source": "epw",
-#>       "city": "Singapore",
-#>       "state": "NA",
-#>       "country": "Singapore",
-#>       "wmo_number": "486980",
-#>       "epw_hint": "SGP_Singapore.486980_IWEC.epw",
-#>       "epw_sha256": "cb1d7697e3e8db908f69de3dddd49f5274b164d70b6170bb30e3f673f270c3a7",
-#>       "metadata": {
-#>         "timezone": 8,
-#>         "elevation": 15,
-#>         "state": "NA",
-#>         "country": "Singapore",
-#>         "wmo_number": "486980",
-#>         "metadata_source": "epw"
-#>       }
+#>       "product_id": "future_epw--Singapore--MIROC6--r1i1p1f1--gn--ssp585--2060s--original_morphing--ac8587fb49d6",
+#>       "pipeline": "future_epw",
+#>       "artifact_type": "epw",
+#>       "site_id": "Singapore",
+#>       "path": "Singapore-c96dd81db196/monthly-original_morphing-original_morphing_field_equations--MIROC6/MIROC6/ssp585/r1i1p1f1/2060s/2614f7b88616-SGP_Singapore.486980_IWEC.MIROC6.ssp585.r1i1p1f1.2060s.epw",
+#>       "status": "ok",
+#>       "exists": true,
+#>       "size_ok": true,
+#>       "sha256_ok": true,
+#>       "readback_ok": true,
+#>       "expected_size": 2026713,
+#>       "actual_size": 2026713,
+#>       "expected_sha256": "4dde33d8fbd4e99f9d12cc89a1f831b4f3063fa40c81836af6b2c99a0cea05cd",
+#>       "actual_sha256": "4dde33d8fbd4e99f9d12cc89a1f831b4f3063fa40c81836af6b2c99a0cea05cd",
+#>       "recorded_qa_status": "pass",
+#>       "recorded_acquisition_status": "complete",
+#>       "recorded_usability_status": "usable"
 #>     }
-#>   ],
-#>   "sources": {
-#>     "cmip6": {
-#>       "provider": "cmip6",
-#>       "model": [
-#>         "MIROC6"
-#>       ],
-#>       "scenarios": [
-#>         "ssp585"
-#>       ],
-#>       "member": [
-#>         "r1i1p1f1"
-#>       ],
-#>       "grid": null,
-#>       "variables": [
-#>         "clt",
-#>         "hurs",
-#>         "pr",
-#>         "psl",
-#>         "rlds",
-#>         "rsds",
-#>         "sfcWind",
-#>         "tas",
-#>         "tasmax",
-#>         "tasmin"
-#>       ],
-#>       "frequency": "mon",
-#>       "table": "Amon",
-#>       "activity": "ScenarioMIP",
-#>       "common": null,
-#>       "index_nodes": [
-#>         "https://esgf-node.ornl.gov/esgf-1-5-bridge",
-#>         "https://esgf-data.dkrz.de",
-#>         "https://esgf.ceda.ac.uk",
-#>         "https://esgf.nci.org.au",
-#>         "https://esgf-node.ipsl.upmc.fr",
-#>         "https://esg-dn1.nsc.liu.se"
-#>       ],
-#>       "data_node": null,
-#>       "acquisition": null,
-#>       "filters": null
-#>     },
-#>     "reanalysis": null
-#>   },
-#>   "periods": {
-#>     "2060s": [
-#>       2055,
-#>       2056,
-#>       2057,
-#>       2058,
-#>       2059,
-#>       2060,
-#>       2061,
-#>       2062,
-#>       2063,
-#>       2064,
-#>       2065
-#>     ]
-#>   },
-#>   "transforms": [
-#>     {
-#>       "scale": "monthly",
-#>       "method": "original_morphing",
-#>       "reconstruction": "original_morphing_field_equations",
-#>       "profile": null,
-#>       "name": "original_morphing_monthly",
-#>       "options": {
-#>         "transition_hours": 0,
-#>         "humidity_source": "hurs",
-#>         "diffuse_model": "preserve_fraction",
-#>         "illuminance_model": "preserve",
-#>         "snow_depth": "off",
-#>         "precipitation": "required",
-#>         "ground_temperatures": "preserve",
-#>         "typical_extreme_periods": "preserve",
-#>         "design_conditions": "preserve"
-#>       }
-#>     }
-#>   ],
-#>   "reference": {
-#>     "mode": "historical",
-#>     "periods": {
-#>       "reference": [
-#>         1995,
-#>         1996,
-#>         1997,
-#>         1998,
-#>         1999,
-#>         2000,
-#>         2001,
-#>         2002,
-#>         2003,
-#>         2004,
-#>         2005,
-#>         2006,
-#>         2007,
-#>         2008,
-#>         2009,
-#>         2010,
-#>         2011,
-#>         2012,
-#>         2013,
-#>         2014
-#>       ]
-#>     },
-#>     "plan_id": null,
-#>     "experiment": "historical",
-#>     "activity": "CMIP",
-#>     "match": [
-#>       "source_id",
-#>       "variant_label",
-#>       "frequency",
-#>       "table_id",
-#>       "grid_label"
-#>     ],
-#>     "filters": null,
-#>     "options": null
-#>   },
-#>   "calibration": null,
-#>   "aggregate": null,
-#>   "control": {
-#>     "strict": true,
-#>     "allow_partial": false,
-#>     "extraction_method": "nearest",
-#>     "output_layout": "nested",
-#>     "download": "auto",
-#>     "climate_aggregate": null,
-#>     "leap_day": null,
-#>     "start_day": null,
-#>     "precipitation": null,
-#>     "elevation_source": null
-#>   },
-#>   "external_references": null
+#>   ]
 #> }
 ```
 

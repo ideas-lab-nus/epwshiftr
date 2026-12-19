@@ -205,12 +205,13 @@ lock <- shift_lock(lock_path)
 lock
 ```
 
-Notice in `Workflow Lock [future_epw]` that every upstream CMIP6 NetCDF file is
-pinned by node-independent scientific identity (`version`, ESGF handle
-`tracking_id`, publisher SHA-256 checksum, and byte size) together with the
-protocol used (`opendap`), while the baseline EPW is pinned by its relative
-`path_hint` and SHA-256 digest. Expand the section below to inspect the actual
-JSON structure written to disk:
+Notice in `Workflow Lock [future_epw]` that the compact console receipt displays
+each upstream CMIP6 file's `Variable`, `Experiment`, `Version`, ESGF handle
+`Tracking Id`, and `Protocol` (`opendap`), alongside the baseline EPW's relative
+`Path Hint`, `Size`, and truncated `Sha256`. On disk, `lock.json` also records
+every CMIP6 file's full publisher `checksum` (`checksum_type`), byte `size`,
+and replica candidates (`access_candidates` and `used_replica`). Expand the
+section below to inspect excerpts of the actual JSON written to disk:
 
 <details>
 <summary>Inspect exported spec.json and lock.json excerpts</summary>
@@ -272,7 +273,7 @@ lock_excerpt <- list(
             file_size = lock_obj$inputs$baseline_epws[[1L]]$file_size,
             sha256 = lock_obj$inputs$baseline_epws[[1L]]$sha256
         )),
-        cmip6_files_first = list(
+        cmip6_files = list(list(
             variable_id = first_cmip6$variable_id,
             experiment_id = first_cmip6$experiment_id,
             dataset_id = first_cmip6$dataset_id,
@@ -280,8 +281,9 @@ lock_excerpt <- list(
             tracking_id = first_cmip6$tracking_id,
             checksum_type = first_cmip6$checksum_type,
             checksum = first_cmip6$checksum,
+            size = first_cmip6$size,
             used_replica = first_cmip6$used_replica
-        )
+        ))
     ),
     outputs = list(list(
         product_id = first_out$product_id,
@@ -305,7 +307,10 @@ cat(jsonlite::toJSON(
     pretty = TRUE,
     null = "null"
 ))
-cat("\n```\n\n**`lock.json` (excerpt)**\n\n```json\n")
+cat(sprintf(
+    "\n```\n\n**`lock.json` (excerpt — showing first of %d `cmip6_files` entries)**\n\n```json\n",
+    length(lock_obj$inputs$cmip6_files)
+))
 cat(jsonlite::toJSON(
     lock_excerpt,
     auto_unbox = TRUE,
@@ -585,7 +590,7 @@ Standalone `shift_extract()` calls share `cmip6_store` without duplicating
 already-acquired neighborhoods. Here we extract monthly `psl` and `tas` for
 Singapore across the same historical and `2060s` windows:
 
-- **`source`**: `shift_cmip6(model = "MIROC6", scenarios = "ssp585", member = "r1i1p1f1", frequency = "mon")`.
+- **`x`**: `shift_cmip6(model = "MIROC6", scenarios = "ssp585", member = "r1i1p1f1", frequency = "mon")`.
 - **`sites`**: `shift_site("Singapore", epw = base_epw)` matches the exact
   Singapore coordinates already cached in `cmip6_store`.
 - **`variables`**: `c("psl", "tas")` selects sea-level pressure and near-surface
@@ -658,7 +663,8 @@ requires a free Copernicus Climate Data Store (CDS) personal access token
 configured in `ECMWF_DATASTORES_KEY`, `~/.ecmwfdatastoresrc`, or `~/.cdsapirc`
 (credentials are **never** written into `spec.json` or `lock.json`). If you
 already have local ERA5 NetCDF files or an in-memory data bundle, passing
-`data = ...` runs completely offline with no credentials.
+`data = ...` to `shift_epw_reanalysis()`—or `inputs = ...` to
+`shift_replay()`—runs completely offline with no credentials.
 
 We use three years here to keep the walkthrough concise; formal TMY studies
 should supply at least 10 input years (which is why `aggregate_epw` records
@@ -1134,15 +1140,22 @@ machine-readable JSON directly to `stdout` for downstream automation (for
 example piping into `jq` in CI):
 
 <details>
-<summary>Inspect machine-readable --json output (shift spec --json)</summary>
+<summary>Inspect machine-readable --json output (shift verify --json)</summary>
 
 ```{r cli-json-example}
-cli_spec_json <- epwshiftr_cli(c(
-    "--json",
-    "--store", cmip6_store,
-    "shift", "spec",
-    "--batch", shift_id(batch)
-))
+verify_json <- capture.output(
+    cli_ver_json <- epwshiftr_cli(c(
+        "--json", "shift", "verify",
+        "--lock", lock_path
+    ))
+)
+payload <- jsonlite::fromJSON(
+    paste(verify_json, collapse = "\n"),
+    simplifyVector = FALSE
+)
+# Mask the machine-local absolute path before printing in this article
+payload$outputs[[1L]]$path <- lock$outputs[[1L]]$path_hint
+cat(jsonlite::toJSON(payload, auto_unbox = TRUE, pretty = TRUE, null = "null"))
 ```
 
 </details>
@@ -1162,7 +1175,8 @@ stopifnot(
     isTRUE(attr(cli_strict$result, "all_bit_exact")),
     identical(cli_upg$status, 0L),
     isTRUE(attr(cli_upg$result, "all_equivalent")),
-    identical(cli_spec_json$status, 0L)
+    identical(cli_ver_json$status, 0L),
+    isTRUE(payload$all_valid)
 )
 ```
 
