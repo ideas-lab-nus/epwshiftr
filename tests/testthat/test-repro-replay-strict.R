@@ -153,7 +153,8 @@ test_that("shift_replay(mode = 'strict') replays future_epw bit-exact across dir
         class = "epwshiftr_replay_spec_mismatch"
     )
 
-    # 4. Missing baseline EPW aborts with classed error
+    # 4. Missing baseline EPW aborts with classed error; relative caller paths
+    #    remain verbatim rather than expanding via getwd().
     expect_error(
         shift_replay(
             spec = spec_path,
@@ -165,6 +166,27 @@ test_that("shift_replay(mode = 'strict') replays future_epw bit-exact across dir
         ),
         class = "epwshiftr_replay_baseline_missing"
     )
+    err_rel_base <- expect_error(
+        shift_replay(
+            spec = spec_path,
+            lock = lock_path,
+            mode = "strict",
+            dir = file.path(tmp, "replay-missing-base-rel"),
+            baselines = "relative-missing-baselines",
+            ui = shift_ui("none")
+        ),
+        class = "epwshiftr_replay_baseline_missing"
+    )
+    expect_true(grepl(
+        "relative-missing-baselines",
+        conditionMessage(err_rel_base),
+        fixed = TRUE
+    ))
+    expect_false(grepl(
+        store_normalize_path(getwd()),
+        conditionMessage(err_rel_base),
+        fixed = TRUE
+    ))
 
     # 5. Tampered baseline EPW (SHA-256 mismatch) aborts immediately with masked path
     tampered_epw <- file.path(tmp, "tampered.epw")

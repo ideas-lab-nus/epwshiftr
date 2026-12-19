@@ -479,6 +479,42 @@ test_that("shift run --write-lock, shift spec/lock, and shift replay strict/upgr
     store_dir <- file.path(tmp, "store")
     out_dir <- file.path(tmp, "deliverables")
 
+    # 0. shift run --config --dry-run masks tempdir paths in Requested workflow
+    #    while keeping structured intent untouched.
+    dry_human <- withr::with_options(
+        list(width = 100L, cli.width = 100L),
+        capture.output(
+            dry_res <- cli_run(
+                store_dir,
+                "shift",
+                "run",
+                "--config",
+                spec_in_path,
+                "--dir",
+                out_dir,
+                "--baseline-dir",
+                base_dir,
+                "--dry-run",
+                quiet = FALSE
+            ),
+            type = "message"
+        )
+    )
+    expect_equal(dry_res$status, 0L, info = dry_res$error)
+    dry_text <- paste(dry_human, collapse = " ")
+    expect_true(grepl("Requested workflow", dry_text, fixed = TRUE))
+    expect_true(grepl("Baseline: Singapore:\\s+<tempdir>/", dry_text))
+    expect_true(grepl("Output:\\s+<tempdir>/", dry_text))
+    expect_false(any(grepl(
+        store_normalize_path(tempdir()),
+        dry_human,
+        fixed = TRUE
+    )))
+    expect_identical(
+        dry_res$result$intent$Output,
+        normalizePath(out_dir, winslash = "/", mustWork = FALSE)
+    )
+
     # 1. shift run --config ... --dir ... --baseline-dir ... --write-lock
     run_res <- cli_run(
         store_dir,
@@ -900,6 +936,99 @@ test_that("shift spec/lock --dir and shift replay --input work for aggregate_epw
     )))
     expect_false(any(grepl("aggregate_epw--", rep_human, fixed = TRUE)))
     expect_false(any(grepl("Hidden columns", rep_human, fixed = TRUE)))
+})
+
+test_that("shift replay CLI surfaces drift details beyond the 20-row table cap", {
+    testthat::local_reproducible_output(crayon = FALSE, unicode = TRUE)
+
+    n_rows <- 31L
+    pids <- sprintf(
+        "future_epw--Singapore--model%02d--ssp585--2060s--%012d",
+        seq_len(n_rows),
+        seq_len(n_rows)
+    )
+    is_drift <- seq_len(n_rows) > 20L
+    stub <- data.table::data.table(
+        product_id = pids,
+        original_product_id = pids,
+        pipeline = rep("future_epw", n_rows),
+        site_id = rep("Singapore", n_rows),
+        classification = data.table::fifelse(
+            is_drift,
+            "materially_drifted",
+            "bit_exact"
+        ),
+        expected_sha256 = rep(strrep("a", 64L), n_rows),
+        actual_sha256 = data.table::fifelse(
+            is_drift,
+            strrep("b", 64L),
+            strrep("a", 64L)
+        ),
+        max_abs_diff = data.table::fifelse(is_drift, 2.5, 0),
+        max_abs_diff_field = data.table::fifelse(
+            is_drift,
+            "dry_bulb_temperature",
+            NA_character_
+        ),
+        drift_causes = lapply(is_drift, function(d) {
+            if (d) "spec_modified" else character()
+        }),
+        qa_status = rep("pass", n_rows),
+        path = sprintf("out_%02d.epw", seq_len(n_rows)),
+        message = data.table::fifelse(
+            is_drift,
+            "exceeded tolerance",
+            NA_character_
+        )
+    )
+    data.table::setattr(
+        stub,
+        "class",
+        c("shift_replay_result", "data.table", "data.frame")
+    )
+    data.table::setattr(stub, "mode", "upgrade")
+    data.table::setattr(stub, "pipeline", "future_epw")
+    data.table::setattr(stub, "all_bit_exact", FALSE)
+    data.table::setattr(stub, "all_equivalent", FALSE)
+    data.table::setattr(stub, "original_lock_sha256", strrep("c", 64L))
+    data.table::setattr(stub, "new_lock_sha256", strrep("d", 64L))
+    data.table::setattr(stub, "spec_sha256", strrep("e", 64L))
+    data.table::setattr(stub, "new_lock_path", NA_character_)
+
+    testthat::local_mocked_bindings(
+        shift_replay = function(...) stub,
+        .package = "epwshiftr"
+    )
+
+    out <- withr::with_options(
+        list(width = 100L, cli.width = 100L),
+        capture.output(
+            res <- epwshiftr_cli(c(
+                "shift",
+                "replay",
+                "--lock",
+                "lock.json",
+                "--spec",
+                "spec.json",
+                "--mode",
+                "upgrade"
+            )),
+            type = "message"
+        )
+    )
+    expect_equal(res$status, 1L)
+    out_txt <- paste(out, collapse = "\n")
+    expect_true(grepl("Outputs: 20/31 equivalent", out_txt, fixed = TRUE))
+    expect_true(grepl("11 more rows", out_txt, fixed = TRUE))
+    expect_true(grepl("Details", out_txt, fixed = TRUE))
+    expect_true(grepl("model21", out_txt, fixed = TRUE))
+    expect_true(grepl("dry_bulb_temperature", out_txt, fixed = TRUE))
+    expect_true(grepl("spec_modified", out_txt, fixed = TRUE))
+    expect_true(grepl(
+        "... and 1 more output detail(s).",
+        out_txt,
+        fixed = TRUE
+    ))
 })
 
 test_that("CLI help covers all reproducibility subcommands and Draft 2020-12 Spec", {

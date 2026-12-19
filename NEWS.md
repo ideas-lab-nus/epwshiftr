@@ -149,8 +149,8 @@
   reproduction modes across all five native pipelines, with cross-machine
   baseline and input path rebinding (`baselines`, `inputs`), cross-node CMIP6
   replica failover preserving pinned `version`/`tracking_id`/checksum and
-  OPeNDAP 2x2 boundaries, fail-fast diagnostics with compacted `<tempdir>`
-  paths on baseline mismatches or retracted climate files, 3-tier output drift
+  OPeNDAP 2x2 boundaries, fail-fast diagnostics on baseline mismatches (with
+  compacted `<tempdir>` paths) or retracted climate files, 3-tier output drift
   classification (`"bit_exact"`, `"numerically_equivalent"`,
   `"materially_drifted"`) under configurable per-field physical tolerances,
   evidence-only `drift_causes` attribution, structural drift explanations (such

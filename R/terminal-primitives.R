@@ -1478,6 +1478,55 @@ term__is_scalar <- function(x) {
 }
 # }}}
 
+# Compute remaining display width for one flexible column alongside `siblings`
+# in a single-bordered `term__render_table()` layout, matching its `< 40L -> 80L`
+# fallback and border-width arithmetic, clamped to `[min_width, max_width]`.
+# term__flex_column_width {{{
+term__flex_column_width <- function(
+    siblings,
+    width = NULL,
+    min_width = 24L,
+    max_width = 56L,
+    terminal = NULL
+) {
+    eff_w <- if (
+        is.null(width) && !is.null(terminal) && is.function(terminal$width)
+    ) {
+        term__width(terminal = terminal)
+    } else {
+        term__width(
+            state__coalesce(width, getOption("width", 80L)),
+            terminal = terminal
+        )
+    }
+    if (eff_w < 40L) {
+        eff_w <- 80L
+    }
+    chars <- term__table_border("single", terminal = terminal)
+    sep_w <- cli::ansi_nchar(chars$vertical, type = "width")
+    n_sib <- if (is.null(siblings)) 0L else ncol(siblings)
+    n_cols <- n_sib + 1L
+    border_w <- (2L * chars$margin + sep_w) * n_cols + sep_w
+    sib_w <- if (n_sib > 0L) {
+        sib_disp <- lapply(names(siblings), function(nm) {
+            term__truncate(
+                term__format_named_cell(
+                    siblings[[nm]],
+                    nm,
+                    terminal = terminal
+                ),
+                term__column_max_width(nm)
+            )
+        })
+        sum(term__column_widths(sib_disp, term__title(names(siblings))))
+    } else {
+        0L
+    }
+    avail <- as.integer(eff_w - border_w - sib_w)
+    as.integer(min(max_width, max(min_width, avail)))
+}
+# }}}
+
 # Render a width-adaptive boxed terminal table with optional title, type row,
 # synthesized transfer progress bar, row cap, and hidden-column notice.
 # term__render_table {{{

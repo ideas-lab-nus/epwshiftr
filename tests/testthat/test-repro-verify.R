@@ -19,6 +19,58 @@ repro_verify_test__expected_cols <- c(
     "message"
 )
 
+repro_verify_test__replay_stub <- function(
+    product_id,
+    original_product_id = product_id,
+    pipeline = "future_epw",
+    mode = "strict",
+    classification = "bit_exact",
+    max_abs_diff = 0,
+    max_abs_diff_field = NA_character_,
+    drift_causes = list(character()),
+    path = NA_character_,
+    message = NA_character_,
+    all_bit_exact = identical(classification, "bit_exact"),
+    all_equivalent = all(
+        classification %in% c("bit_exact", "numerically_equivalent")
+    ),
+    new_lock_path = NA_character_
+) {
+    stub <- data.table::data.table(
+        product_id = product_id,
+        original_product_id = original_product_id,
+        pipeline = pipeline,
+        site_id = "Singapore",
+        classification = classification,
+        expected_sha256 = strrep("a", 64L),
+        actual_sha256 = data.table::fifelse(
+            classification == "bit_exact",
+            strrep("a", 64L),
+            strrep("b", 64L)
+        ),
+        max_abs_diff = max_abs_diff,
+        max_abs_diff_field = max_abs_diff_field,
+        drift_causes = drift_causes,
+        qa_status = "pass",
+        path = path,
+        message = message
+    )
+    data.table::setattr(
+        stub,
+        "class",
+        c("shift_replay_result", "data.table", "data.frame")
+    )
+    data.table::setattr(stub, "mode", mode)
+    data.table::setattr(stub, "pipeline", pipeline)
+    data.table::setattr(stub, "all_bit_exact", all_bit_exact)
+    data.table::setattr(stub, "all_equivalent", all_equivalent)
+    data.table::setattr(stub, "original_lock_sha256", strrep("c", 64L))
+    data.table::setattr(stub, "new_lock_sha256", strrep("d", 64L))
+    data.table::setattr(stub, "spec_sha256", strrep("e", 64L))
+    data.table::setattr(stub, "new_lock_path", new_lock_path)
+    stub
+}
+
 test_that("shift_verify verifies valid EPW and Parquet outputs across all 5 native pipelines", {
     tmp <- withr::local_tempdir()
     epw_src <- get_cache_epw()
@@ -537,37 +589,18 @@ test_that("shift_verify handles 0-output locks, strict mode, invalid locks, and 
     expect_true(any(grepl("expected_sha256", ok_verbose, fixed = TRUE)))
 
     # Replay print compact vs verbose mode
-    replay_stub <- data.table::data.table(
+    replay_stub <- repro_verify_test__replay_stub(
         product_id = "aggregate_epw--Singapore--tmy--111111111111",
         original_product_id = "aggregate_epw--Singapore--tmy--000000000000",
         pipeline = "aggregate_epw",
-        site_id = "Singapore",
+        mode = "upgrade",
         classification = "materially_drifted",
-        expected_sha256 = strrep("a", 64L),
-        actual_sha256 = strrep("b", 64L),
         max_abs_diff = 1.25,
         max_abs_diff_field = "dry_bulb_temperature",
-        drift_causes = list(c("spec_modified")),
-        qa_status = "pass",
+        drift_causes = list("spec_modified"),
         path = file.path(tmp, "out.epw"),
-        message = "exceeded tolerance"
-    )
-    data.table::setattr(
-        replay_stub,
-        "class",
-        c("shift_replay_result", "data.table", "data.frame")
-    )
-    data.table::setattr(replay_stub, "mode", "upgrade")
-    data.table::setattr(replay_stub, "pipeline", "aggregate_epw")
-    data.table::setattr(replay_stub, "all_bit_exact", FALSE)
-    data.table::setattr(replay_stub, "all_equivalent", FALSE)
-    data.table::setattr(replay_stub, "original_lock_sha256", strrep("c", 64L))
-    data.table::setattr(replay_stub, "new_lock_sha256", strrep("d", 64L))
-    data.table::setattr(replay_stub, "spec_sha256", strrep("e", 64L))
-    data.table::setattr(
-        replay_stub,
-        "new_lock_path",
-        file.path(tmp, "lock.json")
+        message = "exceeded tolerance",
+        new_lock_path = file.path(tmp, "lock.json")
     )
 
     rep_compact <- capture.output(print(replay_stub, width = 80L))
@@ -672,34 +705,11 @@ test_that("repro printers adapt product_id width to console width without droppi
     expect_false(any(grepl(short_expected, ver_80, fixed = TRUE)))
     expect_false(any(grepl("Hidden columns", ver_80, fixed = TRUE)))
 
-    rep_res <- data.table::data.table(
+    rep_res <- repro_verify_test__replay_stub(
         product_id = long_pid,
-        original_product_id = long_pid,
         pipeline = "future_epw",
-        site_id = "Singapore",
-        classification = "bit_exact",
-        expected_sha256 = strrep("a", 64L),
-        actual_sha256 = strrep("a", 64L),
-        max_abs_diff = 0,
-        max_abs_diff_field = NA_character_,
-        drift_causes = list(character()),
-        qa_status = "pass",
-        path = epw_path,
-        message = NA_character_
+        path = epw_path
     )
-    data.table::setattr(
-        rep_res,
-        "class",
-        c("shift_replay_result", "data.table", "data.frame")
-    )
-    data.table::setattr(rep_res, "mode", "strict")
-    data.table::setattr(rep_res, "pipeline", "future_epw")
-    data.table::setattr(rep_res, "all_bit_exact", TRUE)
-    data.table::setattr(rep_res, "all_equivalent", TRUE)
-    data.table::setattr(rep_res, "original_lock_sha256", strrep("c", 64L))
-    data.table::setattr(rep_res, "new_lock_sha256", strrep("d", 64L))
-    data.table::setattr(rep_res, "spec_sha256", strrep("e", 64L))
-    data.table::setattr(rep_res, "new_lock_path", NA_character_)
 
     rep_100 <- capture.output(print(rep_res, width = 100L))
     expect_true(any(grepl(short_expected, rep_100, fixed = TRUE)))

@@ -709,12 +709,19 @@ repro_replay__pin_esg_result <- function(result, pin, scope_filters = NULL) {
 # }}}
 
 # Format one or more local paths for user-facing error messages via
-# `shift_print__display_path()` without altering structured condition fields.
+# `shift_print__display_path()` without altering structured condition fields
+# or expanding relative caller paths.
 # repro_replay__display_paths {{{
 repro_replay__display_paths <- function(paths) {
     vapply(
         as.character(paths),
-        function(p) state__coalesce(shift_print__display_path(p), p),
+        function(p) {
+            v <- state__nonempty_chr1(p, default = NULL)
+            if (is.null(v) || !isTRUE(store_is_abs_path(v))) {
+                return(p)
+            }
+            state__coalesce(shift_print__display_path(v), v)
+        },
         character(1L),
         USE.NAMES = FALSE
     )

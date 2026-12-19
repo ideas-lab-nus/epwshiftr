@@ -3085,37 +3085,23 @@ repro__read_json_file <- function(path, label = "JSON") {
 }
 # }}}
 
-# Compute responsive display width for `product_id` from effective console
-# width minus sibling columns and table borders, clamped to `[min_width, max_width]`.
-# Matches `term__render_table()` width resolution so sibling columns are not dropped.
+# Compute responsive display width for `product_id` by delegating boxed table
+# geometry accounting to `term__flex_column_width()`.
 # repro__product_id_width {{{
 repro__product_id_width <- function(
     siblings,
     width = NULL,
     min_width = 24L,
-    max_width = 56L
+    max_width = 56L,
+    terminal = NULL
 ) {
-    eff_w <- term__width(state__coalesce(width, getOption("width", 80L)))
-    if (eff_w < 40L) {
-        eff_w <- 80L
-    }
-    chars <- term__table_border("single")
-    sep_w <- cli::ansi_nchar(chars$vertical, type = "width")
-    n_cols <- ncol(siblings) + 1L
-    border_w <- (2L * chars$margin + sep_w) * n_cols + sep_w
-    sib_w <- if (ncol(siblings) > 0L) {
-        sib_disp <- lapply(names(siblings), function(nm) {
-            term__truncate(
-                term__format_named_cell(siblings[[nm]], nm),
-                term__column_max_width(nm)
-            )
-        })
-        sum(term__column_widths(sib_disp, term__title(names(siblings))))
-    } else {
-        0L
-    }
-    avail <- as.integer(eff_w - border_w - sib_w)
-    as.integer(min(max_width, max(min_width, avail)))
+    term__flex_column_width(
+        siblings = siblings,
+        width = width,
+        min_width = min_width,
+        max_width = max_width,
+        terminal = terminal
+    )
 }
 # }}}
 

@@ -713,7 +713,11 @@ epwshiftr_cli_render_shift <- function(result, command) {
         return(cli_shift__render_records(result, command))
     }
     if (identical(command, "run")) {
-        return(cli_render__dispatch_section(result, "shift:run"))
+        disp <- result
+        if (is.list(disp) && !is.data.frame(disp) && !is.null(disp$intent)) {
+            disp$intent <- cli_render__mask_intent(disp$intent)
+        }
+        return(cli_render__dispatch_section(disp, "shift:run"))
     }
     if (identical(command, "show")) {
         return(epwshiftr_cli_render_shift_show(result))
@@ -973,6 +977,24 @@ cli_render__display_baseline_intent <- function(text) {
 }
 # }}}
 
+# Compact absolute local paths inside a `Requested workflow` intent list while
+# leaving relative hints, `<unbound>` placeholders, and structured results intact.
+# cli_render__mask_intent {{{
+cli_render__mask_intent <- function(intent) {
+    if (!is.list(intent) || is.data.frame(intent)) {
+        return(intent)
+    }
+    out <- as.list(intent)
+    if ("Output" %in% names(out)) {
+        out$Output <- cli_render__display_path(out$Output)
+    }
+    if ("Baseline" %in% names(out)) {
+        out$Baseline <- cli_render__display_baseline_intent(out$Baseline)
+    }
+    out
+}
+# }}}
+
 # epwshiftr_cli_render_shift_config {{{
 epwshiftr_cli_render_shift_config <- function(result) {
     if (identical(result$action, "example")) {
@@ -1000,17 +1022,8 @@ epwshiftr_cli_render_shift_config <- function(result) {
         if ("config" %in% names(disp)) {
             disp$config <- cli_render__display_path(disp$config)
         }
-        if (is.list(disp$intent)) {
-            intent <- as.list(disp$intent)
-            if ("Output" %in% names(intent)) {
-                intent$Output <- cli_render__display_path(intent$Output)
-            }
-            if ("Baseline" %in% names(intent)) {
-                intent$Baseline <- cli_render__display_baseline_intent(
-                    intent$Baseline
-                )
-            }
-            disp$intent <- intent
+        if (!is.null(disp$intent)) {
+            disp$intent <- cli_render__mask_intent(disp$intent)
         }
         return(cli_render__dispatch_section(disp, "shift:config:validate"))
     }
@@ -1042,10 +1055,7 @@ cli_render__shift_spec <- function(result) {
         }
     )
     if (!is.null(output_path)) {
-        summary$output <- state__coalesce(
-            shift_print__display_path(output_path),
-            output_path
-        )
+        summary$output <- cli_render__display_path(output_path)
     }
     epwshiftr_cli_render_summary(summary, "Summary")
     if (is.null(output_path)) {
@@ -1096,16 +1106,10 @@ cli_render__shift_lock <- function(result) {
         }
     )
     if (!is.null(output_path)) {
-        summary$output <- state__coalesce(
-            shift_print__display_path(output_path),
-            output_path
-        )
+        summary$output <- cli_render__display_path(output_path)
     }
     if (!is.null(spec_output_path)) {
-        summary$spec_output <- state__coalesce(
-            shift_print__display_path(spec_output_path),
-            spec_output_path
-        )
+        summary$spec_output <- cli_render__display_path(spec_output_path)
     }
     epwshiftr_cli_render_summary(summary, "Summary")
     invisible(NULL)
@@ -1232,10 +1236,7 @@ cli_render__shift_replay <- function(result) {
         spec_sha256 = state__chr1(attr(result, "spec_sha256", exact = TRUE))
     )
     if (!is.na(new_lock_path) && nzchar(new_lock_path)) {
-        summary$lock_file <- state__coalesce(
-            shift_print__display_path(new_lock_path),
-            new_lock_path
-        )
+        summary$lock_file <- cli_render__display_path(new_lock_path)
     }
     epwshiftr_cli_render_summary(summary, "Summary")
     if (!n_total) {
@@ -1250,7 +1251,8 @@ cli_render__shift_replay <- function(result) {
     tbl <- repro_replay__display_table(
         result,
         max_rows = max_rows,
-        pipeline = pipeline
+        pipeline = pipeline,
+        details_all_rows = TRUE
     )
     epwshiftr_cli_render_table(
         tbl$disp,
@@ -1447,7 +1449,10 @@ cli_shift__render_batch <- function(
     detail = shift_stage__coalesce(attr(result, "shift_ui_detail"), "normal")
 ) {
     if (!is.null(result$intent)) {
-        epwshiftr_cli_render_summary(result$intent, "Requested workflow")
+        epwshiftr_cli_render_summary(
+            cli_render__mask_intent(result$intent),
+            "Requested workflow"
+        )
     }
     if (all(c("cases", "outputs", "diagnostics") %in% names(result))) {
         term__print_view(
