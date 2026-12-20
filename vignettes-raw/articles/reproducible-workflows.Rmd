@@ -72,16 +72,19 @@ while keeping `dir` separate for shareable deliverables.
 ```{r setup-workspace}
 library(epwshiftr)
 
+# Demo setup: create a clean temporary workspace for this walkthrough
 study_dir <- file.path(tempdir(), "epwshiftr-repro")
 unlink(study_dir, recursive = TRUE)
 dir.create(study_dir, recursive = TRUE, showWarnings = FALSE)
 
+# Bundled Singapore baseline EPW shipped with epwshiftr
 base_epw <- system.file(
     "extdata/examples/SGP_Singapore.486980_IWEC.epw",
     package = "epwshiftr",
     mustWork = TRUE
 )
 
+# Keep local DuckDB cache (store) separate from shareable deliverables (dir)
 cmip6_store <- file.path(study_dir, "store")
 cmip6_dir <- file.path(study_dir, "future-epw")
 ```
@@ -103,6 +106,7 @@ batch <- shift_epw_future(
     reference = shift_reference(1995:2014),
     dir = cmip6_dir,
     store = cmip6_store,
+    # Automatically write spec.json and lock.json beside the exported EPW
     control = shift_control(write_lock = TRUE),
     ui = shift_ui("none")
 )
@@ -138,9 +142,11 @@ the execution snapshot to the study intent:
 spec_path <- file.path(cmip6_dir, "spec.json")
 lock_path <- file.path(cmip6_dir, "lock.json")
 
+# Read back the study intent (Spec)
 spec <- shift_spec(spec_path)
 spec
 
+# Read back the execution snapshot and checksums (Lock)
 lock <- shift_lock(lock_path)
 lock
 ```
@@ -269,32 +275,42 @@ no network access, no store, and no recomputation. For each output it verifies
 file existence, byte size, SHA-256 digest, format readback (full EPW parsing and
 hourly timeline continuity, or DuckDB Parquet readback), and recorded QA status.
 
-Below we verify the file in place, verify a renamed copy matched by
-`product_id`, and confirm that even a same-length edit in the EPW header comment
-is flagged immediately as `sha256_mismatch`:
+First verify the delivered EPW in place right beside `lock.json`:
 
-```{r verify-offline}
-# 1. Verify in place against lock.json
+```{r verify-in-place}
 ver_ok <- shift_verify(lock_path)
 ver_ok
+```
 
-# 2. Verify a renamed or relocated copy matched by product_id
+If a collaborator renamed or moved the EPW out of its original folder, match it
+by its path-independent `product_id` via `files`:
+
+```{r verify-relocated}
+# Demo setup: copy and rename the exported EPW to simulate a moved file
 pid <- lock$outputs[[1L]]$product_id
 orig_future_epw <- file.path(cmip6_dir, lock$outputs[[1L]]$path_hint)
 moved_epw <- file.path(study_dir, "singapore-miroc6-2060s.epw")
 invisible(file.copy(orig_future_epw, moved_epw))
 
+# Map product_id -> local path so shift_verify() can verify the relocated file
 relocated <- moved_epw
 names(relocated) <- pid
 ver_moved <- shift_verify(lock_path, files = relocated)
 ver_moved
+```
 
-# 3. Same-length header edit is caught as sha256_mismatch
+Even a same-length edit in the EPW header comment (so file size stays unchanged)
+is caught immediately by SHA-256 verification:
+
+```{r verify-tampered}
+# Demo setup: replace 9-char "epwshiftr" with 9-char "tampered!" in EPW
+# COMMENTS 1 (line 6) so byte size stays identical while the digest changes
 tampered_epw <- file.path(study_dir, "singapore-miroc6-2060s-tampered.epw")
 epw_lines <- readLines(orig_future_epw, warn = FALSE)
 epw_lines[[6L]] <- sub("epwshiftr", "tampered!", epw_lines[[6L]], fixed = TRUE)
 writeLines(epw_lines, tampered_epw)
 
+# Verify the modified copy -> flagged as sha256_mismatch
 tampered <- tampered_epw
 names(tampered) <- pid
 ver_bad <- shift_verify(lock_path, files = tampered)
@@ -336,6 +352,8 @@ fresh machine creates a clean sibling `<dir>-store` and fetches the pinned CMIP6
 replicas automatically):
 
 ```{r replay-strict}
+# Demo setup: copy the baseline EPW to a separate folder to simulate a second
+# machine where inputs live at a different path (not needed in real projects)
 machine_b_baselines <- file.path(study_dir, "machine-b-baselines")
 dir.create(machine_b_baselines, recursive = TRUE, showWarnings = FALSE)
 invisible(file.copy(
@@ -343,6 +361,8 @@ invisible(file.copy(
     file.path(machine_b_baselines, basename(base_epw))
 ))
 
+# Replay strictly into a fresh output directory; omit `store` on a fresh machine
+# to fetch the pinned CMIP6 replicas into a new sibling store automatically
 res_strict <- shift_replay(
     spec = spec_path,
     lock = lock_path,
@@ -369,9 +389,12 @@ run silently and directs you to `"upgrade"` mode instead. Notice that
 no manual JSON boilerplate required:
 
 ```{r replay-strict-refusal}
+# Modify the in-memory Spec: switch spatial extraction from nearest to bilinear
 spec_bilinear <- shift_spec(spec_path)
 spec_bilinear$control$extraction_method <- "bilinear"
 
+# Strict mode aborts on the spec SHA-256 mismatch (wrapped in tryCatch() only
+# so this article displays the error message without halting rendering)
 tryCatch(
     shift_replay(
         spec = spec_bilinear,
@@ -413,6 +436,7 @@ Singapore, upgrading `spec_bilinear` re-interpolates locally with zero extra
 ESGF downloads:
 
 ```{r upgrade-bilinear}
+# Re-run the modified Spec in upgrade mode (reuses cached 2x2 grid in cmip6_store)
 res_bilinear <- shift_replay(
     spec = spec_bilinear,
     lock = lock_path,
@@ -424,7 +448,7 @@ res_bilinear <- shift_replay(
 )
 res_bilinear
 
-# The new lock chains directly back to the original lock SHA-256
+# Confirm the new lock chains directly back to the original lock SHA-256
 identical(
     attr(res_bilinear, "new_lock")$parent_lock_sha256,
     attr(res_bilinear, "original_lock_sha256")
@@ -459,11 +483,14 @@ comment. `"strict"` mode would refuse the modified baseline hash, whereas
 and classifies the result cleanly as `numerically_equivalent`:
 
 ```{r upgrade-header-only}
+# Demo setup: append a note to EPW COMMENTS 2 (line 7), changing the baseline's
+# SHA-256 while leaving all 8,760 hourly weather records identical
 comment_base_epw <- file.path(study_dir, "SGP_Singapore.486980_IWEC_noted.epw")
 base_lines <- readLines(base_epw, warn = FALSE)
 base_lines[[7L]] <- paste0(base_lines[[7L]], " | archived for peer review")
 writeLines(base_lines, comment_base_epw)
 
+# Upgrade mode confirms max_diff = 0 and attributes the byte diff to baseline_epw
 res_equiv <- shift_replay(
     spec = spec_path,
     lock = lock_path,
@@ -494,6 +521,7 @@ extraction on the same `cmip6_store` highlights the only two differences you
 will notice outside `future_epw`:
 
 ```{r extract-cmip6}
+# Extract monthly psl and tas as Parquet partitions, reusing cmip6_store
 cmip6_ext <- shift_extract(
     shift_cmip6(
         model = "MIROC6",
@@ -508,11 +536,13 @@ cmip6_ext <- shift_extract(
     ui = shift_ui("none")
 )
 
+# Export Spec and Lock outside cmip6_store
 ext_lock_path <- file.path(study_dir, "extract-cmip6-lock.json")
 ext_spec <- shift_spec(cmip6_ext)
 ext_lock <- shift_lock(cmip6_ext, path = ext_lock_path, spec = ext_spec)
 ext_lock
 
+# Pass `store` so shift_verify() resolves store-relative Parquet paths offline
 ver_ext <- shift_verify(ext_lock_path, store = cmip6_store)
 ver_ext
 ```
