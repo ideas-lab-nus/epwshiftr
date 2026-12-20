@@ -207,16 +207,19 @@ separate for shareable deliverables.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://ideas-lab-nus.github.io/epwshiftr/">epwshiftr</a></span><span class="op">)</span></span>
 <span></span>
+<span><span class="co"># Demo setup: create a clean temporary workspace for this walkthrough</span></span>
 <span><span class="va">study_dir</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempdir</a></span><span class="op">(</span><span class="op">)</span>, <span class="st">"epwshiftr-repro"</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/unlink.html" class="external-link">unlink</a></span><span class="op">(</span><span class="va">study_dir</span>, recursive <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/files2.html" class="external-link">dir.create</a></span><span class="op">(</span><span class="va">study_dir</span>, recursive <span class="op">=</span> <span class="cn">TRUE</span>, showWarnings <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
 <span></span>
+<span><span class="co"># Bundled Singapore baseline EPW shipped with epwshiftr</span></span>
 <span><span class="va">base_epw</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span></span>
 <span>    <span class="st">"extdata/examples/SGP_Singapore.486980_IWEC.epw"</span>,</span>
 <span>    package <span class="op">=</span> <span class="st">"epwshiftr"</span>,</span>
 <span>    mustWork <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span>
 <span></span>
+<span><span class="co"># Keep local DuckDB cache (store) separate from shareable deliverables (dir)</span></span>
 <span><span class="va">cmip6_store</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">study_dir</span>, <span class="st">"store"</span><span class="op">)</span></span>
 <span><span class="va">cmip6_dir</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">study_dir</span>, <span class="st">"future-epw"</span><span class="op">)</span></span></code></pre></div>
 <p>To record provenance automatically on any
@@ -236,6 +239,7 @@ arguments work exactly as described in <a href="future-epw-workflow.html">Create
 <span>    reference <span class="op">=</span> <span class="fu"><a href="../reference/shift_api.html">shift_reference</a></span><span class="op">(</span><span class="fl">1995</span><span class="op">:</span><span class="fl">2014</span><span class="op">)</span>,</span>
 <span>    dir <span class="op">=</span> <span class="va">cmip6_dir</span>,</span>
 <span>    store <span class="op">=</span> <span class="va">cmip6_store</span>,</span>
+<span>    <span class="co"># Automatically write spec.json and lock.json beside the exported EPW</span></span>
 <span>    control <span class="op">=</span> <span class="fu"><a href="../reference/shift_api.html">shift_control</a></span><span class="op">(</span>write_lock <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span>,</span>
 <span>    ui <span class="op">=</span> <span class="fu"><a href="../reference/shift_api.html">shift_ui</a></span><span class="op">(</span><span class="st">"none"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
@@ -269,6 +273,7 @@ execution snapshot to the study intent:</p>
 <code class="sourceCode R"><span><span class="va">spec_path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">cmip6_dir</span>, <span class="st">"spec.json"</span><span class="op">)</span></span>
 <span><span class="va">lock_path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">cmip6_dir</span>, <span class="st">"lock.json"</span><span class="op">)</span></span>
 <span></span>
+<span><span class="co"># Read back the study intent (Spec)</span></span>
 <span><span class="va">spec</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_spec.html">shift_spec</a></span><span class="op">(</span><span class="va">spec_path</span><span class="op">)</span></span>
 <span><span class="va">spec</span></span>
 <span><span class="co">#&gt; ══ Workflow Spec [future_epw] ══════════════════════════════════════════════════════════════════════</span></span>
@@ -280,11 +285,12 @@ execution snapshot to the study intent:</p>
 <span><span class="co">#&gt; • Transforms: monthly/original_morphing</span></span>
 <span><span class="co">#&gt; • Reference: historical (1995:2014)</span></span>
 <span></span>
+<span><span class="co"># Read back the execution snapshot and checksums (Lock)</span></span>
 <span><span class="va">lock</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_lock.html">shift_lock</a></span><span class="op">(</span><span class="va">lock_path</span><span class="op">)</span></span>
 <span><span class="va">lock</span></span>
 <span><span class="co">#&gt; ══ Workflow Lock [future_epw] ══════════════════════════════════════════════════════════════════════</span></span>
 <span><span class="co">#&gt; • Schema: 1.0.0</span></span>
-<span><span class="co">#&gt; • Created: 2026-12-19T16:28:54Z</span></span>
+<span><span class="co">#&gt; • Created: 2026-12-20T02:18:38Z</span></span>
 <span><span class="co">#&gt; • Spec SHA-256: 4f8a81ca0496</span></span>
 <span><span class="co">#&gt; • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)</span></span>
 <span><span class="co">#&gt; ── Baselines (1) ───────────────────────────────────────────────────────────────────────────────────</span></span>
@@ -474,59 +480,64 @@ and no recomputation. For each output it verifies file existence, byte
 size, SHA-256 digest, format readback (full EPW parsing and hourly
 timeline continuity, or DuckDB Parquet readback), and recorded QA
 status.</p>
-<p>Below we verify the file in place, verify a renamed copy matched by
-<code>product_id</code>, and confirm that even a same-length edit in the
-EPW header comment is flagged immediately as
-<code>sha256_mismatch</code>:</p>
+<p>First verify the delivered EPW in place right beside
+<code>lock.json</code>:</p>
 <div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="co"># 1. Verify in place against lock.json</span></span>
-<span><span class="va">ver_ok</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_verify.html">shift_verify</a></span><span class="op">(</span><span class="va">lock_path</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="va">ver_ok</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_verify.html">shift_verify</a></span><span class="op">(</span><span class="va">lock_path</span><span class="op">)</span></span>
 <span><span class="va">ver_ok</span></span>
 <span><span class="co">#&gt; ══ Lock Verification [future_epw] ══════════════════════════════════════════════════════════════════</span></span>
 <span><span class="co">#&gt; • Result: 1/1 output(s) valid (ok: 1)</span></span>
-<span><span class="co">#&gt; • Lock SHA-256: dc0c7e6c1e8e</span></span>
+<span><span class="co">#&gt; • Lock SHA-256: 8a1f63e13ed5</span></span>
 <span><span class="co">#&gt; • Spec SHA-256: 4f8a81ca0496</span></span>
 <span><span class="co">#&gt; ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────</span></span>
 <span><span class="co">#&gt; ┌──────────────────────────────────────────────────────────┬────────┬──────┬─────┬──────────┬────┐</span></span>
 <span><span class="co">#&gt; │ Product Id                                               │ Status │ Size │ SHA │ Readback │ QA │</span></span>
 <span><span class="co">#&gt; ├──────────────────────────────────────────────────────────┼────────┼──────┼─────┼──────────┼────┤</span></span>
 <span><span class="co">#&gt; │ Singapore--MIROC6--...--2060s--original_morphing--ac8587 │ ok     │   ✔  │  ✔  │     ✔    │  ✔ │</span></span>
-<span><span class="co">#&gt; └──────────────────────────────────────────────────────────┴────────┴──────┴─────┴──────────┴────┘</span></span>
-<span></span>
-<span><span class="co"># 2. Verify a renamed or relocated copy matched by product_id</span></span>
+<span><span class="co">#&gt; └──────────────────────────────────────────────────────────┴────────┴──────┴─────┴──────────┴────┘</span></span></code></pre></div>
+<p>If a collaborator renamed or moved the EPW out of its original
+folder, match it by its path-independent <code>product_id</code> via
+<code>files</code>:</p>
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Demo setup: copy and rename the exported EPW to simulate a moved file</span></span>
 <span><span class="va">pid</span> <span class="op">&lt;-</span> <span class="va">lock</span><span class="op">$</span><span class="va">outputs</span><span class="op">[[</span><span class="fl">1L</span><span class="op">]</span><span class="op">]</span><span class="op">$</span><span class="va">product_id</span></span>
 <span><span class="va">orig_future_epw</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">cmip6_dir</span>, <span class="va">lock</span><span class="op">$</span><span class="va">outputs</span><span class="op">[[</span><span class="fl">1L</span><span class="op">]</span><span class="op">]</span><span class="op">$</span><span class="va">path_hint</span><span class="op">)</span></span>
 <span><span class="va">moved_epw</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">study_dir</span>, <span class="st">"singapore-miroc6-2060s.epw"</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/invisible.html" class="external-link">invisible</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/files.html" class="external-link">file.copy</a></span><span class="op">(</span><span class="va">orig_future_epw</span>, <span class="va">moved_epw</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
+<span><span class="co"># Map product_id -&gt; local path so shift_verify() can verify the relocated file</span></span>
 <span><span class="va">relocated</span> <span class="op">&lt;-</span> <span class="va">moved_epw</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">relocated</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="va">pid</span></span>
 <span><span class="va">ver_moved</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_verify.html">shift_verify</a></span><span class="op">(</span><span class="va">lock_path</span>, files <span class="op">=</span> <span class="va">relocated</span><span class="op">)</span></span>
 <span><span class="va">ver_moved</span></span>
 <span><span class="co">#&gt; ══ Lock Verification [future_epw] ══════════════════════════════════════════════════════════════════</span></span>
 <span><span class="co">#&gt; • Result: 1/1 output(s) valid (ok: 1)</span></span>
-<span><span class="co">#&gt; • Lock SHA-256: dc0c7e6c1e8e</span></span>
+<span><span class="co">#&gt; • Lock SHA-256: 8a1f63e13ed5</span></span>
 <span><span class="co">#&gt; • Spec SHA-256: 4f8a81ca0496</span></span>
 <span><span class="co">#&gt; ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────</span></span>
 <span><span class="co">#&gt; ┌──────────────────────────────────────────────────────────┬────────┬──────┬─────┬──────────┬────┐</span></span>
 <span><span class="co">#&gt; │ Product Id                                               │ Status │ Size │ SHA │ Readback │ QA │</span></span>
 <span><span class="co">#&gt; ├──────────────────────────────────────────────────────────┼────────┼──────┼─────┼──────────┼────┤</span></span>
 <span><span class="co">#&gt; │ Singapore--MIROC6--...--2060s--original_morphing--ac8587 │ ok     │   ✔  │  ✔  │     ✔    │  ✔ │</span></span>
-<span><span class="co">#&gt; └──────────────────────────────────────────────────────────┴────────┴──────┴─────┴──────────┴────┘</span></span>
-<span></span>
-<span><span class="co"># 3. Same-length header edit is caught as sha256_mismatch</span></span>
+<span><span class="co">#&gt; └──────────────────────────────────────────────────────────┴────────┴──────┴─────┴──────────┴────┘</span></span></code></pre></div>
+<p>Even a same-length edit in the EPW header comment (so file size stays
+unchanged) is caught immediately by SHA-256 verification:</p>
+<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Demo setup: replace 9-char "epwshiftr" with 9-char "tampered!" in EPW</span></span>
+<span><span class="co"># COMMENTS 1 (line 6) so byte size stays identical while the digest changes</span></span>
 <span><span class="va">tampered_epw</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">study_dir</span>, <span class="st">"singapore-miroc6-2060s-tampered.epw"</span><span class="op">)</span></span>
 <span><span class="va">epw_lines</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/readLines.html" class="external-link">readLines</a></span><span class="op">(</span><span class="va">orig_future_epw</span>, warn <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
 <span><span class="va">epw_lines</span><span class="op">[[</span><span class="fl">6L</span><span class="op">]</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/grep.html" class="external-link">sub</a></span><span class="op">(</span><span class="st">"epwshiftr"</span>, <span class="st">"tampered!"</span>, <span class="va">epw_lines</span><span class="op">[[</span><span class="fl">6L</span><span class="op">]</span><span class="op">]</span>, fixed <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/writeLines.html" class="external-link">writeLines</a></span><span class="op">(</span><span class="va">epw_lines</span>, <span class="va">tampered_epw</span><span class="op">)</span></span>
 <span></span>
+<span><span class="co"># Verify the modified copy -&gt; flagged as sha256_mismatch</span></span>
 <span><span class="va">tampered</span> <span class="op">&lt;-</span> <span class="va">tampered_epw</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">tampered</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="va">pid</span></span>
 <span><span class="va">ver_bad</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_verify.html">shift_verify</a></span><span class="op">(</span><span class="va">lock_path</span>, files <span class="op">=</span> <span class="va">tampered</span><span class="op">)</span></span>
 <span><span class="va">ver_bad</span></span>
 <span><span class="co">#&gt; ══ Lock Verification [future_epw] ══════════════════════════════════════════════════════════════════</span></span>
 <span><span class="co">#&gt; • Result: 0/1 output(s) valid (sha256_mismatch: 1)</span></span>
-<span><span class="co">#&gt; • Lock SHA-256: dc0c7e6c1e8e</span></span>
+<span><span class="co">#&gt; • Lock SHA-256: 8a1f63e13ed5</span></span>
 <span><span class="co">#&gt; • Spec SHA-256: 4f8a81ca0496</span></span>
 <span><span class="co">#&gt; ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────</span></span>
 <span><span class="co">#&gt; ┌───────────────────────────────────────────────────┬─────────────────┬──────┬─────┬──────────┬────┐</span></span>
@@ -568,14 +579,18 @@ EPW into a separate directory and replaying into a fresh output folder
 cache; omitting <code>store</code> on a fresh machine creates a clean
 sibling <code>&lt;dir&gt;-store</code> and fetches the pinned CMIP6
 replicas automatically):</p>
-<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">machine_b_baselines</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">study_dir</span>, <span class="st">"machine-b-baselines"</span><span class="op">)</span></span>
+<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Demo setup: copy the baseline EPW to a separate folder to simulate a second</span></span>
+<span><span class="co"># machine where inputs live at a different path (not needed in real projects)</span></span>
+<span><span class="va">machine_b_baselines</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">study_dir</span>, <span class="st">"machine-b-baselines"</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/files2.html" class="external-link">dir.create</a></span><span class="op">(</span><span class="va">machine_b_baselines</span>, recursive <span class="op">=</span> <span class="cn">TRUE</span>, showWarnings <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/invisible.html" class="external-link">invisible</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/files.html" class="external-link">file.copy</a></span><span class="op">(</span></span>
 <span>    <span class="va">base_epw</span>,</span>
 <span>    <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">machine_b_baselines</span>, <span class="fu"><a href="https://rdrr.io/r/base/basename.html" class="external-link">basename</a></span><span class="op">(</span><span class="va">base_epw</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
+<span><span class="co"># Replay strictly into a fresh output directory; omit `store` on a fresh machine</span></span>
+<span><span class="co"># to fetch the pinned CMIP6 replicas into a new sibling store automatically</span></span>
 <span><span class="va">res_strict</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_replay.html">shift_replay</a></span><span class="op">(</span></span>
 <span>    spec <span class="op">=</span> <span class="va">spec_path</span>,</span>
 <span>    lock <span class="op">=</span> <span class="va">lock_path</span>,</span>
@@ -588,8 +603,8 @@ replicas automatically):</p>
 <span><span class="va">res_strict</span></span>
 <span><span class="co">#&gt; ══ Workflow Replay [future_epw · strict] ═══════════════════════════════════════════════════════════</span></span>
 <span><span class="co">#&gt; • Result: 1/1 output(s) bit-exact (bit_exact: 1)</span></span>
-<span><span class="co">#&gt; • Parent lock: dc0c7e6c1e8e</span></span>
-<span><span class="co">#&gt; • New lock: 2700d535f2bf</span></span>
+<span><span class="co">#&gt; • Parent lock: 8a1f63e13ed5</span></span>
+<span><span class="co">#&gt; • New lock: 1f5fa6ea4837</span></span>
 <span><span class="co">#&gt; • Spec SHA-256: 4f8a81ca0496</span></span>
 <span><span class="co">#&gt; ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────</span></span>
 <span><span class="co">#&gt; ┌──────────────────────────────────────────────────────────┬────────────────┬──────────┬────┐</span></span>
@@ -604,10 +619,13 @@ mode refuses to run silently and directs you to <code>"upgrade"</code>
 mode instead. Notice that <code><a href="../reference/shift_replay.html">shift_replay()</a></code> accepts an updated
 in-memory <code>shift_spec</code> object directly, with no manual JSON
 boilerplate required:</p>
-<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">spec_bilinear</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_spec.html">shift_spec</a></span><span class="op">(</span><span class="va">spec_path</span><span class="op">)</span></span>
+<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Modify the in-memory Spec: switch spatial extraction from nearest to bilinear</span></span>
+<span><span class="va">spec_bilinear</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_spec.html">shift_spec</a></span><span class="op">(</span><span class="va">spec_path</span><span class="op">)</span></span>
 <span><span class="va">spec_bilinear</span><span class="op">$</span><span class="va">control</span><span class="op">$</span><span class="va">extraction_method</span> <span class="op">&lt;-</span> <span class="st">"bilinear"</span></span>
 <span></span>
+<span><span class="co"># Strict mode aborts on the spec SHA-256 mismatch (wrapped in tryCatch() only</span></span>
+<span><span class="co"># so this article displays the error message without halting rendering)</span></span>
 <span><span class="kw"><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch</a></span><span class="op">(</span></span>
 <span>    <span class="fu"><a href="../reference/shift_replay.html">shift_replay</a></span><span class="op">(</span></span>
 <span>        spec <span class="op">=</span> <span class="va">spec_bilinear</span>,</span>
@@ -677,8 +695,9 @@ customized per field via <code>tolerances = c(...)</code>.</p>
 <p>Because <code>cmip6_store</code> already retains the 2×2 CMIP6 grid
 neighborhood around Singapore, upgrading <code>spec_bilinear</code>
 re-interpolates locally with zero extra ESGF downloads:</p>
-<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">res_bilinear</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_replay.html">shift_replay</a></span><span class="op">(</span></span>
+<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Re-run the modified Spec in upgrade mode (reuses cached 2x2 grid in cmip6_store)</span></span>
+<span><span class="va">res_bilinear</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_replay.html">shift_replay</a></span><span class="op">(</span></span>
 <span>    spec <span class="op">=</span> <span class="va">spec_bilinear</span>,</span>
 <span>    lock <span class="op">=</span> <span class="va">lock_path</span>,</span>
 <span>    mode <span class="op">=</span> <span class="st">"upgrade"</span>,</span>
@@ -690,8 +709,8 @@ re-interpolates locally with zero extra ESGF downloads:</p>
 <span><span class="va">res_bilinear</span></span>
 <span><span class="co">#&gt; ══ Workflow Replay [future_epw · upgrade] ══════════════════════════════════════════════════════════</span></span>
 <span><span class="co">#&gt; • Result: 0/1 output(s) equivalent (materially_drifted: 1)</span></span>
-<span><span class="co">#&gt; • Parent lock: dc0c7e6c1e8e</span></span>
-<span><span class="co">#&gt; • New lock: 65e6e5af0b05</span></span>
+<span><span class="co">#&gt; • Parent lock: 8a1f63e13ed5</span></span>
+<span><span class="co">#&gt; • New lock: e62a434393e6</span></span>
 <span><span class="co">#&gt; • Spec SHA-256: 1e4d8462447d</span></span>
 <span><span class="co">#&gt; • Lock file: lock.json</span></span>
 <span><span class="co">#&gt; ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────</span></span>
@@ -704,7 +723,7 @@ re-interpolates locally with zero extra ESGF downloads:</p>
 <span><span class="co">#&gt; • Singapore--MIROC6--...--2060s--original_morphing--61b951: max_diff = 12.157</span></span>
 <span><span class="co">#&gt;   (direct_normal_radiation) | causes: spec_modified</span></span>
 <span></span>
-<span><span class="co"># The new lock chains directly back to the original lock SHA-256</span></span>
+<span><span class="co"># Confirm the new lock chains directly back to the original lock SHA-256</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span></span>
 <span>    <span class="fu"><a href="https://rdrr.io/r/base/attr.html" class="external-link">attr</a></span><span class="op">(</span><span class="va">res_bilinear</span>, <span class="st">"new_lock"</span><span class="op">)</span><span class="op">$</span><span class="va">parent_lock_sha256</span>,</span>
 <span>    <span class="fu"><a href="https://rdrr.io/r/base/attr.html" class="external-link">attr</a></span><span class="op">(</span><span class="va">res_bilinear</span>, <span class="st">"original_lock_sha256"</span><span class="op">)</span></span>
@@ -730,12 +749,15 @@ modified baseline hash, whereas <code>"upgrade"</code> confirms that
 every hourly weather value matches (<code>max_diff = 0</code>) and
 classifies the result cleanly as
 <code>numerically_equivalent</code>:</p>
-<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">comment_base_epw</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">study_dir</span>, <span class="st">"SGP_Singapore.486980_IWEC_noted.epw"</span><span class="op">)</span></span>
+<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Demo setup: append a note to EPW COMMENTS 2 (line 7), changing the baseline's</span></span>
+<span><span class="co"># SHA-256 while leaving all 8,760 hourly weather records identical</span></span>
+<span><span class="va">comment_base_epw</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">study_dir</span>, <span class="st">"SGP_Singapore.486980_IWEC_noted.epw"</span><span class="op">)</span></span>
 <span><span class="va">base_lines</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/readLines.html" class="external-link">readLines</a></span><span class="op">(</span><span class="va">base_epw</span>, warn <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
 <span><span class="va">base_lines</span><span class="op">[[</span><span class="fl">7L</span><span class="op">]</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste0</a></span><span class="op">(</span><span class="va">base_lines</span><span class="op">[[</span><span class="fl">7L</span><span class="op">]</span><span class="op">]</span>, <span class="st">" | archived for peer review"</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/writeLines.html" class="external-link">writeLines</a></span><span class="op">(</span><span class="va">base_lines</span>, <span class="va">comment_base_epw</span><span class="op">)</span></span>
 <span></span>
+<span><span class="co"># Upgrade mode confirms max_diff = 0 and attributes the byte diff to baseline_epw</span></span>
 <span><span class="va">res_equiv</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_replay.html">shift_replay</a></span><span class="op">(</span></span>
 <span>    spec <span class="op">=</span> <span class="va">spec_path</span>,</span>
 <span>    lock <span class="op">=</span> <span class="va">lock_path</span>,</span>
@@ -748,8 +770,8 @@ classifies the result cleanly as
 <span><span class="va">res_equiv</span></span>
 <span><span class="co">#&gt; ══ Workflow Replay [future_epw · upgrade] ══════════════════════════════════════════════════════════</span></span>
 <span><span class="co">#&gt; • Result: 1/1 output(s) equivalent (numerically_equivalent: 1)</span></span>
-<span><span class="co">#&gt; • Parent lock: dc0c7e6c1e8e</span></span>
-<span><span class="co">#&gt; • New lock: ea79f5568595</span></span>
+<span><span class="co">#&gt; • Parent lock: 8a1f63e13ed5</span></span>
+<span><span class="co">#&gt; • New lock: cd694aa71016</span></span>
 <span><span class="co">#&gt; • Spec SHA-256: 4f8a81ca0496</span></span>
 <span><span class="co">#&gt; • Lock file: lock.json</span></span>
 <span><span class="co">#&gt; ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────</span></span>
@@ -772,8 +794,9 @@ ERA5 reanalysis EPWs, and multi-year TMY aggregation. Running a quick
 standalone CMIP6 extraction on the same <code>cmip6_store</code>
 highlights the only two differences you will notice outside
 <code>future_epw</code>:</p>
-<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">cmip6_ext</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_extract</a></span><span class="op">(</span></span>
+<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Extract monthly psl and tas as Parquet partitions, reusing cmip6_store</span></span>
+<span><span class="va">cmip6_ext</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_api.html">shift_extract</a></span><span class="op">(</span></span>
 <span>    <span class="fu"><a href="../reference/shift_api.html">shift_cmip6</a></span><span class="op">(</span></span>
 <span>        model <span class="op">=</span> <span class="st">"MIROC6"</span>,</span>
 <span>        scenarios <span class="op">=</span> <span class="st">"ssp585"</span>,</span>
@@ -787,13 +810,14 @@ highlights the only two differences you will notice outside
 <span>    ui <span class="op">=</span> <span class="fu"><a href="../reference/shift_api.html">shift_ui</a></span><span class="op">(</span><span class="st">"none"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span></span>
+<span><span class="co"># Export Spec and Lock outside cmip6_store</span></span>
 <span><span class="va">ext_lock_path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">study_dir</span>, <span class="st">"extract-cmip6-lock.json"</span><span class="op">)</span></span>
 <span><span class="va">ext_spec</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_spec.html">shift_spec</a></span><span class="op">(</span><span class="va">cmip6_ext</span><span class="op">)</span></span>
 <span><span class="va">ext_lock</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_lock.html">shift_lock</a></span><span class="op">(</span><span class="va">cmip6_ext</span>, path <span class="op">=</span> <span class="va">ext_lock_path</span>, spec <span class="op">=</span> <span class="va">ext_spec</span><span class="op">)</span></span>
 <span><span class="va">ext_lock</span></span>
 <span><span class="co">#&gt; ══ Workflow Lock [extract_cmip6] ═══════════════════════════════════════════════════════════════════</span></span>
 <span><span class="co">#&gt; • Schema: 1.0.0</span></span>
-<span><span class="co">#&gt; • Created: 2026-12-19T16:31:44Z</span></span>
+<span><span class="co">#&gt; • Created: 2026-12-20T02:21:29Z</span></span>
 <span><span class="co">#&gt; • Spec SHA-256: 4ea18863f249</span></span>
 <span><span class="co">#&gt; • Environment: epwshiftr 0.1.4.9001 · R 4.6.1 (aarch64-apple-darwin23)</span></span>
 <span><span class="co">#&gt; ── CMIP6 Files (4) ─────────────────────────────────────────────────────────────────────────────────</span></span>
@@ -815,11 +839,12 @@ highlights the only two differences you will notice outside
 <span><span class="co">#&gt; │ Singapore--ssp585--psl--96f3cc     │ 11.1 KB │ not_evaluated │</span></span>
 <span><span class="co">#&gt; └────────────────────────────────────┴─────────┴───────────────┘</span></span>
 <span></span>
+<span><span class="co"># Pass `store` so shift_verify() resolves store-relative Parquet paths offline</span></span>
 <span><span class="va">ver_ext</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/shift_verify.html">shift_verify</a></span><span class="op">(</span><span class="va">ext_lock_path</span>, store <span class="op">=</span> <span class="va">cmip6_store</span><span class="op">)</span></span>
 <span><span class="va">ver_ext</span></span>
 <span><span class="co">#&gt; ══ Lock Verification [extract_cmip6] ═══════════════════════════════════════════════════════════════</span></span>
 <span><span class="co">#&gt; • Result: 4/4 output(s) valid (ok: 4)</span></span>
-<span><span class="co">#&gt; • Lock SHA-256: 4867e2f7e809</span></span>
+<span><span class="co">#&gt; • Lock SHA-256: a0729c0b155f</span></span>
 <span><span class="co">#&gt; • Spec SHA-256: 4ea18863f249</span></span>
 <span><span class="co">#&gt; ── Outputs ─────────────────────────────────────────────────────────────────────────────────────────</span></span>
 <span><span class="co">#&gt; ┌────────────────────────────────────┬────────┬──────┬─────┬──────────┬────┐</span></span>
