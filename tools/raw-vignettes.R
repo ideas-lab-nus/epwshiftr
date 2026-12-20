@@ -253,11 +253,13 @@ vignette__check_checksum_manifest <- function(
 }
 # }}}
 
-# Check committed source/output checksums through the lightweight CI path.
+# Check committed source/output checksums and static output invariants through
+# the lightweight CI path.
 # vignette__check {{{
 vignette__check <- function() {
     vignette__assert_package_root()
-    vignette__check_checksum_manifest()
+    manifest <- vignette__check_checksum_manifest()
+    vignette__assert_output_hygiene(manifest$output)
     message("Precompiled raw vignettes are fresh.")
     invisible(NULL)
 }
@@ -350,10 +352,112 @@ vignette__install_temp <- function(root = ".") {
 }
 # }}}
 
+# Find personal/home directory leaks in rendered vignette outputs.
+# vignette__path_leaks {{{
+vignette__path_leaks <- function(article_paths) {
+    pattern <- "(/Users/[^/[:space:]\"'<>]+/|/home/[^/[:space:]\"'<>]+/|[A-Za-z]:[/\\\\]Users[/\\\\][^/\\\\[:space:]\"'<>]+[/\\\\])"
+    leaks <- lapply(article_paths, function(path) {
+        lines <- readLines(path, warn = FALSE)
+        index <- grep(pattern, lines, perl = TRUE)
+        if (!length(index)) {
+            return(NULL)
+        }
+        data.frame(
+            file = path,
+            line = index,
+            text = trimws(lines[index]),
+            stringsAsFactors = FALSE
+        )
+    })
+    leaks <- leaks[lengths(leaks) > 0L]
+    if (!length(leaks)) {
+        return(NULL)
+    }
+    do.call(rbind, leaks)
+}
+# }}}
+
+# Verify every relative `../reference/figures/...` image asset referenced by
+# precompiled articles exists under `man/figures/...` for pkgdown builds.
+# vignette__missing_figures {{{
+vignette__missing_figures <- function(article_paths) {
+    pattern <- "\\.\\./reference/figures/([^\"'<>()[:space:]]+)"
+    missing <- lapply(article_paths, function(path) {
+        lines <- readLines(path, warn = FALSE)
+        rows <- list()
+        for (i in seq_along(lines)) {
+            m <- gregexpr(pattern, lines[[i]], perl = TRUE)[[1L]]
+            if (length(m) == 1L && identical(m[[1L]], -1L)) {
+                next
+            }
+            hits <- regmatches(lines[[i]], list(m))[[1L]]
+            rels <- sub("^\\.\\./reference/figures/", "", hits)
+            for (rel in unique(rels)) {
+                target <- file.path("man", "figures", rel)
+                if (!file.exists(target)) {
+                    rows[[length(rows) + 1L]] <- data.frame(
+                        file = path,
+                        line = i,
+                        target = target,
+                        stringsAsFactors = FALSE
+                    )
+                }
+            }
+        }
+        if (!length(rows)) {
+            return(NULL)
+        }
+        do.call(rbind, rows)
+    })
+    missing <- missing[lengths(missing) > 0L]
+    if (!length(missing)) {
+        return(NULL)
+    }
+    do.call(rbind, missing)
+}
+# }}}
+
+# Run lightweight static hygiene checks shared by `check` and `render`.
+# vignette__assert_output_hygiene {{{
+vignette__assert_output_hygiene <- function(article_paths) {
+    leaks <- vignette__path_leaks(article_paths)
+    if (!is.null(leaks) && nrow(leaks)) {
+        details <- sprintf(
+            "%s:%d: %s",
+            leaks$file,
+            leaks$line,
+            leaks$text
+        )
+        stop(
+            "Precompiled vignette output contains personal path leak(s):\n",
+            paste(details, collapse = "\n"),
+            call. = FALSE
+        )
+    }
+
+    missing_figs <- vignette__missing_figures(article_paths)
+    if (!is.null(missing_figs) && nrow(missing_figs)) {
+        details <- sprintf(
+            "%s:%d: missing figure asset %s",
+            missing_figs$file,
+            missing_figs$line,
+            missing_figs$target
+        )
+        stop(
+            "Precompiled vignette references missing pkgdown figure(s):\n",
+            paste(details, collapse = "\n"),
+            call. = FALSE
+        )
+    }
+
+    invisible(NULL)
+}
+# }}}
+
 # Render raw vignettes locally, validate generated output, and record the exact
 # committed source/output checksums consumed later by CI.
 # vignette__render {{{
-vignette__render <- function(names = NULL) {
+vignette__render <- function(names = NULL, cold_cache = FALSE) {
     vignette__assert_package_root()
     vignette__require_render_dependencies()
 
@@ -370,6 +474,14 @@ vignette__render <- function(names = NULL) {
     expected_outputs <- sub("^vignettes-raw/", "vignettes/", target_sources)
 
     lib_dir <- vignette__install_temp(".")
+    cache_dir <- NULL
+    old_cache_dir <- Sys.getenv("R_USER_CACHE_DIR", unset = NA_character_)
+    if (isTRUE(cold_cache)) {
+        cache_dir <- tempfile("raw-vignettes-cache-")
+        dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+        cache_dir <- normalizePath(cache_dir, winslash = "/", mustWork = TRUE)
+        Sys.setenv(R_USER_CACHE_DIR = cache_dir)
+    }
     old_libs <- .libPaths()
     old_r_libs <- Sys.getenv("R_LIBS", unset = NA_character_)
     old_r_libs_user <- Sys.getenv("R_LIBS_USER", unset = NA_character_)
@@ -400,7 +512,22 @@ vignette__render <- function(names = NULL) {
             } else {
                 Sys.setenv(EPWSHIFTR_RAW_RENDER = old_render_flag)
             }
-            unlink(lib_dir, recursive = TRUE, force = TRUE)
+            if (isTRUE(cold_cache)) {
+                if (is.na(old_cache_dir)) {
+                    Sys.unsetenv("R_USER_CACHE_DIR")
+                } else {
+                    Sys.setenv(R_USER_CACHE_DIR = old_cache_dir)
+                }
+                if (!is.null(cache_dir)) {
+                    unlink(
+                        cache_dir,
+                        recursive = TRUE,
+                        force = TRUE,
+                        expand = FALSE
+                    )
+                }
+            }
+            unlink(lib_dir, recursive = TRUE, force = TRUE, expand = FALSE)
         },
         add = TRUE
     )
@@ -455,6 +582,8 @@ vignette__render <- function(names = NULL) {
         )
     }
 
+    vignette__assert_output_hygiene(article_paths)
+
     vignette__write_checksum_manifest(
         targets = if (is.null(names)) NULL else target_sources
     )
@@ -468,26 +597,35 @@ vignette__render <- function(names = NULL) {
 # expensive local render operation.
 # vignette__main {{{
 vignette__main <- function(args = commandArgs(trailingOnly = TRUE)) {
+    usage <- "Usage: Rscript tools/raw-vignettes.R <check|render> [--cold-cache] [vignette ...]"
     choices <- c("check", "render")
     if (!length(args) || !args[[1L]] %in% choices) {
-        stop(
-            "Usage: Rscript tools/raw-vignettes.R <check|render> [vignette ...]",
-            call. = FALSE
-        )
+        stop(usage, call. = FALSE)
     }
     cmd <- args[[1L]]
     if (identical(cmd, "check") && length(args) != 1L) {
+        stop(usage, call. = FALSE)
+    }
+    rest <- if (length(args) > 1L) args[-1L] else character()
+    cold_cache <- "--cold-cache" %in% rest
+    rest <- setdiff(rest, "--cold-cache")
+    bad_flags <- rest[startsWith(rest, "-")]
+    if (length(bad_flags)) {
         stop(
-            "Usage: Rscript tools/raw-vignettes.R <check|render> [vignette ...]",
+            sprintf(
+                "Unknown option(s): %s\n%s",
+                paste(bad_flags, collapse = ", "),
+                usage
+            ),
             call. = FALSE
         )
     }
-    targets <- if (length(args) > 1L) args[-1L] else NULL
+    targets <- if (length(rest)) rest else NULL
 
     switch(
         cmd,
         check = vignette__check(),
-        render = vignette__render(names = targets)
+        render = vignette__render(names = targets, cold_cache = cold_cache)
     )
 }
 # }}}
